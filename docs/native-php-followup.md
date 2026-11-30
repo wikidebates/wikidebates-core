@@ -204,3 +204,12 @@ reste effectué par un seul `wfLoadExtension( 'Wikidebates' )` dans le banc.
 `LocalSettings.php` n'est ni lu par ce banc ni modifié par cette phase.
 Aucun accès, déploiement ou changement de base de production, et aucune
 fusion de PR, ne font partie de ce travail.
+
+## Mutualisation des moteurs PHP
+
+Les helpers strictement identiques d’ArgumentRenderer et DebateRenderer sont
+maintenant partagés par `RendererSupport` et `WarningLabels`. Les deux moteurs
+conservent leurs traitements propres (formulaires, libellés, auteurs, structure
+et effets sémantiques). Les caches de décodage et de préparation restent propres
+à chaque instance et sont réinitialisés à chaque rendu, comme auparavant.
+Les contrats figés de rendu et les tests de réutilisation vérifient l’équivalence.

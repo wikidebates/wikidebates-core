@@ -48,4 +48,84 @@ trait WarningLabels {
 		$raw = trim(NativeText::field($raw), NativeText::ASCII_WHITESPACE);
 		return $raw === '' ? '' : ($lookup[$raw] ?? '');
 	}
+
+	protected function renderSubsectionBanner($pv = null, $lang = null, $key = null, ?array $opts = null, ?array &$cats = null) {
+		$key = NativeText::field($key);
+		if (($key === '')) {
+			return '';
+		}
+		$isReorg = (($opts['reorg'] ?? false) === true);
+		$linkHtml = '';
+		$title = '';
+		$text = '';
+		if ($isReorg) {
+			$formName = NativeText::field($opts['form'] ?? null);
+			$tooltip = NativeText::field($opts['tooltip'] ?? null);
+			$linkLabel = NativeText::field($opts['link_label'] ?? null);
+			if (($linkLabel === '')) {
+				$linkLabel = $this->L($lang, 'text', 'reorganize_link_label');
+			}
+			if (($formName !== '')) {
+				$linkHtml = $this->addDataLink($formName, $pv['rawTitle'], $linkLabel, $tooltip);
+			}
+		}
+		if (($isReorg && ($linkHtml !== ''))) {
+			$title = $this->subMsg($lang, ($key . '_title'));
+			$title = trim(NativeText::field($title), NativeText::ASCII_WHITESPACE);
+			if (($title !== '')) {
+				$title = ($title . '&nbsp;' . $linkHtml);
+			}
+			else {
+				$title = $linkHtml;
+			}
+		}
+		else {
+			$title = $this->subMsg($lang, ($key . '_title'), $pv['rawTitle']);
+		}
+		$text = $this->subMsg($lang, ($key . '_text'), $pv['rawTitle']);
+		if ((($title === '') && ($text === ''))) {
+			return '';
+		}
+		$html = ('<div class="bandeau-avertissement wk-icon-before wk-icon-sensible">' . $title . '<span class="smw-highlighter smwttinline wk-icon-before wk-icon-help mw-no-invert" data-state="inline">' . '<div class="smwttcontent">' . $text . '</div>' . '</span>' . '</div>');
+		$cat = $this->subMsg($lang, ($key . '_category'));
+		if ($cats !== null && $cat !== '') {
+			$cats[] = ('[[Category:' . $cat . ']]');
+		}
+		return $html;
+	}
+
+	protected function renderReferenceItemBanners($itemWarnings = null, $pv = null, $lang = null, ?array &$cats = null, ?array &$out = null) {
+		$warnsRef = trim(NativeText::field($itemWarnings), NativeText::ASCII_WHITESPACE);
+		if (($warnsRef === '')) {
+			return null;
+		}
+		$lookup = $this->buildSummaryLabelLookup($lang, $this->REFERENCE_WARNING_BANNER_KEYS);
+		foreach ($this->csvValues($warnsRef, ',') as $_ => $x) {
+			$key = $this->resolveKeyFromLookup($x, $lookup, $this->REFERENCE_WARNING_BANNER_KEYS);
+			if (($key !== '')) {
+				$fragment = $this->renderSubsectionBanner($pv, $lang, $key, null, $cats);
+				if ($fragment !== null) { $out[] = $fragment; }
+			}
+		}
+	}
+
+	protected function renderBannerByKey($pv = null, $lang = null, $key = null, ?array &$cats = null) {
+		$key = NativeText::field($key);
+		if (($key === '')) {
+			return '';
+		}
+		$color = $this->bannerMsg($lang, ($key . '_color'));
+		$icon = $this->bannerMsg($lang, ($key . '_icon'));
+		$title = $this->bannerMsg($lang, ($key . '_title'), $pv['rawTitle']);
+		$text = $this->bannerMsg($lang, ($key . '_text'), $pv['rawTitle']);
+		if ((((($color === '') && ($icon === '')) && ($title === '')) && ($text === ''))) {
+			return '';
+		}
+		$html = $this->renderMetaWarningHtml(['color' => $color, 'icon' => $icon, 'title' => $title, 'text' => $text]);
+		$cat = $this->bannerMsg($lang, ($key . '_category'));
+		if ($cats !== null && $cat !== '') {
+			$cats[] = ('[[Category:' . $cat . ']]');
+		}
+		return $html;
+	}
 }

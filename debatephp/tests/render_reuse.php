@@ -147,4 +147,31 @@ foreach ([ArgumentRenderer::class] as $class) {
 	same($fresh->effects, $context->effects, 'Whitespace-only and absent normalized fields produce identical effects');
 	$checks += 5;
 }
+// Both renderer classes use the same helper implementations while keeping
+// distinct mutable decode and preparation objects, including after reuse.
+foreach ([ArgumentRenderer::class,
+	\MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
+	$fixture = ['title' => 'Independent renderer state', 'smw' => false, 'args' => [
+		'lang' => 'en', 'keywords' => '0, A', 'bibliography' => 'A⟬Article⟬Work⟬⟬⟬⟬⟬Publisher⟭'
+	]];
+	$context = new ArgumentTestContext($fixture);
+	$a = new $class($context);
+	$b = new $class(new ArgumentTestContext($fixture));
+	$reference = new ReflectionMethod($class, 'nativeReferenceValues');
+	$csv = new ReflectionMethod($class, 'csvValues');
+	$decoded = new ReflectionProperty($class, 'decodedReferences');
+	$prepared = new ReflectionProperty($class, 'renderData');
+	$reference->invoke($a, 'bibliography', $fixture['args']['bibliography']);
+	$reference->invoke($b, 'bibliography', $fixture['args']['bibliography']);
+	$csv->invoke($a, '0,A');
+	$csv->invoke($b, '0,A');
+	$oldDecoded = $decoded->getValue($a);
+	$oldPrepared = $prepared->getValue($a);
+	check($oldDecoded !== $decoded->getValue($b), 'Shared helpers never share mutable decoded references across instances');
+	check($oldPrepared !== $prepared->getValue($b), 'Shared helpers never share mutable CSV preparation across instances');
+	$a->render();
+	check($oldPrepared !== $prepared->getValue($a), 'Shared preparation is reset by each renderer entry');
+	check($oldDecoded !== $decoded->getValue($a), 'Shared reference decoding is reset by each renderer entry');
+	$checks += 4;
+}
 echo "$checks renderer reuse assertions: language changes, text changes, side effects and cache lifetimes\n";
