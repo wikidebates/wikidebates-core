@@ -86,7 +86,7 @@ foreach ( [ $renameOld, $renameOther, 'WD HTTP rename mobile argument', 'WD HTTP
 $save( Title::newFromText( $renameAlias ), '#REDIRECT [[' . $renameOld . ']]' );
 $roles = array_values( $config['types'] );
 $labelParam = $config['childDisplayTitleParam'];
-$nameParam = $config['nameParam'];
+$nameParam = $lang === 'fr' ? 'nom' : 'name';
 $block = static fn ( array $map, string $target, string $label ): string =>
 	'{{' . $map['template'] . "\n|page=" . $target . "\n|" . $labelParam . '=' . $label . "\n}}";
 $parentText = static fn ( array $map, string $blocks ): string =>
@@ -115,13 +115,13 @@ $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $ro
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),
 	$parentText( $roles[1], $block( $roles[1], 'WD HTTP rename mobile argument', 'WD HTTP rename mobile argument' ) ) );
-// Test the same operation on a parent label and the argument's own name.
+// Exact name fields must survive the rename and follow-up unchanged.
 $successName = 'WD HTTP rename success argument';
 $save( Title::newFromText( $successName ), '{{' . $template . "\n|$nameParam=$successName\n|$summary=Rename fixture\n}}" );
 $successBlock = $block( $roles[0], $successName, $successName );
 $successBlock = substr( $successBlock, 0, -2 ) . "|$nameParam=$successName\n}}";
 $save( Title::newFromText( 'WD HTTP rename success parent' ), $parentText( $roles[0], $successBlock ) );
-foreach ( [ 'WD HTTP rename own only', 'WD HTTP rename own stale', 'WD HTTP rename own deselected', 'WD HTTP rename own custom' ] as $name ) {
+foreach ( [ 'WD HTTP rename own only', 'WD HTTP rename own custom' ] as $name ) {
 	$value = $name === 'WD HTTP rename own custom' ? 'Customized name' : $name;
 	$save( Title::newFromText( $name ), '{{' . $template . "\n|$nameParam=$value\n|$summary=Rename fixture\n}}" );
 }

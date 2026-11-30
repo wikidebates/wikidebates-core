@@ -66,42 +66,18 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 				"$lang/$child unsafe replacement ignored" );
 		}
 	}
-	$name = $config['nameParam'];
-	$established = $lang === 'fr' ? 'nom-consacré' : 'established-name';
-	$argument = '{{' . $config['argumentTemplate'] . "\n|$name = $old \n|$established=$old\n}}\n<!-- $old -->";
-	$plan = ArgumentTitleUpdate::planName( $argument, $old, $new, $config );
-	same( str_replace( "|$name = $old ", "|$name = $new ", $argument ), $plan['text'],
-		"$lang exact root name, established name and comments preserved" );
-	same( 1, $plan['changed'], "$lang own name changed" );
-	same( [], $plan['roles'], "$lang own name has no parent section" );
-	foreach ( [
-		'{{' . $config['argumentTemplate'] . '}}',
-		'{{' . $config['argumentTemplate'] . "|$name=}}",
-		'{{' . $config['argumentTemplate'] . "|$name=Custom name}}",
-		'{{' . $config['argumentTemplate'] . "|$name=$old|$name=$old}}",
-		'{{' . $config['argumentTemplate'] . "|$name={{Other|$old}}}}",
-		'{{' . $config['argumentTemplate'] . "|$established=$old}}",
-		'{{' . $config['debateTemplate'] . "|$name=$old}}",
-		'{{' . $config['argumentTemplate'] . "|nested={{Other|$name=$old}}}}",
-	] as $untouched ) {
-		$plan = ArgumentTitleUpdate::planName( $untouched, $old, $new, $config );
-		same( $untouched, $plan['text'], "$lang absent, customized, nested or ambiguous name unchanged" );
-		same( 0, $plan['changed'], "$lang no own name edit" );
-	}
+	// An explicit name is not a displayed title, even when both match.
+	$name = $lang === 'fr' ? 'nom' : 'name';
 	foreach ( $config['types'] as $map ) {
 		$prefix = '{{' . $map['parentTemplate'] . '|' . $map['parameter'] . '={{' . $map['template'];
 		foreach ( [
-			[ "|$page=$old|$label=$old|$name=$old", "|$page=$old|$label=$new|$name=$new", 1 ],
-			[ "|$page=$old|$label=Custom|$name=$old", "|$page=$old|$label=Custom|$name=$new", 1 ],
-			[ "|$page=$old|$label=$old|$name=Custom", "|$page=$old|$label=$new|$name=Custom", 1 ],
-			[ "|$page=$old|$name=$old", "|$page=$old|$name=$new", 1 ],
-			[ "|$name=$old|$label=$old", "|$name=$old|$label=$old", 0 ],
-			[ "|$page=Other|$name=$old|$label=$old", "|$page=Other|$name=$old|$label=$old", 0 ],
-			[ "|$page=$old|$name=$old|$name=Other", "|$page=$old|$name=$old|$name=Other", 0 ],
+			[ "|$page=$old|$label=$old|$name=$old", "|$page=$old|$label=$new|$name=$old", 1 ],
+			[ "|$page=$old|$label=Custom|$name=$old", "|$page=$old|$label=Custom|$name=$old", 0 ],
+			[ "|$page=$old|$name=$old", "|$page=$old|$name=$old", 0 ],
 		] as [ $before, $after, $changed ] ) {
 			$plan = ArgumentTitleUpdate::plan( $prefix . $before . '}}}}', $old, $new, $config, $matches );
-			same( $prefix . $after . '}}}}', $plan['text'], "$lang explicit name and title field rules" );
-			same( $changed, $plan['changed'], "$lang one count per affected relation" );
+			same( $prefix . $after . '}}}}', $plan['text'], "$lang preserve name fields" );
+			same( $changed, $plan['changed'], "$lang count displayed titles only" );
 		}
 	}
 	// A second field with a customized label is not an edited section.

@@ -33,7 +33,7 @@ final class ArgumentRename {
 		}
 		try {
 			$proposal = self::prepare( $context, $oldTitle->getText(), $newTitle->getText() );
-			if ( $proposal === null || ( !$proposal['parents'] && !$proposal['argument'] ) ) {
+			if ( $proposal === null || !$proposal['parents'] ) {
 				return;
 			}
 			$session = $context->getRequest()->getSession();
@@ -157,17 +157,6 @@ final class ArgumentRename {
 		return $plan + [ 'title' => $title, 'revision' => $revision->getId() ];
 	}
 
-	private static function ownName(
-		IContextSource $context, array $child, string $old, string $new, array $config
-	): ?array {
-		$title = $child['title'];
-		if ( !$context->getAuthority()->authorizeWrite( 'edit', $title ) ) {
-			return null;
-		}
-		return ArgumentTitleUpdate::planName( $child['content']->getText(), $old, $new, $config ) +
-			[ 'title' => $title, 'revision' => $child['revision']->getId() ];
-	}
-
 	private static function snapshot( array $plan ): array {
 		return [
 			'title' => $plan['title']->getPrefixedText(),
@@ -206,19 +195,15 @@ final class ArgumentRename {
 			}
 		}
 		uasort( $parents, static fn ( array $a, array $b ): int => strcmp( $a['title'], $b['title'] ) );
-		$own = self::ownName( $context, $child, $old, $new, $config );
 		return [ 'old' => $old, 'new' => $new, 'child' => $id, 'parents' => $parents,
-			'argument' => $own && $own['changed'] ? self::snapshot( $own ) : null,
 			'targets' => $candidates['targets'] ];
 	}
 
 	private static function form( IContextSource $context, array $proposal ): string {
 		$msg = static fn ( string $key, ...$params ): string => $context->msg( 'wikidebates-rename-title-' . $key, ...$params )->text();
 		$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
-		$parentCount = count( $proposal['parents'] );
-		$own = $proposal['argument'] !== null;
-		$count = $parentCount + (int)$own;
-		$intro = $parentCount ? $msg( 'intro', $parentCount ) : $msg( 'intro-argument' );
+		$count = count( $proposal['parents'] );
+		$intro = $msg( 'intro', $count );
 		$items = [ new \OOUI\PanelLayout( [
 			'expanded' => false,
 			'content' => [ new \OOUI\HtmlSnippet( Html::element( 'p', [], $intro ) ) ],
@@ -250,17 +235,6 @@ final class ArgumentRename {
 				[ 'label' => $label, 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
 			);
 		}
-		if ( $own ) {
-			$items[] = new \OOUI\FieldLayout(
-				new \OOUI\CheckboxInputWidget( [
-					'name' => 'argument',
-					'value' => '1',
-					'inputId' => 'wk-rename-argument-name',
-					'selected' => true,
-				] ),
-				[ 'label' => $msg( 'own-name' ), 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
-			);
-		}
 		$new = ArgumentCandidates::title( $proposal['new'] );
 		$items[] = new \OOUI\PanelLayout( [
 			'expanded' => false,
@@ -285,7 +259,7 @@ final class ArgumentRename {
 			'action' => SpecialPage::getTitleFor( 'UpdateArgumentTitles' )->getLocalURL(),
 			'items' => [ new \OOUI\FieldsetLayout( [
 				'id' => 'wk-rename-heading',
-				'label' => $msg( $parentCount ? 'heading' : 'heading-argument' ),
+				'label' => $msg( 'heading' ),
 				'items' => $items,
 			] ) ],
 		] );
@@ -323,17 +297,15 @@ final class ArgumentRename {
 		$selected = [];
 		foreach ( $chosen as $id ) {
 			if ( !is_string( $id ) || !ctype_digit( $id ) || (string)(int)$id !== $id ||
-				!isset( $proposal['parents'][(int)$id] ) ) {
+				(int)$id === $proposal['child'] || !isset( $proposal['parents'][(int)$id] ) ) {
 				return null;
 			}
 			$selected[(int)$id] = $proposal['parents'][(int)$id];
 		}
-		$own = $request->getVal( 'argument', '' );
-		if ( $own !== '' ) {
-			if ( $own !== '1' || !isset( $proposal['argument'] ) ) {
-				return null;
-			}
-			$selected[$proposal['child']] = $proposal['argument'];
+		// Reject obsolete own-name confirmations, including a form opened
+		// before deployment. This operation must never edit the moved page.
+		if ( isset( $proposal['argument'] ) || $request->getVal( 'argument', '' ) !== '' ) {
+			return null;
 		}
 		// Single active proposal per session; a replay cannot offer new edits.
 		$session->set( self::SESSION_KEY, null );
@@ -361,16 +333,12 @@ final class ArgumentRename {
 	private static function freshPlan(
 		IContextSource $context, int $id, array $snapshot, array $proposal, array $config
 	): ?array {
-		$child = self::movedArgument( $context, $proposal['new'], $config, $proposal['child'] );
-		if ( !$child ) {
+		if ( $id === $proposal['child'] ||
+			!self::movedArgument( $context, $proposal['new'], $config, $proposal['child'] ) ) {
 			return null;
 		}
-		if ( $id === $proposal['child'] ) {
-			$plan = self::ownName( $context, $child, $proposal['old'], $proposal['new'], $config );
-		} else {
-			$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
-			$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve );
-		}
+		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
+		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve );
 		if ( !$plan || $plan['title']->getPrefixedText() !== $snapshot['title'] ||
 			$plan['revision'] !== $snapshot['revision'] || $plan['changed'] !== $snapshot['count'] ||
 			!hash_equals( $snapshot['hash'], hash( 'sha256', $plan['text'] ) ) ) {

@@ -7,7 +7,7 @@ for ( const count of [ 1, 3 ] ) {
 		const env = await environment(
 			'<form id="wk-rename-form">' +
 			Array.from( { length: count }, ( _, i ) =>
-				'<input type="checkbox" name="' + ( i === 0 ? 'argument' : 'parents[]' ) + '" value="' + ( i + 1 ) + '" checked>'
+				'<input type="checkbox" name="parents[]" value="' + ( i + 1 ) + '" checked>'
 			).join( '' ) +
 			( count > 1 ? '<span id="wk-rename-toggle" class="oo-ui-element-hidden"><button type="button"><span class="oo-ui-labelElement-label">Toggle</span></button></span>' : '' ) +
 			'<span id="wk-rename-submit" class="oo-ui-widget-enabled"><button type="submit"><span class="oo-ui-iconElement-icon"></span><span class="oo-ui-labelElement-label">Update</span></button></span></form>'

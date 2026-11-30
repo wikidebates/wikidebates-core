@@ -5,7 +5,7 @@
 	if ( !form ) {
 		return;
 	}
-	const boxes = Array.from( form.querySelectorAll( 'input[name="parents[]"], input[name="argument"]' ) );
+	const boxes = Array.from( form.querySelectorAll( 'input[name="parents[]"]' ) );
 	const toggle = document.getElementById( 'wk-rename-toggle' );
 	const submit = document.getElementById( 'wk-rename-submit' );
 	if ( !boxes.length || !submit ) {
