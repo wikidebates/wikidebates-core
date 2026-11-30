@@ -24,7 +24,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * dynamic dependencies and exceptional source forms have been certified.
  */
 final class ArgumentMapCache {
-	private const FORMAT = 3;
+	private const FORMAT = 4;
 	private const MAX_TTL = 3600;
 	/** Request-local recursion guard, never shared across requests. */
 	private static array $building = [];
@@ -37,6 +37,13 @@ final class ArgumentMapCache {
 	public static function newFromServices(): self {
 		$services = MediaWikiServices::getInstance();
 		return new self($services->getMainWANObjectCache(), $services->getParserCache());
+	}
+
+	/** A missing transclusion is a dependency too; use current PRIMARY identity. */
+	private static function isMissing(Title $title): bool {
+		return !MediaWikiServices::getInstance()->getPageStore()->getPageByName(
+			$title->getNamespace(), $title->getDBkey(), IDBAccessObject::READ_LATEST
+		);
 	}
 
 	/** Native template dependencies must still resolve to their public revisions. */
@@ -56,7 +63,15 @@ final class ArgumentMapCache {
 	private static function fingerprints(array $dependencies): ?array {
 		$fingerprints = [];
 		foreach ($dependencies as $dependency) {
-			$current = AnonymousCacheSafety::forTitle(Title::makeTitle($dependency['namespace'], $dependency['title']));
+			$title = Title::makeTitle($dependency['namespace'], $dependency['title']);
+			if ($dependency['page'] === 0 && $dependency['revision'] === 0) {
+				if (!self::isMissing($title)) {
+					return null;
+				}
+				$fingerprints[] = 'missing';
+				continue;
+			}
+			$current = AnonymousCacheSafety::forTitle($title);
 			if (!$current || $current['pageId'] !== $dependency['page'] ||
 				$current['revisionId'] !== $dependency['revision']) {
 				return null;
@@ -131,10 +146,7 @@ final class ArgumentMapCache {
 		if ($result['status'] === 'candidate') {
 			self::registerDependencies($parser, $result);
 		} elseif ($result['status'] === 'not-public' && !$title->isExternal() &&
-			$title->getNamespace() >= 0 && $title->canExist() &&
-			!MediaWikiServices::getInstance()->getPageStore()->getPageByName(
-				$title->getNamespace(), $title->getDBkey(), IDBAccessObject::READ_LATEST
-			)) {
+			$title->getNamespace() >= 0 && $title->canExist() && self::isMissing($title)) {
 			$parser->getOutput()->addTemplate($title, 0, 0);
 		} else {
 			$parser->getOutput()->updateCacheExpiry(0);
