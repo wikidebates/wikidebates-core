@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapData;
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
+use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\SerializedData;
@@ -233,6 +234,8 @@ function fsArgumentMapCacheStudy(): array {
 		new \Psr\Log\NullLogger(), $services->getTitleFactory(), $services->getWikiPageFactory(),
 		$services->getGlobalIdGenerator());
 	$report = ['backend' => get_class($backend), 'lifecycle' => fsArgumentMapCacheLifecycle($cache), 'cases' => []];
+	$production = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
+	$report['native_cache_lifecycle'] = fsNativeArgumentMapCacheLifecycle($production);
 	foreach (['fr', 'en'] as $lang) {
 		foreach (['debate', 'argument'] as $kind) {
 			foreach (['complete', 'measured'] as $size) {
@@ -266,6 +269,19 @@ function fsArgumentMapCacheStudy(): array {
 				$parserHit = $parserCache->get($page, $options);
 				$parserAvailable = $parserHit && $parserHit->getExtensionData('wd-map-experiment') === $data;
 
+				// Seed from the actual native render projection, not the lab's
+				// extra extension-data value or the old SMW map properties.
+				$start = hrtime(true);
+				$native = $production->read($title);
+				$seedMs = (hrtime(true) - $start) / 1000000;
+				same('candidate', $native['status'], 'Native cache candidate is present');
+				same('parser-cache', $native['origin'], 'Native projection reuses a real ParserCache hit');
+				same($data, $native['data'], 'Native page projection matches source study');
+				$secondReader = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
+				$sharedNative = $secondReader->read($title);
+				same('redis', $sharedNative['origin'], 'Compact native cache serves an independent reader');
+				same($data, $sharedNative['data'], 'Shared native cache retains exact ordered arguments');
+
 				$i18n = I18n::bundled();
 				$name = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
 				$fields = $kind === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
@@ -278,6 +294,11 @@ function fsArgumentMapCacheStudy(): array {
 							'WAN benchmark uses an actual correct cache hit');
 					}
 				];
+				$readers['native_wan_lists'] = static function() use ($secondReader, $title, $data) {
+					$result = $secondReader->read($title);
+					check($result['status'] === 'candidate' && $result['origin'] === 'redis' && $result['data'] === $data,
+						'Native reader measures a genuine shared compact cache hit');
+				};
 				if ($parserAvailable) {
 					$readers['parser_output'] = static function() use ($services, $parserCache, $title, $options, $data) {
 						$identity = AnonymousCacheSafety::forTitle($title);
@@ -308,9 +329,65 @@ function fsArgumentMapCacheStudy(): array {
 					'items' => count($data['left']) + count($data['right']),
 					'structured_json_bytes' => strlen(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
 					'full_html_bytes' => strlen($output->getRawText()), 'parser_cache_hit' => (bool)$parserAvailable,
-					'median_ms' => $medians, 'samples_ms' => $samples];
+					'native_parser_seed_ms' => round($seedMs, 4), 'median_ms' => $medians, 'samples_ms' => $samples];
 			}
 		}
 	}
 	return $report;
+}
+
+
+/** Cold native article rendering is the oracle, not the preprocessor experiment. */
+function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
+	$services = MediaWikiServices::getInstance();
+	$title = Title::newFromText('WD FS native map cache lifecycle');
+	$template = 'Template:WD FS native map cache item';
+	$source = '{{#debate:render|lang=en|topic=Cache study|pro-arguments={{WD FS native map cache item}}|con-arguments=WD FS native map other⟬Opposite⟬⟭}}';
+	fsSave($template, 'WD FS native map item⟬Original label⟬⟭');
+	fsSave($title->getPrefixedText(), $source);
+	fsFlush();
+	$before = fsStored($title->getPrefixedText());
+	$start = hrtime(true);
+	$first = $cache->read($title);
+	$coldMs = (hrtime(true) - $start) / 1000000;
+	same('candidate', $first['status'], 'Real persisted page builds a native map on a cold miss');
+	same('parsed', $first['origin'], 'Cold native projection comes from an isolated article parse');
+	same('Original label', $first['data']['left'][0]['title'], 'Cold parse extracts the current title label');
+	same($before, fsStored($title->getPrefixedText()), 'Cold read leaves the stored SMW data unchanged');
+	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Cold read schedules no jobs');
+	same('redis', $cache->read($title)['origin'], 'Cold parse seeds compact shared cache');
+	$identity = AnonymousCacheSafety::forTitle($title);
+
+	fsSave($template, 'WD FS native map item⟬Changed label⟬⟭');
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
+	$updated = $cache->read($title);
+	same('candidate', $updated['status'], 'Native cache rebuilds after a dependency edit');
+	same('parsed', $updated['origin'], 'Changed template invalidates the compact native entry');
+	same('Changed label', $updated['data']['left'][0]['title'], 'Changed label visible before processing dependency jobs');
+	same($identity['revisionId'], AnonymousCacheSafety::forTitle($title)['revisionId'], 'Template edit does not change page revision');
+	fsFlush();
+
+	fsSave($title->getPrefixedText(), str_replace('Opposite', 'Edited', $source));
+	fsFlush();
+	$edited = $cache->read($title);
+	same('candidate', $edited['status'], 'New current revision can rebuild a native map');
+	same('Edited', $edited['data']['right'][0]['title'], 'New page revision is read instead of old cached content');
+	same('redis', $cache->read($title)['origin'], 'New revision is cached');
+	$identity = AnonymousCacheSafety::forTitle($title);
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$visibility = static function(int $flags) use ($db, $identity): void {
+		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
+			->where(['rev_id' => $identity['revisionId']])->caller(__METHOD__)->execute();
+	};
+	try {
+		$visibility(RevisionRecord::DELETED_TEXT | RevisionRecord::DELETED_RESTRICTED);
+		same('not-public', $cache->read($title)['status'], 'Native cache cannot expose suppressed current revision');
+	} finally {
+		$visibility(0);
+	}
+	fsSave($title->getPrefixedText(), '#REDIRECT [[WD FS native map other]]');
+	fsFlush();
+	same('not-current-wikitext', $cache->read($title)['status'], 'Native cache does not resurrect a redirect');
+	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true,
+		'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true, 'redirect_replacement' => true];
 }
