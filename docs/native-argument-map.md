@@ -287,3 +287,29 @@ Ce sondage de pages peut réchauffer les entrées normalement, sans purge ni
 écriture sémantique ; ses origines ne représentent pas le trafic réel.
 Ne retenir un plafond plus long qu'après évaluation de la validité disponible,
 du renouvellement des entrées après édition et de la capacité Redis.
+
+## Étude A : rendu HTML direct (expérimentale)
+
+Cette branche ajoute une comparaison appariée du rendu final après lecture de la
+projection native, sur le banc MariaDB/Redis existant. Les deux voies partagent
+la construction des colonnes et la résolution de l'argument courant. Le candidat
+utilise LinkBatch et LinkRenderer, sans parseur final, uniquement pour des titres
+simples et des libellés sans syntaxe wiki. Il n'est pas branché à l'API.
+Les résultats `WD_MAP_DIRECT_STUDY` donnent la médiane, le p95, la parité HTML et
+les échantillons bruts dans l'artefact, par taille, langue, type et état Redis.
+Les deux voies alternent sur la même révision et réinitialisent le LinkCache
+local. Ce sont des mesures CLI hors transport HTTP. Un écart HTML ou une absence
+de gain doit être analysé avant intégration. Les libellés avec balisage, les
+espaces de noms spéciaux, les messages personnalisés, les hooks de coloration,
+les variantes linguistiques et la parité des permissions restent à certifier.
+Aucun cache HTML partagé, aucune modification du format Redis.
+
+La première exécution (46536089653) confirme un potentiel élevé : les médianes
+contextuelles à Redis chaud passent de 2,68/6,64/23,13 ms à 0,97/1,81/5,28 ms
+(3/40/200 items). Les 96 comparaisons HTML brutes divergent, notamment sur
+l'enveloppe et les entités des classes CSS. La deuxième itération rétablit
+la langue/direction de l'enveloppe, ajoute une comparaison DOM hors mesure
+et des cas de redirections, doublons, titres numériques, caractères spéciaux,
+liens rouges et libellés en italique. L'API reste inchangée.
+
+Cette troisième itération est basée sur main après les optimisations B/E et le diagnostic D. Le candidat HTML utilise le même pilote Tidy que MediaWiki (espaces françaises insécables comprises), les mêmes classes de liens et GetLinkColours sur les liens réellement affichés. Les comparaisons DOM incluent le texte et les attributs, et les cartes vides. Les changements apportés à un fichier d'étude déclenchent également le workflow de performance. La voie expérimentale n'est toujours pas utilisée par l'API.

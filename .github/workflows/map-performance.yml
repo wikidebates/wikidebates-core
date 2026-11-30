@@ -9,7 +9,8 @@
 				".github/workflows/map-performance.yml",
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ArgumentRenderer.php",
-				"debatephp/src/DebateRenderer.php"
+				"debatephp/src/DebateRenderer.php",
+				"tests/argumentMap*Study.php"
 			]
 		},
 		"workflow_dispatch": {}

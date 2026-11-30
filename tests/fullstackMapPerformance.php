@@ -242,7 +242,13 @@ foreach ($cases as [$lang, $kind, $count]) {
 		require_once __DIR__ . '/argumentMapRetentionStudy.php';
 		$retentionStudy = perfMapRetentionStudy($redis, $title, $lang, $kind, $count, $pass);
 	}
+	$directStudy = [];
+	if ($variant === 'native-no-smw' && is_file(__DIR__ . '/argumentMapDirectHtmlStudy.php')) {
+		require_once __DIR__ . '/argumentMapDirectHtmlStudy.php';
+		$directStudy = perfDirectHtmlStudy($redis, $name, $kind, $lang, $count, $pass);
+	}
 	$rows[] = ['lang' => $lang, 'kind' => $kind, 'items' => $count, 'retention_study' => $retentionStudy,
+		'direct_html_study' => $directStudy,
 		'saves' => $saves, 'render_ms' => $render, 'maps' => $maps,
 		'final' => perfCheckStored($name, $kind, $lang, $count, $relation)];
 	echo 'WD_MAP_PERF_CASE ' . $variant . ' ' . $pass . ' ' . $lang . '/' . $kind . '/' . $count . "\n";
