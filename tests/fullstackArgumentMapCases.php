@@ -379,7 +379,7 @@ function fsNativeArgumentMapCases(): void {
 /** Current page identity includes its direct, publicly readable local aliases. */
 function fsArgumentMapRedirectCases(): void {
 	$services = MediaWikiServices::getInstance();
-	$current = 'WD map redirect target été + 100%';
+	$current = "WD map redirect target l'été + 100% & texte";
 	$other = 'WD map redirect unrelated';
 	$alias = 'WD map former argument title';
 	$otherAlias = 'WD map other alias';
@@ -418,7 +418,8 @@ function fsArgumentMapRedirectCases(): void {
 			$fields = $kind === 'debate' ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
 			$left = $current . '⟬Current label⟬⟭' . $alias . '⟬First alias label⟬⟭' .
 				$otherAlias . '⟬Other alias label⟬⟭' . $double . '⟬Double alias label⟬⟭';
-			$right = $alias . '⟬Second alias label⟬⟭' . $broken . '⟬Broken alias label⟬⟭' .
+			$right = $alias . '⟬Second alias label⟬⟭' . $alias . '⟬⟬⟭' .
+				$broken . '⟬Broken alias label⟬⟭' .
 				$other . '⟬Same label as current page⟬⟭' . $hidden . '⟬Hidden alias label⟬⟭';
 			fsSave($page, '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}');
@@ -437,9 +438,14 @@ function fsArgumentMapRedirectCases(): void {
 			$output = $services->getParserFactory()->create()->parse($call,
 				Title::newFromText('WD map redirect caller'), ParserOptions::newFromAnon());
 			foreach ([$output->getRawText(), $api($page, $current, $kind, $lang)] as $html) {
-				foreach (['Current label', 'First alias label', 'Second alias label'] as $label) {
-					check(str_contains($html, '<b>' . $label . '</b>') && !str_contains($html, '>' . $label . '</a>'),
-						'Canonical title and direct redirect highlighted without a link: ' . $label);
+				$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+				check(str_contains($literal, '<b>Current label</b>') &&
+					!str_contains($literal, '>Current label</a>'), 'Exact title match preserves its label');
+				same(3, substr_count($literal, '<b>' . $current . '</b>'),
+					'Each matching redirect displays its actual destination title in bold, including an omitted label');
+				foreach (['First alias label', 'Second alias label', $alias] as $label) {
+					check(!str_contains($literal, '<b>' . $label . '</b>') && !str_contains($literal, '>' . $label . '</a>'),
+						'Redirect does not display its old label or a clickable link: ' . $label);
 				}
 				foreach (['Other alias label', 'Double alias label', 'Broken alias label',
 					'Same label as current page', 'Hidden alias label'] as $label) {
@@ -458,7 +464,8 @@ function fsArgumentMapRedirectCases(): void {
 			}
 			check($dependency, 'Highlighted redirect revision recorded as a dependency');
 			$full = $api($page, '', 'full', $lang);
-			check(str_contains($full, '>First alias label</a>') && !str_contains($full, '<b>First alias label</b>'),
+			check(str_contains($full, '>First alias label</a>') && str_contains($full, '>' . $alias . '</a>') &&
+				!str_contains($full, '<b>First alias label</b>'),
 				'Full map retains unchanged links and labels');
 		}
 	} finally {
@@ -472,12 +479,15 @@ function fsArgumentMapRedirectCases(): void {
 	foreach ($cases as [$page, $kind, $lang]) {
 		$html = $api($page, $current, $kind, $lang);
 		check(str_contains($html, '<b>Current label</b>') &&
-			!str_contains($html, '<b>First alias label</b>') && str_contains($html, '>First alias label</a>'),
+			!str_contains(html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'), '<b>' . $current . '</b>') &&
+			str_contains($html, '>First alias label</a>') && str_contains($html, '>' . $alias . '</a>'),
 			'Redirect retargeted away from current page becomes an ordinary link');
 		$html = $api($page, $other, $kind, $lang);
-		check(str_contains($html, '<b>First alias label</b>') &&
-			str_contains($html, '<b>Second alias label</b>') && str_contains($html, '<b>Other alias label</b>') &&
-			!str_contains($html, '<b>Current label</b>'), 'Retargeted alias highlights only on its new destination');
+		check(substr_count($html, '<b>' . $other . '</b>') === 4 &&
+			str_contains($html, '<b>Same label as current page</b>') &&
+			!str_contains($html, '<b>Current label</b>') &&
+			!str_contains($html, '<b>First alias label</b>') && !str_contains($html, '<b>Other alias label</b>'),
+			'Retargeted aliases display only the new destination; exact match keeps its label');
 	}
 	echo "OK: contextual map direct redirect identity, both kinds and languages, visibility and retargeting\n";
 }
