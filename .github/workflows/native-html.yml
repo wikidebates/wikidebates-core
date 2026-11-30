@@ -36,8 +36,8 @@
 					}
 				},
 				{
-					"name": "PHP syntax",
-					"run": "find debatephp/src debatephp/tests src tests maintenance -name '*.php' -print0 | xargs -0 -n1 php -l > /tmp/php-lint.log\ntail -n 5 /tmp/php-lint.log\n"
+					"name": "PHP syntax and compile-time deprecations (all tracked PHP files)",
+					"run": "bash tests/checkPhpLint.sh"
 				},
 				{
 					"name": "Standalone regression tests",
