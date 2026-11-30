@@ -272,3 +272,18 @@ Le test d'intégration compare les identités et les temps des deux méthodes
 sur 3, 12 et 40 dépendances réelles. Les nombres de SELECT d'identité sont
 structurels ; les éventuelles requêtes des hooks de permission ne sont pas
 comptées. Les mesures sont CLI, pas des latences HTTP.
+
+## Étude D : durée de conservation des listes Redis
+
+Le plafond de production reste 3600 s. Le banc MariaDB/Redis jetable mesure
+la durée de validité réelle du parseur, les TTL WAN/physiques et la mémoire
+Redis d'une liste identique avec le plafond actuel puis avec 86400 s, sans
+modifier validUntil. Le test restaure le plafond courant. Les résultats
+`WD_MAP_RETENTION_STUDY` ne sont pas un taux de HIT en production.
+La maintenance BenchmarkArgumentMap expose aussi, sur les premières lectures
+stables, les origines, trois classes de durée restante du parseur et le poids
+sérialisé des listes. Ces tailles excluent le surcoût Redis et les métadonnées.
+Ce sondage de pages peut réchauffer les entrées normalement, sans purge ni
+écriture sémantique ; ses origines ne représentent pas le trafic réel.
+Ne retenir un plafond plus long qu'après évaluation de la validité disponible,
+du renouvellement des entrées après édition et de la capacité Redis.

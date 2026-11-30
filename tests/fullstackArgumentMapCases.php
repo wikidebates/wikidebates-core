@@ -523,6 +523,12 @@ function fsNativeArgumentMapBenchmark(): void {
 	same(0, $summary['unstable_pages'], 'Stable native benchmark result');
 	same(3, array_sum($summary['read_origins']), 'All requested reads measured');
 	same([], $summary['missing_ids'], 'All requested page identities found');
+	$retention = $summary['retention_sample'];
+	same(1, $retention['candidate_pages'], 'Retention sample counts the first stable candidate only');
+	same(1, array_sum($retention['first_read_origins']), 'First origins exclude subsequent warm reads');
+	same(1, $retention['parser_ttl_at_most_1h'] + $retention['parser_ttl_1h_to_24h'] +
+		$retention['parser_ttl_over_24h'], 'Exactly one parser validity bucket');
+	check($retention['serialized_list_bytes_total'] > 0, 'Retention sample measures serialized list size');
 	foreach (['first' => 1, 'repeat' => 2] as $phase => $count) {
 		same($count, array_sum(array_column($summary['timings'][$phase], 'count')),
 			'Native benchmark measures every read in phase ' . $phase);
