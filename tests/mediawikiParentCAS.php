@@ -82,3 +82,52 @@ $expectedBlock = "{{Pro argument\n|page=Wikidebates labelled child\n|displayed-t
 same( str_replace( "\n|unrelated=", "\n" . $expectedBlock . "\n|unrelated=", $protectedText ), $linkedText,
 	'Real save hook adds the missing target without altering comments, literals, unrelated fields or suffix' );
 echo "OK: real MediaWiki parent save with comments, nowiki and an unrelated displayed title\n";
+
+
+// A malformed initialization or denied parent permission must not cause a second edit.
+$guardedParent = Title::newFromText( 'Wikidebates guarded parent fixture' );
+$guardedPage = $services->getWikiPageFactory()->newFromTitle( $guardedParent );
+$guardedUpdater = $guardedPage->newPageUpdater( $parentUser );
+$guardedText = '{{Debate|topic=Guarded fixture}}';
+$guardedUpdater->setContent( SlotRecord::MAIN, new WikitextContent( $guardedText ) );
+$guardedUpdater->saveRevision( CommentStoreComment::newUnsavedComment( 'Create guarded parent' ) );
+check( $guardedUpdater->wasSuccessful(), 'Guarded parent fixture created' );
+$guardedId = $guardedParent->getArticleID();
+check( $guardedId > 0, 'Guarded parent ID is available' );
+$createGuardedChild = static function ( string $label, string $initialization ) use ( $services, $parentUser ): void {
+	$childTitle = Title::newFromText( 'Wikidebates guarded child ' . $label );
+	$childPage = $services->getWikiPageFactory()->newFromTitle( $childTitle );
+	$childUpdater = $childPage->newPageUpdater( $parentUser );
+	$childUpdater->setContent( SlotRecord::MAIN, new WikitextContent(
+		'{{Argument|initialization=Pro argument@' . $initialization . '|name=Guarded fixture}}'
+	) );
+	$childUpdater->saveRevision( CommentStoreComment::newUnsavedComment( 'Create guarded child' ) );
+	check( $childUpdater->wasSuccessful(), 'Child save remains successful: ' . $label );
+};
+$createGuardedChild( 'malformed', $guardedId . 'suffix' );
+same( $guardedText, $services->getWikiPageFactory()->newFromTitle( $guardedParent )->getContent( SlotRecord::MAIN )->getText(),
+	'Malformed initialization cannot select an existing parent by numeric prefix' );
+foreach ( [ 'read', 'edit' ] as $deniedAction ) {
+	$calls = 0;
+	$scope = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $user, $action, &$result ) use ( $guardedParent, $deniedAction, &$calls ): bool {
+			if ( $action === $deniedAction && $title->equals( $guardedParent ) ) {
+				$calls++;
+				$result = 'badaccess-group0';
+				return false;
+			}
+			return true;
+		} );
+	try {
+		$createGuardedChild( $deniedAction, (string)$guardedId );
+		check( $calls > 0, 'Automatic edit checks parent ' . $deniedAction . ' permission' );
+	} finally {
+		$scope = null;
+	}
+	same( $guardedText, $services->getWikiPageFactory()->newFromTitle( $guardedParent )->getContent( SlotRecord::MAIN )->getText(),
+		'Denied ' . $deniedAction . ' permission leaves parent unchanged' );
+}
+$createGuardedChild( 'allowed', (string)$guardedId );
+check( str_contains( $services->getWikiPageFactory()->newFromTitle( $guardedParent )->getContent( SlotRecord::MAIN )->getText(),
+	'Wikidebates guarded child allowed' ), 'Restoring both permissions allows normal automatic linking' );
+echo "OK: exact parent identity and actual read/edit authorization\n";
