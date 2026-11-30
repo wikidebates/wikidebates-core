@@ -444,7 +444,7 @@
 	"wikidebates-addargument-occupied": "Ce titre est déjà utilisé ou ne peut pas être vérifié.",
 	"wikidebates-addargument-similar": "Arguments similaires",
 	"wikidebates-addargument-invalid-title": "Ce titre ne peut pas être utilisé pour un argument.",
-	"wikidebates-addargument-attach": "Ajouter",
+	"wikidebates-addargument-attach": "Ajouter cet argument",
 	"wikidebates-addargument-attach-label": "Ajouter l’argument « $1 » à la page parente",
 	"wikidebates-addargument-login": "Connectez-vous pour ajouter directement un argument existant.",
 	"wikidebates-addargument-bad-token": "La session a expiré ou la demande n’est pas valide. Rechargez la page.",
@@ -459,5 +459,16 @@
 	"wikidebates-addargument-form-unavailable": "Le formulaire de création d’argument est indisponible ou ne correspond pas au modèle attendu.",
 	"wikidebates-addargument-creation-conflict": "La création a été refusée : le titre ou le contexte a changé. Aucun argument existant n’a été modifié.",
 	"wikidebates-addargument-back": "Retour à la recherche d’arguments",
-	"wikidebates-addargument-cancel": "Annuler et revenir à la page parente"
+	"wikidebates-addargument-cancel": "Annuler",
+	"wikidebates-addargument-intro": "Avant de créer un argument, vérifiez s’il existe déjà sur Wikidébats. Vous pourrez alors le réutiliser directement.",
+	"wikidebates-addargument-parent-label": "Page parente",
+	"wikidebates-addargument-relation-label": "Type de relation",
+	"wikidebates-addargument-placeholder": "Saisissez le titre de l’argument",
+	"wikidebates-addargument-help": "Formulez l’argument en une phrase. Les suggestions apparaissent automatiquement pendant une pause dans la saisie.",
+	"wikidebates-addargument-short": "Pour vérifier un titre court, utilisez le bouton « Rechercher ».",
+	"wikidebates-addargument-self": "Un argument ne peut pas être ajouté à lui-même.",
+	"wikidebates-addargument-exact-detail": "Réutilisez cet argument sans créer de nouvelle page.",
+	"wikidebates-addargument-similar-detail": "Vérifiez si l’un de ces arguments exprime la même idée. Sinon, vous pouvez créer un nouvel argument.",
+	"wikidebates-addargument-no-results-detail": "Vous pouvez poursuivre la création de votre argument.",
+	"wikidebates-addargument-search-failed-detail": "Vous pouvez poursuivre la création : le titre exact sera de nouveau vérifié."
 }

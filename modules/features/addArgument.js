@@ -26,10 +26,37 @@
 		}
 	}
 
-	function paragraph( key ) {
-		const p = document.createElement( 'p' );
-		p.textContent = mw.msg( 'wikidebates-addargument-' + key );
-		results.replaceChildren( p );
+	function message( key ) {
+		return mw.msg( 'wikidebates-addargument-' + key );
+	}
+
+	function element( tag, className, text ) {
+		const node = document.createElement( tag );
+		node.className = className;
+		if ( text !== undefined ) {
+			node.textContent = text;
+		}
+		return node;
+	}
+
+	function setState( state ) {
+		form.dataset.state = state;
+		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
+	}
+
+	function status( state ) {
+		setState( state );
+		if ( state === 'idle' ) {
+			results.replaceChildren();
+			return;
+		}
+		const panel = element( 'div', 'wk-addargument__status' );
+		panel.dataset.state = state;
+		panel.appendChild( element( 'p', 'wk-addargument__status-title', message( state ) ) );
+		if ( [ 'exact', 'similar', 'no-results', 'search-failed' ].includes( state ) ) {
+			panel.appendChild( element( 'p', 'wk-addargument__status-detail', message( state + '-detail' ) ) );
+		}
+		results.replaceChildren( panel );
 	}
 
 	function render( data, value ) {
@@ -39,32 +66,27 @@
 		if ( create ) {
 			create.disabled = data.status !== 'missing';
 		}
-		if ( data.status === 'invalid-title' ) {
-			results.replaceChildren();
-			return;
-		}
-		paragraph( data.status === 'exact' ? 'exact' :
+		status( data.status === 'exact' ? ( data.exact ? 'exact' : 'self' ) :
 			data.status === 'occupied' ? 'occupied' :
+			data.status === 'invalid-title' ? 'invalid-title' :
 			!data.searchAvailable ? 'search-failed' :
 			data.similar.length ? 'similar' : 'no-results' );
 		const items = data.exact ? [ data.exact ] : data.similar;
 		if ( items.length ) {
-			const list = document.createElement( 'ul' );
+			const list = element( 'ul', 'wk-addargument__list' );
 			items.forEach( ( item ) => {
-				const li = document.createElement( 'li' );
-				const a = document.createElement( 'a' );
-				a.textContent = item.title;
+				const li = element( 'li', 'wk-addargument__candidate' );
+				const a = element( 'a', 'wk-addargument__candidate-title', item.title );
 				a.href = mw.util.getUrl( item.title );
 				li.appendChild( a );
 				if ( attach && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
-					const button = document.createElement( 'button' );
+					const button = element( 'button', 'wk-addargument__button wk-addargument__button--candidate', message( 'attach' ) );
 					button.type = 'submit';
 					button.setAttribute( 'form', attach.id );
 					button.name = 'child';
 					button.value = item.selection;
-					button.textContent = mw.msg( 'wikidebates-addargument-attach' );
 					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
-					li.append( ' ', button );
+					li.appendChild( button );
 				}
 				list.appendChild( li );
 			} );
@@ -85,10 +107,13 @@
 			attach.elements.q.value = value;
 		}
 		// Never leave actionable candidates from the previous title visible.
-		results.replaceChildren();
+		status( 'idle' );
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
-		if ( composing || value.length < 15 || words.length < 3 ) {
-			results.replaceChildren();
+		if ( composing || !value ) {
+			return;
+		}
+		if ( value.length < 15 || words.length < 3 ) {
+			status( 'short' );
 			return;
 		}
 		const current = generation;
@@ -97,7 +122,7 @@
 				render( cache.get( value ), value );
 				return;
 			}
-			paragraph( 'searching' );
+			status( 'searching' );
 			request = api.get( {
 				action: 'wikidebatesargumentcandidates',
 				parent: form.elements.parent.value,
@@ -112,7 +137,7 @@
 				request = null;
 				const data = response.wikidebatesargumentcandidates;
 				if ( !data || !Array.isArray( data.similar ) ) {
-					paragraph( 'search-failed' );
+					status( 'search-failed' );
 					return;
 				}
 				if ( data.searchAvailable ) {
@@ -125,14 +150,21 @@
 			} ).fail( () => {
 				if ( current === generation ) {
 					request = null;
-					paragraph( 'search-failed' );
+					status( 'search-failed' );
 				}
 			} );
 		}, 700 );
 	}
+	if ( create && !input.value.trim() ) {
+		create.disabled = true;
+	}
 	input.addEventListener( 'compositionstart', () => {
 		composing = true;
 		stop();
+		if ( reviewed ) {
+			reviewed.value = '';
+		}
+		status( 'idle' );
 	} );
 	input.addEventListener( 'compositionend', () => {
 		composing = false;

@@ -444,7 +444,7 @@
 	"wikidebates-addargument-occupied": "This title is already in use or cannot be verified.",
 	"wikidebates-addargument-similar": "Similar arguments",
 	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument.",
-	"wikidebates-addargument-attach": "Add",
+	"wikidebates-addargument-attach": "Add this argument",
 	"wikidebates-addargument-attach-label": "Add the argument \"$1\" to the parent page",
 	"wikidebates-addargument-login": "Log in to attach an existing argument directly.",
 	"wikidebates-addargument-bad-token": "The session has expired or the request is invalid. Reload the page.",
@@ -459,5 +459,16 @@
 	"wikidebates-addargument-form-unavailable": "The argument creation form is unavailable or does not match the expected template.",
 	"wikidebates-addargument-creation-conflict": "Creation was refused: the title or context changed. No existing argument was edited.",
 	"wikidebates-addargument-back": "Return to the argument search",
-	"wikidebates-addargument-cancel": "Cancel and return to the parent page"
+	"wikidebates-addargument-cancel": "Cancel",
+	"wikidebates-addargument-intro": "Before creating an argument, check whether it already exists on Wikidebates. You can then reuse it directly.",
+	"wikidebates-addargument-parent-label": "Parent page",
+	"wikidebates-addargument-relation-label": "Relationship",
+	"wikidebates-addargument-placeholder": "Enter the argument title",
+	"wikidebates-addargument-help": "Express the argument in a sentence. Suggestions appear automatically when you pause typing.",
+	"wikidebates-addargument-short": "Use the Search button to check a short title.",
+	"wikidebates-addargument-self": "An argument cannot be added to itself.",
+	"wikidebates-addargument-exact-detail": "Reuse this argument without creating a new page.",
+	"wikidebates-addargument-similar-detail": "Check whether one of these arguments expresses the same idea. Otherwise, you can create a new argument.",
+	"wikidebates-addargument-no-results-detail": "You can continue creating your argument.",
+	"wikidebates-addargument-search-failed-detail": "You can continue creating: the exact title will be checked again."
 }

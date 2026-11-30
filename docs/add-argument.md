@@ -120,3 +120,13 @@ a separate improvement, not a prerequisite for this lexical first release.
 
 No schema migration, SMW or Lua dependency is introduced. PageForms remains
 the existing creation form provider, not a new extension dependency.
+
+## Interface
+
+The special page uses a scoped ResourceLoader stylesheet loaded separately from
+JavaScript, a linked parent context, a labeled title field, status panels and
+identity-bound candidate actions. Native skin color tokens support light and
+dark modes. The result states and markup agree between server rendering and
+live updates, including short and invalid titles. The GET form and separate
+CSRF-protected POST form still work without JavaScript. No search algorithm,
+transaction, attachment or creation logic is changed.

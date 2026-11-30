@@ -23,6 +23,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$out = $this->getOutput();
 		$out->setRobotPolicy( 'noindex,nofollow' );
 		$out->enableClientCache( false );
+		$out->addModuleStyles( 'ext.wikidebates.addArgument.styles' );
 		$request = $this->getRequest();
 		$parentId = $request->getInt( 'parent' );
 		$type = $request->getText( 'relation' );
@@ -35,7 +36,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				$out->redirect( $attachment['parent']['title']->getLocalURL(), '303' );
 				return;
 			}
-			$notice = Html::element( 'p', [ 'class' => 'error', 'role' => 'alert' ],
+			$notice = Html::element( 'p', [ 'class' => 'wk-addargument__notice wk-addargument__notice--error', 'role' => 'alert' ],
 				$this->msg( 'wikidebates-addargument-' . $attachment['status'] )->text() );
 			if ( isset( $attachment['detail'] ) ) {
 				$notice .= Html::element( 'p', [], $attachment['detail'] );
@@ -43,7 +44,9 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		}
 		$parent = ArgumentCandidates::parent( $this->getContext(), $parentId, $type );
 		if ( $parent === null ) {
-			$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-invalid-context' )->text() ) );
+			$out->addHTML( Html::rawElement( 'div', [ 'class' => 'wk-addargument' ],
+				Html::element( 'p', [ 'class' => 'wk-addargument__notice wk-addargument__notice--error', 'role' => 'alert' ],
+					$this->msg( 'wikidebates-addargument-invalid-context' )->text() ) ) );
 			return;
 		}
 		$query = trim( $request->getText( 'q' ) );
@@ -62,7 +65,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 					return;
 				}
 				if ( !in_array( $handoff['status'], [ 'exact', 'occupied', 'invalid-title' ], true ) ) {
-					$notice .= Html::element( 'p', [ 'class' => 'error', 'role' => 'alert' ],
+					$notice .= Html::element( 'p', [ 'class' => 'wk-addargument__notice wk-addargument__notice--error', 'role' => 'alert' ],
 						$this->msg( 'wikidebates-addargument-' . $handoff['status'] )->text() );
 				}
 				// Recompute on a race: display the newly existing candidate.
@@ -72,72 +75,108 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		if ( $result === null && $query !== '' ) {
 			$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
 		}
-		$out->addHTML( $notice );
+		$state = $result === null ? 'idle' : self::resultState( $result );
+		$context = Html::element( 'p', [ 'class' => 'wk-addargument__intro' ],
+			$this->msg( 'wikidebates-addargument-intro' )->text() )
+			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__context' ],
+				Html::rawElement( 'div', [ 'class' => 'wk-addargument__parent' ],
+					Html::element( 'span', [ 'class' => 'wk-addargument__meta' ],
+						$this->msg( 'wikidebates-addargument-parent-label' )->text() )
+					. Html::element( 'a', [ 'href' => $parent['title']->getLocalURL() ],
+						$parent['title']->getPrefixedText() ) )
+				. Html::rawElement( 'div', [ 'class' => 'wk-addargument__relation' ],
+					Html::element( 'span', [ 'class' => 'wk-addargument__meta' ],
+						$this->msg( 'wikidebates-addargument-relation-label' )->text() )
+					. Html::element( 'span', [ 'class' => 'wk-addargument__relation-name' ], $type ) ) );
 		if ( !$this->getUser()->isRegistered() ) {
-			$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-login' )->text() ) );
+			$notice .= Html::element( 'p', [ 'class' => 'wk-addargument__notice' ],
+				$this->msg( 'wikidebates-addargument-login' )->text() );
 		}
-		$out->addHTML( Html::element( 'p', [],
-			$this->msg( 'wikidebates-addargument-parent', $parent['title']->getPrefixedText() )->text() ) );
-		$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-context', $type )->text() ) );
 		$fields = Html::hidden( 'title', $this->getPageTitle()->getPrefixedText() )
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
 			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
-			. Html::element( 'label', [ 'for' => 'wk-addargument-query' ],
+			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__label' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
-			. Html::element( 'input', [
-				'id' => 'wk-addargument-query', 'name' => 'q', 'type' => 'search',
-				'value' => $query, 'maxlength' => 255, 'required' => true,
-			] )
-			. Html::element( 'button', [ 'type' => 'submit' ], $this->msg( 'wikidebates-addargument-search' )->text() )
-			. ' ' . Html::element( 'button', [
-				'id' => 'wk-addargument-create', 'type' => 'submit', 'name' => 'intent', 'value' => 'create',
-				'class' => 'mw-ui-button mw-ui-progressive',
-				'disabled' => $result !== null && $result['status'] !== 'missing',
-			], $this->msg( 'wikidebates-addargument-create' )->text() );
-		$out->addHTML( Html::rawElement( 'form', [
-			'id' => 'wk-addargument-form', 'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
-		], $fields ) );
+			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
+				Html::element( 'input', [
+					'id' => 'wk-addargument-query', 'name' => 'q', 'type' => 'search',
+					'class' => 'wk-addargument__input',
+					'value' => $query, 'maxlength' => 255, 'required' => true,
+					'placeholder' => $this->msg( 'wikidebates-addargument-placeholder' )->text(),
+					'aria-describedby' => 'wk-addargument-help',
+					'autocomplete' => 'off',
+				] )
+				. Html::element( 'button', [ 'type' => 'submit', 'class' => 'wk-addargument__button' ],
+					$this->msg( 'wikidebates-addargument-search' )->text() ) )
+			. Html::element( 'p', [ 'id' => 'wk-addargument-help', 'class' => 'wk-addargument__help' ],
+				$this->msg( 'wikidebates-addargument-help' )->text() )
+			. Html::rawElement( 'div', [
+				'id' => 'wk-addargument-results', 'class' => 'wk-addargument__results',
+				'aria-live' => 'polite', 'aria-busy' => 'false',
+			], $result === null ? '' : $this->results( $result, $state ) )
+			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__actions' ],
+				Html::element( 'a', [
+					'href' => $parent['title']->getLocalURL(), 'class' => 'wk-addargument__cancel',
+				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
+				. Html::element( 'button', [
+					'id' => 'wk-addargument-create', 'type' => 'submit', 'name' => 'intent', 'value' => 'create',
+					'class' => 'wk-addargument__button wk-addargument__button--primary wk-addargument__create',
+					'disabled' => $result !== null && $result['status'] !== 'missing',
+				], $this->msg( 'wikidebates-addargument-create' )->text() ) );
+		$body = $context . $notice . Html::rawElement( 'form', [
+			'id' => 'wk-addargument-form', 'class' => 'wk-addargument__form', 'data-state' => $state,
+			'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
+		], $fields );
+		// A separate POST form retains CSRF and the selected revision identity.
+		// Candidate buttons use its explicit form attribute, not the GET form.
 		if ( $this->getUser()->isRegistered() ) {
 			$token = ( new CsrfTokenSet( $request ) )->getToken()->toString();
-			$out->addHTML( Html::rawElement( 'form', [
+			$body .= Html::rawElement( 'form', [
 				'id' => 'wk-addargument-attach', 'method' => 'post', 'action' => $this->getPageTitle()->getLocalURL(),
 			], Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
 				. Html::hidden( 'intent', 'attach' ) . Html::hidden( 'wpEditToken', $token )
-				. Html::hidden( 'q', $query ) ) );
+				. Html::hidden( 'q', $query ) );
 		}
-		$results = $result === null ? '' : $this->results( $result );
-		$out->addHTML( Html::rawElement( 'div', [ 'id' => 'wk-addargument-results', 'aria-live' => 'polite' ], $results ) );
-
-		$out->addHTML( Html::rawElement( 'p', [], Html::element( 'a', [
-			'href' => $parent['title']->getLocalURL(),
-		], $this->msg( 'wikidebates-addargument-cancel' )->text() ) ) );
+		$out->addHTML( Html::rawElement( 'div', [ 'class' => 'wk-addargument' ], $body ) );
 		$out->addModules( 'ext.wikidebates.addArgument' );
 	}
 
-	private function results( array $result ): string {
-		$key = match ( $result['status'] ) {
-			'exact' => 'wikidebates-addargument-exact',
-			'occupied' => 'wikidebates-addargument-occupied',
-			'invalid-title' => 'wikidebates-addargument-invalid-title',
-			default => !$result['searchAvailable'] ? 'wikidebates-addargument-search-failed' :
-				( $result['similar'] ? 'wikidebates-addargument-similar' : 'wikidebates-addargument-no-results' )
+	private static function resultState( array $result ): string {
+		return match ( $result['status'] ) {
+			'exact' => $result['exact'] ? 'exact' : 'self',
+			'occupied' => 'occupied',
+			'invalid-title' => 'invalid-title',
+			default => !$result['searchAvailable'] ? 'search-failed' :
+				( $result['similar'] ? 'similar' : 'no-results' )
 		};
-		$html = Html::element( 'p', [], $this->msg( $key )->text() );
+	}
+
+	/** Keep state names, classes and message keys aligned with addArgument.js. */
+	private function results( array $result, string $state ): string {
+		$status = Html::element( 'p', [ 'class' => 'wk-addargument__status-title' ],
+			$this->msg( 'wikidebates-addargument-' . $state )->text() );
+		if ( in_array( $state, [ 'exact', 'similar', 'no-results', 'search-failed' ], true ) ) {
+			$status .= Html::element( 'p', [ 'class' => 'wk-addargument__status-detail' ],
+				$this->msg( 'wikidebates-addargument-' . $state . '-detail' )->text() );
+		}
+		$html = Html::rawElement( 'div', [ 'class' => 'wk-addargument__status', 'data-state' => $state ], $status );
 		$items = $result['exact'] ? [ $result['exact'] ] : $result['similar'];
 		if ( $items ) {
 			$list = '';
 			foreach ( $items as $item ) {
-				$link = Html::element( 'a', [ 'href' => $item['url'] ], $item['title'] );
+				$link = Html::element( 'a', [ 'href' => $item['url'], 'class' => 'wk-addargument__candidate-title' ],
+					$item['title'] );
 				if ( $this->getUser()->isRegistered() ) {
-					$link .= ' ' . Html::element( 'button', [
+					$link .= Html::element( 'button', [
 						'type' => 'submit', 'form' => 'wk-addargument-attach', 'name' => 'child',
+						'class' => 'wk-addargument__button wk-addargument__button--candidate',
 						'value' => $item['selection'],
 						'aria-label' => $this->msg( 'wikidebates-addargument-attach-label', $item['title'] )->text(),
 					], $this->msg( 'wikidebates-addargument-attach' )->text() );
 				}
-				$list .= Html::rawElement( 'li', [], $link );
+				$list .= Html::rawElement( 'li', [ 'class' => 'wk-addargument__candidate' ], $link );
 			}
-			$html .= Html::rawElement( 'ul', [], $list );
+			$html .= Html::rawElement( 'ul', [ 'class' => 'wk-addargument__list' ], $list );
 		}
 		return $html;
 	}

@@ -32,6 +32,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 		};
 	};
 	env.run( 'modules/features/addArgument.js' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true, 'An empty title disables creation with JavaScript' );
 	function type( value ) {
 		input.value = value;
 		input.dispatchEvent( new window.Event( 'input' ) );
@@ -51,6 +52,8 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( timers.size, 1 );
 	fireTimer();
 	assert.equal( requests.length, 1 );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'searching' );
+	assert.equal( results.getAttribute( 'aria-busy' ), 'true' );
 	type( 'A third possible argument' );
 	assert.equal( requests[ 0 ].request.aborted, true );
 	reply( 0, 'Stale argument', '4:5' );
@@ -58,6 +61,10 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	fireTimer();
 	reply( 1, 'Existing argument', '20:30' );
 	const button = results.querySelector( 'button' );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact' );
+	assert.equal( results.getAttribute( 'aria-busy' ), 'false' );
+	assert.ok( button.closest( '.wk-addargument__candidate' ) );
+	assert.equal( results.querySelector( '.wk-addargument__candidate-title' ).textContent, 'Existing argument' );
 	assert.equal( button.name, 'child' );
 	assert.equal( button.value, '20:30' );
 	assert.equal( button.form.id, 'wk-addargument-attach' );
@@ -69,4 +76,36 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	assert.equal( results.querySelector( 'button' ), null );
 	assert.equal( timers.size, 0 );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'short' );
+	type( 'An invalid argument title' );
+	fireTimer();
+	requests[ 2 ].deferred.resolve( {
+		wikidebatesargumentcandidates: { status: 'invalid-title', similar: [], searchAvailable: true }
+	} );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'invalid-title' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true );
+	type( 'Another potential argument title' );
+	fireTimer();
+	requests[ 3 ].deferred.resolve( {
+		wikidebatesargumentcandidates: { status: 'missing', similar: [
+			{ title: 'A related argument', selection: '21:31' }
+		], searchAvailable: true }
+	} );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'similar' );
+	assert.equal( results.querySelectorAll( '.wk-addargument__candidate' ).length, 1 );
+	assert.equal( input.form.dataset.state, 'similar' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
+	type( 'An entirely different argument' );
+	fireTimer();
+	requests[ 4 ].deferred.resolve( {
+		wikidebatesargumentcandidates: { status: 'missing', similar: [], searchAvailable: true }
+	} );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'no-results' );
+	assert.equal( results.querySelector( 'button' ), null );
+	type( 'A failed search query' );
+	fireTimer();
+	requests[ 5 ].deferred.reject();
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'search-failed' );
+	assert.equal( results.getAttribute( 'aria-busy' ), 'false' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 } );

@@ -623,7 +623,19 @@
 				"wikidebates-addargument-occupied",
 				"wikidebates-addargument-similar",
 				"wikidebates-addargument-attach",
-				"wikidebates-addargument-attach-label"
+				"wikidebates-addargument-attach-label",
+				"wikidebates-addargument-invalid-title",
+				"wikidebates-addargument-self",
+				"wikidebates-addargument-short",
+				"wikidebates-addargument-exact-detail",
+				"wikidebates-addargument-similar-detail",
+				"wikidebates-addargument-no-results-detail",
+				"wikidebates-addargument-search-failed-detail"
+			]
+		},
+		"ext.wikidebates.addArgument.styles": {
+			"styles": [
+				"features/addArgument.css"
 			]
 		}
 	},
