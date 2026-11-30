@@ -25,7 +25,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
  */
 final class ArgumentMapCache {
 	private const FORMAT = 5;
-	private const MAX_TTL = 3600;
+	private const MAX_TTL = 86400;
 	/** Request-local recursion guard, never shared across requests. */
 	private static array $building = [];
 
@@ -112,7 +112,7 @@ final class ArgumentMapCache {
 	/**
 	 * A map embedded in another page is a transclusion dependency, not just
 	 * a link. Preserve the target and its template revisions in ParserOutput.
-	 * The compact cache's one-hour storage cap does not shorten page lifetime.
+	 * The compact cache's storage cap does not shorten page lifetime.
 	 */
 	public static function registerDependencies(Parser $parser, array $result): void {
 		if ($result['status'] !== 'candidate') {

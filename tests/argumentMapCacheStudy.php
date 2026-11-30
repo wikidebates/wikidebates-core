@@ -34,7 +34,9 @@ function fsArgumentMapCacheStudy(): array {
 		new \Psr\Log\NullLogger(), $services->getTitleFactory(), $services->getWikiPageFactory(),
 		$services->getGlobalIdGenerator());
 	$report = ['backend' => get_class($backend), 'cases' => []];
-	$production = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
+	$wan = new WANObjectCache(['cache' => $backend]);
+	$production = new ArgumentMapCache($wan, $parserCache);
+	$report['short_parser_validity'] = fsArgumentMapShortParserValidity($production, $wan, $parserCache);
 	$report['native_cache_lifecycle'] = fsNativeArgumentMapCacheLifecycle($production);
 	$report['retired_storage_consumer'] = fsArgumentMapWithoutStoredFields($production);
 	foreach (['fr', 'en'] as $lang) {
@@ -140,6 +142,38 @@ function fsArgumentMapCacheStudy(): array {
 		}
 	}
 	return $report;
+}
+
+
+/** An existing short-lived ParserOutput must not acquire 24 hours of validity. */
+function fsArgumentMapShortParserValidity(ArgumentMapCache $cache, WANObjectCache $wan,
+	ParserCache $parserCache): array {
+	$services = MediaWikiServices::getInstance();
+	$title = Title::newFromText('WD FS map short parser validity');
+	$source = '{{#debate:render|lang=en|topic=Short validity|pro-arguments=WD FS short item⟬Short label⟬⟭}}';
+	fsSave($title->getPrefixedText(), $source);
+	fsFlush();
+	$identity = AnonymousCacheSafety::forTitle($title);
+	$page = $services->getPageStore()->getPageById($identity['pageId'], IDBAccessObject::READ_LATEST);
+	$options = ParserOptions::newFromAnon();
+	$output = $services->getParserFactory()->create()
+		->parse($source, $title, $options, true, true, $identity['revisionId']);
+	$output->setCacheTime(wfTimestampNow());
+	$output->setCacheRevisionId($identity['revisionId']);
+	$output->updateCacheExpiry(120);
+	$parserCache->save($output, $page, $options);
+	$result = $cache->read($title);
+	same('candidate', $result['status'], 'Short-lived parser output still yields a map');
+	same('parser-cache', $result['origin'], 'Read the actual short-lived ParserCache entry');
+	check($result['ttl'] > 0 && $result['ttl'] <= 120, 'Projection inherits remaining parser validity');
+	$format = (new ReflectionClass(ArgumentMapCache::class))->getConstant('FORMAT');
+	$key = $wan->makeKey('wd-map-lists', $format, $identity['pageId'], $identity['revisionId'],
+		$identity['fingerprint'], $services->getMainConfig()->get('CacheEpoch'));
+	$value = $wan->get($key, $ttl);
+	check(is_array($value) && $ttl > 0 && $ttl <= $result['ttl'] + 1,
+		'Stored WAN TTL is limited by the actual short parser validity');
+	same('wan', $cache->read($title)['origin'], 'Short-lived map is reusable while valid');
+	return ['parser_remaining_s' => $result['ttl'], 'wan_ttl_s' => $ttl];
 }
 
 
