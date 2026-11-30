@@ -34,3 +34,15 @@ Aucun changement PHP, SQL, SMW, politique de cache serveur, `NOCACHE`,
 configuration PHP 8.4 ou procédure de déploiement. Après fusion, le
 `git pull --ff-only origin main` habituel dans `extensions/Wikidebates`
 suffit à installer ce changement de JavaScript.
+
+## Réutilisation immédiate d'une carte en cours
+
+Le délai de 140 ms reste inchangé pour toute nouvelle requête. Si la même
+carte (requête et langue exactes) est déjà active dans le pool, un nouveau
+survol s'abonne immédiatement à sa promesse : aucune requête, promotion ou
+prélecture supplémentaire. La réponse ne subit donc pas une seconde attente
+si elle arrive pendant ces 140 ms. Le cache HTML de 60 secondes reste
+synchrone, les réponses périmées restent filtrées par le jeton du survol.
+Les tests jsdom immobilisent volontairement le minuteur pour vérifier la
+réutilisation immédiate, la sortie rapide et l'isolation des langues. Ce
+sont des tests fonctionnels, pas des mesures de latence sur navigateur réel.
