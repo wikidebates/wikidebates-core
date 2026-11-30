@@ -231,3 +231,12 @@ des relations JSON-LD `about`/`mentions` partage désormais le même algorithme.
 Les différences métier restent explicites aux appels : préfixes des ancres,
 portail Argument/Débat, trois premiers mots-clés pour un argument et deux pour
 un débat. Aucun cache, réglage, contrat figé ni repli sémantique n'est modifié.
+
+## Cache d'encodage des cartes
+
+Le FIFO de 2 000 entrées mémorisait l'encodage du titre courant, identique
+pour toutes les cartes de parenté d'un même argument. Une seule paire
+entrée/résultat, réinitialisée à chaque rendu, remplace ce FIFO. Le contrat
+`QUERY` et les octets des attributs HTML restent inchangés. La méthode de
+construction des cartes porte désormais un nom PHP sans référence à Lua.
+Les caches de résultats sémantiques et de cartes complètes restent inchangés.
