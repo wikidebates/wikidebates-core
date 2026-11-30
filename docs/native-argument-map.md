@@ -182,13 +182,16 @@ correspondances exactes et deux listes équivalentes, avec carte strictement
 identique. Les 30 570 observations historiques sont ainsi couvertes par
 les deux campagnes successives (pas un instantané atomique).
 
-Les modèles FR Résultat de recherche et Carte des arguments doivent
-produire une enveloppe hover-map. Débat répertorié appelle déjà le second
-modèle : conserver son comptage et ses variables. Les attributs contextuels
-restent data-argument/data-debate, encodés en QUERY. L'ancien paramètre de
-position n'est pas consommé par le JavaScript natif. Vérifier les pages
-transcluant ces modèles et le HTML Vector après modification. Un compteur
-de transclusions nul ne suffit pas à exclure un consommateur dynamique.
+Les modèles FR Résultat de recherche, Débat répertorié et Carte des arguments
+ne sont plus des dépendances de l'extension. Identifier et retirer leurs
+transclusions restantes, sans perdre les fonctions utiles des pages appelantes
+(notamment le comptage et les variables de Débat répertorié), plutôt que
+maintenir des modèles de compatibilité. Le HTML natif utilise hover-map et
+les attributs contextuels data-argument/data-debate encodés en QUERY.
+La clé wk-tpl-hover-map et le sélecteur d'initialisation hover-link sont
+retirés ; les survols Wikipedia restent inchangés. Vérifier les pages
+appelantes et les survols Vector avant de supprimer les modèles sur les wikis.
+Un compteur de transclusions nul ne suffit pas à exclure un consommateur dynamique.
 
 Le nouveau BenchmarkArgumentMap mesure le vrai lecteur natif :
 
