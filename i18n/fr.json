@@ -425,5 +425,6 @@
 	"wikidebates-debate-portal-invalid-filter": "Filtre du portail des débats invalide.",
 	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible.",
 	"wikidebates-debate-portal-topic-label": "Sujet",
-	"wikidebates-debate-portal-topic-separator": " :"
+	"wikidebates-debate-portal-topic-separator": " :",
+	"wikidebates-debate-portal-without-topic": "Sans sujet"
 }

@@ -425,5 +425,6 @@
 	"wikidebates-debate-portal-invalid-filter": "Error for an invalid category filter.",
 	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
 	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
-	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message."
+	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message.",
+	"wikidebates-debate-portal-without-topic": "Heading for the final alphabetic group in the debate portal, containing debates with no recorded topic."
 }
