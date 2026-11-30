@@ -240,6 +240,26 @@ final class ArgumentMapStorageStudy {
 		return 'exact';
 	}
 
+	/**
+	 * Native storage is an ordered list, not the historical serialized string.
+	 * Require exact full-map markup and identical decoded items in both columns.
+	 * Keep byte-exact and equivalent results distinct in audit reports.
+	 */
+	public static function compareNative(array $properties, array $candidate, array $observation): string {
+		$status = self::compareSource($properties, $candidate, $observation);
+		if (!in_array($status, ['different-left', 'different-right'], true) ||
+			$observation['status'] !== 'exact') {
+			return $status;
+		}
+		$fields = self::differences($properties, $candidate, $observation);
+		foreach (['left', 'right'] as $side) {
+			if ($fields[$side]['status'] !== 'exact' && ($fields[$side]['same_ordered_items'] ?? false) !== true) {
+				return $status;
+			}
+		}
+		return 'equivalent-ordered-items';
+	}
+
 	/** Compare every field, not just the first mismatch. Bounded Unicode-safe diagnostic. */
 	public static function differences(array $properties, array $candidate, array $observation): array {
 		if ($candidate['status'] !== 'candidate' || $candidate['kind'] !== $observation['kind'] ||
