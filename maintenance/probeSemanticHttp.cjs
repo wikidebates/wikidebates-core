@@ -1,18 +1,19 @@
 'use strict';
 
-// Read-only HTTP cache probe for a staging wiki. No MediaWiki edits, purges,
-// cookies or authentication. Requires Node.js 20+.
+// Bounded anonymous HTTP observations; freshness comparisons require staging.
+// No MediaWiki edits, purges, cookies or authentication. Requires Node.js 20+.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 const SURFACE_NAMES = ['vector', 'minerva', 'fragment_vector', 'fragment_minerva'];
+const DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
 
 function parseOptions(args) {
 	const allowed = new Set([
 		'base', 'title', 'script-path', 'iterations', 'expect-html',
 		'expect-fragment', 'baseline', 'out', 'require-changed',
-		'surfaces', 'delay-ms'
+		'surfaces', 'delay-ms', 'html-route'
 	]);
 	const input = {};
 	for (const item of args) {
@@ -43,6 +44,13 @@ function parseOptions(args) {
 		scriptPath.split('/').includes('..') || scriptPath.endsWith('/')) {
 		throw new Error('--script-path must be an absolute simple path, e.g. /w.');
 	}
+	const htmlRoute = input['html-route'] ?? 'index';
+	if (!['index', 'canonical'].includes(htmlRoute)) {
+		throw new Error('--html-route must be index or canonical.');
+	}
+	if (htmlRoute === 'canonical' && input.title.replace(/ /g, '_').split('/').some(part => part === '.' || part === '..')) {
+		throw new Error('Dot segments are not supported in canonical titles.');
+	}
 	const iterations = input.iterations === undefined ? 2 : Number(input.iterations);
 	if (!Number.isInteger(iterations) || iterations < 1 || iterations > 4) {
 		throw new Error('--iterations must be 1..4.');
@@ -71,6 +79,7 @@ function parseOptions(args) {
 		base: base.origin,
 		title: input.title,
 		scriptPath,
+		htmlRoute,
 		iterations,
 		surfaces,
 		delayMs,
@@ -88,14 +97,20 @@ function makeSurfaces(options) {
 	const apiUrl = new URL(base + options.scriptPath + '/api.php');
 	const surfaces = [];
 	for (const skin of ['vector', 'minerva']) {
-		const page = new URL(pageUrl);
-		page.searchParams.set('title', options.title);
-		page.searchParams.set('useskin', skin);
+		const canonical = options.htmlRoute === 'canonical';
+		const page = canonical
+			? new URL(base + '/wiki/' + options.title.replace(/ /g, '_').split('/').map(encodeURIComponent).join('/'))
+			: new URL(pageUrl);
+		if (!canonical) {
+			page.searchParams.set('title', options.title);
+			page.searchParams.set('useskin', skin);
+		}
 		surfaces.push({
 			name: skin,
 			url: page,
 			api: false,
-			userAgent: skin === 'minerva' ? MOBILE_UA : null
+			canonical,
+			userAgent: skin === 'minerva' ? MOBILE_UA : (canonical ? DESKTOP_UA : null)
 		});
 		const api = new URL(apiUrl);
 		api.searchParams.set('action', 'wikidebatesreading');
@@ -113,14 +128,43 @@ function makeSurfaces(options) {
 	return surfaces.filter(surface => !options.surfaces || options.surfaces.includes(surface.name));
 }
 
-async function fetchSurface(surface, origin, fetchFn) {
+function elapsed(start, now) {
+	return Math.round((now() - start) * 1000) / 1000;
+}
+
+function timingSummary(samples) {
+	const median = key => {
+		const values = samples.map(sample => sample[key]).sort((a, b) => a - b);
+		const middle = Math.floor(values.length / 2);
+		return values.length === 0 ? null : Math.round(
+			(values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2) * 1000
+		) / 1000;
+	};
+	return {
+		sample_count: samples.length,
+		headers_median_ms: median('headers_ms'),
+		total_median_ms: median('total_ms')
+	};
+}
+
+function observedSkin(html) {
+	const body = html.match(/<body\b[^>]*>/i)?.[0];
+	const classes = body?.match(/\bclass\s*=\s*["']([^"']*)["']/i)?.[1];
+	const skin = classes?.split(/\s+/).find(name => /^skin-(vector(?:-2022|-legacy)?|minerva)$/.test(name));
+	return skin ? skin.slice(5) : null;
+}
+
+async function fetchSurface(surface, origin, fetchFn, now) {
+	const started = now();
+	const signal = AbortSignal.timeout(20000);
 	let url = surface.url;
 	let response;
+	let redirects = 0;
 	for (let redirect = 0; redirect <= 3; redirect++) {
 		response = await fetchFn(url, {
 			method: 'GET',
 			redirect: 'manual',
-			signal: AbortSignal.timeout(20000),
+			signal,
 			headers: {
 				'accept': surface.api ? 'application/json' : 'text/html',
 				...(surface.userAgent ? { 'user-agent': surface.userAgent } : {})
@@ -128,13 +172,15 @@ async function fetchSurface(surface, origin, fetchFn) {
 		});
 		if (response.status >= 300 && response.status < 400) {
 			const location = response.headers.get('location');
+			await response.body?.cancel();
 			if (!location) {
 				throw new Error('Redirect without Location for ' + surface.name);
 			}
 			url = new URL(location, url);
-			if (url.origin !== origin) {
+			if (url.origin !== origin || url.username || url.password) {
 				throw new Error('Cross-origin redirect refused for ' + surface.name);
 			}
+			redirects++;
 			continue;
 		}
 		break;
@@ -142,8 +188,10 @@ async function fetchSurface(surface, origin, fetchFn) {
 	if (!response || (response.status >= 300 && response.status < 400)) {
 		throw new Error('Too many redirects for ' + surface.name);
 	}
-	if (!response.ok) {
-		const error = new Error('HTTP ' + response.status + ' for ' + surface.name);
+	const headersMs = elapsed(started, now);
+	const challenge = response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge';
+	if (!response.ok || challenge) {
+		const error = new Error('HTTP ' + response.status + (challenge ? ' challenge' : '') + ' for ' + surface.name);
 		error.status = response.status;
 		error.headers = {};
 		for (const header of ['retry-after', 'cf-ray', 'cf-cache-status', 'cf-mitigated', 'server']) {
@@ -156,6 +204,7 @@ async function fetchSurface(surface, origin, fetchFn) {
 		throw error;
 	}
 	const body = await response.text();
+	const totalMs = elapsed(started, now);
 	let html = body;
 	let source = null;
 	if (surface.api) {
@@ -172,10 +221,17 @@ async function fetchSurface(surface, origin, fetchFn) {
 		html = fragment.html;
 		source = typeof fragment.source === 'string' ? fragment.source : null;
 	}
+	const htmlSkin = surface.api ? null : observedSkin(html);
+	if (surface.canonical && (!response.headers.get('content-type')?.toLowerCase().includes('text/html') ||
+		(surface.name === 'minerva' ? htmlSkin !== 'minerva' : !htmlSkin?.startsWith('vector')))) {
+		throw new Error('Unverified HTML skin or content type for ' + surface.name);
+	}
 	const headers = {};
 	for (const header of [
 		'cache-control', 'cf-cache-status', 'age', 'x-cache',
-		'etag', 'last-modified', 'vary', 'content-type'
+		'etag', 'last-modified', 'vary', 'content-type',
+		'x-minerva-file-cache', 'x-minerva-file-cache-age', 'cdn-cache-control',
+		'cloudflare-cdn-cache-control'
 	]) {
 		const value = response.headers.get(header);
 		if (value !== null) {
@@ -186,6 +242,11 @@ async function fetchSurface(surface, origin, fetchFn) {
 		html,
 		metadata: {
 			status: response.status,
+			headers_ms: headersMs,
+			total_ms: totalMs,
+			redirects,
+			html_skin: htmlSkin,
+			native_file_cache_marker: surface.api ? null : (html.match(/<!-- Cached(?:\/compressed)? (\d{14}) -->\s*<\/html>\s*$/i)?.[1] ?? null),
 			sha256: crypto.createHash('sha256').update(html).digest('hex'),
 			bytes: Buffer.byteLength(html),
 			source,
@@ -196,10 +257,13 @@ async function fetchSurface(surface, origin, fetchFn) {
 
 async function runProbe(options, overrides = {}) {
 	const fetchFn = overrides.fetchFn || fetch;
+	const now = overrides.now || (() => performance.now());
 	const baseline = overrides.baselineReport ||
 		(options.baseline ? JSON.parse(fs.readFileSync(options.baseline, 'utf8')) : null);
-	if (baseline && (baseline.title !== options.title || baseline.base !== options.base)) {
-		throw new Error('Baseline title or site origin does not match this probe.');
+	const htmlRoute = options.htmlRoute ?? 'index';
+	if (baseline && (baseline.title !== options.title || baseline.base !== options.base ||
+		(baseline.html_route ?? 'index') !== htmlRoute)) {
+		throw new Error('Baseline title, site origin or HTML route does not match this probe.');
 	}
 	const results = {};
 	const failures = [];
@@ -217,14 +281,14 @@ async function runProbe(options, overrides = {}) {
 			requests++;
 			let result;
 			try {
-				result = await fetchSurface(surface, options.base, fetchFn);
+				result = await fetchSurface(surface, options.base, fetchFn, now);
 			} catch (error) {
 				const diagnostic = Number.isInteger(error.status)
 					? { status: error.status, headers: error.headers || {} }
 					: { message: error.message };
 				results[surface.name] = {
 					stable: null, changed_from_baseline: null, samples,
-					last: samples.at(-1) || null, error: diagnostic
+					last: samples.at(-1) || null, timings: timingSummary(samples), error: diagnostic
 				};
 				failures.push('Request failed: ' + error.message);
 				interrupted = true;
@@ -248,7 +312,7 @@ async function runProbe(options, overrides = {}) {
 		if (options.requireChanged.includes(surface.name) && changed !== true) {
 			failures.push('Expected a changed response compared with baseline: ' + surface.name);
 		}
-		results[surface.name] = { stable, changed_from_baseline: changed, samples, last };
+		results[surface.name] = { stable, changed_from_baseline: changed, samples, last, timings: timingSummary(samples) };
 	}
 	return {
 		schema_version: 1,
@@ -256,13 +320,15 @@ async function runProbe(options, overrides = {}) {
 		base: options.base,
 		title: options.title,
 		script_path: options.scriptPath,
+		html_route: htmlRoute,
 		iterations: options.iterations,
 		surfaces: SURFACE_NAMES.filter(name => surfaces.some(surface => surface.name === name)),
 		results,
+		observations_attempted: requests,
 		interrupted,
 		passed: failures.length === 0,
 		failures,
-		note: 'Anonymous GET-only observations. A failed request stops further probing without retries; 429 diagnostics include Retry-After when supplied. Unchanged hashes do not prove freshness without controlled staging edits.'
+		note: 'Anonymous GET-only observations. A failed request stops further probing without retries; 429 diagnostics include Retry-After when supplied. Unchanged hashes do not prove freshness without controlled staging edits. Timings use a monotonic clock through final fetch headers and decoded body (including redirects, possibly reused connections); not origin CPU or curl wire TTFB. A native file-cache marker is not proof of a hit.'
 	};
 }
 

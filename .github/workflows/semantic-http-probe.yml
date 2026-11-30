@@ -1,0 +1,50 @@
+{
+	"name": "Anonymous HTTP probe unit tests",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"maintenance/probeSemanticHttp.cjs",
+				"tests/js/semantic-http-probe.test.cjs",
+				".github/workflows/semantic-http-probe.yml"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"maintenance/probeSemanticHttp.cjs",
+				"tests/js/semantic-http-probe.test.cjs",
+				".github/workflows/semantic-http-probe.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"http-probe": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false,
+						"submodules": false
+					}
+				},
+				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "24"
+					}
+				},
+				{
+					"name": "Test HTTP observations using loopback and mock responses",
+					"run": "node --test tests/js/semantic-http-probe.test.cjs"
+				}
+			]
+		}
+	}
+}

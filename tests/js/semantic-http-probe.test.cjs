@@ -162,3 +162,93 @@ test('HTTP cache probe rejects unsafe or ambiguous options', () => {
 		'--baseline=before.json', '--require-changed=minerva'
 	]), /selected surface/);
 });
+
+
+test('canonical probe observes public desktop/mobile routes, timings and cache evidence', async () => {
+	const opts = parseOptions([
+		'--base=https://example.org', '--title=Un débat / essai ?', '--html-route=canonical',
+		'--surfaces=vector,minerva', '--iterations=2'
+	]);
+	const requests = [];
+	const samples = [0, 100, 120, 200, 320, 350, 400, 450, 480, 500, 570, 600];
+	const report = await runProbe(opts, {
+		now: () => samples.shift(),
+		fetchFn: async (url, options) => {
+			requests.push({ url: String(url), headers: options.headers, method: options.method });
+			const mobile = options.headers['user-agent'].includes('Android');
+			return new Response('<html><body class="mediawiki skin-' + (mobile ? 'minerva' : 'vector-2022') +
+				'"></body>' + (mobile ? '' : '<!-- Cached/compressed 20261130160000 -->\n') + '</html>', {
+				headers: {
+					'content-type': 'text/html',
+					'cf-cache-status': 'DYNAMIC',
+					...(mobile ? { 'x-minerva-file-cache': 'HIT', 'x-minerva-file-cache-age': '42' } : {})
+				}
+			});
+		}
+	});
+	assert.equal(report.passed, true);
+	assert.equal(report.html_route, 'canonical');
+	assert.equal(report.observations_attempted, 4);
+	assert.equal(samples.length, 0);
+	assert.ok(requests.every(request => request.method === 'GET' &&
+		request.url === 'https://example.org/wiki/Un_d%C3%A9bat_/_essai_%3F' &&
+		!request.headers.cookie && !request.headers.authorization));
+	assert.equal(report.results.vector.last.html_skin, 'vector-2022');
+	assert.equal(report.results.vector.last.native_file_cache_marker, '20261130160000');
+	assert.equal(report.results.minerva.last.native_file_cache_marker, null);
+	assert.equal(report.results.minerva.last.headers['x-minerva-file-cache'], 'HIT');
+	assert.equal(report.results.minerva.last.headers['x-minerva-file-cache-age'], '42');
+	assert.deepEqual(report.results.vector.timings, {
+		sample_count: 2, headers_median_ms: 110, total_median_ms: 135
+	});
+	assert.deepEqual(report.results.minerva.timings, {
+		sample_count: 2, headers_median_ms: 60, total_median_ms: 90
+	});
+	assert.equal(report.results.vector.last.redirects, 0);
+	await assert.rejects(runProbe(opts, { baselineReport: { ...report, html_route: undefined } }), /HTML route/);
+	assert.throws(() => parseOptions([
+		'--base=https://example.org', '--title=../Example', '--html-route=canonical'
+	]), /Dot segments/);
+	assert.throws(() => parseOptions([
+		'--base=https://example.org', '--title=Example', '--html-route=unknown'
+	]), /html-route/);
+});
+
+test('probe measures same-origin redirects and refuses unexpected HTML and challenges', async () => {
+	const opts = parseOptions([
+		'--base=https://example.org', '--title=Test', '--html-route=canonical',
+		'--surfaces=vector,minerva', '--iterations=1'
+	]);
+	let requests = 0;
+	const report = await runProbe(opts, {
+		fetchFn: async () => {
+			requests++;
+			if (requests === 1) {
+				return new Response('', { status: 302, headers: { location: '/wiki/Other' } });
+			}
+			return new Response('<html><body class="skin-vector"></body></html>', {
+				headers: { 'content-type': 'text/html' }
+			});
+		}
+	});
+	assert.equal(report.passed, false, 'a mobile request returning Vector is not a valid Minerva sample');
+	assert.equal(report.results.vector.last.redirects, 1);
+	assert.ok(report.results.vector.last.headers_ms >= 0);
+	assert.ok(report.results.vector.last.total_ms >= report.results.vector.last.headers_ms);
+	assert.equal(report.results.minerva.timings.sample_count, 0);
+	assert.equal(report.results.minerva.timings.headers_median_ms, null);
+	assert.match(report.results.minerva.error.message, /Unverified HTML/);
+	assert.equal(requests, 3);
+
+	requests = 0;
+	const challenge = await runProbe(opts, {
+		fetchFn: async () => {
+			requests++;
+			return new Response('Challenge', { status: 200, headers: { 'cf-mitigated': 'challenge' } });
+		}
+	});
+	assert.equal(challenge.passed, false);
+	assert.equal(challenge.results.vector.error.status, 200);
+	assert.equal(challenge.results.vector.error.headers['cf-mitigated'], 'challenge');
+	assert.equal(requests, 1);
+});
