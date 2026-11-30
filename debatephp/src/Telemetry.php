@@ -29,11 +29,11 @@ final class Telemetry {
 	private function semanticOrigin(string $origin): string {
 		return in_array($origin, ['debate-parents', 'argument-parents', 'breadcrumb', 'cards', 'initialization', 'writes', 'other'], true) ? $origin : 'other';
 	}
-	/** read includes query + result; write measures scheduling, not deferred persistence. */
+	/** Inclusive read/query/write timings have nested phases; never sum parent and child. */
 	public function semanticFinish(string $origin, string $phase, ?int $started, bool $failed = false): void {
 		if ($started === null) { return; }
 		$origin = $this->semanticOrigin($origin);
-		$phase = in_array($phase, ['read', 'query', 'result', 'write'], true) ? $phase : 'read';
+		$phase = in_array($phase, ['read', 'query', 'result', 'write', 'store-init', 'query-build', 'query-store', 'write-prepare', 'write-parse'], true) ? $phase : 'read';
 		$duration = hrtime(true) - $started;
 		$entry = &$this->semantic[$origin][$phase];
 		$entry ??= ['calls' => 0, 'failures' => 0, 'nanoseconds' => 0, 'max_nanoseconds' => 0];
@@ -41,6 +41,19 @@ final class Telemetry {
 		$entry['failures'] += (int)$failed;
 		$entry['nanoseconds'] += $duration;
 		$entry['max_nanoseconds'] = max($entry['max_nanoseconds'], $duration);
+	}
+	/** Observe a semantic subphase without changing its return value or exception. */
+	public function measureSemantic(string $origin, string $phase, callable $operation): mixed {
+		if (!$this->profiling) { return $operation(); }
+		$started = $this->start();
+		$failed = true;
+		try {
+			$value = $operation();
+			$failed = false;
+			return $value;
+		} finally {
+			$this->semanticFinish($origin, $phase, $started, $failed);
+		}
 	}
 	public function semanticCacheHit(string $origin, string $layer): void {
 		if (!$this->profiling) { return; }
