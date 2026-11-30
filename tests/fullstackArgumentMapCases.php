@@ -467,6 +467,31 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 	same(0, $summary['errors'], 'Native audit has no read errors');
 	same(['exact' => 1], $summary['native_projection'], 'Actual candidate matches the stored full map and both lists');
 	check(!isset($records['native-projection-candidate']), 'Valid native page is certified');
+	// Use a real persisted subject and inject a candidate-only mismatch; never
+	// change the database to simulate a stale observation.
+	$record = $services->getRevisionLookup()->getRevisionByTitle($title);
+	$content = $record->getContent(\MediaWiki\Revision\SlotRecord::MAIN, \MediaWiki\Revision\RevisionRecord::FOR_PUBLIC);
+	$source = $content->getText();
+	$properties = ArgumentMapStorageStudy::snapshot(\SMW\Services\ServicesFactory::getInstance()->getStore()
+		->getSemanticData(\SMW\DataItems\WikiPage::newFromTitle($title)));
+	$observation = ArgumentMapStorageStudy::inspect($properties)[0];
+	$projectionMethod = new ReflectionMethod(AuditArgumentMapStorage::class, 'nativeProjection');
+	$candidate = $projectionMethod->invoke($audit, $source, $title, $revision);
+	same('exact', ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation),
+		'Diagnostic fixture starts with an exact native projection');
+	$candidate['map'] .= 'é';
+	$candidate['left'] .= ' -;- Diagnostic extra item';
+	$fields = ArgumentMapStorageStudy::differences($properties, $candidate, $observation);
+	same('different', $fields['map']['status'], 'Report a map mismatch');
+	same('different', $fields['left']['status'], 'Report a list mismatch independently of the map');
+	same(false, $fields['left']['same_ordered_items'], 'Report changed ordered list items');
+	same('exact', $fields['right']['status'], 'Report unchanged list');
+	check(str_ends_with($fields['map']['native_context'], 'é'), 'Unicode difference context preserves multibyte text');
+	$freshMethod = new ReflectionMethod(AuditArgumentMapStorage::class, 'freshProducer');
+	$fresh = $freshMethod->invoke($audit, $source, $title, $revision, $properties, $candidate, $observation);
+	same('observed', $fresh['status'], 'Fresh full producer yields an independent semantic snapshot');
+	same(true, $fresh['same_stored_snapshot'], 'Fresh full producer agrees with the persisted fixture');
+	same('different-map', $fresh['native_against_fresh'], 'Fresh producer detects the injected native mismatch');
 	same($before, fsStored($page), 'Private projection preserves stored semantic values');
 	same($revision, $services->getRevisionLookup()->getRevisionByTitle($title)->getId(),
 		'Private projection preserves page revision');
