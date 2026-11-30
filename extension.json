@@ -4,7 +4,7 @@
 	"author": [
 		"Wikidébats"
 	],
-	"url": "https://example.invalid/",
+	"url": "https://github.com/wikidebates/wikidebates-core",
 	"descriptionmsg": "wikidebates-desc",
 	"license-name": "GPL-3.0-or-later",
 	"type": "other",
