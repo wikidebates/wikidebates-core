@@ -10,9 +10,6 @@ use MediaWiki\Extension\DebatePHP\NativeText;
 use MediaWiki\Extension\DebatePHP\Telemetry;
 use MediaWiki\Extension\DebatePHP\TextEscaper;
 
-require __DIR__ . '/../src/Reading/SemanticCacheHooks.php';
-use MediaWiki\Extension\Wikidebates\Reading\SemanticCacheHooks;
-
 require __DIR__ . '/seo.php';
 require __DIR__ . '/seoReferences.php';
 
@@ -35,10 +32,6 @@ check(isset($metadata['JobClasses']['wikidebatesSemanticCachePurge']),
 	'Historic semantic job type is retained only for no-op acknowledgement');
 check(!isset($metadata['config']['WikidebatesPageLocalCacheOnly']),
 	'No additional page-local cache configuration parameter exists');
-same([1, 5, 23], SemanticCacheHooks::changedIds([1, '5', 0, -2, '05', 'NaN', 23, 5]),
-	'Only valid positive SMW object IDs are scheduled, with stable deduplication');
-same([], SemanticCacheHooks::changedIds(['', '-1', false, null, 'oops']),
-	'No purge jobs for invalid or empty SMW change sets');
 
 $resources = __DIR__ . '/../debatephp/resources/';
 $compiled = require $resources . 'I18nData.php';
@@ -123,7 +116,7 @@ foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fif
 }
 
 // Keep MediaWiki doubles isolated from the renderer test process.
-foreach ( [ 'autoParentLinkSyntax.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/semanticPurgeScope.php', 'readingFragments/semanticTouchBarrier.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticScope.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php' ] as $test ) {
+foreach ( [ 'autoParentLinkSyntax.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/semanticPurgeScope.php', 'readingFragments/semanticTouchBarrier.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php' ] as $test ) {
 	$command = [ PHP_BINARY ];
 	if ( php_ini_loaded_file() ) { array_push( $command, '-c', php_ini_loaded_file() ); }
 	$command[] = __DIR__ . '/' . $test;

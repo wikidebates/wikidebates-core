@@ -639,19 +639,19 @@
 		},
 		"WikidebatesSemanticCacheTracking": {
 			"value": false,
-			"description": "Opt-in tracking of native SMW queries and targeted cache invalidation; keep disabled until isolated integration validation."
+			"description": "Retired dependency tracking. Retained only as a guard for explicit legacy journal recovery; keep false."
 		},
 		"WikidebatesSemanticCacheEagerPurge": {
 			"value": false,
-			"description": "Disabled by default: semantic revision tracking may run without enqueueing background cache purges. Existing queued jobs must not be executed until manually enabled and preflight-checked; disabled jobs remain retryable."
+			"description": "Retired eager dependency purges. Retained only as a guard for explicit legacy journal recovery; keep false. Queued historic purge jobs are harmless no-ops."
 		},
 		"WikidebatesSemanticCachePurgeBatchSize": {
 			"value": 1000,
-			"description": "Maximum distinct SMW query IDs per semantic purge job, clamped to 1..5000. Does not enable semantic tracking or eager purges."
+			"description": "Retired setting retained for historical diagnostic compatibility; ignored by the no-op purge job."
 		},
 		"WikidebatesSemanticCachePurgeLog": {
 			"value": false,
-			"description": "Log structured per-batch counters and duration to WikidebatesSemanticCache. Does not enable semantic tracking or eager purges."
+			"description": "Retired setting retained for historical diagnostic compatibility; ignored by the no-op purge job."
 		}
 	},
 	"manifest_version": 2,

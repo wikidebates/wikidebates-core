@@ -11,7 +11,7 @@ use SMW\Services\ServicesFactory as SemanticServices;
 require_once (getenv('MW_INSTALL_PATH') ?: dirname(__DIR__, 3)) . '/maintenance/Maintenance.php';
 
 /**
- * Read-only inventory for staging semantic-cache rollout. Reports flags,
+ * Read-only inventory of semantic query sources. Reports flags,
  * lengths and SMW profile counts, never any page content or private values.
  *
  * No edits, parsing, maintenance jobs, cache purges or schema updates.
@@ -100,10 +100,10 @@ class AuditSemanticCacheSources extends Maintenance {
 					$semanticCheckMs = null;
 					$semanticQueryPage = null;
 					if ($profileReads) {
-						// Run first, before content hydration, like the early full-page
-						// file-cache gate. This is read-only, but adds SQL per page.
+						// Measure the former query-page classification for diagnostics only.
+						// There is no longer a corresponding runtime cache gate.
 						$started = hrtime(true);
-						$semanticQueryPage = \MediaWiki\Extension\Wikidebates\Reading\SemanticPageCacheHooks::isQueryPage($title);
+						$semanticQueryPage = self::isQueryPage($title, $store);
 						$semanticCheckMs = round((hrtime(true) - $started) / 1e6, 3);
 					}
 					$revision = $revisions->getRevisionByTitle($title);
@@ -238,6 +238,23 @@ class AuditSemanticCacheSources extends Maintenance {
 		if ($errors || $missing) {
 			$this->fatalError('Inventory incomplete: some pages could not be inspected.');
 		}
+	}
+
+	/** Diagnostic only; never consulted by any cache or rendering hook. */
+	private static function isQueryPage(Title $title, \SMW\Store $store): bool {
+		$subject = SemanticWikiPage::newFromTitle($title);
+		if ($store->getPropertyValues($subject, new Property('_ASK')) !== []) {
+			return true;
+		}
+		if ($title->getNamespace() !== NS_MAIN) {
+			return false;
+		}
+		$page = MediaWikiServices::getInstance()->getWikiPageFactory()->newFromTitle($title);
+		$content = $page->getContent();
+		return $content instanceof TextContent && preg_match(
+			'/\{\{\s*(?:Argument\s*(?:[|}])|#argument\s*:\s*render\s*(?:[|}])|#invoke\s*:\s*Argument\s*\|\s*render\s*(?:[|}]))/iu',
+			$content->getText()
+		) === 1;
 	}
 
 	private function emit(array $record): void {

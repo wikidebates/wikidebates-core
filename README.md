@@ -62,6 +62,25 @@ Il compte les entrées supplémentaires déclenchées par DebatePHP après cache
 pas le développement initial des paramètres par MediaWiki. Un zéro est explicite.
 Les durées imbriquées ne doivent pas être additionnées.
 
+## Cache sémantique historique
+
+Le cache HTML et les fragments Lecture appartiennent à leur page. Les modifications
+sémantiques d'autres pages ne déclenchent plus de purge de dépendances Wikidebates.
+L'ancien registre de révisions et le validateur de dépendances ont été retirés ;
+les anciennes études de `docs/smw-semantic-*` restent des documents historiques.
+La commande `CheckSemanticCache` constate désormais le retrait, et
+`InspectSemanticPurgeQueue` reste disponible en lecture seule. La commande
+`AuditSemanticCacheSources` conserve ses diagnostics de sources.
+`MeasureSemanticCacheGuard` et les tests de l'ancien pilote sont consultables
+dans l'historique Git, mais ne s'exécutent plus sur la branche actuelle.
+
+L'ancien type de job `wikidebatesSemanticCachePurge` est toujours enregistré :
+il peut être acquitté sans invalider de cache. Les anciens journaux de préparation
+de schéma 3 restent lisibles ; les outils explicites de récupération ne sont pas
+retirés tant que leur usage sur la ferme n'a pas été vérifié. Les quatre paramètres
+historiques sont conservés à ce stade pour cette compatibilité. Ne pas les activer
+pour réintroduire l'ancien suivi. Aucune table ni donnée de production n'est supprimée.
+
 ## Tests
 
 Le contrôle de compilation couvre tous les fichiers PHP suivis par Git,
