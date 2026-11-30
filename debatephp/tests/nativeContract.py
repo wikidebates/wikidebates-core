@@ -5,6 +5,7 @@ from pathlib import Path
 
 MODES = ('optimized',)
 FIXTURE = Path(__file__).with_name('fixtures') / 'native-render-contract.json'
+RETIREMENT = FIXTURE.with_name('map-retirement-contract.json')
 
 
 def verify_frozen(rows):
@@ -25,9 +26,14 @@ def verify_frozen(rows):
 	for index in range(0, len(entries), 10):
 		block = json.dumps(entries[index:index + 10], ensure_ascii=True, separators=(',', ':')).encode('ascii')
 		blocks.append(hashlib.sha256(block).hexdigest())
-	if len(blocks) != len(expected['blocks']):
+	# Expected-only migration captured from the verified pre-retirement renderer.
+	retirement = json.loads(RETIREMENT.read_text(encoding='utf-8'))
+	assert retirement['format'] == 1
+	assert retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
+	frozen_blocks = retirement['native_blocks']
+	if len(blocks) != len(expected['blocks']) or len(blocks) != len(frozen_blocks):
 		raise ValueError('Native render block count differs')
-	for index, (actual, frozen) in enumerate(zip(blocks, expected['blocks'])):
+	for index, (actual, frozen) in enumerate(zip(blocks, frozen_blocks)):
 		if actual != frozen:
 			names = ', '.join(name for name, _ in entries[index * 10:(index + 1) * 10])
 			raise ValueError(f'Native render contract block {index + 1} differs: {names}')

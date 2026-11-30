@@ -1,0 +1,142 @@
+{
+	"name": "Paired map performance: actual saves and API (MariaDB/Redis)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"tests/fullstackMapPerformance.php",
+				"tests/summarizeMapPerformance.py",
+				"tests/mediawikiEnvironment.php",
+				".github/workflows/map-performance.yml",
+				"debatephp/src/ArgumentMap*.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"comparison": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 30,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"fetch-depth": 0,
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl, redis , mysqli, pdo_mysql",
+						"coverage": "none",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "MediaWiki 1.43.12",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".seo-lab/mediawiki"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned ParserFunctions",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-ParserFunctions",
+						"ref": "f1a2626836e3b4448e5ceeb4eca20880e6357b87",
+						"path": ".seo-lab/mediawiki/extensions/ParserFunctions"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned Cite",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-Cite",
+						"ref": "77ddf98f9ea40e8baf57660ff5ae760831f6700a",
+						"path": ".seo-lab/mediawiki/extensions/Cite"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "SMW 7.4.1",
+					"with": {
+						"repository": "SemanticMediaWiki/SemanticMediaWiki",
+						"ref": "7.4.1",
+						"path": ".seo-lab/mediawiki/extensions/SemanticMediaWiki"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned Variables",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-Variables",
+						"ref": "12ad832a68e1a002c821f5d1c127b04ac047181e",
+						"path": ".seo-lab/mediawiki/extensions/Variables"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned PageForms",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-PageForms",
+						"ref": "619e233c9ec66a69dfc2c8d50d8d1ce4c6e84484",
+						"path": ".seo-lab/mediawiki/extensions/PageForms"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned ShortDescription",
+					"with": {
+						"repository": "StarCitizenTools/mediawiki-extensions-ShortDescription",
+						"ref": "683dde18ac00fcfebde0fbfb59fe1552c171386c",
+						"path": ".seo-lab/mediawiki/extensions/ShortDescription"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned WikiSEO",
+					"with": {
+						"repository": "wikidebates/WikiSEO",
+						"ref": "ca976844f6a8c038080684cf566aaaa4093cef9c",
+						"path": ".seo-lab/mediawiki/extensions/WikiSEO"
+					}
+				},
+				{
+					"name": "Install isolated modern SMW dependencies",
+					"run": "composer install --working-dir=.seo-lab/mediawiki --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".seo-lab/mediawiki/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.seo-lab/mediawiki/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress\nmkdir -p .seo-lab/results"
+				},
+				{
+					"name": "Disposable MariaDB via private Unix socket",
+					"run": "LAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.4 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
+				},
+				{
+					"name": "Measure three actual versions on one disposable MariaDB/Redis runner",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
+					},
+					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-perf.XXXXXX)\nexport WD_MAP_PERF_REDIS_SOCKET=\"$DIR/redis.sock\"\nexport WD_MAP_PERF_DISPOSABLE=1\ncleanup() {\n\tredis-cli -s \"$WD_MAP_PERF_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_PERF_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_PERF_REDIS_SOCKET\" ping)\" = PONG\ngit worktree add --detach \"$RUNNER_TEMP/wd-map-old\" e5de2cfb27c04782cb6bf5be8e961ba4c70f36b6\ngit worktree add --detach \"$RUNNER_TEMP/wd-map-middle\" a7f95875df031adde80568402855a58bd3271800\nfor checkout in \"$RUNNER_TEMP/wd-map-old\" \"$RUNNER_TEMP/wd-map-middle\"; do\n\tcp tests/fullstackMapPerformance.php tests/mediawikiEnvironment.php tests/fullstackSupport.php \"$checkout/tests/\"\ndone\nmkdir -p .seo-lab/results/map-perf\nfor pass in 1 2; do\n\tif [ \"$pass\" = 1 ]; then\n\t\torder=\"old native-with-smw native-no-smw\"\n\telse\n\t\torder=\"native-no-smw native-with-smw old\"\n\tfi\n\tfor variant in $order; do\n\t\tcase \"$variant\" in\n\t\t\told) checkout=\"$RUNNER_TEMP/wd-map-old\" ;;\n\t\t\tnative-with-smw) checkout=\"$RUNNER_TEMP/wd-map-middle\" ;;\n\t\t\tnative-no-smw) checkout=\"$GITHUB_WORKSPACE\" ;;\n\t\tesac\n\t\texport WD_MAP_PERF_PASS=\"$pass\"\n\t\texport WD_MAP_PERF_VARIANT=\"$variant\"\n\t\texport WD_MAP_PERF_OUTPUT=\"$GITHUB_WORKSPACE/.seo-lab/results/map-perf/$pass-$variant.json\"\n\t\tphp -d memory_limit=768M \"$checkout/tests/fullstackMapPerformance.php\"\n\tdone\ndone\npython3 tests/summarizeMapPerformance.py .seo-lab/results/map-perf\n"
+				},
+				{
+					"name": "Retain paired measurements",
+					"uses": "actions/upload-artifact@v7.0.2",
+					"if": "always()",
+					"with": {
+						"name": "paired-map-performance",
+						"path": ".seo-lab/results/map-perf/*.json",
+						"if-no-files-found": "ignore",
+						"include-hidden-files": true
+					}
+				}
+			]
+		}
+	}
+}

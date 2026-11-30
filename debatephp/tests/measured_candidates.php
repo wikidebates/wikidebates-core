@@ -10,31 +10,30 @@ set_error_handler(static function($severity, $message, $file, $line): void { thr
 $checks = 0;
 $equal = static function($a, $b, string $message) use (&$checks): void { same($a, $b, $message); $checks++; };
 $context = new ArgumentTestContext(['title' => 'Measured regressions', 'smw' => false, 'args' => []]);
-foreach ([DebateRenderer::class, ArgumentRenderer::class] as $class) {
-	$r = new $class($context); $method = new ReflectionMethod($r, 'wkBuildArgumentData');
-	$items = SerializedData::argumentItems('Page⟬Shown⟬⟭⟭Same⟬Same⟬⟭⟬Ignored⟭', true);
-	$equal(true, array_is_list($items), 'Argument parser produces a dense zero-based list');
-	$equal(2, count($items), 'Empty records and missing page names are discarded');
-	$d = $method->invoke($r, $items, 'en', 'pro');
-	$equal($items, $d['items'], 'Argument map retains all decoded records');
-	$equal("* Shown\n* Same", $d['list'], 'Exact list bytes');
-	$separator = $class === DebateRenderer::class ? ' -;- ' : '⟭';
-	$equal('Page⟬Shown' . $separator . 'Same', $d['argsVar'], 'Historical argument-variable separators');
-	$equal('<div class="argument-title--map wk-icon-before wk-icon-argument">[[Page|Shown]]</div>' . "\n" . '<div class="argument-title--map wk-icon-before wk-icon-argument">[[Same|Same]]</div>', $d['mapHover'], 'Exact hover bytes and newline');
-	if ($class === DebateRenderer::class) {
-		$equal('<div  id="Pro_argument_1_map" class="argument-title--map wk-icon-before wk-icon-argument">Shown</div>' . "\n" . '<div  id="Pro_argument_2_map" class="argument-title--map wk-icon-before wk-icon-argument">Same</div>', $d['map'], 'Historical double space and one-based map IDs');
-		$negative = $method->invoke($r, $items, 'en', 'con');
-		$equal(str_replace('Pro_argument_', 'Con_argument_', $d['map']), $negative['map'], 'Counterargument public IDs');
-	}
-	$items[0]['title'] = 'Changed';
-	$equal('Shown', $d['items'][0]['title'], 'Caller mutation cannot alter prepared map');
-	$d['items'][1]['title'] = 'Changed in map';
-	$equal('Same', $items[1]['title'], 'Map mutation cannot alter caller records');
-	$empty = SerializedData::argumentItems('⟭⟬No page⟭', true);
-	$equal('', $method->invoke($r, $empty, 'en', 'pro')['argsVar'], 'Missing pages do not add argument separators');
-	$equal('', $method->invoke($r, [], 'en', 'pro')['list'], 'Empty argument map');
 
-}
+$items = SerializedData::argumentItems('Page⟬Shown⟬⟭⟭Same⟬Same⟬⟭⟬Ignored⟭', true);
+$equal(true, array_is_list($items), 'Argument parser produces a dense zero-based list');
+$equal(2, count($items), 'Empty records and missing page names are discarded');
+$arg = new ArgumentRenderer($context);
+$method = new ReflectionMethod($arg, 'computeArgumentMapsFromData');
+$raw = 'Page⟬Shown⟬⟭⟭Same⟬Same⟬⟭⟬Ignored⟭';
+$data = $method->invoke($arg, ['justifications' => $raw, 'objections' => '']);
+$equal(['justif' => ['items' => $items], 'obj' => ['items' => []]], $data,
+	'Argument renderer prepares only decoded records, no legacy serialized strings or hover HTML');
+$debate = new DebateRenderer($context);
+$method = new ReflectionMethod($debate, 'wkBuildArgumentData');
+$d = $method->invoke($debate, $items, 'en', 'pro');
+$equal(['items', 'map'], array_keys($d), 'Debate retains only decoded records and its visible top map');
+$equal($items, $d['items'], 'Debate map retains all decoded records');
+$equal('<div  id="Pro_argument_1_map" class="argument-title--map wk-icon-before wk-icon-argument">Shown</div>' . "\n" . '<div  id="Pro_argument_2_map" class="argument-title--map wk-icon-before wk-icon-argument">Same</div>', $d['map'], 'Historical double space and one-based map IDs');
+$negative = $method->invoke($debate, $items, 'en', 'con');
+$equal(str_replace('Pro_argument_', 'Con_argument_', $d['map']), $negative['map'], 'Counterargument public IDs');
+$items[0]['title'] = 'Changed';
+$equal('Shown', $d['items'][0]['title'], 'Caller mutation cannot alter prepared map');
+$d['items'][1]['title'] = 'Changed in map';
+$equal('Same', $items[1]['title'], 'Map mutation cannot alter caller records');
+$equal(['items' => [], 'map' => ''], $method->invoke($debate, [], 'en', 'pro'), 'Empty visible map');
+
 
 // Both renderers must close the title class attribute before its text.
 foreach ([ArgumentRenderer::class, DebateRenderer::class] as $class) {

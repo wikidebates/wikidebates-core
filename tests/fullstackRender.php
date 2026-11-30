@@ -9,6 +9,8 @@ use MediaWiki\Parser\ParserOutputLinkTypes;
 use MediaWiki\Title\Title;
 
 require __DIR__ . '/nativeOptimizationSupport.php';
+require_once __DIR__ . '/argumentMapStorageStudy.php';
+require_once __DIR__ . '/argumentMapPreprocessStudy.php';
 $resources = dirname(__DIR__) . '/debatephp/resources/';
 $renderModes = ['optimized'];
 // Public snapshots already retained in the repository; no live wiki is contacted.
@@ -72,6 +74,12 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	check(!str_contains($out->getText(), 'scribunto-error'), 'Native renderer succeeds: ' . $title . '/' . $mode
 		. (str_contains($out->getText(), 'scribunto-error') ? ' ' . substr(strip_tags($out->getText()), 0, 1200) : ''));
 	check(str_contains($out->getText(), 'application/ld+json'), 'Real renderer emits JSON-LD: ' . $title . '/' . $mode);
+	// Observe the projection of the real article parse, not a second source parse.
+	// Keep test metadata outside the frozen before/after artifact.
+	if ($mode === 'optimized') {
+		$GLOBALS['wdMapProjectionObservation'] =
+			\MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($out);
+	}
 	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
 	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
 	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
@@ -125,6 +133,8 @@ foreach (['en', 'fr'] as $lang) {
 $quote = '{{#argument:render|lang=en|quotes=Quote⟬⟬⟬Author⟬⟬⟬Article⟬⟬⟬Book⟬⟬⟬1⟬⟬⟬2⟬⟬⟬Chapter⟬⟬⟬3⟬⟬⟬Publisher⟬⟬⟬Paris⟬⟬⟬2026⟬⟬⟬https://example.test⟬⟬⟬quote_translated⟭⟭⟭|creation-date=2026-01-01}}';
 $cases[] = ['title' => 'WD FS repeated quotes', 'text' => $quote . $quote];
 $results = [];
+$nativeMapProjectionStudy = [];
+$nativeMapProjections = [];
 foreach ($cases as $case) {
 	$seoSameDay = ($case['name'] ?? '') === 'argument init-today';
 	if ($seoSameDay) {
@@ -153,10 +163,37 @@ foreach ($cases as $case) {
 	];
 	foreach ($modes as $mode) {
 		$row['variants'][$mode] = fsRender($case['title'], $case['text'], $mode, false, null, $seoRevision);
+		if ($mode === 'optimized') {
+			// Four frozen fixtures refer to a non-existent dedicated debate.
+			// Require the intentional new dependency before projecting only
+			// that exact addition back to the historical comparison contract.
+			$missingMapTarget = match ($row['name']) {
+				'WD FS complete argument en', 'WD FS complete argument fr' => 'Main_debate',
+				'argument dedicated', 'argument dedicated-map' => 'Débat_dédié',
+				default => null
+			};
+			if ($missingMapTarget !== null) {
+				$templates = &$row['variants'][$mode]['templates'];
+				same([0, 0], $templates[NS_MAIN][$missingMapTarget] ?? null,
+					'Intentional missing-map transclusion dependency: ' . $row['name']);
+				unset($templates[NS_MAIN][$missingMapTarget]);
+				if ($templates[NS_MAIN] === []) {
+					unset($templates[NS_MAIN]);
+				}
+				unset($templates);
+				$report['missing_map_dependency_migrations'][] = $row['name'];
+			}
+			$projection = $GLOBALS['wdMapProjectionObservation'];
+			$nativeMapProjections[$row['name']] = $projection;
+			$status = $projection['status'];
+			$nativeMapProjectionStudy[$status] = ($nativeMapProjectionStudy[$status] ?? 0) + 1;
+			fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
 		unset($before['milliseconds'], $after['milliseconds']);
+		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys());
 		same($before, $after, 'Exact native before/after HTML, JSON-LD, semantics, variables and dependencies: ' . $row['name']);
 	}
 	if (str_contains($row['name'], 'semantic parent graph')) {
@@ -166,6 +203,11 @@ foreach ($cases as $case) {
 	$results[] = $row;
 	echo 'Rendered real variants: ' . $row['name'] . "\n";
 }
+
+same(4, count($report['missing_map_dependency_migrations'] ?? []), 'All four known intentional missing-map dependency additions verified');
+$report['argument_map_native_projection'] = $nativeMapProjectionStudy;
+check(($nativeMapProjectionStudy['candidate'] ?? 0) >= 119, 'Real native projection covers the previously certified corpus');
+echo 'ARGUMENT_MAP_NATIVE_PROJECTION ' . json_encode($nativeMapProjectionStudy, JSON_THROW_ON_ERROR) . "\n";
 
 // Save actual rendered Debate/Argument pages, then compare their SQLStore data.
 $persisted = 0;
@@ -191,11 +233,55 @@ foreach ($cases as $index => $case) {
 			}
 		}
 		$stored = fsStored($case['title']);
+		if (!$isBefore) {
+			fsAssertNoRetiredMapFields($stored, $name . '/persisted');
+		}
 		same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
 		$results[$index]['variants'][$mode]['stored_semantics'] = $stored;
 		$persisted++;
 	}
 }
+$literal = ArgumentMapStorageStudy::fromSource('{{Débat|arguments-pour={{Argument pour|page=Page A|titre-affiché=Titre A}}{{Argument pour|page=Page B|titre-affiché=0}}|arguments-contre=}}', 'fr');
+same('candidate', $literal['status'], 'Literal nested models are recognized without evaluation');
+same('Page A⟬Titre A -;- Page B⟬0', $literal['left'], 'Displayed titles and list order survive source reading');
+same('', $literal['right'], 'Empty list preserved');
+same('dynamic-or-unrecognized-list', ArgumentMapStorageStudy::fromSource(
+	'{{Débat|arguments-pour={{Unknown template|page=X}}}}', 'fr')['status'],
+	'Unknown list expansion is not silently interpreted as an empty map');
+same('multiple-or-unparsed-root', ArgumentMapStorageStudy::fromSource(
+	'{{Argument}}{{Argument}}', 'fr')['status'], 'Multiple parent renderers are not silently merged');
+same(['lists-fr', 'lists-en'], ArgumentMapStorageStudy::sourceSignals(
+	'?Liste_des_arguments_pour|?Liste des justifications|?Pro list|?Objection_list'),
+	'Inventory includes all list property families');
+same(['legacy-template-fr'], ArgumentMapStorageStudy::sourceSignals('{{subst:Modèle:Débat_répertorié|X}}'),
+	'Inventory detects obsolete template invocations without a property name');
+same(['map-property-en', 'legacy-template-en', 'legacy-hover-markup'], ArgumentMapStorageStudy::sourceSignals(
+	'{{Template:Argument<!-- split --> map hover|X}} <span class="hover-link">X</span>'),
+	'Inventory detects obsolete hover templates and markup even with split spellings');
+// Compare the native projection with the separately intercepted preprocessor on the corpus.
+$projectionChecks = 0;
+foreach ($results as $index => $row) {
+	$projection = $nativeMapProjections[$row['name']];
+	if ($projection['status'] !== 'candidate') {
+		continue;
+	}
+	$title = Title::newFromText($row['title']);
+	$revision = $services->getRevisionLookup()->getRevisionByTitle($title);
+	check($revision && $revision->getId(), 'Preprocessor comparison has a revision');
+	$candidate = fsArgumentMapPreprocess($cases[$index]['text'], $title, $revision->getId());
+	same('candidate', $candidate['status'], 'Previously certified native source remains portable: ' . $row['name']);
+	same($projection['data'], $candidate['structured'], 'Full renderer and intercepted native lists agree: ' . $row['name']);
+	$projectionChecks++;
+}
+check($projectionChecks >= 119, 'Native list parity exercised on the certified corpus');
+$report['argument_map_retirement'] = ['parsed_cases' => count($results), 'persisted_cases' => $persisted,
+	'projection_comparisons' => $projectionChecks];
+echo 'ARGUMENT_MAP_RETIREMENT ' . json_encode($report['argument_map_retirement'], JSON_THROW_ON_ERROR) . "\n";
+// Compare compact and existing native page caches using the same isolated DB backend.
+require_once __DIR__ . '/argumentMapCacheStudy.php';
+$report['argument_map_cache_study'] = fsArgumentMapCacheStudy();
+echo 'ARGUMENT_MAP_CACHE_STUDY ' . json_encode($report['argument_map_cache_study'],
+	JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 $report['persisted_render_variants'] = $persisted;
 $report['render_cases'] = count($results);
 $report['native_before_after_comparisons'] = getenv('WD_OPTIMIZATION_BASELINE') ? count($results) : 0;

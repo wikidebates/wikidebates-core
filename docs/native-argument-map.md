@@ -169,3 +169,72 @@ CLI ne représentent pas nécessairement le backend ou les coûts FPM.
 Ne pas ajouter de cache de production uniquement sur la base d'un
 HIT rapide : considérer aussi le taux de HIT réel, les MISS et les
 coûts/risques d'invalidation.
+
+## Remplacement du stockage SMW (30 novembre 2026)
+
+Les sections historiques ci-dessus documentent les étapes déjà dépassées.
+Le lecteur de production utilise maintenant ArgumentMapProjection et
+ArgumentMapCache (WAN/Redis, avec réutilisation éventuelle de ParserOutput),
+sans repli SMW. Les lecteurs historiques ont été supprimés, y compris
+leurs anciens benchmarks et tests d'implémentation. Les données de référence
+restent dans l'historique Git et les contrats figés. Les sept exceptions françaises ont été réexaminées
+après nettoyage ciblé des marques U+200E en bordure de titre : cinq
+correspondances exactes et deux listes équivalentes, avec carte strictement
+identique. Les 30 570 observations historiques sont ainsi couvertes par
+les deux campagnes successives (pas un instantané atomique).
+
+Les modèles FR Résultat de recherche, Débat répertorié et Carte des arguments
+ne sont plus des dépendances de l'extension. Identifier et retirer leurs
+transclusions restantes, sans perdre les fonctions utiles des pages appelantes
+(notamment le comptage et les variables de Débat répertorié), plutôt que
+maintenir des modèles de compatibilité. Le HTML natif utilise hover-map et
+les attributs contextuels data-argument/data-debate encodés en QUERY.
+La clé wk-tpl-hover-map et le sélecteur d'initialisation hover-link sont
+retirés ; les survols Wikipedia restent inchangés. Vérifier les pages
+appelantes et les survols Vector avant de supprimer les modèles sur les wikis.
+Un compteur de transclusions nul ne suffit pas à exclure un consommateur dynamique.
+
+Le nouveau BenchmarkArgumentMap mesure le vrai lecteur natif :
+
+```bash
+php maintenance/run.php Wikidebates:BenchmarkArgumentMap --wiki=fr --limit=100 --rounds=5
+```
+
+Les origines WAN, ParserCache et projection sont mesurées séparément.
+La première lecture n'est pas nécessairement froide. Le script ne purge
+aucun cache de production et peut réchauffer ses entrées normales ; il
+n'exécute pas de mise à jour sémantique lui-même. D'autres fonctions de
+parseur peuvent s'exécuter sur un MISS. Les résultats CLI ne sont pas
+des mesures HTTP/FPM. Les anciens paramètres de lecture SMW
+(--cache-probe, --report-ineligible) ne font plus partie de cette commande.
+
+Les producteurs PHP ne génèrent plus Carte des arguments, les listes pour/
+contre, les listes de justifications et d'objections, ni leurs équivalents
+anglais. Les relations Page, la carte visible en haut des débats, les
+listes structurées et le JSON-LD restent inchangés. Les tests de migration
+vérifient également la disparition des anciennes valeurs après une édition
+normale. Le déploiement exige encore la vérification des consommateurs wiki.
+Aucun effacement de masse de valeurs stockées dans cette étape.
+
+Les contrats figés d'origine sont conservés. Le fichier supplémentaire
+`map-retirement-contract.json` contient uniquement les empreintes des
+annotations modifiées, dérivées des résultats vérifiés du commit a7f9587
+(job 142150564859, artefact full-stack 15417155389). La comparaison ne
+filtre jamais les sorties du moteur candidat. Le script de capture est
+conservé pour la traçabilité, pas comme dépendance d'exécution ou de CI.
+L'audit du stockage ignore désormais les sujets ne portant que leur
+numéro de page : ils ne représentent plus des cartes manquantes, mais
+des pages dont les anciennes annotations ont déjà disparu.
+
+## Fin du nettoyage
+
+Les deux classes de lecture historique SMW et les benchmarks de lecture
+singleton/directe sont supprimés. Les tests conservent de vrais sujets
+portant les anciennes annotations pour vérifier que les deux transports
+natifs ne les relisent jamais, ainsi que l'audit de migration. La commande
+d'audit conserve les comparaisons avec les anciennes valeurs déjà stockées,
+mais son option --fresh-producer est retirée puisque le producteur ne les
+émet plus. La recherche lexicale signale également les anciens appels de
+modèles et le balisage de survol retiré, en plus des noms de propriétés.
+Aucun nettoyage des valeurs de la base ni des modèles wiki n'est effectué
+par cette modification.

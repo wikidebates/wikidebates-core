@@ -45,10 +45,12 @@ for path, entry in entries.items():
 # Preserve this upstream value in the frozen Lua oracle; reject any additional broken alias.
 assert unresolved == {'Argument.seo.breadcrumb_home_label': '@Debate.seo.breadcrumb_home_label'}, unresolved
 assert set(names['site']['en']) == set(names['site']['fr'])
+assert 'wk-tpl-hover-map' not in names['site']['en'], 'Retired map template identifier'
 assert not keys.intersection(names['site']['en']), 'Technical names duplicated in the editable UI catalogue'
 for language in ['en', 'fr', 'qqq']:
 	compat = read('i18n/compat/' + language + '.json')
 	assert not keys.intersection(set(compat) - {'@metadata'}), 'Duplicate message source'
+	assert 'wk-tpl-hover-map' not in compat, 'Retired map template compatibility message'
 for alias, canonical in mapping['browser_aliases'].items():
 	assert canonical in keys and alias not in keys
 	for language in ['en', 'fr']:

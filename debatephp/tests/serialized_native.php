@@ -22,6 +22,8 @@ foreach (json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR)
 		isset($formats[$method]) => $class->getMethod('nativeReferenceValues')->invoke($object, $formats[$method], ...$case['args']),
 		$method === 'splitCSV' => $class->getMethod('csvValues')->invokeArgs($object, $case['args']),
 		$method === 'splitByLiteral' => SerializedData::split(...$case['args']),
+		$method === 'wkExtractItemsFromSerializedData' => SerializedData::argumentItems($case['args'][0] ?? null, true),
+		$method === 'wkExtractArgumentItemsFromData' => SerializedData::argumentItems($case['args'][0] ?? null, false),
 		default => $class->getMethod($method)->invokeArgs($object, $case['args'])
 	};
 	$out[] = plain($value);

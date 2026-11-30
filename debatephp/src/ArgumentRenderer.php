@@ -11,8 +11,6 @@ class ArgumentRenderer {
 	private ?FifoCache $cardTitleCache = null;
 	private ?FifoCache $nativeSemanticCache = null;
 	protected ArgumentContext $context;
-	protected $ITEM_SEP;
-	protected $FIELD_SEP;
 	protected array $JUSTIFICATION_WARNING_BANNER_KEYS;
 	protected array $OBJECTION_WARNING_BANNER_KEYS;
 	protected array $QUOTE_WARNING_BANNER_KEYS;
@@ -28,8 +26,6 @@ class ArgumentRenderer {
 	protected array $ARGUMENT_WARNING_BANNER_KEYS;
 	public function __construct(ArgumentContext $context) {
 		$this->context = $context;
-		$this->ITEM_SEP = '⟭';
-		$this->FIELD_SEP = '⟬';
 		$this->JUSTIFICATION_WARNING_BANNER_KEYS = ['justifications_to_reorganize'];
 		$this->OBJECTION_WARNING_BANNER_KEYS = ['objections_to_reorganize'];
 		$this->QUOTE_WARNING_BANNER_KEYS = ['quote_too_short', 'quote_too_long', 'quote_ref_incomplete', 'quote_translated'];
@@ -51,10 +47,6 @@ class ArgumentRenderer {
 
 	protected function cachePut($C = null, $k = null, $v = null) {
 		$C->put($k, $v);
-	}
-
-	protected function wkExtractItemsFromSerializedData($raw = null) {
-		return SerializedData::argumentItems($raw, true);
 	}
 
 	protected function addDataLink($formName = null, $pageTitle = null, $linktext = null, $tooltip = null, bool $editButton = false) {
@@ -964,26 +956,6 @@ class ArgumentRenderer {
 		$cache->breadcrumbDebates = $this->uniqueParentTitles($debates);
 	}
 
-	/** @param list<array{page:string,title:string,warnings:string}> $items */
-	protected function wkBuildArgumentData(array $items = []): array {
-		$listLines = [];
-		$argsVarParts = [];
-		$hoverLines = [];
-		foreach ($items as $item) {
-			$page = $item['page'];
-			$title = $item['title'];
-			$listLines[] = '* ' . $title;
-			$argsVarParts[] = SerializedData::mapItem($page, $title, $this->FIELD_SEP);
-			$hoverLines[] = ArgumentMapMarkup::card('[[' . $page . '|' . $title . ']]');
-		}
-		return [
-			'items' => $items,
-			'list' => implode("\n", $listLines),
-			'argsVar' => implode($this->ITEM_SEP, $argsVarParts),
-			'mapHover' => implode("\n", $hoverLines)
-		];
-	}
-
 	protected function renderArgumentItemBanners($itemWarnings = null, $pv = null, $lang = null, ?array &$cats = null): array {
 		$warnsArg = trim(NativeText::field($itemWarnings), NativeText::ASCII_WHITESPACE);
 		if (($warnsArg === '')) {
@@ -1108,39 +1080,7 @@ class ArgumentRenderer {
 		$edit = $this->addDataEditLink($PF['form_edit_detailed_debate'], $pv['rawTitle'], '&nbsp;', sprintf($PF['edit_detailed_debate_tooltip'], $pv['rawTitle']));
 		$h2 = ('<h2 class="section-modifiable wk-icon-before wk-icon-details">' . $PF['detailed_debate'] . $edit . '</h2>');
 		$debat = $this->canonicalTitle(($args['dedicated-debate'] ?? null));
-		$mapHtml = '';
-		if ($this->hasSMW() && NativeText::field($PF['prop_argument_map'] ?? null) !== '') {
-			$debatSafe = $this->smwSafeTitle($debat);
-			if (($debatSafe !== '')) {
-				$semantic = $this->readSemantic([1 => ('[[' . $debatSafe . ']]'), 2 => ('?' . $PF['prop_argument_map'] . '=map'), 3 => 'limit=1', 4 => 'link=none'], 'cards');
-				$res = $semantic->rows;
-				$v = $res[1]['map'] ?? null;
-				if ($v !== null && $v !== false) {
-					if ((is_string($v))) {
-						$mapHtml = $v;
-					}
-					else {
-						if ((is_array($v))) {
-							foreach (SemanticReadResult::sequence($v) as $_ => $x) {
-								if (((is_string($x)) && (trim($x, NativeText::ASCII_WHITESPACE) !== ''))) {
-									$mapHtml = $x;
-									break;
-								}
-								else {
-									if ((is_array($x))) {
-										$ft = $this->semanticRowTitle($x);
-										if (((is_string($ft)) && (trim($ft, NativeText::ASCII_WHITESPACE) !== ''))) {
-											$mapHtml = $ft;
-											break;
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		$mapHtml = $this->context->readArgumentMap($debat, $lang);
 		$box = ('<div class="bandeau-debat-detaille">' . '<div style="font-weight: bold;">' . sprintf($PF['arg_is_debate'], $this->context->nowiki($pv['rawTitle'])) . '</div>' . '<div class="bandeau-section wk-icon-before wk-icon-loupe mw-no-invert navigation-not-searchable onglet-externe">' . $PF['detailed_debate_label'] . '<span class="onglet-externe">[[ ' . $debat . ' ]]</span>' . '</div></div>');
 		$mapBox = '';
 		if (($mapHtml !== '')) {
@@ -1371,29 +1311,6 @@ class ArgumentRenderer {
 			$lst = $this->uniqueStrings($lst);
 			if ((((count($lst) > 0) && ($PF['prop_obj'] !== null && $PF['prop_obj'] !== false)) && ($PF['prop_obj'] !== ''))) {
 				$props[$PF['prop_obj']] = $lst;
-			}
-		}
-		$justifSurvol = trim($justif['mapHover'] ?? '', NativeText::ASCII_WHITESPACE);
-		$objSurvol = trim($obj['mapHover'] ?? '', NativeText::ASCII_WHITESPACE);
-		if (($justifSurvol === '')) {
-			$justifSurvol = ('<div class="argument-title--map carte-vide">' . $PF['no_justifications_short'] . '</div>');
-		}
-		if (($objSurvol === '')) {
-			$objSurvol = ('<div class="argument-title--map carte-vide">' . $PF['no_objections_short'] . '</div>');
-		}
-		if ((($PF['prop_argument_map'] !== null && $PF['prop_argument_map'] !== false) && ($PF['prop_argument_map'] !== ''))) {
-			$props[$PF['prop_argument_map']] = ('<div class="wk-arg-map navigation-not-searchable">' . '<div class="wk-arg-map__col is-pro">' . '<div class="wk-arg-map__th">' . $PF['justifications'] . '</div>' . '<div class="wk-arg-map__td">' . $justifSurvol . '</div>' . '</div>' . '<div class="wk-arg-map__col is-con">' . '<div class="wk-arg-map__th">' . $PF['objections'] . '</div>' . '<div class="wk-arg-map__td">' . $objSurvol . '</div>' . '</div>' . '</div>');
-		}
-		{
-			$lst = trim($justif['argsVar'] ?? '', NativeText::ASCII_WHITESPACE);
-			if (((($lst !== '') && ($PF['prop_justif_list'] !== null && $PF['prop_justif_list'] !== false)) && ($PF['prop_justif_list'] !== ''))) {
-				$props[$PF['prop_justif_list']] = $lst;
-			}
-		}
-		{
-			$lst = trim($obj['argsVar'] ?? '', NativeText::ASCII_WHITESPACE);
-			if (((($lst !== '') && ($PF['prop_obj_list'] !== null && $PF['prop_obj_list'] !== false)) && ($PF['prop_obj_list'] !== ''))) {
-				$props[$PF['prop_obj_list']] = $lst;
 			}
 		}
 		$mc = ($args['keywords'] ?? null);
@@ -1723,11 +1640,10 @@ class ArgumentRenderer {
 	}
 
 	protected function computeArgumentMapsFromData($args = null): array {
-		$justifications = $this->wkExtractItemsFromSerializedData(NativeText::field(($args['justifications'] ?? null)));
-		$objections = $this->wkExtractItemsFromSerializedData(NativeText::field(($args['objections'] ?? null)));
+		$items = ArgumentMapProjection::items($this->context, 'argument', $args ?? []);
 		return [
-			'justif' => $this->wkBuildArgumentData($justifications),
-			'obj' => $this->wkBuildArgumentData($objections)
+			'justif' => ['items' => $items['left']],
+			'obj' => ['items' => $items['right']]
 		];
 	}
 
@@ -1816,10 +1732,8 @@ class ArgumentRenderer {
 		$PF['no_references'] = $this->L($lang, 'text', 'none_references_msg');
 		$PF['justifications'] = $this->L($lang, 'text', 'justifications_title');
 		$PF['no_justifications'] = $this->L($lang, 'text', 'none_justifications_msg');
-		$PF['no_justifications_short'] = $this->L($lang, 'text', 'none_justifications_short_msg');
 		$PF['objections'] = $this->L($lang, 'text', 'objections_title');
 		$PF['no_objections'] = $this->L($lang, 'text', 'none_objections_msg');
-		$PF['no_objections_short'] = $this->L($lang, 'text', 'none_objections_short_msg');
 		$PF['form_edit_detailed_debate'] = $this->L($lang, 'forms', 'detailed_debate_edit_title');
 		$PF['edit_detailed_debate_tooltip'] = $this->L($lang, 'text', 'detailed_debate_edit_tt');
 		$PF['detailed_debate'] = $this->L($lang, 'text', 'detailed_debate_title');
@@ -1854,9 +1768,6 @@ class ArgumentRenderer {
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
 		$PF['prop_arg_name'] = $this->L($lang, 'props', 'arg_page_name');
 		$PF['prop_arg_number'] = $this->L($lang, 'props', 'arg_number');
-		$PF['prop_argument_map'] = $this->L($lang, 'props', 'argument_map');
-		$PF['prop_justif_list'] = $this->L($lang, 'props', 'justif_list');
-		$PF['prop_obj_list'] = $this->L($lang, 'props', 'obj_list');
 		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
 		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
 		$PF['prop_author'] = $this->L($lang, 'props', 'author');
@@ -1924,6 +1835,9 @@ class ArgumentRenderer {
 			}
 		}
 		$maps = $this->computeArgumentMapsFromData($args);
+		if ($this->context instanceof MediaWikiContext) {
+			$this->context->recordArgumentMap('argument', $lang, $maps['justif']['items'], $maps['obj']['items']);
+		}
 		$this->ensureBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
 		$pieces[] = $this->renderDebateParentsBoxes($pv, $cats, $lang, $cache, $PF);
 		$pieces[] = $this->renderArgumentParentsBoxes($pv, $cats, $lang, $cache, $PF);

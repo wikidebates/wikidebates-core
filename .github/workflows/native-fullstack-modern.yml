@@ -18,7 +18,9 @@
 				"tests/nativeOptimizationBenchmarks.php",
 				"tests/fullstack.py",
 				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php"
+				"tests/fullstackSupport.php",
+				"tests/argumentMap*Study.php",
+				"maintenance/AuditArgumentMapStorage.php"
 			]
 		},
 		"push": {
@@ -41,7 +43,9 @@
 				"tests/nativeOptimizationBenchmarks.php",
 				"tests/fullstack.py",
 				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php"
+				"tests/fullstackSupport.php",
+				"tests/argumentMap*Study.php",
+				"maintenance/AuditArgumentMapStorage.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -61,7 +65,7 @@
 					"uses": "shivammathur/setup-php@v2",
 					"with": {
 						"php-version": "8.4",
-						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl, redis",
 						"coverage": "none",
 						"tools": "composer"
 					}
@@ -158,7 +162,7 @@
 						"WD_FULLSTACK_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-summary.json",
 						"WD_TEST_EXPECTED_SMW": "7.4.1"
 					},
-					"run": "php -d memory_limit=768M tests/fullstackNativeSemantic.php"
+					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-redis.XXXXXX)\nexport WD_MAP_REDIS_SOCKET=\"$DIR/redis.sock\"\ncleanup() {\n\tredis-cli -s \"$WD_MAP_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_REDIS_SOCKET\" ping)\" = PONG\nphp -d memory_limit=768M tests/fullstackNativeSemantic.php"
 				},
 				{
 					"name": "Verify frozen complete native render contract",

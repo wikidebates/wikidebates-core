@@ -36,7 +36,13 @@ function fsFlush(array $blockedJobTypes = []): array {
 		}
 		if (!$executed && DeferredUpdates::pendingUpdatesCount() === 0) {
 			if ($blockedJobTypes === []) {
-				check(!$group->queuesHaveJobs(), 'No unprocessed job types remain');
+				if (defined('WD_TEST_MAP_PERFORMANCE')) {
+					// queuesHaveJobs() caches a positive result for 15 s in
+					// Redis. Verify the actual isolated SQL queue instead.
+					fsAssertEmptyPerformanceQueue();
+				} else {
+					check(!$group->queuesHaveJobs(), 'No unprocessed job types remain');
+				}
 			}
 			return $counts;
 		}
@@ -95,4 +101,31 @@ function fsPayload(string $variant): array {
 		'updated' => ['WD FS Text' => 'updated', 'WD FS Number' => 0, 'WD FS Date' => '2026-02-02', 'WD FS Page' => 'WD FS replacement'],
 		default => []
 	};
+}
+
+/** Exact DB keys retired by the native renderers; keep real Page relations. */
+function fsRetiredMapKeys(): array {
+	return array_fill_keys([
+		'Carte_des_arguments', 'Liste_des_arguments_pour', 'Liste_des_arguments_contre',
+		'Liste_des_justifications', 'Liste_des_objections', 'Argument_map',
+		'Pro_list', 'Con_list', 'Justification_list', 'Objection_list'
+	], true);
+}
+
+function fsAssertNoRetiredMapFields(array $snapshot, string $where): void {
+	same([], array_intersect_key($snapshot['properties'], fsRetiredMapKeys()),
+		'No retired map fields: ' . $where);
+	foreach ($snapshot['subobjects'] as $name => $child) {
+		fsAssertNoRetiredMapFields($child, $where . '/' . $name);
+	}
+}
+
+/** Exact queue check only in the disposable Redis performance laboratory. */
+function fsAssertEmptyPerformanceQueue(): void {
+	check(defined('WD_TEST_MAP_PERFORMANCE') && getenv('WD_MAP_PERF_DISPOSABLE') === '1',
+		'Performance queue assertion is lab-only');
+	$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+	$count = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('job')
+		->caller(__METHOD__)->fetchField();
+	same(0, $count, 'No actual unprocessed SQL jobs remain');
 }

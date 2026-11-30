@@ -60,6 +60,30 @@ class ArgumentTestContext implements ArgumentContext {
 		return $out;
 	}
 	public function smwAvailable(): bool { return $this->case['smw'] ?? true; }
+	/** Frozen standalone oracle: supply historical map fixtures, not a production fallback. */
+	public function readArgumentMap(string $page, string $language): string {
+		$property = $this->message('Argument.props', $language, 'argument_map');
+		$page = trim(preg_replace('/#[^\n]*$/D', '', $page), " \t\r\n\v\f");
+		if (!$this->smwAvailable() || $property === '' || $page === '' || strpbrk($page, '[]{}|<>') !== false) {
+			return '';
+		}
+		$value = $this->readSemantic([1 => '[[' . $page . ']]', 2 => '?' . $property . '=map',
+			3 => 'limit=1', 4 => 'link=none'], 'cards')->rows[1]['map'] ?? null;
+		if (is_string($value)) {
+			return $value;
+		}
+		if (is_array($value)) {
+			foreach (SemanticReadResult::sequence($value) as $item) {
+				if (is_array($item)) {
+					$item = $item['fulltext'] ?? $item['page'] ?? $item[1] ?? null;
+				}
+				if (is_string($item) && trim($item, " \t\r\n\v\f") !== '') {
+					return $item;
+				}
+			}
+		}
+		return '';
+	}
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
 		// Only the immutable oracle supplies answers keyed by historical queries.
 		$trace = isset($this->case['answers']) ? frozenParentTrace($query) : $query;

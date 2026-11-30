@@ -8,6 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT = ROOT / 'fixtures' / 'argument-contract.json'
+RETIREMENT = SNAPSHOT.with_name('map-retirement-contract.json')
 BASELINE = 'ad37f75b2257b3bf0cb16d47ecf67fd20383a26e'
 EFFECTS = {'preprocess', 'ask', 'set', 'seo', 'variables'}
 
@@ -46,10 +47,17 @@ def verify(php):
 	actual = json.loads(proc.stdout)
 	if len(actual) != len(corpus) or any(len(row) != 1 for row in actual):
 		raise ValueError('Expected exactly one result per fixture')
+	retirement = json.loads(RETIREMENT.read_text(encoding='utf-8'))
+	assert retirement['format'] == 1 and retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
+	changes = retirement['argument_set']
+	assert len(changes) == 86 and set(changes) <= seen
 	for entry, row in zip(entries, actual, strict=True):
+		expected = dict(entry['expected'])
+		if entry['case']['name'] in changes:
+			expected['set'] = changes[entry['case']['name']]
 		got = fingerprint(row[0])
-		if got != entry['expected']:
-			diffs = sorted(key for key in got if got[key] != entry['expected'].get(key))
+		if got != expected:
+			diffs = sorted(key for key in got if got[key] != expected.get(key))
 			raise ValueError(entry['case']['name'] + ': changed output/effects: ' + ', '.join(diffs))
 	print(f'PASS: {len(corpus)} frozen Argument cases; HTML/JSON-LD, preprocessing, SMW reads/writes, SEO and variables')
 
