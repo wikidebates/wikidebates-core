@@ -61,7 +61,11 @@ function perfDirectMap(string $page, string $source, string $mode, string $lang)
 			$render(Title::newFromText($item['page']), $item['title']))
 		: ArgumentMap::contextual($data['left'], $data['right'], Title::newFromText($source),
 			$mode === 'debate', $lang, null, $render);
-	return Html::rawElement('div', ['class' => 'mw-parser-output'], $markup);
+	// Keep the wrapper language and direction of the API's actual parse title.
+	$pageLanguage = Title::newFromText('API')->getPageLanguage();
+	$dir = $pageLanguage->getDir();
+	return Html::rawElement('div', ['class' => 'mw-content-' . $dir . ' mw-parser-output',
+		'lang' => $pageLanguage->getHtmlCode(), 'dir' => $dir], $markup);
 }
 
 function perfParserMap(string $page, string $source, string $mode, string $lang): string {
@@ -83,6 +87,41 @@ function perfDirectMapVisible(string $html): string {
 	return trim(preg_replace('/>\s+</', '><', preg_replace('/<!--[\s\S]*?-->/', '', $html)));
 }
 
+/** Decode entities and compare the actual DOM, including attributes and text. */
+function perfDirectMapDom(string $html): array {
+	$doc = new DOMDocument();
+	$errors = libxml_use_internal_errors(true);
+	try {
+		check($doc->loadHTML('<!doctype html><html><head><meta charset="UTF-8"></head><body>' .
+			$html . '</body></html>', LIBXML_NONET), 'Parse map HTML for DOM comparison');
+	} finally {
+		libxml_clear_errors();
+		libxml_use_internal_errors($errors);
+	}
+	$walk = static function(DOMNode $node) use (&$walk): ?array {
+		if ($node instanceof DOMText) {
+			return trim($node->nodeValue) === '' ? null : ['text', $node->nodeValue];
+		}
+		if (!$node instanceof DOMElement) {
+			return null;
+		}
+		$attributes = [];
+		foreach ($node->attributes as $attribute) {
+			$attributes[$attribute->nodeName] = $attribute->nodeValue;
+		}
+		ksort($attributes);
+		$children = [];
+		foreach ($node->childNodes as $child) {
+			$value = $walk($child);
+			if ($value !== null) {
+				$children[] = $value;
+			}
+		}
+		return [$node->tagName, $attributes, $children];
+	};
+	return $walk($doc->getElementsByTagName('body')->item(0));
+}
+
 function perfDirectMapStats(array $values): array {
 	sort($values, SORT_NUMERIC);
 	$n = count($values);
@@ -95,12 +134,17 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 	$services = MediaWikiServices::getInstance();
 	$title = Title::newFromText($page);
 	$rows = [];
+	if ($count === 3) {
+		perfDirectMapLabelCases($kind, $lang);
+	}
 	foreach (['full', $kind] as $mode) {
 		$source = $mode === 'full' ? '' : 'WD perf child 1';
 		foreach (['empty_redis', 'warm_redis'] as $state) {
 			$samples = ['parser' => [], 'direct' => []];
 			$matches = true;
+			$domMatches = true;
 			$example = null;
+			$domExample = null;
 			for ($round = 0; $round < 8; $round++) {
 				$html = [];
 				$order = ($round + $pass) % 2 ? ['parser', 'direct'] : ['direct', 'parser'];
@@ -124,6 +168,19 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 					$html[$renderer] = perfDirectMapVisible($value);
 					$samples[$renderer][] = ['ms' => $ms, 'bytes' => strlen($value)];
 				}
+				$parserDom = perfDirectMapDom($html['parser']);
+				$directDom = perfDirectMapDom($html['direct']);
+				if ($parserDom !== $directDom) {
+					$domMatches = false;
+					if ($domExample === null) {
+						$oldDom = json_encode($parserDom, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+						$newDom = json_encode($directDom, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+						$offset = strspn($oldDom ^ $newDom, "\0");
+						$domExample = ['offset' => $offset,
+							'parser' => substr($oldDom, max(0, $offset - 40), 200),
+							'direct' => substr($newDom, max(0, $offset - 40), 200)];
+					}
+				}
 				if ($html['parser'] !== $html['direct']) {
 					$matches = false;
 					if ($example === null) {
@@ -136,6 +193,7 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 			}
 			$row = ['lang' => $lang, 'kind' => $kind, 'items' => $count, 'mode' => $mode,
 				'state' => $state, 'pass' => $pass, 'html_equal' => $matches, 'difference' => $example,
+				'dom_equal' => $domMatches, 'dom_difference' => $domExample,
 				'parser' => perfDirectMapStats(array_column($samples['parser'], 'ms')),
 				'direct' => perfDirectMapStats(array_column($samples['direct'], 'ms')),
 				'raw_samples' => $samples];
@@ -145,4 +203,40 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 		}
 	}
 	return $rows;
+}
+
+
+/** Keep syntax-sensitive maps out of this limited direct rendering experiment. */
+function perfDirectMapLabelCases(string $kind, string $lang): void {
+	$target = "WD direct l'été + 100% & texte";
+	$alias = 'WD direct former title';
+	$other = 'WD direct other';
+	$missing = 'WD direct missing link';
+	$number = '123456789';
+	fsSave($target, 'Public destination');
+	fsSave($alias, '#REDIRECT [[' . $target . ']]');
+	fsSave($other, 'Other target');
+	fsSave($number, 'Numeric title');
+	$fields = $kind === 'debate' ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
+	$page = 'WD direct label cases ' . $kind . ' ' . $lang;
+	$prefix = '{{#' . $kind . ':render|lang=' . $lang . '|' . $fields[0] . '=';
+	$right = $missing . '⟬C++ à 100%⟬⟭' . $number . "⟬L'été – 0⟬⟭";
+	$left = $target . '⟬0⟬⟭' . $alias . '⟬Old alias⟬⟭' .
+		$other . '⟬Question française ?⟬⟭' . $alias . '⟬Duplicate alias⟬⟭';
+	fsSave($page, $prefix . $left . '|' . $fields[1] . '=' . $right . '}}');
+	$marked = $page . ' markup';
+	fsSave($marked, $prefix . $other . "⟬Un ''libellé'' particulier⟬⟭}}");
+	fsFlush();
+	foreach (['full', $kind] as $mode) {
+		$source = $mode === 'full' ? '' : $target;
+		$parser = perfParserMap($page, $source, $mode, $lang);
+		$direct = perfDirectMap($page, $source, $mode, $lang);
+		check(is_string($direct), 'Plain special-character fixture is eligible');
+		$equal = perfDirectMapDom($parser) === perfDirectMapDom($direct);
+		echo 'WD_MAP_DIRECT_LABEL_CASE ' . json_encode([
+			'lang' => $lang, 'kind' => $kind, 'mode' => $mode, 'plain_dom_equal' => $equal,
+			'complex_direct_ineligible' => perfDirectMap($marked, $source, $mode, $lang) === null,
+			'complex_parser_preserved' => str_contains(perfParserMap($marked, $source, $mode, $lang), '<i>libellé</i>')
+		], JSON_THROW_ON_ERROR) . "\n";
+	}
 }

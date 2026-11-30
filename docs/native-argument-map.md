@@ -272,3 +272,11 @@ de gain doit être analysé avant intégration. Les libellés avec balisage, les
 espaces de noms spéciaux, les messages personnalisés, les hooks de coloration,
 les variantes linguistiques et la parité des permissions restent à certifier.
 Aucun cache HTML partagé, aucune modification du format Redis.
+
+La première exécution (46536089653) confirme un potentiel élevé : les médianes
+contextuelles à Redis chaud passent de 2,68/6,64/23,13 ms à 0,97/1,81/5,28 ms
+(3/40/200 items). Les 96 comparaisons HTML brutes divergent, notamment sur
+l'enveloppe et les entités des classes CSS. La deuxième itération rétablit
+la langue/direction de l'enveloppe, ajoute une comparaison DOM hors mesure
+et des cas de redirections, doublons, titres numériques, caractères spéciaux,
+liens rouges et libellés en italique. L'API reste inchangée.
