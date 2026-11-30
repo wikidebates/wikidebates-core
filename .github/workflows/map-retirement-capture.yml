@@ -1,0 +1,46 @@
+{
+	"name": "Derive frozen map-retirement expectations from last green reference",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"tests/prepareArgumentMapRetirement.py",
+				".github/workflows/map-retirement-capture.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read",
+		"actions": "read"
+	},
+	"jobs": {
+		"capture": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 10,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"ref": "${{ github.event.pull_request.head.sha }}",
+						"fetch-depth": 0,
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Derive expectations from pinned previous green code and artifact",
+					"env": {
+						"GH_TOKEN": "${{ github.token }}"
+					},
+					"run": "set -euo pipefail\ngit worktree add --detach \"$RUNNER_TEMP/map-retirement-base\" a7f95875df031adde80568402855a58bd3271800\ngh run download 46498886008 -n native-fullstack-smw-7.4.1 -D \"$RUNNER_TEMP/map-retirement-artifact\"\npython3 tests/prepareArgumentMapRetirement.py \"$RUNNER_TEMP/map-retirement-base\" \"$RUNNER_TEMP/map-retirement-artifact/native-renders.json\""
+				}
+			]
+		}
+	}
+}
