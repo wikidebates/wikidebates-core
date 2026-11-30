@@ -7,7 +7,12 @@
 				"src/TemplateSyntax.php",
 				"src/AutoParentLink.php",
 				"tests/argumentTitleUpdate.php",
-				".github/workflows/argument-title-update.yml"
+				".github/workflows/argument-title-update.yml",
+				"src/ArgumentRename.php",
+				"src/SpecialUpdateArgumentTitles.php",
+				"i18n/**",
+				"extension.json",
+				"modules/features/argumentRename.css"
 			]
 		},
 		"push": {
@@ -19,7 +24,12 @@
 				"src/TemplateSyntax.php",
 				"src/AutoParentLink.php",
 				"tests/argumentTitleUpdate.php",
-				".github/workflows/argument-title-update.yml"
+				".github/workflows/argument-title-update.yml",
+				"src/ArgumentRename.php",
+				"src/SpecialUpdateArgumentTitles.php",
+				"i18n/**",
+				"extension.json",
+				"modules/features/argumentRename.css"
 			]
 		},
 		"workflow_dispatch": {}
@@ -43,7 +53,7 @@
 				},
 				{
 					"name": "Lint and run byte-preserving transformation tests",
-					"run": "php -l src/ArgumentTitleUpdate.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php"
+					"run": "php -l src/ArgumentTitleUpdate.php\nphp -l src/ArgumentRename.php\nphp -l src/SpecialUpdateArgumentTitles.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php"
 				}
 			]
 		}

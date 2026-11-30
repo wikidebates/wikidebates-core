@@ -1,0 +1,41 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates;
+
+use MediaWiki\Html\Html;
+use MediaWiki\SpecialPage\UnlistedSpecialPage;
+
+final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
+	public function __construct() {
+		parent::__construct( 'UpdateArgumentTitles', 'edit' );
+	}
+
+	public function doesWrites() {
+		return true;
+	}
+
+	public function execute( $subPage ) {
+		$this->setHeaders();
+		$this->checkPermissions();
+		$out = $this->getOutput();
+		$out->setRobotPolicy( 'noindex,nofollow' );
+		$out->enableClientCache( false );
+		$result = ArgumentRename::apply( $this->getContext() );
+		if ( $result === null ) {
+			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
+				$this->msg( 'wikidebates-rename-title-invalid' )->text() ) );
+			return;
+		}
+		$out->addHTML( Html::element( 'p', [],
+			$this->msg( 'wikidebates-rename-title-updated', $result['updated'] )->text() ) );
+		if ( $result['skipped'] ) {
+			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
+				$this->msg( 'wikidebates-rename-title-skipped', $result['skipped'] )->text() ) );
+		}
+		$title = ArgumentCandidates::title( $result['new'] );
+		if ( $title ) {
+			$out->addHTML( Html::rawElement( 'p', [], Html::element( 'a', [ 'href' => $title->getLocalURL() ],
+				$this->msg( 'wikidebates-rename-title-return' )->text() ) ) );
+		}
+	}
+}

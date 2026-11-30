@@ -50,7 +50,8 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageBeforeExecute",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentEntryPoint::onSpecialPageBeforeExecute"
 		],
-		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
+		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute",
+		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
@@ -637,6 +638,11 @@
 			"styles": [
 				"features/addArgument.css"
 			]
+		},
+		"ext.wikidebates.argumentRename.styles": {
+			"styles": [
+				"features/argumentRename.css"
+			]
 		}
 	},
 	"ExtensionMessagesFiles": {
@@ -702,6 +708,7 @@
 		"wikidebatesSemanticCachePurge": "MediaWiki\\Extension\\Wikidebates\\Reading\\SemanticCachePurgeJob"
 	},
 	"SpecialPages": {
-		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument"
+		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument",
+		"UpdateArgumentTitles": "MediaWiki\\Extension\\Wikidebates\\SpecialUpdateArgumentTitles"
 	}
 }

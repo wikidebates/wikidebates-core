@@ -470,5 +470,22 @@
 	"wikidebates-addargument-exact-detail": "Reuse this argument without creating a new page.",
 	"wikidebates-addargument-similar-detail": "Check whether one of these arguments expresses the same idea. Otherwise, you can create a new argument.",
 	"wikidebates-addargument-no-results-detail": "You can continue creating your argument.",
-	"wikidebates-addargument-search-failed-detail": "You can continue creating: the exact title will be checked again."
+	"wikidebates-addargument-search-failed-detail": "You can continue creating: the exact title will be checked again.",
+	"updateargumenttitles": "Update displayed argument titles",
+	"wikidebates-rename-title-heading": "Update displayed titles in parent pages",
+	"wikidebates-rename-title-intro": "In {{PLURAL:$1|one parent page|$1 parent pages}}, the displayed title matches the argument’s previous page name exactly.",
+	"wikidebates-rename-title-old": "Previous title",
+	"wikidebates-rename-title-new": "New title",
+	"wikidebates-rename-title-parents": "Pages to update",
+	"wikidebates-rename-title-preserve": "Custom titles and links to the argument will remain unchanged.",
+	"wikidebates-rename-title-occurrences": "($1 occurrences)",
+	"wikidebates-rename-title-skip": "Skip",
+	"wikidebates-rename-title-submit": "Update selected pages",
+	"wikidebates-rename-title-invalid": "This proposal is no longer available or could not be validated. No update was performed.",
+	"wikidebates-rename-title-conflict": "The reviewed revision or argument relation has changed.",
+	"wikidebates-rename-title-summary": "Update displayed argument title after rename to “$1”",
+	"wikidebates-rename-title-updated": "$1 {{PLURAL:$1|parent page updated|parent pages updated}}.",
+	"wikidebates-rename-title-skipped": "{{PLURAL:$1|One selected page could not be updated|$1 selected pages could not be updated}}. The page, its permissions or the argument relation may have changed.",
+	"wikidebates-rename-title-return": "Return to the argument",
+	"wikidebates-rename-title-unavailable": "The page was renamed, but the proposal to update displayed titles is unavailable."
 }
