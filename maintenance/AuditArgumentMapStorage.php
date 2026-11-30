@@ -97,7 +97,7 @@ class AuditArgumentMapStorage extends Maintenance {
 			};
 			return ['status' => 'observed', 'same_stored_snapshot' => $sortedValues($fresh) === $sortedValues($properties),
 				'storage_consistency' => $matching[0]['status'],
-				'native_against_fresh' => ArgumentMapStorageStudy::compareSource($fresh, $native, $matching[0]),
+				'native_against_fresh' => ArgumentMapStorageStudy::compareNative($fresh, $native, $matching[0]),
 				'fields_against_fresh' => ArgumentMapStorageStudy::differences($fresh, $native, $matching[0])];
 		} catch (\Throwable $error) {
 			return ['status' => 'exception', 'exception' => get_class($error)];
@@ -231,7 +231,7 @@ class AuditArgumentMapStorage extends Maintenance {
 						}
 						foreach ($observations as $row) {
 							if ($native !== null) {
-								$nativeStatus = ArgumentMapStorageStudy::compareSource($properties, $native, $row);
+								$nativeStatus = ArgumentMapStorageStudy::compareNative($properties, $native, $row);
 								$summary['native_projection'][$nativeStatus] = ($summary['native_projection'][$nativeStatus] ?? 0) + 1;
 								if ($nativeStatus !== 'exact') {
 									$diagnostic = [];
@@ -279,7 +279,7 @@ class AuditArgumentMapStorage extends Maintenance {
 		if ($nativeProjection) {
 			$summary['scope'] .= ' Native projection executes the private parser and compares exact stored representations; ' .
 				'other parser functions may execute, no parser output is saved by this script. ' .
-				'Uncertified native observations block retirement.';
+				'Equivalent ordered items require exact full-map markup; other non-exact observations block retirement.';
 		}
 		if ($freshProducer) {
 			$summary['scope'] .= ' On candidate mismatches, the installed full producer is parsed without saving its output; ' .
