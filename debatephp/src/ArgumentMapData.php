@@ -49,11 +49,15 @@ final class ArgumentMapData {
 			return null;
 		}
 		// Only the five literal map fields, in the two historical vocabularies.
-		$names = MessageCatalog::json('resources/wiki-names.json')['rendering'];
-		$allowed = [];
-		foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
-			foreach ($names['ArgumentMap.props.' . $key] as $name) {
-				$allowed[$name] = true;
+		// The bundled allowlist is immutable; do not rebuild it for every map.
+		static $allowed = null;
+		if ($allowed === null) {
+			$names = MessageCatalog::json('resources/wiki-names.json')['rendering'];
+			$allowed = [];
+			foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
+				foreach ($names['ArgumentMap.props.' . $key] as $name) {
+					$allowed[$name] = true;
+				}
 			}
 		}
 		$store = ServicesFactory::getInstance()->getStore();
