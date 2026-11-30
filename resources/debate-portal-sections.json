@@ -1,0 +1,74 @@
+{
+	"culture": {
+		"fr": "Culture",
+		"en": "Culture"
+	},
+	"ecology": {
+		"fr": "Écologie",
+		"en": "Ecology"
+	},
+	"economy": {
+		"fr": "Économie",
+		"en": "Economy"
+	},
+	"education": {
+		"fr": "Éducation",
+		"en": "Education"
+	},
+	"ethics": {
+		"fr": "Éthique",
+		"en": "Ethics"
+	},
+	"geopolitics": {
+		"fr": "Géopolitique",
+		"en": "Geopolitics"
+	},
+	"health": {
+		"fr": "Santé",
+		"en": "Health"
+	},
+	"history": {
+		"fr": "Histoire",
+		"en": "History"
+	},
+	"law": {
+		"fr": "Droit",
+		"en": "Law"
+	},
+	"philosophy": {
+		"fr": "Philosophie",
+		"en": "Philosophy"
+	},
+	"planning": {
+		"fr": "Aménagement",
+		"en": "Planning"
+	},
+	"politics": {
+		"fr": "Politique",
+		"en": "Politics"
+	},
+	"psychology": {
+		"fr": "Psychologie",
+		"en": "Psychology"
+	},
+	"religion-and-spirituality": {
+		"fr": "Religion et spiritualité",
+		"en": "Religion and spirituality"
+	},
+	"science": {
+		"fr": "Science",
+		"en": "Science"
+	},
+	"society": {
+		"fr": "Société",
+		"en": "Society"
+	},
+	"sport-and-leisure": {
+		"fr": "Sport et loisirs",
+		"en": "Sport and leisure"
+	},
+	"technology": {
+		"fr": "Technologie",
+		"en": "Technology"
+	}
+}

@@ -12,6 +12,7 @@ use MediaWiki\Extension\DebatePHP\Telemetry;
 use MediaWiki\Extension\DebatePHP\TextEscaper;
 
 require __DIR__ . '/seo.php';
+require __DIR__ . '/debatePortal.php';
 require __DIR__ . '/seoReferences.php';
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);

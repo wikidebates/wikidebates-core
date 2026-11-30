@@ -419,5 +419,11 @@
 	"wk-reading-empty-fragment": "Message in the reading panel when the API succeeds but returns no usable extract. The page must not be presented as missing.",
 	"wk-reading-load-error": "Message in the reading panel when loading an argument fails, except for a confirmed missing page.",
 	"wk-reading-retry": "Button in the reading panel to retry the current argument without adding a browser history entry.",
-	"wk-link-copy-manual": "Instructions labelling a selectable, read-only link field when both clipboard methods fail. Plain text, no parameters."
+	"wk-link-copy-manual": "Instructions labelling a selectable, read-only link field when both clipboard methods fail. Plain text, no parameters.",
+	"wikidebates-debate-portal-count": "Number of public debates listed in the portal. $1 is the count, with plural syntax.",
+	"wikidebates-debate-portal-none": "Empty result of the debate portal.",
+	"wikidebates-debate-portal-invalid-filter": "Error for an invalid category filter.",
+	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
+	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
+	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message."
 }
