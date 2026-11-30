@@ -2,11 +2,9 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
-use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
 use MediaWiki\Session\CsrfTokenSet;
 use MediaWiki\SpecialPage\UnlistedSpecialPage;
-use MediaWiki\Title\Title;
 
 /** Unlisted unified search and attachment; historical creation links are not switched yet. */
 final class SpecialAddArgument extends UnlistedSpecialPage {
@@ -44,6 +42,31 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			return;
 		}
 		$query = trim( $request->getText( 'q' ) );
+		$result = null;
+		if ( $query !== '' && !$request->wasPosted() && $request->getText( 'intent' ) === 'create' ) {
+			// A quick click must not skip the first lexical check. A reviewed
+			// result can reuse the browser's similarity search; the exact check
+			// in handoff is always fresh and independent of the search index.
+			if ( $request->getText( 'reviewed' ) !== $query ) {
+				$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
+			}
+			if ( $result === null || !$result['similar'] ) {
+				$handoff = ArgumentCreation::handoff( $this->getContext(), $parentId, $type, $query );
+				if ( $handoff['status'] === 'form' ) {
+					$out->redirect( $handoff['url'] );
+					return;
+				}
+				if ( !in_array( $handoff['status'], [ 'exact', 'occupied', 'invalid-title' ], true ) ) {
+					$notice .= Html::element( 'p', [ 'class' => 'error', 'role' => 'alert' ],
+						$this->msg( 'wikidebates-addargument-' . $handoff['status'] )->text() );
+				}
+				// Recompute on a race: display the newly existing candidate.
+				$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
+			}
+		}
+		if ( $result === null && $query !== '' ) {
+			$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
+		}
 		$out->addHTML( $notice );
 		if ( !$this->getUser()->isRegistered() ) {
 			$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-login' )->text() ) );
@@ -53,13 +76,19 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-context', $type )->text() ) );
 		$fields = Html::hidden( 'title', $this->getPageTitle()->getPrefixedText() )
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
+			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
 			. Html::element( 'label', [ 'for' => 'wk-addargument-query' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::element( 'input', [
 				'id' => 'wk-addargument-query', 'name' => 'q', 'type' => 'search',
 				'value' => $query, 'maxlength' => 255, 'required' => true,
 			] )
-			. Html::element( 'button', [ 'type' => 'submit' ], $this->msg( 'wikidebates-addargument-search' )->text() );
+			. Html::element( 'button', [ 'type' => 'submit' ], $this->msg( 'wikidebates-addargument-search' )->text() )
+			. ' ' . Html::element( 'button', [
+				'id' => 'wk-addargument-create', 'type' => 'submit', 'name' => 'intent', 'value' => 'create',
+				'class' => 'mw-ui-button mw-ui-progressive',
+				'disabled' => $result !== null && $result['status'] !== 'missing',
+			], $this->msg( 'wikidebates-addargument-create' )->text() );
 		$out->addHTML( Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
 		], $fields ) );
@@ -71,17 +100,12 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				. Html::hidden( 'intent', 'attach' ) . Html::hidden( 'wpEditToken', $token )
 				. Html::hidden( 'q', $query ) ) );
 		}
-		$results = $query === '' ? '' : $this->results( ArgumentCandidates::find( $this->getContext(), $query, $parent ) );
+		$results = $result === null ? '' : $this->results( $result );
 		$out->addHTML( Html::rawElement( 'div', [ 'id' => 'wk-addargument-results', 'aria-live' => 'polite' ], $results ) );
 
-		// The production RunQuery contract only passes the relation and parent ID.
-		// Do not guess its unverified title-field or creation-form parameters.
-		$lang = \MediaWiki\MediaWikiServices::getInstance()->getContentLanguage()->getCode();
-		$base = MessageCatalog::json( 'resources/wiki-names.json' )['rendering']['Debate.forms.new_arg_title'][$lang];
-		$legacy = Title::newFromText( 'Special:RunQuery/' . $base );
 		$out->addHTML( Html::rawElement( 'p', [], Html::element( 'a', [
-			'href' => $legacy->getLocalURL( [ $base . '[type]' => $type, $base . '[ID]' => $parentId, '_run' => '1' ] ),
-		], $this->msg( 'wikidebates-addargument-legacy' )->text() ) ) );
+			'href' => $parent['title']->getLocalURL(),
+		], $this->msg( 'wikidebates-addargument-cancel' )->text() ) ) );
 		$out->addModules( 'ext.wikidebates.addArgument' );
 	}
 

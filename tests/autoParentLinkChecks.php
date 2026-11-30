@@ -136,3 +136,25 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	}
 }
 echo "OK: literal graph relations share the insertion contract\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	$field = $config['initializationParam'];
+	$type = array_key_first( $config['types'] );
+	$base = '{{' . $config['argumentTemplate'];
+	$suffix = '|' . $config['orderArgument'][1] . "= Keep this spacing  \n}}\n<!-- suffix -->";
+	$value = $type . '@42';
+	$expected = $base . '|' . $field . '=' . $value . "\n" . $suffix;
+	same( $expected, AutoParentLink::initialiseNewArgument( $base . $suffix, 42, $type, $config ),
+		'Missing initialization inserted without touching other fields: ' . $language );
+	$empty = $base . '|' . $field . "=\n" . $suffix;
+	same( $expected, AutoParentLink::initialiseNewArgument( $empty, 42, $type, $config ),
+		'Empty initialization is filled' );
+	same( $expected, AutoParentLink::initialiseNewArgument( $expected, 42, $type, $config ),
+		'Existing correct initialization is idempotent' );
+	same( null, AutoParentLink::initialiseNewArgument( $base . '|' . $field . '=Other@12' . $suffix, 42, $type, $config ),
+		'Conflicting initialization is rejected' );
+	same( null, AutoParentLink::initialiseNewArgument( '{{Other}}', 42, $type, $config ),
+		'Unexpected form-generated template is rejected' );
+}
+echo "OK: creation handoff initialization uses the existing parent link schema\n";

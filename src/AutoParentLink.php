@@ -450,6 +450,38 @@ class AutoParentLink {
 		return true;
 	}
 
+	/**
+	 * Preserve the form's generated wikitext and initialise only a new argument.
+	 * The server-selected role and parent are authoritative. An inconsistent
+	 * nonempty field is rejected, never silently replaced.
+	 */
+	public static function initialiseNewArgument(
+		string $text, int $parentId, string $type, array $config
+	): ?string {
+		if ( $parentId < 1 || !isset( $config['types'][$type] ) ) {
+			return null;
+		}
+		$root = self::parseTopLevelTemplate( $text );
+		if ( $root === null || $root['start'] !== 0 || $root['name'] !== $config['argumentTemplate'] ||
+			!self::hasLiteralParameterNames( $root['parts'] ) ) {
+			return null;
+		}
+		$field = $config['initializationParam'];
+		$value = $type . '@' . $parentId;
+		$current = self::getParameterValue( $root['parts'], $field );
+		if ( $current === $value ) {
+			return $text;
+		}
+		if ( $current !== null && $current !== '' ) {
+			return null;
+		}
+		$parts = self::upsertParameterInParts( $root['parts'], $field, $value, $config['orderArgument'] );
+		if ( $parts === null || self::getParameterValue( $parts, $field ) !== $value ) {
+			return null;
+		}
+		return self::joinTemplateParts( $parts ) . substr( $text, $root['end'] );
+	}
+
 	private static function getWikiConfig(): array {
 		$lang = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 

@@ -438,7 +438,6 @@
 	"wikidebates-addargument-exact": "An existing argument matches the normalized title.",
 	"wikidebates-addargument-occupied": "Title is occupied or not verifiable; do not imply creation is possible.",
 	"wikidebates-addargument-similar": "Heading for lexical search results.",
-	"wikidebates-addargument-legacy": "Link to the historical argument title form.",
 	"wikidebates-addargument-invalid-title": "The input is not a valid main-namespace page title.",
 	"wikidebates-addargument-attach": "Button for attaching a selected existing argument to the parent page.",
 	"wikidebates-addargument-attach-label": "Accessible label for the attach button; $1 is the selected argument title.",
@@ -449,5 +448,11 @@
 	"wikidebates-addargument-graph-unverified": "Error when the literal graph cannot be safely traversed within its limits.",
 	"wikidebates-addargument-busy": "The per-wiki attachment lock is currently held.",
 	"wikidebates-addargument-conflict": "The prepared parent text or graph is stale; the edit is refused.",
-	"wikidebates-addargument-edit-refused": "The normal MediaWiki edit pipeline refused or could not save the requested attachment."
+	"wikidebates-addargument-edit-refused": "The normal MediaWiki edit pipeline refused or could not save the requested attachment.",
+	"wikidebates-addargument-create": "Button to open the existing creation form for a new argument.",
+	"wikidebates-addargument-creation-denied": "Error when the user cannot create or edit the requested missing title.",
+	"wikidebates-addargument-form-unavailable": "Error when the existing PageForms creation form is absent, unavailable or does not produce the expected literal argument template.",
+	"wikidebates-addargument-creation-conflict": "Creation-only guard rejected an attempted save because the title or parent context changed.",
+	"wikidebates-addargument-back": "Link back to the argument search after a guarded form error.",
+	"wikidebates-addargument-cancel": "Link to cancel argument creation and return to the parent page."
 }

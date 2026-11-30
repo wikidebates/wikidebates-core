@@ -5,7 +5,7 @@ const { environment } = require( './fixture.cjs' );
 test( 'debounced search displays explicit identity-bound POST buttons and drops stale results', async ( t ) => {
 	const env = await environment(
 		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
-		'<input id="wk-addargument-query" name="q"></form><form id="wk-addargument-attach"><input name="q"></form>' +
+		'<input id="wk-addargument-query" name="q"><input name="reviewed"><button id="wk-addargument-create">Create</button></form><form id="wk-addargument-attach"><input name="q"></form>' +
 		'<div id="wk-addargument-results"></div>'
 	);
 	t.after( env.close );
@@ -61,8 +61,12 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( button.name, 'child' );
 	assert.equal( button.value, '20:30' );
 	assert.equal( button.form.id, 'wk-addargument-attach' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true, 'An exact match cannot offer creation' );
+	assert.equal( input.form.elements.reviewed.value, 'A third possible argument' );
 	assert.equal( window.document.getElementById( 'wk-addargument-attach' ).elements.q.value, 'A third possible argument' );
 	type( 'Short' );
+	assert.equal( input.form.elements.reviewed.value, '', 'Typing invalidates the reviewed result' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	assert.equal( results.querySelector( 'button' ), null );
 	assert.equal( timers.size, 0 );
 } );

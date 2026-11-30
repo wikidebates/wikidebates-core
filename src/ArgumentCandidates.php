@@ -114,7 +114,7 @@ final class ArgumentCandidates {
 	 * The exact lookup does not depend on the search index. Similarity is a
 	 * best-effort native title search, not semantic equivalence.
 	 */
-	public static function find( IContextSource $context, string $query, array $parent ): array {
+	public static function exact( IContextSource $context, string $query, array $parent ): array {
 		$result = [ 'status' => 'invalid-title', 'exact' => null, 'similar' => [], 'searchAvailable' => true ];
 		$title = self::title( trim( $query ) );
 		if ( $title === null ) {
@@ -122,7 +122,6 @@ final class ArgumentCandidates {
 		}
 		$config = $parent['config'];
 		$result['status'] = 'missing';
-		$services = MediaWikiServices::getInstance();
 		if ( !$context->getAuthority()->authorizeRead( 'read', $title ) ||
 			$title->getArticleID( IDBAccessObject::READ_LATEST ) > 0 ) {
 			$exact = self::resolveArgument( $context, $title, $config, IDBAccessObject::READ_LATEST );
@@ -130,9 +129,17 @@ final class ArgumentCandidates {
 			if ( $exact['status'] === 'argument' && !$exact['title']->equals( $parent['title'] ) ) {
 				$result['exact'] = self::item( $exact );
 			}
+		}
+		return $result;
+	}
+
+	public static function find( IContextSource $context, string $query, array $parent ): array {
+		$result = self::exact( $context, $query, $parent );
+		if ( $result['status'] !== 'missing' ) {
 			return $result;
 		}
-
+		$config = $parent['config'];
+		$services = MediaWikiServices::getInstance();
 		// Treat text literally; do not allow arbitrary backend query operators.
 		preg_match_all( '/[\p{L}\p{N}]+/u', $query, $words );
 		$term = implode( ' ', $words[0] );

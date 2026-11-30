@@ -24,12 +24,37 @@ serializes direct attachment requests per wiki; ordinary wiki edits do not use
 this lock, so the fresh graph check does not imply a globally transactional DAG
 constraint across all editing and page-move paths. No new database tables.
 
+## Creation handoff
+
+The Create button checks the final title on the primary; an unreviewed title
+also gets its first lexical search before opening a form. If similar arguments
+are found, the contributor can select one or explicitly continue creating.
+The known content-language wk-reading-form-name identifier (Nouvel_argument /
+New_argument) is reused instead of guessing the historical RunQuery field name.
+FormEdit receives its documented form and target parameters. The old RunQuery
+title form is not called by the new special page.
+
+The opt-in query marker is checked before FormEdit executes; absent or hidden
+form definitions, redirected forms, occupied titles or lost parent/creation
+permissions fail closed. Request-scoped PageForms hooks prefill and preserve
+the initialization context. WritePageData checks the actual generated argument
+template, and inserts the exact AutoParentLink initialization if it is absent
+or empty. A conflicting nonempty value fails closed. MultiContentSave requires
+EDIT_NEW, rejects an existing title, and verifies the initialized main content
+again. Native PageUpdater refuses a conflicting creation after that check.
+Unmarked FormEdit requests and ordinary edit paths remain untouched.
+
+The PageForms fork in the farm supports FormEdit's form/target request
+parameters, HTMLBeforeForm and WritePageData. Its actual FR/EN wiki form pages
+could not be retrieved externally. The source contract and synthetic regression
+checks therefore do not constitute a completed production-form test.
+
 ## Required before public rollout
 
-1. Inspect the live FR/EN PageForms creation forms and verify the exact title
-   handoff, including creation-only behavior on races and redirect handling.
-   The current legacy link preserves the known relation and parent ID, but not
-   the title. Do not switch production buttons until the creation path is ready.
+1. Test the real FR/EN PageForms creation and attachment flows in an isolated
+   wiki or staging environment, including preview and save, ordinary unmarked
+   forms, duplicate races and the child/parent history. Verify production
+   form names, root template and fields. No live wiki writes from CI.
 2. Run the new native MW 1.43.12 / PHP 8.4 attachment and browser tests and
    exercise the full HTTP flow with real user sessions, edit filters, and
    multiple concurrent requests. Check actual production graph syntax and
@@ -39,4 +64,5 @@ constraint across all editing and page-move paths. No new database tables.
 4. Define other content-language relation schemas before enabling them.
    Semantic embeddings are not part of this stage.
 
-No schema migration, SMW or Lua dependency is introduced.
+No schema migration, SMW or Lua dependency is introduced. PageForms remains
+the existing creation form provider, not a new extension dependency.

@@ -5,6 +5,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\ArgumentAttachment;
 use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
+use MediaWiki\Extension\Wikidebates\ArgumentCreation;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Request\FauxRequest;
@@ -68,6 +69,24 @@ use Wikimedia\Rdbms\IDBAccessObject;
 	$token = ( new CsrfTokenSet( $request ) )->getToken()->toString();
 	$parentId = $record( $parent )->getPageId();
 	$aId = $record( $a )->getPageId();
+
+	$newTitle = Title::newFromText( 'WD attachment not yet created' );
+	$newText = AutoParentLink::initialiseNewArgument( '{{' . $argument . '}}', $parentId, $pro, $config );
+	same( 'missing', ArgumentCreation::validate( $context, $parentId, $pro, $newTitle->getText() )['status'],
+		'Creation validates the missing title and parent' );
+	same( 'exact', ArgumentCreation::validate( $context, $parentId, $pro, $child->getText() )['status'],
+		'An existing argument must never enter the creation form' );
+	same( 'exact', ArgumentCreation::validate( $context, $parentId, $pro, $alias->getText() )['status'],
+		'A redirect to an argument must never enter the creation form' );
+	check( ArgumentCreation::creationAllowed( $context, $newTitle, $parentId, $pro, $config, EDIT_NEW,
+		new WikitextContent( $newText ) ), 'Guard accepts an initialized new argument' );
+	check( !ArgumentCreation::creationAllowed( $context, $newTitle, $parentId, $pro, $config, EDIT_UPDATE,
+		new WikitextContent( $newText ) ), 'Guard never permits updating an existing page' );
+	check( !ArgumentCreation::creationAllowed( $context, $newTitle, $parentId, $pro, $config, EDIT_NEW,
+		new WikitextContent( '{{' . $argument . '}}' ) ), 'Guard refuses lost initialization' );
+	$save( $newTitle->getText(), '{{' . $argument . '}}' );
+	check( !ArgumentCreation::creationAllowed( $context, $newTitle, $parentId, $pro, $config, EDIT_NEW,
+		new WikitextContent( $newText ) ), 'Guard catches an intervening creation on the primary' );
 
 	$childSelection = $selection( $child );
 	$prepared = ArgumentAttachment::prepare( $context, $parentId, $pro, $childSelection );

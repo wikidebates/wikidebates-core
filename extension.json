@@ -45,7 +45,9 @@
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete"
 		],
-		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput"
+		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput",
+		"SpecialPageBeforeExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageBeforeExecute",
+		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",

@@ -8,6 +8,8 @@
 		return;
 	}
 	const attach = document.getElementById( 'wk-addargument-attach' );
+	const create = document.getElementById( 'wk-addargument-create' );
+	const reviewed = form.elements.reviewed;
 	const api = new mw.Api();
 	const cache = new Map();
 	let timer = null;
@@ -30,7 +32,13 @@
 		results.replaceChildren( p );
 	}
 
-	function render( data ) {
+	function render( data, value ) {
+		if ( reviewed ) {
+			reviewed.value = data.searchAvailable ? value : '';
+		}
+		if ( create ) {
+			create.disabled = data.status !== 'missing';
+		}
 		if ( data.status === 'invalid-title' ) {
 			results.replaceChildren();
 			return;
@@ -67,6 +75,12 @@
 	function search() {
 		stop();
 		const value = input.value.trim();
+		if ( reviewed ) {
+			reviewed.value = '';
+		}
+		if ( create ) {
+			create.disabled = value === '';
+		}
 		if ( attach ) {
 			attach.elements.q.value = value;
 		}
@@ -80,7 +94,7 @@
 		const current = generation;
 		timer = setTimeout( () => {
 			if ( cache.has( value ) ) {
-				render( cache.get( value ) );
+				render( cache.get( value ), value );
 				return;
 			}
 			paragraph( 'searching' );
@@ -107,7 +121,7 @@
 					}
 					cache.set( value, data );
 				}
-				render( data );
+				render( data, value );
 			} ).fail( () => {
 				if ( current === generation ) {
 					request = null;

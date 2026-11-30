@@ -438,7 +438,6 @@
 	"wikidebates-addargument-exact": "An argument already has this title.",
 	"wikidebates-addargument-occupied": "This title is already in use or cannot be verified.",
 	"wikidebates-addargument-similar": "Similar arguments",
-	"wikidebates-addargument-legacy": "Open the current form",
 	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument.",
 	"wikidebates-addargument-attach": "Add",
 	"wikidebates-addargument-attach-label": "Add the argument \"$1\" to the parent page",
@@ -449,5 +448,11 @@
 	"wikidebates-addargument-graph-unverified": "The argument relationships could not be verified. No attachment was made.",
 	"wikidebates-addargument-busy": "Another attachment is in progress. Try again.",
 	"wikidebates-addargument-conflict": "The content or relationships changed during attachment. Search again.",
-	"wikidebates-addargument-edit-refused": "The attachment could not be saved."
+	"wikidebates-addargument-edit-refused": "The attachment could not be saved.",
+	"wikidebates-addargument-create": "Create a new argument",
+	"wikidebates-addargument-creation-denied": "You do not have permission to create a page with this title.",
+	"wikidebates-addargument-form-unavailable": "The argument creation form is unavailable or does not match the expected template.",
+	"wikidebates-addargument-creation-conflict": "Creation was refused: the title or context changed. No existing argument was edited.",
+	"wikidebates-addargument-back": "Return to the argument search",
+	"wikidebates-addargument-cancel": "Cancel and return to the parent page"
 }
