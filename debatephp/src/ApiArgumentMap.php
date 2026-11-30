@@ -31,7 +31,7 @@ final class ApiArgumentMap extends ApiBase {
 		if ($params['mode'] !== 'full' && trim($source) === '') {
 			$this->dieWithError('apierror-invalidparammix', 'invalidparammix');
 		}
-		// Keep a single implementation of stored wikitext/link semantics.
+		// Keep a single implementation of native map wikitext/link semantics.
 		// Never reparse the returned markup as arbitrary template source.
 		$text = '{{#argumentmap:render|' . rawurlencode($params['page']) . '|' .
 			rawurlencode($source) . '|' . ($params['mode'] === 'debate' ? 'debate' : '') .

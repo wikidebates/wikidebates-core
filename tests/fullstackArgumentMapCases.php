@@ -8,8 +8,27 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
-/** Test native map rendering against the frozen historical output and live SMW. */
+require_once __DIR__ . '/LegacyArgumentMap.php';
+
 function fsArgumentMapCases(): void {
+	// Keep the immutable SMW-only fixtures as a test oracle. Never register
+	// this reader in the installed extension.
+	$hook = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserFirstCallInit',
+		static function($parser): void {
+			$parser->setFunctionHook('argumentmap',
+				[\MediaWiki\Extension\DebatePHP\LegacyArgumentMap::class, 'render'],
+				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		});
+	try {
+		fsLegacyArgumentMapCases();
+	} finally {
+		ScopedCallback::consume($hook);
+	}
+	fsNativeArgumentMapCases();
+}
+
+/** Historical map HTML and SMW read experiments, isolated from production registration. */
+function fsLegacyArgumentMapCases(): void {
 	$contract = getenv('WD_FULLSTACK_NATIVE_RENDER') === '1'
 		? json_decode(file_get_contents(__DIR__ . '/../debatephp/tests/fixtures/fullstack-contract.json'), true, 512, JSON_THROW_ON_ERROR)['map_cases']
 		: null;
@@ -414,4 +433,60 @@ function fsArgumentMapStorageAuditMaintenance(): void {
 		'Inventory preserves page revision');
 	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Inventory schedules no jobs');
 	echo "OK: bounded argument-map storage and source audit on real persisted data\n";
+}
+
+
+/** Exercise the installed hook, without replacing it or injecting an oracle. */
+function fsNativeArgumentMapCases(): void {
+	$services = MediaWikiServices::getInstance();
+	$render = static function(string $page, string $source, string $kind, string $lang) use ($services): string {
+		$call = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($source) . '|' .
+			($kind === 'debate' ? 'debate' : '') . '|encoding=uri|lang=' . $lang . '}}';
+		return $services->getParserFactory()->create()
+			->parse($call, Title::newFromText('WD native map caller'), ParserOptions::newFromAnon())->getRawText();
+	};
+	$existing = 'WD native argument été + 100%';
+	$other = 'WD native map other';
+	$redlink = 'WD native map not created';
+	fsSave($existing, 'Public source');
+	fsSave($other, 'Other argument');
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['debate', 'argument'] as $kind) {
+			$page = 'WD native map + 100% ' . $kind . ' ' . $lang;
+			$fields = $kind === 'debate' ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
+			$left = $existing . '⟬First label⟬⟭' . $other . '⟬0⟬⟭' .
+				$existing . '⟬Second label⟬⟭';
+			$right = $existing . '⟬Third label⟬⟭' . $redlink . '⟬Missing label⟬⟭';
+			$text = '{{#' . $kind . ':render|lang=' . $lang . '|' .
+				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}';
+			fsSave($page, $text);
+			fsFlush();
+			$full = $render($page, '', $kind, $lang);
+			check(str_contains($full, 'wk-arg-map') && !str_contains($full, '<b>First label</b>'),
+				'Default hook renders a full native map');
+			$contextual = $render($page, $existing, $kind, $lang);
+			foreach (['First', 'Second', 'Third'] as $label) {
+				check(str_contains($contextual, '<b>' . $label . ' label</b>'),
+					'Default hook highlights every matching source');
+			}
+			check(str_contains($contextual, '>0</a>'), 'Literal zero remains the displayed title');
+			$missing = $render($page, $redlink, $kind, $lang);
+			check(!str_contains($missing, '<b>Missing label</b>') && str_contains($missing, 'class="new"'),
+				'Missing source remains a red link');
+			$typed = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap',
+				'page' => $page, 'source' => $existing, 'mode' => $kind, 'lang' => $lang,
+				'formatversion' => 2], false));
+			$typed->execute();
+			$html = $typed->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? '';
+			check(str_contains($html, '<b>Third label</b>'), 'Default typed API uses the native reader');
+			fsSave($page, str_replace('First label', 'Updated label', $text));
+			fsFlush();
+			$updated = $render($page, $existing, $kind, $lang);
+			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
+				'Default map hook reads new revisions');
+		}
+	}
+	$invalid = $render('WD Map]] OR [[+', $existing, 'debate', 'en');
+	check(!str_contains($invalid, 'wk-arg-map'), 'Invalid title is rejected by the default hook');
+	echo "OK: installed native map hook and typed API, FR/EN, both kinds, encoded titles, duplicates, zero, redlinks and edits\n";
 }

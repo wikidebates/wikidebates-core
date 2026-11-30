@@ -20,8 +20,8 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /**
  * Compact, anonymous argument-list cache. Its only source is the native
  * render projection; a ParserCache hit can seed it without another parse.
- * This reader is not wired to the public map consumers until cold costs,
- * dynamic dependencies and exceptional source forms have been certified.
+ * The native map consumers share this reader, without semantic storage or
+ * a semantic fallback.
  */
 final class ArgumentMapCache {
 	private const FORMAT = 4;

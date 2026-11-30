@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapData;
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
+use MediaWiki\Extension\DebatePHP\LegacyArgumentMap;
 use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
@@ -23,6 +24,8 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * execute other parser functions, and not all dynamic dependencies are known.
  * No global hook, production cache write or new cache backend configuration.
  */
+require_once __DIR__ . '/LegacyArgumentMap.php';
+
 final class ArgumentMapCacheStudy {
 	private const FORMAT = 1;
 	public int $builds = 0;
@@ -101,6 +104,9 @@ function fsArgumentMapCacheHtml(string $text, ?string $candidate = null): string
 	if ($candidate !== null) {
 		$parser->setFunctionHook('argumentmap', static fn() =>
 			[$candidate, 'noparse' => true, 'isHTML' => false], \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+	} else {
+		$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
+			\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
 	}
 	return $parser->parse($text, Title::newFromText('WD FS map request'),
 		ParserOptions::newFromAnon())->getRawText();
@@ -453,8 +459,8 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 
 /**
  * Exercise the real function arguments and typed API, not an injected HTML
- * response. Only the isolated parser hook is switched; production hook
- * registration stays unchanged until this comparison is certified.
+ * response. The historical hook is registered only during the oracle
+ * calls; the actual installed hook is compared as well.
  */
 function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, array $data): array {
 	$services = MediaWikiServices::getInstance();
@@ -468,7 +474,10 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 		$parser = $services->getParserFactory()->create();
 		if ($candidate) {
 			$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
-				ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
+				ArgumentMap::render($parser, $frame, $nodes, $cache),
+				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		} else {
+			$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
 				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
 		}
 		$call = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($source) . '|' .
@@ -487,11 +496,21 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 	foreach ($contexts as $context => $source) {
 		$old = $read($source, false);
 		$new = $read($source, true);
-		$oldApi = $api($source);
+		$legacyHook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
+			static function($parser): void {
+				$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
+					\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+			});
+		try {
+			$oldApi = $api($source);
+		} finally {
+			\Wikimedia\ScopedCallback::consume($legacyHook);
+		}
+		$defaultApi = $api($source);
 		$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
 			static function($parser) use ($cache): void {
 				$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
-					ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
+					ArgumentMap::render($parser, $frame, $nodes, $cache),
 					\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
 			});
 		try {
@@ -514,6 +533,8 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 		$oldApiHtml = $oldApi['wikidebatesargumentmap']['html'] ?? null;
 		$newApiHtml = $newApi['wikidebatesargumentmap']['html'] ?? null;
 		check(is_string($oldApiHtml) && is_string($newApiHtml), 'Real typed API returns HTML for both readers');
+		same($newApiHtml, $defaultApi['wikidebatesargumentmap']['html'] ?? null,
+			'Actual installed hook equals the explicitly injected Redis reader');
 		check(str_contains($newHtml, 'wk-arg-map'), 'Candidate renders the real map');
 		$report[$context] = ['parser_exact' => $oldHtml === $newHtml, 'api_exact' => $oldApiHtml === $newApiHtml];
 		if (!$report[$context]['parser_exact'] || !$report[$context]['api_exact']) {
@@ -574,24 +595,15 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	same([['page' => $source, 'title' => 'Retained display label']], $result['data']['left'],
 		'The exact list is recovered without SMW map fields');
 	same('wan', $cache->read($title)['origin'], 'The regenerated list is shared through WAN');
-	$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
-		static function($parser) use ($cache): void {
-			$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
-				ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
-				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-		});
-	try {
-		$api = new \MediaWiki\Api\ApiMain(new \MediaWiki\Request\FauxRequest([
-			'action' => 'wikidebatesargumentmap', 'page' => $page, 'source' => $source,
-			'mode' => 'debate', 'lang' => 'en', 'formatversion' => 2
-		], false));
-		$api->execute();
-		$html = $api->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? '';
-		check(str_contains($html, '<b>Retained display label</b>'),
-			'Typed API highlights the existing source without any stored map fields');
-	} finally {
-		\Wikimedia\ScopedCallback::consume($hook);
-	}
+	$api = new \MediaWiki\Api\ApiMain(new \MediaWiki\Request\FauxRequest([
+		'action' => 'wikidebatesargumentmap', 'page' => $page, 'source' => $source,
+		'mode' => 'debate', 'lang' => 'en', 'formatversion' => 2
+	], false));
+	$api->execute();
+	$html = $api->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? '';
+	check(str_contains($html, '<b>Retained display label</b>'),
+		'Installed typed API highlights the existing source without any stored map fields');
+
 	// Exercise the actual third consumer: the dedicated debate in a native
 	// argument article, with the old map fields still absent on its target.
 	$consumerTitle = Title::newFromText('WD FS dedicated debate map consumer');
