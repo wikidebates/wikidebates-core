@@ -110,8 +110,8 @@ After deploying the new code, compare the existing revision-timeline scan
 against the diagnostic per-category-page latest-human-revision query, and
 two independent samples against one incrementally shared sample:
 
-    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=fr --repeats=3
-    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=en --repeats=3
+    php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=fr --repeats=3
+    php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=en --repeats=3
 
 From the farm's MediaWiki root. The diagnostic uses the same visibility and
 bot rules as production, alternates pair order, verifies exact ordered
@@ -123,3 +123,51 @@ representative exact-match measurements on both live wikis. It lives only
 in the diagnostic test helper, not a production fallback. The full creation
 list still uses the indexed earliest-revision lookup; no unmeasured
 replacement was introduced.
+
+Pagination regression tests force multiple SQL batches with tied revision
+timestamps, repeated source pages and resumed shared contexts in FR/EN.
+MediaWiki 1.43 requires orExpr() (not or()) when combining an expression group.
+
+
+## Production benchmark decision (2026-11-30)
+
+The site administrator supplied paired CLI measurements from the FR and EN
+production wikis on PHP 8.4.28, MediaWiki 1.43.12, SMW 7.4.1 and MySQL-compatible
+storage, at Core d11cf4adbb28f68ca7eac19f9733944ad8df4c6c. Both languages
+reported zero mismatches (including 150/250 source-prefix comparisons and
+shared context comparisons). FR returned 150/250 sources, EN 48/48.
+
+Mean elapsed milliseconds for iterations 2 and 3 of the context comparison:
+
+| Wiki | Independent | Shared | SELECTs independent / shared |
+| --- | ---: | ---: | ---: |
+| FR | 6.263 | 4.237 | 9 / 6 |
+| EN | 2.514 | 1.209 | 8 / 4 |
+
+The page-first reader was modestly faster for isolated warm samples. The
+first FR 250-source pair, however, took approximately 425 ms for the
+timeline and 771 ms for page-first. These are not controlled cold-cache
+measurements and do not establish a general worst-case bound. Retain the
+incremental timeline reader because the warm absolute difference is small,
+shared prefixes are demonstrably useful, and switching would require a
+new comparison of the shared strategies on cache misses. The alternative
+remains diagnostic-only; there is no runtime switch or fallback.
+
+## Optional semantic revision metadata
+
+The native recent portals do not read SMW's creation date (_CDAT),
+modification date (_MDAT), last editor (_LEDT), or Semantic Extra Special
+Properties' page creator (_CUSER). They read revision and actor records
+instead. The real FR/EN portal tests run with automatic SMW revision
+metadata disabled and without SemanticExtraSpecialProperties.
+
+Before changing live configuration, audit all remaining wiki source,
+templates, modules, schema definitions, external consumers and installed
+extensions. Once unused, omit _CDAT, _MDAT and _LEDT from
+smwgPageSpecialProperties and _CUSER from sespgEnabledPropertyList, keeping
+other enabled keys. These are independent settings. Disabling annotation
+is not an immediate purge of all stored values; validate a small normal
+semantic refresh first. Do not remove predefined property registration,
+drop fixed property tables, or run a destructive full rebuild merely to
+remove these values. No runtime configuration change is made by this
+repository.
