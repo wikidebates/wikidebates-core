@@ -19,21 +19,30 @@ final class ArgumentMapMarkup {
 		return '<div class="wk-arg-map navigation-not-searchable">' . implode('', $columns) . '</div>';
 	}
 
-	/** Full hover and dedicated debate: same historical presentation, no SMW. */
-	public static function full(array $projection): string {
-		$debate = $projection['kind'] === 'debate';
-		$lang = $projection['language'];
+	/** Actual site messages, shared by both output formats. */
+	public static function labels(bool $debate, bool $contextual, string $lang): array {
 		$i18n = I18n::bundled();
-		$text = static fn(string $key): string => $i18n->message($debate ? 'Debate.text' : 'Argument.text', $lang, $key);
-		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifications_title', 'objections_title'];
+		$domain = $contextual ? 'ArgumentMap.text' : ($debate ? 'Debate.text' : 'Argument.text');
+		$text = static fn(string $key): string => $i18n->message($domain, $lang, $key);
+		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] :
+			($contextual ? ['justifs_label', 'objs_label'] : ['justifications_title', 'objections_title']);
 		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
-			['none_justifications_short_msg', 'none_objections_short_msg'];
+			($contextual ? ['none_justifications_msg', 'none_objections_msg'] :
+				['none_justifications_short_msg', 'none_objections_short_msg']);
+		return [array_map($text, $heads), array_map($text, $empty)];
+	}
+
+	/** Full hover and dedicated debate: same historical presentation, no SMW. */
+	public static function full(array $projection, ?callable $renderLink = null): string {
+		$debate = $projection['kind'] === 'debate';
+		[$heads, $empty] = self::labels($debate, false, $projection['language']);
+		$renderLink ??= static fn(array $item): string => '[[' . $item['page'] . '|' . $item['title'] . ']]';
 		$bodies = [];
 		foreach (['left', 'right'] as $side) {
 			$bodies[] = implode("\n", array_map(static fn(array $item): string =>
-				self::card('[[' . $item['page'] . '|' . $item['title'] . ']]'), $projection[$side]));
+				self::card($renderLink($item)), $projection[$side]));
 		}
-		return self::columns($bodies, array_map($text, $heads), array_map($text, $empty),
+		return self::columns($bodies, $heads, $empty,
 			$debate ? 'carte-vide' : 'argument-title--map carte-vide');
 	}
 }

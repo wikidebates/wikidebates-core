@@ -38,6 +38,7 @@ if (!$redis->connect($socket) || !$redis->flushDB()) {
 }
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require_once __DIR__ . '/argumentMapDom.php';
 
 same('7.4.1', SMW_VERSION, 'Pinned SMW benchmark release');
 $services = MediaWikiServices::getInstance();
@@ -134,7 +135,8 @@ function perfApi(string $page, string $kind, string $lang, string $mode, int $re
 		'Actual API renders current map: ' . $page . '/' . $mode);
 	same($mode !== 'full', str_contains($html, '<b>' . $label . '</b>'), 'Context highlight is correct');
 	$visible = trim(preg_replace('/>\s+</', '><', preg_replace('/<!--[\s\S]*?-->/', '', $html)));
-	return ['ms' => $ms, 'html_sha256' => hash('sha256', $visible), 'response_bytes' => strlen($wire)];
+	return ['ms' => $ms, 'html_sha256' => hash('sha256', $visible),
+		'dom_sha256' => hash('sha256', serialize(fsArgumentMapDom($html))), 'response_bytes' => strlen($wire)];
 }
 
 $cases = [];
@@ -242,7 +244,13 @@ foreach ($cases as [$lang, $kind, $count]) {
 		require_once __DIR__ . '/argumentMapRetentionStudy.php';
 		$retentionStudy = perfMapRetentionStudy($redis, $title, $lang, $kind, $count, $pass);
 	}
+	$directStudy = [];
+	if ($variant === 'native-no-smw' && is_file(__DIR__ . '/argumentMapDirectHtmlStudy.php')) {
+		require_once __DIR__ . '/argumentMapDirectHtmlStudy.php';
+		$directStudy = perfDirectHtmlStudy($redis, $name, $kind, $lang, $count, $pass);
+	}
 	$rows[] = ['lang' => $lang, 'kind' => $kind, 'items' => $count, 'retention_study' => $retentionStudy,
+		'direct_html_study' => $directStudy,
 		'saves' => $saves, 'render_ms' => $render, 'maps' => $maps,
 		'final' => perfCheckStored($name, $kind, $lang, $count, $relation)];
 	echo 'WD_MAP_PERF_CASE ' . $variant . ' ' . $pass . ' ' . $lang . '/' . $kind . '/' . $count . "\n";

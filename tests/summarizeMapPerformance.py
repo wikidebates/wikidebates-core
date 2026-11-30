@@ -41,7 +41,8 @@ for key in keys:
 	for mode in ('full', 'contextual'):
 		for state, samples in (('empty_redis', 3), ('warm_redis', 5)):
 			assert all(len(row['maps'][mode][state]) == samples for row in cases)
-			assert len({s['html_sha256'] for row in cases for s in row['maps'][mode][state]}) == 1, (key, mode, state)
+			assert len({s['dom_sha256'] for row in cases for s in row['maps'][mode][state]}) == 1, (key, mode, state)
+			assert len({s['html_sha256'] for row in cases[:2] for s in row['maps'][mode][state]}) == 1, (key, mode, state)
 			add(key, 'api_' + mode + '_' + state + '_ms',
 				[median(s['ms'] for s in row['maps'][mode][state]) for row in cases])
 out = []

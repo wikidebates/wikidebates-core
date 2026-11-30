@@ -40,8 +40,9 @@ final class ApiArgumentMap extends ApiBase {
 		$options = ParserOptions::newFromContext($context);
 		$options->setRenderReason('api-parse');
 		$options->setWrapOutputClass('mw-parser-output');
-		$output = MediaWikiServices::getInstance()->getParserFactory()->create()
-			->parse($text, Title::newFromText('API'), $options);
+		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
+		ArgumentMapHtml::enable($parser);
+		$output = $parser->parse($text, Title::newFromText('API'), $options);
 		$html = $output->runOutputPipeline($options, [
 			'allowClone' => false, 'wrapperDivClass' => 'mw-parser-output',
 			'userLang' => $context->getLanguage(), 'includeDebugInfo' => false
