@@ -237,7 +237,13 @@ foreach ($cases as [$lang, $kind, $count]) {
 			$maps[$mode]['warm_redis']), 'html_sha256'));
 		same(1, count($hashes), 'Cold and warm API HTML identical');
 	}
-	$rows[] = ['lang' => $lang, 'kind' => $kind, 'items' => $count,
+	$projectionInitStudy = [];
+	if ($variant === 'native-no-smw' && is_file(__DIR__ . '/argumentMapProjectionInitStudy.php') &&
+		getenv('WD_MAP_PROJECTION_BASELINE')) {
+		require_once __DIR__ . '/argumentMapProjectionInitStudy.php';
+		$projectionInitStudy = perfProjectionInitStudy($source, $title, $revisionId, $lang, $kind, $count, $pass);
+	}
+	$rows[] = ['lang' => $lang, 'kind' => $kind, 'items' => $count, 'projection_init_study' => $projectionInitStudy,
 		'saves' => $saves, 'render_ms' => $render, 'maps' => $maps,
 		'final' => perfCheckStored($name, $kind, $lang, $count, $relation)];
 	echo 'WD_MAP_PERF_CASE ' . $variant . ' ' . $pass . ' ' . $lang . '/' . $kind . '/' . $count . "\n";
