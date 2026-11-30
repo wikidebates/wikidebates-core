@@ -39,4 +39,15 @@ foreach ( [ 'fr' => [ 'Sujet', "\u{00A0}:" ], 'en' => [ 'Topic', ':' ] ] as $lan
 	same( $label, $messages['wikidebates-debate-portal-topic-label'], 'Localized topic label' );
 	same( $separator, $messages['wikidebates-debate-portal-topic-separator'], 'Localized colon punctuation' );
 }
-echo "OK: debate portal FR/EN section mapping, filters, literal topic selection and punctuation\n";
+foreach ( [
+	[ 'Écologie', 'E' ], [ "e\u{0301}thique", 'E' ], [ 'éducation', 'E' ],
+	[ 'Œuvre', 'O' ], [ 'Æther', 'A' ], [ 'Ça', 'C' ], [ '2026', '0–9' ],
+	[ '« Citation »', '#' ], [ 'Ω', 'Ω' ], [ '', '' ],
+] as [ $topic, $initial ] ) {
+	same( $initial, DebatePortal::initial( $topic ), 'Alphabetic heading for ' . $topic );
+}
+$grouped = DebatePortal::groupRows( array_map( static fn ( string $topic ): array => [ 'topic' => $topic ],
+	[ 'Éthique', 'Science', 'Ecole', '', '2026', '« Citation »', 'éducation' ] ), $collator );
+same( [ '0–9', 'E', 'S', '#', '' ], array_keys( $grouped ), 'One heading per initial, numbers first and missing topics last' );
+same( [ 'Éthique', 'Ecole', 'éducation' ], array_column( $grouped['E'], 'topic' ), 'Grouping preserves existing order within the initial' );
+echo "OK: debate portal FR/EN section mapping, filters, literal topic selection, punctuation and alphabetic groups\n";

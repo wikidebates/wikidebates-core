@@ -426,6 +426,7 @@
 	"wikidebates-debate-portal-unavailable": "The debate portal is temporarily unavailable.",
 	"wikidebates-debate-portal-topic-label": "Topic",
 	"wikidebates-debate-portal-topic-separator": ":",
+	"wikidebates-debate-portal-without-topic": "Debates with no topic specified",
 	"addargument": "Add an argument",
 	"wikidebates-addargument-title": "Argument title",
 	"wikidebates-addargument-parent": "Parent page: $1",

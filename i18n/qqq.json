@@ -426,6 +426,7 @@
 	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
 	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
 	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message.",
+	"wikidebates-debate-portal-without-topic": "Heading for the final group in the debate portal, containing debates for which the debate-topic property has not been filled in. This does not imply that the debates have no subject matter.",
 	"addargument": "Title of the AddArgument special page.",
 	"wikidebates-addargument-title": "Label for the argument title input.",
 	"wikidebates-addargument-parent": "Parent page label. $1 is its title.",

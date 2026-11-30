@@ -33,8 +33,12 @@ final class NativeSemanticApi {
 	}
 
 	/** Preserve parameter order and parser context. */
-	public static function query(Store $store, array $raw): QueryResult {
-		return $store->getQueryResult(self::buildQuery($raw));
+	public static function query(Store $store, array $raw, ?Telemetry $telemetry = null, string $origin = 'other'): QueryResult {
+		if (!$telemetry?->isProfiling()) {
+			return $store->getQueryResult(self::buildQuery($raw));
+		}
+		$query = $telemetry->measureSemantic($origin, 'query-build', static fn() => self::buildQuery($raw));
+		return $telemetry->measureSemantic($origin, 'query-store', static fn() => $store->getQueryResult($query));
 	}
 
 	/**
@@ -68,9 +72,18 @@ final class NativeSemanticApi {
 	}
 
 	/** The real SMW parser function owns deferred persistence and literal values. */
-	public static function write(Parser $parser, array $raw) {
-		return ServicesFactory::getInstance()->newParserFunctionFactory()
-			->newSetParserFunction($parser)->parse(ParameterProcessorFactory::newFromArray($raw));
+	public static function write(Parser $parser, array $raw, ?Telemetry $telemetry = null) {
+		if (!$telemetry?->isProfiling()) {
+			return ServicesFactory::getInstance()->newParserFunctionFactory()
+				->newSetParserFunction($parser)->parse(ParameterProcessorFactory::newFromArray($raw));
+		}
+		[$function, $parameters] = $telemetry->measureSemantic('writes', 'write-prepare', static function() use ($parser, $raw): array {
+			return [
+				ServicesFactory::getInstance()->newParserFunctionFactory()->newSetParserFunction($parser),
+				ParameterProcessorFactory::newFromArray($raw)
+			];
+		});
+		return $telemetry->measureSemantic('writes', 'write-parse', static fn() => $function->parse($parameters));
 	}
 
 	/** Preserve formatted values, scalar/multiple cardinality, aliases and row order. */
