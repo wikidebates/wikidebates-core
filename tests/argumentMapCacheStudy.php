@@ -627,9 +627,27 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 		}
 	}
 	check($registeredMissing, 'Missing debate creation can invalidate the article');
+	// Persist the same article with a missing target. Native LinksUpdate
+	// must retain the transclusion dependency, not just a local page link.
+	fsSave($consumerTitle->getPrefixedText(), $missingSource);
+	fsFlush();
+	$db = $services->getConnectionProvider()->getReplicaDatabase();
+	check((bool)$db->newSelectQueryBuilder()->select('tl_from')->from('templatelinks')
+		->join('linktarget', null, 'tl_target_id = lt_id')
+		->where(['tl_from' => $consumerTitle->getArticleID(), 'lt_namespace' => NS_MAIN,
+			'lt_title' => $missing->getDBkey()])->caller(__METHOD__)->fetchField(),
+		'The persisted article records the missing debate in templatelinks');
+	fsSave($missing->getPrefixedText(), '{{#debate:render|lang=en|pro-arguments=' .
+		$source . '⟬Newly available debate label⟬⟭}}');
+	fsFlush();
+	$createdOutput = $services->getParserFactory()->create()->parse(
+		$missingSource, $consumerTitle, ParserOptions::newFromAnon());
+	check(str_contains($createdOutput->getRawText(), 'encart-debat-detaille') &&
+		str_contains($createdOutput->getRawText(), 'Newly available debate label'),
+		'An initially absent dedicated debate becomes visible when created');
 	same($without, fsStored($page), 'Reading the new map does not restore retired semantic fields');
 	fsFlush();
 	return ['cold_projection' => true, 'wan_hit' => true, 'typed_api_bold' => true,
-		'dedicated_debate' => true, 'dedicated_dependency' => true, 'missing_target_dependency' => true,
+		'dedicated_debate' => true, 'dedicated_dependency' => true, 'missing_target_dependency' => true, 'missing_target_creation' => true,
 		'remaining_semantic_fields_preserved' => true];
 }

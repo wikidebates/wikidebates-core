@@ -163,6 +163,25 @@ foreach ($cases as $case) {
 	foreach ($modes as $mode) {
 		$row['variants'][$mode] = fsRender($case['title'], $case['text'], $mode, false, null, $seoRevision);
 		if ($mode === 'optimized') {
+			// Four frozen fixtures refer to a non-existent dedicated debate.
+			// Require the intentional new dependency before projecting only
+			// that exact addition back to the historical comparison contract.
+			$missingMapTarget = match ($row['name']) {
+				'WD FS complete argument en', 'WD FS complete argument fr' => 'Main_debate',
+				'argument dedicated', 'argument dedicated-map' => 'Débat_dédié',
+				default => null
+			};
+			if ($missingMapTarget !== null) {
+				$templates = &$row['variants'][$mode]['templates'];
+				same([0, 0], $templates[NS_MAIN][$missingMapTarget] ?? null,
+					'Intentional missing-map transclusion dependency: ' . $row['name']);
+				unset($templates[NS_MAIN][$missingMapTarget]);
+				if ($templates[NS_MAIN] === []) {
+					unset($templates[NS_MAIN]);
+				}
+				unset($templates);
+				$report['missing_map_dependency_migrations'][] = $row['name'];
+			}
 			$projection = $GLOBALS['wdMapProjectionObservation'];
 			$properties = $row['variants'][$mode]['semantic_snapshot']['properties'];
 			$candidate = $projection['status'] === 'candidate' ?
@@ -192,6 +211,7 @@ foreach ($cases as $case) {
 	echo 'Rendered real variants: ' . $row['name'] . "\n";
 }
 
+same(4, count($report['missing_map_dependency_migrations'] ?? []), 'All four known intentional missing-map dependency additions verified');
 $report['argument_map_native_projection'] = $nativeMapProjectionStudy;
 check(($nativeMapProjectionStudy['exact'] ?? 0) >= 119, 'Real native projection covers the previously certified corpus');
 echo 'ARGUMENT_MAP_NATIVE_PROJECTION ' . json_encode($nativeMapProjectionStudy, JSON_THROW_ON_ERROR) . "\n";
