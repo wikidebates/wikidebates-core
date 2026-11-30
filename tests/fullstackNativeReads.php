@@ -8,6 +8,37 @@ foreach (['Parent A', 'Parent B'] as $name) { fsSave('Property:WD FS ' . $name, 
 fsSave('Property:WD FS Flag', '[[Has type::Boolean]]');
 fsSave('WD FS native values', '{{#set:WD FS Text=é|WD FS Text=0|WD FS Number=0|WD FS Number=12.5|WD FS Flag=no|WD FS Page=WD FS A|WD FS Page=WD FS B|WD FS Date=2026-01-01}}');
 fsFlush();
+
+// Recent contributions resolve their two property names in a single grouped
+// lookup, preserving the individual ID sets (including repeated or missing labels).
+$findRecentPropertyIds = new ReflectionMethod(
+	\MediaWiki\Extension\Wikidebates\RecentDebateChanges::class, 'findPropertyIds'
+);
+$recentDb = $services->getConnectionProvider()->getReplicaDatabase();
+$recentLabels = [
+	'parent' => 'WD FS Parent A',
+	'breadcrumb' => 'WD FS Parent B',
+	'alias' => 'WD_FS_Parent_A',
+	'missing' => 'WD FS deliberately absent property'
+];
+$recentIds = $findRecentPropertyIds->invoke(null, $recentDb, $recentLabels);
+foreach ($recentLabels as $key => $label) {
+	$dbKey = \MediaWiki\Title\Title::newFromText($label, SMW_NS_PROPERTY)->getDBkey();
+	$ids = [];
+	foreach ($recentDb->newSelectQueryBuilder()->select('smw_id')->from('smw_object_ids')
+		->where(['smw_namespace' => SMW_NS_PROPERTY, 'smw_title' => $dbKey])
+		->caller(__METHOD__)->fetchResultSet() as $row) {
+		$ids[] = (int)$row->smw_id;
+	}
+	sort($ids);
+	$actual = $recentIds[$key];
+	sort($actual);
+	same($ids, $actual, 'Grouped property IDs match individual SQL lookup: ' . $key);
+}
+check($recentIds['parent'] !== [] && $recentIds['breadcrumb'] !== [], 'Real SMW property IDs were grouped');
+same($recentIds['parent'], $recentIds['alias'], 'Normalized property aliases share the same IDs');
+same([], $recentIds['missing'], 'Missing properties retain an empty group');
+same([], $findRecentPropertyIds->invoke(null, $recentDb, []), 'No requested properties');
 $queryStore = static fn(array $parameters) => NativeSemanticApi::query($store, $parameters);
 $raw = ['([[WD FS Parent A::WD FS never a parent target]] OR [[WD FS Parent B::WD FS never a parent target]] )', '?WD FS Parent A=pro', '?WD FS Parent B=con', 'limit=200', 'link=none'];
 $oneBased = static fn(array $values): array => array_combine(range(1, count($values)), $values);
