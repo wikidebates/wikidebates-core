@@ -235,6 +235,11 @@ final class DebatePortal {
 		} );
 		$count = Html::element( 'p', [ 'class' => 'wk-debate-portal-count' ],
 			wfMessage( 'wikidebates-debate-portal-count', count( $rows ) )->inLanguage( $lang )->text() );
+		$topicLabel = wfMessage( 'wikidebates-debate-portal-topic-label' )->inLanguage( $lang )->plain();
+		$separator = htmlspecialchars(
+			wfMessage( 'wikidebates-debate-portal-topic-separator' )->inLanguage( $lang )->plain(),
+			ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'
+		) . ' ';
 		$items = [];
 		foreach ( $rows as $row ) {
 			$title = $row['title'];
@@ -242,8 +247,8 @@ final class DebatePortal {
 			$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
 				$title->getText() );
 			// Preserve the existing result template and the argument-map hover hook.
-			$separator = MessageCatalog::language( $lang->getCode() ) === 'fr' ? ' : ' : ': ';
-			$topic = $row['topic'] !== '' ? htmlspecialchars( $row['topic'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . $separator : '';
+			$topic = $row['topic'] === '' ? '' :
+				Html::element( 'span', [ 'class' => 'wk-debate-portal-topic', 'title' => $topicLabel ], $row['topic'] ) . $separator;
 			$items[] = Html::rawElement( 'li', [], $topic .
 				Html::rawElement( 'span', [ 'class' => 'hover-map' ], $link ) );
 		}

@@ -76,8 +76,12 @@ $doc->loadHTML( '<meta charset="UTF-8">' . $all, LIBXML_NOERROR | LIBXML_NOWARNI
 $xpath = new DOMXPath( $doc );
 $items = $xpath->query( '//div[@class="wk-debate-portal"]//li' );
 same( 4, $items->length, 'One list item per debate' );
-same( $topicA . ( $language === 'fr' ? ' : ' : ': ' ) . 'WD Portal Beta',
-	$items->item( 0 )->textContent, 'Original topic and linked title presentation' );
+same( $topicA . ( $language === 'fr' ? "\u{00A0}: " : ': ' ) . 'WD Portal Beta',
+	$items->item( 0 )->textContent, 'Original topic and linked title with localized colon spacing' );
+$topics = $xpath->query( '//div[@class="wk-debate-portal"]//li/span[@class="wk-debate-portal-topic"]' );
+same( 3, $topics->length, 'Only nonempty topics have a label' );
+same( $language === 'fr' ? 'Sujet' : 'Topic', $topics->item( 0 )->getAttribute( 'title' ), 'Localized topic label' );
+same( $topicA, $topics->item( 0 )->textContent, 'Stored topic text is not translated or prefixed' );
 same( 0, $xpath->query( '//div[@class="wk-debate-portal"]//li/strong' )->length, 'No added bold topic' );
 same( 'WD Portal Without topic', $items->item( 3 )->textContent, 'No orphan separator for missing topic' );
 same( [ 'WD Portal Beta' ], $links( $render( '|section=Économie' ) ), 'Owner-confirmed economy category' );

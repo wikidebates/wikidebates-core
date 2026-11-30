@@ -34,4 +34,9 @@ same( null, DebatePortal::selectTopic( [], 'Éthique', $collator ), 'A topic fil
 same( 'Éthique', DebatePortal::selectTopic( [ 'Science', 'Éthique' ], '', $collator ), 'Localized sorting of multiple topics' );
 same( 'A|B=C', DebatePortal::selectTopic( [ 'A|B=C', 'A' ], 'A|B=C', $collator ), 'Literal topic selection' );
 same( '0', DebatePortal::selectTopic( [ '0', '' ], '0', $collator ), 'Zero is not an empty filter' );
-echo "OK: debate portal FR/EN section mapping, filters and literal topic selection\n";
+foreach ( [ 'fr' => [ 'Sujet', "\u{00A0}:" ], 'en' => [ 'Topic', ':' ] ] as $lang => [ $label, $separator ] ) {
+	$messages = json_decode( file_get_contents( __DIR__ . '/../i18n/' . $lang . '.json' ), true, 512, JSON_THROW_ON_ERROR );
+	same( $label, $messages['wikidebates-debate-portal-topic-label'], 'Localized topic label' );
+	same( $separator, $messages['wikidebates-debate-portal-topic-separator'], 'Localized colon punctuation' );
+}
+echo "OK: debate portal FR/EN section mapping, filters, literal topic selection and punctuation\n";

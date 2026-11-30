@@ -37,7 +37,10 @@ data if the owning page's cached snapshot has not refreshed.
 The old 200-item rendering limit and 250-item count limit are intentionally
 removed. The item markup preserves the original Resultat de debat template:
 a plain topic, a colon and the linked title wrapped in span.hover-map for the
-existing argument-map preview. English uses a colon without a preceding space.
+existing argument-map preview. The topic label (Sujet/Topic, used as a title
+attribute) and the colon punctuation come from the extension's i18n messages in
+the wiki content language. French uses a nonbreaking space before the colon;
+English has no preceding space. Both use a normal space after the colon.
 For a missing topic, the empty prefix and its separator are omitted. No new
 client script or fallback template is needed.
 

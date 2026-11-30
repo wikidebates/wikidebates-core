@@ -423,5 +423,7 @@
 	"wikidebates-debate-portal-count": "$1 {{PLURAL:$1|débat|débats}}",
 	"wikidebates-debate-portal-none": "Aucun débat trouvé.",
 	"wikidebates-debate-portal-invalid-filter": "Filtre du portail des débats invalide.",
-	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible."
+	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible.",
+	"wikidebates-debate-portal-topic-label": "Sujet",
+	"wikidebates-debate-portal-topic-separator": " :"
 }
