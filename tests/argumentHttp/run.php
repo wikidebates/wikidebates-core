@@ -448,8 +448,13 @@ try {
 	foreach ( [ 'only', 'stale', 'deselected', 'custom' ] as $case ) {
 		$ownOld = 'WD HTTP rename own ' . $case;
 		$ownNew = $ownOld . ' corrected';
-		$beforeOwn = revision( $ownOld, $editor );
+		$beforeMove = revision( $ownOld, $editor );
 		$ownMove = moveArgument( $ownOld, $ownNew, $editor );
+		// Native MediaWiki moves may create a null revision with a move comment.
+		// Compare subsequent confirmation requests against the post-move revision.
+		$beforeOwn = revision( $ownNew, $editor );
+		ensure( $beforeOwn['pageid'] === $beforeMove['pageid'] &&
+			$beforeOwn['text'] === $beforeMove['text'], 'Native move preserves argument identity and text' );
 		$ownDom = document( $ownMove['body'] );
 		if ( $case === 'custom' ) {
 			ensure( $ownDom->query( '//form[@id="wk-rename-form"]' )->length === 0 &&
@@ -464,8 +469,11 @@ try {
 		parse_str( (string)parse_url( $ownAction, PHP_URL_QUERY ), $ownQuery );
 		$forgedOwn = $ownValues;
 		$forgedOwn['argument'] = '2';
-		request( $ownQuery, false, $editor, $forgedOwn );
-		ensure( revision( $ownNew, $editor ) === $beforeOwn, 'Forged own-name selection makes no edit' );
+		$invalidOwn = request( $ownQuery, false, $editor, $forgedOwn );
+		$afterForgery = revision( $ownNew, $editor );
+		ensure( $invalidOwn['status'] === 200 && $afterForgery === $beforeOwn,
+			'Forged own-name selection makes no edit: before=' . json_encode( $beforeOwn ) .
+			' after=' . json_encode( $afterForgery ) );
 		if ( $case === 'stale' ) {
 			$otherEdit = jsonRequest( [], $other, [
 				'action' => 'edit', 'title' => $ownNew, 'text' => $beforeOwn['text'] . "\n<!-- Concurrent -->",
