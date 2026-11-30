@@ -87,3 +87,74 @@ $fr = [ 'childPageParam' => 'page', 'childDisplayTitleParam' => "titre-affich\u{
 check( !$invoke( 'parameterContainsChild', "{{Argument pour|page=Autre|titre-affich\u{00e9}=Cible}}", 'Argument pour', 'Cible', $fr ),
 	'French labels are not targets either' );
 echo "OK: automatic parent syntax, target identity and byte preservation\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	check( $config !== null, 'Explicit relation configuration: ' . $language );
+	foreach ( $config['types'] as $type => $relation ) {
+		$field = $relation['parameter'];
+		$original = '{{' . $relation['parentTemplate'] . "\n|" . $field . "=\n|other= untouched  \n}}\n<!-- suffix -->";
+		$plan = AutoParentLink::planLink( $original, 'Existing child', $type, $config );
+		same( 'insert', $plan['status'], 'Plan existing child: ' . $type );
+		$block = '{{' . $relation['template'] . "\n|" . $config['childPageParam'] . "=Existing child\n|"
+			. $config['childDisplayTitleParam'] . "=Existing child\n}}";
+		same( str_replace( '|' . $field . '=', '|' . $field . '=' . $block, $original ),
+			$plan['text'], 'Only the requested parent field changes: ' . $type );
+		same( [ 'status' => 'already-linked' ],
+			AutoParentLink::planLink( $plan['text'], 'existing_child', $type, $config ),
+			'Idempotent second attachment: ' . $type );
+		same( [ 'status' => 'invalid-parent' ],
+			AutoParentLink::planLink( '{{Other}}', 'Existing child', $type, $config ),
+			'Wrong parent model refused: ' . $type );
+	}
+	same( [ 'status' => 'invalid-input' ],
+		AutoParentLink::planLink( '{{Other}}', 'Existing child', 'Unknown relation', $config ),
+		'Unknown relation refused' );
+}
+same( null, AutoParentLink::supportedConfig( 'de' ), 'Unsupported schema does not guess French names' );
+echo "OK: shared parent link plans for all eight supported relations\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	foreach ( $config['types'] as $type => $relation ) {
+		$field = $relation['parameter'];
+		$root = $relation['parentTemplate'];
+		$template = $relation['template'];
+		$base = '{{' . $root . '|' . $field . '=';
+		$block = '{{' . $template . '|page=Child|'
+			. $config['childDisplayTitleParam'] . '=Other label}}';
+		same( [ 'Child' ], AutoParentLink::relationTargets( $base . $block . '}}', $type, $config ),
+			'Read actual target, not displayed label: ' . $type );
+		same( [ 'Child' ], AutoParentLink::relationTargets( $base . '<!-- ignored -->' . $block . '}}', $type, $config ),
+			'Comments are not edges: ' . $type );
+		same( [], AutoParentLink::relationTargets( $base . '}}', $type, $config ), 'Empty relation' );
+		foreach ( [ '{{Other|page=Child}}', '{{#if:1|' . $block . '}}', 'unverified ' . $block,
+			'{{' . $template . '|page={{Dynamic}}}}', '{{' . $template . '|page=}}' ] as $bad ) {
+			same( null, AutoParentLink::relationTargets( $base . $bad . '}}', $type, $config ),
+				'Unknown or dynamic edge refused' );
+		}
+	}
+}
+echo "OK: literal graph relations share the insertion contract\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	$field = $config['initializationParam'];
+	$type = array_key_first( $config['types'] );
+	$base = '{{' . $config['argumentTemplate'];
+	$suffix = '|' . $config['orderArgument'][1] . "= Keep this spacing  \n}}\n<!-- suffix -->";
+	$value = $type . '@42';
+	$expected = $base . '|' . $field . '=' . $value . "\n" . $suffix;
+	same( $expected, AutoParentLink::initialiseNewArgument( $base . $suffix, 42, $type, $config ),
+		'Missing initialization inserted without touching other fields: ' . $language );
+	$empty = $base . '|' . $field . "=\n" . $suffix;
+	same( $expected, AutoParentLink::initialiseNewArgument( $empty, 42, $type, $config ),
+		'Empty initialization is filled' );
+	same( $expected, AutoParentLink::initialiseNewArgument( $expected, 42, $type, $config ),
+		'Existing correct initialization is idempotent' );
+	same( null, AutoParentLink::initialiseNewArgument( $base . '|' . $field . '=Other@12' . $suffix, 42, $type, $config ),
+		'Conflicting initialization is rejected' );
+	same( null, AutoParentLink::initialiseNewArgument( '{{Other}}', 42, $type, $config ),
+		'Unexpected form-generated template is rejected' );
+}
+echo "OK: creation handoff initialization uses the existing parent link schema\n";

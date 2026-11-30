@@ -83,7 +83,7 @@ class ArgumentRenderer {
 		$formName = NativeText::formValue($formName);
 		if ($formName === '') { return ''; }
 		$tooltip = $this->normalizeTooltipText(NativeText::formValue($tooltip));
-		$href = $this->context->localUrl($this->wkRunQueryPath($formName), $query ?? []) ?? 'nil';
+		$href = $this->wkArgumentEntryUrl($formName, $query ?? []) ?? 'nil';
 		$attributes = ['href' => 'javascript:void(0)', 'data-href' => $this->escapeAttr($href), 'class' => 'wk-btn__a wk-js-nav'];
 		if ($tooltip !== '') { $attributes['title'] = $this->escapeAttr($tooltip); }
 		return $this->context->htmlTag('a', '＋ ' . NativeText::formValue($label), $attributes, true);

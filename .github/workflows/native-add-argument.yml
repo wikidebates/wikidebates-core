@@ -1,0 +1,138 @@
+{
+	"name": "Native AddArgument / production PageForms fork (MW 1.43.12, PHP 8.4)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"src/Argument*.php",
+				"src/SpecialAddArgument.php",
+				"src/AutoParentLink.php",
+				"src/TemplateSyntax.php",
+				"i18n/**",
+				"resources/wiki-names.json",
+				"tests/fullstackArgumentCreation.php",
+				"tests/mediawikiEnvironment.php",
+				"extension.json",
+				".github/workflows/native-add-argument.yml",
+				"debatephp/src/ArgumentEntryContext.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php",
+				"debatephp/src/RendererSupport.php",
+				"debatephp/src/MediaWikiContext.php",
+				"tests/argumentHttp/**",
+				"tests/readingFragments/http.php"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"src/Argument*.php",
+				"src/SpecialAddArgument.php",
+				"src/AutoParentLink.php",
+				"src/TemplateSyntax.php",
+				"i18n/**",
+				"resources/wiki-names.json",
+				"tests/fullstackArgumentCreation.php",
+				"tests/mediawikiEnvironment.php",
+				"extension.json",
+				".github/workflows/native-add-argument.yml",
+				"debatephp/src/ArgumentEntryContext.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php",
+				"debatephp/src/RendererSupport.php",
+				"debatephp/src/MediaWikiContext.php",
+				"tests/argumentHttp/**",
+				"tests/readingFragments/http.php"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"pageforms-creation": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 20,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"coverage": "none",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "MediaWiki 1.43.12",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".add-argument-lab/mediawiki"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned production PageForms fork only",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-farm",
+						"ref": "53920faf8b480cdd37c8a33d7a0fada1486636f0",
+						"path": ".add-argument-lab/farm",
+						"sparse-checkout": "extensions/PageFormsWikidebates"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: Vector",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-Vector",
+						"ref": "726214f61ab790e218720592ef05f7b69f3a4565",
+						"path": ".add-argument-lab/mediawiki/skins/Vector"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MinervaNeue",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"path": ".add-argument-lab/mediawiki/skins/MinervaNeue"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MobileFrontend",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "6ad6fec0e68c585bd0a5b047bd3ab404160ea090",
+						"path": ".add-argument-lab/mediawiki/extensions/MobileFrontend"
+					}
+				},
+				{
+					"name": "Install isolated MediaWiki dependencies",
+					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress"
+				},
+				{
+					"name": "Exercise the actual FormEdit flow in both content languages",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en"
+				},
+				{
+					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+				}
+			]
+		}
+	}
+}

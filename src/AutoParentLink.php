@@ -248,8 +248,6 @@ class AutoParentLink {
 
 		$type = $parsedInit['type'];
 		$parentId = $parsedInit['parentId'];
-		$map = $config['types'][$type];
-
 		$services = MediaWikiServices::getInstance();
 		$wikiPageFactory = $services->getWikiPageFactory();
 		$permissionManager = $services->getPermissionManager();
@@ -310,74 +308,16 @@ class AutoParentLink {
 				return;
 			}
 
-			$expectedParentTemplate = $map['parentTemplate'];
-
-			if ( !preg_match( '/^\{\{' . preg_quote( $expectedParentTemplate, '/' ) . '\b/u', $parentText ) ) {
-				self::logProblem(
-					'La page parent ne commence pas par le modèle attendu; parent='
-					. $parentTitle->getPrefixedText()
-					. '; attendu=' . $expectedParentTemplate
-				);
-				return;
-			}
-
-			$parentTemplate = self::parseTopLevelTemplate( $parentText );
-			if ( $parentTemplate === null ) {
-				self::logProblem( 'Impossible de parser le modèle parent=' . $parentTitle->getPrefixedText() );
-				return;
-			}
-
-			if ( $parentTemplate['name'] !== $expectedParentTemplate ) {
-				self::logProblem(
-					'Le modèle principal parent est inattendu; parent='
-					. $parentTitle->getPrefixedText()
-					. '; attendu=' . $expectedParentTemplate
-					. '; trouvé=' . $parentTemplate['name']
-				);
-				return;
-			}
-
-			$parameterName = $map['parameter'];
-			$templateName = $map['template'];
-			$order = $map['order'] === 'debate' ? $config['orderDebate'] : $config['orderArgument'];
 			$childPageName = $title->getText();
-
-			$currentValue = self::getParameterValue( $parentTemplate['parts'], $parameterName );
-			if ( $currentValue !== null && self::parameterContainsChild( $currentValue, $templateName, $childPageName, $config ) ) {
+			$plan = self::planLink( $parentText, $childPageName, $type, $config );
+			if ( $plan['status'] !== 'insert' ) {
+				if ( $plan['status'] !== 'already-linked' ) {
+					self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
+						. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
+				}
 				return;
 			}
-
-			$childBlock = self::buildChildBlock( $templateName, $childPageName, $config );
-
-			$updatedParts = self::upsertParameterInParts(
-				$parentTemplate['parts'],
-				$parameterName,
-				$childBlock,
-				$order
-			);
-
-			if ( $updatedParts === null ) {
-				self::logProblem(
-					'Échec d’insertion dans le paramètre=' . $parameterName
-					. '; parent=' . $parentTitle->getPrefixedText()
-					. '; enfant=' . $childPageName
-				);
-				return;
-			}
-
-			$newTemplateText = self::joinTemplateParts( $updatedParts );
-			$newParentText =
-				substr( $parentText, 0, $parentTemplate['start'] ) .
-				$newTemplateText .
-				substr( $parentText, $parentTemplate['end'] );
-
-			if ( $newParentText === $parentText ) {
-				self::logProblem(
-					'Aucun changement effectif après modification; parent=' . $parentTitle->getPrefixedText()
-					. '; enfant=' . $childPageName
-				);
-				return;
-			}
+			$newParentText = $plan['text'];
 
 			$newContent = ContentHandler::makeContent( $newParentText, $parentTitle );
 
@@ -404,6 +344,142 @@ class AutoParentLink {
 			);
 			return;
 		}
+	}
+
+	/** Explicitly supported content languages; never guess a relation schema for a new UI. */
+	public static function supportedConfig( string $language ): ?array {
+		return self::WIKI_CONFIG[$language] ?? null;
+	}
+
+	/**
+	 * Pure parent text transformation shared by automatic creation and future
+	 * attachment of existing arguments. Authorization, revision checks and saving
+	 * are the caller's responsibility. The child name must be a canonical local
+	 * main-namespace page title supplied by the caller, not arbitrary wikitext.
+	 *
+	 * @return array{status:string,text?:string}
+	 */
+	public static function planLink(
+		string $parentText, string $childPageName, string $type, array $config
+	): array {
+		$map = $config['types'][$type] ?? null;
+		if ( $map === null || !Title::newFromText( $childPageName, NS_MAIN )
+			|| strpbrk( $childPageName, '{}[]|<>#' ) !== false
+			|| preg_match( '/[\x00-\x1f\x7f]/', $childPageName ) ) {
+			return [ 'status' => 'invalid-input' ];
+		}
+		$expectedParentTemplate = $map['parentTemplate'];
+		if ( !preg_match( '/^\{\{' . preg_quote( $expectedParentTemplate, '/' ) . '\b/u', $parentText ) ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$parentTemplate = self::parseTopLevelTemplate( $parentText );
+		if ( $parentTemplate === null || $parentTemplate['name'] !== $expectedParentTemplate ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$parameterName = $map['parameter'];
+		$templateName = $map['template'];
+		$order = $map['order'] === 'debate' ? $config['orderDebate'] : $config['orderArgument'];
+		$currentValue = self::getParameterValue( $parentTemplate['parts'], $parameterName );
+		if ( $currentValue !== null &&
+			self::parameterContainsChild( $currentValue, $templateName, $childPageName, $config ) ) {
+			return [ 'status' => 'already-linked' ];
+		}
+		$updatedParts = self::upsertParameterInParts(
+			$parentTemplate['parts'], $parameterName,
+			self::buildChildBlock( $templateName, $childPageName, $config ), $order
+		);
+		if ( $updatedParts === null ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$newParentText = substr( $parentText, 0, $parentTemplate['start'] ) .
+			self::joinTemplateParts( $updatedParts ) . substr( $parentText, $parentTemplate['end'] );
+		return $newParentText === $parentText ? [ 'status' => 'invalid-parent' ] :
+			[ 'status' => 'insert', 'text' => $newParentText ];
+	}
+
+	/**
+	 * Extract literal direct child targets for one relation using exactly the
+	 * same effective parameter and legacy displayed-title rules as insertion.
+	 * Null means the graph cannot safely be verified without evaluating wikitext.
+	 *
+	 * @return string[]|null
+	 */
+	public static function relationTargets( string $text, string $type, array $config ): ?array {
+		$map = $config['types'][$type] ?? null;
+		$root = self::parseTopLevelTemplate( $text );
+		if ( $map === null || $root === null || $root['start'] !== 0 ||
+			$root['name'] !== $map['parentTemplate'] || !self::hasLiteralParameterNames( $root['parts'] ) ) {
+			return null;
+		}
+		$value = self::getParameterValue( $root['parts'], $map['parameter'] );
+		if ( $value === null || $value === '' ) {
+			return [];
+		}
+		$templates = TemplateSyntax::literalTemplates( $value );
+		if ( $templates === null ) {
+			return null;
+		}
+		$expected = Title::newFromText( $map['template'], NS_TEMPLATE );
+		$targets = [];
+		foreach ( $templates as $template ) {
+			$name = Title::newFromText( $template['name'], NS_TEMPLATE );
+			if ( !$name || !$expected || !$name->equals( $expected ) ||
+				!self::hasLiteralParameterNames( $template['parts'] ) ) {
+				return null;
+			}
+			$target = self::getParameterValue( $template['parts'], $config['childPageParam'] );
+			if ( $target === null ) {
+				$target = self::getParameterValue( $template['parts'], $config['childDisplayTitleParam'] );
+			}
+			if ( $target === null || $target === '' || !Title::newFromText( $target, NS_MAIN ) ||
+				strpbrk( $target, '{}[]|<>#' ) !== false ) {
+				return null;
+			}
+			$targets[] = $target;
+		}
+		return $targets;
+	}
+
+	private static function hasLiteralParameterNames( array $parts ): bool {
+		foreach ( array_slice( $parts, 1 ) as $part ) {
+			$equals = self::findTopLevelEquals( $part );
+			if ( $equals === null || strpbrk( substr( $part, 0, $equals ), '{}[]<>' ) !== false ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Preserve the form's generated wikitext and initialise only a new argument.
+	 * The server-selected role and parent are authoritative. An inconsistent
+	 * nonempty field is rejected, never silently replaced.
+	 */
+	public static function initialiseNewArgument(
+		string $text, int $parentId, string $type, array $config
+	): ?string {
+		if ( $parentId < 1 || !isset( $config['types'][$type] ) ) {
+			return null;
+		}
+		$root = self::parseTopLevelTemplate( $text );
+		if ( $root === null || $root['start'] !== 0 || $root['name'] !== $config['argumentTemplate'] ||
+			!self::hasLiteralParameterNames( $root['parts'] ) ) {
+			return null;
+		}
+		$field = $config['initializationParam'];
+		$value = $type . '@' . $parentId;
+		$current = self::getParameterValue( $root['parts'], $field );
+		if ( $current === $value ) {
+			return $text;
+		}
+		if ( $current !== null && $current !== '' ) {
+			return null;
+		}
+		$parts = self::upsertParameterInParts( $root['parts'], $field, $value, $config['orderArgument'] );
+		if ( $parts === null || self::getParameterValue( $parts, $field ) !== $value ) {
+			return null;
+		}
+		return self::joinTemplateParts( $parts ) . substr( $text, $root['end'] );
 	}
 
 	private static function getWikiConfig(): array {

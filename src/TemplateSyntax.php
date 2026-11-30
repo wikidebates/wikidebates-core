@@ -30,6 +30,20 @@ final class TemplateSyntax {
 		return $templates;
 	}
 
+	/** Refuse nonliteral list content instead of silently overlooking dynamic edges. */
+	public static function literalTemplates( string $text ): ?array {
+		$templates = self::templates( $text );
+		$masked = self::maskProtectedText( $text );
+		$offset = 0;
+		foreach ( $templates as $template ) {
+			if ( trim( substr( $masked, $offset, $template['start'] - $offset ) ) !== '' ) {
+				return null;
+			}
+			$offset = $template['end'];
+		}
+		return trim( substr( $masked, $offset ) ) === '' ? $templates : null;
+	}
+
 	public static function equalsOffset( string $text ): ?int {
 		return self::scan( self::maskProtectedText( $text ), 0, false )['equals'] ?? null;
 	}
