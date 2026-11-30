@@ -108,7 +108,6 @@ function fsLegacyArgumentMapCases(): void {
 		check(!str_contains($invalid, 'WD Map stored fallback') && !str_contains($invalid, 'wk-arg-map'),
 			'Injected semantic syntax is rejected');
 		fsArgumentMapLazyLookup($parserHtml, $page, $properties, $lang);
-		fsArgumentMapApiEnvelope($page, $lang);
 		fsArgumentMapDirectReadStudy($page, $properties, $lang);
 		fsArgumentMapUpdatedData($parserHtml, $properties, $lang);
 	}
@@ -167,7 +166,7 @@ function fsArgumentMapLazyLookup(callable $render, string $page, array $properti
 }
 
 /** Measure real MediaWiki API payloads rather than a synthetic JSON estimate. */
-function fsArgumentMapApiEnvelope(string $page, string $lang): void {
+function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, string $lang): void {
 	$call = static function(string $text, bool $compact): array {
 		$params = ['action' => 'parse', 'text' => $text, 'contentmodel' => 'wikitext',
 			'formatversion' => 2, 'usearticle' => 1, 'redirects' => 1, 'uselang' => $GLOBALS['wgLanguageCode']];
@@ -185,13 +184,15 @@ function fsArgumentMapApiEnvelope(string $page, string $lang): void {
 		// The browser already discards comments; ignore whitespace only between tags.
 		return trim(preg_replace('/>\s+</', '><', preg_replace('/<!--[\s\S]*?-->/', '', $html)));
 	};
-	foreach (['fallback' => '||', 'debate' => '|WD Map source|debate', 'argument' => '|WD Map source|'] as $mode => $tail) {
-		$text = '{{#argumentmap:render|' . $page . $tail . '|lang=' . $lang . '}}';
+	foreach (['full', $kind] as $mode) {
+		$text = '{{#argumentmap:render|' . rawurlencode($page) . '|' .
+			rawurlencode($mode === 'full' ? '' : $source) . '|' . ($mode === 'debate' ? 'debate' : '') .
+			'|encoding=uri|lang=' . $lang . '}}';
 		$original = $call($text, false);
 		$compact = $call($text, true);
 		$typedParams = ['action' => 'wikidebatesargumentmap', 'page' => $page,
-			'source' => $mode === 'fallback' ? '' : 'WD Map source',
-			'mode' => $mode === 'fallback' ? 'full' : $mode, 'lang' => $lang,
+			'source' => $mode === 'full' ? '' : $source,
+			'mode' => $mode, 'lang' => $lang,
 			'formatversion' => 2, 'uselang' => $GLOBALS['wgLanguageCode']];
 		$typedCall = static function() use ($typedParams): array {
 			$typed = new ApiMain(new FauxRequest($typedParams, false));
@@ -199,6 +200,10 @@ function fsArgumentMapApiEnvelope(string $page, string $lang): void {
 			return $typed->getResult()->getResultData([], ['Strip' => 'all']);
 		};
 		$typedResponse = $typedCall();
+		check(str_contains($visible($compact), 'wk-arg-map'), 'Transport comparison renders a real native map');
+		check(str_contains($visible($compact), 'Third label'), 'Native map contains the fixture items');
+		same($mode !== 'full', str_contains($visible($compact), '<b>Third label</b>'),
+			'Native map contextualizes only the selected source');
 		same($visible($compact), $visible(['parse' => ['text' => $typedResponse['wikidebatesargumentmap']['html'] ?? null]]),
 			'Typed API keeps map HTML: ' . $lang . '/' . $mode);
 		same($visible($original), $visible($compact), 'Compact API keeps map HTML: ' . $lang . '/' . $mode);
@@ -479,11 +484,30 @@ function fsNativeArgumentMapCases(): void {
 			$typed->execute();
 			$html = $typed->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? '';
 			check(str_contains($html, '<b>Third label</b>'), 'Default typed API uses the native reader');
+			fsArgumentMapApiEnvelope($page, $existing, $kind, $lang);
 			fsSave($page, str_replace('First label', 'Updated label', $text));
 			fsFlush();
 			$updated = $render($page, $existing, $kind, $lang);
 			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
 				'Default map hook reads new revisions');
+		}
+	}
+	// Old SMW-only fixtures remain persisted, but neither installed transport may read them.
+	foreach (['fr', 'en'] as $lang) {
+		$page = 'WD Map fixture ' . $lang;
+		foreach (['full', 'debate', 'argument'] as $mode) {
+			$source = $mode === 'full' ? '' : 'WD Map source';
+			$html = $render($page, $source, $mode, $lang);
+			$typed = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap',
+				'page' => $page, 'source' => $source, 'mode' => $mode, 'lang' => $lang,
+				'formatversion' => 2], false));
+			$typed->execute();
+			$apiHtml = $typed->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? null;
+			check(is_string($apiHtml), 'Typed API returns HTML for a legacy-only subject');
+			foreach ([$html, $apiHtml] as $result) {
+				check(!str_contains($result, 'wk-arg-map') && !str_contains($result, 'WD Map stored fallback') &&
+					!str_contains($result, 'Source alias'), 'Installed reader never falls back to SMW: ' . $lang . '/' . $mode);
+			}
 		}
 	}
 	$invalid = $render('WD Map]] OR [[+', $existing, 'debate', 'en');
