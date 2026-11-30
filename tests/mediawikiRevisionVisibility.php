@@ -58,9 +58,15 @@ same( '', $suppressed[0]['summary'], 'Suppressed summary is stripped from cached
 
 $absent = $source;
 $absent[0]['revision_id'] = PHP_INT_MAX;
-$failClosed = $visibility->invoke( null, $absent );
-same( '', $failClosed[0]['user_page'], 'Missing revision author fails closed' );
-same( '', $failClosed[0]['summary'], 'Missing revision comment fails closed' );
+same( [], $visibility->invoke( null, $absent ), 'Missing revision fails closed by omitting the unverifiable row' );
+
+$setDeleted( RevisionRecord::DELETED_TEXT );
+same( [], $visibility->invoke( null, $source ), 'Hidden source text omits the derived contribution row' );
+
+$renamed = $source;
+$renamed[0]['title'] = 'Wikidebates former privacy fixture title';
+$setDeleted( 0 );
+same( [], $visibility->invoke( null, $renamed ), 'Stale cached page title fails closed' );
 
 $setDeleted( 0 );
 $restored = $visibility->invoke( null, $source );
