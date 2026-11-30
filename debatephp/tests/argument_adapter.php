@@ -132,7 +132,7 @@ namespace {
 	$check(array_keys($p->hooks) === ['argument', 'debate', 'argumentmap'], 'All three parser functions must be registered');
 	$check($p->hooks['argument'][1] === Parser::SFH_OBJECT_ARGS, 'Arguments must remain parser nodes');
 	$f = new PPFrame(['summary' => 'inherited', 'keywords' => 'mot']);
-	$c = new MediaWikiContext($p, $f, [$node('summary', 'A=B|C'), $node('creation-date', ' 2025-01-01 ')], true, true, null, 'Argument');
+	$c = new MediaWikiContext($p, $f, [$node('summary', 'A=B|C'), $node('creation-date', ' 2025-01-01 ')], true, null, 'Argument');
 	$check($f->childTitle === 'Module:Argument', 'Wrong module frame');
 	$check($p->fetched === [], 'Runtime must not read Lua pages');
 	$check($c->arguments()['summary'] === 'A=B|C', 'Expanded delimiters changed parameter boundaries');
@@ -148,10 +148,10 @@ namespace {
 	$copy['prefixedText'] = 'changed locally';
 	$check($c->titleInfo('A_B') === ['prefixedText' => 'A B'], 'Title cache returns an independent native array');
 	$merged = new MediaWikiContext(new Parser, new PPFrame(['summary' => 'inherited', 'keywords' => 'old']),
-		[$node('summary', ''), $node('keywords', '0')], true, false, null, 'Argument');
+		[$node('summary', ''), $node('keywords', '0')], false, null, 'Argument');
 	$check($merged->arguments() === ['summary' => 'inherited', 'keywords' => '0'], 'Empty child values do not replace inherited parameters; zero does');
 	$check($c->message('Argument.text', 'fr', 'summary_title') === 'Résumé', 'Argument translations missing');
-	$debateContext = new MediaWikiContext(new Parser, new PPFrame(['topic' => "\v\t0\f", 'intro' => "\0A\0", 'blank' => "\r\n"]), [], true, false, null, 'Debate');
+	$debateContext = new MediaWikiContext(new Parser, new PPFrame(['topic' => "\v\t0\f", 'intro' => "\0A\0", 'blank' => "\r\n"]), [], false, null, 'Debate');
 	$check($debateContext->arguments()['topic'] === '0' && $debateContext->arguments()['intro'] === "\0A\0"
 		&& !array_key_exists('blank', $debateContext->arguments()), 'Debate trims ASCII whitespace, retains zero and NUL');
 	$check($c->dbKey("[ A\tB\r\n\v\f C") === '[_A_B____ C', 'Invalid-title fallback replaces each ASCII whitespace byte');
@@ -178,9 +178,9 @@ namespace {
 	$check($c->titleInfo('A_B')['prefixedText'] === 'A B' && $c->titleInfo('[') === null, 'Title normalization changed');
 	$check($c->pageVars()['pageId'] === '42' && in_array('vary-page-id', $p->getOutput()->flags), 'Page id cache dependency missing');
 	$p2 = new Parser; $p2->changed = 'Module:Argument';
-	new MediaWikiContext($p2, new PPFrame, [], true, false, null, 'Argument');
+	new MediaWikiContext($p2, new PPFrame, [], false, null, 'Argument');
 	$check($p2->fetched === [], 'Changed Lua must have no effect');
-	$p3 = new Parser; $f3 = new PPFrame([], true); $c3 = new MediaWikiContext($p3, $f3, [], true, false, null, 'Argument');
+	$p3 = new Parser; $f3 = new PPFrame([], true); $c3 = new MediaWikiContext($p3, $f3, [], false, null, 'Argument');
 	$c3->preprocess('test'); $c3->preprocess('test'); $check($f3->child->expands === 2, 'Volatile expansion was cached');
 	foreach (['reference','optimized'] as $mode) {
 		\MediaWiki\MediaWikiServices::$mode = $mode;
@@ -199,7 +199,7 @@ namespace {
 	catch (\InvalidArgumentException $e) { $check(str_contains($e->getMessage(),'#argument'), 'Wrong argument entry error'); }
 	$events = [];
 	$profile = new \MediaWiki\Extension\DebatePHP\Telemetry(true, false, [], static function($event) use (&$events): void { $events[] = $event; });
-	$profiled = new MediaWikiContext(new Parser, new PPFrame, [], false, false, $profile, 'Argument');
+	$profiled = new MediaWikiContext(new Parser, new PPFrame, [], false, $profile, 'Argument');
 	$renderer = new \MediaWiki\Extension\DebatePHP\ArgumentRenderer($profiled);
 	$reflection = new \ReflectionClass($renderer);
 	$makeCache = $reflection->getMethod('cacheMake');
