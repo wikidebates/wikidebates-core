@@ -1,7 +1,10 @@
 # Native AddArgument special page — draft implementation
 
-The existing four add buttons in ArgumentRenderer and DebateRenderer remain untouched.
-The unlisted special page supports FR and EN relation schemas:
+The four existing add buttons in ArgumentRenderer and DebateRenderer route through
+an exact, non-writing legacy RunQuery redirect to the unlisted special page. This
+also covers old links in parser/reading/CDN caches without a bulk purge. It adds
+one navigation redirect only when a contributor clicks an add button; unrelated
+PageForms queries and POSTs are not intercepted. FR and EN relation schemas:
 
 - Special:AddArgument?parent=PAGE_ID&relation=Argument%20pour (FR)
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
@@ -10,6 +13,13 @@ It has manual GET search and progressively enhanced title search (700 ms debounc
 15 characters, 3 words, cancellation, maximum 5 results). Exact matches are
 checked independently of the search index, including bounded redirects. Lexical
 candidates are restricted to the argument category and literal Argument template.
+Production FR/EN reports confirmed CirrusSearch. REL1_43 does not implement
+searchTitle(); its searchText() returns a Status-wrapped result set. Use its
+native full-text category filter, a bounded OR query of literal significant
+words, and title-overlap ranking of up to 30 candidates. Revalidate category,
+revision and root template before suggesting at most five results. This is
+lexical retrieval, not semantic equivalence; production relevance and latency
+still require measurement.
 
 An explicitly selected result can be attached directly, via a POST with a
 registered session, CSRF token, and selected page/revision identity. The same
@@ -44,23 +54,23 @@ EDIT_NEW, rejects an existing title, and verifies the initialized main content
 again. Native PageUpdater refuses a conflicting creation after that check.
 Unmarked FormEdit requests and ordinary edit paths remain untouched.
 
-The PageForms fork in the farm supports FormEdit's form/target request
-parameters, HTMLBeforeForm and WritePageData. Its actual FR/EN wiki form pages
-could not be retrieved externally. The source contract and synthetic regression
-checks therefore do not constitute a completed production-form test.
+The PageForms fork supports FormEdit's form/target request parameters,
+HTMLBeforeForm and WritePageData. The production administrator supplied both
+actual title and creation form definitions: FR/EN creation uses the Argument
+root, the hidden initialisation/initialization field and the existing content
+fields. This validates the handoff contract, not the live HTTP save path.
+Representative isolated forms exercise both omitted and explicit hidden fields.
 
 ## Required before public rollout
 
-1. Test the real FR/EN PageForms creation and attachment flows in an isolated
-   wiki or staging environment, including preview and save, ordinary unmarked
-   forms, duplicate races and the child/parent history. Verify production
-   form names, root template and fields. No live wiki writes from CI.
-2. Run the new native MW 1.43.12 / PHP 8.4 attachment and browser tests and
-   exercise the full HTTP flow with real user sessions, edit filters, and
-   multiple concurrent requests. Check actual production graph syntax and
-   measure traversal limits before activation.
-3. Benchmark the production search backend, then switch the four render
-   buttons and update render/cache contracts deliberately.
+1. Run CI for the new Cirrus-compatible search and entry-point redirect.
+2. Benchmark production search relevance and latency without writes; exercise
+   the full HTTP flow on staging with real sessions, edit filters, preview,
+   ordinary unmarked forms and concurrent requests. Check actual graph syntax
+   and traversal limits. No live wiki writes from CI.
+3. A later direct-renderer URL change can remove the navigation redirect for
+   newly rendered pages after the frozen render contracts are deliberately
+   updated. Keep the scoped redirect while historical cached URLs can survive.
 4. Define other content-language relation schemas before enabling them.
    Semantic embeddings are not part of this stage.
 

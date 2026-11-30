@@ -6,6 +6,8 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\ArgumentAttachment;
 use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
 use MediaWiki\Extension\Wikidebates\ArgumentCreation;
+use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
+use MediaWiki\Status\Status;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Request\FauxRequest;
@@ -19,6 +21,25 @@ use Wikimedia\Rdbms\IDBAccessObject;
 ( static function (): void {
 	$services = MediaWikiServices::getInstance();
 	$language = $services->getContentLanguage()->getCode();
+	// The production Cirrus engine returns Status<SearchResultSet>, unlike
+	// some native SQL engines. Exercise both result contracts without an index.
+	$engine = $services->getSearchEngineFactory()->create();
+	$engine->setNamespaces( [ NS_MAIN ] );
+	$engine->setLimitOffset( 5 );
+	$raw = $engine->searchText( 'wikidebates nonexistent fixture term' );
+	$set = ArgumentCandidates::resultSet( $raw );
+	check( $set instanceof \ISearchResultSet, 'Native full-text result is understood' );
+	same( $set, ArgumentCandidates::resultSet( Status::newGood( $set ) ), 'Cirrus-style Status is unwrapped' );
+	same( null, ArgumentCandidates::resultSet( Status::newFatal( 'error' ) ), 'Failed search is not an empty success' );
+	same( '("nuclear" OR "energy") incategory:"Arguments"',
+		ArgumentCandidates::searchTerm( 'Nuclear energy', 'en', 'Arguments', true ),
+		'Cirrus query uses its native full-text category filter' );
+	same( '("category" OR "nuclear" OR "energy") incategory:"Arguments"',
+		ArgumentCandidates::searchTerm( 'nuclear energy -category: OR', 'en', 'Arguments', true ),
+		'User query operators cannot inject a filter' );
+	check( ArgumentCandidates::titleScore( 'nuclear energy emits carbon', 'Nuclear energy and carbon', 'en' ) >
+		ArgumentCandidates::titleScore( 'nuclear energy emits carbon', 'Energy prices', 'en' ),
+		'Shared significant title words rank close matches above broad ones' );
 	$config = AutoParentLink::supportedConfig( $language );
 	if ( $config === null ) {
 		return;

@@ -7,6 +7,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Status\Status;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\IDBAccessObject;
 
@@ -14,6 +15,15 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class ArgumentCandidates {
 	private const LIMIT = 5;
 	private const SEARCH_LIMIT = 30;
+	private const MAX_SEARCH_WORDS = 8;
+	private const STOP_WORDS = [
+		'fr' => [ 'avec', 'aux', 'ces', 'cette', 'dans', 'des', 'donc', 'est', 'être', 'les', 'leur',
+			'leurs', 'mais', 'nous', 'ont', 'par', 'pas', 'plus', 'pour', 'que', 'qui', 'sans',
+			'ses', 'son', 'sont', 'sur', 'tout', 'tous', 'une', 'vous' ],
+		'en' => [ 'and', 'are', 'but', 'can', 'could', 'for', 'from', 'has', 'have', 'into',
+			'not', 'that', 'the', 'their', 'them', 'there', 'these', 'they', 'this', 'those',
+			'was', 'were', 'which', 'will', 'with', 'would', 'you' ],
+	];
 
 	public static function title( string $value ): ?Title {
 		if ( $value === '' || strlen( $value ) > 255 || strpbrk( $value, '{}[]|<>#' ) !== false ) {
@@ -133,6 +143,58 @@ final class ArgumentCandidates {
 		return $result;
 	}
 
+	/** Literal, distinct title terms. Do not pass user-supplied query syntax to CirrusSearch. */
+	public static function words( string $text, string $language ): array {
+		preg_match_all( '/[\p{L}\p{N}]+/u', mb_strtolower( $text, 'UTF-8' ), $matches );
+		$words = array_values( array_unique( $matches[0] ?? [] ) );
+		$stop = self::STOP_WORDS[$language] ?? [];
+		$significant = array_values( array_filter( $words,
+			static fn( string $word ): bool => mb_strlen( $word, 'UTF-8' ) >= 3 && !in_array( $word, $stop, true ) ) );
+		return $significant ?: array_values( array_filter( $words,
+			static fn( string $word ): bool => mb_strlen( $word, 'UTF-8' ) >= 2 ) );
+	}
+
+	/**
+	 * CirrusSearch REL1_43 implements searchText(), not searchTitle().
+	 * Query a bounded set of significant literal words and push the verified
+	 * category into its native index filter. Other native engines receive plain text.
+	 */
+	public static function searchTerm( string $query, string $language, string $category, bool $cirrus ): string {
+		$words = self::words( $query, $language );
+		if ( !$words ) {
+			return '';
+		}
+		usort( $words, static fn( string $a, string $b ): int =>
+			mb_strlen( $b, 'UTF-8' ) <=> mb_strlen( $a, 'UTF-8' ) );
+		$words = array_slice( $words, 0, self::MAX_SEARCH_WORDS );
+		if ( !$cirrus ) {
+			return implode( ' ', $words );
+		}
+		$term = implode( ' OR ', array_map( static fn( string $word ): string => '"' . $word . '"', $words ) );
+		// The category name is configuration, not user input. Do not inject a
+		// filter if its characters are not representable by this literal syntax.
+		if ( preg_match( '/^[\p{L}\p{N}_ -]+$/uD', $category ) ) {
+			$term = '(' . $term . ') incategory:"' . str_replace( '_', ' ', $category ) . '"';
+		}
+		return $term;
+	}
+
+	/** Native engines may return a result set directly or wrapped in Status. */
+	public static function resultSet( $result ): ?\ISearchResultSet {
+		if ( $result instanceof Status ) {
+			$result = $result->isOK() ? $result->getValue() : null;
+		}
+		return $result instanceof \ISearchResultSet ? $result : null;
+	}
+
+	/** A small title-overlap score; full-text-only matches are not duplicates. */
+	public static function titleScore( string $query, string $title, string $language ): float {
+		$a = self::words( $query, $language );
+		$b = self::words( $title, $language );
+		$shared = count( array_intersect( $a, $b ) );
+		return $shared ? ( 2 * $shared ) / ( count( $a ) + count( $b ) ) : 0.0;
+	}
+
 	public static function find( IContextSource $context, string $query, array $parent ): array {
 		$result = self::exact( $context, $query, $parent );
 		if ( $result['status'] !== 'missing' ) {
@@ -140,31 +202,42 @@ final class ArgumentCandidates {
 		}
 		$config = $parent['config'];
 		$services = MediaWikiServices::getInstance();
-		// Treat text literally; do not allow arbitrary backend query operators.
-		preg_match_all( '/[\p{L}\p{N}]+/u', $query, $words );
-		$term = implode( ' ', $words[0] );
-		if ( mb_strlen( $term ) < 3 ) {
-			return $result;
-		}
+		$language = $services->getContentLanguage()->getCode();
 		try {
+			$category = ArgumentCategory::dbKey( $services->getMainConfig() );
 			$engine = $services->getSearchEngineFactory()->create();
+			$term = self::searchTerm( $query, $language, $category, $engine instanceof \CirrusSearch\CirrusSearch );
+			if ( $term === '' ) {
+				return $result;
+			}
 			$engine->setNamespaces( [ NS_MAIN ] );
 			$engine->setLimitOffset( self::SEARCH_LIMIT );
-			$matches = $engine->searchTitle( $term );
-			if ( !$matches instanceof \ISearchResultSet ) {
+			$engine->setShowSuggestion( false );
+			$matches = self::resultSet( $engine->searchText( $term ) );
+			if ( $matches === null ) {
 				$result['searchAvailable'] = false;
 				return $result;
 			}
 			$db = $services->getConnectionProvider()->getReplicaDatabase();
-			$category = ArgumentCategory::dbKey( $services->getMainConfig() );
 			$seen = [];
+			$ranked = [];
 			foreach ( array_slice( $matches->extractResults(), 0, self::SEARCH_LIMIT ) as $match ) {
 				$candidate = $match->getTitle();
 				if ( !$candidate || $candidate->isExternal() || $candidate->getNamespace() !== NS_MAIN ||
 					!ArgumentCategory::containsPage( $db, $candidate->getArticleID(), $category ) ) {
 					continue;
 				}
-				$argument = self::resolveArgument( $context, $candidate, $config, IDBAccessObject::READ_NORMAL );
+				// Cheap title filter before loading the candidate's revision.
+				$score = self::titleScore( $query, $candidate->getText(), $language );
+				if ( $score <= 0 ) {
+					continue;
+				}
+				$ranked[] = [ 'title' => $candidate, 'score' => $score ];
+			}
+			// Stable PHP sort preserves Cirrus relevance on equal title scores.
+			usort( $ranked, static fn( array $a, array $b ): int => $b['score'] <=> $a['score'] );
+			foreach ( $ranked as $candidate ) {
+				$argument = self::resolveArgument( $context, $candidate['title'], $config, IDBAccessObject::READ_NORMAL );
 				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
 					isset( $seen[$argument['title']->getDBkey()] ) ) {
 					continue;

@@ -46,7 +46,10 @@
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete"
 		],
 		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput",
-		"SpecialPageBeforeExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageBeforeExecute",
+		"SpecialPageBeforeExecute": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageBeforeExecute",
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentEntryPoint::onSpecialPageBeforeExecute"
+		],
 		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
 	},
 	"ResourceFileModulePaths": {

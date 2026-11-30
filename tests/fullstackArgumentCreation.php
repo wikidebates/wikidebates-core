@@ -15,6 +15,7 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\Wikidebates\ArgumentCreation;
+use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Request\FauxRequest;
@@ -62,6 +63,20 @@ $parent = Title::newFromText( 'WD creation parent' );
 $save( $parent, '{{' . $config['debateTemplate'] . '}}' );
 $flush();
 $parentId = $record( $parent )->getPageId();
+$oldForm = MessageCatalog::json( 'resources/wiki-names.json' )['rendering']['Debate.forms.new_arg_title'][$language];
+foreach ( array_keys( $config['types'] ) as $role ) {
+	// Real PHP URL decoding reproduces the spaces-to-underscores conversion
+	// on every old renderer URL, including cached HTML.
+	parse_str( http_build_query( [ $oldForm . '[ID]' => $parentId, $oldForm . '[type]' => $role, '_run' => '1' ] ), $legacy );
+	same( [ 'parent' => $parentId, 'relation' => $role ],
+		ArgumentEntryPoint::legacyContext( $language, str_replace( ' ', '_', $oldForm ), $legacy ),
+		'Legacy button context is routed: ' . $role );
+	same( null, ArgumentEntryPoint::legacyContext( $language, 'Unrelated query', $legacy ),
+		'Other query forms are not routed' );
+	$invalid = $legacy;
+	$invalid[str_replace( ' ', '_', $oldForm )]['ID'] = '0';
+	same( null, ArgumentEntryPoint::legacyContext( $language, $oldForm, $invalid ), 'Invalid parent ID is not routed' );
+}
 $session = SessionManager::singleton()->getEmptySession();
 $session->setUser( $user );
 
@@ -69,6 +84,23 @@ $context = RequestContext::getMain();
 $context->setUser( $user );
 $context->setRequest( new FauxRequest( [], false, $session ) );
 $context->setTitle( SpecialPage::getTitleFor( 'AddArgument' ) );
+$legacyRequest = new FauxRequest( [
+	str_replace( ' ', '_', $oldForm ) => [ 'type' => $type, 'ID' => (string)$parentId ],
+	'_run' => '1',
+], false, $session );
+$context->setRequest( $legacyRequest );
+$legacyPage = $services->getSpecialPageFactory()->getPage( 'RunQuery' );
+$legacyPage->setContext( $context );
+$legacyPage->run( str_replace( ' ', '_', $oldForm ) );
+$redirect = $context->getOutput()->getRedirect();
+check( is_string( $redirect ) && $redirect !== '', 'Real RunQuery dispatch routes old buttons to the new page' );
+parse_str( parse_url( $redirect, PHP_URL_QUERY ), $legacyDestination );
+same( (string)$parentId, $legacyDestination['parent'], 'Redirect carries the parent' );
+same( $type, $legacyDestination['relation'], 'Redirect carries the relationship' );
+same( SpecialPage::getTitleFor( 'AddArgument' )->getLocalURL( [ 'parent' => $parentId, 'relation' => $type ] ),
+	$redirect, 'Redirect uses the new canonical special page' );
+$context->setRequest( new FauxRequest( [], false, $session ) );
+$context->setOutput( new \OutputPage( $context ) );
 $handoffParams = static function ( string $name ) use ( $context, $parentId, $type ): array {
 	$result = ArgumentCreation::handoff( $context, $parentId, $type, $name );
 	same( 'form', $result['status'], 'Handoff opens a known PageForms form' );
@@ -146,6 +178,32 @@ same( $raceId, $record( $race )->getId(), 'Stale creation cannot overwrite the e
 same( $parentRevision, $record( $parent )->getId(), 'A refused creation cannot change the parent' );
 check( !str_contains( $raceResponse['html'], 'id="pfForm"' ) &&
 	!str_contains( $raceResponse['html'], "id='pfForm'" ), 'A stale creation never opens an editing form' );
+
+// Production FR/EN forms expose the initialization field as hidden and
+// include the summary and other fields. Exercise the hidden-field variant
+// as well as the omitted-field case above without copying wiki-owned forms.
+$init = $config['initializationParam'];
+$summaryField = $language === 'fr' ? 'résumé' : 'summary';
+$save( Title::makeTitleSafe( PF_NS_FORM, $formName ),
+	'{{{for template|' . $template . "}}}\n{{{field|" . $init . "|hidden}}}\n" .
+	"{{{field|" . $field . "|hidden}}}\n{{{field|" . $summaryField . "|input type=textarea}}}\n" .
+	"{{{end template}}}\n{{{standard input|save}}}" );
+$flush();
+$hiddenChild = Title::newFromText( 'WD initialized hidden field' );
+$hiddenParams = $handoffParams( $hiddenChild->getText() );
+$hiddenForm = $dispatch( $hiddenParams );
+check( str_contains( $hiddenForm['html'], $type . '@' . $parentId ), 'Real hidden field is prefilled' );
+$hiddenPost = $postParams( $hiddenParams );
+$hiddenPost[$template][$summaryField] = 'Representative summary';
+$hiddenResponse = $dispatch( $hiddenPost, true );
+$flush();
+$hiddenRev = $record( $hiddenChild );
+check( $hiddenRev !== null, 'Hidden-field form saves the new page: ' .
+	substr( strip_tags( $hiddenResponse['html'] ), 0, 1000 ) );
+$hiddenText = $hiddenRev->getContent( SlotRecord::MAIN )->getText();
+check( str_contains( $hiddenText, 'Representative summary' ), 'Summary survives creation' );
+same( $hiddenText, AutoParentLink::initialiseNewArgument( $hiddenText, $parentId, $type, $config ),
+	'Hidden initialization is preserved exactly' );
 
 // The marker must be limited to this flow. Normal PageForms navigation still works.
 $ordinary = $dispatch( [ 'form' => $params['form'], 'target' => $race->getText() ] );

@@ -6,10 +6,15 @@ use MediaWiki\Html\Html;
 use MediaWiki\Session\CsrfTokenSet;
 use MediaWiki\SpecialPage\UnlistedSpecialPage;
 
-/** Unlisted unified search and attachment; historical creation links are not switched yet. */
+/** Unlisted unified search, existing-argument attachment and new creation. */
 final class SpecialAddArgument extends UnlistedSpecialPage {
 	public function __construct() {
 		parent::__construct( 'AddArgument', 'edit' );
+	}
+
+	/** Explicit attachment POST uses the native edit pipeline. */
+	public function doesWrites() {
+		return true;
 	}
 
 	public function execute( $subPage ) {
