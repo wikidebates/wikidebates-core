@@ -74,3 +74,38 @@ require representative identical content/database snapshots, cold/warm
 conditions, real query counts and separation of rendering from deferred writes.
 Historical gains remain documented in the earlier benchmark reports, but
 CI no longer fetches and executes the pre-migration source.
+
+## Stored page CLI profile
+
+The historical synthetic `profile_render.php --corpus ... --module ...`
+interface (which rewrote old invocation syntax) is retired. Its previous
+implementation remains reproducible from Git. The same driver now uses
+the actual stored public revision and registered production parser hooks.
+
+Run one title at a time in a separate process, for example:
+
+```sh
+MW_INSTALL_PATH="$PWD" php extensions/Wikidebates/debatephp/tests/integration/profile_render.php \
+	--wiki=fr --title="Un revenu de base doit-il être instauré ?" --instrument
+```
+
+Omit `--instrument` for an uninstrumented measurement. Keep PHP and
+OPcache settings identical for comparisons. The instrumented run enables
+the built-in section profiler, parser limit reporting and existing
+DebatePHP telemetry in that CLI process only; no LocalSettings changes
+or new production logging configuration are needed. A single bounded
+SELECT before the measurement verifies the actual DB profiler callback.
+The report exports counts and durations of recognized SQL statement
+verbs, not generalized SQL text, and collects existing native semantic
+and expansion stages without page contents. Use a disposable laboratory
+for repeated or costly render experiments.
+
+The timed operation excludes revision lookup, web skin, HTTP, output-page
+hooks and the normal shutdown. It does not explicitly save ParserOutput,
+edit a page, purge or schedule jobs. Rendering can still populate technical
+caches. Opportunistic deferred updates are guarded, and unexpected pending
+updates stop the CLI script before normal maintenance shutdown. This is
+not a guarantee that every extension performs no synchronous technical
+writes. SQL, SMW, renderer and template timing scopes overlap; do not sum
+them or equate them to production TTFB. The instrumented time includes
+profiling overhead. Incremental PHP peak memory is not process RSS.
