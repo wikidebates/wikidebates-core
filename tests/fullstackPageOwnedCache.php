@@ -59,6 +59,20 @@ check(str_contains($parsed->getText(), 'Summary'),
 	'The real SMW page was parsed rather than accepting only a synthetic file');
 
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
+// Even with the historical flags enabled, no dependency ledger is installed.
+foreach (['wd_smw_entity_revisions', 'wd_smw_purge_state'] as $legacyTable) {
+	check(!$db->tableExists($legacyTable, __METHOD__), 'Retired table is not installed: ' . $legacyTable);
+}
+require_once __DIR__ . '/../maintenance/CheckSemanticCache.php';
+$legacyReport = (new CheckSemanticCache())->inspectConfiguration();
+same('retired', $legacyReport['status'], 'Legacy maintenance reports retirement');
+same(false, $legacyReport['purge_preconditions_met'], 'Historical flags cannot reactivate dependency purges');
+check($legacyReport['job_factory_ready'], 'Legacy job type remains constructible');
+require_once __DIR__ . '/../maintenance/AuditSemanticCacheSources.php';
+$classify = new ReflectionMethod(AuditSemanticCacheSources::class, 'isQueryPage');
+check($classify->invoke(null, $title, $store), 'Read-only audit still identifies actual SMW query owners');
+same(false, $classify->invoke(null, Title::newFromText('WD Snapshot Parent'), $store),
+	'Read-only audit distinguishes ordinary pages from query owners');
 $identity = static function () use ($db, $title): array {
 	$row = $db->selectRow('page', ['page_latest', 'page_touched'],
 		['page_namespace' => $title->getNamespace(), 'page_title' => $title->getDBkey()],
@@ -105,7 +119,19 @@ check((new \HTMLFileCache($title, 'view'))->isCacheGood($touched),
 
 $key = $title->getPrefixedDBkey();
 $fragments = FragmentService::store();
-$generation = $fragments->read($key, 'page-owned-test', [])['generation'];
+$generation = $fragments->generation($key);
+$legacyQueue = $services->getJobQueueGroup()->get('wikidebatesSemanticCachePurge');
+$legacyJobsBefore = $legacyQueue->getSize();
+$historicJob = $services->getJobFactory()->newJob('wikidebatesSemanticCachePurge', [
+	'namespace' => NS_MAIN, 'title' => $title->getDBkey(),
+	'dependencyIds' => [1, 2], 'cursor' => 100, 'semanticRevision' => 'historic-token'
+]);
+check($historicJob->run(), 'Real legacy job is acknowledged successfully');
+same(['status' => 'retired', 'invalidations' => 0], $historicJob->getMetrics(),
+	'Real legacy job cannot invalidate caches');
+same($generation, $fragments->generation($key), 'Historic job preserves the reading generation');
+check((new \HTMLFileCache($title, 'view'))->isCacheGood($touched),
+	'Historic job preserves the Vector file');
 
 // Edit a DIFFERENT page: the owner's query now returns a different result.
 fsSave('WD Snapshot relation', '{{#set:WD Snapshot Parent=WD Snapshot Parent}}');
@@ -115,6 +141,7 @@ check(count(fsValues('WD Snapshot relation', 'WD Snapshot Parent')) === 1,
 [$afterRevision, $afterTouched] = $identity();
 check($afterRevision === $revision, 'External change did not edit owner revision');
 check($afterTouched === $touched, 'External change did not touch owner page');
+same($legacyJobsBefore, $legacyQueue->getSize(), 'Real SMW change creates no retired purge jobs');
 check((new \HTMLFileCache($title, 'view'))->isCacheGood($afterTouched),
 	'Vector keeps the same file despite the new semantic result');
 check($fragments->read($key, 'page-owned-test', [])['generation'] === $generation,

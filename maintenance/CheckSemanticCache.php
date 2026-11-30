@@ -2,7 +2,6 @@
 
 use MediaWiki\MediaWikiServices;
 use SMW\Services\ServicesFactory as SemanticServices;
-use SMW\SQLStore\SQLStore;
 
 require_once (getenv('MW_INSTALL_PATH') ?: dirname(__DIR__, 3)) . '/maintenance/Maintenance.php';
 
@@ -10,10 +9,10 @@ require_once (getenv('MW_INSTALL_PATH') ?: dirname(__DIR__, 3)) . '/maintenance/
 class CheckSemanticCache extends Maintenance {
 	public function __construct() {
 		parent::__construct();
-		$this->addDescription('Check semantic cache configuration and tables without parsing, purging or consuming jobs.');
+		$this->addDescription('Inspect the retired semantic purge configuration and legacy tables without consuming jobs.');
 		$this->requireExtension('Wikidebates');
 		$this->requireExtension('SemanticMediaWiki');
-		$this->addOption('require-purge-ready', 'Exit nonzero if manual purge prerequisites are not met.');
+		$this->addOption('require-purge-ready', 'Always exit nonzero: dependent-page semantic purges are retired.');
 		$this->addOption('json', 'Emit a machine-readable JSON report.');
 	}
 
@@ -46,8 +45,7 @@ class CheckSemanticCache extends Maintenance {
 		$jobType = 'wikidebatesSemanticCachePurge';
 		$jobClasses = $config->get('JobClasses');
 		$jobClassConfigured = is_array($jobClasses) && isset($jobClasses[$jobType]);
-		// A default runJobs worker selects every non-excluded registered type.
-		// Disabled semantic jobs must remain queued for deliberate manual use.
+		// Retired jobs can be acknowledged without any cache mutation.
 		$excluded = $config->get('JobTypesExcludedFromDefaultQueue');
 		$excludedFromDefaultWorker = is_array($excluded) && in_array($jobType, $excluded, true);
 		$jobFactoryReady = false;
@@ -64,50 +62,24 @@ class CheckSemanticCache extends Maintenance {
 				// The check must report a blocker, not expose exception internals.
 			}
 		}
-		$blockers = [];
-		if (!$jobClassConfigured) {
-			$blockers[] = 'Semantic purge job type is absent from the effective JobClasses configuration.';
-		} elseif (!$jobFactoryReady) {
-			$blockers[] = 'JobFactory cannot construct the semantic purge job type.';
+		$blockers = ['Dependent-page semantic purges are retired; do not enable the old tracking or purge flags.'];
+		if (!$jobClassConfigured || !$jobFactoryReady) {
+			$blockers[] = 'Legacy no-op job handler unavailable; inspect remaining queued jobs.';
 		}
-		if (!$settings['WikidebatesSemanticCacheTracking']) {
-			$blockers[] = 'Semantic tracking is disabled.';
-		}
-		if (!$settings['WikidebatesSemanticCacheEagerPurge']) {
-			$blockers[] = 'EagerPurge is disabled; purge jobs fail retryably and must not be run yet.';
-		}
-		if (!$excludedFromDefaultWorker) {
-			$blockers[] = 'Exclude wikidebatesSemanticCachePurge from the default worker using $wgJobTypesExcludedFromDefaultQueue[] before enabling or running purges.';
-		}
-		if (!$semantic->getStore() instanceof SQLStore) {
-			$blockers[] = 'SMW SQLStore is required.';
-		}
-		if (!$settings['smwgEnabledQueryDependencyLinksStore']) {
-			$blockers[] = 'SMW query dependency tracking is disabled.';
-		}
-		// Integer 0 is valid; only boolean false disables SMW query profiling.
-		if ($settings['smwgQueryProfiler'] === false) {
-			$blockers[] = 'SMW query profiling is disabled.';
-		}
-		foreach (['wd_smw_entity_revisions', 'smw_query_links', 'smw_object_ids'] as $table) {
-			if (!$tables[$table]) {
-				$blockers[] = 'Required table missing: ' . $table;
-			}
-		}
+
 		return [
+			'status' => 'retired',
 			'settings' => $settings,
 			'tables' => $tables,
 			'job_class_configured' => $jobClassConfigured,
 			'job_factory_ready' => $jobFactoryReady,
 			'excluded_from_default_worker' => $excludedFromDefaultWorker,
 			'effective_batch_size' => max(1, min(5000, (int)$settings['WikidebatesSemanticCachePurgeBatchSize'])),
-			'purge_preconditions_met' => $blockers === [],
+			'purge_preconditions_met' => false,
 			'coalescing_table_available' => $tables['wd_smw_purge_state'],
 			'blockers' => $blockers,
-			'warnings' => $tables['wd_smw_purge_state'] ? [] : [
-				'Optional receipt table missing: jobs remain executable, but completed purges cannot be shared between batches.'
-			],
-			'scope' => 'Configuration and table existence only; not an audit of page freshness, filesystem permissions, workers or CDN.'
+			'warnings' => [],
+			'scope' => 'Read-only legacy configuration and table inventory; no old tracking, purge scheduling or semantic cache validation is active.'
 		];
 	}
 
@@ -121,6 +93,7 @@ class CheckSemanticCache extends Maintenance {
 		if ($this->hasOption('json')) {
 			$this->output(json_encode($report, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
 		} else {
+			$this->output('status = retired' . "\n");
 			foreach ($report['settings'] as $key => $value) {
 				$this->output($key . ' = ' . json_encode($value) . "\n");
 			}
@@ -137,7 +110,7 @@ class CheckSemanticCache extends Maintenance {
 			}
 		}
 		if ($this->hasOption('require-purge-ready') && !$report['purge_preconditions_met']) {
-			$this->fatalError('Purge prerequisites are not met. No jobs were consumed.');
+			$this->fatalError('Dependent-page semantic purges are retired. No jobs were consumed.');
 		}
 	}
 }

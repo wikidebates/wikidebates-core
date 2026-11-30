@@ -40,6 +40,10 @@
 					"run": "bash tests/checkPhpLint.sh"
 				},
 				{
+					"name": "Retired semantic dependency-cache reference check",
+					"run": "bash tests/checkRetiredSemanticCache.sh"
+				},
+				{
 					"name": "Standalone regression tests",
 					"run": "php debatephp/tools/nativeInventory.php --assert-native && php tests/run.php"
 				},
