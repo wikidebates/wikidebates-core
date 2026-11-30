@@ -354,12 +354,11 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 				return $converted;
 			} finally { $this->telemetry?->semanticFinish($this->semanticOrigin, 'result', $resultStarted, $failed); }
 		} catch (\Throwable $e) {
-			if (class_exists(MediaWikiServices::class) &&
-				MediaWikiServices::getInstance()->getMainConfig()->get('WikidebatesSemanticCacheTracking')) {
-				// Never cache a partial render after a failed tracked query.
-				$this->parser->getOutput()->updateCacheExpiry(0);
-			}
 			DatabaseFailure::rethrow($e);
+			// A recoverable query failure is not a successful empty result.
+			// Never publish a partial render to any cache, irrespective of the
+			// retired semantic dependency tracking configuration.
+			$this->parser->getOutput()->updateCacheExpiry(0);
 			$this->telemetry?->problem('semantic-query', 'exception', $e);
 			return new SemanticReadResult(null);
 		}

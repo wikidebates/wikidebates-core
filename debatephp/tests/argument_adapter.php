@@ -92,6 +92,8 @@ namespace MediaWiki\Parser {
 		private object $output;
 		public function __construct() { $this->variables = new \ExtVariables; $this->output = new class {
 			public array $flags = [];
+			public array $expiryUpdates = [];
+			public function updateCacheExpiry(int $seconds): void { $this->expiryUpdates[] = $seconds; }
 			private array $extensionData = [];
 			public function getExtensionData($key) { return $this->extensionData[$key] ?? null; }
 			public function setExtensionData($key, $value): void { $this->extensionData[$key] = $value; }
@@ -162,6 +164,7 @@ namespace {
 	$check(SemanticApiDouble::$query === ['[[A]]','?P=pro'], 'SMW query parameters changed');
 	$check($rows[1]['pro'][1] === 'A' && $rows[1]['pro'][2]['fulltext'] === 'B', 'Nested query arrays must be one-based');
 	SemanticApiDouble::$fail = true; $check($c->readSemantic([1 => '[[A]]'], 'other')->rows === null, 'SMW error must be swallowed'); SemanticApiDouble::$fail = false;
+	$check($p->getOutput()->expiryUpdates === [0], 'A recovered SMW error cannot publish a persistent partial render');
 	$c->variableSet(' WD_QUOTES_AUTHORS ', ' Alice ');
 	$check(!ExtensionRegistry::getInstance()->isLoaded('VariablesLua'), 'Test does not expose VariablesLua');
 	$check($c->variableGet('WD_QUOTES_AUTHORS') === 'Alice', 'Variable state must use Variables trimming without VariablesLua');

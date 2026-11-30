@@ -29,9 +29,13 @@ namespace MediaWiki\Registration {
 namespace MediaWiki\Parser {
 	class Parser {
 		const MARKER_PREFIX = "\x7f'\"`UNIQ-";
+		public array $expiryUpdates = [];
 		public function getOutput(): object {
-			return new class {
-				public function updateCacheExpiry(int $seconds): void {}
+			return new class($this) {
+				public function __construct(private Parser $parser) {}
+				public function updateCacheExpiry(int $seconds): void {
+					$this->parser->expiryUpdates[] = $seconds;
+				}
 				public function getExtensionData(string $key): ?array {
 					// The date was already computed; exercise the SEO write failure.
 					return $key === \MediaWiki\Extension\Wikidebates\Seo\PublicationDate::DATA_KEY
@@ -109,6 +113,7 @@ namespace {
 	same(null, $rendererReflection->getProperty('nativeSemanticCache')->getValue($renderer)->get($key), 'SQL exceptions cannot poison the native result cache');
 	$GLOBALS['boundaryFailure'] = new RuntimeException('Recoverable');
 	foreach ($operations as $name => $operation) {
+		$parser->expiryUpdates = [];
 		$value = $operation();
 		if ($name === 'recent changes') {
 			check(str_contains($value, 'class="error"') && !str_contains($value, 'Recoverable'),
@@ -117,10 +122,18 @@ namespace {
 		elseif (in_array($name, ['initialization read', 'native read', 'cached native read'], true)) {
 			same(null, $value->rows, 'Recoverable native read retains null rows');
 			same(false, $value->completeEmpty, 'An exception never certifies empty parents');
+			same([0], $parser->expiryUpdates, 'Recoverable read failure vetoes persistent caching: ' . $name);
 		}
 		else { same(null, $value, 'Non SQL fallback at ' . $name); }
 		$count++;
 	}
+	// A genuinely empty query is not an exception and must remain cacheable.
+	\MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble::$onQuery = null;
+	$parser->expiryUpdates = [];
+	$result = $context->readSemantic([1 => '[[Genuinely empty]]'], 'other');
+	same(null, $result->rows, 'Successful empty semantic query');
+	same([], $parser->expiryUpdates, 'Successful empty queries do not disable persistent caching');
+
 	$telemetry->report();
 	check(!str_contains(json_encode($events), 'SECRET'), 'Diagnostics omit SQL, query and values');
 	echo "$count SQL boundary checks: original exceptions/causes, untyped transactions, ordinary recovery and redacted logs\n";
