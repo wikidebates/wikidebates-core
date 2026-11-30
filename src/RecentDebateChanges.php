@@ -16,7 +16,6 @@ class RecentDebateChanges {
 	private const MAX_LIMIT = 200;
 	private const BREADCRUMB_SEPARATOR = '⟭';
 	private const CACHE_TTL = 60;
-	private const EXCLUDED_USERS = [ 'Wikirobot', 'ChatGPT' ];
 
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook(
@@ -266,7 +265,7 @@ class RecentDebateChanges {
 				'smw_di_wikipage.p_id' => $parentPropertyIds
 			] )
 			->andWhere(
-				$dbr->expr( 'actor.actor_name', '!=', self::EXCLUDED_USERS )
+				$dbr->expr( 'actor.actor_name', '!=', RecentEditPolicy::AUTOMATED_ACCOUNTS )
 					->or( 'actor.actor_name', '=', null )
 			)
 			->orderBy( 'rev.rev_timestamp', 'DESC' )

@@ -19,4 +19,18 @@ same( [ range( 0, 4 ), [] ], RecentDebatePortal::windows( 'active', range( 0, 5 
 same( 'Contenu à afficher', RecentDebatePortal::names( 'fr' )['preview'], 'Original French preview property' );
 same( 'Contenu supplémentaire', RecentDebatePortal::names( 'fr' )['extra'], 'Original French extra property' );
 same( 'Parent debate', RecentDebatePortal::names( 'en' )['parent'], 'Reuse English parent property' );
-echo "OK: native recent debate ranking, exact parents, limits and non-overlapping preview windows\n";
+foreach ( [
+	'fr' => [ 'Portail:Débats récemment modifiés', 'Portail:Débats récemment actifs', 'Portail:Débats récemment créés' ],
+	'en' => [ 'Portal:Recently modified debates', 'Portal:Recently active debates', 'Portal:Recently created debates' ],
+] as $language => $titles ) {
+	$portalNames = RecentDebatePortal::names( $language );
+	same( $titles, [ $portalNames['modified-page'], $portalNames['active-page'], $portalNames['created-page'] ],
+		'Content-language portal page names' );
+	$messages = json_decode( file_get_contents( __DIR__ . '/../i18n/' . $language . '.json' ), true, 512, JSON_THROW_ON_ERROR );
+	foreach ( [ 'automatic', 'created-by', 'more', 'see-all' ] as $key ) {
+		check( !empty( $messages['wikidebates-recent-debates-' . $key] ), 'Localized recent portal message: ' . $key );
+	}
+}
+same( [ 'Wikirobot', 'ChatGPT' ], \MediaWiki\Extension\Wikidebates\RecentEditPolicy::AUTOMATED_ACCOUNTS,
+	'Shared explicit automated accounts' );
+echo "OK: native recent debate ranking, exact parents, limits, localization and non-overlapping preview windows\n";

@@ -27,6 +27,13 @@ $schema = $GLOBALS;
 check( \SMW\Site::isReady(), 'SMW ready in isolated database' );
 $fsUser = User::newSystemUser( 'WD recent debate writer', [ 'steal' => false ] );
 check( $fsUser !== null, 'Synthetic writer' );
+$human = $fsUser;
+$robots = [];
+foreach ( [ 'Wikirobot', 'ChatGPT', 'WD recent group robot' ] as $robotName ) {
+	$robots[$robotName] = User::newSystemUser( $robotName, [ 'steal' => false ] );
+	check( $robots[$robotName] !== null, 'Synthetic automated account' );
+}
+$services->getUserGroupManager()->addUserToGroup( $robots['WD recent group robot'], 'bot' );
 
 $names = RecentDebatePortal::names( $language );
 $prefix = $language === 'fr' ? 'Attribut:' : 'Property:';
@@ -54,7 +61,35 @@ try {
 	$save( 'WD Recent Argument 2', $category( 'arguments' ) . $parent( [ 'WD Recent Beta' ] ), '20260105000000' );
 	$save( 'WD Recent Argument 3', $category( 'arguments' ) . $parent( [ 'WD Recent Alpha' ] ), '20260106000000' );
 	$save( 'WD Recent Unrelated', $parent( [ 'WD Recent Gamma' ] ), '20260107000000' );
+	// A later bot edit to an existing human-edited argument must not either
+	// remove it from the sample or promote it to the latest human modification.
+	$fsUser = $robots['Wikirobot'];
+	$save( 'WD Recent Argument 2', 'Robot typo fix ' . $category( 'arguments' ) . $parent( [ 'WD Recent Beta' ] ), '20260108000000' );
+	$save( 'WD Recent Robot only 1', $category( 'arguments' ) . $parent( [ 'WD Recent Gamma' ] ), '20260109000000' );
+	$fsUser = $robots['ChatGPT'];
+	$save( 'WD Recent Robot only 2', $category( 'arguments' ) . $parent( [ 'WD Recent Gamma' ] ), '20260110000000' );
+	$fsUser = $robots['WD recent group robot'];
+	$save( 'WD Recent Robot only 3', $category( 'arguments' ) . $parent( [ 'WD Recent Gamma' ] ), '20260111000000' );
+	$fsUser = $human;
+	$save( 'WD Recent Flagged robot', $category( 'arguments' ) . $parent( [ 'WD Recent Gamma' ] ), '20260112000000' );
+	// fsSave suppresses normal recentchanges writes; insert only the exact
+	// public fixture row needed to exercise rc_bot independently of the group.
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$flaggedTitle = Title::newFromText( 'WD Recent Flagged robot' );
+	$flagged = $db->newSelectQueryBuilder()
+		->select( [ 'rev_id', 'rev_page', 'rev_timestamp', 'rev_actor', 'rev_comment_id' ] )
+		->from( 'revision' )->where( [ 'rev_page' => $flaggedTitle->getArticleID() ] )
+		->caller( __METHOD__ )->fetchRow();
+	check( $flagged !== false, 'Flagged revision exists' );
+	$db->newInsertQueryBuilder()->insertInto( 'recentchanges' )->row( [
+		'rc_timestamp' => $flagged->rev_timestamp, 'rc_actor' => $flagged->rev_actor,
+		'rc_namespace' => NS_MAIN, 'rc_title' => $flaggedTitle->getDBkey(),
+		'rc_comment_id' => $flagged->rev_comment_id, 'rc_cur_id' => $flagged->rev_page,
+		'rc_this_oldid' => $flagged->rev_id, 'rc_bot' => 1,
+	] )->caller( __METHOD__ )->execute();
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 } finally {
+	$fsUser = $human;
 	MWTimestamp::setFakeTime( false );
 }
 $store->clear();
@@ -75,9 +110,9 @@ $links = static function ( string $html ): array {
 	return $result;
 };
 same( [ 'WD Recent Alpha', 'WD Recent Beta', 'WD Recent Gamma' ],
-	$links( $render( 'modified|publish=no' ) ), 'Modified parent order follows latest source edits, not debate creation' );
+	$links( $render( 'modified|publish=no' ) ), 'Modified order uses the latest human edit even after a robot edit, and excludes bot-only pages' );
 same( [ 'WD Recent Beta', 'WD Recent Alpha', 'WD Recent Gamma' ],
-	$links( $render( 'active|publish=no' ) ), 'Most active order counts distinct source pages with ties by title' );
+	$links( $render( 'active|publish=no' ) ), 'Active order counts human-edited pages, ignores named/group/flagged bots and preserves earlier human edits' );
 $created = $render( 'created|publish=no' );
 same( [ 'WD Recent Gamma', 'WD Recent Beta', 'WD Recent Alpha' ], $links( $created ), 'Actual first revisions determine creation order' );
 check( str_contains( $created, 'WD recent debate writer' ), 'Public creation attribution' );
