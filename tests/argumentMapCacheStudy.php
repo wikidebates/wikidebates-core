@@ -11,6 +11,7 @@ use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use Wikimedia\ObjectCache\WANObjectCache;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 /**
@@ -193,11 +194,57 @@ function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
 	check($edited['status'] === 'candidate' && !$edited['hit'] &&
 		$edited['data']['right'][0]['title'] === 'Edited label', 'New page revision cannot reuse old lists');
 	same(true, $cache->read($page)['hit'], 'New revision is shared again');
+
+	// Simulate RevDel flags in the disposable DB, as in mediawikiRevisionVisibility.php.
+	// No page_latest or page_touched change is necessary to suppress cached text.
+	$identity = AnonymousCacheSafety::forTitle($page);
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$setVisibility = static function(int $flags) use ($db, $identity): void {
+		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
+			->where(['rev_id' => $identity['revisionId']])->caller(__METHOD__)->execute();
+	};
+	try {
+		$setVisibility(RevisionRecord::DELETED_TEXT | RevisionRecord::DELETED_RESTRICTED);
+		same('not-public', $cache->read($page)['status'], 'Suppressed current text cannot leak through a warm cache');
+	} finally {
+		$setVisibility(0);
+	}
+	same($identity, AnonymousCacheSafety::forTitle($page), 'Public identity restored without a new revision');
+
+	// Real MediaWiki move: an identical revision under a new name has a new
+	// public identity; do not serve the cache entry of the old title.
+	global $fsUser;
+	$renamed = Title::newFromText('WD FS map cache lifecycle renamed');
+	$move = $services->getMovePageFactory()->newMovePage($page, $renamed)
+		->move($fsUser, 'Isolated map-cache move', true);
+	check($move->isOK(), 'Real move succeeds: ' . $move->getWikiText());
+	fsFlush();
+	$renamedIdentity = AnonymousCacheSafety::forTitle($renamed);
+	same($identity['pageId'], $renamedIdentity['pageId'], 'Move preserves page ID');
+	same($identity['revisionId'], $renamedIdentity['revisionId'], 'Move preserves content revision');
+	check($identity['fingerprint'] !== $renamedIdentity['fingerprint'], 'Move changes title-sensitive cache identity');
+	$afterMove = $cache->read($renamed);
+	check($afterMove['status'] === 'candidate' && !$afterMove['hit'], 'Renamed target is rebuilt');
+	same($edited['data'], $afterMove['data'], 'Move preserves literal list content');
+	check($cache->read(Title::newFromText($page->getPrefixedText()))['status'] !== 'candidate',
+		'The old redirect cannot serve the previously cached map');
+	$page = $renamed;
+	same(true, $cache->read($page)['hit'], 'Renamed target is now shared');
+
+	$record = $services->getPageStore()->getPageById($renamedIdentity['pageId'], IDBAccessObject::READ_LATEST);
+	$deleted = $services->getDeletePageFactory()->newDeletePage($record, $fsUser)->deleteUnsafe('Isolated map-cache deletion');
+	check($deleted->isOK(), 'Real deletion succeeds: ' . $deleted->getWikiText());
+	fsFlush();
+	same('not-public', $cache->read(Title::newFromText($page->getPrefixedText()))['status'],
+		'Deleted target cannot serve the previously cached map');
+	// Recreate the same title as a redirect. The former cache key must not
+	// resurrect the old page content, even after the name becomes valid again.
 	fsSave($page->getPrefixedText(), '#REDIRECT [[' . $first->getPrefixedText() . ']]');
 	fsFlush();
 	same('not-current-wikitext', $cache->read($page)['status'], 'Redirect never serves previously cached map');
 	return ['full_html' => true, 'contextual_html' => 2, 'shared_contexts' => 3,
-		'template_edit_before_jobs' => true, 'revision_edit' => true, 'redirect_replacement' => true];
+		'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true,
+		'real_move' => true, 'real_delete' => true, 'redirect_replacement' => true];
 }
 
 /** Compare the same native DB cache backend for both formats, not production network latency. */
