@@ -63,6 +63,35 @@ if ($mode === 'initial') {
 	throw new InvalidArgumentException('Expected initial or after-template');
 }
 
+if ($mode === 'after-template') {
+	// Seed a historical record in this disposable wiki, then execute the real
+	// maintenance command in an independent process using the same journal.
+	$queue->enqueueInvalidation($argumentId['pageId'], $argumentId['revisionId'], '20261122180000');
+	$before = $queue->pending(1000);
+	$conf = $root . '/empty-queue-inspector.php';
+	file_put_contents($conf, '<?php');
+	touch($conf, 946684800);
+	$command = [
+		PHP_BINARY, '-d', 'auto_prepend_file=' . __DIR__ . '/bootstrap.php',
+		dirname(__DIR__, 2) . '/maintenance/inspectCachePreparationQueue.php',
+		'--conf=' . $conf, '--summary', '--json'
+	];
+	$process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+	$assert(is_resource($process), 'Start independent journal inspector');
+	fclose($pipes[0]);
+	$output = stream_get_contents($pipes[1]);
+	$error = stream_get_contents($pipes[2]);
+	fclose($pipes[1]);
+	fclose($pipes[2]);
+	$assert(proc_close($process) === 0, 'Actual journal inspector succeeds: ' . $error);
+	$report = json_decode(trim($output), true, 512, JSON_THROW_ON_ERROR);
+	$assert($report['wiki'] === WikiMap::getCurrentWikiId() && $report['mode'] === 'summary' &&
+		$report['total'] === 2 && $report['schema_1'] === 0 && $report['schema_2'] === 1 &&
+		$report['legacy_ready'] === 0 && $report['legacy_blocked'] === 1 && $report['disappeared'] === 0,
+		'Actual CLI counts direct and historical records with no sampling');
+	$assert($queue->pending(1000) === $before, 'Actual CLI leaves all journal entries unchanged');
+}
+
 echo json_encode(['status' => 'PASS', 'mode' => $mode,
 	'wiki' => WikiMap::getCurrentWikiId(),
 	'templateRevision' => $templateId['revisionId'],
