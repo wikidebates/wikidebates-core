@@ -197,7 +197,8 @@ class RecentDebateChanges {
 		}
 
 		$names = \MediaWiki\Extension\DebatePHP\MessageCatalog::siteNames(
-			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode(),
+			[ 'wikidebates-recent-changes-parent-property', 'wikidebates-recent-changes-breadcrumb-property' ]
 		);
 		$parentPropertyLabel = $names['wikidebates-recent-changes-parent-property'];
 		$breadcrumbPropertyLabel = $names['wikidebates-recent-changes-breadcrumb-property'];
