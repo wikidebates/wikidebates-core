@@ -421,79 +421,45 @@ try {
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';
 	$successBefore = revision( $successParent, $editor );
-	$ownBefore = revision( $successOld, $editor );
 	$successMoved = moveArgument( $successOld, $successNew, $editor );
+	$ownBefore = revision( $successNew, $editor );
 	$successDom = document( $successMoved['body'] );
-	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 1,
-		'One parent plus the own name are two independently selectable pages' );
+	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
+		'One eligible parent needs no select-all control' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );
-	ensure( ( $successValues['argument'] ?? '' ) === '1', 'Exact own name is offered and selected by default' );
+	ensure( !isset( $successValues['argument'] ), 'The moved argument is not offered for editing' );
 	$successAction = $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 	parse_str( (string)parse_url( $successAction, PHP_URL_QUERY ), $successQuery );
+	$forged = $successValues + [ 'argument' => '1' ];
+	request( $successQuery, false, $editor, $forged );
+	ensure( revision( $successNew, $editor ) === $ownBefore &&
+		revision( $successParent, $editor ) === $successBefore, 'Obsolete own-name selection makes no edit' );
+	$forged = $successValues;
+	$forged['parents'][] = (string)$ownBefore['pageid'];
+	request( $successQuery, false, $editor, $forged );
+	ensure( revision( $successNew, $editor ) === $ownBefore &&
+		revision( $successParent, $editor ) === $successBefore, 'Forged moved-page ID makes no edit' );
 	$success = request( $successQuery, false, $editor, $successValues );
 	ensure( $success['status'] === 303 &&
 		str_replace( '_', ' ', redirectParams( $success )['title'] ?? '' ) === $successNew,
 		'Fully successful confirmation returns directly to the renamed argument' );
 	$successAfter = revision( $successParent, $editor );
 	ensure( $successAfter['text'] === str_replace(
-		[ "|$labelField=$successOld\n", "|$nameField=$successOld\n" ],
-		[ "|$labelField=$successNew\n", "|$nameField=$successNew\n" ], $successBefore['text'] ) &&
+		"|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
 		$successAfter['revid'] !== $successBefore['revid'],
-		'Redirect follows both exact field updates in the parent without changing its link' );
-	$ownAfter = revision( $successNew, $editor );
-	ensure( $ownAfter['pageid'] === $ownBefore['pageid'] &&
-		$ownAfter['revid'] !== $ownBefore['revid'] &&
-		$ownAfter['text'] === str_replace( "|$nameField=$successOld\n", "|$nameField=$successNew\n", $ownBefore['text'] ),
-		'The same explicit confirmation safely updates the renamed argument itself' );
-	foreach ( [ 'only', 'stale', 'deselected', 'custom' ] as $case ) {
+		'Only the displayed title changes, not the name or link' );
+	ensure( revision( $successNew, $editor ) === $ownBefore,
+		'No additional revision of the renamed argument, even with an exact name field' );
+	foreach ( [ 'only', 'custom' ] as $case ) {
 		$ownOld = 'WD HTTP rename own ' . $case;
 		$ownNew = $ownOld . ' corrected';
 		$beforeMove = revision( $ownOld, $editor );
 		$ownMove = moveArgument( $ownOld, $ownNew, $editor );
-		// Native MediaWiki moves may create a null revision with a move comment.
-		// Compare subsequent confirmation requests against the post-move revision.
-		$beforeOwn = revision( $ownNew, $editor );
-		ensure( $beforeOwn['pageid'] === $beforeMove['pageid'] &&
-			$beforeOwn['text'] === $beforeMove['text'], 'Native move preserves argument identity and text' );
-		$ownDom = document( $ownMove['body'] );
-		if ( $case === 'custom' ) {
-			ensure( $ownDom->query( '//form[@id="wk-rename-form"]' )->length === 0 &&
-				revision( $ownNew, $editor ) === $beforeOwn, 'Customized own name is never offered or changed' );
-			continue;
-		}
-		ensure( $ownDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0, 'Own-only proposal needs no select-all' );
-		$ownValues = formFields( $ownDom, 'wk-rename-form' );
-		ensure( !isset( $ownValues['parents'] ) && ( $ownValues['argument'] ?? '' ) === '1',
-			'Own name can be confirmed even without eligible parents' );
-		$ownAction = $ownDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
-		parse_str( (string)parse_url( $ownAction, PHP_URL_QUERY ), $ownQuery );
-		$forgedOwn = $ownValues;
-		$forgedOwn['argument'] = '2';
-		$invalidOwn = request( $ownQuery, false, $editor, $forgedOwn );
-		$afterForgery = revision( $ownNew, $editor );
-		ensure( $invalidOwn['status'] === 200 && $afterForgery === $beforeOwn,
-			'Forged own-name selection makes no edit: before=' . json_encode( $beforeOwn ) .
-			' after=' . json_encode( $afterForgery ) );
-		if ( $case === 'stale' ) {
-			$otherEdit = jsonRequest( [], $other, [
-				'action' => 'edit', 'title' => $ownNew, 'text' => $beforeOwn['text'] . "\n<!-- Concurrent -->",
-				'token' => $token,
-			] );
-			ensure( $otherEdit['edit']['result'] === 'Success', 'Other user can edit the renamed argument' );
-			$beforeOwn = revision( $ownNew, $other );
-		} elseif ( $case === 'deselected' ) {
-			unset( $ownValues['argument'] );
-		}
-		$ownResult = request( $ownQuery, false, $editor, $ownValues );
-		$afterOwn = revision( $ownNew, $editor );
-		if ( $case === 'only' ) {
-			ensure( $ownResult['status'] === 303 && $afterOwn['revid'] !== $beforeOwn['revid'] &&
-				$afterOwn['text'] === str_replace( "|$nameField=$ownOld\n", "|$nameField=$ownNew\n", $beforeOwn['text'] ),
-				'Own-only confirmation updates the exact name and returns to the argument' );
-		} else {
-			ensure( $ownResult['status'] === ( $case === 'stale' ? 200 : 303 ) &&
-				$afterOwn === $beforeOwn, 'Stale or deselected own name is preserved' );
-		}
+		$afterMove = revision( $ownNew, $editor );
+		ensure( $afterMove['pageid'] === $beforeMove['pageid'] &&
+			$afterMove['text'] === $beforeMove['text'] &&
+			document( $ownMove['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
+			'An own name alone never causes a follow-up proposal or content edit' );
 	}
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,

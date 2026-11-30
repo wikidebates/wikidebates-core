@@ -20,7 +20,6 @@ class AutoParentLink {
 			'initializationParam' => 'initialisation',
 			'childPageParam' => 'page',
 			'childDisplayTitleParam' => 'titre-affiché',
-			'nameParam' => 'nom',
 			'childWarningsParam' => 'avertissements',
 			'types' => [
 				'Argument pour' => [
@@ -102,7 +101,6 @@ class AutoParentLink {
 			'initializationParam' => 'initialization',
 			'childPageParam' => 'page',
 			'childDisplayTitleParam' => 'displayed-title',
-			'nameParam' => 'name',
 			'childWarningsParam' => 'warnings',
 			'types' => [
 				'Pro argument' => [
