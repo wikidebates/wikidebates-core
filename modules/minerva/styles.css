@@ -1,0 +1,5 @@
+/* Minerva adds a right margin to external links. Wikipedia links already
+ * have their own icon spacing, so do not add another gap. */
+.wk-icon-wikipedia a.external {
+	margin-right: 0;
+}

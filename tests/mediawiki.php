@@ -30,7 +30,24 @@ foreach (['vector', 'vector-2022', 'minerva', 'minervaneue', 'minervaNeue'] as $
 	\MediaWiki\Extension\Wikidebates\Hooks::onBeforePageDisplay($out, $skin);
 	$expected = str_starts_with($skinName, 'vector') ? 'ext.wikidebates.boot.vector' : 'ext.wikidebates.boot.minerva';
 	same([$expected], $out->getModules(), 'Existing display hook: ' . $skinName);
+	same(
+		!str_starts_with($skinName, 'vector'),
+		in_array('ext.wikidebates.minerva.styles', $out->getModuleStyles(), true),
+		'Minerva-only stylesheet: ' . $skinName
+	);
 }
+// Check the actual ResourceLoader CSS, not just registration of a file.
+$loader = $services->getResourceLoader();
+$styleContext = new \MediaWiki\ResourceLoader\Context($loader, new \MediaWiki\Request\FauxRequest([
+	'lang' => 'fr',
+	'skin' => 'minerva',
+	'only' => 'styles',
+]));
+$minervaStyles = $loader->getModule('ext.wikidebates.minerva.styles');
+check($minervaStyles instanceof \MediaWiki\ResourceLoader\FileModule, 'Minerva stylesheet is a file module');
+$compiledCss = implode("\n", $minervaStyles->getStyles($styleContext));
+check(preg_match('/\.wk-icon-wikipedia\s+a\.external\s*\{\s*margin-right\s*:\s*0\s*;?\s*\}/', $compiledCss) === 1,
+	'ResourceLoader serves the targeted Wikipedia link margin');
 // Parser-cache extension data is transferred to OutputPage independently of WikiSEO.
 $seoParserOutput = new \MediaWiki\Parser\ParserOutput();
 $seoData = [

@@ -21,6 +21,7 @@ class Hooks {
 		$skinName = $skin->getSkinName();
 
 		if ( in_array( $skinName, [ 'minerva', 'minervaneue', 'minervaNeue' ], true ) ) {
+			$out->addModuleStyles( [ 'ext.wikidebates.minerva.styles' ] );
 			$out->addModules( [ 'ext.wikidebates.boot.minerva' ] );
 			return;
 		}
