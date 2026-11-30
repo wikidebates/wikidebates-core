@@ -147,7 +147,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
 					},
-					"run": "php tests/fullstackDebatePortal.php fr\nphp tests/fullstackDebatePortal.php en"
+					"run": "php tests/fullstackDebatePortal.php fr\nphp tests/fullstackDebatePortal.php en\nphp tests/fullstackRecentDebates.php fr\nphp tests/fullstackRecentDebates.php en"
 				},
 				{
 					"name": "Exercise the complete native render corpus without any Lua extensions",

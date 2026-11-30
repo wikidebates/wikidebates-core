@@ -1,0 +1,341 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates;
+
+use MediaWiki\Extension\DebatePHP\DatabaseFailure;
+use MediaWiki\Extension\DebatePHP\MessageCatalog;
+use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\DebatePHP\TextEscaper;
+use MediaWiki\Html\Html;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\Parser;
+use MediaWiki\Parser\PPFrame;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\SpecialPage\SpecialPage;
+use MediaWiki\Title\Title;
+use SMW\DataItems\Property;
+use SMW\DataItems\WikiPage;
+use SMW\Services\ServicesFactory;
+
+/** Recent debate collections and the existing homepage's semantic content contract. */
+final class RecentDebatePortal {
+	private const SAMPLE = [ 'modified' => 150, 'active' => 250, 'created' => 25 ];
+	private const PREVIEW = [ 'modified' => 5, 'active' => 5, 'created' => 10 ];
+
+	public static function register( Parser $parser ): void {
+		$parser->setFunctionHook( 'recentdebates', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
+	}
+
+	public static function names( string $language ): array {
+		$lang = MessageCatalog::language( $language );
+		$names = MessageCatalog::json( 'resources/wiki-names.json' )['rendering'];
+		$result = [];
+		foreach ( [
+			'debates' => 'Debate.categories.debates',
+			'arguments' => 'Argument.categories.arguments',
+			'parent' => 'Debate.props.parent_debate',
+			'preview' => 'RecentDebatePortal.props.preview',
+			'extra' => 'RecentDebatePortal.props.extra',
+			'category' => 'RecentDebatePortal.categories.portals',
+			'modified-page' => 'RecentDebatePortal.pages.modified',
+			'active-page' => 'RecentDebatePortal.pages.active',
+			'created-page' => 'RecentDebatePortal.pages.created',
+		] as $key => $name ) {
+			$result[$key] = $names[$name][$lang];
+		}
+		return $result;
+	}
+
+	/** Each source page contributes at most once to each distinct parent debate. */
+	public static function rankParents( array $rows, bool $active, \Collator $collator ): array {
+		$counts = [];
+		foreach ( $rows as $parents ) {
+			foreach ( array_unique( $parents ) as $parent ) {
+				$counts[$parent] = ( $counts[$parent] ?? 0 ) + 1;
+			}
+		}
+		if ( $active ) {
+			// The old array sorted equal counts by descending debate title.
+			uksort( $counts, static fn ( string $a, string $b ): int =>
+				( $counts[$b] <=> $counts[$a] ) ?:
+				$collator->compare( str_replace( '_', ' ', $b ), str_replace( '_', ' ', $a ) ) ?:
+				strcmp( $b, $a ) );
+		}
+		return array_map( 'strval', array_keys( $counts ) );
+	}
+
+	/** Non-overlapping windows; never emit placeholder or empty list items. */
+	public static function windows( string $mode, array $rows ): array {
+		$size = self::PREVIEW[$mode];
+		return [
+			array_slice( $rows, 0, $size ),
+			$mode === 'active' ? [] : array_slice( $rows, $size, $mode === 'modified' ? 6 : null ),
+		];
+	}
+
+	public static function render( Parser $parser, PPFrame $frame, array $args ): array {
+		$services = MediaWikiServices::getInstance();
+		$lang = $services->getContentLanguage();
+		try {
+			$mode = strtolower( trim( isset( $args[0] ) ? $frame->expand( $args[0] ) : '' ) );
+			$params = [];
+			foreach ( array_slice( $args, 1 ) as $arg ) {
+				$pair = explode( '=', $frame->expand( $arg ), 2 );
+				if ( count( $pair ) === 2 ) {
+					$params[trim( $pair[0] )] = trim( $pair[1] );
+				}
+			}
+			$view = $params['view'] ?? 'full';
+			$publish = $params['publish'] ?? 'yes';
+			if ( !isset( self::SAMPLE[$mode] ) || !in_array( $view, [ 'full', 'preview', 'extra' ], true ) ||
+				!in_array( $publish, [ 'yes', 'no' ], true ) ||
+				( isset( $params['limit'] ) && !preg_match( '/^[1-9][0-9]{0,2}$/D', $params['limit'] ) ) ) {
+				throw new \InvalidArgumentException( 'Invalid recent debate portal parameters' );
+			}
+			if ( !$parser->incrementExpensiveFunctionCount() || !NativeSemanticApi::available() ) {
+				throw new \RuntimeException( 'Recent debate portal unavailable' );
+			}
+			$names = self::names( $lang->getCode() );
+			$rows = $mode === 'created' ? self::created( $services, $names ) :
+				self::changed( $services, $names, $mode, $lang );
+			$limit = isset( $params['limit'] ) ? min( 250, (int)$params['limit'] ) :
+				( $mode === 'active' ? self::PREVIEW[$mode] : count( $rows ) );
+			$rows = array_slice( $rows, 0, $limit );
+			// Existing preview/extra readers expect the owning portal's title.
+			$portal = $view === 'full' ? $parser->getTitle() : Title::newFromText( $names[$mode . '-page'] );
+			if ( !$portal || $portal->isExternal() || !$portal->canExist() ) {
+				throw new \RuntimeException( 'Invalid portal title' );
+			}
+			[ $preview, $extra ] = self::windows( $mode, $rows );
+			$previewText = self::listText( $preview, $lang );
+			$extraText = '';
+			if ( $mode !== 'active' ) {
+				$footer = self::footer( $mode, $portal, $lang );
+				$previewText .= $extra ? self::moreButton( $portal, $lang ) : $footer;
+				$extraText = ( $extra ? self::listText( $extra, $lang ) : '' ) . $footer;
+			}
+			if ( $view === 'full' ) {
+				if ( $publish === 'yes' ) {
+					// Persist the same semantic values as the old templates, using the
+					// native SMW set interface rather than reconstructing a #set call.
+					$raw = [ $names['preview'] . '=' . $previewText ];
+					if ( $mode !== 'active' ) {
+						$raw[] = $names['extra'] . '=' . $extraText;
+					}
+					$result = NativeSemanticApi::write( $parser, $raw );
+					$error = is_array( $result ) ? ( $result[0] ?? '' ) : $result;
+					if ( is_string( $error ) && trim( $error ) !== '' ) {
+						throw new \RuntimeException( 'Cannot publish recent debate portal content' );
+					}
+					$category = Title::newFromText( $names['category'], NS_CATEGORY );
+					if ( $category ) {
+						$parser->getOutput()->addCategory( $category->getDBkey() );
+					}
+				}
+				// Keep the original italic introduction.
+				$text = Html::rawElement( 'p', [], Html::element( 'i', [],
+					self::message( 'wikidebates-recent-debates-automatic', $lang ) ) ) . self::listText( $rows, $lang );
+			} else {
+				$text = $view === 'preview' ? $previewText : $extraText;
+			}
+			return self::output( $text );
+		} catch ( \InvalidArgumentException $e ) {
+			$parser->getOutput()->updateCacheExpiry( 0 );
+			return self::output( Html::element( 'div', [ 'class' => 'error' ],
+				self::message( 'wikidebates-debate-portal-invalid-filter', $lang ) ) );
+		} catch ( \Throwable $e ) {
+			DatabaseFailure::rethrow( $e );
+			$parser->getOutput()->updateCacheExpiry( 0 );
+			wfDebugLog( 'Wikidebates', 'Recent debate portal failed: ' . get_class( $e ) );
+			return self::output( Html::element( 'div', [ 'class' => 'error' ],
+				self::message( 'wikidebates-debate-portal-unavailable', $lang ) ) );
+		}
+	}
+
+	private static function output( string $text ): array {
+		// Let MediaWiki handle normal internal links and sanitize the wiki markup.
+		return [ $text, 'noparse' => true, 'isHTML' => false ];
+	}
+
+	private static function categoryKey( string $name ): string {
+		$title = Title::newFromText( $name, NS_CATEGORY );
+		if ( !$title || $title->getNamespace() !== NS_CATEGORY || $title->isExternal() ) {
+			throw new \RuntimeException( 'Invalid configured category' );
+		}
+		return $title->getDBkey();
+	}
+
+	private static function localKey( WikiPage $item ): ?string {
+		return $item->getNamespace() === NS_MAIN && $item->getInterwiki() === '' &&
+			$item->getSubobjectName() === '' ? $item->getDBkey() : null;
+	}
+
+	private static function changed( MediaWikiServices $services, array $names, string $mode, \Language $lang ): array {
+		// Preserve the original sample of distinct recently modified source pages.
+		$modified = ( new Property( Property::TYPE_MODIFICATION_DATE ) )->getLabel();
+		$query = [
+			'[[Category:' . $names['debates'] . ']] OR [[Category:' . $names['arguments'] . ']]',
+			'?' . $names['parent'] . '=parent',
+			'mainlabel=-', 'link=none', 'sort=' . $modified, 'order=desc',
+			'limit=' . self::SAMPLE[$mode],
+		];
+		$result = NativeSemanticApi::query( ServicesFactory::getInstance()->getStore(), $query );
+		if ( $result->getErrors() || ( $result->getQuery()->getLimit() < self::SAMPLE[$mode] &&
+			$result->hasFurtherResults() ) ) {
+			throw new \RuntimeException( 'Incomplete recent modification sample' );
+		}
+		$parentsBySource = [];
+		while ( ( $fields = $result->getNext() ) !== false ) {
+			if ( count( $fields ) !== 1 ) {
+				throw new \RuntimeException( 'Unexpected recent debate printouts' );
+			}
+			$field = $fields[0];
+			$source = self::localKey( $field->getResultSubject() );
+			if ( $source === null ) {
+				continue;
+			}
+			$parentsBySource[$source] ??= [];
+			while ( ( $item = $field->getNextDataItem() ) !== false ) {
+				if ( !$item instanceof WikiPage ) {
+					throw new \RuntimeException( 'Parent debate is not a page property' );
+				}
+				$parent = self::localKey( $item );
+				if ( $parent !== null ) {
+					$parentsBySource[$source][] = $parent;
+				}
+			}
+		}
+		// Exclude deleted, hidden, redirected and stale category memberships.
+		$publicSources = self::publicPages( $services, array_keys( $parentsBySource ),
+			[ $names['debates'], $names['arguments'] ] );
+		$parentsBySource = array_intersect_key( $parentsBySource, $publicSources );
+		$ranked = self::rankParents( $parentsBySource, $mode === 'active',
+			new \Collator( MessageCatalog::language( $lang->getCode() ) ) );
+		$publicDebates = self::publicPages( $services, $ranked, [ $names['debates'] ] );
+		$rows = [];
+		foreach ( $ranked as $key ) {
+			if ( isset( $publicDebates[$key] ) ) {
+				$rows[] = [ 'title' => $publicDebates[$key] ];
+			}
+		}
+		return $rows;
+	}
+
+	private static function publicPages( MediaWikiServices $services, array $keys, array $categories ): array {
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		$pages = [];
+		foreach ( array_chunk( array_values( array_unique( array_map( 'strval', $keys ) ) ), 200 ) as $batch ) {
+			$result = $db->newSelectQueryBuilder()
+				->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
+					'page_touched', 'page_is_redirect', 'rev_deleted' ] )
+				->from( 'page' )
+				->join( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
+				->join( 'categorylinks', null, 'cl_from = page_id' )
+				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $batch, 'page_is_redirect' => 0,
+					'cl_to' => array_map( [ self::class, 'categoryKey' ], $categories ) ] )
+				->caller( __METHOD__ )->fetchResultSet();
+			foreach ( $result as $row ) {
+				if ( (int)$row->rev_deleted & RevisionRecord::DELETED_TEXT ) {
+					continue;
+				}
+				$title = Title::newFromRow( $row );
+				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
+					$pages[$row->page_title] = $title;
+				}
+			}
+		}
+		return $pages;
+	}
+
+	private static function created( MediaWikiServices $services, array $names ): array {
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		// One indexed earliest-revision lookup per candidate category member inside
+		// SQL; no per-page PHP query and no dependence on copied SMW dates/creators.
+		$first = $db->newSelectQueryBuilder()
+			->select( 'history_rev.rev_id' )->from( 'revision', 'history_rev' )
+			->where( 'history_rev.rev_page = p.page_id' )
+			->orderBy( [ 'history_rev.rev_timestamp', 'history_rev.rev_id' ], 'ASC' )
+			->limit( 1 )->getSQL();
+		$result = $db->newSelectQueryBuilder()
+			->select( [ 'page_id' => 'p.page_id', 'page_namespace' => 'p.page_namespace',
+				'page_title' => 'p.page_title', 'page_latest' => 'p.page_latest',
+				'page_touched' => 'p.page_touched', 'page_is_redirect' => 'p.page_is_redirect',
+				'created' => 'first_rev.rev_timestamp', 'creator_flags' => 'first_rev.rev_deleted',
+				'creator_name' => 'creator.actor_name' ] )
+			->from( 'categorylinks', 'cl' )
+			->join( 'page', 'p', 'p.page_id = cl.cl_from' )
+			->join( 'revision', 'latest_rev', 'latest_rev.rev_id = p.page_latest AND latest_rev.rev_page = p.page_id' )
+			->join( 'revision', 'first_rev', 'first_rev.rev_id = (' . $first . ')' )
+			->leftJoin( 'actor', 'creator', 'creator.actor_id = first_rev.rev_actor' )
+			->where( [ 'cl.cl_to' => self::categoryKey( $names['debates'] ),
+				'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0 ] )
+			->andWhere( '(latest_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
+			->orderBy( 'first_rev.rev_timestamp', 'DESC' )->orderBy( 'p.page_title', 'ASC' )
+			->limit( self::SAMPLE['created'] )->caller( __METHOD__ )->fetchResultSet();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		$rows = [];
+		foreach ( $result as $row ) {
+			$title = Title::newFromRow( $row );
+			if ( !$title || !$permissions->userCan( 'read', $anonymous, $title ) ) {
+				continue;
+			}
+			$rows[] = [
+				'title' => $title, 'created' => (string)$row->created,
+				'creator' => ( (int)$row->creator_flags & RevisionRecord::DELETED_USER ) ? '' : (string)$row->creator_name,
+			];
+		}
+		return $rows;
+	}
+
+	private static function message( string $key, \Language $lang ): string {
+		return wfMessage( $key )->inLanguage( $lang )->plain();
+	}
+
+	private static function wikiLink( Title $title, ?string $label = null ): string {
+		$target = htmlspecialchars( $title->getPrefixedText(), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		return '[[' . $target . '|' . TextEscaper::nowiki( $label ?? $title->getText() ) . ']]';
+	}
+
+	private static function listText( array $rows, \Language $lang ): string {
+		if ( !$rows ) {
+			return Html::element( 'p', [ 'class' => 'aucun-contenu' ],
+				self::message( 'wikidebates-debate-portal-none', $lang ) );
+		}
+		$items = [];
+		foreach ( $rows as $row ) {
+			$line = Html::rawElement( 'span', [ 'class' => 'hover-map' ], self::wikiLink( $row['title'] ) );
+			if ( isset( $row['created'] ) ) {
+				$creator = $row['creator'] !== '' ? Title::makeTitleSafe( NS_USER, $row['creator'] ) : null;
+				$author = $creator && !$creator->hasFragment() ?
+					self::wikiLink( $creator, $row['creator'] ) :
+					TextEscaper::nowiki( self::message( 'wikidebates-recent-changes-hidden-author', $lang ) );
+				$date = TextEscaper::nowiki( $lang->sprintfDate( 'j F Y', $row['created'] ) );
+				$line .= ' (' . MessageCatalog::substitute(
+					self::message( 'wikidebates-recent-debates-created-by', $lang ), [ $author, $date ]
+				) . ')';
+			}
+			$items[] = Html::rawElement( 'li', [], $line );
+		}
+		return Html::rawElement( 'ul', [ 'class' => 'wk-recent-debates-list' ], implode( '', $items ) );
+	}
+
+	private static function moreButton( Title $portal, \Language $lang ): string {
+		return Html::rawElement( 'div', [ 'class' => 'more-content' ],
+			Html::element( 'div', [ 'class' => 'more-content-button', 'style' => 'margin-left: 1em;',
+				'data-page' => $portal->getPrefixedText() ], self::message( 'wikidebates-recent-debates-more', $lang ) ) .
+			Html::rawElement( 'div', [ 'class' => 'more-content-wrapper' ],
+				Html::element( 'div', [ 'class' => 'more-content-drop hide' ] ) ) );
+	}
+
+	private static function footer( string $mode, Title $portal, \Language $lang ): string {
+		$link = $mode === 'modified' ?
+			self::wikiLink( SpecialPage::getTitleFor( 'Recentchanges' ), self::message( 'recentchanges', $lang ) ) :
+			self::wikiLink( $portal );
+		return Html::rawElement( 'div', [ 'class' => 'bandeau-section' ],
+			Html::rawElement( 'span', [ 'class' => 'wk-icon-before wk-icon-search' ],
+				MessageCatalog::substitute( self::message( 'wikidebates-recent-debates-see-all', $lang ), [ $link ] ) ) );
+	}
+}
