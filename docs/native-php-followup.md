@@ -273,3 +273,13 @@ La migration des empreintes est contrôlée par une comparaison avec le
 checkout antérieur épinglé, corrigé uniquement de ce guillemet. Les autres
 champs des contrats figés doivent rester identiques. Les étapes de migration
 sont réservées aux tests et à cette base précise.
+
+Validation de la correction : les 129 cas natifs (deux contextes) et les 87
+cas Argument correspondent au checkout `168d2e6` avec pour seule modification
+le guillemet manquant. Les empreintes de texte de 81 cas Argument et les
+13 blocs natifs concernés sont actualisés à partir du job
+[141966655629](https://github.com/wikidebates/wikidebates-core/actions/runs/46452545541/job/141966655629).
+Le [job 141966654171](https://github.com/wikidebates/wikidebates-core/actions/runs/46452545474/job/141966654171)
+confirme que les 144 cas MediaWiki/SMW, dont 14 persistances sémantiques,
+restent identiques au contrat full-stack existant : aucune actualisation de
+ce dernier n'est nécessaire.
