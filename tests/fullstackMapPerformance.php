@@ -242,7 +242,7 @@ foreach ($cases as [$lang, $kind, $count]) {
 		'final' => perfCheckStored($name, $kind, $lang, $count, $relation)];
 	echo 'WD_MAP_PERF_CASE ' . $variant . ' ' . $pass . ' ' . $lang . '/' . $kind . '/' . $count . "\n";
 }
-check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'No pending jobs in disposable lab');
+fsAssertEmptyPerformanceQueue();
 file_put_contents($destination, json_encode(['variant' => $variant, 'pass' => $pass,
 	'php' => PHP_VERSION, 'smw' => SMW_VERSION, 'database' => $services->getMainConfig()->get('DBtype'),
 	'rows' => $rows], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");

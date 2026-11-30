@@ -36,7 +36,13 @@ function fsFlush(array $blockedJobTypes = []): array {
 		}
 		if (!$executed && DeferredUpdates::pendingUpdatesCount() === 0) {
 			if ($blockedJobTypes === []) {
-				check(!$group->queuesHaveJobs(), 'No unprocessed job types remain');
+				if (defined('WD_TEST_MAP_PERFORMANCE')) {
+					// queuesHaveJobs() caches a positive result for 15 s in
+					// Redis. Verify the actual isolated SQL queue instead.
+					fsAssertEmptyPerformanceQueue();
+				} else {
+					check(!$group->queuesHaveJobs(), 'No unprocessed job types remain');
+				}
 			}
 			return $counts;
 		}
@@ -112,4 +118,14 @@ function fsAssertNoRetiredMapFields(array $snapshot, string $where): void {
 	foreach ($snapshot['subobjects'] as $name => $child) {
 		fsAssertNoRetiredMapFields($child, $where . '/' . $name);
 	}
+}
+
+/** Exact queue check only in the disposable Redis performance laboratory. */
+function fsAssertEmptyPerformanceQueue(): void {
+	check(defined('WD_TEST_MAP_PERFORMANCE') && getenv('WD_MAP_PERF_DISPOSABLE') === '1',
+		'Performance queue assertion is lab-only');
+	$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+	$count = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('job')
+		->caller(__METHOD__)->fetchField();
+	same(0, $count, 'No actual unprocessed SQL jobs remain');
 }
