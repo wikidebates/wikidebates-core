@@ -100,6 +100,31 @@ function redirectParams( array $response ): array {
 	return $params;
 }
 
+/** Drive the actual Special:MovePage form, not the action=move API. */
+function moveArgument( string $old, string $new, array $headers, bool $mobile = false ): array {
+	$query = [ 'title' => 'Special:MovePage', 'target' => $old, 'useskin' => $mobile ? 'minerva' : 'vector-2022' ];
+	$page = request( $query, $mobile, $headers );
+	if ( in_array( $page['status'], [ 302, 303 ], true ) ) {
+		$query = redirectParams( $page ) + $query;
+		$page = request( $query, $mobile, $headers );
+	}
+	ensure( $page['status'] === 200, 'Native move form renders' );
+	$xpath = document( $page['body'] );
+	$values = formFields( $xpath, 'movepage' );
+	$action = $xpath->query( '//form[@id="movepage"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
+	$values['wpNewTitleMain'] = $new;
+	$values['wpNewTitleNs'] = '0';
+	$values['wpLeaveRedirect'] = '1';
+	$values['wpReason'] = 'Disposable rename fixture';
+	unset( $values['wpMovetalk'], $values['wpMovesubpages'], $values['wpFixRedirects'] );
+	$moved = request( $query + [ 'useskin' => $mobile ? 'minerva' : 'vector-2022' ], $mobile, $headers, $values );
+	ensure( $moved['status'] === 200, 'Native move POST succeeds: ' . $moved['status'] );
+	ensure( document( $moved['body'] )->query( '//*[@id="movepage-newlink"]' )->length === 1,
+		'Native move success screen is preserved' );
+	return $moved;
+}
+
 try {
 	$init = proc_open( [ PHP_BINARY, __DIR__ . '/initialize.php' ], [ STDIN, STDOUT, STDERR ], $pipes );
 	ensure( is_resource( $init ) && proc_close( $init ) === 0, 'HTTP fixture initialized' );
@@ -242,6 +267,103 @@ try {
 		revision( $parentTitle, $editor ) === $linked, 'Stale creation cannot overwrite the other contributor or link it' );
 	ensure( document( $raceResult['body'] )->query( '//form[@id="pfForm"]' )->length === 0,
 		'Stale marked submission is not silently converted to ordinary editing' );
+
+	// Real native rename, proposal, second confirmation and ordinary API edits.
+	$oldName = 'WD HTTP rename old argument';
+	$newName = 'WD HTTP rename corrected argument';
+	$labelField = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
+	$parentNames = [
+		'WD HTTP rename debate parent', 'WD HTTP rename alias parent', 'WD HTTP rename deselected parent',
+		'WD HTTP rename stale parent', 'WD HTTP rename custom parent', 'WD HTTP rename malformed parent',
+		'WD HTTP rename ordinary backlink',
+	];
+	$before = [];
+	foreach ( $parentNames as $name ) {
+		$before[$name] = revision( $name, $editor );
+	}
+	$oldArgument = revision( $oldName, $editor );
+	$moved = moveArgument( $oldName, $newName, $editor );
+	$newArgument = revision( $newName, $editor );
+	ensure( $newArgument['pageid'] === $oldArgument['pageid'] &&
+		$newArgument['text'] === $oldArgument['text'], 'Move retains the original argument identity and text' );
+	foreach ( $before as $name => $record ) {
+		ensure( revision( $name, $editor ) === $record, 'Move alone never edits a parent: ' . $name );
+	}
+	$dom = document( $moved['body'] );
+	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
+	$values = formFields( $dom, 'wk-rename-form' );
+	$ids = array_map( 'intval', $values['parents'] ?? [] );
+	sort( $ids );
+	$expectedIds = array_column( array_slice( $before, 0, 4 ), 'pageid' );
+	sort( $expectedIds );
+	ensure( $ids === $expectedIds, 'Only eligible explicit relations are offered; all are checked by default' );
+	$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $postQuery );
+	$bad = $values;
+	$bad['wpEditToken'] = 'invalid';
+	request( $postQuery, false, $editor, $bad );
+	request( $postQuery, false, [], $values );
+	request( $postQuery, false, $other, $values );
+	$forged = $values;
+	$forged['parents'][] = (string)$before['WD HTTP rename malformed parent']['pageid'];
+	request( $postQuery, false, $editor, $forged );
+	foreach ( $before as $name => $record ) {
+		ensure( revision( $name, $editor ) === $record, 'Invalid or forged proposal makes no edit: ' . $name );
+	}
+	$staleName = 'WD HTTP rename stale parent';
+	$staleText = $before[$staleName]['text'] . "\n<!-- A concurrent change -->";
+	$otherEdit = jsonRequest( [], $other, [
+		'action' => 'edit', 'title' => $staleName, 'text' => $staleText, 'token' => $token,
+	] );
+	ensure( $otherEdit['edit']['result'] === 'Success', 'Independent contributor changes one offered parent' );
+	$stale = revision( $staleName, $other );
+	$deselectedId = $before['WD HTTP rename deselected parent']['pageid'];
+	$values['parents'] = array_values( array_filter( $values['parents'],
+		static fn ( $id ) => (int)$id !== $deselectedId ) );
+	$applied = request( $postQuery, false, $editor, $values );
+	ensure( $applied['status'] === 200, 'Confirmed proposal is processed: HTTP ' . $applied['status'] );
+	$after = [];
+	foreach ( $before as $name => $record ) {
+		$after[$name] = revision( $name, $editor );
+	}
+	$debateName = 'WD HTTP rename debate parent';
+	$aliasName = 'WD HTTP rename alias parent';
+	$exactBlock = "|page=$oldName\n|$labelField=$oldName\n";
+	$correctedBlock = "|page=$oldName\n|$labelField=$newName\n";
+	ensure( $after[$debateName]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) &&
+		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
+		'All exact direct occurrences updated, while customized, unrelated and missing-page blocks stay byte-identical' );
+	ensure( $after[$aliasName]['text'] === str_replace( "|$labelField=$oldName\n", "|$labelField=$newName\n", $before[$aliasName]['text'] ) &&
+		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
+		'Explicit alias is resolved to the moved argument, without changing its link' );
+	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
+	foreach ( array_slice( $parentNames, 2 ) as $name ) {
+		if ( $name !== $staleName ) {
+			ensure( $after[$name] === $before[$name], 'Deselected or ineligible parent is unchanged: ' . $name );
+		}
+	}
+	request( $postQuery, false, $editor, $values );
+	foreach ( $after as $name => $record ) {
+		ensure( revision( $name, $editor ) === $record, 'Consumed proposal cannot be replayed: ' . $name );
+	}
+	ensure( revision( $newName, $editor ) === $newArgument, 'Follow-up never edits the renamed argument' );
+	$mobileOld = 'WD HTTP rename mobile argument';
+	$mobileNew = 'WD HTTP rename mobile corrected';
+	$mobileBefore = revision( 'WD HTTP rename mobile parent', $editor );
+	$mobileMoved = moveArgument( $mobileOld, $mobileNew, $editor, true );
+	$mobileDom = document( $mobileMoved['body'] );
+	ensure( str_contains( skin( $mobileMoved ), 'skin-minerva' ) &&
+		$mobileDom->query( '//form[@id="wk-rename-form"]' )->length === 1,
+		'Native success proposal is also present in Minerva' );
+	$mobileValues = formFields( $mobileDom, 'wk-rename-form' );
+	unset( $mobileValues['parents'] );
+	$mobileAction = $mobileDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $mobileAction, PHP_URL_QUERY ), $mobileQuery );
+	request( $mobileQuery, true, $editor, $mobileValues );
+	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore, 'Empty selection makes no edit' );
+	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
+	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
+		'No proposal when no eligible parent exists' );
 
 	echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine HTTP assertions (' . $lang . ")\n";
 } catch ( Throwable $error ) {

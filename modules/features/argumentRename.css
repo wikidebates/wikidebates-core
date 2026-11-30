@@ -1,0 +1,126 @@
+.wk-rename-panel {
+	box-sizing: border-box;
+	max-width: 48rem;
+	margin-block: 1.5rem;
+	padding: 1.25rem;
+	border: 1px solid var( --border-color-base, #a2a9b1 );
+	border-radius: 8px;
+	background: var( --background-color-base, #fff );
+	color: var( --color-base, #202122 );
+}
+
+.wk-rename-panel h2 {
+	margin-top: 0;
+	border: 0;
+	font-size: 1.25rem;
+}
+
+.wk-rename-comparison {
+	display: grid;
+	grid-template-columns: minmax( 6rem, auto ) minmax( 0, 1fr );
+	gap: 0.4rem 1rem;
+	padding: 1rem;
+	background: var( --background-color-interactive-subtle, #f8f9fa );
+	border-radius: 4px;
+}
+
+.wk-rename-comparison dt {
+	color: var( --color-subtle, #54595d );
+	font-weight: normal;
+}
+
+.wk-rename-comparison dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.wk-rename-panel fieldset {
+	min-width: 0;
+	padding: 0;
+	border: 0;
+}
+
+.wk-rename-panel legend {
+	font-weight: bold;
+	margin-block: 0.5rem;
+}
+
+.wk-rename-parents {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.wk-rename-parents li {
+	display: flex;
+	align-items: baseline;
+	gap: 0.6rem;
+	padding: 0.6rem 0;
+	border-bottom: 1px solid var( --border-color-subtle, #c8ccd1 );
+}
+
+.wk-rename-parents label {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.wk-rename-muted {
+	color: var( --color-subtle, #54595d );
+	font-size: 0.875em;
+}
+
+.wk-rename-actions {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 1rem;
+	margin-top: 1rem;
+}
+
+.wk-rename-submit {
+	padding: 0.55rem 1rem;
+	border: 1px solid var( --border-color-progressive, #36c );
+	border-radius: 4px;
+	background: var( --background-color-progressive, #36c );
+	color: var( --color-inverted, #fff );
+	font: inherit;
+	font-weight: bold;
+	cursor: pointer;
+}
+
+.wk-rename-submit:hover {
+	background: var( --background-color-progressive--hover, #447ff5 );
+}
+
+@media ( max-width: 480px ) {
+	.wk-rename-panel {
+		padding: 0.8rem;
+	}
+
+	.wk-rename-comparison {
+		grid-template-columns: minmax( 0, 1fr );
+	}
+
+	.wk-rename-actions {
+		justify-content: space-between;
+	}
+}
+
+#wk-rename-toggle {
+	padding: 0.4rem 0;
+	border: 0;
+	background: transparent;
+	color: var( --color-progressive, #36c );
+	font: inherit;
+	cursor: pointer;
+}
+
+.wk-rename-submit:disabled {
+	border-color: var( --border-color-disabled, #c8ccd1 );
+	background: var( --background-color-disabled, #c8ccd1 );
+	color: var( --color-disabled, #72777d );
+	cursor: default;
+}
