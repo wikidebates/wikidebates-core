@@ -184,6 +184,6 @@ $home = $services->getParserFactory()->create()->parse(
 	'{{#recentdebates:modified|view=preview}}{{#recentdebates:active|view=preview}}{{#recentdebates:created|view=preview}}',
 	Title::newFromText( 'WD Recent homepage' ), ParserOptions::newFromAnon()
 );
-check( !isset( $home->getCategories()[str_replace( ' ', '_', $names['category'] )] ), 'No portal category on homepage' );
+check( !in_array( str_replace( ' ', '_', $names['category'] ), $home->getCategoryNames(), true ), 'No portal category on homepage' );
 same( 20, count( $links( $home->getText() ) ), 'Three direct homepage previews' );
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";
