@@ -483,7 +483,7 @@
 	"wikidebates-rename-title-submit": "Update selected pages",
 	"wikidebates-rename-title-invalid": "This proposal is no longer available or could not be validated. No update was performed.",
 	"wikidebates-rename-title-conflict": "The reviewed revision or argument relation has changed.",
-	"wikidebates-rename-title-summary": "Rename displayed title to “$1”",
+	"wikidebates-rename-title-summary": "Renaming a displayed title: “$1”",
 	"wikidebates-rename-title-updated": "$1 {{PLURAL:$1|parent page updated|parent pages updated}}.",
 	"wikidebates-rename-title-skipped": "{{PLURAL:$1|One selected page could not be updated|$1 selected pages could not be updated}}. The page, its permissions or the argument relation may have changed.",
 	"wikidebates-rename-title-return": "Return to the argument",

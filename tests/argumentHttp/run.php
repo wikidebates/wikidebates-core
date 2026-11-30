@@ -366,7 +366,7 @@ try {
 	ensure( $after[$aliasName]['text'] === str_replace( "|$labelField=$oldName\n", "|$labelField=$newName\n", $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved to the moved argument, without changing its link' );
-	$summary = $lang === 'fr' ? "Renommage du titre affiché en « $newName »" : "Rename displayed title to “$newName”";
+	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
 	$expectedSections = [
 		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
 		$aliasName => 'Justifications',
