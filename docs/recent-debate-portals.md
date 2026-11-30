@@ -102,3 +102,24 @@ generic expansion, malformed inputs and retry behavior. Compare the live
 homepage output and cold/cache-hit timings after migration; direct reads
 avoid semantic HTML intermediates but also move ranking work to homepage
 cache misses.
+
+
+## Read-only comparison on the live wiki
+
+After deploying the new code, compare the existing revision-timeline scan
+against the diagnostic per-category-page latest-human-revision query, and
+two independent samples against one incrementally shared sample:
+
+    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=fr --repeats=3
+    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=en --repeats=3
+
+From the farm's MediaWiki root. The diagnostic uses the same visibility and
+bot rules as production, alternates pair order, verifies exact ordered
+results, and reports elapsed PHP time, SELECT count/time and additional peak
+PHP memory. It emits no page contents or titles. CLI/SQL timings are not
+HTTP measurements; DB and process caches may warm, and concurrent wiki
+edits can cause a mismatch. Do not select the page-first query without
+representative exact-match measurements on both live wikis. It lives only
+in the diagnostic test helper, not a production fallback. The full creation
+list still uses the indexed earliest-revision lookup; no unmeasured
+replacement was introduced.

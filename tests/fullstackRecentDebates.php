@@ -135,6 +135,18 @@ try {
 	MWTimestamp::setFakeTime( false );
 }
 $store->clear();
+require_once __DIR__ . '/benchmarks/RecentDebateSourceCandidate.php';
+foreach ( [ 1, 5, 150, 250 ] as $limit ) {
+	$timeline = [];
+	foreach ( RecentDebatePortal::scanHumanSources( $services, $names ) as $key ) {
+		$timeline[] = $key;
+		if ( count( $timeline ) >= $limit ) {
+			break;
+		}
+	}
+	same( $timeline, \MediaWiki\Extension\Wikidebates\Tests\RecentDebateSourceCandidate::read( $services, $names, $limit ),
+		'Diagnostic page-first candidate has exactly the same ordered sources' );
+}
 $buttonIds = static function ( string $html, string $mode ): string {
 	$doc = new DOMDocument();
 	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
@@ -194,9 +206,15 @@ foreach ( [ [ 'modified', 'active' ], [ 'active', 'modified' ] ] as $modes ) {
 	);
 	$expected = $modes[0] === 'modified' ? $separate : array_merge( array_slice( $separate, 5 ), array_slice( $separate, 0, 5 ) );
 	same( $expected, $links( $actual->getText() ), 'Shared context preserves rankings in either order' );
+	$recorded = [];
+	foreach ( $actual->getLinkList( \MediaWiki\Parser\ParserOutputLinkTypes::LOCAL ) as $link ) {
+		if ( $link['link']->getNamespace() === NS_MAIN ) {
+			$recorded[$link['link']->getDBkey()] = $link['pageid'];
+		}
+	}
 	foreach ( array_unique( $expected ) as $name ) {
 		$key = Title::newFromText( $name )->getDBkey();
-		check( isset( $actual->getLinks()[NS_MAIN][$key] ), 'Direct HTML records each debate link' );
+		check( !empty( $recorded[$key] ), 'Direct HTML records each debate link and page ID' );
 	}
 }
 
