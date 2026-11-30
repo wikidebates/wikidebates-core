@@ -196,6 +196,33 @@ foreach ($cases as $index => $case) {
 		$persisted++;
 	}
 }
+// Diagnostic experiment: compare the full corpus before changing any producer.
+require_once __DIR__ . '/argumentMapStorageStudy.php';
+$mapStudy = [];
+$storedMapStudy = [];
+foreach ($results as $row) {
+	$variant = $row['variants']['optimized'];
+	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
+		ArgumentMapStorageStudy::tally($mapStudy, $observation);
+		if ($observation['status'] !== 'exact') {
+			echo 'ARGUMENT_MAP_STORAGE_DIFFERENCE ' . json_encode(
+				['case' => $row['name']] + $observation, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+		}
+	}
+	if (isset($variant['stored_semantics'])) {
+		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
+			ArgumentMapStorageStudy::tally($storedMapStudy, $observation);
+		}
+	}
+}
+check(($mapStudy['observations'] ?? 0) > 0 && ($storedMapStudy['observations'] ?? 0) > 0,
+	'Storage experiment inspected both parsed and persisted maps');
+same(['map-property-fr', 'map-property-en', 'native-map-call', 'legacy-map-module', 'map-api'],
+	ArgumentMapStorageStudy::sourceSignals("{{#show:X|?Carte_des_arguments}}\nArgument<!-- split --> map\n{{#argumentmap:render|X}}\nModule:ArgumentMap\nwikidebatesargumentmap"),
+	'Inventory detects literal names and split spellings');
+$report['argument_map_storage_study'] = ['parsed' => $mapStudy, 'persisted' => $storedMapStudy];
+echo 'ARGUMENT_MAP_STORAGE_STUDY ' . json_encode($report['argument_map_storage_study'],
+	JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 $report['persisted_render_variants'] = $persisted;
 $report['render_cases'] = count($results);
 $report['native_before_after_comparisons'] = getenv('WD_OPTIMIZATION_BASELINE') ? count($results) : 0;
