@@ -5,12 +5,18 @@ namespace MediaWiki\Extension\DebatePHP;
 /** Shared JSON sources; technical wiki names never follow the visitor's language. */
 final class MessageCatalog {
 	private static array $files = [];
-	private static ?array $legacy = null;
 	private static ?string $root = null;
 
 	public static function json(string $path): array {
 		// Follow the resource location when historical comparison tools namespace copies of src/.
-		$root = self::$root ??= dirname(realpath(__DIR__ . '/../resources/I18nData.php'), 3);
+		if (self::$root === null) {
+			$resources = realpath(__DIR__ . '/../resources');
+			if ($resources === false) {
+				throw new \RuntimeException('Cannot locate Wikidebates message resources');
+			}
+			self::$root = dirname($resources, 2);
+		}
+		$root = self::$root;
 		return self::$files[$path] ??= json_decode(file_get_contents($root . '/' . $path), true, 512, JSON_THROW_ON_ERROR);
 	}
 
@@ -69,27 +75,6 @@ final class MessageCatalog {
 		}
 		return self::json('i18n/' . $language . '.json')[$messageKey]
 			?? self::json('i18n/en.json')[$messageKey] ?? $fallback;
-	}
-
-	/** Historical table shape, for offline consumers and the independent Lua comparisons. */
-	public static function legacyData(): array {
-		if (self::$legacy !== null) { return self::$legacy; }
-		$map = self::json('resources/i18n-map.json');
-		$data = [];
-		foreach ($map['entries'] as $component => $sections) {
-			foreach ($sections as $section => $entries) {
-				foreach ($entries as $key => $entry) {
-					if (isset($entry['legacy_alias'])) { $value = $entry['legacy_alias']; }
-					elseif (isset($entry['wiki'])) { $value = self::json('resources/wiki-names.json')['rendering'][$entry['wiki']]; }
-					else {
-						$value = [];
-						foreach (['fr', 'en'] as $language) { $value[$language] = self::legacyTemplate(self::json('i18n/' . $language . '.json')[$entry['message']]); }
-					}
-					$data[$component][$section][$key] = $value;
-				}
-			}
-		}
-		return self::$legacy = $map['provenance'] + ['data' => $data];
 	}
 
 	/** Content-language names, including the historical configurable semantic-property keys. */

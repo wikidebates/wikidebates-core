@@ -5,6 +5,7 @@ require __DIR__ . '/bootstrap.php';
 use MediaWiki\Extension\DebatePHP\HtmlBuilder;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\JsonData;
+use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeTags;
 use MediaWiki\Extension\DebatePHP\NativeText;
 use MediaWiki\Extension\DebatePHP\Telemetry;
@@ -33,27 +34,24 @@ check(isset($metadata['JobClasses']['wikidebatesSemanticCachePurge']),
 check(!isset($metadata['config']['WikidebatesPageLocalCacheOnly']),
 	'No additional page-local cache configuration parameter exists');
 
-$resources = __DIR__ . '/../debatephp/resources/';
-$compiled = require $resources . 'I18nData.php';
+$entries = MessageCatalog::json('resources/i18n-map.json')['entries'];
 foreach (['Debate', 'Argument'] as $kind) {
-	check(!isset($compiled['data'][$kind]['categories']['creation_date_missing']), 'Obsolete category remains absent: ' . $kind);
+	check(!isset($entries[$kind]['categories']['creation_date_missing']), 'Obsolete category remains absent: ' . $kind);
 }
 $reference = I18n::bundled(false);
 $optimized = I18n::bundled(true);
 $messages = 0;
-$walk = static function(array $table, string $path = '') use (&$walk, &$messages, $reference, $optimized): void {
-	foreach ($table as $key => $value) {
-		if (is_array($value) && !isset($value['fr']) && !isset($value['en'])) {
-			$walk($value, $path === '' ? $key : $path . '.' . $key);
-			continue;
-		}
-		foreach (['en', 'fr', 'fr-CA', 'de'] as $language) {
-			same($reference->message($path, $language, $key), $optimized->message($path, $language, $key), 'Translation ' . $path . '.' . $key);
-			$messages++;
+foreach ($entries as $component => $sections) {
+	foreach ($sections as $section => $items) {
+		$path = $component . '.' . $section;
+		foreach (array_keys($items) as $key) {
+			foreach (['en', 'fr', 'fr-CA', 'de'] as $language) {
+				same($reference->message($path, $language, $key), $optimized->message($path, $language, $key), 'Translation ' . $path . '.' . $key);
+				$messages++;
+			}
 		}
 	}
-};
-$walk($compiled['data']);
+}
 same('fr', $reference->language(['lang' => ' FR-ca '], 'en'), 'Explicit language');
 same('en', $reference->language([], 'de'), 'English fallback');
 same('fr', $reference->language(['language' => 'fr'], 'en'), 'Secondary language parameter');

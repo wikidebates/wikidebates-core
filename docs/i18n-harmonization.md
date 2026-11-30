@@ -16,7 +16,6 @@ catalogues. Cette modification complète la PR #1 pour MediaWiki 1.43 ; le défa
 | `resources/wiki-names.json` | 277 valeurs techniques/configuration du rendu et 25 noms ou cibles du wiki par langue de contenu |
 | `resources/i18n-map.json` | Correspondance des 623 entrées historiques DebatePHP, alias et provenance de l’import |
 | `i18n/compat/*.json` | Valeurs de compatibilité générées ; ne pas les modifier directement |
-| `debatephp/resources/I18nData.php` | Point d’entrée de compatibilité pour les outils anciens ; reconstruit leur tableau depuis les sources JSON |
 | `src/I18nModule.php` | Module ResourceLoader normalisant les variantes régionales françaises/anglaises pour cette extension |
 
 Les anciens catalogues JavaScript `modules/i18n/*.js` et les petits fichiers
@@ -27,17 +26,20 @@ Les deux anciens modules ResourceLoader `ext.wikidebates.i18n.en` et `.fr`
 restent disponibles comme modules de messages de compatibilité.
 
 L’adaptateur DebatePHP garde les domaines historiques (`Common`, `Debate`,
-`Argument`, `ArgumentMap`) et le constructeur utilisable avec un tableau de
-fixtures. Les messages installés passent par `wfMessage()` sous MediaWiki ;
+`Argument`, `ArgumentMap`). Le constructeur à base de tableau, le résolveur
+historique et la reconstruction des tables ont été retirés. Les messages
+installés passent par `wfMessage()` sous MediaWiki ;
 les tests autonomes lisent les mêmes JSON. Les paramètres peuvent être réordonnés,
 répétés, contenir des signes `%` ou des chaînes comme `$2`, sans substitution
 récursive. Les appels hérités qui attendent encore un modèle `printf` restent
 compatibles. Les anciens snapshots Lua ont été retirés de la branche active après validation des contrats figés.
 
-La table historique entière n’est pas reconstruite pour chaque rendu. Les JSON
-immuables sont chargés à la demande pendant la requête ; MediaWiki fournit son
-cache de messages. Le mode `optimized` conserve sa mémorisation supplémentaire
-par appel de rendu. Aucun cache partagé supplémentaire n’est introduit.
+La table historique entière n’est plus reconstruite. Les JSON immuables sont
+chargés à la demande pendant la requête ; MediaWiki fournit son cache de
+messages. Le contexte Argument/Débat conserve la mémorisation locale des
+messages ; ArgumentMap conserve ses lectures sans mémorisation supplémentaire.
+Les contrats figés et les tests des deux politiques de mémorisation sont
+maintenus. Aucun cache partagé supplémentaire n’est introduit.
 
 ## Corrections fonctionnelles
 
