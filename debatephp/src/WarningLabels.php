@@ -109,6 +109,14 @@ trait WarningLabels {
 		}
 	}
 
+	protected function renderMetaWarningHtml(array $params = []) {
+		$color = NativeText::field($params['color'] ?? null);
+		$icon = NativeText::field($params['icon'] ?? null);
+		$title = NativeText::field($params['title'] ?? null);
+		$text = NativeText::field($params['text'] ?? null);
+		return ('<div class="bandeau bandeau-' . $color . ' wk-icon-before ' . $icon . ' navigation-not-searchable">' . '<div class="bandeau-titre">' . $title . '</div>' . '<div class="bandeau-texte">' . $text . '</div>' . '</div>');
+	}
+
 	protected function renderBannerByKey($pv = null, $lang = null, $key = null, ?array &$cats = null) {
 		$key = NativeText::field($key);
 		if (($key === '')) {

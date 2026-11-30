@@ -255,14 +255,6 @@ class DebateRenderer {
 		];
 	}
 
-	protected function renderMetaWarningHtml(array $params = []) {
-		$color = NativeText::field($params['color'] ?? null);
-		$icon = NativeText::field($params['icon'] ?? null);
-		$title = NativeText::field($params['title'] ?? null);
-		$text = NativeText::field($params['text'] ?? null);
-		return ('<div class="bandeau bandeau-' . $color . ' wk-icon-before ' . $icon . ' navigation-not-searchable">' . '<div class="bandeau-titre">' . $title . '</div>' . '<div class="bandeau-texte">' . $text . '</div>' . '</div>');
-	}
-
 	protected function renderMainBanner($frame = null, $pv = null, $lang = null) {
 		$titre = sprintf($this->L($lang, 'text', 'main_banner_title'), $this->context->nowiki($pv['rawTitle']));
 		return $this->renderMetaWarningHtml(['color' => $this->L($lang, 'text', 'main_banner_color'), 'title' => $titre, 'icon' => 'wk-icon-wikidebates', 'text' => ('<div class="bandeau-section wk-icon-before wk-icon-loupe mw-no-invert">' . $this->L($lang, 'text', 'learn_more_label') . $this->L($lang, 'text', 'founding_principles_link') . '</div>')]);
