@@ -636,22 +636,6 @@
 		"WikidebatesReadingArgumentCategory": {
 			"value": null,
 			"description": "Optional site-specific argument category name (without namespace). When unset, use the content-language wikidebates-reading-argument-category message."
-		},
-		"WikidebatesSemanticCacheTracking": {
-			"value": false,
-			"description": "Retired dependency tracking. Retained only as a guard for explicit legacy journal recovery; keep false."
-		},
-		"WikidebatesSemanticCacheEagerPurge": {
-			"value": false,
-			"description": "Retired eager dependency purges. Retained only as a guard for explicit legacy journal recovery; keep false. Queued historic purge jobs are harmless no-ops."
-		},
-		"WikidebatesSemanticCachePurgeBatchSize": {
-			"value": 1000,
-			"description": "Retired setting retained for historical diagnostic compatibility; ignored by the no-op purge job."
-		},
-		"WikidebatesSemanticCachePurgeLog": {
-			"value": false,
-			"description": "Retired setting retained for historical diagnostic compatibility; ignored by the no-op purge job."
 		}
 	},
 	"manifest_version": 2,

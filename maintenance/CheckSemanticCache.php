@@ -22,14 +22,6 @@ class CheckSemanticCache extends Maintenance {
 		$config = $services->getMainConfig();
 		$semantic = SemanticServices::getInstance();
 		$settings = [];
-		foreach ([
-			'WikidebatesSemanticCacheTracking',
-			'WikidebatesSemanticCacheEagerPurge',
-			'WikidebatesSemanticCachePurgeBatchSize',
-			'WikidebatesSemanticCachePurgeLog'
-		] as $key) {
-			$settings[$key] = $config->get($key);
-		}
 		$settings['smwgEnabledQueryDependencyLinksStore'] =
 			$semantic->getSettings()->get('smwgEnabledQueryDependencyLinksStore');
 		$settings['smwgQueryProfiler'] = $semantic->getSettings()->get('smwgQueryProfiler');
@@ -62,7 +54,7 @@ class CheckSemanticCache extends Maintenance {
 				// The check must report a blocker, not expose exception internals.
 			}
 		}
-		$blockers = ['Dependent-page semantic purges are retired; do not enable the old tracking or purge flags.'];
+		$blockers = ['Dependent-page semantic purges and their configuration have been removed.'];
 		if (!$jobClassConfigured || !$jobFactoryReady) {
 			$blockers[] = 'Legacy no-op job handler unavailable; inspect remaining queued jobs.';
 		}
@@ -74,7 +66,6 @@ class CheckSemanticCache extends Maintenance {
 			'job_class_configured' => $jobClassConfigured,
 			'job_factory_ready' => $jobFactoryReady,
 			'excluded_from_default_worker' => $excludedFromDefaultWorker,
-			'effective_batch_size' => max(1, min(5000, (int)$settings['WikidebatesSemanticCachePurgeBatchSize'])),
 			'purge_preconditions_met' => false,
 			'coalescing_table_available' => $tables['wd_smw_purge_state'],
 			'blockers' => $blockers,
@@ -103,7 +94,6 @@ class CheckSemanticCache extends Maintenance {
 			$this->output('job_class_configured = ' . json_encode($report['job_class_configured']) . "\n");
 			$this->output('job_factory_ready = ' . json_encode($report['job_factory_ready']) . "\n");
 			$this->output('excluded_from_default_worker = ' . json_encode($report['excluded_from_default_worker']) . "\n");
-			$this->output('effective_batch_size = ' . $report['effective_batch_size'] . "\n");
 			$this->output('purge_preconditions_met = ' . json_encode($report['purge_preconditions_met']) . "\n");
 			foreach (array_merge($report['blockers'], $report['warnings'], [$report['scope']]) as $message) {
 				$this->output($message . "\n");

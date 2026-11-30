@@ -5,8 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 /**
  * An opt-in, filesystem-backed queue of pages needing cache preparation.
  *
- * A fresh random generation identifies each new edit or indirect semantic
- * invalidation, even when page_latest has not changed. A worker must acknowledge
+ * A fresh random generation identifies each new direct-edit request. A worker must acknowledge
  * both revision AND generation under the per-page lock; late events cannot be
  * lost while HTML is rendered. No jobs or cache files are touched here.
  */
@@ -138,110 +137,6 @@ final class CachePreparationQueue {
 	}
 
 
-	/**
-	 * A semantic dependency change may leave page_latest unchanged while
-	 * Title::invalidateCache's PRESEND database update is still queued.
-	 * Write schema-3 records in a deliberately unready state. A second
-	 * deferred step will prove the primary DB touch and reopen this request.
-	 *
-	 * @return string The exact generation token for the deferred callback.
-	 */
-	public function enqueueInvalidation(int $pageId, int $revisionId, string $touchAfter): string {
-		$this->checkId($pageId);
-		$this->checkId($revisionId);
-		if (!preg_match('/\A[0-9]{14}\z/D', $touchAfter)) {
-			throw new \InvalidArgumentException('Expected a MediaWiki UTC touch timestamp');
-		}
-		$lock = $this->lock($pageId, LOCK_EX);
-		try {
-			$current = $this->readRecord($pageId);
-			$record = [
-				'schema' => 3, 'pageId' => $pageId,
-				'revisionId' => max($revisionId, $current['revisionId'] ?? 0),
-				'generation' => bin2hex(random_bytes(16)), 'queuedAt' => time(),
-				'touchAfter' => $touchAfter, 'ready' => false
-			];
-			$this->writeRecord($pageId, $record);
-			return $record['generation'];
-		} finally { fclose($lock); }
-	}
-
-
-	/**
-	 * Manual recovery must never bless an abandoned semantic generation.
-	 * Instead, replace that exact blocked request with a fresh generation and
-	 * a strictly newer touch barrier. Concurrent edits, SMW jobs or callbacks
-	 * make the compare-and-swap fail rather than dropping newer work.
-	 *
-	 * The caller must then repeat parser/fragment/HTML invalidation, schedule a
-	 * new deferred touch and verify the post-commit result. This method alone
-	 * never authorizes cache preparation.
-	 *
-	 * @return string|null Fresh generation, or null if the request changed.
-	 */
-	public function retryBlockedInvalidation(
-		int $pageId, int $expectedRevisionId, string $expectedGeneration, string $touchAfter
-	): ?string {
-		$this->checkId($pageId);
-		$this->checkId($expectedRevisionId);
-		if (!preg_match('/\A[a-f0-9]{32}\z/D', $expectedGeneration) ||
-			!preg_match('/\A[0-9]{14}\z/D', $touchAfter)) {
-			throw new \InvalidArgumentException('Invalid semantic recovery generation or touch');
-		}
-		$lock = $this->lock($pageId, LOCK_EX);
-		try {
-			$current = $this->readRecord($pageId);
-			if (!$current || $current['schema'] !== 3 || $current['ready'] ||
-				$current['revisionId'] !== $expectedRevisionId ||
-				!hash_equals($current['generation'], $expectedGeneration)) {
-				return null;
-			}
-			if ($touchAfter <= $current['touchAfter']) {
-				throw new \InvalidArgumentException('Recovery touch must advance the old barrier');
-			}
-			$current['generation'] = bin2hex(random_bytes(16));
-			$current['queuedAt'] = time();
-			$current['touchAfter'] = $touchAfter;
-			$this->writeRecord($pageId, $current);
-			return $current['generation'];
-		} finally { fclose($lock); }
-	}
-
-	/**
-	 * Publish the same generation only after the scheduled primary DB touch
-	 * is visible. The deferred caller checks page_latest itself and repeats
-	 * the HTML purge before making this method call.
-	 *
-	 * Never revive a superseded generation, even for the same revision.
-	 */
-	public function confirmTouched(
-		int $pageId, int $revisionId, string $generation, string $observedTouched
-	): bool {
-		$this->checkId($pageId);
-		$this->checkId($revisionId);
-		if (!preg_match('/\A[a-f0-9]{32}\z/D', $generation) ||
-			!preg_match('/\A[0-9]{14}\z/D', $observedTouched)) {
-			throw new \InvalidArgumentException('Invalid touch confirmation parameters');
-		}
-		$lock = $this->lock($pageId, LOCK_EX);
-		try {
-			$record = $this->readRecord($pageId);
-			if (!$record || $record['schema'] !== 3 ||
-				$record['revisionId'] !== $revisionId ||
-				!hash_equals($record['generation'], $generation)) {
-				return false;
-			}
-			if ($observedTouched < $record['touchAfter']) {
-				return false;
-			}
-			if (!$record['ready']) {
-				$record['ready'] = true;
-				$this->writeRecord($pageId, $record);
-			}
-			return true;
-		} finally { fclose($lock); }
-	}
-
 	/** Called with the corresponding page's exclusive lock held. */
 	private function publishRecord(int $pageId, int $revisionId): void {
 		$this->writeRecord($pageId, [
@@ -250,7 +145,7 @@ final class CachePreparationQueue {
 		]);
 	}
 
-	/** Atomic replacement also preserves generation across readiness changes. */
+	/** Atomic replacement of a private queue record. */
 	private function writeRecord(int $pageId, array $record): void {
 		$encoded = json_encode($record, JSON_THROW_ON_ERROR);
 		$temp = @tempnam($this->root, '.queue-');
@@ -278,9 +173,9 @@ final class CachePreparationQueue {
 	}
 
 	/**
-	 * Remove only the exact request the worker prepared. A semantic change can
-	 * create a new generation at the same page revision. Legacy schema-1 records
-	 * remain acknowledgeable with no generation (migration-only compatibility).
+	 * Remove only the exact direct-edit request the worker prepared.
+	 * Schema 1 remains acknowledgeable without a generation; retired schema 3
+	 * is inspectable but never acknowledged by current workers.
 	 */
 	public function acknowledge(int $pageId, int $preparedRevisionId, ?string $expectedGeneration = null): bool {
 		$this->checkId($pageId);
@@ -292,7 +187,7 @@ final class CachePreparationQueue {
 			if (!$current || $current['revisionId'] !== $preparedRevisionId ||
 				($current['schema'] === 1 && $expectedGeneration !== null) ||
 				($current['schema'] >= 2 && !hash_equals($current['generation'], $expectedGeneration ?? '')) ||
-				($current['schema'] === 3 && !$current['ready'])) {
+				$current['schema'] === 3) {
 				return false;
 			}
 			if (!@unlink($this->recordPath($pageId))) {
