@@ -48,6 +48,7 @@ through. No fallback query should be retained after verification.
 
 ## Validation
 
-Run the standard regression suite. Exercise the function against real
-MediaWiki/SMW on disposable FR and EN installations. Before replacing production wikitext, compare
+Run the standard regression suite. The modern full-stack workflow exercises
+the function against real MediaWiki/SMW on disposable FR and EN installations
+using tests/fullstackDebatePortal.php. Before replacing production wikitext, compare
 filtered and unfiltered HTML, counts, links and topic ordering on both wikis.

@@ -130,7 +130,8 @@ final class DebatePortal {
 				'mainlabel=-', 'link=none', 'order=asc',
 				'limit=' . self::BATCH_SIZE, 'offset=' . $offset,
 			] );
-			if ( $result->getErrors() ) {
+			if ( $result->getErrors() || $result->getQuery()->getOffset() !== $offset ||
+				$result->getQuery()->getLimit() <= 0 ) {
 				throw new \RuntimeException( 'Invalid SMW result' );
 			}
 			$count = $result->getCount();
@@ -162,6 +163,11 @@ final class DebatePortal {
 			}
 			$offset += $count;
 			$more = $result->hasFurtherResults();
+			// A site-level SMW cap may reduce the final batch; do not present
+			// a potentially truncated count as complete.
+			if ( $count === $result->getQuery()->getLimit() && $count < self::BATCH_SIZE ) {
+				throw new \RuntimeException( 'Portal query reached the configured SMW limit' );
+			}
 			if ( $more && ( !$count || $offset >= self::MAX_SCAN ) ) {
 				throw new \RuntimeException( 'Incomplete portal query' );
 			}
