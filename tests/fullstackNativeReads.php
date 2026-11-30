@@ -193,64 +193,7 @@ if (SMW_VERSION === '7.4.1') {
 	fsSave('WD FS variant french', '{{#set:WD FS Parent A=WD FS cible : débat ?|WD FS Chain=Racine française}}');
 	fsFlush();
 	$productionBuilder = new ReflectionMethod(NativeSemanticApi::class, 'buildQuery');
-	$typedBuilder = static function(array $properties, string $target, array $printoutSpecs, int $limit): \SMW\Query\Query {
-		$title = \MediaWiki\Title\Title::newFromText($target);
-		check($title !== null, 'Typed experiment uses a valid title');
-		$page = \SMW\DataItems\WikiPage::newFromTitle($title);
-		$factory = \SMW\DataValueFactory::getInstance();
-		$branches = [];
-		$token = new \SMW\Query\QueryToken();
-		foreach ($properties as $label) {
-			$propertyValue = $factory->newPropertyValueByLabel($label);
-			check($propertyValue->isValid(), 'Valid experiment property: ' . $label);
-			$propertyValue->setOption(\SMW\DataValues\DataValue::OPT_QUERY_CONTEXT, true);
-			check(!$propertyValue->isRestricted(), 'Unrestricted experiment property: ' . $label);
-			$property = $propertyValue->getDataItem();
-			check($property instanceof \SMW\DataItems\Property && !$property->isInverse() &&
-				$property->findPropertyValueType() === '_wpg', 'Experiment only supports forward page properties');
-			$value = new \SMW\Query\Language\ValueDescription($page, $property);
-			$token->addFromDescription($value);
-			$branches[] = new \SMW\Query\Language\SomeProperty($property, $value);
-		}
-		$printouts = [];
-		foreach ($printoutSpecs as $spec) {
-			$request = \SMW\Query\PrintRequest::newFromText(substr($spec, 1));
-			check($request !== null, 'Valid experiment printout: ' . $spec);
-			$printouts[] = $request;
-		}
-		\SMW\Query\QueryProcessor::addThisPrintout($printouts, []);
-		// These options deliberately model only the fixed parent-query shape.
-		// In particular, default namespaces and disabled query features still
-		// need separate investigation before any production change.
-		$query = new \SMW\Query\Query(new \SMW\Query\Language\Disjunction($branches), \SMW\Query\QueryContext::SPECIAL_PAGE);
-		$query->setQueryToken($token);
-		$query->setQueryString(implode(' OR ', array_map(
-			static fn(string $label): string => '[[' . $label . '::' . $target . ']]', $properties
-		)));
-		$query->setQueryMode(\SMW\Query\Query::MODE_INSTANCES);
-		$query->setExtraPrintouts($printouts);
-		$query->setMainLabel('');
-		$query->setQuerySource('');
-		$query->setOption('self.reference', false);
-		$query->setOffset(0);
-		$query->setLimit($limit);
-		$query->setSortKeys(['' => 'ASC']);
-		$query->setOption(\SMW\Query\Query::PROC_CONTEXT, 'WikidebatesNativeSemanticApi');
-		return $query;
-	};
-	$snapshotQuery = static function(\SMW\Query\Query $query): array {
-		return [
-			'identity' => $query->getQueryId(),
-			'fingerprint' => $query->getDescription()->getFingerprint(),
-			'parameters' => $query->toArray(),
-			'printouts' => array_map(static fn($request) => $request->getHash(), $query->getDescription()->getPrintRequests()),
-			'errors' => $query->getErrors(),
-			'tokens' => $query->getQueryToken()?->getTokens(),
-			'self_reference' => $query->getOption('self.reference'),
-			'sort_disabled' => $query->getOption(\SMW\Query\Query::SORT_DISABLED),
-			'cursor' => $query->getCursorAfter()
-		];
-	};
+	require_once __DIR__ . '/typedQueryExperiment.php';
 	$snapshotResult = static function(\SMW\Query\Query $query) use ($store): array {
 		// The text result must not mask a candidate mismatch through the result cache.
 		$query->setOption(\SMW\Query\Query::NO_CACHE, true);
@@ -278,12 +221,12 @@ if (SMW_VERSION === '7.4.1') {
 					...$printoutSpecs, 'limit=' . $limit, 'link=none'];
 				$builders = [
 					'text' => static fn() => $productionBuilder->invoke(null, $raw),
-					'typed' => static fn() => $typedBuilder($properties, $target, $printoutSpecs, $limit)
+					'typed' => static fn() => wdTypedQueryBuild($properties, $target, $printoutSpecs, $limit)
 				];
 				$reference = $builders['text']();
 				$candidate = $builders['typed']();
-				$expectedQuery = $snapshotQuery($reference);
-				$actualQuery = $snapshotQuery($candidate);
+				$expectedQuery = wdTypedQuerySnapshot($reference);
+				$actualQuery = wdTypedQuerySnapshot($candidate);
 				$expectedResult = $snapshotResult($reference);
 				$actualResult = $snapshotResult($candidate);
 				// Compare every field strictly; do not silently canonicalize.
@@ -326,6 +269,11 @@ if (SMW_VERSION === '7.4.1') {
 		'version' => SMW_VERSION, 'mode' => 'warm construction only',
 		'rounds' => 7, 'iterations_per_round' => 20, 'cases' => $experiment
 	];
+	if ($testSocket === null) {
+		$report['native_reads']['typed_query_experiment']['cold'] = wdTypedColdComparison(
+			$temporary . '/' . $testDatabase . '.sqlite', $temporary . '/typed-query-fixture.sqlite'
+		);
+	}
 	echo 'Typed SMW query experiment: ' . json_encode($report['native_reads']['typed_query_experiment'],
 		JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 }

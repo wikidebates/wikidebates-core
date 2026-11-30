@@ -33,11 +33,11 @@ if ($testSocket !== null) {
 		if ($result) { $result->free(); }
 	} while ($connection->more_results() && $connection->next_result());
 	$connection->close();
-} elseif (defined('WD_TEST_LUA_ARCHIVE_FIXTURE')) {
-	// A private SQLite snapshot created by the archive migration regression.
-	$fixture = WD_TEST_LUA_ARCHIVE_FIXTURE;
+} elseif (defined('WD_TEST_SQLITE_FIXTURE') || defined('WD_TEST_LUA_ARCHIVE_FIXTURE')) {
+	// Copy an isolated test snapshot; never connect the new process to its source.
+	$fixture = defined('WD_TEST_SQLITE_FIXTURE') ? WD_TEST_SQLITE_FIXTURE : WD_TEST_LUA_ARCHIVE_FIXTURE;
 	if (!is_file($fixture) || is_link($fixture) || !copy($fixture, $temporary . '/wikidebates_test.sqlite')) {
-		throw new RuntimeException('Unable to copy disposable Lua archive fixture');
+		throw new RuntimeException('Unable to copy disposable SQLite fixture');
 	}
 } else {
 	$db = new PDO('sqlite:' . $temporary . '/wikidebates_test.sqlite');
