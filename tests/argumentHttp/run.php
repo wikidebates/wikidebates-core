@@ -147,6 +147,55 @@ try {
 	ensure( $ready, 'Disposable server is listening' );
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
+	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
+		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
+			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
+		$summary = $lang === 'fr' ? 'résumé' : 'summary';
+		$parentDebate = 'WD semantic creation debate';
+		$parentArgument = 'WD semantic creation parent argument';
+		foreach ( $roles as $index => $role ) {
+			$parentName = $index < 2 ? $parentDebate : $parentArgument;
+			$parent = revision( $parentName, $editor );
+			$entry = [
+				'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
+				'parent' => $parent['pageid'], 'relation' => $role,
+			];
+			$childName = 'WD semantic HTTP child ' . $index;
+			$mobile = $index % 2 === 1;
+			$skinName = $mobile ? 'minerva' : 'vector-2022';
+			// reviewed represents the explicit choice to create after searching.
+			$handoff = redirectParams( request( $entry + [
+				'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
+				'useskin' => $skinName,
+			], $mobile, $editor ) );
+			$form = request( $handoff + [ 'useskin' => $skinName ], $mobile, $editor );
+			ensure( $form['status'] === 200, 'Real semantic creation form: ' . $role );
+			$values = formFields( document( $form['body'] ), 'pfForm' );
+			$values['Argument'][$summary] = 'HTTP semantic creation fixture';
+			$saved = request( $handoff + [ 'useskin' => $skinName ], $mobile, $editor, $values + [ 'wpSave' => '1' ] );
+			$destination = redirectParams( $saved );
+			ensure( str_replace( '_', ' ', $destination['title'] ?? '' ) === $childName,
+				'Successful save redirects straight to its child: ' . $role );
+			// Follow the actual redirect before making any revision lookup, purge,
+			// API request, reload, or job-run request. No client JS executes.
+			$view = request( $destination + [ 'useskin' => $skinName ], $mobile, $editor );
+			$kind = $index % 2 === 0 ? 'is-pro' : 'is-against';
+			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
+				$kind . '")]//a[@title="' . $parentName . '"]';
+			ensure( $view['status'] === 200 && document( $view['body'] )->query( $xpath )->length > 0,
+				'First redirected HTML already shows the actual parent in ' . $skinName . ': ' . $role );
+			$second = request( $destination + [ 'useskin' => $skinName ], $mobile, [] );
+			ensure( $second['status'] === 200 && document( $second['body'] )->query( $xpath )->length > 0,
+				'Anonymous view also shows the correct parent: ' . $role );
+			$child = revision( $childName, $editor );
+			$linked = revision( $parentName, $editor );
+			ensure( $child !== null && $linked['revid'] !== $parent['revid'] &&
+				str_contains( $linked['text'], '|page=' . $childName ),
+				'Real semantic creation persists both source revisions: ' . $role );
+		}
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation HTTP assertions (' . $lang . ")\n";
+		return;
+	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );
 	$parentTitle = 'WD HTTP parent debate';
 	$childTitle = 'WD HTTP existing argument';

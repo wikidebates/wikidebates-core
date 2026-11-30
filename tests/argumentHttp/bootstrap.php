@@ -14,6 +14,7 @@ if ( !$wdArgumentLab || !str_starts_with( basename( $wdArgumentLab ), 'wd-argume
 define( 'MW_CONFIG_CALLBACK', 'wdArgumentHttpSettings' );
 function wdArgumentHttpSettings( $settings ): void {
 	$root = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
+	$semantic = getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1';
 	$settings->overrideConfigValues( [
 		'Server' => 'http://127.0.0.1:8080',
 		'ScriptPath' => '',
@@ -29,7 +30,7 @@ function wdArgumentHttpSettings( $settings ): void {
 		'MainCacheType' => CACHE_DB,
 		'SessionCacheType' => CACHE_DB,
 		'MessageCacheType' => CACHE_NONE,
-		'ParserCacheType' => CACHE_NONE,
+		'ParserCacheType' => $semantic ? CACHE_DB : CACHE_NONE,
 		'DefaultSkin' => 'vector-2022',
 		'JobRunRate' => 0,
 		'ShowExceptionDetails' => true,
@@ -45,5 +46,11 @@ function wdArgumentHttpSettings( $settings ): void {
 	wfLoadSkin( 'MinervaNeue' );
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadExtension( 'PageFormsWikidebates' );
+	if ( $semantic ) {
+		$GLOBALS['smwgConfigFileDir'] = $root;
+		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
+		$GLOBALS['smwgEnableUpdateJobs'] = true;
+		wfLoadExtension( 'SemanticMediaWiki' );
+	}
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__, 2 ) . '/extension.json' );
 }
