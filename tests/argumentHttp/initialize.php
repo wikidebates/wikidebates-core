@@ -80,7 +80,7 @@ $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
 $renameOld = 'WD HTTP rename old argument';
 $renameAlias = 'WD HTTP rename alias';
 $renameOther = 'WD HTTP rename unrelated argument';
-foreach ( [ $renameOld, $renameOther, 'WD HTTP rename mobile argument', 'WD HTTP rename without parents' ] as $name ) {
+foreach ( [ $renameOld, $renameOther, 'WD HTTP rename mobile argument', 'WD HTTP rename success argument', 'WD HTTP rename without parents' ] as $name ) {
 	$save( Title::newFromText( $name ), '{{' . $template . '|' . $summary . '=Rename fixture}}' );
 }
 $save( Title::newFromText( $renameAlias ), '#REDIRECT [[' . $renameOld . ']]' );
@@ -106,6 +106,8 @@ $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $ro
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),
 	$parentText( $roles[1], $block( $roles[1], 'WD HTTP rename mobile argument', 'WD HTTP rename mobile argument' ) ) );
+$save( Title::newFromText( 'WD HTTP rename success parent' ),
+	$parentText( $roles[0], $block( $roles[0], 'WD HTTP rename success argument', 'WD HTTP rename success argument' ) ) );
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "Initialized disposable AddArgument HTTP database: $lang\n";

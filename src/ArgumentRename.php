@@ -42,6 +42,7 @@ final class ArgumentRename {
 			$proposal['user'] = $context->getUser()->getId();
 			$proposal['wiki'] = WikiMap::getCurrentWikiId();
 			$session->set( self::SESSION_KEY, $proposal );
+			$context->getOutput()->enableOOUI();
 			$context->getOutput()->addModuleStyles( 'ext.wikidebates.argumentRename.styles' );
 			$context->getOutput()->addModules( 'ext.wikidebates.argumentRename' );
 			$context->getOutput()->addHTML( self::form( $context, $proposal ) );
@@ -198,38 +199,82 @@ final class ArgumentRename {
 	private static function form( IContextSource $context, array $proposal ): string {
 		$msg = static fn ( string $key, ...$params ): string => $context->msg( 'wikidebates-rename-title-' . $key, ...$params )->text();
 		$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
-		$list = '';
-		foreach ( $proposal['parents'] as $id => $parent ) {
-			$label = Html::element( 'input', [
-				'type' => 'checkbox', 'name' => 'parents[]', 'value' => (string)$id,
-				'checked' => true, 'id' => 'wk-rename-parent-' . $id,
-			] ) . Html::element( 'label', [ 'for' => 'wk-rename-parent-' . $id ], $parent['title'] );
-			if ( $parent['count'] > 1 ) {
-				$label .= Html::element( 'span', [ 'class' => 'wk-rename-muted' ], $msg( 'occurrences', $parent['count'] ) );
-			}
-			$list .= Html::rawElement( 'li', [], $label );
+		$count = count( $proposal['parents'] );
+		$comparison = Html::element( 'p', [], $msg( 'intro', $count ) )
+			. Html::rawElement( 'dl', [ 'class' => 'wk-rename-comparison' ],
+				Html::element( 'dt', [], $msg( 'old' ) ) . Html::element( 'dd', [], $proposal['old'] )
+				. Html::element( 'dt', [], $msg( 'new' ) ) . Html::element( 'dd', [], $proposal['new'] ) )
+			. Html::element( 'p', [], $msg( 'preserve' ) )
+			. Html::element( 'p', [ 'class' => 'wk-rename-parent-label' ], $msg( 'parents' ) );
+		$items = [ new \OOUI\PanelLayout( [
+			'expanded' => false,
+			'content' => [ new \OOUI\HtmlSnippet( $comparison ) ],
+		] ) ];
+		if ( $count > 1 ) {
+			$toggle = new \OOUI\ButtonInputWidget( [
+				'id' => 'wk-rename-toggle',
+				'type' => 'button',
+				'label' => $msg( 'deselect-all' ),
+				'framed' => false,
+				'flags' => [ 'progressive' ],
+			] );
+			// A nonfunctional control must not appear without JavaScript.
+			$toggle->toggle( false );
+			$items[] = new \OOUI\PanelLayout( [ 'expanded' => false, 'content' => [ $toggle ] ] );
 		}
-		$fields = Html::hidden( 'proposal', $proposal['id'] ) . Html::hidden( 'wpEditToken', $token )
-			. Html::rawElement( 'fieldset', [],
-				Html::element( 'legend', [], $msg( 'parents' ) )
-				. Html::element( 'button', [ 'type' => 'button', 'id' => 'wk-rename-toggle', 'hidden' => true ],
-					$msg( 'deselect-all' ) )
-				. Html::rawElement( 'ul', [ 'class' => 'wk-rename-parents' ], $list ) );
+		foreach ( $proposal['parents'] as $id => $parent ) {
+			$label = $parent['title'];
+			if ( $parent['count'] > 1 ) {
+				$label .= ' ' . $msg( 'occurrences', $parent['count'] );
+			}
+			$items[] = new \OOUI\FieldLayout(
+				new \OOUI\CheckboxInputWidget( [
+					'name' => 'parents[]',
+					'value' => (string)$id,
+					'inputId' => 'wk-rename-parent-' . $id,
+					'selected' => true,
+				] ),
+				[ 'label' => $label, 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
+			);
+		}
 		$new = ArgumentCandidates::title( $proposal['new'] );
-		$fields .= Html::rawElement( 'div', [ 'class' => 'wk-rename-actions' ],
-			Html::element( 'a', [ 'href' => $new->getLocalURL() ], $msg( 'skip' ) )
-			. Html::element( 'button', [ 'type' => 'submit', 'class' => 'wk-rename-submit', 'id' => 'wk-rename-submit' ], $msg( 'submit' ) ) );
-		$comparison = Html::rawElement( 'dl', [ 'class' => 'wk-rename-comparison' ],
-			Html::element( 'dt', [], $msg( 'old' ) ) . Html::element( 'dd', [], $proposal['old'] )
-			. Html::element( 'dt', [], $msg( 'new' ) ) . Html::element( 'dd', [], $proposal['new'] ) );
-		return Html::rawElement( 'section', [ 'class' => 'wk-rename-panel', 'aria-labelledby' => 'wk-rename-heading' ],
-			Html::element( 'h2', [ 'id' => 'wk-rename-heading' ], $msg( 'heading' ) )
-			. Html::element( 'p', [], $msg( 'intro', count( $proposal['parents'] ) ) ) . $comparison
-			. Html::element( 'p', [ 'class' => 'wk-rename-muted' ], $msg( 'preserve' ) )
-			. Html::rawElement( 'form', [
-				'id' => 'wk-rename-form', 'method' => 'post',
-				'action' => SpecialPage::getTitleFor( 'UpdateArgumentTitles' )->getLocalURL(),
-			], $fields ) );
+		$items[] = new \OOUI\PanelLayout( [
+			'expanded' => false,
+			'classes' => [ 'wk-rename-actions' ],
+			'content' => [
+				new \OOUI\ButtonInputWidget( [
+					'id' => 'wk-rename-submit',
+					'type' => 'submit',
+					'label' => $msg( 'submit-count', $count ),
+					'flags' => [ 'primary', 'progressive' ],
+				] ),
+				new \OOUI\ButtonWidget( [
+					'href' => $new->getLocalURL(),
+					'label' => $msg( 'skip' ),
+					'framed' => false,
+				] ),
+			],
+		] );
+		$form = new \OOUI\FormLayout( [
+			'id' => 'wk-rename-form',
+			'method' => 'post',
+			'action' => SpecialPage::getTitleFor( 'UpdateArgumentTitles' )->getLocalURL(),
+			'items' => [ new \OOUI\FieldsetLayout( [
+				'id' => 'wk-rename-heading',
+				'label' => $msg( 'heading' ),
+				'items' => $items,
+			] ) ],
+		] );
+		$form->appendContent( new \OOUI\HtmlSnippet(
+			Html::hidden( 'proposal', $proposal['id'] ) . Html::hidden( 'wpEditToken', $token )
+		) );
+		return (string)new \OOUI\PanelLayout( [
+			'classes' => [ 'movepage-wrapper', 'wk-rename-panel' ],
+			'expanded' => false,
+			'padded' => true,
+			'framed' => true,
+			'content' => [ $form ],
+		] );
 	}
 
 	/** Validate the session-bound proposal and accept only explicitly offered parent IDs. */

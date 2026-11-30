@@ -291,6 +291,17 @@ try {
 	}
 	$dom = document( $moved['body'] );
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
+	// Native PHP OOUI components, not imitations of their controls.
+	ensure( $dom->query( '//*[contains(@class,"movepage-wrapper") and contains(@class,"oo-ui-panelLayout-framed")]' .
+		'//form[@id="wk-rename-form" and contains(@class,"oo-ui-formLayout")]' .
+		'//fieldset[@id="wk-rename-heading" and contains(@class,"oo-ui-fieldsetLayout")]/legend' )->length === 1,
+		'Proposal uses the same native OOUI panel, form and legend as MovePage' );
+	ensure( $dom->query( '//*[@id="wk-rename-submit" and contains(@class,"oo-ui-flaggedElement-primary")' .
+		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
+		'Confirmation uses a native primary progressive submit button' );
+	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
+		'/input[@name="parents[]" and @checked]' )->length === 4,
+		'All offered parents use native selected checkboxes' );
 	$values = formFields( $dom, 'wk-rename-form' );
 	$ids = array_map( 'intval', $values['parents'] ?? [] );
 	sort( $ids );
@@ -321,7 +332,9 @@ try {
 	$values['parents'] = array_values( array_filter( $values['parents'],
 		static fn ( $id ) => (int)$id !== $deselectedId ) );
 	$applied = request( $postQuery, false, $editor, $values );
-	ensure( $applied['status'] === 200, 'Confirmed proposal is processed: HTTP ' . $applied['status'] );
+	ensure( $applied['status'] === 200, 'Partially refused proposal retains its report: HTTP ' . $applied['status'] );
+	ensure( document( $applied['body'] )->query( '//p[contains(@class,"warningbox")]' )->length > 0,
+		'An edit conflict is explicitly reported instead of hidden by the success redirect' );
 	$after = [];
 	foreach ( $before as $name => $record ) {
 		$after[$name] = revision( $name, $editor );
@@ -359,8 +372,30 @@ try {
 	unset( $mobileValues['parents'] );
 	$mobileAction = $mobileDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 	parse_str( (string)parse_url( $mobileAction, PHP_URL_QUERY ), $mobileQuery );
-	request( $mobileQuery, true, $editor, $mobileValues );
+	$mobileApplied = request( $mobileQuery, true, $editor, $mobileValues );
+	ensure( $mobileApplied['status'] === 303 &&
+		str_replace( '_', ' ', redirectParams( $mobileApplied )['title'] ?? '' ) === $mobileNew,
+		'Empty selection returns directly to the argument' );
 	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore, 'Empty selection makes no edit' );
+	$successOld = 'WD HTTP rename success argument';
+	$successNew = 'WD HTTP rename success corrected';
+	$successParent = 'WD HTTP rename success parent';
+	$successBefore = revision( $successParent, $editor );
+	$successMoved = moveArgument( $successOld, $successNew, $editor );
+	$successDom = document( $successMoved['body'] );
+	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
+		'One eligible parent needs no select-all control' );
+	$successValues = formFields( $successDom, 'wk-rename-form' );
+	$successAction = $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $successAction, PHP_URL_QUERY ), $successQuery );
+	$success = request( $successQuery, false, $editor, $successValues );
+	ensure( $success['status'] === 303 &&
+		str_replace( '_', ' ', redirectParams( $success )['title'] ?? '' ) === $successNew,
+		'Fully successful confirmation returns directly to the renamed argument' );
+	$successAfter = revision( $successParent, $editor );
+	ensure( $successAfter['text'] === str_replace( "|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
+		$successAfter['revid'] !== $successBefore['revid'],
+		'Redirect follows the actual successful edit without changing its link' );
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 		'No proposal when no eligible parent exists' );
