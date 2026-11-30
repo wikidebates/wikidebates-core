@@ -426,5 +426,9 @@
 	"wikidebates-debate-portal-unavailable": "The debate portal is temporarily unavailable.",
 	"wikidebates-debate-portal-topic-label": "Topic",
 	"wikidebates-debate-portal-topic-separator": ":",
-	"wikidebates-debate-portal-without-topic": "Debates with no topic specified"
+	"wikidebates-debate-portal-without-topic": "Debates with no topic specified",
+	"wikidebates-recent-debates-automatic": "The content of this page is generated automatically.",
+	"wikidebates-recent-debates-created-by": "created by $1 on $2",
+	"wikidebates-recent-debates-more": "See more…",
+	"wikidebates-recent-debates-see-all": "See all: $1"
 }

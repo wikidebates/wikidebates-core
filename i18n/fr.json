@@ -426,5 +426,9 @@
 	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible.",
 	"wikidebates-debate-portal-topic-label": "Sujet",
 	"wikidebates-debate-portal-topic-separator": " :",
-	"wikidebates-debate-portal-without-topic": "Débats sans sujet renseigné"
+	"wikidebates-debate-portal-without-topic": "Débats sans sujet renseigné",
+	"wikidebates-recent-debates-automatic": "Le contenu de cette page est créé automatiquement.",
+	"wikidebates-recent-debates-created-by": "créé par $1 le $2",
+	"wikidebates-recent-debates-more": "Voir plus…",
+	"wikidebates-recent-debates-see-all": "Voir tout : $1"
 }

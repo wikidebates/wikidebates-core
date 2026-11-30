@@ -964,6 +964,30 @@
 		"ArgumentMap.props.objs_list": {
 			"fr": "Liste des objections",
 			"en": "Objection list"
+		},
+		"RecentDebatePortal.props.preview": {
+			"fr": "Contenu à afficher",
+			"en": "Content to display"
+		},
+		"RecentDebatePortal.props.extra": {
+			"fr": "Contenu supplémentaire",
+			"en": "Additional content"
+		},
+		"RecentDebatePortal.categories.portals": {
+			"fr": "Portails",
+			"en": "Portals"
+		},
+		"RecentDebatePortal.pages.modified": {
+			"fr": "Portail:Débats récemment modifiés",
+			"en": "Portal:Recently modified debates"
+		},
+		"RecentDebatePortal.pages.active": {
+			"fr": "Portail:Débats récemment actifs",
+			"en": "Portal:Recently active debates"
+		},
+		"RecentDebatePortal.pages.created": {
+			"fr": "Portail:Débats récemment créés",
+			"en": "Portal:Recently created debates"
 		}
 	},
 	"site": {
