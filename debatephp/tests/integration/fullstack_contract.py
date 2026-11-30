@@ -134,6 +134,12 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		assert fields.keys() <= {'semantic_snapshot', 'stored_semantics'}
 		assert fields.keys() <= row['fields'].keys()
 		row['fields'].update(fields)
+		# Creation may be rendered before the parent relation is indexed. Only
+		# this exact same-day fixture intentionally becomes uncacheable; retain
+		# every other original field hash and require the actual expiry to be 0.
+		if row['name'] == 'argument init-today':
+			assert row['source_sha256'] == 'd862360fcd92708b0a9965eaf070393e2a333e2def38c1350dd61fdd84e07702'
+			row['fields']['expiry'] = digest(0)
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got in zip(expected, actual, strict=True):

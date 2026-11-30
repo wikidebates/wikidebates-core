@@ -23,7 +23,10 @@
 				"modules/features/addArgument.js",
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
-				"tests/browser/add-argument.test.cjs"
+				"tests/browser/add-argument.test.cjs",
+				"tests/fullstackArgumentCreationSemantic.php",
+				"debatephp/src/Hooks.php",
+				"tests/argumentCreationSemanticFixtures.php"
 			]
 		},
 		"push": {
@@ -51,7 +54,10 @@
 				"modules/features/addArgument.js",
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
-				"tests/browser/add-argument.test.cjs"
+				"tests/browser/add-argument.test.cjs",
+				"tests/fullstackArgumentCreationSemantic.php",
+				"debatephp/src/Hooks.php",
+				"tests/argumentCreationSemanticFixtures.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -123,8 +129,17 @@
 					}
 				},
 				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Production SMW 7.4.1",
+					"with": {
+						"repository": "SemanticMediaWiki/SemanticMediaWiki",
+						"ref": "7.4.1",
+						"path": ".add-argument-lab/mediawiki/extensions/SemanticMediaWiki"
+					}
+				},
+				{
 					"name": "Install isolated MediaWiki dependencies",
-					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress"
+					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".add-argument-lab/mediawiki/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.add-argument-lab/mediawiki/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress"
 				},
 				{
 					"name": "Exercise the actual FormEdit flow in both content languages",
@@ -137,6 +152,21 @@
 					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+				},
+				{
+					"name": "Verify first view before asynchronous indexing in both languages",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/fullstackArgumentCreationSemantic.php fr\nphp tests/fullstackArgumentCreationSemantic.php en"
+				},
+				{
+					"name": "Follow the actual FormEdit redirect with real SMW, no browser reload",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_ARGUMENT_HTTP_SEMANTIC": "1"
 					},
 					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
 				}

@@ -5,9 +5,14 @@ namespace MediaWiki\Extension\Wikidebates;
 use CommentStoreComment;
 use MediaWiki\Content\ContentHandler;
 use MediaWiki\Content\TextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use SMW\MediaWiki\Jobs\UpdateJob;
+use SMW\Services\ServicesFactory;
+use Wikimedia\Rdbms\IDBAccessObject;
 
 class AutoParentLink {
 
@@ -311,7 +316,9 @@ class AutoParentLink {
 			$childPageName = $title->getText();
 			$plan = self::planLink( $parentText, $childPageName, $type, $config );
 			if ( $plan['status'] !== 'insert' ) {
-				if ( $plan['status'] !== 'already-linked' ) {
+				if ( $plan['status'] === 'already-linked' ) {
+					self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
+				} else {
 					self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
 						. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
 				}
@@ -329,6 +336,7 @@ class AutoParentLink {
 				)
 			);
 			if ( $pageUpdater->wasSuccessful() && $pageUpdater->wasRevisionCreated() ) {
+				self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
 				return;
 			}
 			$status = $pageUpdater->getStatus();
@@ -343,6 +351,67 @@ class AutoParentLink {
 				. '; enfant=' . $childPageName . '; statut=' . $status->getWikiText()
 			);
 			return;
+		}
+	}
+
+	/**
+	 * PageUpdater's normal LinksUpdate and SMW's store writes may run POSTSEND.
+	 * The newly created child was also parsed before its parent was edited.
+	 * Refresh just this pair, in that order, before the editor follows the
+	 * redirect. Each deferred update gets its own transaction boundary.
+	 * Keep normal secondary updates and jobs in place for everything else.
+	 */
+	private static function refreshCreation(
+		Title $parent, Title $child, int $childRevisionId, string $type, array $config
+	): void {
+		if ( !NativeSemanticApi::available() ) {
+			return;
+		}
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config ): void {
+			$services = MediaWikiServices::getInstance();
+			$lookup = $services->getRevisionLookup();
+			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
+			$childRevision = $lookup->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
+			$content = $parentRevision?->getContent( SlotRecord::MAIN );
+			// Do not publish a stale plan after a move, removal or intervening edit.
+			if ( !$childRevision || $childRevision->getId() !== $childRevisionId ||
+				!$content instanceof TextContent ||
+				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
+				return;
+			}
+			self::refreshSemanticData( $parent );
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
+				$services = MediaWikiServices::getInstance();
+				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
+				if ( !$revision || $revision->getId() !== $childRevisionId ) {
+					return;
+				}
+				try {
+					self::refreshSemanticData( $child );
+				} finally {
+					$page = $services->getWikiPageFactory()->newFromTitle( $child );
+					// page_touched has one-second precision; explicitly drop the
+					// cache metadata even if creation and purge share a timestamp.
+					$services->getParserCache()->deleteOptionsKey( $page );
+					$page->doPurge();
+					Reading\FragmentService::invalidate( $child );
+				}
+			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
+		}, DeferredUpdates::PRESEND, $db );
+	}
+
+	private static function refreshSemanticData( Title $title ): void {
+		$factory = ServicesFactory::getInstance();
+		$factory->getStore()->clear();
+		$job = $factory->newJobFactory()->newUpdateJob( $title, [
+			UpdateJob::FORCED_UPDATE => true,
+			'origin' => __METHOD__,
+		] );
+		if ( !$job->run() ) {
+			self::logProblem( 'Échec de rafraîchissement sémantique : ' . $title->getPrefixedText() );
+			throw new \RuntimeException( 'Semantic refresh failed: ' . $title->getPrefixedText() );
 		}
 	}
 

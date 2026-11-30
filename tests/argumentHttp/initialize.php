@@ -40,6 +40,19 @@ foreach ( [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ] as $name ) {
 	$services->getAuthManager()->changeAuthenticationData( $auth );
 	$users[] = $user;
 }
+if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
+	require dirname( __DIR__ ) . '/fullstackSupport.php';
+	$fsUser = $users[0];
+	require dirname( __DIR__ ) . '/argumentCreationSemanticFixtures.php';
+	$form = MessageCatalog::siteNames( $lang )['wk-reading-form-name'];
+	$initialization = $config['initializationParam'];
+	fsSave( Title::makeTitleSafe( PF_NS_FORM, $form )->getPrefixedText(),
+		'{{{for template|' . $config['argumentTemplate'] . "}}}\n{{{field|" . $initialization . "|hidden}}}\n" .
+		"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n{{{standard input|save}}}" );
+	fsFlush();
+	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
+	return;
+}
 $save = static function ( Title $title, string $text ) use ( $services, $users ): void {
 	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $users[0] );
 	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );

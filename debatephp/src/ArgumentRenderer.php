@@ -21,6 +21,7 @@ class ArgumentRenderer {
 	protected $SMW_TITLES_CACHE;
 	private ?string $encodedCardTitleSource = null;
 	private string $encodedCardTitle = '';
+	private bool $pendingInitialization = false;
 	protected $CARD_CACHE;
 	protected array $TITLE_WARNING_BANNER_KEYS;
 	protected array $ARGUMENT_WARNING_BANNER_KEYS;
@@ -810,6 +811,9 @@ class ArgumentRenderer {
 		// Keep the same-day initialization grace period, using the stored revision.
 		$publicationDate = $this->context->publicationDate();
 		if ($publicationDate === null || substr($publicationDate, 0, 10) === $this->context->currentDate()) {
+			// The initial render may precede the automatic parent edit and its SMW
+			// index. A delayed parser-cache write must never preserve that orphan.
+			$this->pendingInitialization = $this->hasSMW() && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
 			return $orphanBanner;
 		}
 		$cats[] = '[[Category:' . $PF['cat_uninitialized'] . ']]';
@@ -1647,7 +1651,12 @@ class ArgumentRenderer {
 		];
 	}
 
+	public function hasPendingInitialization(): bool {
+		return $this->pendingInitialization;
+	}
+
 	public function render($frame = null) {
+		$this->pendingInitialization = false;
 		$this->nativeSemanticCache = null;
 		$this->decodedReferences = null;
 		$this->cardTitleCache = null;

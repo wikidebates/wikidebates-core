@@ -77,7 +77,7 @@ function wikidebatesTestConfig($settings): void {
 		'CacheDirectory' => $temporary,
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,
-		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || $semanticCacheLab) ? CACHE_DB : CACHE_NONE,
+		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || defined('WD_TEST_CREATION_CACHE') || $semanticCacheLab) ? CACHE_DB : CACHE_NONE,
 		// Do not change the settings of existing integration suites.
 		...(defined('WD_TEST_PAGE_OWNED_CACHE') ? [
 			'UseFileCache' => true,
