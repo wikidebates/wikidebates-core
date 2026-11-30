@@ -275,14 +275,6 @@ class AutoParentLink {
 			return;
 		}
 
-		if ( !$permissionManager->userCan( 'edit', $user, $parentTitle ) ) {
-			self::logProblem(
-				'Droits insuffisants pour modifier le parent=' . $parentTitle->getPrefixedText()
-				. '; page enfant=' . $title->getPrefixedText()
-			);
-			return;
-		}
-
 		// A bounded retry prevents concurrent additions from silently replacing each other.
 		for ( $attempt = 0; $attempt < 2; $attempt++ ) {
 			if ( $attempt > 0 ) {
@@ -292,6 +284,15 @@ class AutoParentLink {
 					self::logProblem( 'Parent disparu ou renommé pendant le conflit : ' . $parentId );
 					return;
 				}
+			}
+			// Require both rights for a content-copying edit, including after a conflict.
+			if ( !$permissionManager->userCan( 'read', $user, $parentTitle ) ||
+				!$permissionManager->userCan( 'edit', $user, $parentTitle ) ) {
+				self::logProblem(
+					'Droits insuffisants pour lire ou modifier le parent=' . $parentTitle->getPrefixedText()
+					. '; page enfant=' . $title->getPrefixedText()
+				);
+				return;
 			}
 			// Use the revision remembered by PageUpdater as the transformation base.
 			// The compare-and-swap check prevents overwriting concurrent parent edits.
@@ -435,9 +436,14 @@ class AutoParentLink {
 		}
 
 		$type = trim( $parts[0] );
-		$parentId = (int)trim( $parts[1] );
+		// A cast alone accepts numeric prefixes, scientific notation and overflow.
+		$rawId = trim( $parts[1] );
+		if ( !preg_match( '/^[0-9]+$/D', $rawId ) ) {
+			return null;
+		}
+		$parentId = (int)$rawId;
 
-		if ( $type === '' || $parentId <= 0 ) {
+		if ( $type === '' || $parentId <= 0 || (string)$parentId !== ltrim( $rawId, '0' ) ) {
 			return null;
 		}
 

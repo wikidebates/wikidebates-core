@@ -5,6 +5,20 @@ use MediaWiki\Extension\Wikidebates\AutoParentLink;
 $invoke = static function ( string $method, mixed ...$args ): mixed {
 	return ( new ReflectionMethod( AutoParentLink::class, $method ) )->invoke( null, ...$args );
 };
+
+$initializationConfig = [ 'types' => [ 'Pro argument' => [] ] ];
+foreach ( [ '42', ' 42 ', '00042' ] as $id ) {
+	same( [ 'type' => 'Pro argument', 'parentId' => 42 ],
+		$invoke( 'parseInitialisation', 'Pro argument@' . $id, $initializationConfig ), 'Valid decimal parent identity' );
+}
+same( [ 'type' => 'Pro argument', 'parentId' => PHP_INT_MAX ],
+	$invoke( 'parseInitialisation', 'Pro argument@' . PHP_INT_MAX, $initializationConfig ), 'Maximum exact parent identity' );
+foreach ( [ '', '0', '000', '-42', '+42', '42.0', '4.2e1', '42x', '42@Other', '4 2',
+	(string)PHP_INT_MAX . '0', str_repeat( '9', 100 ) ] as $id ) {
+	same( null, $invoke( 'parseInitialisation', 'Pro argument@' . $id, $initializationConfig ),
+		'Invalid parent identity must not be coerced: ' . $id );
+}
+
 $config = [ 'childPageParam' => 'page', 'childDisplayTitleParam' => 'displayed-title' ];
 $contains = static fn( string $text, string $page = 'Argument B' ): bool =>
 	$invoke( 'parameterContainsChild', $text, 'Pro argument', $page, $config );
