@@ -85,7 +85,7 @@ the actual stored public revision and registered production parser hooks.
 Run one title at a time in a separate process, for example:
 
 ```sh
-MW_INSTALL_PATH="$PWD" php extensions/Wikidebates/debatephp/tests/integration/profile_render.php \
+MW_INSTALL_PATH="$PWD" php maintenance/run.php ./extensions/Wikidebates/debatephp/tests/integration/profile_render.php \
 	--wiki=fr --title="Un revenu de base doit-il être instauré ?" --instrument
 ```
 
@@ -142,3 +142,27 @@ only concatenate three expanded fields. Their inclusive parser time
 assigned to the concatenation itself; nested content expansion is
 included. Do not replace these editable templates or change Page Forms
 syntax based on this inclusive timing.
+
+## Parent query cleanup
+
+The next stored-page profile on dialectica attributed approximately 45 ms
+of the first semantic read to query construction, 19 ms to the store,
+9 ms to formatting and 8 ms to obtaining the store. Subsequent query
+construction is around 1 ms. The two simplified query candidates passed
+the existing real-store comparisons (including empty and limited results).
+The renderer now uses ungrouped top-level unions and only the breadcrumb
+printout it consumes. The empty-parent certificate requires a warning-free
+result; it still rejects cached, truncated, nonempty, malformed and
+non-equivalent descriptions. No additional fallback or configuration is
+introduced. Both rendering catalog languages have explicit limit/link
+options; the obsolete debate-name lookup and conditional are removed.
+
+The immutable pre-cleanup fixture hashes are intentionally kept. The
+standalone test driver projects **only** the reviewed parent-query variants
+back to their frozen syntax (including the unused printout) for historical
+fixture lookup and trace comparison. This code exists only in tests.
+Dedicated raw FR/EN query assertions and real-store equivalence checks
+verify the new syntax independently. All rendered and persisted outputs
+remain subject to the existing full-stack contract. The observed first-use
+cost is not attributed to parentheses or the unused field; no speedup is
+claimed without a production comparison.

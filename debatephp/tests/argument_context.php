@@ -1,5 +1,8 @@
 <?php
 require __DIR__ . '/bootstrap.php';
+if (!function_exists('frozenParentTrace')) {
+	require __DIR__ . '/frozenParentTrace.php';
+}
 use MediaWiki\Extension\DebatePHP\{ArgumentContext,ArgumentRenderer,I18n,JsonData,SemanticProperties,SemanticReadResult,TextEscaper};
 
 class ArgumentTestContext implements ArgumentContext {
@@ -58,7 +61,9 @@ class ArgumentTestContext implements ArgumentContext {
 	}
 	public function smwAvailable(): bool { return $this->case['smw'] ?? true; }
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
-		$key = implode("\n", $query); $this->effects['ask'][] = $query;
+		// Only the immutable oracle supplies answers keyed by historical queries.
+		$trace = isset($this->case['answers']) ? frozenParentTrace($query) : $query;
+		$key = implode("\n", $trace); $this->effects['ask'][] = $trace;
 		return new SemanticReadResult(isset($this->case['answers'][$key]) ? self::answerRows($this->case['answers'][$key]) : null);
 	}
 	public function skipEmptyParentFallback(string $origin): void {

@@ -40,7 +40,7 @@ same($recentIds['parent'], $recentIds['alias'], 'Normalized property aliases sha
 same([], $recentIds['missing'], 'Missing properties retain an empty group');
 same([], $findRecentPropertyIds->invoke(null, $recentDb, []), 'No requested properties');
 $queryStore = static fn(array $parameters) => NativeSemanticApi::query($store, $parameters);
-$raw = ['([[WD FS Parent A::WD FS never a parent target]] OR [[WD FS Parent B::WD FS never a parent target]] )', '?WD FS Parent A=pro', '?WD FS Parent B=con', 'limit=200', 'link=none'];
+$raw = ['[[WD FS Parent A::WD FS never a parent target]] OR [[WD FS Parent B::WD FS never a parent target]]', '?WD FS Parent A=pro', '?WD FS Parent B=con', 'limit=200', 'link=none'];
 $oneBased = static fn(array $values): array => array_combine(range(1, count($values)), $values);
 $query = $oneBased($raw);
 $probe = $queryStore($raw);
@@ -77,7 +77,13 @@ foreach ([['limit=0', 3], ['offset=1', 5]] as [$parameter, $index]) {
 $invalid = $queryStore($raw);
 $invalid->addErrors(['Synthetic query error']);
 check(!EmptyParentQuery::certified($invalid, $query), 'Errors retain parent fallbacks');
-// The original harmless delimiter warnings cannot hide any additional warning.
+// Even the former delimiter warning pair is no longer a valid proof.
+$oldWarnings = $queryStore($raw);
+$oldWarnings->addErrors(['[2,"smw_unexpectedpart","("]', '[2,"smw_unexpectedpart",")"]']);
+check(!EmptyParentQuery::certified($oldWarnings, $query), 'Reject the former delimiter warning pair');
+$legacyRaw = ['(' . $raw[0] . ' )', ...array_slice($raw, 1)];
+check(!EmptyParentQuery::certified($queryStore($legacyRaw), $oneBased($legacyRaw)), 'Legacy syntax is not certified');
+// No additional warning is accepted.
 $extra = $queryStore($raw);
 $extra->addErrors(['[2,"smw_unexpectedpart","other"]']);
 check(!EmptyParentQuery::certified($extra, $query), 'Additional parser warnings retain fallbacks');
@@ -100,7 +106,7 @@ check(!EmptyParentQuery::certified($probe, $reordered), 'Unexpected parameter or
 $readQueries = [
 	['[[WD FS Text::updated]]', '?WD FS Text=text', '?WD FS Number=number', '?WD FS Page=target', 'mainlabel=page', 'link=none', 'limit=10'],
 	['[[WD FS Text::first]]', '?WD FS Text=text', '?WD FS Number=number', '?WD FS Date=date', 'mainlabel=page', 'link=none', 'limit=10'],
-	$raw, ['[[WD FS Text::updated]]', '?WD FS Text=1', '?WD FS Number=01', 'limit=10'],
+	$legacyRaw, ['[[WD FS Text::updated]]', '?WD FS Text=1', '?WD FS Number=01', 'limit=10'],
 	['[[WD FS native values]]', '?WD FS Text=duplicate', '?WD FS Number=duplicate', 'mainlabel=-', 'limit=10'],
 	['[[WD FS native values]]', '?WD FS Text=', '?WD FS Number=', '?WD FS Parent A=missing', 'limit=10'],
 	['[[WD FS native values]]', '?WD FS Page=pages', 'link=all', 'limit=10'],
@@ -129,7 +135,7 @@ same(1, $union->getCount(), 'Union limit applies to both parent branches togethe
 check($union->hasFurtherResults(), 'Limited parent union is incomplete in the genuine store');
 same(2, $a->getCount() + $b->getCount(), 'Separate queries retain one result per branch');
 $report['native_reads']['parent_union_limit_counterexample'] = ['limit' => 1, 'union_count' => $union->getCount(), 'union_further' => $union->hasFurtherResults(), 'separate_count' => $a->getCount() + $b->getCount()];
-// Candidate syntax only: no production query builder or frozen trace is changed.
+// Keep an independent comparison with the historical query shape.
 foreach (['Parent C', 'Parent D'] as $name) {
 	fsSave('Property:WD FS ' . $name, '[[Has type::Page]]');
 }

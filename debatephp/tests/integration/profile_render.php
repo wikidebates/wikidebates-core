@@ -5,7 +5,8 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Settings\SettingsBuilder;
 
 $wikiRoot = getenv('MW_INSTALL_PATH');
-foreach ($argv as $arg) {
+// MaintenanceRunner includes this file in method scope, not global scope.
+foreach ($_SERVER['argv'] ?? [] as $arg) {
 	if (str_starts_with($arg, '--wiki-root=')) {
 		$wikiRoot = substr($arg, strlen('--wiki-root='));
 	}
