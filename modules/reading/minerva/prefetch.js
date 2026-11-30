@@ -82,6 +82,10 @@
 
 		function prefetchSiblings() {
 			if ( !ui.root || !ui.root.isConnected || !document.documentElement.classList.contains( 'wk-reading-active' ) ) return;
+			// Automatic neighbor requests are optional; an actual swipe or click is not.
+			var connection = W.navigator.connection;
+			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
+				connection.effectiveType === '2g' ) ) return;
 			var t = getSiblingTargets();
 			if ( t.next ) prefetchPage( t.next );
 			if ( t.prev ) prefetchPage( t.prev );

@@ -8,10 +8,12 @@
 	var M = WK.minervaReading;
 	var UI_IDS = M.ids;
 
-	var WKReadingParseCacheHook = null;
-
+	// The document-wide hook must not keep a closed reader's DOM and gesture state alive.
 	mw.hook( 'wikidebates.pageParsed' ).add( function ( key ) {
-		if ( typeof WKReadingParseCacheHook === 'function' ) WKReadingParseCacheHook( key );
+		var content = D.getElementById( UI_IDS.contentId );
+		if ( content && typeof content._wkReadingParseCacheHook === 'function' ) {
+			content._wkReadingParseCacheHook( key );
+		}
 	} );
 
 	function wkReadingBindSiblingSwipeMinerva( ui ) {
@@ -57,7 +59,7 @@
 		var vPullLastY = 0;
 		var vTocLastDeltaY = 0;
 
-		WKReadingParseCacheHook = function ( key ) {
+		ui.content._wkReadingParseCacheHook = function ( key ) {
 			try {
 				if ( !tracking || !locked ) return;
 				if ( !ui._wkPeekPendingKey || ui._wkPeekPendingKey !== key ) return;
