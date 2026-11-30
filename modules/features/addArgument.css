@@ -1,4 +1,30 @@
 /* AddArgument only. Native OOUI controls; square, compact editorial layout. */
+.wk-addargument-page {
+	--wk-add-width: 46rem;
+}
+
+/* Keep the skin's real H1 and align it with the editor. Suppress only
+ * page-specific navigation; leave account, site and appearance menus alone. */
+.wk-addargument-page .vector-page-titlebar,
+.wk-addargument-page .heading-holder .page-heading {
+	box-sizing: border-box;
+	width: 100%;
+	max-width: var( --wk-add-width );
+	margin-inline: auto;
+}
+
+.wk-addargument-page .vector-page-toolbar,
+.wk-addargument-page .vector-column-end .vector-page-tools-landmark,
+.wk-addargument-page .heading-holder .minerva__tab-container,
+.wk-addargument-page .heading-holder .page-actions-menu {
+	display: none;
+}
+
+.wk-addargument-page .vector-page-titlebar {
+	padding-block-end: 0.5rem;
+	border-block-end: 1px solid var( --border-color-subtle, #c8ccd1 );
+}
+
 .wk-addargument {
 	--wk-add-border: var( --border-color-subtle, #c8ccd1 );
 	--wk-add-muted: var( --color-subtle, #54595d );
@@ -6,8 +32,8 @@
 	--wk-add-neutral: var( --background-color-neutral-subtle, #f8f9fa );
 	--wk-add-accent: var( --color-progressive, #36c );
 	box-sizing: border-box;
-	max-width: 46rem;
-	margin: 1.25rem auto 2.5rem;
+	max-width: var( --wk-add-width, 46rem );
+	margin: 0.75rem auto 2rem;
 	color: var( --color-base, #202122 );
 	font-family: inherit;
 	line-height: 1.5;
@@ -20,8 +46,8 @@
 }
 
 .wk-addargument__context {
-	margin: 0.75rem 0 1rem;
-	padding: 0.75rem 1rem;
+	margin: 0.5rem 0 0.75rem;
+	padding: 0.5rem 0.75rem;
 	border: 1px solid var( --wk-add-border );
 	background: var( --wk-add-neutral );
 	overflow-wrap: anywhere;
@@ -31,7 +57,7 @@
 	margin-bottom: 0.2rem;
 	color: var( --wk-add-muted );
 	font-size: 0.875rem;
-	font-weight: 500;
+	font-weight: 700;
 }
 
 .wk-addargument__parent {
@@ -44,7 +70,7 @@
 }
 
 .wk-addargument__guidance {
-	margin: 0 0 1.25rem;
+	margin: 0 0 0.875rem;
 	overflow-wrap: anywhere;
 }
 
@@ -69,12 +95,11 @@
 }
 
 .wk-addargument .wk-addargument__guidance li {
-	margin-block: 0.2em;
+	margin-block: 0.15em;
 }
 
-.wk-addargument__label {
-	display: block;
-	margin: 0 0 0.5rem;
+.wk-addargument .wk-addargument__guidance b,
+.wk-addargument .wk-addargument__guidance strong {
 	font-weight: 700;
 }
 
@@ -128,7 +153,7 @@
 }
 
 .wk-addargument__results {
-	margin-top: 1rem;
+	margin-top: 0.75rem;
 }
 
 .wk-addargument__results:empty {
@@ -145,7 +170,6 @@
 
 .wk-addargument__status[data-state="similar"],
 .wk-addargument__status[data-state="no-results"],
-.wk-addargument__status[data-state="short"],
 .wk-addargument__status[data-state="searching"] {
 	padding: 0.25rem 0;
 	border: 0;
@@ -171,12 +195,6 @@
 .wk-addargument .wk-addargument__status-title {
 	margin: 0;
 	font-weight: 600;
-}
-
-.wk-addargument .wk-addargument__status-detail {
-	margin: 0.25rem 0 0;
-	color: var( --wk-add-muted );
-	font-size: 0.875rem;
 }
 
 .wk-addargument__status[data-state="searching"] .wk-addargument__status-title {
@@ -247,8 +265,8 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem 1rem;
-	margin-top: 1.25rem;
-	padding-top: 0.75rem;
+	margin-top: 0.875rem;
+	padding-top: 0.625rem;
 	border-top: 1px solid var( --wk-add-border );
 }
 

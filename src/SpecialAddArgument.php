@@ -24,6 +24,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$out->setRobotPolicy( 'noindex,nofollow' );
 		$out->enableClientCache( false );
 		$out->setPageTitleMsg( $this->msg( 'wikidebates-addargument-page-title' ) );
+		$out->addBodyClasses( 'wk-addargument-page' );
 		$out->enableOOUI();
 		$out->addModuleStyles( 'ext.wikidebates.addArgument.styles' );
 		$request = $this->getRequest();
@@ -78,8 +79,15 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
 		}
 		$state = $result === null ? 'idle' : self::resultState( $result );
+		$relation = match ( $type ) {
+			'Argument pour', 'Pro argument' => 'pro',
+			'Argument contre', 'Con argument' => 'con',
+			'Justification' => 'justification',
+			'Objection' => 'objection',
+		};
 		$context = Html::rawElement( 'div', [ 'class' => 'wk-addargument__context' ],
-			Html::element( 'div', [ 'class' => 'wk-addargument__relation' ], $type )
+			Html::element( 'div', [ 'class' => 'wk-addargument__relation' ],
+				$this->msg( 'wikidebates-addargument-relation-' . $relation )->text() )
 			. Html::element( 'a', [ 'class' => 'wk-addargument__parent', 'href' => $parent['title']->getLocalURL() ],
 				$parent['title']->getPrefixedText() ) );
 		if ( !$this->getUser()->isRegistered() ) {
@@ -96,13 +104,13 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				. Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
 					$this->msg( 'wikidebates-addargument-recommendations-heading' )->text() )
 				. $this->msg( 'wikidebates-addargument-recommendations' )->parseAsBlock() )
-			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__label' ],
+			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'mw-visually-hidden' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
 				$this->titleInput( $query )
 				. $this->button( 'search' ) )
 			. Html::element( 'p', [ 'id' => 'wk-addargument-help', 'class' => 'wk-addargument__help' ],
-				$this->msg( 'wikidebates-addargument-help' )->text() )
+				$this->msg( 'wikidebates-addargument-suggestions-help' )->text() )
 			. Html::element( 'div', [
 				'id' => 'wk-addargument-announcement', 'class' => 'mw-visually-hidden',
 				'role' => 'status', 'aria-atomic' => 'true',
@@ -115,7 +123,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				Html::element( 'a', [
 					'href' => $parent['title']->getLocalURL(), 'class' => 'wk-addargument__cancel',
 				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
-				. $this->button( 'create', [
+				. $this->button( $state === 'similar' ? 'create' : 'continue', [
 					'inputId' => 'wk-addargument-create', 'name' => 'intent', 'value' => 'create',
 					'flags' => $state === 'similar' ? [] : [ 'primary', 'progressive' ],
 					'disabled' => $result !== null && $result['status'] !== 'missing',
@@ -147,7 +155,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$input = new class( [
 			'classes' => [ 'wk-addargument__input' ],
 			'inputId' => 'wk-addargument-query', 'name' => 'q', 'value' => $query,
-			'maxLength' => 255, 'required' => true, 'autocomplete' => false,
+			'maxLength' => 255, 'required' => true, 'indicatorElement' => null, 'autocomplete' => false,
 			'placeholder' => $this->msg( 'wikidebates-addargument-placeholder' )->text(),
 		] ) extends \OOUI\TextInputWidget {
 			protected function getInputElement( $config ) {
@@ -197,10 +205,6 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 	private function results( array $result, string $state ): string {
 		$status = Html::element( 'p', [ 'class' => 'wk-addargument__status-title' ],
 			$this->msg( 'wikidebates-addargument-' . $state )->text() );
-		if ( in_array( $state, [ 'exact', 'similar', 'no-results', 'search-failed' ], true ) ) {
-			$status .= Html::element( 'p', [ 'class' => 'wk-addargument__status-detail' ],
-				$this->msg( 'wikidebates-addargument-' . $state . '-detail' )->text() );
-		}
 		$html = Html::rawElement( 'div', [ 'class' => 'wk-addargument__status', 'data-state' => $state ], $status );
 		$items = $result['exact'] ? [ $result['exact'] ] : $result['similar'];
 		if ( $items ) {
