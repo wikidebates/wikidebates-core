@@ -183,4 +183,146 @@ foreach (['WD FS variant target', 'WD FS variant absent'] as $target) {
 	}
 }
 $report['native_reads']['query_variant_comparisons'] = 12;
+
+/**
+ * Isolated SMW 7.4.1 experiment: compare the production builder with a
+ * structured candidate. Do not use this candidate to render wiki pages.
+ * Differences are evidence against adoption, not reasons to alter the oracle.
+ */
+if (SMW_VERSION === '7.4.1') {
+	fsSave('WD FS variant french', '{{#set:WD FS Parent A=WD FS cible : débat ?|WD FS Chain=Racine française}}');
+	fsFlush();
+	$productionBuilder = new ReflectionMethod(NativeSemanticApi::class, 'buildQuery');
+	$typedBuilder = static function(array $properties, string $target, array $printoutSpecs, int $limit): \SMW\Query\Query {
+		$title = \MediaWiki\Title\Title::newFromText($target);
+		check($title !== null, 'Typed experiment uses a valid title');
+		$page = \SMW\DataItems\WikiPage::newFromTitle($title);
+		$factory = \SMW\DataValueFactory::getInstance();
+		$branches = [];
+		$token = new \SMW\Query\QueryToken();
+		foreach ($properties as $label) {
+			$propertyValue = $factory->newPropertyValueByLabel($label);
+			check($propertyValue->isValid(), 'Valid experiment property: ' . $label);
+			$propertyValue->setOption(\SMW\DataValues\DataValue::OPT_QUERY_CONTEXT, true);
+			check(!$propertyValue->isRestricted(), 'Unrestricted experiment property: ' . $label);
+			$property = $propertyValue->getDataItem();
+			check($property instanceof \SMW\DataItems\Property && !$property->isInverse() &&
+				$property->findPropertyValueType() === '_wpg', 'Experiment only supports forward page properties');
+			$value = new \SMW\Query\Language\ValueDescription($page, $property);
+			$token->addFromDescription($value);
+			$branches[] = new \SMW\Query\Language\SomeProperty($property, $value);
+		}
+		$printouts = [];
+		foreach ($printoutSpecs as $spec) {
+			$request = \SMW\Query\PrintRequest::newFromText($spec);
+			check($request !== null, 'Valid experiment printout: ' . $spec);
+			$printouts[] = $request;
+		}
+		\SMW\Query\QueryProcessor::addThisPrintout($printouts, []);
+		// These options deliberately model only the fixed parent-query shape.
+		// In particular, default namespaces and disabled query features still
+		// need separate investigation before any production change.
+		$query = new \SMW\Query\Query(new \SMW\Query\Language\Disjunction($branches), \SMW\Query\QueryContext::SPECIAL_PAGE);
+		$query->setQueryToken($token);
+		$query->setQueryString(implode(' OR ', array_map(
+			static fn(string $label): string => '[[' . $label . '::' . $target . ']]', $properties
+		)));
+		$query->setQueryMode(\SMW\Query\Query::MODE_INSTANCES);
+		$query->setExtraPrintouts($printouts);
+		$query->setMainLabel('');
+		$query->setQuerySource('');
+		$query->setOption('self.reference', false);
+		$query->setOffset(0);
+		$query->setLimit($limit);
+		$query->setSortKeys(['' => 'ASC']);
+		$query->setOption(\SMW\Query\Query::PROC_CONTEXT, 'WikidebatesNativeSemanticApi');
+		return $query;
+	};
+	$snapshotQuery = static function(\SMW\Query\Query $query): array {
+		return [
+			'identity' => $query->getQueryId(),
+			'fingerprint' => $query->getDescription()->getFingerprint(),
+			'parameters' => $query->toArray(),
+			'printouts' => array_map(static fn($request) => $request->getHash(), $query->getDescription()->getPrintRequests()),
+			'errors' => $query->getErrors(),
+			'tokens' => $query->getQueryToken()?->getTokens(),
+			'self_reference' => $query->getOption('self.reference'),
+			'sort_disabled' => $query->getOption(\SMW\Query\Query::SORT_DISABLED),
+			'cursor' => $query->getCursorAfter()
+		];
+	};
+	$snapshotResult = static function(\SMW\Query\Query $query) use ($store): array {
+		$result = $store->getQueryResult($query);
+		return [
+			'count' => $result->getCount(),
+			'further' => $result->hasFurtherResults(),
+			'errors' => $result->getErrors(),
+			'rows' => NativeSemanticApi::format($result)
+		];
+	};
+	$experiment = [];
+	$median = static function(array $values): float {
+		sort($values, SORT_NUMERIC);
+		return $values[intdiv(count($values), 2)];
+	};
+	foreach (['WD FS variant target', 'WD FS variant absent', 'WD FS cible : débat ?'] as $target) {
+		foreach ([1, 200] as $limit) {
+			foreach ([2, 4] as $width) {
+				$properties = array_slice(['WD FS Parent A', 'WD FS Parent B', 'WD FS Parent C', 'WD FS Parent D'], 0, $width);
+				$printoutSpecs = $width === 2 ? ['?WD FS Parent A=pro', '?WD FS Parent B=con'] : ['?WD FS Chain=chain'];
+				$raw = [implode(' OR ', array_map(static fn($property) => '[[' . $property . '::' . $target . ']]', $properties)),
+					...$printoutSpecs, 'limit=' . $limit, 'link=none'];
+				$builders = [
+					'text' => static fn() => $productionBuilder->invoke(null, $raw),
+					'typed' => static fn() => $typedBuilder($properties, $target, $printoutSpecs, $limit)
+				];
+				$reference = $builders['text']();
+				$candidate = $builders['typed']();
+				$expectedQuery = $snapshotQuery($reference);
+				$actualQuery = $snapshotQuery($candidate);
+				$expectedResult = $snapshotResult($reference);
+				$actualResult = $snapshotResult($candidate);
+				// Compare every field strictly; do not silently canonicalize.
+				$differences = [];
+				foreach ($expectedQuery as $key => $value) {
+					if ($value !== $actualQuery[$key]) {
+						$differences['query.' . $key] = ['text' => $value, 'typed' => $actualQuery[$key]];
+					}
+				}
+				foreach ($expectedResult as $key => $value) {
+					if ($value !== $actualResult[$key]) {
+						$differences['result.' . $key] = ['text' => $value, 'typed' => $actualResult[$key]];
+					}
+				}
+				// A bounded, paired warm-process measurement of construction only.
+				// Alternate the order to reduce drift; never gate CI on timings.
+				$times = ['text' => [], 'typed' => []];
+				foreach (range(0, 6) as $round) {
+					$order = $round % 2 === 0 ? ['text', 'typed'] : ['typed', 'text'];
+					foreach ($order as $kind) {
+						$started = hrtime(true);
+						for ($iteration = 0; $iteration < 20; $iteration++) {
+							$built = $builders[$kind]();
+						}
+						$times[$kind][] = (hrtime(true) - $started) / 20000000;
+					}
+				}
+				$experiment[] = [
+					'target' => $target, 'limit' => $limit, 'branches' => $width,
+					'equivalent' => $differences === [], 'differences' => $differences,
+					'count' => $expectedResult['count'], 'further' => $expectedResult['further'],
+					'text_median_ms' => round($median($times['text']), 4),
+					'typed_median_ms' => round($median($times['typed']), 4)
+				];
+			}
+		}
+	}
+	same(12, count($experiment), 'All structured-query experiment cases executed');
+	$report['native_reads']['typed_query_experiment'] = [
+		'version' => SMW_VERSION, 'mode' => 'warm construction only',
+		'rounds' => 7, 'iterations_per_round' => 20, 'cases' => $experiment
+	];
+	echo 'Typed SMW query experiment: ' . json_encode($report['native_reads']['typed_query_experiment'],
+		JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+}
 echo 'Native SMW reads: exact formatted values; empty union proof ' . ($empty->completeEmpty ? 'accepted' : 'conservatively rejected') . "\n";
