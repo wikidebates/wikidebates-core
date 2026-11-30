@@ -257,3 +257,52 @@ same( array_slice( $expectedSources, 0, 3 ), array_keys( $context->parents( 3 ) 
 same( $expectedSources, array_keys( $context->parents( 250 ) ), 'Shared context resumes across multiple SQL batches' );
 echo "OK: timeline and diagnostic page-first pagination, tied timestamps, duplicates and shared continuation ($language)\n";
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";
+
+
+// Migration fixture: all retired storage definitions are available to the
+// native updater in this CLI only, while their automatic annotators stay off.
+$cleanup = \MediaWiki\Extension\Wikidebates\Maintenance\RetiredSemanticMetadata::class;
+$cleanup::registerStorage( $store, $cleanup::FIXED );
+check( $store->setup( false ), 'Create retired fixed tables in isolated fixture' );
+$schema = $GLOBALS;
+( new \SMW\SetupFile )->loadSchema( $schema );
+\SMW\Globals::replace( $schema );
+$cleanup::assertDisabled();
+$targetName = 'WD Retired metadata fixture';
+$save( $targetName, $category( 'debates' ) . $parent( [ 'WD Recent Alpha' ] ), '20260202000000' );
+MWTimestamp::setFakeTime( false );
+$title = Title::newFromText( $targetName );
+$subject = \SMW\DataItems\WikiPage::newFromTitle( $title );
+$data = new \SMW\DataModel\SemanticData( $subject );
+$data->addPropertyObjectValue( \SMW\DataItems\Property::newFromUserLabel( $names['parent'] ),
+	\SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Recent Alpha' ) ) );
+foreach ( [
+	'_CDAT' => \SMW\DataItems\Time::newFromTimestamp( '20260202000000' ),
+	'_MDAT' => \SMW\DataItems\Time::newFromTimestamp( '20260202000000' ),
+	'_LEDT' => \SMW\DataItems\WikiPage::newFromTitle( Title::makeTitle( NS_USER, 'WD_editor' ) ),
+	'___CUSER' => \SMW\DataItems\WikiPage::newFromTitle( Title::makeTitle( NS_USER, 'WD_creator' ) ),
+	'___USERREG' => \SMW\DataItems\Time::newFromTimestamp( '20260101000000' ),
+	'___USERGROUP' => new \SMW\DataItems\Blob( 'editor' ),
+] as $key => $item ) {
+	$data->addPropertyObjectValue( new \SMW\DataItems\Property( $key ), $item );
+}
+$store->updateData( $data );
+fsFlush();
+$db = $services->getConnectionProvider()->getPrimaryDatabase();
+$targets = $cleanup::targets( $db );
+$before = $cleanup::inventory( $db, $targets );
+same( [1,1,1,1,1,1], array_values( $before['counts'] ), 'Fixture contains all six retired values' );
+same( [ $title->getArticleID() ], array_keys( $before['pages'] ), 'Only affected current page selected' );
+$services->getHookContainer()->register( 'SMW::Store::BeforeDataUpdateComplete',
+	static function ( $store, $data ): void {
+		$data->setOption( \SMW\DataModel\SemanticData::OPT_CHECK_REMNANT_ENTITIES, true );
+	} );
+$job = ServicesFactory::getInstance()->getJobFactory()->newUpdateJob( $title,
+	[ \SMW\MediaWiki\Jobs\UpdateJob::FORCED_UPDATE => true ] );
+check( $job->run(), 'Native refresh of retired property fixture' );
+fsFlush();
+$after = $cleanup::inventory( $db, $targets );
+same( [0,0,0,0,0,0], array_values( $after['counts'] ), 'Native refresh removes all six values' );
+same( 1, count( fsValues( $targetName, $names['parent'] ) ), 'Live semantic relation retained' );
+$cleanup::assertDisabled();
+echo "OK: retired semantic metadata cleanup through native SMW updater ($language)\n";
