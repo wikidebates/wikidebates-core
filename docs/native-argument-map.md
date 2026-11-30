@@ -256,3 +256,18 @@ redirection. Les redirections sont consultées lors du rendu contextuel,
 et la révision d'une redirection mise en gras est enregistrée comme
 dépendance du parseur. Le cache HTML du navigateur conserve sa durée
 existante de 60 secondes.
+
+## Optimisation C : initialisation du parseur de projection
+
+Sous MediaWiki 1.43, ParserFactory installe les hooks lors de la construction
+et Parser::parse initialise déjà la page, les options, la révision et l'état.
+Le startExternalParse préalable réinitialisait une première fois le même
+parseur, avant la réinitialisation de parse. Il est supprimé. La projection
+conserve son parse normal et tous les effets des paramètres : on ne remplace
+pas getArguments par des lectures sélectives, car un paramètre sans rapport
+apparent avec la carte peut définir une variable lue ensuite par un libellé,
+contribuer aux dépendances ou rendre la projection non cachable.
+Le banc apparié charge uniquement en CI la classe historique exacte renommée,
+compare la projection, les dépendances, les options et l'éligibilité au cache,
+et mesure les temps du parse seul sur les mêmes révisions. Une fixture Variables
+vérifie l'effet d'un champ hors carte. Aucune couche historique en production.

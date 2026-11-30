@@ -93,7 +93,8 @@ final class ArgumentMapProjection {
 	 */
 	public static function parse(string $source, Title $title, int $revisionId, ParserOptions $options): ParserOutput {
 		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
-		$parser->startExternalParse($title, $options, Parser::OT_HTML, true, $revisionId);
+		// ParserFactory already registers the hooks. parse() initializes the
+		// title, options and revision and clears the state exactly once.
 		foreach (['argument' => 'Argument', 'debate' => 'Debate'] as $kind => $module) {
 			$parser->setFunctionHook($kind, static function(Parser $parser, $frame, array $nodes) use ($kind, $module): array {
 				$entry = isset($nodes[0]) ? trim($frame->expand($nodes[0]), NativeText::ASCII_WHITESPACE) : '';
