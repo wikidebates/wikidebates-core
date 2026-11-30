@@ -3,6 +3,7 @@
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\SerializedData;
+use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 
 /** Diagnostic only: quantify whether the stored full map is derivable. */
 final class ArgumentMapStorageStudy {
@@ -95,6 +96,141 @@ final class ArgumentMapStorageStudy {
 		return $observations;
 	}
 
+
+	/** Diagnostic only: a literal projection, never execute wiki templates.
+	 * The actual template definitions must be verified before adoption.
+	 */
+	public static function fromSource(string $source, string $contentLanguage): array {
+		$source = str_replace(["\r\n", "\r"], "\n", $source);
+		$roots = TemplateSyntax::templates($source);
+		if (count($roots) !== 1) {
+			return ['status' => 'multiple-or-unparsed-root'];
+		}
+		$root = $roots[0];
+		$name = mb_strtolower(str_replace('_', ' ', trim($root['name'])));
+		$kind = match ($name) {
+			'argument', '#argument:render' => 'argument',
+			'débat', 'debate', '#debate:render' => 'debate',
+			default => null
+		};
+		if ($kind === null) {
+			return ['status' => 'unknown-root'];
+		}
+		$fields = self::namedFields($root);
+		if ($fields === null) {
+			return ['status' => 'ambiguous-parameters'];
+		}
+		$langArgs = str_starts_with($name, '#') ? array_filter(
+			array_intersect_key($fields, ['lang' => true, 'language' => true]),
+			static fn(string $value): bool => $value !== '') : [];
+		foreach ($langArgs as $value) {
+			if (!preg_match('/^[a-zA-Z]+(?:-[a-zA-Z0-9]+)*$/D', $value)) {
+				return ['status' => 'dynamic-language'];
+			}
+		}
+		$lang = I18n::bundled()->language($langArgs, $contentLanguage);
+		if ($kind === 'argument') {
+			$keys = ['justifications', 'objections'];
+			$children = [['justification'], ['objection']];
+		} elseif ($name === 'débat') {
+			$keys = ['arguments-pour', 'arguments-contre'];
+			$children = [['argument pour'], ['argument contre']];
+		} else {
+			$keys = ['pro-arguments', 'con-arguments'];
+			$children = [['pro argument', 'argument pour'], ['con argument', 'argument contre']];
+		}
+		$lists = [];
+		foreach ($keys as $i => $key) {
+			$items = self::literalItems($fields[$key] ?? '', $children[$i], $kind === 'argument');
+			if ($items === null) {
+				return ['status' => 'dynamic-or-unrecognized-list', 'field' => $key];
+			}
+			$lists[] = implode($kind === 'debate' ? ' -;- ' : '⟭', array_map(
+				static fn(array $item): string => SerializedData::mapItem($item['page'], $item['title']), $items));
+		}
+		return ['status' => 'candidate', 'kind' => $kind, 'language' => $lang,
+			'left' => $lists[0], 'right' => $lists[1],
+			'map' => self::reconstruct($lang, $kind, $lists[0], $lists[1])];
+	}
+
+	private static function namedFields(array $template): ?array {
+		$fields = [];
+		foreach (array_slice($template['parts'], 1) as $part) {
+			$equal = TemplateSyntax::equalsOffset($part);
+			if ($equal === null) {
+				return null;
+			}
+			$key = trim(substr($part, 0, $equal));
+			if ($key === '' || strpbrk($key, '{}<>[]') !== false) {
+				return null;
+			}
+			$fields[$key] = trim(substr($part, $equal + 1));
+		}
+		return $fields;
+	}
+
+	private static function literalItems(string $value, array $allowed, bool $argument): ?array {
+		if (!str_contains($value, '{{') && !str_contains($value, '<')) {
+			return SerializedData::argumentItems($value, $argument);
+		}
+		$templates = TemplateSyntax::templates($value);
+		if (!$templates) {
+			return null;
+		}
+		$expanded = '';
+		$offset = 0;
+		foreach ($templates as $template) {
+			if (trim(substr($value, $offset, $template['start'] - $offset)) !== '') {
+				return null;
+			}
+			$name = mb_strtolower(str_replace('_', ' ', trim($template['name'])));
+			$fields = self::namedFields($template);
+			if (!in_array($name, $allowed, true) || $fields === null ||
+				array_diff(array_keys($fields), ['page', 'titre-affiché', 'displayed-title', 'avertissements', 'warnings'])) {
+				return null;
+			}
+			if ((isset($fields['titre-affiché']) && isset($fields['displayed-title'])) ||
+				(isset($fields['avertissements']) && isset($fields['warnings']))) {
+				return null;
+			}
+			foreach ($fields as $field) {
+				if (strpbrk($field, '{}<>') !== false || str_contains($field, '⟬') || str_contains($field, '⟭')) {
+					return null;
+				}
+			}
+			$expanded .= ($fields['page'] ?? '') . '⟬' .
+				($fields['titre-affiché'] ?? $fields['displayed-title'] ?? '') . '⟬' .
+				($fields['avertissements'] ?? $fields['warnings'] ?? '') . '⟭';
+			$offset = $template['end'];
+		}
+		if (trim(substr($value, $offset)) !== '') {
+			return null;
+		}
+		return SerializedData::argumentItems($expanded, $argument);
+	}
+
+	/** SMW is only the independent oracle, not the source of the candidate. */
+	public static function compareSource(array $properties, array $candidate, array $observation): string {
+		if ($candidate['status'] !== 'candidate') {
+			return $candidate['status'];
+		}
+		if ($candidate['kind'] !== $observation['kind'] || $candidate['language'] !== $observation['language']) {
+			return 'kind-or-language-mismatch';
+		}
+		$names = self::names($candidate['language']);
+		$pair = $candidate['kind'] === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
+		foreach (['arg_map' => 'map', $pair[0] => 'left', $pair[1] => 'right'] as $key => $field) {
+			$values = $properties[$names[$key]] ?? [];
+			if (count($values) > 1 || ($values !== [] && $values[0][0] !== 2)) {
+				return 'multiple-or-nontext';
+			}
+			if (($values[0][1] ?? '') !== $candidate[$field]) {
+				return 'different-' . $field;
+			}
+		}
+		return 'exact';
+	}
+
 	/** Read only the seven relevant values per vocabulary, from one subject snapshot. */
 	public static function snapshot(\SMW\SemanticData $data): array {
 		$allowed = array_fill_keys([...array_values(self::names('fr')), ...array_values(self::names('en'))], true);
@@ -117,6 +253,8 @@ final class ArgumentMapStorageStudy {
 		$patterns = [
 			'map-property-fr' => "~Carte\s+des\s+arguments~iu",
 			'map-property-en' => "~Argument\s+map~iu",
+			'lists-fr' => '~Liste\s+des\s+(?:arguments\s+(?:pour|contre)|justifications|objections)\b~iu',
+			'lists-en' => '~(?:Pro|Con|Justification|Objection)\s+list\b~iu',
 			'native-map-call' => '~#\s*argumentmap\s*:~iu',
 			'legacy-map-module' => '~(?:#\s*invoke|module)\s*:\s*argumentmap\b~iu',
 			'map-api' => '~wikidebatesargumentmap\b~iu'

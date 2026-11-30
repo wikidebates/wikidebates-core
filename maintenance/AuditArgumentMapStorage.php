@@ -46,7 +46,7 @@ class AuditArgumentMapStorage extends Maintenance {
 		$summary = ['type' => 'summary', 'wiki' => $db->getDBname(),
 			'language' => $services->getContentLanguage()->getCode(), 'start_after' => $start,
 			'upper_page_id' => $upper, 'sources_only' => $sourcesOnly, 'pages' => 0,
-			'slots' => 0, 'unreadable' => 0, 'errors' => 0, 'source_signals' => [], 'storage' => []];
+			'slots' => 0, 'unreadable' => 0, 'errors' => 0, 'source_signals' => [], 'storage' => [], 'source_reconstruction' => []];
 		$exhausted = false;
 		while ($summary['pages'] < $limit && $after < $upper) {
 			$rows = $db->newSelectQueryBuilder()->select([
@@ -73,6 +73,7 @@ class AuditArgumentMapStorage extends Maintenance {
 						$summary['unreadable']++;
 						continue;
 					}
+					$mainSource = null;
 					foreach ($revision->getSlotRoles() as $role) {
 						$content = $revision->getContent($role, RevisionRecord::FOR_PUBLIC);
 						if (!$content) {
@@ -84,6 +85,9 @@ class AuditArgumentMapStorage extends Maintenance {
 							throw new RuntimeException('Nonserializable source');
 						}
 						$summary['slots']++;
+						if ($role === \MediaWiki\Revision\SlotRecord::MAIN && $content->getModel() === CONTENT_MODEL_WIKITEXT) {
+							$mainSource = $source;
+						}
 						$signals = ArgumentMapStorageStudy::sourceSignals($source);
 						foreach ($signals as $signal) {
 							$summary['source_signals'][$signal] = ($summary['source_signals'][$signal] ?? 0) + 1;
@@ -94,7 +98,19 @@ class AuditArgumentMapStorage extends Maintenance {
 					}
 					if ($store !== null && !(int)$page->page_is_redirect) {
 						$data = $store->getSemanticData(WikiPage::newFromTitle($title));
-						foreach (ArgumentMapStorageStudy::inspect(ArgumentMapStorageStudy::snapshot($data)) as $row) {
+						$properties = ArgumentMapStorageStudy::snapshot($data);
+						$observations = ArgumentMapStorageStudy::inspect($properties);
+						if ($observations === []) {
+							continue;
+						}
+						$candidate = $mainSource === null ? ['status' => 'no-public-wikitext'] :
+							ArgumentMapStorageStudy::fromSource($mainSource, $summary['language']);
+						foreach ($observations as $row) {
+							$status = ArgumentMapStorageStudy::compareSource($properties, $candidate, $row);
+							$summary['source_reconstruction'][$status] = ($summary['source_reconstruction'][$status] ?? 0) + 1;
+							if ($status !== 'exact') {
+								$this->emit(['type' => 'source-reconstruction-candidate', 'status' => $status] + $base);
+							}
 							ArgumentMapStorageStudy::tally($summary['storage'], $row);
 							if ($row['status'] !== 'exact') {
 								$this->emit(['type' => 'storage-candidate'] + $base + $row);

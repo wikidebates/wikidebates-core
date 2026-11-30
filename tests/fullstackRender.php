@@ -223,6 +223,45 @@ same(['map-property-fr', 'map-property-en', 'native-map-call', 'legacy-map-modul
 $report['argument_map_storage_study'] = ['parsed' => $mapStudy, 'persisted' => $storedMapStudy];
 echo 'ARGUMENT_MAP_STORAGE_STUDY ' . json_encode($report['argument_map_storage_study'],
 	JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+// Diagnostic: derive the map from literal source; SMW remains only the oracle.
+$sourceStudy = ['statuses' => [], 'stored_statuses' => []];
+foreach ($results as $index => $row) {
+	$variant = $row['variants']['optimized'];
+	$candidate = ArgumentMapStorageStudy::fromSource(fsSource($cases[$index]['text']),
+		$services->getContentLanguage()->getCode());
+	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
+		$status = ArgumentMapStorageStudy::compareSource($variant['semantic_snapshot']['properties'], $candidate, $observation);
+		$sourceStudy['statuses'][$status] = ($sourceStudy['statuses'][$status] ?? 0) + 1;
+		if ($status !== 'exact') {
+			echo 'ARGUMENT_MAP_SOURCE_DIFFERENCE ' . json_encode(['case' => $row['name'], 'status' => $status],
+				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+		}
+	}
+	if (isset($variant['stored_semantics'])) {
+		$revision = $services->getRevisionLookup()->getRevisionByTitle(Title::newFromText($row['title']));
+		$content = $revision?->getContent(\MediaWiki\Revision\SlotRecord::MAIN, \MediaWiki\Revision\RevisionRecord::FOR_PUBLIC);
+		check($content instanceof \MediaWiki\Content\TextContent, 'Read actual stored public source');
+		$actual = ArgumentMapStorageStudy::fromSource($content->getText(), $services->getContentLanguage()->getCode());
+		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
+			$status = ArgumentMapStorageStudy::compareSource($variant['stored_semantics']['properties'], $actual, $observation);
+			$sourceStudy['stored_statuses'][$status] = ($sourceStudy['stored_statuses'][$status] ?? 0) + 1;
+		}
+	}
+}
+$literal = ArgumentMapStorageStudy::fromSource('{{Débat|arguments-pour={{Argument pour|page=Page A|titre-affiché=Titre A}}{{Argument pour|page=Page B|titre-affiché=0}}|arguments-contre=}}', 'fr');
+same('candidate', $literal['status'], 'Literal nested models are recognized without evaluation');
+same('Page A⟬Titre A -;- Page B⟬0', $literal['left'], 'Displayed titles and list order survive source reading');
+same('', $literal['right'], 'Empty list preserved');
+same('dynamic-or-unrecognized-list', ArgumentMapStorageStudy::fromSource(
+	'{{Débat|arguments-pour={{Unknown template|page=X}}}}', 'fr')['status'],
+	'Unknown list expansion is not silently interpreted as an empty map');
+same('multiple-or-unparsed-root', ArgumentMapStorageStudy::fromSource(
+	'{{Argument}}{{Argument}}', 'fr')['status'], 'Multiple parent renderers are not silently merged');
+same(['lists-fr', 'lists-en'], ArgumentMapStorageStudy::sourceSignals(
+	'?Liste_des_arguments_pour|?Liste des justifications|?Pro list|?Objection_list'),
+	'Inventory includes all list property families');
+$report['argument_map_source_study'] = $sourceStudy;
+echo 'ARGUMENT_MAP_SOURCE_STUDY ' . json_encode($sourceStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 $report['persisted_render_variants'] = $persisted;
 $report['render_cases'] = count($results);
 $report['native_before_after_comparisons'] = getenv('WD_OPTIMIZATION_BASELINE') ? count($results) : 0;
