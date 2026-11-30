@@ -26,6 +26,8 @@ class AuditArgumentMapStorage extends Maintenance {
 		$this->addOption('sources-only', 'Scan public current source slots without reading stored SMW data');
 		$this->addOption('native-projection', 'Compare the actual candidate parser projection; other parser functions may execute');
 		$this->addOption('consumer-details', 'Include direct transclusion counts and matching source lines');
+		$this->addOption('difference-details', 'Explain every differing map/list field, with bounded text snippets');
+		$this->addOption('fresh-producer', 'On mismatches only, compare a fresh full parse; prefer an isolated staging wiki');
 	}
 
 	private function emit(array $row): void {
@@ -68,6 +70,40 @@ class AuditArgumentMapStorage extends Maintenance {
 			'map' => ArgumentMapMarkup::full($data)];
 	}
 
+	/** Independently observe the installed full producer, without saving its parser output. */
+	private function freshProducer(string $source, Title $title, int $revision, array $properties, array $native, array $row): array {
+		try {
+			$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
+			$options = ParserOptions::newFromAnon();
+			$options->setRenderReason('wikidebates-argument-map');
+			$output = $parser->parse($source, $title, $options, true, true, $revision);
+			$data = $output->getExtensionData(\SMW\ParserData::DATA_ID);
+			if (!$data instanceof \SMW\SemanticData) {
+				return ['status' => 'no-fresh-semantic-data'];
+			}
+			$fresh = ArgumentMapStorageStudy::snapshot($data);
+			$matching = array_values(array_filter(ArgumentMapStorageStudy::inspect($fresh),
+				static fn(array $item): bool => $item['language'] === $row['language'] && $item['kind'] === $row['kind']));
+			if (count($matching) !== 1) {
+				return ['status' => 'no-matching-fresh-observation'];
+			}
+			$sortedValues = static function(array $values): array {
+				ksort($values);
+				foreach ($values as &$items) {
+					sort($items);
+				}
+				unset($items);
+				return $values;
+			};
+			return ['status' => 'observed', 'same_stored_snapshot' => $sortedValues($fresh) === $sortedValues($properties),
+				'storage_consistency' => $matching[0]['status'],
+				'native_against_fresh' => ArgumentMapStorageStudy::compareSource($fresh, $native, $matching[0]),
+				'fields_against_fresh' => ArgumentMapStorageStudy::differences($fresh, $native, $matching[0])];
+		} catch (\Throwable $error) {
+			return ['status' => 'exception', 'exception' => get_class($error)];
+		}
+	}
+
 	private function consumerDetails($db, Title $title, string $source): array {
 		$direct = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('templatelinks', 'tl')
 			->join('linktarget', 'lt', 'tl_target_id = lt_id')
@@ -95,6 +131,11 @@ class AuditArgumentMapStorage extends Maintenance {
 		$sourcesOnly = $this->hasOption('sources-only');
 		$nativeProjection = $this->hasOption('native-projection');
 		$consumerDetails = $this->hasOption('consumer-details');
+		$freshProducer = $this->hasOption('fresh-producer');
+		$differenceDetails = $this->hasOption('difference-details') || $freshProducer;
+		if ($differenceDetails && !$nativeProjection) {
+			$this->fatalError('Difference diagnostics require --native-projection');
+		}
 		if ($sourcesOnly && $nativeProjection) {
 			$this->fatalError('Native comparison requires stored SMW data');
 		}
@@ -193,9 +234,17 @@ class AuditArgumentMapStorage extends Maintenance {
 								$nativeStatus = ArgumentMapStorageStudy::compareSource($properties, $native, $row);
 								$summary['native_projection'][$nativeStatus] = ($summary['native_projection'][$nativeStatus] ?? 0) + 1;
 								if ($nativeStatus !== 'exact') {
+									$diagnostic = [];
+									if ($differenceDetails) {
+										$diagnostic['fields'] = ArgumentMapStorageStudy::differences($properties, $native, $row);
+									}
+									if ($freshProducer && $mainSource !== null && $native['status'] === 'candidate') {
+										$diagnostic['fresh_producer'] = $this->freshProducer($mainSource, $title,
+											$base['revision_id'], $properties, $native, $row);
+									}
 									$this->emit(['type' => 'native-projection-candidate', 'status' => $nativeStatus,
 										'language' => $row['language'], 'kind' => $row['kind']] + $base +
-										array_intersect_key($native, ['exception' => true]));
+										array_intersect_key($native, ['exception' => true]) + $diagnostic);
 								}
 							}
 							$status = ArgumentMapStorageStudy::compareSource($properties, $candidate, $row);
@@ -231,6 +280,10 @@ class AuditArgumentMapStorage extends Maintenance {
 			$summary['scope'] .= ' Native projection executes the private parser and compares exact stored representations; ' .
 				'other parser functions may execute, no parser output is saved by this script. ' .
 				'Uncertified native observations block retirement.';
+		}
+		if ($freshProducer) {
+			$summary['scope'] .= ' On candidate mismatches, the installed full producer is parsed without saving its output; ' .
+				'other parser functions and technical caches can run.';
 		}
 		$this->emit($summary);
 		if ($summary['errors'] || $summary['unreadable']) {
