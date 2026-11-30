@@ -66,6 +66,29 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 				"$lang/$child unsafe replacement ignored" );
 		}
 	}
+	// A dense field exercises reconstruction with many replacements of
+	// different byte lengths, comments, protected text and skipped children.
+	$map = reset( $config['types'] );
+	$entry = static fn ( string $target, string $display ): string =>
+		'{{' . $map['template'] . "\n|$page=$target\n|$label=$display\n}}";
+	$prefix = '{{' . $map['parentTemplate'] . "\n|" . $map['parameter'] . "=\n";
+	$source = [];
+	$expected = [];
+	for ( $i = 0; $i < 300; $i++ ) {
+		$target = $i % 3 === 0 ? $old : 'Ancienne redirection';
+		$source[] = $entry( $target, $old );
+		$expected[] = $entry( $target, $new );
+		$unchanged = "\n<!-- " . $entry( $old, $old ) . " -->\n" .
+			'<nowiki>' . $entry( $old, $old ) . '</nowiki>' . "\n" . $entry( 'Other', $old ) .
+			"\n" . $entry( $old, 'Customized' ) . "\n";
+		$source[] = $unchanged;
+		$expected[] = $unchanged;
+	}
+	$text = $prefix . implode( "\n", $source ) . "\n}}";
+	$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
+	same( $prefix . implode( "\n", $expected ) . "\n}}", $plan['text'], "$lang dense field preserves every unchanged byte" );
+	same( 300, $plan['changed'], "$lang dense field change count" );
+	same( 300, $plan['customized'], "$lang dense field customized count" );
 	// An explicit name is not a displayed title, even when both match.
 	$name = $lang === 'fr' ? 'nom' : 'name';
 	foreach ( $config['types'] as $map ) {

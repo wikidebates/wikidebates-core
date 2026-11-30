@@ -32,13 +32,18 @@ final class TemplateSyntax {
 
 	/** Refuse nonliteral list content instead of silently overlooking dynamic edges. */
 	public static function literalTemplates( string $text ): ?array {
-		$templates = self::templates( $text );
 		$masked = self::maskProtectedText( $text );
+		$templates = [];
 		$offset = 0;
-		foreach ( $templates as $template ) {
-			if ( trim( substr( $masked, $offset, $template['start'] - $offset ) ) !== '' ) {
+		while ( ( $start = strpos( $masked, '{{', $offset ) ) !== false ) {
+			if ( trim( substr( $masked, $offset, $start - $offset ) ) !== '' ) {
 				return null;
 			}
+			$template = self::parseAt( $text, $masked, $start );
+			if ( $template === null ) {
+				return null;
+			}
+			$templates[] = $template;
 			$offset = $template['end'];
 		}
 		return trim( substr( $masked, $offset ) ) === '' ? $templates : null;
