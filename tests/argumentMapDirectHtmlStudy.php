@@ -16,160 +16,41 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
-function perfDirectPlainLabel(string $label): bool {
-	// Deliberately narrow experiment: no wikitext, HTML, entities, magic
-	// links, URLs, controls, or whitespace that needs parser normalization.
-	return $label !== '' && preg_match('/\A[\p{L}\p{M}\p{N} .,!?%()+\x{2019}\x{2013}\x{2014}\x{2026}\x{27}-]+\z/u', $label)
-		&& !str_contains($label, "''") && !str_contains($label, '  ')
-		&& !str_starts_with($label, "'") && !str_ends_with($label, "'")
-		&& trim($label) === $label && !preg_match('/\b(?:ISBN|RFC|PMID)\s/i', $label);
+function perfMapApiHtml(string $page, string $source, string $mode, string $lang, bool $direct): string {
+	$services = MediaWikiServices::getInstance();
+	$hook = $direct ? null : $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
+		static function($parser): void {
+			$parser->setFunctionHook('argumentmap', static function($parser, $frame, $nodes): array {
+				\MediaWiki\Extension\DebatePHP\ArgumentMapHtml::disable($parser);
+				return ArgumentMap::render($parser, $frame, $nodes);
+			}, \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		});
+	try {
+		$api = new \MediaWiki\Api\ApiMain(new \MediaWiki\Request\FauxRequest([
+			'action' => 'wikidebatesargumentmap', 'page' => $page, 'source' => $source,
+			'mode' => $mode, 'lang' => $lang, 'formatversion' => 2
+		], false));
+		$api->execute();
+		$response = $api->getResult()->getResultData([], ['Strip' => 'all']);
+		json_encode($response, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+		return $response['wikidebatesargumentmap']['html'];
+	} finally {
+		if ($hook !== null) {
+			\Wikimedia\ScopedCallback::consume($hook);
+		}
+	}
 }
 
-function perfDirectMap(string $page, string $source, string $mode, string $lang): ?string {
-	$services = MediaWikiServices::getInstance();
-	$result = ArgumentMapCache::newFromServices()->read(Title::newFromText($page));
-	if ($result['status'] !== 'candidate') {
-		return null;
-	}
-	$data = $result['data'];
-	if ($data['language'] !== $lang || ($mode !== 'full' && $mode !== $data['kind'])) {
-		return null;
-	}
-	$parseTitle = Title::newFromText('API');
-	foreach (['left', 'right'] as $side) {
-		foreach ($data[$side] as $item) {
-			$title = Title::newFromText($item['page']);
-			if (!$title || $title->isExternal() || $title->getNamespace() !== NS_MAIN ||
-				$title->getFragment() !== '' || $title->equals($parseTitle) ||
-				!perfDirectPlainLabel($item['title'])) {
-				return null;
-			}
-		}
-	}
-	// Collect only the links that really appear. The contextualizer can
-	// replace an exact match or redirect by bold text instead of a link.
-	$links = [];
-	$render = static function(Title $title, string $label, bool $highlighted = false) use (&$links): string {
-		if ($highlighted) {
-			return Html::element('b', [], $label);
-		}
-		$token = "\0wd-map-link-" . count($links) . "\0";
-		$links[$token] = [$title, $label];
-		return $token;
-	};
-	$markup = $mode === 'full'
-		? ArgumentMapMarkup::full($data, static fn(array $item): string =>
-			$render(Title::newFromText($item['page']), $item['title']))
-		: ArgumentMap::contextual($data['left'], $data['right'], Title::newFromText($source),
-			$mode === 'debate', $lang, null, $render);
-	$batch = $services->getLinkBatchFactory()->newLinkBatch();
-	$batch->setCaller(__METHOD__);
-	$linkCache = $services->getLinkCache();
-	$unique = [];
-	foreach ($links as [$title, $label]) {
-		$key = $title->getPrefixedDBkey();
-		$unique[$key] = $title;
-		if (!$title->isAlwaysKnown() && !$linkCache->getGoodLinkID($key) && !$linkCache->isBadLink($key)) {
-			$batch->addObj($title);
-		}
-	}
-	if (!$batch->isEmpty()) {
-		$batch->execute();
-	}
-	$renderer = $services->getLinkRendererFactory()->create();
-	$classes = [];
-	$pagemap = [];
-	foreach ($unique as $key => $title) {
-		$id = $linkCache->getGoodLinkID((string)$key);
-		if ($title->isAlwaysKnown()) {
-			$classes[$key] = '';
-		} elseif ($id) {
-			$classes[$key] = $renderer->getLinkClasses($title);
-			$pagemap[$id] = (string)$key;
-		} else {
-			$classes[$key] = 'new';
-		}
-	}
-	if ($pagemap !== []) {
-		(new HookRunner($services->getHookContainer()))->onGetLinkColours($pagemap, $classes, $parseTitle);
-	}
-	$replacements = [];
-	foreach ($links as $token => [$title, $label]) {
-		$class = $classes[$title->getPrefixedDBkey()] ?? 'new';
-		$text = new \HtmlArmor(htmlspecialchars(Validator::cleanUp($label), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
-		$replacements[$token] = $class === 'new' ? $renderer->makeBrokenLink($title, $text) :
-			$renderer->makePreloadedLink($title, $text, $class);
-	}
-	$markup = Validator::cleanUp(strtr($markup, $replacements));
-	// Keep the native HTML-only finalization, including nonbreaking French
-	// spaces and the configured HTML tidy driver. No wikitext parse here.
-	$markup = $services->getTidy()->tidy($markup, [Sanitizer::class, 'armorFrenchSpaces']);
-	// Keep the wrapper language and direction of the API's actual parse title.
-	$pageLanguage = Title::newFromText('API')->getPageLanguage();
-	$dir = $pageLanguage->getDir();
-	return Html::rawElement('div', ['class' => 'mw-content-' . $dir . ' mw-parser-output',
-		'lang' => $pageLanguage->getHtmlCode(), 'dir' => $dir], $markup);
+function perfDirectMap(string $page, string $source, string $mode, string $lang): string {
+	return perfMapApiHtml($page, $source, $mode, $lang, true);
 }
 
 function perfParserMap(string $page, string $source, string $mode, string $lang): string {
-	$text = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($source) . '|' .
-		($mode === 'debate' ? 'debate' : '') . '|encoding=uri|lang=' . $lang . '}}';
-	$context = RequestContext::getMain();
-	$options = ParserOptions::newFromContext($context);
-	$options->setRenderReason('api-parse');
-	$options->setWrapOutputClass('mw-parser-output');
-	$output = MediaWikiServices::getInstance()->getParserFactory()->create()
-		->parse($text, Title::newFromText('API'), $options);
-	return $output->runOutputPipeline($options, [
-		'allowClone' => false, 'wrapperDivClass' => 'mw-parser-output',
-		'userLang' => $context->getLanguage(), 'includeDebugInfo' => false
-	])->getContentHolderText();
+	return perfMapApiHtml($page, $source, $mode, $lang, false);
 }
 
 function perfDirectMapVisible(string $html): string {
 	return trim(preg_replace('/>\s+</', '><', preg_replace('/<!--[\s\S]*?-->/', '', $html)));
-}
-
-/** Decode entities and compare the actual DOM, including attributes and text. */
-function perfDirectMapDom(string $html): array {
-	$doc = new DOMDocument();
-	$errors = libxml_use_internal_errors(true);
-	try {
-		check($doc->loadHTML('<!doctype html><html><head><meta charset="UTF-8"></head><body>' .
-			$html . '</body></html>', LIBXML_NONET), 'Parse map HTML for DOM comparison');
-	} finally {
-		libxml_clear_errors();
-		libxml_use_internal_errors($errors);
-	}
-	$walk = static function(DOMNode $node) use (&$walk): ?array {
-		if ($node instanceof DOMText) {
-			// Ignore indentation only at block-container boundaries. Preserve
-			// text in links, labels, and inline elements, including NBSP.
-			$parent = $node->parentNode;
-			return trim($node->nodeValue) === '' && $parent instanceof DOMElement &&
-				in_array($parent->tagName, ['body', 'div'], true) &&
-				($node->previousSibling instanceof DOMElement && $node->previousSibling->tagName === 'div' ||
-					$node->nextSibling instanceof DOMElement && $node->nextSibling->tagName === 'div')
-				? null : ['text', $node->nodeValue];
-		}
-		if (!$node instanceof DOMElement) {
-			return null;
-		}
-		$attributes = [];
-		foreach ($node->attributes as $attribute) {
-			$attributes[$attribute->nodeName] = $attribute->nodeValue;
-		}
-		ksort($attributes);
-		$children = [];
-		foreach ($node->childNodes as $child) {
-			$value = $walk($child);
-			if ($value !== null) {
-				$children[] = $value;
-			}
-		}
-		return [$node->tagName, $attributes, $children];
-	};
-	return $walk($doc->getElementsByTagName('body')->item(0));
 }
 
 function perfDirectMapStats(array $values): array {
@@ -218,8 +99,8 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 					$html[$renderer] = $value;
 					$samples[$renderer][] = ['ms' => $ms, 'bytes' => strlen($value)];
 				}
-				$parserDom = perfDirectMapDom($html['parser']);
-				$directDom = perfDirectMapDom($html['direct']);
+				$parserDom = fsArgumentMapDom($html['parser']);
+				$directDom = fsArgumentMapDom($html['direct']);
 				if ($parserDom !== $directDom) {
 					$domMatches = false;
 					if ($domExample === null) {
@@ -242,6 +123,7 @@ function perfDirectHtmlStudy(Redis $redis, string $page, string $kind, string $l
 					}
 				}
 			}
+			check($domMatches, 'Actual typed API preserves the complete DOM: ' . $page . '/' . $mode);
 			$row = ['lang' => $lang, 'kind' => $kind, 'items' => $count, 'mode' => $mode,
 				'state' => $state, 'pass' => $pass, 'html_equal' => $matches, 'difference' => $example,
 				'dom_equal' => $domMatches, 'dom_difference' => $domExample,
@@ -285,13 +167,14 @@ function perfDirectMapLabelCases(string $kind, string $lang): void {
 		$parser = perfParserMap($page, $source, $mode, $lang);
 		$direct = perfDirectMap($page, $source, $mode, $lang);
 		check(is_string($direct), 'Plain special-character fixture is eligible');
-		$equal = perfDirectMapDom($parser) === perfDirectMapDom($direct);
+		$equal = fsArgumentMapDom($parser) === fsArgumentMapDom($direct);
 		echo 'WD_MAP_DIRECT_LABEL_CASE ' . json_encode([
 			'lang' => $lang, 'kind' => $kind, 'mode' => $mode, 'plain_dom_equal' => $equal,
-			'empty_dom_equal' => perfDirectMapDom(perfParserMap($empty, $source, $mode, $lang)) ===
-				perfDirectMapDom(perfDirectMap($empty, $source, $mode, $lang)),
-			'complex_direct_ineligible' => perfDirectMap($marked, $source, $mode, $lang) === null,
-			'complex_parser_preserved' => str_contains(perfParserMap($marked, $source, $mode, $lang), '<i>libellé</i>')
+			'empty_dom_equal' => fsArgumentMapDom(perfParserMap($empty, $source, $mode, $lang)) ===
+				fsArgumentMapDom(perfDirectMap($empty, $source, $mode, $lang)),
+			'complex_dom_equal' => fsArgumentMapDom(perfDirectMap($marked, $source, $mode, $lang)) ===
+				fsArgumentMapDom(perfParserMap($marked, $source, $mode, $lang)),
+			'complex_parser_preserved' => str_contains(perfDirectMap($marked, $source, $mode, $lang), '<i>libellé</i>')
 		], JSON_THROW_ON_ERROR) . "\n";
 	}
 }

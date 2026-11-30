@@ -313,3 +313,19 @@ et des cas de redirections, doublons, titres numériques, caractères spéciaux,
 liens rouges et libellés en italique. L'API reste inchangée.
 
 Cette troisième itération est basée sur main après les optimisations B/E et le diagnostic D. Le candidat HTML utilise le même pilote Tidy que MediaWiki (espaces françaises insécables comprises), les mêmes classes de liens et GetLinkColours sur les liens réellement affichés. Les comparaisons DOM incluent le texte et les attributs, et les cartes vides. Les changements apportés à un fichier d'étude déclenchent également le workflow de performance. La voie expérimentale n'est toujours pas utilisée par l'API.
+
+## Intégration expérimentale dans le transport dédié
+
+Après 96 comparaisons DOM réussies et 16 séries de cas spéciaux, ce candidat
+intègre la génération des liens HTML dans le vrai parseur isolé de l'API.
+La projection et les contrôles de visibilité ne sont exécutés qu'une fois.
+Un marquage WeakMap par instance de parseur limite le chemin HTML à cette
+API. Le hook natif enregistre toujours les dépendances, et MediaWiki exécute
+ses traitements finaux (Tidy, hooks et pipeline). Le HTML direct est limité
+aux titres canoniques et libellés/messages simples dans les langues de page
+FR/EN, sans variante. Les autres cartes conservent le traitement normal du
+wikicode ; aucun accès SMW/Lua de secours. La comparaison appariée mesure
+maintenant deux appels du même vrai endpoint, avec désactivation de ce
+marquage uniquement dans le banc de tests. Les contrats DOM remplacent la
+comparaison octet par octet pour le nouveau transport, tout en conservant
+les vérifications de stabilité HTML dans une même version.

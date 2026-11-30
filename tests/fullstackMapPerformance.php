@@ -38,6 +38,7 @@ if (!$redis->connect($socket) || !$redis->flushDB()) {
 }
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require_once __DIR__ . '/argumentMapDom.php';
 
 same('7.4.1', SMW_VERSION, 'Pinned SMW benchmark release');
 $services = MediaWikiServices::getInstance();
@@ -134,7 +135,8 @@ function perfApi(string $page, string $kind, string $lang, string $mode, int $re
 		'Actual API renders current map: ' . $page . '/' . $mode);
 	same($mode !== 'full', str_contains($html, '<b>' . $label . '</b>'), 'Context highlight is correct');
 	$visible = trim(preg_replace('/>\s+</', '><', preg_replace('/<!--[\s\S]*?-->/', '', $html)));
-	return ['ms' => $ms, 'html_sha256' => hash('sha256', $visible), 'response_bytes' => strlen($wire)];
+	return ['ms' => $ms, 'html_sha256' => hash('sha256', $visible),
+		'dom_sha256' => hash('sha256', serialize(fsArgumentMapDom($html))), 'response_bytes' => strlen($wire)];
 }
 
 $cases = [];

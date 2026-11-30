@@ -9,6 +9,8 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
+require_once __DIR__ . '/argumentMapDom.php';
+
 function fsArgumentMapCases(): void {
 	fsRetiredArgumentMapFixtures();
 	fsNativeArgumentMapCases();
@@ -95,7 +97,7 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 		check(str_contains($visible($compact), 'Third label'), 'Native map contains the fixture items');
 		same($mode !== 'full', str_contains($visible($compact), '<b>Third label</b>'),
 			'Native map contextualizes only the selected source');
-		same($visible($compact), $visible(['parse' => ['text' => $typedResponse['wikidebatesargumentmap']['html'] ?? null]]),
+		same(fsArgumentMapDom($compact['parse']['text']), fsArgumentMapDom($typedResponse['wikidebatesargumentmap']['html']),
 			'Typed API keeps map HTML: ' . $lang . '/' . $mode);
 		same($visible($original), $visible($compact), 'Compact API keeps map HTML: ' . $lang . '/' . $mode);
 		check(isset($original['parse']['links']) && !isset($compact['parse']['links']),
@@ -119,8 +121,8 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 				$response = $transport === 'compact' ? $call($text, true) : $typedCall();
 				json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 				$times[$transport][] = (hrtime(true) - $started) / 1000;
-				same($visible($compact), $visible($transport === 'compact' ? $response :
-					['parse' => ['text' => $response['wikidebatesargumentmap']['html'] ?? null]]),
+				same(fsArgumentMapDom($compact['parse']['text']), fsArgumentMapDom($transport === 'compact' ?
+					$response['parse']['text'] : $response['wikidebatesargumentmap']['html']),
 					'Measured transport retains visible map HTML');
 			}
 		}

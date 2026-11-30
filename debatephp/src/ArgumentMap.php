@@ -33,6 +33,12 @@ final class ArgumentMap {
 			return self::output('');
 		}
 		$data = $result['data'];
+		if (ArgumentMapHtml::isEnabled($parser)) {
+			$html = ArgumentMapHtml::render($parser, $data, $source, $debate, $lang);
+			if ($html !== null) {
+				return [$html, 'noparse' => true, 'isHTML' => true];
+			}
+		}
 		if ($source === '') {
 			// Preserve the requested vocabulary, as the former property did.
 			return self::output($data['language'] === $lang ? ArgumentMapMarkup::full($data) : '');
@@ -50,17 +56,13 @@ final class ArgumentMap {
 
 	/** Contextualize ordered items; the current argument is deliberately not a link. */
 	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang, ?Parser $parser = null, ?callable $renderLink = null): string {
-		$i18n = I18n::bundled();
-		$text = static fn(string $key): string => $i18n->message('ArgumentMap.text', $lang, $key);
-		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
-		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
-			['none_justifications_msg', 'none_objections_msg'];
+		[$heads, $empty] = ArgumentMapMarkup::labels($debate, true, $lang);
 		$sourceExists = null;
 		$aliases = null;
 		return ArgumentMapMarkup::columns([
 			self::cards($left, $source, $sourceExists, $aliases, $parser, $renderLink),
 			self::cards($right, $source, $sourceExists, $aliases, $parser, $renderLink)
-		], array_map($text, $heads), array_map($text, $empty));
+		], $heads, $empty);
 	}
 
 	private static function input(string $value, bool $encoded): string {
