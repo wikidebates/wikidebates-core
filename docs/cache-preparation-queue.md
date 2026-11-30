@@ -40,6 +40,23 @@ Selon l'installation, utiliser directement le script de maintenance de
 l'extension si la commande nommée n'est pas enregistrée ; dans tous les cas,
 aucune entrée n'est consommée par l'inspection.
 
+Pour préparer le retrait des anciens journaux de purge sémantique, utiliser
+le comptage exhaustif, sans limite d'échantillonnage :
+
+```sh
+php maintenance/run.php Wikidebates:inspectCachePreparationQueue --wiki=fr --summary --json
+php maintenance/run.php Wikidebates:inspectCachePreparationQueue --wiki=en --summary --json
+```
+
+`legacy_ready` et `legacy_blocked` comptent les entrées de schéma 3 ;
+`schema_1` et `schema_2` comptent les éditions directes. `disappeared`
+compte les entrées acquittées entre leur énumération et leur lecture.
+Le contrôle ne modifie aucun enregistrement ni cache, mais prend les verrous
+de lecture habituels (leurs fichiers peuvent être créés). Il ne constitue pas
+un instantané atomique : pour constater l'absence de journaux anciens avant
+leur retrait définitif, répéter le contrôle sans ancien worker de purge actif.
+Une entrée malformée provoque une erreur au lieu d'être comptée comme absente.
+
 Les événements `PageSaveComplete` ajoutent une entrée ou actualisent sa révision,
 y compris lorsque l'ancienne version du même article était déjà en attente.
 Les modifications d'autres pages, les recalculs SMW et les purges de dépendances

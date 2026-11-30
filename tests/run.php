@@ -116,7 +116,7 @@ foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fif
 }
 
 // Keep MediaWiki doubles isolated from the renderer test process.
-foreach ( [ 'autoParentLinkSyntax.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/semanticPurgeScope.php', 'readingFragments/semanticTouchBarrier.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php' ] as $test ) {
+foreach ( [ 'autoParentLinkSyntax.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/semanticTouchBarrier.php', 'readingFragments/legacyTouchDispatch.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php' ] as $test ) {
 	$command = [ PHP_BINARY ];
 	if ( php_ini_loaded_file() ) { array_push( $command, '-c', php_ini_loaded_file() ); }
 	$command[] = __DIR__ . '/' . $test;

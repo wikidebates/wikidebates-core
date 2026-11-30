@@ -17,9 +17,14 @@ class InspectCachePreparationQueue extends Maintenance {
 		$this->requireExtension('Wikidebates');
 		$this->addOption('limit', 'Maximum pending entries to display (1-10000, default 100)', false, true);
 		$this->addOption('json', 'Emit a machine-readable JSON report');
+		$this->addOption('summary', 'Count every journal record, including legacy schema 3, without listing pages');
 	}
 
 	public function execute() {
+		$summaryOnly = $this->hasOption('summary');
+		if ($summaryOnly && $this->hasOption('limit')) {
+			$this->fatalError('--summary counts every record; do not combine it with --limit.');
+		}
 		$limit = (int)$this->getOption('limit', 100);
 		if ($limit < 1 || $limit > 10000) {
 			$this->fatalError('Invalid preparation queue limit; expected 1..10000.');
@@ -32,6 +37,18 @@ class InspectCachePreparationQueue extends Maintenance {
 		try {
 			$wiki = WikiMap::getCurrentWikiId();
 			$queue = new CachePreparationQueue($directory, $wiki);
+			if ($summaryOnly) {
+				$report = ['wiki' => $wiki, 'mode' => 'summary'] + $queue->summary();
+				$report['note'] = 'Full scan, per-record locks; not an atomic snapshot. No journal entry or HTML cache changed.';
+				if ($this->hasOption('json')) {
+					$this->output(json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+				} else {
+					foreach ($report as $key => $value) {
+						$this->output($key . ' = ' . $value . "\n");
+					}
+				}
+				return;
+			}
 			$pending = $queue->pending($limit);
 		} catch (\Throwable $e) {
 			$this->fatalError('The preparation queue is unavailable (' . get_class($e) . ').');

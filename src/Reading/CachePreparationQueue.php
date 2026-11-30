@@ -402,6 +402,51 @@ final class CachePreparationQueue {
 	}
 
 	/**
+	 * Count all persisted journal entries without keeping page IDs in memory.
+	 * Each record is read under its existing lock, not as a global snapshot.
+	 * No entry is changed or acknowledged; concurrent changes may affect counts.
+	 */
+	public function summary(): array {
+		$counts = [
+			'total' => 0, 'schema_1' => 0, 'schema_2' => 0,
+			'legacy_ready' => 0, 'legacy_blocked' => 0, 'disappeared' => 0
+		];
+		if (!file_exists($this->root) && !is_link($this->root)) { return $counts; }
+		if (is_link($this->root) || !is_dir($this->root) ||
+			(fileperms($this->root) & 0077) !== 0) {
+			throw new \RuntimeException('Preparation queue directory is not private');
+		}
+		foreach (new \FilesystemIterator($this->root, \FilesystemIterator::SKIP_DOTS) as $file) {
+			if (!preg_match('/\A([0-9]+)\.json\z/D', $file->getFilename(), $match)) {
+				continue;
+			}
+			$pageId = (int)$match[1];
+			if ($pageId < 1 || (string)$pageId !== $match[1] || $file->isLink()) {
+				throw new \RuntimeException('Invalid preparation record path');
+			}
+			$record = $this->current($pageId);
+			if ($record === null) {
+				// A worker may have acknowledged the record since enumeration.
+				// Existing non-regular paths must not be reported as absent.
+				clearstatcache(true, $this->recordPath($pageId));
+				if (file_exists($this->recordPath($pageId)) || is_link($this->recordPath($pageId))) {
+					throw new \RuntimeException('Invalid preparation record path');
+				}
+				$counts['disappeared']++;
+				continue;
+			}
+			$key = match ($record['schema']) {
+				1 => 'schema_1',
+				2 => 'schema_2',
+				3 => $record['ready'] ? 'legacy_ready' : 'legacy_blocked'
+			};
+			$counts[$key]++;
+			$counts['total']++;
+		}
+		return $counts;
+	}
+
+	/**
 	 * Bounded, unordered snapshot. Completed items are removed by acknowledge,
 	 * so an interrupted worker needs no fragile numeric offset or global cursor.
 	 * The worker must recheck the current page revision before acknowledging.

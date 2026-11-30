@@ -76,7 +76,8 @@ dans l'historique Git, mais ne s'exécutent plus sur la branche actuelle.
 
 L'ancien type de job `wikidebatesSemanticCachePurge` est toujours enregistré :
 il peut être acquitté sans invalider de cache. Les anciens journaux de préparation
-de schéma 3 restent lisibles ; les outils explicites de récupération ne sont pas
+de schéma 3 restent lisibles et peuvent être comptés avec
+`inspectCachePreparationQueue --summary --json` ; les outils explicites de récupération ne sont pas
 retirés tant que leur usage sur la ferme n'a pas été vérifié. Les quatre paramètres
 historiques sont conservés à ce stade pour cette compatibilité. Ne pas les activer
 pour réintroduire l'ancien suivi. Aucune table ni donnée de production n'est supprimée.
