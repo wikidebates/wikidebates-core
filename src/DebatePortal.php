@@ -220,6 +220,42 @@ final class DebatePortal {
 		return $public;
 	}
 
+	/** Heading for a topic: accent/case-insensitive Latin initials, with Unicode letters retained. */
+	public static function initial( string $topic ): string {
+		if ( $topic === '' ) {
+			return '';
+		}
+		if ( !preg_match( '/^\X/u', $topic, $match ) ) {
+			return '#';
+		}
+		$first = $match[0];
+		if ( preg_match( '/^\p{N}/u', $first ) ) {
+			return '0–9';
+		}
+		// Decompose accents and expand the ligatures commonly used on FR/EN.
+		$letter = \Normalizer::normalize( $first, \Normalizer::FORM_D );
+		$letter = mb_strtoupper( preg_replace( '/\p{M}/u', '', $letter ), 'UTF-8' );
+		$letter = strtr( $letter, [ 'Œ' => 'O', 'Æ' => 'A', 'Ø' => 'O', 'Ł' => 'L' ] );
+		return preg_match( '/^\p{L}/u', $letter ) ? mb_substr( $letter, 0, 1, 'UTF-8' ) : '#';
+	}
+
+	/** Order headings independently of individual topics, so each appears once. */
+	public static function groupRows( array $rows, \Collator $collator ): array {
+		$groups = [];
+		foreach ( $rows as $row ) {
+			$groups[self::initial( $row['topic'] )][] = $row;
+		}
+		$rank = static fn ( string $heading ): int => match ( $heading ) {
+			'0–9' => 0,
+			'#' => 2,
+			'' => 3,
+			default => 1,
+		};
+		uksort( $groups, static fn ( string $a, string $b ): int =>
+			( $rank( $a ) <=> $rank( $b ) ) ?: $collator->compare( $a, $b ) ?: strcmp( $a, $b ) );
+		return $groups;
+	}
+
 	private static function renderRows( Parser $parser, array $rows, \Language $lang ): string {
 		if ( !$rows ) {
 			return Html::element( 'p', [ 'class' => 'aucun-contenu' ],
@@ -240,19 +276,25 @@ final class DebatePortal {
 			wfMessage( 'wikidebates-debate-portal-topic-separator' )->inLanguage( $lang )->plain(),
 			ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'
 		) . ' ';
-		$items = [];
-		foreach ( $rows as $row ) {
-			$title = $row['title'];
-			$parser->getOutput()->addLink( $title, $row['id'] );
-			$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
-				$title->getText() );
-			// Preserve the existing result template and the argument-map hover hook.
-			$topic = $row['topic'] === '' ? '' :
-				Html::element( 'span', [ 'class' => 'wk-debate-portal-topic', 'title' => $topicLabel ], $row['topic'] ) . $separator;
-			$items[] = Html::rawElement( 'li', [], $topic .
-				Html::rawElement( 'span', [ 'class' => 'hover-map' ], $link ) );
+		$sections = [];
+		foreach ( self::groupRows( $rows, $collator ) as $initial => $group ) {
+			$items = [];
+			foreach ( $group as $row ) {
+				$title = $row['title'];
+				$parser->getOutput()->addLink( $title, $row['id'] );
+				$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
+					$title->getText() );
+				// Preserve the existing result template and the argument-map hover hook.
+				$topic = $row['topic'] === '' ? '' :
+					Html::element( 'span', [ 'class' => 'wk-debate-portal-topic', 'title' => $topicLabel ], $row['topic'] ) . $separator;
+				$items[] = Html::rawElement( 'li', [], $topic .
+					Html::rawElement( 'span', [ 'class' => 'hover-map' ], $link ) );
+			}
+			$heading = $initial === '' ?
+				wfMessage( 'wikidebates-debate-portal-without-topic' )->inLanguage( $lang )->text() : $initial;
+			$sections[] = Html::rawElement( 'div', [ 'class' => 'wk-debate-portal-group' ],
+				Html::element( 'h3', [], $heading ) . Html::rawElement( 'ul', [], implode( '', $items ) ) );
 		}
-		return Html::rawElement( 'div', [ 'class' => 'wk-debate-portal' ],
-			$count . Html::rawElement( 'ul', [], implode( '', $items ) ) );
+		return Html::rawElement( 'div', [ 'class' => 'wk-debate-portal' ], $count . implode( '', $sections ) );
 	}
 }

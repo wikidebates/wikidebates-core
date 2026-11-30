@@ -27,8 +27,13 @@ stored debate-name property. Only publicly readable, existing nonredirect main
 namespace pages are included, and hidden current revision text is excluded.
 
 The count and list are based on the same set. Results are ordered by topic then
-page title using the content-language ICU collation; debates without a topic
-appear last. A topic filter uses exact literal equality. Queries read batches of
+page title using the content-language ICU collation, then grouped into a single
+heading per topic initial (e.g. E includes É, È and Ê). Digits share 0–9,
+non-letter symbols share #, and debates without a topic appear in the final
+localized group (Débats sans sujet renseigné / Debates with no topic specified).
+A topic filter uses exact literal equality. Every portal call,
+including filtered calls on category pages, uses the same grouping. Native
+MediaWiki category membership and sort keys are unchanged. Queries read batches of
 200; the 10,000-result safety guard reports an error instead of silently
 truncating. No additional application data cache is introduced; the existing
 page-owned cache policy remains in effect. Purge the portal after changing its
