@@ -64,6 +64,16 @@ Les durées imbriquées ne doivent pas être additionnées.
 
 ## Tests
 
+Le contrôle de compilation couvre tous les fichiers PHP suivis par Git,
+y compris MinervaFileCache, les archives de contenu, les outils et les tests.
+Il échoue aussi lorsqu'une dépréciation est émise alors que `php -l` retourne
+zéro. La CI le lance sous PHP 8.3 et 8.4 ; les tests d'intégration restent
+nécessaires pour les dépréciations et erreurs qui ne se produisent qu'à l'exécution.
+
+```sh
+bash tests/checkPhpLint.sh
+```
+
 Sans MediaWiki, y compris les tests amont isolés dans des processus séparés :
 
 ```sh
