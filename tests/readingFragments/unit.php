@@ -19,7 +19,9 @@ try {
 		'Reading fragments do not expire by default');
 	$store = new Store($dir, 'wiki-one', 300, 4096);
 	$identity = ['revision' => 1, 'touched' => '20261022000000'];
+	$generation = $store->generation('A');
 	$first = $store->read('A', 'android', $identity);
+	check($generation === $first['generation'], 'Generation-only and normal cold snapshots agree');
 	check($first['entry'] === null, 'Cold read misses');
 	$fill = $store->startFill('A');
 	check(is_resource($fill) && $store->startFill('A') === false, 'Concurrent cache fills are excluded');
@@ -31,6 +33,7 @@ try {
 	$other = new Store($dir, 'wiki-two', 300, 4096);
 	check($other->read('A', 'android', $identity)['entry'] === null, 'Wikis are isolated');
 	$store->invalidate('A');
+	check($store->generation('A') !== $generation, 'Generation-only snapshots detect invalidation');
 	check(!$store->publish('A', 'android', $identity, $first['generation'], 'STALE', [], time() + 300), 'Invalidation prevents an in-flight stale writer from publishing');
 	check($store->read('A', 'android', $identity)['entry'] === null, 'Invalidation removes all variants');
 	$new = $store->read('A', 'android', $identity);
