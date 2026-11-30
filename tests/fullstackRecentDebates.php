@@ -290,6 +290,14 @@ $store->updateData( $data );
 fsFlush();
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
 $targets = $cleanup::targets( $db );
+// Capture an actual SMW-encoded blob row before cleanup. Later deliberately
+// seed inconsistent legacy rows: the live updater may reject or normalize
+// such subjects and is not a reliable way to manufacture orphaned data.
+$groupTarget = array_values( array_filter( $targets,
+	static fn ( array $target ): bool => $target['key'] === '___USERGROUP' ) )[0];
+$legacyBlob = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $groupTarget['table'] )
+	->where( $groupTarget['where'] )->caller( __METHOD__ )->fetchRow();
+check( isset( $legacyBlob['s_id'], $legacyBlob['p_id'] ), 'Capture real retired blob encoding' );
 $before = $cleanup::inventory( $db, $targets );
 same( [1,1,1,1,1,1], array_values( $before['counts'] ), 'Fixture contains all six retired values' );
 same( [ $title->getArticleID() ], array_keys( $before['pages'] ), 'Only affected current page selected' );
@@ -313,11 +321,14 @@ same( 1, count( fsValues( $targetName, $names['parent'] ) ), 'Live semantic rela
 // cannot incidentally remove the fixture subobject.
 $subobject = new \SMW\DataItems\WikiPage( $title->getDBkey(), $title->getNamespace(), '', 'retired-fixture' );
 $orphan = \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Missing retired fixture' ) );
-$group = new \SMW\DataItems\Property( '___USERGROUP' );
 foreach ( [ $subobject, $orphan ] as $unresolvedSubject ) {
-	$unresolvedData = new \SMW\DataModel\SemanticData( $unresolvedSubject );
-	$unresolvedData->addPropertyObjectValue( $group, new \SMW\DataItems\Blob( 'editor' ) );
-	$store->updateData( $unresolvedData );
+	$sid = $store->getObjectIds()->makeSMWPageID( $unresolvedSubject->getDBkey(),
+		$unresolvedSubject->getNamespace(), '', $unresolvedSubject->getSubobjectName(), false );
+	check( $sid > 0, 'Create exact semantic ID for unresolved fixture' );
+	// Only in this disposable database: reproduce residual data without
+	// asking the updater to accept a missing page or a standalone subobject.
+	$db->newInsertQueryBuilder()->insertInto( $groupTarget['table'] )
+		->row( array_replace( $legacyBlob, [ 's_id' => $sid ] ) )->caller( __METHOD__ )->execute();
 }
 fsFlush();
 $targets = $cleanup::targets( $db );
