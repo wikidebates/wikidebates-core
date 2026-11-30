@@ -20,6 +20,18 @@ final class ArgumentMapStorageStudy {
 
 	/** The producer's original wrapper, link spelling, whitespace and empty messages. */
 	public static function reconstruct(string $lang, string $kind, string $left, string $right): string {
+		$bodies = [];
+		foreach ([$left, $right] as $list) {
+			$cards = [];
+			foreach (SerializedData::mapItems($list, $kind === 'debate' ? '-;-' : '⟭') as $item) {
+				$cards[] = ArgumentMapMarkup::card('[[' . $item['page'] . '|' . $item['title'] . ']]');
+			}
+			$bodies[] = implode("\n", $cards);
+		}
+		return self::compose($lang, $kind, $bodies);
+	}
+
+	public static function compose(string $lang, string $kind, array $bodies): string {
 		$debate = $kind === 'debate';
 		$i18n = I18n::bundled();
 		$domain = $debate ? 'Debate.text' : 'Argument.text';
@@ -28,13 +40,10 @@ final class ArgumentMapStorageStudy {
 			['none_justifications_short_msg', 'none_objections_short_msg'];
 		$emptyClass = $debate ? 'carte-vide' : 'argument-title--map carte-vide';
 		$columns = [];
-		foreach ([$left, $right] as $i => $list) {
-			$cards = [];
-			foreach (SerializedData::mapItems($list, $debate ? '-;-' : '⟭') as $item) {
-				$cards[] = ArgumentMapMarkup::card('[[' . $item['page'] . '|' . $item['title'] . ']]');
+		foreach ($bodies as $i => $body) {
+			if ($body === '') {
+				$body = '<div class="' . $emptyClass . '">' . $i18n->message($domain, $lang, $empty[$i]) . '</div>';
 			}
-			$body = $cards ? implode("\n", $cards) : '<div class="' . $emptyClass . '">' .
-				$i18n->message($domain, $lang, $empty[$i]) . '</div>';
 			$columns[] = '<div class="wk-arg-map__col ' . ($i === 0 ? 'is-pro' : 'is-con') .
 				'"><div class="wk-arg-map__th">' . $i18n->message($domain, $lang, $heads[$i]) .
 				'</div><div class="wk-arg-map__td">' . $body . '</div></div>';

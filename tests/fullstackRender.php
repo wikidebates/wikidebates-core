@@ -262,6 +262,36 @@ same(['lists-fr', 'lists-en'], ArgumentMapStorageStudy::sourceSignals(
 	'Inventory includes all list property families');
 $report['argument_map_source_study'] = $sourceStudy;
 echo 'ARGUMENT_MAP_SOURCE_STUDY ' . json_encode($sourceStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+// Use the actual MediaWiki preprocessor, with intercepted native map builders.
+require_once __DIR__ . '/argumentMapPreprocessStudy.php';
+$preprocessStudy = ['statuses' => [], 'stored_statuses' => []];
+foreach ($results as $index => $row) {
+	$variant = $row['variants']['optimized'];
+	$title = Title::newFromText($row['title']);
+	$revision = $services->getRevisionLookup()->getRevisionByTitle($title);
+	check($revision && $revision->getId(), 'Preprocessor comparison has a revision');
+	$candidate = fsArgumentMapPreprocess($cases[$index]['text'], $title, $revision->getId());
+	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
+		$status = ArgumentMapStorageStudy::compareSource($variant['semantic_snapshot']['properties'], $candidate, $observation);
+		$preprocessStudy['statuses'][$status] = ($preprocessStudy['statuses'][$status] ?? 0) + 1;
+		if ($status !== 'exact') {
+			echo 'ARGUMENT_MAP_PREPROCESS_DIFFERENCE ' . json_encode(['case' => $row['name'], 'status' => $status],
+				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+		}
+	}
+	if (isset($variant['stored_semantics'])) {
+		$before = fsStored($title->getPrefixedText());
+		$actual = fsArgumentMapPreprocessStored($title);
+		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
+			$status = ArgumentMapStorageStudy::compareSource($variant['stored_semantics']['properties'], $actual, $observation);
+			$preprocessStudy['stored_statuses'][$status] = ($preprocessStudy['stored_statuses'][$status] ?? 0) + 1;
+		}
+		same($before, fsStored($title->getPrefixedText()), 'Source projection does not persist semantic values');
+	}
+}
+$preprocessStudy['benchmark'] = fsArgumentMapPreprocessBenchmark();
+$report['argument_map_preprocess_study'] = $preprocessStudy;
+echo 'ARGUMENT_MAP_PREPROCESS_STUDY ' . json_encode($preprocessStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 $report['persisted_render_variants'] = $persisted;
 $report['render_cases'] = count($results);
 $report['native_before_after_comparisons'] = getenv('WD_OPTIMIZATION_BASELINE') ? count($results) : 0;
