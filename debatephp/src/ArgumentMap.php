@@ -148,6 +148,11 @@ final class ArgumentMap {
 			}
 			$display = $item['title'];
 			if (self::matchesSource($title, $source, $sourceExists, $aliases, $parser)) {
+				// A redirect identifies the current page, not its former name.
+				// Preserve an explicit display label for an exact title match.
+				if (!$title->equals($source)) {
+					$display = wfEscapeWikiText($source->getPrefixedText());
+				}
 				$link = "'''" . $display . "'''";
 			} else {
 				$target = $title->getFullText();

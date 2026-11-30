@@ -247,8 +247,11 @@ redirection locale directe et publiquement lisible pointe vers cette page.
 Une lecture groupée sur l'index MediaWiki de la table redirect est partagée
 entre les deux colonnes. Les redirections doubles, cassées, circulaires ou
 interwiki ne sont pas suivies. Les révisions masquées ne sont pas utilisées.
-Les libellés, l'ordre et les doublons sont conservés ; les cartes complètes
-ne changent pas. La liste en Redis reste indépendante de la résolution de
+Pour une redirection mise en gras, afficher le vrai titre de la page
+courante (destination), même si le nom ou le libellé stocké est différent.
+Le titre est échappé comme texte littéral par MediaWiki. Pour un titre
+déjà identique et pour les autres arguments, le libellé personnalisé est
+conservé. L'ordre, les doublons et les cartes complètes ne changent pas. La liste en Redis reste indépendante de la résolution de
 redirection. Les redirections sont consultées lors du rendu contextuel,
 et la révision d'une redirection mise en gras est enregistrée comme
 dépendance du parseur. Le cache HTML du navigateur conserve sa durée
