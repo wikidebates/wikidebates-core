@@ -20,6 +20,7 @@ $contextMode = $options['context'] ?? 'native';
 if (!in_array($contextMode, ['native', 'native-schema'], true)) {
 	throw new InvalidArgumentException('Unknown benchmark context');
 }
+require_once __DIR__ . '/frozenParentTrace.php';
 require $root . '/debatephp/tests/argument_context.php';
 set_error_handler(static function($severity, $message, $file, $line) {
 	if (!(error_reporting() & $severity)) {
@@ -42,7 +43,8 @@ trait NativeCorpusFixtures {
 	}
 
 	protected function fixtureRows(array $query): array {
-		$this->effects['ask'][] = $query;
+		// Keep the independent frozen trace comparable across the syntax cleanup.
+		$this->effects['ask'][] = frozenParentTrace($query);
 		if ($this->fixture['ask_error'] ?? false) {
 			throw new RuntimeException('fixture query failed');
 		}

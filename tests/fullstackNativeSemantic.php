@@ -91,7 +91,7 @@ $rows = $context->readSemantic(['[[WD FS typed values]]', '?WD FS Number=numbers
 same(true, $rows[1]['flag'], 'Read boolean true');
 check(in_array(0, $rows[1]['numbers'], true) && in_array(12.5, $rows[1]['numbers'], true), 'Read multiple typed numbers');
 check(is_array($rows[1]['pages']) && count($rows[1]['pages']) === 2, 'Read multiple formatted page values');
-$query = [1 => '([[WD FS Parent A::WD FS absent parent]] OR [[WD FS Parent B::WD FS absent parent]] )',
+$query = [1 => '[[WD FS Parent A::WD FS absent parent]] OR [[WD FS Parent B::WD FS absent parent]]',
 	2 => '?WD FS Parent A=pro', 3 => '?WD FS Parent B=con', 4 => 'limit=200', 5 => 'link=none'];
 $empty = $context->readSemantic($query, 'debate-parents');
 same(null, $empty->rows, 'Missing parents remain null');

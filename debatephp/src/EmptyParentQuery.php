@@ -9,22 +9,9 @@ final class EmptyParentQuery {
 		if ($result->getCount() !== 0 || $result->hasFurtherResults() || $result->isFromCache()) { return false; }
 		$query = $result->getQuery();
 		if ($query->querymode !== \SMW\Query\Query::MODE_INSTANCES || $query->getOffset() !== 0 || $query->getLimit() !== 200) { return false; }
-		// Restrict this proof to the exact internal two-parent query, not arbitrary ask syntax.
-		if (!is_string($parameters[1]) || !preg_match('/^\(\[\[[^\[\]{}|<>]+::[^\[\]{}|<>]+\]\] OR \[\[[^\[\]{}|<>]+::[^\[\]{}|<>]+\]\] \)$/uD', $parameters[1])) { return false; }
-		$errors = $result->getErrors();
-		if ($errors) {
-			// Accept only the two harmless delimiter warnings of this exact union.
-			// No other error/warning may be ignored.
-			$warnings = [];
-			foreach ($errors as $error) {
-				$warning = is_string($error) ? json_decode($error, true) : null;
-				if (!is_array($warning) || !array_is_list($warning) || count($warning) !== 3 || $warning[0] !== 2
-					|| $warning[1] !== 'smw_unexpectedpart' || !in_array($warning[2], ['(', ')'], true)) { return false; }
-				$warnings[] = $warning[2];
-			}
-			sort($warnings);
-			if ($warnings !== ['(', ')']) { return false; }
-		}
+		// Certify only the exact, warning-free internal two-parent union.
+		if (!is_string($parameters[1]) || !preg_match('/^\[\[[^\[\]{}|<>]+::[^\[\]{}|<>]+\]\] OR \[\[[^\[\]{}|<>]+::[^\[\]{}|<>]+\]\]$/uD', $parameters[1])) { return false; }
+		if ($result->getErrors()) { return false; }
 		$description = $query->getDescription();
 		if (!$description instanceof \SMW\Query\Language\Disjunction) { return false; }
 		$branches = $description->getDescriptions();

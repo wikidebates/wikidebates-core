@@ -9,7 +9,7 @@ foreach (['A', 'B'] as $suffix) {
 }
 fsSave('WD Modern Target', 'Target');
 fsFlush();
-$raw = ['([[WD Modern Parent A::WD Modern Target]] OR [[WD Modern Parent B::WD Modern Target]] )',
+$raw = ['[[WD Modern Parent A::WD Modern Target]] OR [[WD Modern Parent B::WD Modern Target]]',
 	'?WD Modern Parent A=pro', '?WD Modern Parent B=con', 'limit=200', 'link=none'];
 $query = array_combine(range(1, count($raw)), $raw);
 $probe = static function() use ($store, $raw): \SMW\Query\QueryResult {

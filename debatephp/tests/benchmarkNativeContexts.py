@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Paired, isolated measurements of native renderer boundaries.
 
-Use the same PHP driver and fixtures for both source checkouts. No historical
-query projection is applied: this comparison is between two adjacent revisions.
+Use the same PHP driver and fixtures for both source checkouts. The test driver
+projects only the validated parent-query syntax change into its frozen trace;
+all other effects remain exact.
 """
 import argparse
 import json
