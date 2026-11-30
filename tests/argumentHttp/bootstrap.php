@@ -1,0 +1,49 @@
+<?php
+
+/** Only a fresh, explicitly marked temporary HTTP lab may load these settings. */
+$wdArgumentLab = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
+$wdArgumentInstall = realpath( getenv( 'MW_INSTALL_PATH' ) ?: '' );
+if ( !$wdArgumentLab || !str_starts_with( basename( $wdArgumentLab ), 'wd-argument-http-' ) ||
+	@file_get_contents( $wdArgumentLab . '/.disposable' ) !== 'argument-http' ||
+	!$wdArgumentInstall || !is_file( $wdArgumentInstall . '/includes/Setup.php' ) ||
+	is_file( $wdArgumentInstall . '/LocalSettings.php' ) ||
+	!in_array( getenv( 'WD_ARGUMENT_HTTP_LANGUAGE' ), [ 'fr', 'en' ], true ) ) {
+	throw new RuntimeException( 'Only a disposable MediaWiki HTTP lab without site settings is supported' );
+}
+
+define( 'MW_CONFIG_CALLBACK', 'wdArgumentHttpSettings' );
+function wdArgumentHttpSettings( $settings ): void {
+	$root = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
+	$settings->overrideConfigValues( [
+		'Server' => 'http://127.0.0.1:8080',
+		'ScriptPath' => '',
+		'ArticlePath' => '/index.php?title=$1',
+		'Sitename' => 'Disposable AddArgument lab',
+		'LanguageCode' => getenv( 'WD_ARGUMENT_HTTP_LANGUAGE' ),
+		'DBtype' => 'sqlite',
+		'DBname' => 'wd_argument_http',
+		'DBserver' => '',
+		'SQLiteDataDir' => $root,
+		'SecretKey' => 'disposable-addargument-test-only',
+		'CacheDirectory' => $root,
+		'MainCacheType' => CACHE_DB,
+		'SessionCacheType' => CACHE_DB,
+		'MessageCacheType' => CACHE_NONE,
+		'ParserCacheType' => CACHE_NONE,
+		'DefaultSkin' => 'vector-2022',
+		'JobRunRate' => 0,
+		'ShowExceptionDetails' => true,
+		'DebugLogGroups' => [
+			'exception' => $root . '/exceptions.log',
+			'error' => $root . '/exceptions.log',
+		],
+		'WikidebatesReadingFragments' => false,
+		'WikidebatesReadingCacheDirectory' => false,
+		'WikidebatesCachePreparationDirectory' => false,
+	] );
+	wfLoadSkin( 'Vector' );
+	wfLoadSkin( 'MinervaNeue' );
+	wfLoadExtension( 'MobileFrontend' );
+	wfLoadExtension( 'PageFormsWikidebates' );
+	wfLoadExtension( 'Wikidebates', dirname( __DIR__, 2 ) . '/extension.json' );
+}

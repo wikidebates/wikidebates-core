@@ -1,7 +1,7 @@
 <?php
 /** Native adapter tests using explicit doubles. No real MediaWiki installation is loaded. */
 namespace {
-	define('CONTENT_MODEL_SCRIBUNTO', 'Scribunto'); define('NS_SPECIAL', -1); define('NS_MEDIA', -2); define('NS_FILE', 6);
+	define('CONTENT_MODEL_SCRIBUNTO', 'Scribunto'); define('NS_MAIN', 0); define('NS_SPECIAL', -1); define('NS_MEDIA', -2); define('NS_FILE', 6);
 	function wfDebugLog(...$args) {}
 	final class ExtVariables {
 		private array $values = [];
@@ -52,6 +52,13 @@ namespace MediaWiki\Title {
 		public function equals($other) { return $this->text === $other->text; }
 		public function getFullURL($query = []) { return 'https://wiki.example' . $this->getLocalURL($query); }
 		public function getLocalURL($query = []) { return '/wiki/' . rawurlencode($this->getDBkey()) . ($query ? '?' . http_build_query($query) : ''); }
+	}
+}
+namespace MediaWiki\SpecialPage {
+	final class SpecialPage {
+		public static function getTitleFor( $name ) {
+			return \MediaWiki\Title\Title::newFromText( 'Special:' . $name );
+		}
 	}
 }
 namespace MediaWiki\Extension\DebatePHP {
@@ -118,6 +125,8 @@ namespace MediaWiki\Parser {
 }
 namespace {
 	require __DIR__ . '/bootstrap.php';
+	require __DIR__ . '/../../src/AutoParentLink.php';
+	require __DIR__ . '/../../src/ArgumentEntryPoint.php';
 	require __DIR__ . '/semantic_api_double.php';
 	use MediaWiki\Extension\DebatePHP\{Hooks,MediaWikiContext};
 	use MediaWiki\Parser\{Parser,PPFrame};
@@ -177,6 +186,12 @@ namespace {
 	$check($c->variableGet('absent') === null, 'Missing Variables must be a no-op'); ExtensionRegistry::$variables = true;
 	$check($c->titleInfo('A_B')['prefixedText'] === 'A B' && $c->titleInfo('[') === null, 'Title normalization changed');
 	$check($c->pageVars()['pageId'] === '42' && in_array('vary-page-id', $p->getOutput()->flags), 'Page id cache dependency missing');
+	$formName = "Nouveau titre d'argument";
+	$entry = [ $formName . '[ID]' => '42', $formName . '[type]' => 'Justification', '_run' => '1' ];
+	$check( $c->argumentEntryUrl( $formName, $entry ) === '/wiki/Special%3AAddArgument?parent=42&relation=Justification',
+		'The native adapter uses the exact direct route for its own saved parent' );
+	$entry[$formName . '[ID]'] = '43';
+	$check( $c->argumentEntryUrl( $formName, $entry ) === null, 'A different parent ID must not be routed' );
 	$p2 = new Parser; $p2->changed = 'Module:Argument';
 	new MediaWikiContext($p2, new PPFrame, [], false, null, 'Argument');
 	$check($p2->fetched === [], 'Changed Lua must have no effect');

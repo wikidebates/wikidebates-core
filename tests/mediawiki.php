@@ -282,6 +282,7 @@ check(!class_exists(\MediaWiki\Extension\DebatePHP\LiteralData::class, false), '
 require __DIR__ . '/mediawikiOperations.php';
 require __DIR__ . '/mediawikiRevisionVisibility.php';
 require __DIR__ . '/mediawikiParentCAS.php';
+require __DIR__ . '/mediawikiArgumentAttachment.php';
 
 // A timestamp supplied to ParserOutput alone is not proof of a stored revision.
 $parser = $services->getParserFactory()->create();
