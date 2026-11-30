@@ -90,6 +90,13 @@ $template = I18n::bundled()->message('Debate.text', 'en', 'arg_add_tt');
 same('100%: DEBATE then SIDE', sprintf($template, 'SIDE', 'DEBATE'), 'Deferred historical formatting also preserves percentages and parameter order');
 $saveMessage('wikidebates-recent-changes-parent-property', $contentLanguage, 'Custom parent property');
 same('Custom parent property', MessageCatalog::siteNames($contentLanguage)['wikidebates-recent-changes-parent-property'], 'Historical semantic-property override is retained');
+same(['wikidebates-recent-changes-parent-property' => 'Custom parent property'],
+	MessageCatalog::siteNames($contentLanguage, ['wikidebates-recent-changes-parent-property']),
+	'Selective technical lookup reads current real MediaWiki override');
+$saveMessage('wikidebates-recent-changes-parent-property', $contentLanguage, 'Changed parent property');
+same(['wikidebates-recent-changes-parent-property' => 'Changed parent property'],
+	MessageCatalog::siteNames($contentLanguage, ['wikidebates-recent-changes-parent-property']),
+	'Mutable wiki overrides are not memoized across reads');
 
 $result = ['mediawiki' => MW_VERSION, 'php' => PHP_VERSION, 'content_language' => $contentLanguage,
 	'resource_loader_languages' => $languageCases, 'legacy_aliases' => 5,
