@@ -22,4 +22,16 @@ same('No parameters', MessageCatalog::substitute('No parameters', [new stdClass]
 same('TEN', MessageCatalog::substitute('$10', [...array_fill(0, 9, new stdClass), 'TEN']), 'Multi-digit parameters do not consume unused arguments');
 same('B / A', sprintf(MessageCatalog::legacyTemplate('$2 / $1'), 'A', 'B'), 'Deferred legacy parameter order');
 
+same('100% literal', MessageCatalog::legacyTemplate('100% literal'), 'Literal percentages stay unchanged without placeholders');
+same('$0 and $foo', MessageCatalog::legacyTemplate('$0 and $foo'), 'Non-placeholder dollar text stays unchanged');
+same('$2 then $1', MessageCatalog::substitute('$2 then $1', []), 'Absent arguments leave the template unchanged');
+foreach (['en', 'fr', 'fr-ca', 'de'] as $language) {
+	$names = MessageCatalog::siteNames($language);
+	$selected = ['wikidebates-recent-changes-parent-property', 'wikidebates-recent-changes-breadcrumb-property'];
+	same(array_intersect_key($names, array_fill_keys($selected, true)),
+		MessageCatalog::siteNames($language, [...$selected, $selected[0], 'unknown']),
+		'Selective lookup preserves content language, values, order and ignores duplicate or absent keys');
+	same([], MessageCatalog::siteNames($language, []), 'Empty selection resolves nothing');
+}
+
 echo "OK: canonical catalogue, regional rendering, stable names and parameters\n";

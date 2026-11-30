@@ -28,6 +28,7 @@ final class MessageCatalog {
 	}
 
 	public static function legacyTemplate(string $text): string {
+		if (!str_contains($text, '$')) { return $text; }
 		preg_match_all('/\$([1-9][0-9]*)/', $text, $matches);
 		$positions = array_map('intval', $matches[1]);
 		$sequential = $positions && $positions === range(1, count($positions));
@@ -39,6 +40,7 @@ final class MessageCatalog {
 	}
 
 	public static function substitute(string $text, array $parameters): string {
+		if ($parameters === [] || !str_contains($text, '$')) { return $text; }
 		$replacements = [];
 		$parameters = array_values($parameters);
 		preg_match_all('/\$([1-9][0-9]*)/', $text, $matches);
@@ -91,9 +93,12 @@ final class MessageCatalog {
 	}
 
 	/** Content-language names, including the historical configurable semantic-property keys. */
-	public static function siteNames(string $language): array {
+	public static function siteNames(string $language, ?array $keys = null): array {
 		$language = self::language($language);
 		$names = self::json('resources/wiki-names.json')['site'][$language];
+		if ($keys !== null) {
+			$names = array_intersect_key($names, array_fill_keys($keys, true));
+		}
 		if (defined('MEDIAWIKI') && function_exists('wfMessage')) {
 			foreach ($names as $key => &$value) {
 				$message = wfMessage($key)->inLanguage($language);
