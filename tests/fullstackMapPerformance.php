@@ -49,7 +49,7 @@ $schema = $GLOBALS;
 check(\SMW\Site::isReady(), 'SMW ready');
 $fsUser = \MediaWiki\User\User::newSystemUser('Wikidebates performance test', ['steal' => false]);
 check($fsUser !== null, 'Synthetic writer');
-check($services->getMainWANObjectCache()->getCache() instanceof \Wikimedia\ObjectCache\RedisBagOStuff,
+check($services->getObjectCacheFactory()->getLocalClusterInstance() instanceof \Wikimedia\ObjectCache\RedisBagOStuff,
 	'Real shared Redis backend');
 
 $i18n = I18n::bundled();
@@ -219,6 +219,7 @@ foreach ($cases as [$lang, $kind, $count]) {
 		$maps[$mode] = ['empty_redis' => [], 'warm_redis' => []];
 		for ($round = 0; $round < 3; $round++) {
 			check($redis->flushDB(), 'Only the disposable Redis is emptied');
+			$services->getMainWANObjectCache()->clearProcessCache();
 			$store->clear();
 			$result = perfApi($name, $kind, $lang, $mode, $revision);
 			$maps[$mode]['empty_redis'][] = $result;
