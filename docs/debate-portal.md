@@ -17,9 +17,8 @@ avancement, rubrique and sujet are also accepted, as are Tout/Toutes/All.
 Progress identifiers are all, constructed, under-construction, draft and
 without-progress. Section identifiers and FR/EN category names are in
 resources/debate-portal-sections.json. Other local category names are accepted
-when they are literal, safe category titles. The English section names are
-proposed translations and must be checked against the actual categories on EN
-before deployment; use the actual local category title if different.
+when they are literal, safe category titles. The 18 English category names are confirmed by the site owner, including
+Economy (not Economics).
 
 Topics are literal values already stored on the current wiki, not automatic
 translations from another wiki. The underlying topic property is Sujet de débat
@@ -36,10 +35,11 @@ page-owned cache policy remains in effect. Purge the portal after changing its
 data if the owning page's cached snapshot has not refreshed.
 
 The old 200-item rendering limit and 250-item count limit are intentionally
-removed. The current item markup is a bold topic followed by a linked debate
-title, or just a linked title if the topic is empty. The original Resultat de
-debat template was not supplied, so visual parity (including any hover-map
-wrapper) needs verification before switching the French wiki.
+removed. The item markup preserves the original Resultat de debat template:
+a plain topic, a colon and the linked title wrapped in span.hover-map for the
+existing argument-map preview. English uses a colon without a preceding space.
+For a missing topic, the empty prefix and its separator are omitted. No new
+client script or fallback template is needed.
 
 The portal's existing SEO metadata and category remain on the wiki page.
 Keep a temporary wrapper for existing callers of the old template, if needed,

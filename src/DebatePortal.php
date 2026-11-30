@@ -241,8 +241,11 @@ final class DebatePortal {
 			$parser->getOutput()->addLink( $title, $row['id'] );
 			$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
 				$title->getText() );
-			$topic = $row['topic'] !== '' ? Html::element( 'strong', [], $row['topic'] ) . ' – ' : '';
-			$items[] = Html::rawElement( 'li', [], $topic . $link );
+			// Preserve the existing result template and the argument-map hover hook.
+			$separator = MessageCatalog::language( $lang->getCode() ) === 'fr' ? ' : ' : ': ';
+			$topic = $row['topic'] !== '' ? htmlspecialchars( $row['topic'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . $separator : '';
+			$items[] = Html::rawElement( 'li', [], $topic .
+				Html::rawElement( 'span', [ 'class' => 'hover-map' ], $link ) );
 		}
 		return Html::rawElement( 'div', [ 'class' => 'wk-debate-portal' ],
 			$count . Html::rawElement( 'ul', [], implode( '', $items ) ) );

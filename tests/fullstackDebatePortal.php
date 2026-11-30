@@ -32,6 +32,7 @@ $filters = DebatePortal::filters( [ 'progress' => 'constructed', 'section' => 'p
 [ $base, $constructed, $politics ] = $filters['categories'];
 $property = $filters['property'];
 $health = DebatePortal::filters( [ 'section' => 'health' ], $language )['categories'][1];
+$economy = $language === 'fr' ? 'Économie' : 'Economy';
 $draft = DebatePortal::filters( [ 'progress' => 'draft' ], $language )['categories'][1];
 $category = static fn ( string $name ): string => '[[Category:' . $name . ']]';
 $annotation = static fn ( string $topic ): string => '{{#set:' . $property . '=' . $topic . '}}';
@@ -41,7 +42,7 @@ fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $property,
 	$language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]' );
 fsFlush();
 fsSave( 'WD Portal Alpha', $category( $base ) . $category( $politics ) . $category( $constructed ) . $annotation( $topicB ) );
-fsSave( 'WD Portal Beta', $category( $base ) . $category( $health ) . $category( $draft ) . $annotation( $topicA ) );
+fsSave( 'WD Portal Beta', $category( $base ) . $category( $health ) . $category( $economy ) . $category( $draft ) . $annotation( $topicA ) );
 fsSave( 'WD Portal Gamma', $category( $base ) . $category( $politics ) . $category( $constructed ) . $annotation( $topicA ) );
 fsSave( 'WD Portal Without topic', $category( $base ) );
 fsSave( 'WD Portal Not a debate', $category( $politics ) . $category( $constructed ) . $annotation( $topicA ) );
@@ -60,7 +61,7 @@ $links = static function ( string $html ): array {
 	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 	$xpath = new DOMXPath( $doc );
 	$result = [];
-	foreach ( $xpath->query( '//div[@class="wk-debate-portal"]//li/a' ) as $link ) {
+	foreach ( $xpath->query( '//div[@class="wk-debate-portal"]//li/span[@class="hover-map"]/a' ) as $link ) {
 		$result[] = $link->textContent;
 	}
 	return $result;
@@ -70,6 +71,16 @@ same( [ 'WD Portal Beta', 'WD Portal Gamma', 'WD Portal Alpha', 'WD Portal Witho
 	$links( $all ), 'Public debates sorted by topic then title, including missing topic' );
 check( str_contains( $all, $language === 'fr' ? '4 débats' : '4 debates' ), 'Localized plural count' );
 check( str_contains( $all, '&amp;' ), 'Topic is safely escaped in HTML' );
+$doc = new DOMDocument();
+$doc->loadHTML( '<meta charset="UTF-8">' . $all, LIBXML_NOERROR | LIBXML_NOWARNING );
+$xpath = new DOMXPath( $doc );
+$items = $xpath->query( '//div[@class="wk-debate-portal"]//li' );
+same( 4, $items->length, 'One list item per debate' );
+same( $topicA . ( $language === 'fr' ? ' : ' : ': ' ) . 'WD Portal Beta',
+	$items->item( 0 )->textContent, 'Original topic and linked title presentation' );
+same( 0, $xpath->query( '//div[@class="wk-debate-portal"]//li/strong' )->length, 'No added bold topic' );
+same( 'WD Portal Without topic', $items->item( 3 )->textContent, 'No orphan separator for missing topic' );
+same( [ 'WD Portal Beta' ], $links( $render( '|section=Économie' ) ), 'Owner-confirmed economy category' );
 same( [ 'WD Portal Gamma', 'WD Portal Alpha' ],
 	$links( $render( '|progress=constructed|section=politics' ) ), 'Combined progress and section filter' );
 same( [ 'WD Portal Beta', 'WD Portal Gamma' ], $links( $render( '|topic=' . $topicA ) ), 'Literal topic filter' );

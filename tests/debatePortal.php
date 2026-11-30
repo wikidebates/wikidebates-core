@@ -3,7 +3,12 @@
 use MediaWiki\Extension\Wikidebates\DebatePortal;
 
 $sections = json_decode( file_get_contents( __DIR__ . '/../resources/debate-portal-sections.json' ), true, 512, JSON_THROW_ON_ERROR );
-same( 18, count( $sections ), 'All portal sections are represented' );
+same( [
+	'Culture', 'Ecology', 'Economy', 'Education', 'Ethics', 'Geopolitics',
+	'Health', 'History', 'Law', 'Philosophy', 'Planning', 'Politics',
+	'Psychology', 'Religion and spirituality', 'Science', 'Society',
+	'Sport and leisure', 'Technology',
+], array_column( $sections, 'en' ), 'Exact English category titles supplied by the site owner' );
 foreach ( $sections as $key => $names ) {
 	foreach ( [ 'fr', 'en' ] as $lang ) {
 		$base = $lang === 'fr' ? 'Débats' : 'Debates';
@@ -20,6 +25,8 @@ same( [
 	'categories' => [ 'Debates', 'Debate drafts', 'Politics' ], 'property' => 'Debate topic', 'topic' => 'A|B=C',
 ], DebatePortal::filters( [ 'avancement' => 'Ébauches de débats', 'rubrique' => 'Politique', 'sujet' => 'A|B=C' ], 'en' ), 'Translated legacy filters' );
 same( [ 'Debates', 'Debates under construction' ], DebatePortal::filters( [ 'progress' => 'under-construction' ], 'en' )['categories'], 'Native progress name' );
+same( [ 'Debates', 'Economy' ], DebatePortal::filters( [ 'section' => 'Économie' ], 'en' )['categories'], 'Exact English economy category' );
+same( [ 'Débats', 'Économie' ], DebatePortal::filters( [ 'section' => 'economy' ], 'fr' )['categories'], 'Canonical economy filter in French' );
 same( [ 'Debates', 'Custom category' ], DebatePortal::filters( [ 'section' => 'Custom category' ], 'en' )['categories'], 'Additional local categories' );
 $collator = new Collator( 'fr' );
 same( '', DebatePortal::selectTopic( [], '', $collator ), 'Keep debates without topic' );

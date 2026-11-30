@@ -1,23 +1,15 @@
 {
-	"planning": {
-		"fr": "Aménagement",
-		"en": "Planning"
-	},
 	"culture": {
 		"fr": "Culture",
 		"en": "Culture"
-	},
-	"law": {
-		"fr": "Droit",
-		"en": "Law"
 	},
 	"ecology": {
 		"fr": "Écologie",
 		"en": "Ecology"
 	},
-	"economics": {
+	"economy": {
 		"fr": "Économie",
-		"en": "Economics"
+		"en": "Economy"
 	},
 	"education": {
 		"fr": "Éducation",
@@ -31,13 +23,25 @@
 		"fr": "Géopolitique",
 		"en": "Geopolitics"
 	},
+	"health": {
+		"fr": "Santé",
+		"en": "Health"
+	},
 	"history": {
 		"fr": "Histoire",
 		"en": "History"
 	},
+	"law": {
+		"fr": "Droit",
+		"en": "Law"
+	},
 	"philosophy": {
 		"fr": "Philosophie",
 		"en": "Philosophy"
+	},
+	"planning": {
+		"fr": "Aménagement",
+		"en": "Planning"
 	},
 	"politics": {
 		"fr": "Politique",
@@ -50,10 +54,6 @@
 	"religion-and-spirituality": {
 		"fr": "Religion et spiritualité",
 		"en": "Religion and spirituality"
-	},
-	"health": {
-		"fr": "Santé",
-		"en": "Health"
 	},
 	"science": {
 		"fr": "Science",
