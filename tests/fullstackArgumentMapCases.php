@@ -2,6 +2,7 @@
 
 use MediaWiki\Api\ApiMain;
 use MediaWiki\Extension\DebatePHP\I18n;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Request\FauxRequest;
 use Wikimedia\ScopedCallback;
 use MediaWiki\MediaWikiServices;
@@ -12,6 +13,7 @@ function fsArgumentMapCases(): void {
 	fsRetiredArgumentMapFixtures();
 	fsNativeArgumentMapCases();
 	fsArgumentMapRedirectCases();
+	fsArgumentMapBatchIdentityCases();
 	fsNativeArgumentMapBenchmark();
 }
 
@@ -531,4 +533,91 @@ function fsNativeArgumentMapBenchmark(): void {
 	}
 	same($before, fsStored($title->getPrefixedText()), 'Benchmark leaves semantic data unchanged');
 	echo "OK: real native map benchmark\n";
+}
+
+
+/** Real PRIMARY visibility parity and paired dependency lookup timings. */
+function fsArgumentMapBatchIdentityCases(): void {
+	$services = MediaWikiServices::getInstance();
+	$titles = [];
+	for ($i = 1; $i <= 40; $i++) {
+		$name = 'Template:WD map batch dependency ' . $i;
+		fsSave($name, 'Batch dependency ' . $i);
+		$titles[] = Title::newFromText($name);
+	}
+	fsFlush();
+	$missing = Title::newFromText('Template:WD map batch missing');
+	$invalid = Title::newFromText('Special:Version');
+	$first = $titles[0];
+	$last = $titles[39];
+	$identity = AnonymousCacheSafety::forTitle($first);
+	check($identity !== null, 'Existing dependency is public');
+	$batch = AnonymousCacheSafety::forTitles([$first, $missing, $last, $first, $invalid]);
+	same([
+		['status' => 'public', 'identity' => $identity],
+		['status' => 'missing'],
+		['status' => 'public', 'identity' => AnonymousCacheSafety::forTitle($last)],
+		['status' => 'public', 'identity' => $identity],
+		['status' => 'not-public']
+	], $batch, 'Batch preserves ordering and duplicates and distinguishes invalid from missing');
+	same([], AnonymousCacheSafety::forTitles([]), 'No dependency lookup for an empty batch');
+
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$visibility = static function(int $flags) use ($db, $identity): void {
+		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
+			->where(['rev_id' => $identity['revisionId']])->caller(__METHOD__)->execute();
+	};
+	try {
+		foreach ([\MediaWiki\Revision\RevisionRecord::DELETED_USER,
+			\MediaWiki\Revision\RevisionRecord::DELETED_TEXT | \MediaWiki\Revision\RevisionRecord::DELETED_RESTRICTED] as $flags) {
+			$visibility($flags);
+			same(null, AnonymousCacheSafety::forTitle($first), 'Individual lookup rejects hidden revision');
+			$batch = AnonymousCacheSafety::forTitles([$missing, $first, $last]);
+			same('missing', $batch[0]['status'], 'Missing dependency is still missing');
+			same('not-public', $batch[1]['status'], 'Hidden dependency must never be treated as missing');
+			same('public', $batch[2]['status'], 'Unrelated public dependency remains readable');
+		}
+	} finally {
+		$visibility(0);
+	}
+	fsSave($missing->getPrefixedText(), 'Created dependency');
+	fsFlush();
+	same('public', AnonymousCacheSafety::forTitles([$missing])[0]['status'],
+		'Creation changes a missing dependency without a stale name cache');
+	fsSave($first->getPrefixedText(), 'Changed dependency');
+	fsFlush();
+	$changed = AnonymousCacheSafety::forTitles([$first])[0]['identity'];
+	check($changed['revisionId'] !== $identity['revisionId'] && $changed['fingerprint'] !== $identity['fingerprint'],
+		'Batch identity observes new revision');
+	same(AnonymousCacheSafety::forTitle($first), $changed, 'New identity agrees with individual check');
+
+	// Individual identity queries are the unchanged baseline. Pair them
+	// with batched lookups on the same database, not independent CI runs.
+	foreach ([3, 12, 40] as $size) {
+		$subset = array_slice($titles, 0, $size);
+		$times = ['individual' => [], 'batch' => []];
+		for ($round = 0; $round < 12; $round++) {
+			$results = [];
+			foreach ($round % 2 ? ['individual', 'batch'] : ['batch', 'individual'] as $mode) {
+				$start = hrtime(true);
+				$results[$mode] = $mode === 'individual'
+					? array_map(static fn(Title $title): array =>
+						['status' => 'public', 'identity' => AnonymousCacheSafety::forTitle($title)], $subset)
+					: AnonymousCacheSafety::forTitles($subset);
+				$times[$mode][] = (hrtime(true) - $start) / 1000000;
+			}
+			same($results['individual'], $results['batch'], 'Paired public identity lookups agree');
+		}
+		$stats = static function(array $samples): array {
+			sort($samples, SORT_NUMERIC);
+			return ['median_ms' => ($samples[5] + $samples[6]) / 2, 'p95_ms' => $samples[11]];
+		};
+		echo 'ARGUMENTMAP_DEPENDENCY_BATCH ' . json_encode([
+			'database' => $services->getMainConfig()->get('DBtype'), 'dependencies' => $size,
+			'individual' => $stats($times['individual']), 'batch' => $stats($times['batch']),
+			// Structural count, not a claim about all queries issued by permission hooks.
+			'individual_identity_selects' => $size, 'batch_identity_selects' => 1
+		], JSON_THROW_ON_ERROR) . "\n";
+	}
+	echo "OK: batched PRIMARY identity parity, missing, masked, duplicates and revision changes\n";
 }

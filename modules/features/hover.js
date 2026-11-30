@@ -139,10 +139,14 @@
 					wkEnsureLocalHoverWrapper( $wrap ).attr( 'aria-hidden', 'false' ).html( cached ).show();
 					return;
 				}
+				var active = map && WK.wkGetActiveMap( map.query );
+				if ( active ) {
+					showHover( map, active );
+					return;
+				}
 			}
 
-			wkHoverTimer = setTimeout( function () {
-				wkHoverTimer = 0;
+			function showHover( built, pending ) {
 
 				if ( myToken !== wkHoverToken ) return;
 				if ( !wkHoverCurrent || wkHoverCurrent[ 0 ] !== el ) return;
@@ -151,13 +155,11 @@
 
 				if ( !$wrap.hasClass( 'hover-map' ) ) WK.wkWarmI18nCaches();
 
-				var info = wkGetHoverTypeAndTpl( $wrap );
-				if ( !info ) return;
-
-				var $a = wkGetLinkNode( $wrap );
-				if ( !$a ) return;
-
-				var built = wkBuildHoverQuery( info, el, $a );
+				if ( !built ) {
+					var info = wkGetHoverTypeAndTpl( $wrap );
+					var $a = wkGetLinkNode( $wrap );
+					built = $a && wkBuildHoverQuery( info, el, $a );
+				}
 				if ( !built || !built.query || !built.key ) return;
 
 				var $local = wkEnsureLocalHoverWrapper( $wrap );
@@ -175,7 +177,7 @@
 
 				$local.hide().empty();
 
-				WK.wkParseWikitext( built.query, 'hover', { map: built.map } ).then( function ( html ) {
+				( pending || WK.wkParseWikitext( built.query, 'hover', { map: built.map } ) ).then( function ( html ) {
 					if ( myToken !== wkHoverToken ) return;
 					if ( !wkHoverCurrent || wkHoverCurrent[ 0 ] !== el ) return;
 					// An in-flight response belongs to the language and query at
@@ -192,6 +194,11 @@
 
 					$local.html( html ).show();
 				} ).catch( function () {} );
+			}
+
+			wkHoverTimer = setTimeout( function () {
+				wkHoverTimer = 0;
+				showHover( null, null );
 			}, 140 );
 		} );
 

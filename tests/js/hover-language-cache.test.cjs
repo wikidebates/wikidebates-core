@@ -15,7 +15,9 @@ async function fixture( t ) {
 	Object.defineProperty( el, 'offsetParent', { get: () => window.document.body } );
 	el.getBoundingClientRect = () => ( { top: 10, bottom: 30 } );
 	const oldSetTimeout = window.setTimeout.bind( window );
-	window.setTimeout = ( fn, delay, ...args ) => oldSetTimeout( fn, delay === 140 ? 0 : delay, ...args );
+	let holdHoverTimer = false;
+	window.setTimeout = ( fn, delay, ...args ) => oldSetTimeout( fn,
+		delay === 140 ? ( holdHoverTimer ? 60000 : 0 ) : delay, ...args );
 
 	let language = 'fr';
 	const get = window.mw.config.get;
@@ -35,6 +37,7 @@ async function fixture( t ) {
 	run( 'modules/features/hover.js' );
 	return {
 		...env, calls,
+		holdTimer: () => { holdHoverTimer = true; },
 		setLanguage: ( value ) => { language = value; },
 		enter: async () => { $( el ).trigger( 'mouseenter' ); await tick(); },
 		leave: () => $( el ).trigger( 'mouseleave' ),
@@ -209,4 +212,53 @@ test( 'maps reuse one shared cache immediately and expire after 60 seconds', asy
 	assert.equal( calls.length, 2, 'expired map is fetched again' );
 	await reply( 1, '<b>Fresh</b>' );
 	assert.match( contents(), /Fresh/ );
+} );
+
+
+test( 'reentering an active map displays the response without another hover delay', async ( t ) => {
+	const { calls, enter, leave, reply, contents, holdTimer } = await fixture( t );
+	await enter();
+	assert.equal( calls.length, 1 );
+	leave();
+	holdTimer();
+	await enter();
+	assert.equal( calls.length, 1, 'reentry cannot start a second request' );
+	await reply( 0, '<b>Already active</b>' );
+	assert.match( contents(), /Already active/, 'the active response is displayed before the held timer' );
+	leave();
+} );
+
+test( 'a quick hover over a new map still starts no request', async ( t ) => {
+	const { calls, enter, leave, holdTimer } = await fixture( t );
+	holdTimer();
+	await enter();
+	leave();
+	await tick();
+	assert.equal( calls.length, 0, 'new work still requires the dwell delay' );
+} );
+
+test( 'active map reuse is limited to the exact query and language', async ( t ) => {
+	const { calls, enter, leave, reply, contents, setLanguage, holdTimer } = await fixture( t );
+	await enter();
+	assert.equal( calls.length, 1 );
+	leave();
+	holdTimer();
+	setLanguage( 'en' );
+	await enter();
+	await reply( 0, '<b>Previous language</b>' );
+	assert.doesNotMatch( contents(), /Previous language/ );
+	assert.equal( calls.length, 1, 'a different language does not bypass the delay' );
+	leave();
+} );
+
+test( 'leaving the reentered map before its response still prevents insertion', async ( t ) => {
+	const { calls, enter, leave, reply, contents, holdTimer } = await fixture( t );
+	await enter();
+	leave();
+	holdTimer();
+	await enter();
+	leave();
+	assert.equal( calls.length, 1 );
+	await reply( 0, '<b>Late shared response</b>' );
+	assert.doesNotMatch( contents(), /Late shared response/ );
 } );

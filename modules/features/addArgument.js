@@ -9,13 +9,20 @@
 	}
 	const attach = document.getElementById( 'wk-addargument-attach' );
 	const create = document.getElementById( 'wk-addargument-create' );
+	const createWidget = create && create.closest( '.oo-ui-buttonInputWidget' );
+	const candidateTemplate = document.getElementById( 'wk-addargument-candidate-button' );
 	const reviewed = form.elements.reviewed;
+	const announcement = document.getElementById( 'wk-addargument-announcement' );
 	const api = new mw.Api();
 	const cache = new Map();
 	let timer = null;
 	let request = null;
+	let requestValue = '';
 	let generation = 0;
 	let composing = false;
+	// Avoid repeating requests and DOM writes for edits that do not change
+	// the trimmed query (for example a trailing space).
+	let lastValue = input.value.trim();
 
 	function stop() {
 		generation++;
@@ -39,20 +46,47 @@
 		return node;
 	}
 
+	function setCreateDisabled( disabled ) {
+		if ( !create ) {
+			return;
+		}
+		create.disabled = disabled;
+		create.tabIndex = disabled ? -1 : 0;
+		if ( createWidget ) {
+			createWidget.classList.toggle( 'oo-ui-widget-disabled', disabled );
+			createWidget.classList.toggle( 'oo-ui-widget-enabled', !disabled );
+			if ( disabled ) {
+				createWidget.setAttribute( 'aria-disabled', 'true' );
+				create.setAttribute( 'aria-disabled', 'true' );
+			} else {
+				createWidget.removeAttribute( 'aria-disabled' );
+				create.removeAttribute( 'aria-disabled' );
+			}
+		}
+	}
+
 	function setState( state ) {
 		form.dataset.state = state;
 		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
+		if ( createWidget ) {
+			createWidget.classList.toggle( 'oo-ui-flaggedElement-progressive', state !== 'similar' );
+			createWidget.classList.toggle( 'oo-ui-flaggedElement-primary', state !== 'similar' );
+		}
 	}
 
 	function status( state ) {
 		setState( state );
+		const title = state === 'idle' ? '' : message( state );
+		if ( announcement && announcement.textContent !== title ) {
+			announcement.textContent = title;
+		}
 		if ( state === 'idle' ) {
 			results.replaceChildren();
 			return;
 		}
 		const panel = element( 'div', 'wk-addargument__status' );
 		panel.dataset.state = state;
-		panel.appendChild( element( 'p', 'wk-addargument__status-title', message( state ) ) );
+		panel.appendChild( element( 'p', 'wk-addargument__status-title', title ) );
 		if ( [ 'exact', 'similar', 'no-results', 'search-failed' ].includes( state ) ) {
 			panel.appendChild( element( 'p', 'wk-addargument__status-detail', message( state + '-detail' ) ) );
 		}
@@ -63,9 +97,7 @@
 		if ( reviewed ) {
 			reviewed.value = data.searchAvailable ? value : '';
 		}
-		if ( create ) {
-			create.disabled = data.status !== 'missing';
-		}
+		setCreateDisabled( data.status !== 'missing' );
 		status( data.status === 'exact' ? ( data.exact ? 'exact' : 'self' ) :
 			data.status === 'occupied' ? 'occupied' :
 			data.status === 'invalid-title' ? 'invalid-title' :
@@ -78,15 +110,22 @@
 				const li = element( 'li', 'wk-addargument__candidate' );
 				const a = element( 'a', 'wk-addargument__candidate-title', item.title );
 				a.href = mw.util.getUrl( item.title );
+				a.target = '_blank';
+				a.rel = 'noopener';
+				const label = mw.msg( 'wikidebates-addargument-consult-label', item.title );
+				a.setAttribute( 'aria-label', label );
+				a.title = label;
 				li.appendChild( a );
-				if ( attach && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
-					const button = element( 'button', 'wk-addargument__button wk-addargument__button--candidate', message( 'attach' ) );
+				if ( attach && candidateTemplate && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
+					const widget = candidateTemplate.content.firstElementChild.cloneNode( true );
+					const button = widget.querySelector( 'button' );
+					widget.classList.toggle( 'oo-ui-flaggedElement-primary', Boolean( data.exact ) );
 					button.type = 'submit';
-					button.setAttribute( 'form', attach.id );
 					button.name = 'child';
+					button.setAttribute( 'form', attach.id );
 					button.value = item.selection;
 					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
-					li.appendChild( button );
+					li.appendChild( widget );
 				}
 				list.appendChild( li );
 			} );
@@ -94,35 +133,46 @@
 		}
 	}
 
-	function search() {
-		stop();
+	function search( manual = false ) {
 		const value = input.value.trim();
+		if ( !manual && value === lastValue ) {
+			return;
+		}
+		lastValue = value;
+		// An explicit search can skip the debounce or refresh a completed result,
+		// but must not duplicate a request already running for the same title.
+		if ( manual && request && requestValue === value ) {
+			return;
+		}
+		stop();
+		if ( manual ) {
+			cache.delete( value );
+		}
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
-		if ( create ) {
-			create.disabled = value === '';
-		}
+		setCreateDisabled( value === '' || composing );
 		if ( attach ) {
 			attach.elements.q.value = value;
 		}
 		// Never leave actionable candidates from the previous title visible.
-		status( 'idle' );
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
 		if ( composing || !value ) {
+			status( 'idle' );
 			return;
 		}
-		if ( value.length < 15 || words.length < 3 ) {
+		if ( !manual && ( value.length < 15 || words.length < 3 ) ) {
 			status( 'short' );
 			return;
 		}
+		if ( cache.has( value ) ) {
+			render( cache.get( value ), value );
+			return;
+		}
+		status( 'searching' );
 		const current = generation;
-		timer = setTimeout( () => {
-			if ( cache.has( value ) ) {
-				render( cache.get( value ), value );
-				return;
-			}
-			status( 'searching' );
+		const run = () => {
+			requestValue = value;
 			request = api.get( {
 				action: 'wikidebatesargumentcandidates',
 				parent: form.elements.parent.value,
@@ -153,14 +203,20 @@
 					status( 'search-failed' );
 				}
 			} );
-		}, 700 );
+		};
+		if ( manual ) {
+			run();
+		} else {
+			timer = setTimeout( run, 700 );
+		}
 	}
-	if ( create && !input.value.trim() ) {
-		create.disabled = true;
+	if ( !input.value.trim() ) {
+		setCreateDisabled( true );
 	}
 	input.addEventListener( 'compositionstart', () => {
 		composing = true;
 		stop();
+		setCreateDisabled( true );
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
@@ -168,11 +224,24 @@
 	} );
 	input.addEventListener( 'compositionend', () => {
 		composing = false;
+		lastValue = null;
 		search();
 	} );
-	input.addEventListener( 'input', search );
-	// The explicit form submission works without JS and checks short titles.
-	form.addEventListener( 'submit', stop );
+	input.addEventListener( 'input', () => search() );
+	// Keep the native GET creation handoff and POST attachment untouched.
+	// Without JS the search button still performs the original GET request.
+	form.addEventListener( 'submit', ( event ) => {
+		if ( composing ) {
+			event.preventDefault();
+			return;
+		}
+		if ( create && event.submitter === create ) {
+			stop();
+			return;
+		}
+		event.preventDefault();
+		search( true );
+	} );
 	if ( attach ) {
 		attach.addEventListener( 'submit', stop );
 	}
