@@ -57,14 +57,13 @@ class RecentDebateChanges {
 				return $items;
 			}
 
+			// Recheck public page and revision access even on a warm data cache.
+			$items = self::applyPublicRevisionVisibility( $items );
 			if ( !$items ) {
 				return '<div class="aucun-contenu">'
 					. htmlspecialchars( self::msg( 'wikidebates-recent-changes-none' ) )
 					. '</div>';
 			}
-
-			// Recheck visible revision fields even when data was cached before RevDel.
-			$items = self::applyPublicRevisionVisibility( $items );
 
 			$out = [];
 			$out[] = '<ul class="onglet-externe">';
@@ -153,7 +152,7 @@ class RecentDebateChanges {
 	private static function fetchRecentChanges( string $debatePage, int $limit ): array|string {
 		$title = Title::newFromText( $debatePage );
 
-		if ( !$title ) {
+		if ( !$title || !$title->canExist() || $title->isExternal() ) {
 			return self::makeError( 'wikidebates-recent-changes-error-invalid-title' );
 		}
 		if ( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) ) {
@@ -161,6 +160,12 @@ class RecentDebateChanges {
 		}
 
 		$services = MediaWikiServices::getInstance();
+		// The result is public even when requested by a privileged visitor.
+		if ( !$services->getPermissionManager()->userCan(
+			'read', $services->getUserFactory()->newAnonymous(), $title
+		) ) {
+			return [];
+		}
 		$cache = $services->getMainWANObjectCache();
 		$key = $cache->makeKey(
 			'wikidebates', 'recent-debate-changes', 'v2',
@@ -336,36 +341,56 @@ class RecentDebateChanges {
 	}
 
 	/**
-	 * A non-cacheable primary DB read prevents an already-cached author or
-	 * edit summary from leaking after RevisionDelete (including suppression).
-	 * Apply PUBLIC visibility even for admins because the output is shared.
-	 * Missing rows and DB errors must fail closed.
+	 * Cached rows can outlive moves, deletion, read restrictions and RevisionDelete.
+	 * Recheck the PRIMARY page identity and public access before displaying any row.
+	 * Keep metadata-only revision suppression separate from hidden source text.
 	 */
 	private static function applyPublicRevisionVisibility( array $items ): array {
+		if ( !$items ) { return []; }
 		$revisionIds = array_values( array_unique( array_filter( array_map(
 			static fn( array $item ): int => (int)( $item['revision_id'] ?? 0 ), $items
 		) ) ) );
+		if ( !$revisionIds ) { return []; }
+		$services = MediaWikiServices::getInstance();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
 		$visibility = [];
 		try {
-			if ( $revisionIds ) {
-				$dbw = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-				$res = $dbw->newSelectQueryBuilder()
-					->select( [ 'rev_id', 'rev_deleted' ] )
-					->from( 'revision' )
-					->where( [ 'rev_id' => $revisionIds ] )
-					->caller( __METHOD__ )
-					->fetchResultSet();
-				foreach ( $res as $row ) {
-					$visibility[(int)$row->rev_id] = (int)$row->rev_deleted;
+			$dbw = $services->getConnectionProvider()->getPrimaryDatabase();
+			$res = $dbw->newSelectQueryBuilder()
+				->select( [ 'rev_id', 'rev_deleted', 'page_id', 'page_namespace',
+					'page_title', 'page_latest', 'page_touched', 'page_is_redirect' ] )
+				->from( 'revision' )
+				->join( 'page', null, 'page_id = rev_page' )
+				->where( [ 'rev_id' => $revisionIds ] )
+				->caller( __METHOD__ )
+				->fetchResultSet();
+			foreach ( $res as $row ) {
+				// Semantic membership and breadcrumbs derive from the source text.
+				if ( (int)$row->rev_deleted & RevisionRecord::DELETED_TEXT ) {
+					continue;
 				}
+				$title = Title::newFromRow( $row );
+				if ( !$title || $title->getArticleID() !== (int)$row->page_id ||
+					!$permissions->userCan( 'read', $anonymous, $title ) ) {
+					continue;
+				}
+				$visibility[(int)$row->rev_id] = [
+					'title' => $title->getPrefixedText(), 'flags' => (int)$row->rev_deleted
+				];
 			}
 		} catch ( \Throwable $e ) {
 			wfDebugLog( 'Wikidebates', 'Revision visibility lookup failed: ' . get_class( $e ) );
+			return [];
 		}
 
-		foreach ( $items as &$item ) {
-			$revisionId = (int)( $item['revision_id'] ?? 0 );
-			$flags = $visibility[$revisionId] ?? ( RevisionRecord::DELETED_USER | RevisionRecord::DELETED_COMMENT );
+		$public = [];
+		foreach ( $items as $item ) {
+			$visible = $visibility[(int)( $item['revision_id'] ?? 0 )] ?? null;
+			if ( !$visible || $visible['title'] !== $item['title'] ) {
+				continue;
+			}
+			$flags = $visible['flags'];
 			if ( $flags & RevisionRecord::DELETED_USER ) {
 				$item['user_page'] = '';
 				$item['user_label'] = self::msg( 'wikidebates-recent-changes-hidden-author' );
@@ -373,9 +398,16 @@ class RecentDebateChanges {
 			if ( $flags & RevisionRecord::DELETED_COMMENT ) {
 				$item['summary'] = '';
 			}
+			if ( $item['argument_concerne'] !== '' ) {
+				$related = Title::newFromText( $item['argument_concerne'] );
+				if ( !$related || !$related->canExist() || $related->isExternal() ||
+					!$permissions->userCan( 'read', $anonymous, $related ) ) {
+					$item['argument_concerne'] = '';
+				}
+			}
+			$public[] = $item;
 		}
-		unset( $item );
-		return $items;
+		return $public;
 	}
 
 	private static function fetchBreadcrumbsBySubjectIds( $dbr, array $subjectIds, array $breadcrumbPropertyIds ): array {
