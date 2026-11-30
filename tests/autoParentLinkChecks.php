@@ -113,3 +113,26 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 }
 same( null, AutoParentLink::supportedConfig( 'de' ), 'Unsupported schema does not guess French names' );
 echo "OK: shared parent link plans for all eight supported relations\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	foreach ( $config['types'] as $type => $relation ) {
+		$field = $relation['parameter'];
+		$root = $relation['parentTemplate'];
+		$template = $relation['template'];
+		$base = '{{' . $root . '|' . $field . '=';
+		$block = '{{' . $template . '|page=Child|'
+			. $config['childDisplayTitleParam'] . '=Other label}}';
+		same( [ 'Child' ], AutoParentLink::relationTargets( $base . $block . '}}', $type, $config ),
+			'Read actual target, not displayed label: ' . $type );
+		same( [ 'Child' ], AutoParentLink::relationTargets( $base . '<!-- ignored -->' . $block . '}}', $type, $config ),
+			'Comments are not edges: ' . $type );
+		same( [], AutoParentLink::relationTargets( $base . '}}', $type, $config ), 'Empty relation' );
+		foreach ( [ '{{Other|page=Child}}', '{{#if:1|' . $block . '}}', 'unverified ' . $block,
+			'{{' . $template . '|page={{Dynamic}}}}', '{{' . $template . '|page=}}' ] as $bad ) {
+			same( null, AutoParentLink::relationTargets( $base . $bad . '}}', $type, $config ),
+				'Unknown or dynamic edge refused' );
+		}
+	}
+}
+echo "OK: literal graph relations share the insertion contract\n";

@@ -425,10 +425,8 @@
 	"wikidebates-debate-portal-invalid-filter": "Invalid debate portal filter.",
 	"wikidebates-debate-portal-unavailable": "The debate portal is temporarily unavailable.",
 	"wikidebates-debate-portal-topic-label": "Topic",
-	"wikidebates-debate-portal-topic-separator": ":"
-,
+	"wikidebates-debate-portal-topic-separator": ":",
 	"addargument": "Add an argument",
-	"wikidebates-addargument-preview": "Search preview: no page will be created or edited.",
 	"wikidebates-addargument-title": "Argument title",
 	"wikidebates-addargument-parent": "Parent page: $1",
 	"wikidebates-addargument-context": "Relation: $1",
@@ -441,5 +439,15 @@
 	"wikidebates-addargument-occupied": "This title is already in use or cannot be verified.",
 	"wikidebates-addargument-similar": "Similar arguments",
 	"wikidebates-addargument-legacy": "Open the current form",
-	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument."
+	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument.",
+	"wikidebates-addargument-attach": "Add",
+	"wikidebates-addargument-attach-label": "Add the argument \"$1\" to the parent page",
+	"wikidebates-addargument-login": "Log in to attach an existing argument directly.",
+	"wikidebates-addargument-bad-token": "The session has expired or the request is invalid. Reload the page.",
+	"wikidebates-addargument-invalid-child": "The selected argument has changed or is no longer available. Search again.",
+	"wikidebates-addargument-cycle": "This addition would create a circular argument relationship.",
+	"wikidebates-addargument-graph-unverified": "The argument relationships could not be verified. No attachment was made.",
+	"wikidebates-addargument-busy": "Another attachment is in progress. Try again.",
+	"wikidebates-addargument-conflict": "The content or relationships changed during attachment. Search again.",
+	"wikidebates-addargument-edit-refused": "The attachment could not be saved."
 }

@@ -616,7 +616,9 @@
 				"wikidebates-addargument-search-failed",
 				"wikidebates-addargument-exact",
 				"wikidebates-addargument-occupied",
-				"wikidebates-addargument-similar"
+				"wikidebates-addargument-similar",
+				"wikidebates-addargument-attach",
+				"wikidebates-addargument-attach-label"
 			]
 		}
 	},

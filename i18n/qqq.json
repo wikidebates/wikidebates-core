@@ -425,10 +425,8 @@
 	"wikidebates-debate-portal-invalid-filter": "Error for an invalid category filter.",
 	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
 	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
-	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message."
-,
+	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message.",
 	"addargument": "Title of the AddArgument special page.",
-	"wikidebates-addargument-preview": "Notice that the unlisted search preview cannot edit pages.",
 	"wikidebates-addargument-title": "Label for the argument title input.",
 	"wikidebates-addargument-parent": "Parent page label. $1 is its title.",
 	"wikidebates-addargument-context": "Relation label. $1 is the localized relation name.",
@@ -441,5 +439,15 @@
 	"wikidebates-addargument-occupied": "Title is occupied or not verifiable; do not imply creation is possible.",
 	"wikidebates-addargument-similar": "Heading for lexical search results.",
 	"wikidebates-addargument-legacy": "Link to the historical argument title form.",
-	"wikidebates-addargument-invalid-title": "The input is not a valid main-namespace page title."
+	"wikidebates-addargument-invalid-title": "The input is not a valid main-namespace page title.",
+	"wikidebates-addargument-attach": "Button for attaching a selected existing argument to the parent page.",
+	"wikidebates-addargument-attach-label": "Accessible label for the attach button; $1 is the selected argument title.",
+	"wikidebates-addargument-login": "Notice for visitors without a registered session.",
+	"wikidebates-addargument-bad-token": "Error for an invalid POST, CSRF token or registered session.",
+	"wikidebates-addargument-invalid-child": "The selected argument identity or revision has changed or is no longer valid.",
+	"wikidebates-addargument-cycle": "Error when attaching the argument would create a circular relationship.",
+	"wikidebates-addargument-graph-unverified": "Error when the literal graph cannot be safely traversed within its limits.",
+	"wikidebates-addargument-busy": "The per-wiki attachment lock is currently held.",
+	"wikidebates-addargument-conflict": "The prepared parent text or graph is stale; the edit is refused.",
+	"wikidebates-addargument-edit-refused": "The normal MediaWiki edit pipeline refused or could not save the requested attachment."
 }

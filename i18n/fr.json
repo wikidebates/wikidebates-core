@@ -425,10 +425,8 @@
 	"wikidebates-debate-portal-invalid-filter": "Filtre du portail des débats invalide.",
 	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible.",
 	"wikidebates-debate-portal-topic-label": "Sujet",
-	"wikidebates-debate-portal-topic-separator": " :"
-,
+	"wikidebates-debate-portal-topic-separator": " :",
 	"addargument": "Ajouter un argument",
-	"wikidebates-addargument-preview": "Aperçu de la recherche : aucune page ne sera créée ni modifiée.",
 	"wikidebates-addargument-title": "Titre de l’argument",
 	"wikidebates-addargument-parent": "Page parente : $1",
 	"wikidebates-addargument-context": "Relation : $1",
@@ -441,5 +439,15 @@
 	"wikidebates-addargument-occupied": "Ce titre est déjà utilisé ou ne peut pas être vérifié.",
 	"wikidebates-addargument-similar": "Arguments similaires",
 	"wikidebates-addargument-legacy": "Ouvrir le formulaire actuel",
-	"wikidebates-addargument-invalid-title": "Ce titre ne peut pas être utilisé pour un argument."
+	"wikidebates-addargument-invalid-title": "Ce titre ne peut pas être utilisé pour un argument.",
+	"wikidebates-addargument-attach": "Ajouter",
+	"wikidebates-addargument-attach-label": "Ajouter l’argument « $1 » à la page parente",
+	"wikidebates-addargument-login": "Connectez-vous pour ajouter directement un argument existant.",
+	"wikidebates-addargument-bad-token": "La session a expiré ou la demande n’est pas valide. Rechargez la page.",
+	"wikidebates-addargument-invalid-child": "L’argument sélectionné a changé ou n’est plus disponible. Relancez la recherche.",
+	"wikidebates-addargument-cycle": "Cet ajout créerait une relation circulaire entre les arguments.",
+	"wikidebates-addargument-graph-unverified": "Impossible de vérifier les relations de cet argument. Aucun ajout n’a été effectué.",
+	"wikidebates-addargument-busy": "Un autre ajout est en cours. Réessayez.",
+	"wikidebates-addargument-conflict": "Le contenu ou les relations ont changé pendant l’ajout. Relancez la recherche.",
+	"wikidebates-addargument-edit-refused": "L’ajout n’a pas pu être enregistré."
 }

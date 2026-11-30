@@ -7,6 +7,7 @@
 	if ( !form || !input || !results ) {
 		return;
 	}
+	const attach = document.getElementById( 'wk-addargument-attach' );
 	const api = new mw.Api();
 	const cache = new Map();
 	let timer = null;
@@ -47,6 +48,16 @@
 				a.textContent = item.title;
 				a.href = mw.util.getUrl( item.title );
 				li.appendChild( a );
+				if ( attach && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
+					const button = document.createElement( 'button' );
+					button.type = 'submit';
+					button.setAttribute( 'form', attach.id );
+					button.name = 'child';
+					button.value = item.selection;
+					button.textContent = mw.msg( 'wikidebates-addargument-attach' );
+					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
+					li.append( ' ', button );
+				}
 				list.appendChild( li );
 			} );
 			results.appendChild( list );
@@ -56,6 +67,11 @@
 	function search() {
 		stop();
 		const value = input.value.trim();
+		if ( attach ) {
+			attach.elements.q.value = value;
+		}
+		// Never leave actionable candidates from the previous title visible.
+		results.replaceChildren();
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
 		if ( composing || value.length < 15 || words.length < 3 ) {
 			results.replaceChildren();
@@ -111,4 +127,7 @@
 	input.addEventListener( 'input', search );
 	// The explicit form submission works without JS and checks short titles.
 	form.addEventListener( 'submit', stop );
+	if ( attach ) {
+		attach.addEventListener( 'submit', stop );
+	}
 }() );

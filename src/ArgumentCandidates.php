@@ -43,7 +43,7 @@ final class ArgumentCandidates {
 		if ( $parentId < 1 || $config === null || !isset( $config['types'][$type] ) ) {
 			return null;
 		}
-		$page = $services->getWikiPageFactory()->newFromID( $parentId );
+		$page = $services->getWikiPageFactory()->newFromID( $parentId, IDBAccessObject::READ_LATEST );
 		if ( !$page ) {
 			return null;
 		}
@@ -57,40 +57,57 @@ final class ArgumentCandidates {
 			return null;
 		}
 		$template = TemplateSyntax::parse( $record['content']->getText() );
-		if ( $template === null || $template['name'] !== $config['types'][$type]['parentTemplate'] ) {
+		if ( $template === null || $template['start'] !== 0 ||
+			$template['name'] !== $config['types'][$type]['parentTemplate'] ) {
 			return null;
 		}
-		return [ 'title' => $title, 'config' => $config ];
+		return [ 'title' => $title, 'config' => $config ] + $record;
 	}
 
-	/** Resolve local redirects with a hard bound and recheck all read permissions. */
-	private static function argument( IContextSource $context, Title $title, array $config, int $flags ): ?Title {
+	/**
+	 * Resolve local redirects with a hard bound and recheck all read permissions.
+	 * Distinguish genuinely missing leaves from hidden, malformed or nonargument
+	 * pages; the latter cannot be treated as proof of an acyclic graph.
+	 */
+	public static function resolveArgument(
+		IContextSource $context, Title $title, array $config, int $flags
+	): array {
 		$visited = [];
 		for ( $i = 0; $i < 6; $i++ ) {
-			if ( isset( $visited[$title->getDBkey()] ) ) {
-				return null;
+			if ( isset( $visited[$title->getDBkey()] ) ||
+				!$context->getAuthority()->authorizeRead( 'read', $title ) ) {
+				return [ 'status' => 'invalid' ];
 			}
 			$visited[$title->getDBkey()] = true;
 			$record = self::read( $context, $title, $flags );
 			if ( $record === null ) {
-				return null;
+				return [ 'status' => $title->getArticleID( $flags ) === 0 ? 'missing' : 'invalid' ];
 			}
 			$target = $record['content']->getRedirectTarget();
 			if ( $target !== null ) {
 				if ( $target->isExternal() || $target->getNamespace() !== NS_MAIN || $target->getFragment() !== '' ) {
-					return null;
+					return [ 'status' => 'invalid' ];
 				}
 				$title = $target;
 				continue;
 			}
 			$template = TemplateSyntax::parse( $record['content']->getText() );
-			return $template && $template['name'] === $config['argumentTemplate'] ? $title : null;
+			if ( !$template || $template['start'] !== 0 || $template['name'] !== $config['argumentTemplate'] ) {
+				return [ 'status' => 'invalid' ];
+			}
+			return [ 'status' => 'argument', 'title' => $title ] + $record;
 		}
-		return null;
+		return [ 'status' => 'invalid' ];
 	}
 
-	private static function item( Title $title ): array {
-		return [ 'title' => $title->getPrefixedText(), 'url' => $title->getLocalURL() ];
+	private static function item( array $argument ): array {
+		$title = $argument['title'];
+		$revision = $argument['revision'];
+		return [
+			'title' => $title->getPrefixedText(),
+			'url' => $title->getLocalURL(),
+			'selection' => $revision->getPageId() . ':' . $revision->getId(),
+		];
 	}
 
 	/**
@@ -108,9 +125,9 @@ final class ArgumentCandidates {
 		$services = MediaWikiServices::getInstance();
 		if ( !$context->getAuthority()->authorizeRead( 'read', $title ) ||
 			$title->getArticleID( IDBAccessObject::READ_LATEST ) > 0 ) {
-			$exact = self::argument( $context, $title, $config, IDBAccessObject::READ_LATEST );
-			$result['status'] = $exact ? 'exact' : 'occupied';
-			if ( $exact && !$exact->equals( $parent['title'] ) ) {
+			$exact = self::resolveArgument( $context, $title, $config, IDBAccessObject::READ_LATEST );
+			$result['status'] = $exact['status'] === 'argument' ? 'exact' : 'occupied';
+			if ( $exact['status'] === 'argument' && !$exact['title']->equals( $parent['title'] ) ) {
 				$result['exact'] = self::item( $exact );
 			}
 			return $result;
@@ -140,11 +157,12 @@ final class ArgumentCandidates {
 					!ArgumentCategory::containsPage( $db, $candidate->getArticleID(), $category ) ) {
 					continue;
 				}
-				$argument = self::argument( $context, $candidate, $config, IDBAccessObject::READ_NORMAL );
-				if ( !$argument || $argument->equals( $parent['title'] ) || isset( $seen[$argument->getDBkey()] ) ) {
+				$argument = self::resolveArgument( $context, $candidate, $config, IDBAccessObject::READ_NORMAL );
+				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
+					isset( $seen[$argument['title']->getDBkey()] ) ) {
 					continue;
 				}
-				$seen[$argument->getDBkey()] = true;
+				$seen[$argument['title']->getDBkey()] = true;
 				$result['similar'][] = self::item( $argument );
 				if ( count( $result['similar'] ) >= self::LIMIT ) {
 					break;

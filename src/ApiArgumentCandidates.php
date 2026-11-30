@@ -14,6 +14,11 @@ final class ApiArgumentCandidates extends ApiBase {
 			$this->dieWithError( 'wikidebates-addargument-invalid-context', 'invalidcontext' );
 		}
 		$result = ArgumentCandidates::find( $this->getContext(), $params['q'], $parent );
+		if ( $result['exact'] === null ) {
+			unset( $result['exact'] );
+		}
+		\MediaWiki\Api\ApiResult::setArrayType( $result['similar'], 'array' );
+		\MediaWiki\Api\ApiResult::setIndexedTagName( $result['similar'], 'argument' );
 		$this->getResult()->addValue( null, $this->getModuleName(), $result );
 	}
 

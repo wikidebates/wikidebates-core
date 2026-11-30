@@ -397,6 +397,59 @@ class AutoParentLink {
 			[ 'status' => 'insert', 'text' => $newParentText ];
 	}
 
+	/**
+	 * Extract literal direct child targets for one relation using exactly the
+	 * same effective parameter and legacy displayed-title rules as insertion.
+	 * Null means the graph cannot safely be verified without evaluating wikitext.
+	 *
+	 * @return string[]|null
+	 */
+	public static function relationTargets( string $text, string $type, array $config ): ?array {
+		$map = $config['types'][$type] ?? null;
+		$root = self::parseTopLevelTemplate( $text );
+		if ( $map === null || $root === null || $root['start'] !== 0 ||
+			$root['name'] !== $map['parentTemplate'] || !self::hasLiteralParameterNames( $root['parts'] ) ) {
+			return null;
+		}
+		$value = self::getParameterValue( $root['parts'], $map['parameter'] );
+		if ( $value === null || $value === '' ) {
+			return [];
+		}
+		$templates = TemplateSyntax::literalTemplates( $value );
+		if ( $templates === null ) {
+			return null;
+		}
+		$expected = Title::newFromText( $map['template'], NS_TEMPLATE );
+		$targets = [];
+		foreach ( $templates as $template ) {
+			$name = Title::newFromText( $template['name'], NS_TEMPLATE );
+			if ( !$name || !$expected || !$name->equals( $expected ) ||
+				!self::hasLiteralParameterNames( $template['parts'] ) ) {
+				return null;
+			}
+			$target = self::getParameterValue( $template['parts'], $config['childPageParam'] );
+			if ( $target === null ) {
+				$target = self::getParameterValue( $template['parts'], $config['childDisplayTitleParam'] );
+			}
+			if ( $target === null || $target === '' || !Title::newFromText( $target, NS_MAIN ) ||
+				strpbrk( $target, '{}[]|<>#' ) !== false ) {
+				return null;
+			}
+			$targets[] = $target;
+		}
+		return $targets;
+	}
+
+	private static function hasLiteralParameterNames( array $parts ): bool {
+		foreach ( array_slice( $parts, 1 ) as $part ) {
+			$equals = self::findTopLevelEquals( $part );
+			if ( $equals === null || strpbrk( substr( $part, 0, $equals ), '{}[]<>' ) !== false ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private static function getWikiConfig(): array {
 		$lang = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 

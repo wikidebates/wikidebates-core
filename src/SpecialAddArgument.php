@@ -4,10 +4,11 @@ namespace MediaWiki\Extension\Wikidebates;
 
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
+use MediaWiki\Session\CsrfTokenSet;
 use MediaWiki\SpecialPage\UnlistedSpecialPage;
 use MediaWiki\Title\Title;
 
-/** Unlisted read-only preview; existing creation links are deliberately untouched. */
+/** Unlisted unified search and attachment; historical creation links are not switched yet. */
 final class SpecialAddArgument extends UnlistedSpecialPage {
 	public function __construct() {
 		parent::__construct( 'AddArgument', 'edit' );
@@ -22,13 +23,31 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$request = $this->getRequest();
 		$parentId = $request->getInt( 'parent' );
 		$type = $request->getText( 'relation' );
+		$notice = '';
+		if ( $request->wasPosted() && $request->getText( 'intent' ) === 'attach' ) {
+			$attachment = ArgumentAttachment::attach(
+				$this->getContext(), $parentId, $type, $request->getText( 'child' ), $request->getText( 'wpEditToken' )
+			);
+			if ( in_array( $attachment['status'], [ 'attached', 'already-linked' ], true ) ) {
+				$out->redirect( $attachment['parent']['title']->getLocalURL(), '303' );
+				return;
+			}
+			$notice = Html::element( 'p', [ 'class' => 'error', 'role' => 'alert' ],
+				$this->msg( 'wikidebates-addargument-' . $attachment['status'] )->text() );
+			if ( isset( $attachment['detail'] ) ) {
+				$notice .= Html::element( 'p', [], $attachment['detail'] );
+			}
+		}
 		$parent = ArgumentCandidates::parent( $this->getContext(), $parentId, $type );
 		if ( $parent === null ) {
 			$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-invalid-context' )->text() ) );
 			return;
 		}
 		$query = trim( $request->getText( 'q' ) );
-		$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-preview' )->text() ) );
+		$out->addHTML( $notice );
+		if ( !$this->getUser()->isRegistered() ) {
+			$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-login' )->text() ) );
+		}
 		$out->addHTML( Html::element( 'p', [],
 			$this->msg( 'wikidebates-addargument-parent', $parent['title']->getPrefixedText() )->text() ) );
 		$out->addHTML( Html::element( 'p', [], $this->msg( 'wikidebates-addargument-context', $type )->text() ) );
@@ -44,6 +63,14 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$out->addHTML( Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
 		], $fields ) );
+		if ( $this->getUser()->isRegistered() ) {
+			$token = ( new CsrfTokenSet( $request ) )->getToken()->toString();
+			$out->addHTML( Html::rawElement( 'form', [
+				'id' => 'wk-addargument-attach', 'method' => 'post', 'action' => $this->getPageTitle()->getLocalURL(),
+			], Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
+				. Html::hidden( 'intent', 'attach' ) . Html::hidden( 'wpEditToken', $token )
+				. Html::hidden( 'q', $query ) ) );
+		}
 		$results = $query === '' ? '' : $this->results( ArgumentCandidates::find( $this->getContext(), $query, $parent ) );
 		$out->addHTML( Html::rawElement( 'div', [ 'id' => 'wk-addargument-results', 'aria-live' => 'polite' ], $results ) );
 
@@ -71,7 +98,15 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		if ( $items ) {
 			$list = '';
 			foreach ( $items as $item ) {
-				$list .= Html::rawElement( 'li', [], Html::element( 'a', [ 'href' => $item['url'] ], $item['title'] ) );
+				$link = Html::element( 'a', [ 'href' => $item['url'] ], $item['title'] );
+				if ( $this->getUser()->isRegistered() ) {
+					$link .= ' ' . Html::element( 'button', [
+						'type' => 'submit', 'form' => 'wk-addargument-attach', 'name' => 'child',
+						'value' => $item['selection'],
+						'aria-label' => $this->msg( 'wikidebates-addargument-attach-label', $item['title'] )->text(),
+					], $this->msg( 'wikidebates-addargument-attach' )->text() );
+				}
+				$list .= Html::rawElement( 'li', [], $link );
 			}
 			$html .= Html::rawElement( 'ul', [], $list );
 		}
