@@ -134,6 +134,7 @@ $quote = '{{#argument:render|lang=en|quotes=Quote⟬⟬⟬Author⟬⟬⟬Article
 $cases[] = ['title' => 'WD FS repeated quotes', 'text' => $quote . $quote];
 $results = [];
 $nativeMapProjectionStudy = [];
+$nativeMapProjections = [];
 foreach ($cases as $case) {
 	$seoSameDay = ($case['name'] ?? '') === 'argument init-today';
 	if ($seoSameDay) {
@@ -183,24 +184,16 @@ foreach ($cases as $case) {
 				$report['missing_map_dependency_migrations'][] = $row['name'];
 			}
 			$projection = $GLOBALS['wdMapProjectionObservation'];
-			$properties = $row['variants'][$mode]['semantic_snapshot']['properties'];
-			$candidate = $projection['status'] === 'candidate' ?
-				fsArgumentMapProjectionOracle($projection['data']) : $projection;
-			foreach (ArgumentMapStorageStudy::inspect($properties) as $observation) {
-				$status = ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation);
-				$nativeMapProjectionStudy[$status] = ($nativeMapProjectionStudy[$status] ?? 0) + 1;
-				check(in_array($status, ['exact', 'strip-markers', 'multiple-or-no-native-call'], true),
-					'Actual native map projection differs: ' . $row['name'] . ' / ' . $status);
-				if ($status !== 'exact') {
-					echo 'ARGUMENT_MAP_NATIVE_PROJECTION_EXCEPTION ' . json_encode(
-						['case' => $row['name'], 'status' => $status], JSON_THROW_ON_ERROR) . "\n";
-				}
-			}
+			$nativeMapProjections[$row['name']] = $projection;
+			$status = $projection['status'];
+			$nativeMapProjectionStudy[$status] = ($nativeMapProjectionStudy[$status] ?? 0) + 1;
+			fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
 		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
 		unset($before['milliseconds'], $after['milliseconds']);
+		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys());
 		same($before, $after, 'Exact native before/after HTML, JSON-LD, semantics, variables and dependencies: ' . $row['name']);
 	}
 	if (str_contains($row['name'], 'semantic parent graph')) {
@@ -213,7 +206,7 @@ foreach ($cases as $case) {
 
 same(4, count($report['missing_map_dependency_migrations'] ?? []), 'All four known intentional missing-map dependency additions verified');
 $report['argument_map_native_projection'] = $nativeMapProjectionStudy;
-check(($nativeMapProjectionStudy['exact'] ?? 0) >= 119, 'Real native projection covers the previously certified corpus');
+check(($nativeMapProjectionStudy['candidate'] ?? 0) >= 119, 'Real native projection covers the previously certified corpus');
 echo 'ARGUMENT_MAP_NATIVE_PROJECTION ' . json_encode($nativeMapProjectionStudy, JSON_THROW_ON_ERROR) . "\n";
 
 // Save actual rendered Debate/Argument pages, then compare their SQLStore data.
@@ -240,61 +233,12 @@ foreach ($cases as $index => $case) {
 			}
 		}
 		$stored = fsStored($case['title']);
+		if (!$isBefore) {
+			fsAssertNoRetiredMapFields($stored, $name . '/persisted');
+		}
 		same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
 		$results[$index]['variants'][$mode]['stored_semantics'] = $stored;
 		$persisted++;
-	}
-}
-// Diagnostic experiment: compare the full corpus before changing any producer.
-require_once __DIR__ . '/argumentMapStorageStudy.php';
-$mapStudy = [];
-$storedMapStudy = [];
-foreach ($results as $row) {
-	$variant = $row['variants']['optimized'];
-	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
-		ArgumentMapStorageStudy::tally($mapStudy, $observation);
-		if ($observation['status'] !== 'exact') {
-			echo 'ARGUMENT_MAP_STORAGE_DIFFERENCE ' . json_encode(
-				['case' => $row['name']] + $observation, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-		}
-	}
-	if (isset($variant['stored_semantics'])) {
-		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
-			ArgumentMapStorageStudy::tally($storedMapStudy, $observation);
-		}
-	}
-}
-check(($mapStudy['observations'] ?? 0) > 0 && ($storedMapStudy['observations'] ?? 0) > 0,
-	'Storage experiment inspected both parsed and persisted maps');
-same(['map-property-fr', 'map-property-en', 'native-map-call', 'legacy-map-module', 'map-api'],
-	ArgumentMapStorageStudy::sourceSignals("{{#show:X|?Carte_des_arguments}}\nArgument<!-- split --> map\n{{#argumentmap:render|X}}\nModule:ArgumentMap\nwikidebatesargumentmap"),
-	'Inventory detects literal names and split spellings');
-$report['argument_map_storage_study'] = ['parsed' => $mapStudy, 'persisted' => $storedMapStudy];
-echo 'ARGUMENT_MAP_STORAGE_STUDY ' . json_encode($report['argument_map_storage_study'],
-	JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-// Diagnostic: derive the map from literal source; SMW remains only the oracle.
-$sourceStudy = ['statuses' => [], 'stored_statuses' => []];
-foreach ($results as $index => $row) {
-	$variant = $row['variants']['optimized'];
-	$candidate = ArgumentMapStorageStudy::fromSource(fsSource($cases[$index]['text']),
-		$services->getContentLanguage()->getCode());
-	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
-		$status = ArgumentMapStorageStudy::compareSource($variant['semantic_snapshot']['properties'], $candidate, $observation);
-		$sourceStudy['statuses'][$status] = ($sourceStudy['statuses'][$status] ?? 0) + 1;
-		if ($status !== 'exact') {
-			echo 'ARGUMENT_MAP_SOURCE_DIFFERENCE ' . json_encode(['case' => $row['name'], 'status' => $status],
-				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-		}
-	}
-	if (isset($variant['stored_semantics'])) {
-		$revision = $services->getRevisionLookup()->getRevisionByTitle(Title::newFromText($row['title']));
-		$content = $revision?->getContent(\MediaWiki\Revision\SlotRecord::MAIN, \MediaWiki\Revision\RevisionRecord::FOR_PUBLIC);
-		check($content instanceof \MediaWiki\Content\TextContent, 'Read actual stored public source');
-		$actual = ArgumentMapStorageStudy::fromSource($content->getText(), $services->getContentLanguage()->getCode());
-		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
-			$status = ArgumentMapStorageStudy::compareSource($variant['stored_semantics']['properties'], $actual, $observation);
-			$sourceStudy['stored_statuses'][$status] = ($sourceStudy['stored_statuses'][$status] ?? 0) + 1;
-		}
 	}
 }
 $literal = ArgumentMapStorageStudy::fromSource('{{Débat|arguments-pour={{Argument pour|page=Page A|titre-affiché=Titre A}}{{Argument pour|page=Page B|titre-affiché=0}}|arguments-contre=}}', 'fr');
@@ -309,38 +253,25 @@ same('multiple-or-unparsed-root', ArgumentMapStorageStudy::fromSource(
 same(['lists-fr', 'lists-en'], ArgumentMapStorageStudy::sourceSignals(
 	'?Liste_des_arguments_pour|?Liste des justifications|?Pro list|?Objection_list'),
 	'Inventory includes all list property families');
-$report['argument_map_source_study'] = $sourceStudy;
-echo 'ARGUMENT_MAP_SOURCE_STUDY ' . json_encode($sourceStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-// Use the actual MediaWiki preprocessor, with intercepted native map builders.
-require_once __DIR__ . '/argumentMapPreprocessStudy.php';
-$preprocessStudy = ['statuses' => [], 'stored_statuses' => []];
+// Compare the native projection with the separately intercepted preprocessor on the corpus.
+$projectionChecks = 0;
 foreach ($results as $index => $row) {
-	$variant = $row['variants']['optimized'];
+	$projection = $nativeMapProjections[$row['name']];
+	if ($projection['status'] !== 'candidate') {
+		continue;
+	}
 	$title = Title::newFromText($row['title']);
 	$revision = $services->getRevisionLookup()->getRevisionByTitle($title);
 	check($revision && $revision->getId(), 'Preprocessor comparison has a revision');
 	$candidate = fsArgumentMapPreprocess($cases[$index]['text'], $title, $revision->getId());
-	foreach (ArgumentMapStorageStudy::inspect($variant['semantic_snapshot']['properties']) as $observation) {
-		$status = ArgumentMapStorageStudy::compareSource($variant['semantic_snapshot']['properties'], $candidate, $observation);
-		$preprocessStudy['statuses'][$status] = ($preprocessStudy['statuses'][$status] ?? 0) + 1;
-		if ($status !== 'exact') {
-			echo 'ARGUMENT_MAP_PREPROCESS_DIFFERENCE ' . json_encode(['case' => $row['name'], 'status' => $status],
-				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-		}
-	}
-	if (isset($variant['stored_semantics'])) {
-		$before = fsStored($title->getPrefixedText());
-		$actual = fsArgumentMapPreprocessStored($title);
-		foreach (ArgumentMapStorageStudy::inspect($variant['stored_semantics']['properties']) as $observation) {
-			$status = ArgumentMapStorageStudy::compareSource($variant['stored_semantics']['properties'], $actual, $observation);
-			$preprocessStudy['stored_statuses'][$status] = ($preprocessStudy['stored_statuses'][$status] ?? 0) + 1;
-		}
-		same($before, fsStored($title->getPrefixedText()), 'Source projection does not persist semantic values');
-	}
+	same('candidate', $candidate['status'], 'Previously certified native source remains portable: ' . $row['name']);
+	same($projection['data'], $candidate['structured'], 'Full renderer and intercepted native lists agree: ' . $row['name']);
+	$projectionChecks++;
 }
-$preprocessStudy['benchmark'] = fsArgumentMapPreprocessBenchmark();
-$report['argument_map_preprocess_study'] = $preprocessStudy;
-echo 'ARGUMENT_MAP_PREPROCESS_STUDY ' . json_encode($preprocessStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+check($projectionChecks >= 119, 'Native list parity exercised on the certified corpus');
+$report['argument_map_retirement'] = ['parsed_cases' => count($results), 'persisted_cases' => $persisted,
+	'projection_comparisons' => $projectionChecks];
+echo 'ARGUMENT_MAP_RETIREMENT ' . json_encode($report['argument_map_retirement'], JSON_THROW_ON_ERROR) . "\n";
 // Compare compact and existing native page caches using the same isolated DB backend.
 require_once __DIR__ . '/argumentMapCacheStudy.php';
 $report['argument_map_cache_study'] = fsArgumentMapCacheStudy();

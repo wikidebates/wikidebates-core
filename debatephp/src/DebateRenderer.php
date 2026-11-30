@@ -10,7 +10,6 @@ class DebateRenderer {
 
 	protected Context $context;
 	protected $ITEM_SEP;
-	protected $FIELD_SEP;
 	protected array $ARGUMENT_WARNING_BANNER_KEYS;
 	protected array $ARGUMENT_WARNING_LOOKUPS;
 	protected array $PROGRESS_BANNER_KEYS;
@@ -21,7 +20,6 @@ class DebateRenderer {
 	public function __construct(Context $context) {
 		$this->context = $context;
 		$this->ITEM_SEP = '⟭';
-		$this->FIELD_SEP = '⟬';
 		$this->ARGUMENT_WARNING_BANNER_KEYS = ['displayed_title_too_long', 'displayed_title_unclear', 'displayed_title_disadvantageous'];
 		$this->ARGUMENT_WARNING_LOOKUPS = [];
 		$this->PROGRESS_BANNER_KEYS = ['progress_under_construction', 'progress_draft'];
@@ -214,24 +212,14 @@ class DebateRenderer {
 	/** @param list<array{page:string,title:string,warnings:string}> $items */
 	protected function wkBuildArgumentData(array $items = [], $lang = null, $kind = null): array {
 		$idPrefix = $kind === 'pro' ? 'Pro_argument_' : 'Con_argument_';
-		$listLines = [];
-		$argsVarParts = [];
 		$mapLines = [];
-		$hoverLines = [];
 		foreach ($items as $index => $item) {
-			$page = $item['page'];
 			$title = $item['title'];
-			$listLines[] = '* ' . $title;
-			$argsVarParts[] = SerializedData::mapItem($page, $title, $this->FIELD_SEP);
 			$mapLines[] = '<div  id="' . $idPrefix . ($index + 1) . '_map" class="argument-title--map wk-icon-before wk-icon-argument">' . $title . '</div>';
-			$hoverLines[] = ArgumentMapMarkup::card('[[' . $page . '|' . $title . ']]');
 		}
 		return [
 			'items' => $items,
-			'list' => implode("\n", $listLines),
-			'argsVar' => implode(' -;- ', $argsVarParts),
-			'map' => implode("\n", $mapLines),
-			'mapHover' => implode("\n", $hoverLines)
+			'map' => implode("\n", $mapLines)
 		];
 	}
 
@@ -958,23 +946,10 @@ class DebateRenderer {
 			}
 		}
 		$props = [];
-		$pourSurvol = trim($pro['mapHover'] ?? '', NativeText::ASCII_WHITESPACE);
-		$contreSurvol = trim($con['mapHover'] ?? '', NativeText::ASCII_WHITESPACE);
-		if (($pourSurvol === '')) {
-			$pourSurvol = ('<div class="carte-vide">' . $this->L($lang, 'text', 'none_pro_args_msg_short') . '</div>');
-		}
-		if (($contreSurvol === '')) {
-			$contreSurvol = ('<div class="carte-vide">' . $this->L($lang, 'text', 'none_con_args_msg_short') . '</div>');
-		}
-		$listePour = trim($pro['argsVar'] ?? '', NativeText::ASCII_WHITESPACE);
-		$listeContre = trim($con['argsVar'] ?? '', NativeText::ASCII_WHITESPACE);
 		$props[$this->smwProp($lang, 'debate_name')] = $pv['rawTitle'];
 		$props[$this->smwProp($lang, 'debate_number')] = $pv['pageId'];
 		$props[$this->smwProp($lang, 'breadcrumb')] = $pv['rawTitle'];
 		$props[$this->smwProp($lang, 'parent_debate')] = $pv['rawTitle'];
-		$props[$this->smwProp($lang, 'pro_list')] = $listePour;
-		$props[$this->smwProp($lang, 'con_list')] = $listeContre;
-		$props[$this->smwProp($lang, 'arg_map')] = ('<div class="wk-arg-map navigation-not-searchable">' . '<div class="wk-arg-map__col is-pro">' . '<div class="wk-arg-map__th">' . $this->L($lang, 'text', 'arg_map_pro_label') . '</div>' . '<div class="wk-arg-map__td">' . $pourSurvol . '</div>' . '</div>' . '<div class="wk-arg-map__col is-con">' . '<div class="wk-arg-map__th">' . $this->L($lang, 'text', 'arg_map_con_label') . '</div>' . '<div class="wk-arg-map__td">' . $contreSurvol . '</div>' . '</div>' . '</div>');
 		if ((count($pourPages) > 0)) {
 			$props[$this->smwProp($lang, 'arg_pro')] = $pourPages;
 		}

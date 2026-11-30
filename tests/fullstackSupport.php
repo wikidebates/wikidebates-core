@@ -96,3 +96,20 @@ function fsPayload(string $variant): array {
 		default => []
 	};
 }
+
+/** Exact DB keys retired by the native renderers; keep real Page relations. */
+function fsRetiredMapKeys(): array {
+	return array_fill_keys([
+		'Carte_des_arguments', 'Liste_des_arguments_pour', 'Liste_des_arguments_contre',
+		'Liste_des_justifications', 'Liste_des_objections', 'Argument_map',
+		'Pro_list', 'Con_list', 'Justification_list', 'Objection_list'
+	], true);
+}
+
+function fsAssertNoRetiredMapFields(array $snapshot, string $where): void {
+	same([], array_intersect_key($snapshot['properties'], fsRetiredMapKeys()),
+		'No retired map fields: ' . $where);
+	foreach ($snapshot['subobjects'] as $name => $child) {
+		fsAssertNoRetiredMapFields($child, $where . '/' . $name);
+	}
+}

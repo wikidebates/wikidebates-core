@@ -6,7 +6,7 @@
  */
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
 
-$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:']);
+$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
 if ($root === false) {
 	throw new InvalidArgumentException('Unknown source checkout');
@@ -174,6 +174,15 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
 
 $output = [];
 $cases = nativeCorpus();
+$retiredMapNames = array_fill_keys([
+	'Carte des arguments', 'Liste des arguments pour', 'Liste des arguments contre',
+	'Liste des justifications', 'Liste des objections', 'Argument map',
+	'Pro list', 'Con list', 'Justification list', 'Objection list'
+], true);
+$retirementReference = isset($options['retirement-reference']);
+if ($retirementReference && $root === realpath(dirname(__DIR__, 2))) {
+	throw new InvalidArgumentException('Retirement projection is only permitted for a separate historical checkout');
+}
 foreach ($cases as $case) {
 	$classes = $case['module'] === 'Argument'
 		? ['optimized' => ArgumentRenderer::class]
@@ -182,6 +191,15 @@ foreach ($cases as $case) {
 	foreach ($classes as $mode => $class) {
 		try {
 			$result = nativeRender($case, $class, $contextMode);
+			foreach ($result['set'] as &$properties) {
+				$retired = array_intersect_key($properties, $retiredMapNames);
+				if ($retirementReference) {
+					$properties = array_diff_key($properties, $retiredMapNames);
+				} elseif ($retired !== []) {
+					throw new LogicException('Native renderer still emits retired map properties');
+				}
+			}
+			unset($properties);
 			$hashes = [];
 			foreach ($result as $key => $value) {
 				$hashes[$key] = hash('sha256', serialize($value));

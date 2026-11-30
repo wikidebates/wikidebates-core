@@ -1,13 +1,10 @@
 <?php
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapData;
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
-use MediaWiki\Extension\DebatePHP\LegacyArgumentMap;
 use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
-use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserCache;
@@ -18,209 +15,7 @@ use MediaWiki\Title\Title;
 use Wikimedia\ObjectCache\WANObjectCache;
 use Wikimedia\Rdbms\IDBAccessObject;
 
-/**
- * Test-only compact cache. Store neither HTML nor contextual variants.
- * Restricted to the controlled corpus: the experimental preprocessor may
- * execute other parser functions, and not all dynamic dependencies are known.
- * No global hook, production cache write or new cache backend configuration.
- */
-require_once __DIR__ . '/LegacyArgumentMap.php';
-
-final class ArgumentMapCacheStudy {
-	private const FORMAT = 1;
-	public int $builds = 0;
-
-	public function __construct(private WANObjectCache $cache) {}
-
-	private static function currentDependencies(array $dependencies): ?array {
-		$snapshot = [];
-		foreach ($dependencies as $dependency) {
-			$title = Title::makeTitle($dependency['namespace'], $dependency['title']);
-			$current = AnonymousCacheSafety::forTitle($title);
-			// A missing, inaccessible, moved or changed dependency is not
-			// certified. Never extend the life of a stale shared result.
-			if (!$current || $current['pageId'] !== $dependency['page'] ||
-				$current['revisionId'] !== $dependency['revision']) {
-				return null;
-			}
-			$snapshot[] = $current['fingerprint'];
-		}
-		return $snapshot;
-	}
-
-	public function read(Title $title): array {
-		$identity = AnonymousCacheSafety::forTitle($title);
-		if (!$identity) {
-			return ['status' => 'not-public'];
-		}
-		$key = $this->cache->makeKey('wd-map-experiment', self::FORMAT,
-			$identity['pageId'], $identity['revisionId'], $identity['fingerprint']);
-		$cached = $this->cache->get($key);
-		if (is_array($cached)) {
-			$snapshot = self::currentDependencies($cached['dependencies']);
-			if ($snapshot !== null && $snapshot === $cached['fingerprints']) {
-				return ['status' => 'candidate', 'data' => $cached['data'], 'hit' => true];
-			}
-			$this->cache->delete($key, WANObjectCache::HOLDOFF_TTL_NONE);
-		}
-		++$this->builds;
-		$revision = MediaWikiServices::getInstance()->getRevisionLookup()
-			->getRevisionById($identity['revisionId'], IDBAccessObject::READ_LATEST, $title);
-		$content = $revision?->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC);
-		if (!$revision || $revision->getPageId() !== $identity['pageId'] ||
-			!$content instanceof \MediaWiki\Content\TextContent ||
-			$content->getModel() !== CONTENT_MODEL_WIKITEXT || $content->isRedirect()) {
-			return ['status' => 'not-current-wikitext'];
-		}
-		$projection = fsArgumentMapPreprocess($content->getText(), $title, $revision->getId());
-		if ($projection['status'] !== 'candidate') {
-			return ['status' => $projection['status']];
-		}
-		$snapshot = self::currentDependencies($projection['dependencies']);
-		if ($snapshot === null || AnonymousCacheSafety::forTitle($title) !== $identity) {
-			return ['status' => 'dependency-or-identity-changed'];
-		}
-		$value = ['data' => $projection['structured'], 'dependencies' => $projection['dependencies'],
-			'fingerprints' => $snapshot];
-		if ($projection['expiry'] > 0) {
-			$this->cache->set($key, $value, min(3600, $projection['expiry']));
-		}
-		return ['status' => 'candidate', 'data' => $value['data'], 'hit' => false];
-	}
-
-	public static function full(array $data): string {
-		return ArgumentMapMarkup::full($data);
-	}
-
-	public static function contextual(array $data, Title $source): string {
-		return ArgumentMap::contextual($data['left'], $data['right'], $source,
-			$data['kind'] === 'debate', $data['language']);
-	}
-
-}
-
-function fsArgumentMapCacheHtml(string $text, ?string $candidate = null): string {
-	$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
-	if ($candidate !== null) {
-		$parser->setFunctionHook('argumentmap', static fn() =>
-			[$candidate, 'noparse' => true, 'isHTML' => false], \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-	} else {
-		$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
-			\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-	}
-	return $parser->parse($text, Title::newFromText('WD FS map request'),
-		ParserOptions::newFromAnon())->getRawText();
-}
-
-/** Real edit and template-edit exercise; cached variants share one structured entry. */
-function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
-	$services = MediaWikiServices::getInstance();
-	$page = Title::newFromText('WD FS map cache lifecycle');
-	$first = Title::newFromText('WD FS map cache first');
-	$second = Title::newFromText('WD FS map cache second');
-	$template = 'Template:WD FS map cache item';
-	fsSave($first->getPrefixedText(), 'First existing argument');
-	fsSave($second->getPrefixedText(), 'Second existing argument');
-	fsSave($template, 'WD FS map cache first⟬First label⟬⟭WD FS map cache second⟬Second label⟬⟭');
-	$source = '{{#debate:render|lang=en|topic=Cache study|pro-arguments={{WD FS map cache item}}|con-arguments=WD FS map cache first⟬Opposite label⟬⟭}}';
-	fsSave($page->getPrefixedText(), $source);
-	fsFlush();
-	$old = $cache->read($page);
-	same('candidate', $old['status'], 'Current public map can be cached');
-	$builds = $cache->builds;
-	$hit = $cache->read($page);
-	check($hit['hit'] && $cache->builds === $builds, 'Second read does not expand source again');
-	same($old['data'], $hit['data'], 'Compact cached data is exact');
-	$call = '{{#argumentmap:render|' . $page->getPrefixedText();
-	$full = fsArgumentMapCacheHtml($call . '|lang=en}}');
-	same($full, fsArgumentMapCacheHtml($call . '|lang=en}}', ArgumentMapCacheStudy::full($hit['data'])),
-		'Full cached map HTML matches current implementation');
-	foreach ([$first, $second] as $argument) {
-		$contextual = ArgumentMapCacheStudy::contextual($hit['data'], $argument);
-		$query = $call . '|' . $argument->getPrefixedText() . '|debate|lang=en}}';
-		same(fsArgumentMapCacheHtml($query), fsArgumentMapCacheHtml($query, $contextual),
-			'Contextual cached map matches current HTML');
-	}
-	check(str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $first), "'''First label'''") &&
-		str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $first), "'''Opposite label'''") &&
-		str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $second), "'''Second label'''"),
-		'Highlight different sources and repeated arguments from a single cached list');
-	same($builds, $cache->builds, 'No variant causes a new source extraction');
-
-	$before = AnonymousCacheSafety::forTitle($page);
-	fsSave($template, 'WD FS map cache first⟬Updated label⟬⟭');
-	// Commit the edit, but deliberately do not drain dependent-page jobs yet.
-	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
-	$updated = $cache->read($page);
-	same('candidate', $updated['status'], 'Current template projection is usable');
-	check(!$updated['hit'] && $cache->builds > $builds &&
-		$updated['data']['left'][0]['title'] === 'Updated label' && count($updated['data']['left']) === 1,
-		'Template edit invalidates cached list before draining dependency jobs');
-	same($before['revisionId'], AnonymousCacheSafety::forTitle($page)['revisionId'],
-		'Template edit does not change the subject revision');
-	fsFlush();
-
-	fsSave($page->getPrefixedText(), str_replace('Opposite label', 'Edited label', $source));
-	fsFlush();
-	$edited = $cache->read($page);
-	check($edited['status'] === 'candidate' && !$edited['hit'] &&
-		$edited['data']['right'][0]['title'] === 'Edited label', 'New page revision cannot reuse old lists');
-	same(true, $cache->read($page)['hit'], 'New revision is shared again');
-
-	// Simulate RevDel flags in the disposable DB, as in mediawikiRevisionVisibility.php.
-	// No page_latest or page_touched change is necessary to suppress cached text.
-	$identity = AnonymousCacheSafety::forTitle($page);
-	$db = $services->getConnectionProvider()->getPrimaryDatabase();
-	$setVisibility = static function(int $flags) use ($db, $identity): void {
-		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
-			->where(['rev_id' => $identity['revisionId']])->caller(__METHOD__)->execute();
-	};
-	try {
-		$setVisibility(RevisionRecord::DELETED_TEXT | RevisionRecord::DELETED_RESTRICTED);
-		same('not-public', $cache->read($page)['status'], 'Suppressed current text cannot leak through a warm cache');
-	} finally {
-		$setVisibility(0);
-	}
-	same($identity, AnonymousCacheSafety::forTitle($page), 'Public identity restored without a new revision');
-
-	// Real MediaWiki move: the page ID survives, but MediaWiki writes a null
-	// revision and changes the title. Do not serve the old identity.
-	global $fsUser;
-	$renamed = Title::newFromText('WD FS map cache lifecycle renamed');
-	$move = $services->getMovePageFactory()->newMovePage($page, $renamed)
-		->move($fsUser, 'Isolated map-cache move', true);
-	check($move->isOK(), 'Real move succeeds: ' . $move->getWikiText());
-	fsFlush();
-	$renamedIdentity = AnonymousCacheSafety::forTitle($renamed);
-	same($identity['pageId'], $renamedIdentity['pageId'], 'Move preserves page ID');
-	same($move->getValue()['nullRevision']->getId(), $renamedIdentity['revisionId'],
-		'Move creates a new current null revision');
-	check($identity['fingerprint'] !== $renamedIdentity['fingerprint'], 'Move changes title-sensitive cache identity');
-	$afterMove = $cache->read($renamed);
-	check($afterMove['status'] === 'candidate' && !$afterMove['hit'], 'Renamed target is rebuilt');
-	same($edited['data'], $afterMove['data'], 'Move preserves literal list content');
-	check($cache->read(Title::newFromText($page->getPrefixedText()))['status'] !== 'candidate',
-		'The old redirect cannot serve the previously cached map');
-	$page = $renamed;
-	same(true, $cache->read($page)['hit'], 'Renamed target is now shared');
-
-	$record = $services->getPageStore()->getPageById($renamedIdentity['pageId'], IDBAccessObject::READ_LATEST);
-	$deleted = $services->getDeletePageFactory()->newDeletePage($record, $fsUser)->deleteUnsafe('Isolated map-cache deletion');
-	check($deleted->isOK(), 'Real deletion succeeds: ' . $deleted->getWikiText());
-	fsFlush();
-	same('not-public', $cache->read(Title::newFromText($page->getPrefixedText()))['status'],
-		'Deleted target cannot serve the previously cached map');
-	// Recreate the same title as a redirect. The former cache key must not
-	// resurrect the old page content, even after the name becomes valid again.
-	fsSave($page->getPrefixedText(), '#REDIRECT [[' . $first->getPrefixedText() . ']]');
-	fsFlush();
-	same('not-current-wikitext', $cache->read($page)['status'], 'Redirect never serves previously cached map');
-	return ['full_html' => true, 'contextual_html' => 2, 'shared_contexts' => 3,
-		'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true,
-		'real_move' => true, 'real_delete' => true, 'redirect_replacement' => true];
-}
-
-/** Compare both formats with the same isolated Redis or DB cache backend. */
+/** Exercise real native map cache reads against the same isolated Redis or DB backend. */
 function fsArgumentMapCacheStudy(): array {
 	$services = MediaWikiServices::getInstance();
 	$socket = getenv('WD_MAP_REDIS_SOCKET');
@@ -235,12 +30,11 @@ function fsArgumentMapCacheStudy(): array {
 	} else {
 		$backend = $services->getObjectCacheFactory()->getInstance(CACHE_DB);
 	}
-	$cache = new ArgumentMapCacheStudy(new WANObjectCache(['cache' => $backend]));
 	$parserCache = new ParserCache('wd-map-experiment-parser', $backend, '20200101000000',
 		$services->getHookContainer(), $services->getJsonCodec(), $services->getStatsFactory(),
 		new \Psr\Log\NullLogger(), $services->getTitleFactory(), $services->getWikiPageFactory(),
 		$services->getGlobalIdGenerator());
-	$report = ['backend' => get_class($backend), 'lifecycle' => fsArgumentMapCacheLifecycle($cache), 'cases' => []];
+	$report = ['backend' => get_class($backend), 'cases' => []];
 	$production = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
 	$report['native_cache_lifecycle'] = fsNativeArgumentMapCacheLifecycle($production);
 	$report['retired_storage_consumer'] = fsArgumentMapWithoutStoredFields($production);
@@ -248,22 +42,10 @@ function fsArgumentMapCacheStudy(): array {
 		foreach (['debate', 'argument'] as $kind) {
 			foreach (['complete', 'measured'] as $size) {
 				$title = Title::newFromText('WD FS ' . $size . ' ' . $kind . ' ' . $lang);
-				$projection = $cache->read($title);
-				same('candidate', $projection['status'], 'Structured cache benchmark fixture');
-				$data = $projection['data'];
-				// A new reader has no in-memory state from the writer. Redis/SQL
-				// must serve the same compact data without another extraction.
-				$independent = new ArgumentMapCacheStudy(new WANObjectCache(['cache' => $backend]));
-				$shared = $independent->read($title);
-				check($shared['status'] === 'candidate' && $shared['hit'] && $independent->builds === 0,
-					'Independent cache reader receives the shared data');
-				same($data, $shared['data'], 'Independent reader preserves ordered lists');
 				$stored = fsArgumentMapPreprocessStored($title);
-				$separator = $kind === 'debate' ? '-;-' : '⟭';
-				foreach (['left', 'right'] as $side) {
-					same(iterator_to_array(SerializedData::mapItems($stored[$side], $separator), false),
-						$data[$side], 'No separator conversion or label/order change in cache');
-				}
+				same('candidate', $stored['status'], 'Structured cache benchmark fixture');
+				$data = $stored['structured'];
+				fsAssertNoRetiredMapFields(fsStored($title->getPrefixedText()), $title->getPrefixedText());
 				$identity = AnonymousCacheSafety::forTitle($title);
 				$page = $services->getPageStore()->getPageById($identity['pageId'], IDBAccessObject::READ_LATEST);
 				$revision = $services->getRevisionLookup()->getRevisionById($identity['revisionId']);
@@ -320,18 +102,7 @@ function fsArgumentMapCacheStudy(): array {
 				same($data, $sharedNative['data'], 'Shared native cache retains exact ordered arguments');
 				$consumerStudy = fsArgumentMapConsumerStudy($production, $title, $data);
 
-				$i18n = I18n::bundled();
-				$name = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
-				$fields = $kind === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
-				$readers = [
-					'smw_full' => static fn() => ArgumentMapData::read($title, ['map' => $name('arg_map')]),
-					'smw_lists' => static fn() => ArgumentMapData::read($title, ['left' => $name($fields[0]), 'right' => $name($fields[1])]),
-					'wan_lists' => static function() use ($cache, $title, $data) {
-						$result = $cache->read($title);
-						check($result['status'] === 'candidate' && $result['hit'] && $result['data'] === $data,
-							'WAN benchmark uses an actual correct cache hit');
-					}
-				];
+				$readers = [];
 				$readers['native_wan_lists'] = static function() use ($secondReader, $title, $data) {
 					$result = $secondReader->read($title);
 					check($result['status'] === 'candidate' && $result['origin'] === 'wan' && $result['data'] === $data,
@@ -347,7 +118,6 @@ function fsArgumentMapCacheStudy(): array {
 					};
 				}
 				$samples = array_fill_keys(array_keys($readers), []);
-				$builds = $cache->builds;
 				for ($round = 0; $round < 7; $round++) {
 					$order = array_keys($readers);
 					if ($round % 2) { $order = array_reverse($order); }
@@ -357,7 +127,6 @@ function fsArgumentMapCacheStudy(): array {
 						$samples[$reader][] = (hrtime(true) - $start) / 1000000;
 					}
 				}
-				same($builds, $cache->builds, 'All measured WAN reads were hits');
 				$medians = [];
 				foreach ($samples as $reader => $times) {
 					sort($times, SORT_NUMERIC);
@@ -470,16 +239,11 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 	$source = $data['left'][0]['page'] ?? $data['right'][0]['page'] ?? 'WD FS map unrelated';
 	// Source existence was tested separately; use the actual fixture source.
 	$contexts = ['full' => '', 'matching' => $source, 'missing' => 'WD FS map unrelated'];
-	$read = static function(string $source, bool $candidate) use ($services, $cache, $page, $mode, $lang): \MediaWiki\Parser\ParserOutput {
+	$read = static function(string $source) use ($services, $cache, $page, $mode, $lang): \MediaWiki\Parser\ParserOutput {
 		$parser = $services->getParserFactory()->create();
-		if ($candidate) {
-			$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
-				ArgumentMap::render($parser, $frame, $nodes, $cache),
-				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-		} else {
-			$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
-				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-		}
+		$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
+			ArgumentMap::render($parser, $frame, $nodes, $cache),
+			\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
 		$call = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($source) . '|' .
 			($mode === 'debate' ? 'debate' : '') . '|encoding=uri|lang=' . $lang . '}}';
 		return $parser->parse($call, Title::newFromText('WD FS real map consumer'), ParserOptions::newFromAnon());
@@ -494,18 +258,7 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 	};
 	$report = [];
 	foreach ($contexts as $context => $source) {
-		$old = $read($source, false);
-		$new = $read($source, true);
-		$legacyHook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
-			static function($parser): void {
-				$parser->setFunctionHook('argumentmap', [LegacyArgumentMap::class, 'render'],
-					\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-			});
-		try {
-			$oldApi = $api($source);
-		} finally {
-			\Wikimedia\ScopedCallback::consume($legacyHook);
-		}
+		$new = $read($source);
 		$defaultApi = $api($source);
 		$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
 			static function($parser) use ($cache): void {
@@ -528,32 +281,20 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 			}
 		}
 		check($recorded, 'Real function invocation records target dependency');
-		$oldHtml = $old->getRawText();
 		$newHtml = $new->getRawText();
-		$oldApiHtml = $oldApi['wikidebatesargumentmap']['html'] ?? null;
 		$newApiHtml = $newApi['wikidebatesargumentmap']['html'] ?? null;
-		check(is_string($oldApiHtml) && is_string($newApiHtml), 'Real typed API returns HTML for both readers');
+		check(is_string($newApiHtml), 'Real typed API returns native HTML');
 		same($newApiHtml, $defaultApi['wikidebatesargumentmap']['html'] ?? null,
 			'Actual installed hook equals the explicitly injected Redis reader');
 		check(str_contains($newHtml, 'wk-arg-map'), 'Candidate renders the real map');
-		$report[$context] = ['parser_exact' => $oldHtml === $newHtml, 'api_exact' => $oldApiHtml === $newApiHtml];
-		if (!$report[$context]['parser_exact'] || !$report[$context]['api_exact']) {
-			echo 'ARGUMENT_MAP_CONSUMER_DIFFERENCE ' . json_encode([
-				'page' => $page, 'context' => $context, 'old_hash' => hash('sha256', $oldHtml),
-				'new_hash' => hash('sha256', $newHtml), 'old_sample' => substr($oldHtml, 0, 1000),
-				'new_sample' => substr($newHtml, 0, 1000), 'old_api_sample' => substr($oldApiHtml, 0, 1000),
-				'new_api_sample' => substr($newApiHtml, 0, 1000)
-			], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-		}
+		$report[$context] = ['api_exact' => $newApiHtml === ($defaultApi['wikidebatesargumentmap']['html'] ?? null),
+			'native_map' => true];
 	}
 	return $report;
 }
 
 
-/** Test the intended migration state without changing the native producers yet.
- * Remove the exact five map fields through SMW's own store API on one disposable
- * subject, then exercise a cold parse and actual typed API against that subject.
- */
+/** Verify real native persistence and the third consumer with no legacy fields. */
 function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	$services = MediaWikiServices::getInstance();
 	$page = 'WD FS map retired fields';
@@ -564,31 +305,11 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	fsFlush();
 	$title = Title::newFromText($page);
 	$identity = AnonymousCacheSafety::forTitle($title);
-	$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
-	$store->clear();
-	$data = $store->getSemanticData(\SMW\DataItems\WikiPage::newFromTitle($title));
-	$before = fsSnapshot($data);
-	$fields = [];
 	$i18n = I18n::bundled();
-	foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $name) {
-		$key = str_replace(' ', '_', $i18n->message('ArgumentMap.props', 'en', $name));
-		$fields[$key] = true;
-	}
-	check(count(array_intersect_key($before['properties'], $fields)) >= 2,
-		'The persisted fixture genuinely had legacy map fields');
-	foreach ($data->getProperties() as $property) {
-		if (isset($fields[$property->getKey()])) {
-			$data->removeProperty($property);
-		}
-	}
-	$store->updateData($data);
-	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
 	$without = fsStored($page);
-	$expected = $before;
-	$expected['properties'] = array_diff_key($before['properties'], $fields);
-	same($expected, $without, 'Only map fields are removed from the disposable subject');
-	same($identity['revisionId'], AnonymousCacheSafety::forTitle($title)['revisionId'],
-		'Retiring the fields does not edit the source');
+	fsAssertNoRetiredMapFields($without, $page);
+	$relation = str_replace(' ', '_', $i18n->message('Debate.props', 'en', 'arg_pro'));
+	check(isset($without['properties'][$relation]), 'Real Page-valued pro argument relation is persisted');
 	$result = $cache->read($title);
 	same('candidate', $result['status'], 'A page with no stored map fields still builds a map');
 	same('projection', $result['origin'], 'Cold read uses source, not a previous map or ParserCache seed');

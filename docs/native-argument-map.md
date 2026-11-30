@@ -207,7 +207,10 @@ parseur peuvent s'exécuter sur un MISS. Les résultats CLI ne sont pas
 des mesures HTTP/FPM. Les anciens paramètres de lecture SMW
 (--cache-probe, --report-ineligible) ne font plus partie de cette commande.
 
-Ne supprimer les annotations redondantes qu'après validation des
-consommateurs restants et adaptation explicite des contrats de régression :
-seules les cinq familles de propriétés Text peuvent disparaître, jamais les
-relations Page. Aucun effacement de valeurs stockées dans cette étape.
+Les producteurs PHP ne génèrent plus Carte des arguments, les listes pour/
+contre, les listes de justifications et d'objections, ni leurs équivalents
+anglais. Les relations Page, la carte visible en haut des débats, les
+listes structurées et le JSON-LD restent inchangés. Les tests de migration
+vérifient également la disparition des anciennes valeurs après une édition
+normale. Le déploiement exige encore la vérification des consommateurs wiki.
+Aucun effacement de masse de valeurs stockées dans cette étape.
