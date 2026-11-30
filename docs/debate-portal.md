@@ -30,7 +30,8 @@ The count and list are based on the same set. Results are ordered by topic then
 page title using the content-language ICU collation, then grouped into a single
 heading per topic initial (e.g. E includes É, È and Ê). Digits share 0–9,
 non-letter symbols share #, and debates without a topic appear in the final
-localized group. A topic filter uses exact literal equality. Every portal call,
+localized group (Débats sans sujet renseigné / Debates with no topic specified).
+A topic filter uses exact literal equality. Every portal call,
 including filtered calls on category pages, uses the same grouping. Native
 MediaWiki category membership and sort keys are unchanged. Queries read batches of
 200; the 10,000-result safety guard reports an error instead of silently

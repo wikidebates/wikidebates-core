@@ -83,7 +83,7 @@ $labels = [];
 foreach ( $headings as $heading ) {
 	$labels[] = $heading->textContent;
 }
-same( [ 'E', 'S', $language === 'fr' ? 'Sans sujet' : 'Without topic' ], $labels, 'Localized alphabetic headings' );
+same( [ 'E', 'S', $language === 'fr' ? 'Débats sans sujet renseigné' : 'Debates with no topic specified' ], $labels, 'Localized alphabetic headings' );
 same( 3, $xpath->query( '//div[@class="wk-debate-portal-group"][1]/ul/li' )->length,
 	'Accented and unaccented topics share the same group' );
 same( $topicA . ( $language === 'fr' ? "\u{00A0}: " : ': ' ) . 'WD Portal Beta',
