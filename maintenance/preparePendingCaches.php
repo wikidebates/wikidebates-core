@@ -58,7 +58,7 @@ class PreparePendingCaches extends Maintenance {
 			'type' => 'wikidebates-coordinated-preparation', 'wiki' => $wiki,
 			'mode' => $execute ? 'execute' : 'preview', 'max_seconds' => $maxSeconds,
 			'limit' => $limit, 'sampled' => count($pending),
-			'acknowledged' => 0, 'retries' => 0, 'stop_reason' => 'complete',
+			'acknowledged' => 0, 'discarded_deleted' => 0, 'retries' => 0, 'stop_reason' => 'complete',
 			'pages' => []
 		];
 		if (!$execute) {
@@ -106,6 +106,8 @@ class PreparePendingCaches extends Maintenance {
 				$report['pages'][] = $result;
 				if ($result['state'] === 'acknowledged') {
 					$report['acknowledged']++;
+				} elseif ($result['state'] === 'discarded-deleted') {
+					$report['discarded_deleted']++;
 				} elseif ($result['state'] === 'retry') {
 					// Stop on a storage failure, HTTP 429, invalid result, or
 					// disabled cache rather than generating a burst of requests.

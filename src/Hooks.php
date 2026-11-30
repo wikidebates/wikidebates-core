@@ -52,21 +52,57 @@ class Hooks {
 			$revisionRecord,
 			$editResult
 		);
-		// Direct edits alone enter the opt-in preparation journal. Dependent
-		// semantic changes and TitleSquidURLs purges never enqueue a page here.
-		$directory = MediaWikiServices::getInstance()->getMainConfig()->get('WikidebatesCachePreparationDirectory');
-		if (!is_string($directory) || $directory === '') { return; }
-		try {
-			(new Reading\CachePreparationQueue($directory,
-				\MediaWiki\WikiMap\WikiMap::getCurrentWikiId()))->enqueue(
-				(int)$wikiPage->getId(), (int)$revisionRecord->getId());
-		} catch (\Throwable $e) {
-			\MediaWiki\Logger\LoggerFactory::getInstance('WikidebatesCachePreparation')->warning(
-				'Failed to record edited page for future preparation ({type}).',
-				['type' => get_class($e)]);
+		// Direct edits (not dependent SMW changes or purges) enter the journal.
+		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
+	}
+
+	public static function onPageUndeleteComplete(
+		\MediaWiki\Page\ProperPageIdentity $page, $restorer, $reason, $restoredRev, $logEntry,
+		$restoredRevisionCount, $created, $restoredPageIds
+	): void {
+		if ($restoredRevisionCount > 0) {
+			// The latest restored revision is not necessarily the page's current
+			// revision. Even restoring older history can change the rendered page.
+			self::queuePageAfterCommit((int)$page->getId(), null);
 		}
 	}
-	
+
+	private static function queuePageAfterCommit(int $pageId, ?int $revisionId): void {
+		$services = MediaWikiServices::getInstance();
+		$directory = $services->getMainConfig()->get('WikidebatesCachePreparationDirectory');
+		if (!is_string($directory) || $directory === '') { return; }
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		try {
+			$services->getConnectionProvider()->getPrimaryDatabase()->onTransactionCommitOrIdle(
+				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId): void {
+					try {
+						$queue = new Reading\CachePreparationQueue($directory, $wiki);
+						if ($revisionId !== null) {
+							$queue->enqueue($pageId, $revisionId);
+						} else {
+							// Refresh the generation after commit, including a reused
+							// page ID with the same or a lower current revision.
+							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
+								$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
+								return $row ? (int)$row->page_latest : null;
+							});
+						}
+					} catch (\Throwable $e) {
+						self::logQueueFailure($e);
+					}
+				}, __METHOD__
+			);
+		} catch (\Throwable $e) {
+			self::logQueueFailure($e);
+		}
+	}
+
+	private static function logQueueFailure(\Throwable $e): void {
+		\MediaWiki\Logger\LoggerFactory::getInstance('WikidebatesCachePreparation')->warning(
+			'Failed to record edited or restored page for future preparation ({type}).',
+			['type' => get_class($e)]);
+	}
+
 	public static function onAuthChangeFormFields(
 		$requests,
 		$fieldInfo,

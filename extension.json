@@ -41,7 +41,10 @@
 		"WikiSEOPreAddMetadata": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPreAddMetadata",
 		"AfterImportPage": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
 		"ArticleMergeComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete",
-		"PageUndeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
+		"PageUndeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete"
+		],
 		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput"
 	},
 	"ResourceFileModulePaths": {

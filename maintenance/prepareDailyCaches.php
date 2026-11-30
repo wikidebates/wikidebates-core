@@ -99,6 +99,7 @@ class PrepareDailyCaches extends Maintenance {
 			'type' => 'wikidebates-daily-cache-preparation',
 			'wiki' => $wiki, 'mode' => $execute ? 'execute' : 'preview',
 			'limit' => $limit, 'queue_processed' => 0, 'queue_acknowledged' => 0,
+			'queue_discarded_deleted' => 0,
 			'scan_processed' => 0, 'scan_deferred' => 0, 'scan_skipped_queue' => 0,
 			'stop_reason' => 'complete', 'pages' => []
 		];
@@ -184,6 +185,9 @@ class PrepareDailyCaches extends Maintenance {
 				$report['queue_processed']++;
 				if ($result['state'] === 'acknowledged') {
 					$report['queue_acknowledged']++;
+					$failures->resolved($id);
+				} elseif ($result['state'] === 'discarded-deleted') {
+					$report['queue_discarded_deleted']++;
 					$failures->resolved($id);
 				}
 				if ($result['state'] === 'retry') {

@@ -151,11 +151,46 @@ try {
 		$queue->current(14)['revisionId'] === 401,
 		'Primary database revision repairs a missed direct-edit event');
 	$queue->enqueue(15, 500);
+	$calls = [];
 	$deleted = $coordinator->process($queue->current(15),
 		static fn(int $id): ?int => null, $prepare);
-	$check($deleted['state'] === 'revision-changed-or-deleted' &&
-		$queue->current(15)['revisionId'] === 500,
-		'Deleted pages are not automatically acknowledged without cleanup');
+	$check($deleted['state'] === 'discarded-deleted' && $deleted['phases'] === [] &&
+		$queue->current(15) === null && $calls === [],
+		'Confirmed deletion removes the exact request without rendering or acknowledging caches');
+	$queue->enqueue(15, 500);
+	$sample = $queue->current(15);
+	$reads = 0;
+	$restoredDuringCheck = $coordinator->process($sample,
+		static function (int $id) use (&$reads): ?int {
+			return ++$reads === 1 ? null : 500;
+		}, $prepare);
+	$check($restoredDuringCheck['state'] === 'revision-changed-or-deleted' &&
+		$queue->current(15) === $sample && $reads === 2 && $calls === [],
+		'Page restored before the locked primary check retains its request');
+	$check($queue->recordRestoredPage(15, static fn(int $id): ?int => 500),
+		'Restoration publishes a fresh generation even for the same revision');
+	$restored = $queue->current(15);
+	$check($restored['generation'] !== $sample['generation'] &&
+		$queue->reconcileRevision(15, 500, $sample['generation'],
+			static fn(int $id): ?int => null) === 'superseded' &&
+		$queue->current(15) === $restored,
+		'A stale deletion cannot remove a new restoration generation');
+	$lower = $coordinator->process($restored, static fn(int $id): ?int => 499, $prepare);
+	$check($lower['state'] === 'revision-changed-or-deleted' &&
+		$queue->current(15)['revisionId'] === 499 && $calls === [],
+		'An authoritative older restored revision replaces the stale request without rendering');
+	$beforeError = $queue->current(15);
+	$reads = 0;
+	$dbFailure = $coordinator->process($beforeError,
+		static function (int $id) use (&$reads): ?int {
+			if (++$reads === 1) { return null; }
+			throw new RuntimeException('Primary read failed');
+		}, $prepare);
+	$check($dbFailure['state'] === 'retry' && $queue->current(15) === $beforeError &&
+		$calls === [], 'Database errors must never be treated as deletion');
+	$zero = $coordinator->process($beforeError, static fn(int $id): ?int => 0, $prepare);
+	$check($zero['state'] === 'revision-changed-or-deleted' &&
+		$queue->current(15) === $beforeError, 'A row with an invalid revision is not a missing row');
 	$queue->enqueue(16, 600);
 	$beforeSuperseded = $queue->current(16);
 	$queue->enqueue(16, 601);

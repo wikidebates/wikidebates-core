@@ -172,6 +172,63 @@ final class CachePreparationQueue {
 		finally { fclose($lock); }
 	}
 
+	/** A restore may reuse a page ID and an older or identical revision. */
+	public function recordRestoredPage(int $pageId, callable $latestRevision): bool {
+		$this->checkId($pageId);
+		$lock = $this->lock($pageId, LOCK_EX);
+		try {
+			// Validate the existing file; a restore must not conceal corruption.
+			$this->readRecord($pageId);
+			$actual = $latestRevision($pageId);
+			if (!is_int($actual) || $actual < 1) { return false; }
+			$this->publishRecord($pageId, $actual);
+			return true;
+		} finally { fclose($lock); }
+	}
+
+	/**
+	 * Recheck an initially mismatching revision against PRIMARY under the
+	 * record lock. A missing row is not a successful cache preparation.
+	 * A restored older revision also needs a fresh generation.
+	 *
+	 * @param callable(int):?int $latestRevision Null means no page row, not a DB error.
+	 */
+	public function reconcileRevision(
+		int $pageId, int $expectedRevision, ?string $expectedGeneration, callable $latestRevision
+	): string {
+		$this->checkId($pageId);
+		$this->checkId($expectedRevision);
+		if (!is_dir($this->root)) { return 'superseded'; }
+		$lock = $this->lock($pageId, LOCK_EX);
+		try {
+			if (!self::matchesDirectRecord($this->readRecord($pageId), $expectedRevision, $expectedGeneration)) {
+				return 'superseded';
+			}
+			$actual = $latestRevision($pageId);
+			if ($actual === null) {
+				$this->removeRecord($pageId);
+				return 'discarded-deleted';
+			}
+			if (is_int($actual) && $actual > 0 && $actual !== $expectedRevision) {
+				$this->publishRecord($pageId, $actual);
+			}
+			return 'revision-changed-or-deleted';
+		} finally { fclose($lock); }
+	}
+
+	private static function matchesDirectRecord(?array $current, int $revision, ?string $generation): bool {
+		return $current !== null && $current['revisionId'] === $revision &&
+			(($current['schema'] === 1 && $generation === null) ||
+				($current['schema'] === 2 && hash_equals($current['generation'], $generation ?? '')));
+	}
+
+	/** Called only under the exclusive lock for this record. */
+	private function removeRecord(int $pageId): void {
+		if (!@unlink($this->recordPath($pageId))) {
+			throw new \RuntimeException('Cannot remove preparation queue record');
+		}
+	}
+
 	/**
 	 * Remove only the exact direct-edit request the worker prepared.
 	 * Schema 1 remains acknowledgeable without a generation; retired schema 3
@@ -183,20 +240,13 @@ final class CachePreparationQueue {
 		if (!is_dir($this->root)) { return false; }
 		$lock = $this->lock($pageId, LOCK_EX);
 		try {
-			$current = $this->readRecord($pageId);
-			if (!$current || $current['revisionId'] !== $preparedRevisionId ||
-				($current['schema'] === 1 && $expectedGeneration !== null) ||
-				($current['schema'] >= 2 && !hash_equals($current['generation'], $expectedGeneration ?? '')) ||
-				$current['schema'] === 3) {
+			if (!self::matchesDirectRecord($this->readRecord($pageId), $preparedRevisionId, $expectedGeneration)) {
 				return false;
 			}
-			if (!@unlink($this->recordPath($pageId))) {
-				throw new \RuntimeException('Cannot acknowledge preparation queue record');
-			}
+			$this->removeRecord($pageId);
 			return true;
 		} finally { fclose($lock); }
 	}
-
 
 	/**
 	 * A separate one-time Vector view migration cursor. It never changes the

@@ -93,6 +93,7 @@ function wikidebatesTestConfig($settings): void {
 		'JobTypesExcludedFromDefaultQueue' => ['wikidebatesSemanticCachePurge'],
 		'WikidebatesReadingFragments' => $semanticCacheLab,
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab ? $temporary : false,
+		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,
 		'ShowExceptionDetails' => true
 	]);
 	if (defined('WD_FULLSTACK_TEST')) {
