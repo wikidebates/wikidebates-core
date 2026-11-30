@@ -64,7 +64,14 @@ as leaves; unreadable, malformed or dynamic graph data and traversal bounds
 (250 resolved titles / 1500 edges) fail closed. A database advisory lock
 serializes direct attachment requests per wiki; ordinary wiki edits do not use
 this lock, so the fresh graph check does not imply a globally transactional DAG
-constraint across all editing and page-move paths. No new database tables.
+constraint across all editing and page-move paths. The actual HTTP regression
+with SQL-backed cache and sessions exposed a pending SqlBagOStuff CAS write
+before getScopedLockAndFlush. After validating the registered session and
+CSRF token, the outer attachment POST now ends any pending infrastructure
+transaction through LBFactory before acquiring the lock and reading the graph.
+The native page edit still runs afterwards, under the same cooperative lock
+and the ordinary edit pipeline. This entry point must not be used as a nested
+transaction helper. No new database tables.
 
 ## Creation handoff
 

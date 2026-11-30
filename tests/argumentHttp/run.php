@@ -87,8 +87,9 @@ function redirectParams( array $response ): array {
 	// the actual exception response from this isolated lab on an unexpected
 	// status, so failures in a real web request can be diagnosed precisely.
 	if ( !in_array( $response['status'], [ 302, 303 ], true ) ) {
+		$body = preg_replace( '~<(script|style)\b[^>]*>.*?</\1\s*>~is', '', $response['body'] );
 		fwrite( STDERR, 'Unexpected HTTP ' . $response['status'] . " response:\n" .
-			substr( html_entity_decode( strip_tags( $response['body'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 0, 10000 ) . "\n" );
+			substr( html_entity_decode( strip_tags( $body ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 0, 10000 ) . "\n" );
 	}
 	ensure( in_array( $response['status'], [ 302, 303 ], true ), 'Expected local redirect; HTTP ' . $response['status'] );
 	$location = $response['headers']['location'][0] ?? '';

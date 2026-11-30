@@ -148,6 +148,9 @@ final class ArgumentAttachment {
 	 * so permissions, blocks, rate limits, edit filters and normal cache
 	 * invalidation still apply. The advisory lock serializes this new workflow
 	 * per wiki; ordinary wiki edits do not participate in this graph lock.
+	 *
+	 * This is an outer request operation, not a nested edit/transaction helper.
+	 * The caller must not have performed other article writes before calling it.
 	 */
 	public static function attach(
 		IContextSource $context, int $parentId, string $type, string $selection, string $token
@@ -163,6 +166,22 @@ final class ArgumentAttachment {
 		}
 
 		$services = MediaWikiServices::getInstance();
+		if ( $services->getReadOnlyMode()->isReadOnly() ) {
+			return [ 'status' => 'edit-refused' ];
+		}
+
+		// In a real web request, session setup, authorization and token checks
+		// can already have written SQL-backed cache entries. getScopedLockAndFlush
+		// refuses to flush a transaction containing any such pending changes.
+		// End that infrastructure transaction using the load-balancer factory
+		// at this outer POST boundary, before planning or writing any wiki page.
+		// Never commit a partial attachment or flush directly through IDatabase.
+		$lbFactory = $services->getDBLoadBalancerFactory();
+		if ( $lbFactory->hasPrimaryChanges() ) {
+			$lbFactory->commitPrimaryChanges(
+				__METHOD__, $services->getMainConfig()->get( 'MaxUserDBWriteDuration' )
+			);
+		}
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$lockKey = 'wd-attach-' . substr( hash( 'sha256', WikiMap::getCurrentWikiId() ), 0, 40 );
 		$lock = $db->getScopedLockAndFlush( $lockKey, __METHOD__, 2 );
