@@ -136,7 +136,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			// The inert template is the same native widget used for server results.
 			// JS clones it instead of maintaining a second implementation of OOUI markup.
 			$body .= Html::rawElement( 'template', [ 'id' => 'wk-addargument-candidate-button' ],
-				$this->candidateButton( '', '', false ) );
+				$this->button( 'attach', [ 'type' => 'button', 'flags' => [ 'progressive' ] ] ) );
 		}
 		$out->addHTML( Html::rawElement( 'div', [ 'class' => 'wk-addargument' ], $body ) );
 		$out->addModules( 'ext.wikidebates.addArgument' );

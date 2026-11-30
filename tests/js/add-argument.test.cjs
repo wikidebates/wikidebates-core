@@ -8,7 +8,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled"><button id="wk-addargument-create">Create</button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
 		'<div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div>' +
 		'<template id="wk-addargument-candidate-button"><span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-progressive">' +
-		'<button type="submit" form="wk-addargument-attach" name="child"><span class="oo-ui-labelElement-label">Reuse</span></button></span></template>'
+		'<button type="button"><span class="oo-ui-labelElement-label">Reuse</span></button></span></template>'
 	);
 	t.after( env.close );
 	const { window, $ } = env;
@@ -73,7 +73,12 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( link.rel, 'noopener' );
 	assert.match( link.getAttribute( 'aria-label' ), /consult-label Existing argument/ );
 	assert.equal( window.document.getElementById( 'wk-addargument-announcement' ).textContent, 'wikidebates-addargument-exact' );
+	assert.equal( button.type, 'submit' );
 	assert.equal( button.name, 'child' );
+	const templateButton = window.document.getElementById( 'wk-addargument-candidate-button' ).content.querySelector( 'button' );
+	assert.equal( templateButton.type, 'button' );
+	assert.equal( templateButton.hasAttribute( 'name' ), false );
+	assert.equal( templateButton.hasAttribute( 'form' ), false );
 	assert.equal( button.value, '20:30' );
 	assert.equal( button.form.id, 'wk-addargument-attach' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true, 'An exact match cannot offer creation' );

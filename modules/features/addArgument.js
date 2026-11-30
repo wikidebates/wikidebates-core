@@ -120,6 +120,9 @@
 					const widget = candidateTemplate.content.firstElementChild.cloneNode( true );
 					const button = widget.querySelector( 'button' );
 					widget.classList.toggle( 'oo-ui-flaggedElement-primary', Boolean( data.exact ) );
+					button.type = 'submit';
+					button.name = 'child';
+					button.setAttribute( 'form', attach.id );
 					button.value = item.selection;
 					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
 					li.appendChild( widget );

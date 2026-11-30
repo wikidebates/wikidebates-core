@@ -231,6 +231,8 @@ try {
 			str_contains( $style, '.oo-ui-textInputWidget' ) &&
 			str_contains( $style, '.wk-addargument__guidance' ),
 			'ResourceLoader serves native OOUI controls together with the local layout CSS: ' . $skinName );
+		ensure( $xpath->query( '//template[@id="wk-addargument-candidate-button"]//button[@type="button"][not(@name)][not(@form)]' )->length === 1,
+			'The inactive native widget template has no form or child identity: ' . $skinName );
 		$buttons = $xpath->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );
