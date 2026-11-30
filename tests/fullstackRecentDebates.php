@@ -6,6 +6,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 	throw new RuntimeException( 'Expected fr or en' );
 }
 define( 'WD_FULLSTACK_TEST', true );
+define( 'WD_TEST_NO_SEMANTIC_REVISION_METADATA', true );
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=SemanticMediaWiki' );
 require __DIR__ . '/mediawikiEnvironment.php';
@@ -25,6 +26,9 @@ $schema = $GLOBALS;
 ( new \SMW\SetupFile )->loadSchema( $schema );
 \SMW\Globals::replace( $schema );
 check( \SMW\Site::isReady(), 'SMW ready in isolated database' );
+same( [], $GLOBALS['smwgPageSpecialProperties'], 'Automatic SMW revision metadata is disabled' );
+check( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticExtraSpecialProperties' ),
+	'Page creator extension is not required' );
 $fsUser = User::newSystemUser( 'WD recent debate writer', [ 'steal' => false ] );
 check( $fsUser !== null, 'Synthetic writer' );
 $human = $fsUser;
@@ -95,6 +99,11 @@ try {
 	MWTimestamp::setFakeTime( false );
 }
 $store->clear();
+$subject = \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Recent Alpha' ) );
+foreach ( [ '_CDAT', '_MDAT', '_LEDT' ] as $key ) {
+	same( [], $store->getPropertyValues( $subject, new \SMW\DataItems\Property( $key ) ),
+		'No stored revision metadata: ' . $key );
+}
 $render = static function ( string $params ) use ( $services ): string {
 	return $services->getParserFactory()->create()->parse(
 		'{{#recentdebates:' . $params . '}}', Title::newFromText( 'WD recent portal output' ),

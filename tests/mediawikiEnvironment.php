@@ -102,6 +102,9 @@ function wikidebatesTestConfig($settings): void {
 		$GLOBALS['smwgConfigFileDir'] = $temporary;
 		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
 		$GLOBALS['smwgEnableUpdateJobs'] = true;
+		if (defined('WD_TEST_NO_SEMANTIC_REVISION_METADATA')) {
+			$GLOBALS['smwgPageSpecialProperties'] = [];
+		}
 		if ($semanticCacheLab) {
 			$GLOBALS['smwgEnabledQueryDependencyLinksStore'] = true;
 			$GLOBALS['smwgQueryProfiler'] = 0;
