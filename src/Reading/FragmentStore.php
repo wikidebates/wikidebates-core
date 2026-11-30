@@ -42,8 +42,18 @@ class FragmentStore {
 		return $handle;
 	}
 
+	/** Read just the generation, under the same lock as a normal cache snapshot. */
+	public function generation(string $page): string {
+		return $this->snapshot($page, null, [])['generation'];
+	}
+
 	/** @return array{generation:string,entry:?array} */
 	public function read(string $page, string $variant, array $identity): array {
+		return $this->snapshot($page, $variant, $identity);
+	}
+
+	/** @return array{generation:string,entry:?array} */
+	private function snapshot(string $page, ?string $variant, array $identity): array {
 		$dir = $this->pageDirectory($page);
 		$lock = $this->lock($dir, 'page.lock', LOCK_SH);
 		if (!$lock) { throw new \RuntimeException('Cannot lock page cache'); }
@@ -65,6 +75,7 @@ class FragmentStore {
 				// Initialization is rare; keep this exclusive snapshot through the
 				// read. All subsequent reads can share the page lock.
 			}
+			if ($variant === null) { return ['generation' => $generation, 'entry' => null]; }
 			$path = $dir . '/' . hash('sha256', $variant) . '.cache';
 			$entry = $this->decode($path);
 			if (!$entry || ($entry['generation'] ?? null) !== $generation ||
