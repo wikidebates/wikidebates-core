@@ -49,3 +49,43 @@ foreach ( [
 same( [ 'Wikirobot', 'ChatGPT' ], \MediaWiki\Extension\Wikidebates\RecentEditPolicy::AUTOMATED_ACCOUNTS,
 	'Shared explicit automated accounts' );
 echo "OK: native recent debate ranking, exact parents, limits, localization and non-overlapping preview windows\n";
+
+
+// Both orders, both sizes, and repeat calls share only the requested prefix.
+foreach ( [ [ 150, 250, 150 ], [ 250, 150, 250 ] ] as $limits ) {
+	$scanned = 0;
+	$reads = [];
+	$scan = ( static function () use ( &$scanned ): Generator {
+		for ( $i = 1; $i <= 300; $i++ ) {
+			$scanned++;
+			yield 'Source_' . $i;
+		}
+	} )();
+	$context = new \MediaWiki\Extension\Wikidebates\RecentDebateReadContext( $scan,
+		static function ( array $sources ) use ( &$reads ): array {
+			$reads[] = count( $sources );
+			return $sources;
+		} );
+	foreach ( $limits as $limit ) {
+		$sample = $context->parents( $limit );
+		same( $limit, count( $sample ), 'Correct shared sample size' );
+		same( 'Source_' . $limit, array_key_last( $sample ), 'Preserved source order' );
+	}
+	same( 250, $scanned, 'No repeated or unnecessary source scanning' );
+	same( $limits[0] === 150 ? [ 150, 100 ] : [ 250 ], $reads, 'Only missing parent relations are read' );
+}
+$queried = [];
+$public = \MediaWiki\Extension\Wikidebates\PortalPages::takeRanked(
+	[ 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h' ], 2,
+	static function ( array $keys ) use ( &$queried ): array {
+		$queried[] = $keys;
+		return array_intersect_key( [ 'b' => 'B', 'd' => 'D', 'g' => 'G' ], array_fill_keys( $keys, true ) );
+	}
+);
+same( [ 'B', 'D' ], $public, 'Backfill inaccessible candidates in ranking order' );
+same( [ [ 'a', 'b' ], [ 'c', 'd', 'e', 'f' ] ], $queried, 'Never read remaining candidates after filling the view' );
+same( 11, RecentDebatePortal::resultLimit( 'modified', 'preview', null ), 'Only preview and extra IDs needed' );
+same( 5, RecentDebatePortal::resultLimit( 'active', 'full', null ), 'Active default bounds public checks' );
+same( PHP_INT_MAX, RecentDebatePortal::resultLimit( 'modified', 'full', null ), 'No new truncation of full modified list' );
+same( 10, RecentDebatePortal::resultLimit( 'created', 'preview', 10 ), 'Explicit limit respected' );
+echo "OK: incremental shared samples, bounded public checks and unchanged full-view limits\n";

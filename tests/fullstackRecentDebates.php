@@ -186,4 +186,18 @@ $home = $services->getParserFactory()->create()->parse(
 );
 check( !in_array( str_replace( ' ', '_', $names['category'] ), $home->getCategoryNames(), true ), 'No portal category on homepage' );
 same( 20, count( $links( $home->getText() ) ), 'Three direct homepage previews' );
+$separate = array_merge( $links( $render( 'modified|view=preview' ) ), $links( $render( 'active|view=preview' ) ) );
+foreach ( [ [ 'modified', 'active' ], [ 'active', 'modified' ] ] as $modes ) {
+	$actual = $services->getParserFactory()->create()->parse(
+		implode( '', array_map( static fn ( string $mode ): string => '{{#recentdebates:' . $mode . '|view=preview}}', $modes ) ),
+		Title::newFromText( 'WD Recent combined' ), ParserOptions::newFromAnon()
+	);
+	$expected = $modes[0] === 'modified' ? $separate : array_merge( array_slice( $separate, 5 ), array_slice( $separate, 0, 5 ) );
+	same( $expected, $links( $actual->getText() ), 'Shared context preserves rankings in either order' );
+	foreach ( array_unique( $expected ) as $name ) {
+		$key = Title::newFromText( $name )->getDBkey();
+		check( isset( $actual->getLinks()[NS_MAIN][$key] ), 'Direct HTML records each debate link' );
+	}
+}
+
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";
