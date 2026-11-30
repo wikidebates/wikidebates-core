@@ -3,6 +3,7 @@
 use MediaWiki\Extension\DebatePHP\ArgumentMapData;
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
 use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\SerializedData;
@@ -262,6 +263,31 @@ function fsArgumentMapCacheStudy(): array {
 				$source = $revision->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC)->getText();
 				$options = ParserOptions::newFromAnon();
 				$output = $services->getParserFactory()->create()->parse($source, $title, $options, true, true, $revision->getId());
+				// Compare actual native parses with map-only parses on the
+				// same current revision, including the semantic side effects.
+				$projectionTimes = ['full' => [], 'map_only' => []];
+				foreach (range(0, 6) as $round) {
+					$order = $round % 2 ? ['map_only', 'full'] : ['full', 'map_only'];
+					foreach ($order as $method) {
+						$opts = ParserOptions::newFromAnon();
+						$started = hrtime(true);
+						$result = $method === 'full'
+							? $services->getParserFactory()->create()->parse($source, $title, $opts, true, true, $revision->getId())
+							: ArgumentMapProjection::parse($source, $title, $revision->getId(), $opts);
+						$projectionTimes[$method][] = (hrtime(true) - $started) / 1000000;
+						same(['status' => 'candidate', 'data' => $data], ArgumentMapProjection::fromOutput($result),
+							'Map-only and full article parse produce the same ordered lists');
+						if ($method === 'map_only') {
+							check($result->getExtensionData(\SMW\ParserData::DATA_ID) === null,
+								'Map-only render does not produce native SMW annotations');
+						}
+					}
+				}
+				$projectionMedians = [];
+				foreach ($projectionTimes as $method => $samples) {
+					sort($samples, SORT_NUMERIC);
+					$projectionMedians[$method] = round($samples[3], 4);
+				}
 				$output->setExtensionData('wd-map-experiment', $data);
 				$output->setCacheTime(wfTimestampNow());
 				$output->setCacheRevisionId($revision->getId());
@@ -329,7 +355,7 @@ function fsArgumentMapCacheStudy(): array {
 					'items' => count($data['left']) + count($data['right']),
 					'structured_json_bytes' => strlen(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
 					'full_html_bytes' => strlen($output->getRawText()), 'parser_cache_hit' => (bool)$parserAvailable,
-					'native_parser_seed_ms' => round($seedMs, 4), 'median_ms' => $medians, 'samples_ms' => $samples];
+					'native_parser_seed_ms' => round($seedMs, 4), 'parse_median_ms' => $projectionMedians, 'median_ms' => $medians, 'samples_ms' => $samples];
 			}
 		}
 	}
@@ -337,7 +363,7 @@ function fsArgumentMapCacheStudy(): array {
 }
 
 
-/** Cold native article rendering is the oracle, not the preprocessor experiment. */
+/** Exercise real persisted subjects and the projection-only cold path. */
 function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	$services = MediaWikiServices::getInstance();
 	$title = Title::newFromText('WD FS native map cache lifecycle');
@@ -347,11 +373,19 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	fsSave($title->getPrefixedText(), $source);
 	fsFlush();
 	$before = fsStored($title->getPrefixedText());
+	$revision = AnonymousCacheSafety::forTitle($title)['revisionId'];
+	$nested = ArgumentMapProjection::parse('{{#debate:render|lang=en|pro-arguments={{#argumentmap:render|WD FS native map other}}}}',
+		$title, $revision, ParserOptions::newFromAnon());
+	same('nested-map', ArgumentMapProjection::fromOutput($nested)['status'], 'Recursive projection is not certified');
+	same(0, $nested->getCacheExpiry(), 'A recursive projection cannot be cached');
+	$multi = ArgumentMapProjection::parse($source . "\n" . $source, $title, $revision, ParserOptions::newFromAnon());
+	same('multiple-or-no-native-call', ArgumentMapProjection::fromOutput($multi)['status'],
+		'Multiple native calls remain explicitly ambiguous');
 	$start = hrtime(true);
 	$first = $cache->read($title);
 	$coldMs = (hrtime(true) - $start) / 1000000;
 	same('candidate', $first['status'], 'Real persisted page builds a native map on a cold miss');
-	same('parsed', $first['origin'], 'Cold native projection comes from an isolated article parse');
+	same('projection', $first['origin'], 'Cold native projection uses an isolated map-only parse');
 	same('Original label', $first['data']['left'][0]['title'], 'Cold parse extracts the current title label');
 	same($before, fsStored($title->getPrefixedText()), 'Cold read leaves the stored SMW data unchanged');
 	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Cold read schedules no jobs');
@@ -380,7 +414,7 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
 	$updated = $cache->read($title);
 	same('candidate', $updated['status'], 'Native cache rebuilds after a dependency edit');
-	same('parsed', $updated['origin'], 'Changed template invalidates the compact native entry');
+	same('projection', $updated['origin'], 'Changed template invalidates the compact native entry');
 	same('Changed label', $updated['data']['left'][0]['title'], 'Changed label visible before processing dependency jobs');
 	same($identity['revisionId'], AnonymousCacheSafety::forTitle($title)['revisionId'], 'Template edit does not change page revision');
 	fsFlush();
@@ -406,6 +440,6 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	fsSave($title->getPrefixedText(), '#REDIRECT [[WD FS native map other]]');
 	fsFlush();
 	same('not-current-wikitext', $cache->read($title)['status'], 'Native cache does not resurrect a redirect');
-	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true, 'consumer_dependencies' => true,
-		'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true, 'redirect_replacement' => true];
+	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true, 'consumer_dependencies' => true, 'recursive_projection_rejected' => true,
+		'multiple_native_calls_rejected' => true, 'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true, 'redirect_replacement' => true];
 }

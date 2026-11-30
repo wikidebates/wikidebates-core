@@ -24,7 +24,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * dynamic dependencies and exceptional source forms have been certified.
  */
 final class ArgumentMapCache {
-	private const FORMAT = 2;
+	private const FORMAT = 3;
 	private const MAX_TTL = 3600;
 	/** Request-local recursion guard, never shared across requests. */
 	private static array $building = [];
@@ -173,17 +173,8 @@ final class ArgumentMapCache {
 				$content->getModel() !== CONTENT_MODEL_WIKITEXT || $content->isRedirect()) {
 				return ['status' => 'not-current-wikitext'];
 			}
-			// WikitextContentHandler uses ParserFactory::getInstance(), which can
-			// be the caller's active parser. Use a separate instance explicitly.
-			$started = wfTimestampNow();
-			$output = $services->getParserFactory()->create()->parse(
-				$content->getText(), $title, $options, true, true, $revision->getId());
-			$output->setCacheTime($started);
-			$output->setCacheRevisionId($revision->getId());
-			if (!$options->isSafeToCache($output->getUsedOptions())) {
-				$output->updateCacheExpiry(0);
-			}
-			return $this->publish($title, $identity, $key, $output, 'parsed');
+			$output = ArgumentMapProjection::parse($content->getText(), $title, $revision->getId(), $options);
+			return $this->publish($title, $identity, $key, $output, 'projection');
 		} finally {
 			unset(self::$building[$id]);
 		}

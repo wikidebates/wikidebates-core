@@ -2,8 +2,11 @@
 
 namespace MediaWiki\Extension\DebatePHP;
 
+use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
+use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Title\Title;
 
 /**
  * One native list projection for page rendering and on-demand argument maps.
@@ -63,6 +66,52 @@ final class ArgumentMapProjection {
 		$output->setExtensionData(self::DATA_KEY, self::isPortable($projection)
 			? ['status' => 'candidate', 'data' => $projection]
 			: ['status' => 'strip-markers']);
+	}
+
+	/**
+	 * Use a private, ordinary legacy parser so template expansion, strip
+	 * markers, limits, option tracking and expiry keep MediaWiki semantics.
+	 * Intercept only the two native render callbacks: no full argument/debate
+	 * HTML, parent queries or native semantic annotations are generated.
+	 * Other functions in the source still obey their normal parser contracts.
+	 *
+	 * A map used inside a projection is deliberately not evaluated recursively.
+	 * Reject the entire candidate in that case, never cache a partial result.
+	 */
+	public static function parse(string $source, Title $title, int $revisionId, ParserOptions $options): ParserOutput {
+		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
+		$parser->startExternalParse($title, $options, Parser::OT_HTML, true, $revisionId);
+		foreach (['argument' => 'Argument', 'debate' => 'Debate'] as $kind => $module) {
+			$parser->setFunctionHook($kind, static function(Parser $parser, $frame, array $nodes) use ($kind, $module): array {
+				$entry = isset($nodes[0]) ? trim($frame->expand($nodes[0]), NativeText::ASCII_WHITESPACE) : '';
+				if ($entry !== '' && $entry !== 'render') {
+					throw new \InvalidArgumentException('#' . $kind . ': expected render');
+				}
+				unset($nodes[0]);
+				$context = new MediaWikiContext($parser, $frame, $nodes, false, null, $module);
+				$args = $context->arguments();
+				$items = self::items($context, $kind, $args);
+				$context->recordArgumentMap($kind, $context->language($args), $items['left'], $items['right']);
+				return ['', 'noparse' => true, 'isHTML' => false];
+			}, Parser::SFH_OBJECT_ARGS);
+		}
+		$nestedMap = false;
+		$parser->setFunctionHook('argumentmap', static function() use (&$nestedMap): array {
+			$nestedMap = true;
+			return ['', 'noparse' => true, 'isHTML' => false];
+		}, Parser::SFH_OBJECT_ARGS);
+		$started = wfTimestampNow();
+		$output = $parser->parse($source, $title, $options, true, true, $revisionId);
+		$output->setCacheTime($started);
+		$output->setCacheRevisionId($revisionId);
+		if ($nestedMap) {
+			$output->setExtensionData(self::DATA_KEY, ['status' => 'nested-map']);
+			$output->updateCacheExpiry(0);
+		}
+		if (!$options->isSafeToCache($output->getUsedOptions())) {
+			$output->updateCacheExpiry(0);
+		}
+		return $output;
 	}
 
 	public static function fromOutput(ParserOutput $output): array {
