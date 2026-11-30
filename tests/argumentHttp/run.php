@@ -83,6 +83,13 @@ function formFields( DOMXPath $xpath, string $id ): array {
 }
 
 function redirectParams( array $response ): array {
+	// The development server's access log only records status codes. Retain
+	// the actual exception response from this isolated lab on an unexpected
+	// status, so failures in a real web request can be diagnosed precisely.
+	if ( !in_array( $response['status'], [ 302, 303 ], true ) ) {
+		fwrite( STDERR, 'Unexpected HTTP ' . $response['status'] . " response:\n" .
+			substr( html_entity_decode( strip_tags( $response['body'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 0, 10000 ) . "\n" );
+	}
 	ensure( in_array( $response['status'], [ 302, 303 ], true ), 'Expected local redirect; HTTP ' . $response['status'] );
 	$location = $response['headers']['location'][0] ?? '';
 	$host = parse_url( $location, PHP_URL_HOST );
@@ -220,8 +227,10 @@ try {
 
 	echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine HTTP assertions (' . $lang . ")\n";
 } catch ( Throwable $error ) {
-	if ( is_file( $log ) ) {
-		fwrite( STDERR, substr( file_get_contents( $log ), -12000 ) );
+	foreach ( [ $log, $root . '/exceptions.log' ] as $diagnostic ) {
+		if ( is_file( $diagnostic ) ) {
+			fwrite( STDERR, basename( $diagnostic ) . ":\n" . substr( file_get_contents( $diagnostic ), -20000 ) . "\n" );
+		}
 	}
 	throw $error;
 } finally {

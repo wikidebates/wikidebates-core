@@ -33,6 +33,10 @@ function wdArgumentHttpSettings( $settings ): void {
 		'DefaultSkin' => 'vector-2022',
 		'JobRunRate' => 0,
 		'ShowExceptionDetails' => true,
+		'DebugLogGroups' => [
+			'exception' => $root . '/exceptions.log',
+			'error' => $root . '/exceptions.log',
+		],
 		'WikidebatesReadingFragments' => false,
 		'WikidebatesReadingCacheDirectory' => false,
 		'WikidebatesCachePreparationDirectory' => false,
