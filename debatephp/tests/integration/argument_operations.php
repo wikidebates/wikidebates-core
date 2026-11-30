@@ -29,7 +29,7 @@ class ArgumentOperationsTest extends Maintenance {
 	private function one(array $case,bool $native,bool $pre):array {
 	$p=MediaWikiServices::getInstance()->getParserFactory()->create();
 	$p->setFunctionHook('argument',static function($parser,$frame,$args) use($case,$native) {
-		unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,true,false,null,'Argument');$c->arguments();
+		unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,false,null,'Argument');$c->arguments();
 		if($case['kind']==='date') { $out=$native?$c->currentDate():$c->preprocess('{{CURRENTYEAR}}-{{CURRENTMONTH}}-{{CURRENTDAY2}}'); }
 		elseif($case['kind']==='quotes') { $out=$native?$c->expandQuotes($case['text']):$c->preprocess($case['text']); }
 		else {

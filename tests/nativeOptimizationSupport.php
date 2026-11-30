@@ -41,7 +41,10 @@ function nativeOptimizationHooks($parser, string $mode, bool $profile, array &$e
 			$telemetryClass = $prefix . 'Telemetry';
 			$telemetry = new $telemetryClass(true, false, [], static function($event) use (&$events): void { $events[] = $event; });
 			$contextClass = $prefix . 'MediaWikiContext';
-			$context = new $contextClass($parser, $frame, $args, str_ends_with($mode, 'optimized'), false, $telemetry, $module);
+			// Only the historical source checkout has a selectable context mode.
+			$context = $isBaseline
+				? new $contextClass($parser, $frame, $args, str_ends_with($mode, 'optimized'), false, $telemetry, $module)
+				: new $contextClass($parser, $frame, $args, false, $telemetry, $module);
 			$rendererClass = $prefix . ($isBaseline
 				? ($module === 'Argument' ? 'ArgumentReferenceRenderer' : 'ReferenceRenderer')
 				: ($module === 'Argument' ? 'ArgumentRenderer' : 'DebateRenderer'));

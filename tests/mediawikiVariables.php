@@ -21,11 +21,12 @@ check(str_starts_with(realpath($file), realpath(MW_INSTALL_PATH . '/extensions/V
 	'Native bridge uses the installed Variables class');
 
 $services = MediaWikiServices::getInstance();
-foreach ([false, true] as $optimized) {
+// Two independent parsers exercise the same native context.
+foreach ([1, 2] as $pass) {
 	$parser = $services->getParserFactory()->create();
 	$seen = [];
-	$parser->setFunctionHook('argument', static function($parser) use (&$seen, $optimized): string {
-		$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], $optimized, false, null, 'Argument');
+	$parser->setFunctionHook('argument', static function($parser) use (&$seen): string {
+		$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], false, null, 'Argument');
 		$seen = [$context->variableGet(' WD FS shared '), $context->variableGet('WD FS zero'),
 			$context->variableGet('WD FS absent')];
 		$context->variableSet(' WD FS shared ', ' PHP → template ');

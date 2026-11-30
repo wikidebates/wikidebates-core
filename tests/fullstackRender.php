@@ -74,7 +74,7 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	check(str_contains($out->getText(), 'application/ld+json'), 'Real renderer emits JSON-LD: ' . $title . '/' . $mode);
 	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
 	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
-	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], false);
+	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
 	$templates = [];
 	foreach ($out->getLinkList(ParserOutputLinkTypes::TEMPLATE) as $entry) {
 		$templates[$entry['link']->getNamespace()][$entry['link']->getDBkey()] = [$entry['pageid'], $entry['revid']];

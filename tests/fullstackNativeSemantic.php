@@ -41,7 +41,7 @@ foreach (['Text' => 'Text', 'Number' => 'Number', 'Date' => 'Date', 'Page' => 'P
 fsFlush();
 $installProbe = static function($parser): void {
 	$parser->setHook('wd-fs-native', static function($input, $args, $parser, $frame): string {
-		$context = new MediaWikiContext($parser, $frame, [], ($args['mode'] ?? '') === 'optimized');
+		$context = new MediaWikiContext($parser, $frame, []);
 		check($context->smwAvailable(), 'Native semantic context available without a bridge');
 		$context->smwSet(fsPayload(trim($input)));
 		return '';
@@ -50,35 +50,35 @@ $installProbe = static function($parser): void {
 $services->getHookContainer()->register('ParserFirstCallInit', $installProbe);
 $installProbe($services->getParser());
 $writes = [];
-foreach (['reference', 'optimized'] as $mode) {
-	fsSave('WD FS probe', 'Reset ' . $mode);
+foreach (['first', 'second'] as $pass) {
+	fsSave('WD FS probe', 'Reset ' . $pass);
 	fsFlush();
 	$previous = fsStored('WD FS probe');
 	foreach (['initial', 'updated', 'removed'] as $variant) {
 		$guard = DeferredUpdates::preventOpportunisticUpdates();
-		fsSave('WD FS probe', '<wd-fs-native mode="' . $mode . '">' . $variant . '</wd-fs-native>');
+		fsSave('WD FS probe', '<wd-fs-native>' . $variant . '</wd-fs-native>');
 		check(DeferredUpdates::pendingUpdatesCount() > 0, 'Native write schedules deferred persistence');
-		same($previous, fsStored('WD FS probe'), 'No early persistence: ' . $mode . '/' . $variant);
+		same($previous, fsStored('WD FS probe'), 'No early persistence: ' . $pass . '/' . $variant);
 		fsFlush();
 		ScopedCallback::consume($guard);
 		$previous = fsStored('WD FS probe');
 		check($variant === 'removed' ? !$previous['properties'] : count($previous['properties']) === 4,
 			'Typed properties persisted or removed');
-		$writes[$mode][$variant] = $previous;
+		$writes[$pass][$variant] = $previous;
 	}
 }
-same($writes['reference'], $writes['optimized'], 'Native modes retain identical typed persistence');
-same([[2, '0'], [2, 'A|B=C & é'], [2, 'first']], $writes['reference']['initial']['properties']['WD_FS_Text'], 'Literal text and zero preserved');
-same([[1, '0']], $writes['reference']['updated']['properties']['WD_FS_Number'], 'Numeric zero preserved');
-same([[6, '1/2026/2/2']], $writes['reference']['updated']['properties']['WD_FS_Date'], 'Date type preserved');
-same([[9, 'WD_FS_replacement#0##']], $writes['reference']['updated']['properties']['WD_FS_Page'], 'Page type preserved');
+same($writes['first'], $writes['second'], 'Repeated native writes retain identical typed persistence');
+same([[2, '0'], [2, 'A|B=C & é'], [2, 'first']], $writes['first']['initial']['properties']['WD_FS_Text'], 'Literal text and zero preserved');
+same([[1, '0']], $writes['first']['updated']['properties']['WD_FS_Number'], 'Numeric zero preserved');
+same([[6, '1/2026/2/2']], $writes['first']['updated']['properties']['WD_FS_Date'], 'Date type preserved');
+same([[9, 'WD_FS_replacement#0##']], $writes['first']['updated']['properties']['WD_FS_Page'], 'Page type preserved');
 
 fsSave('WD FS query target', '<wd-fs-native>updated</wd-fs-native>{{#set:WD FS Flag=no}}');
 fsSave('WD FS typed values', '{{#set:WD FS Number=0|WD FS Number=12.5|WD FS Flag=yes|WD FS Page=WD FS A|WD FS Page=WD FS B}}');
 fsFlush();
 $parser = $services->getParserFactory()->create();
 $parser->startExternalParse(Title::newFromText('WD FS query'), ParserOptions::newFromAnon(), $parser::OT_HTML);
-$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], true);
+$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
 $rows = $context->readSemantic(['[[WD FS Text::updated]]', '?WD FS Text=text', '?WD FS Number=number',
 	'?WD FS Flag=flag', '?WD FS Parent A=missing', 'mainlabel=page', 'link=none', 'limit=10'], 'other')->rows;
 same(1, count($rows ?? []), 'Direct SMW read returns persisted native data');
@@ -122,7 +122,7 @@ fsArgumentMapCases();
 if (getenv('WD_FULLSTACK_NATIVE_RENDER') === '1') {
 	$parser = $services->getParserFactory()->create();
 	$parser->startExternalParse(Title::newFromText('WD FS native query guards'), ParserOptions::newFromAnon(), $parser::OT_HTML);
-	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], true);
+	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
 	require __DIR__ . '/fullstackNativeReads.php';
 	// Preserve the asynchronous store-update assertion from the old harness.
 	$beforeJob = fsStored('WD FS query target');
