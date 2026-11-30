@@ -10,6 +10,7 @@
 	const attach = document.getElementById( 'wk-addargument-attach' );
 	const create = document.getElementById( 'wk-addargument-create' );
 	const createWidget = create && create.closest( '.oo-ui-buttonInputWidget' );
+	const createLabel = create && create.querySelector( '.oo-ui-labelElement-label' );
 	const candidateTemplate = document.getElementById( 'wk-addargument-candidate-button' );
 	const reviewed = form.elements.reviewed;
 	const announcement = document.getElementById( 'wk-addargument-announcement' );
@@ -66,11 +67,20 @@
 	}
 
 	function setState( state ) {
+		if ( form.dataset.state === state ) {
+			return;
+		}
 		form.dataset.state = state;
 		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
 		if ( createWidget ) {
 			createWidget.classList.toggle( 'oo-ui-flaggedElement-progressive', state !== 'similar' );
 			createWidget.classList.toggle( 'oo-ui-flaggedElement-primary', state !== 'similar' );
+		}
+		if ( createLabel ) {
+			const label = message( state === 'similar' ? 'create' : 'continue' );
+			if ( createLabel.textContent !== label ) {
+				createLabel.textContent = label;
+			}
 		}
 	}
 
@@ -81,15 +91,14 @@
 			announcement.textContent = title;
 		}
 		if ( state === 'idle' ) {
-			results.replaceChildren();
+			if ( results.firstChild ) {
+				results.replaceChildren();
+			}
 			return;
 		}
 		const panel = element( 'div', 'wk-addargument__status' );
 		panel.dataset.state = state;
 		panel.appendChild( element( 'p', 'wk-addargument__status-title', title ) );
-		if ( [ 'exact', 'similar', 'no-results', 'search-failed' ].includes( state ) ) {
-			panel.appendChild( element( 'p', 'wk-addargument__status-detail', message( state + '-detail' ) ) );
-		}
 		results.replaceChildren( panel );
 	}
 
@@ -157,21 +166,17 @@
 		}
 		// Never leave actionable candidates from the previous title visible.
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
-		if ( composing || !value ) {
+		if ( composing || !value || ( !manual && ( value.length < 15 || words.length < 3 ) ) ) {
 			status( 'idle' );
-			return;
-		}
-		if ( !manual && ( value.length < 15 || words.length < 3 ) ) {
-			status( 'short' );
 			return;
 		}
 		if ( cache.has( value ) ) {
 			render( cache.get( value ), value );
 			return;
 		}
-		status( 'searching' );
 		const current = generation;
 		const run = () => {
+			status( 'searching' );
 			requestValue = value;
 			request = api.get( {
 				action: 'wikidebatesargumentcandidates',
@@ -207,6 +212,9 @@
 		if ( manual ) {
 			run();
 		} else {
+			// Remove stale actions immediately, but show loading only during
+			// the actual request, not while the contributor is still typing.
+			status( 'idle' );
 			timer = setTimeout( run, 700 );
 		}
 	}

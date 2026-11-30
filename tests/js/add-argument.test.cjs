@@ -5,7 +5,7 @@ const { environment } = require( './fixture.cjs' );
 test( 'debounced search displays explicit identity-bound POST buttons and drops stale results', async ( t ) => {
 	const env = await environment(
 		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
-		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled"><button id="wk-addargument-create">Create</button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
+		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled"><button id="wk-addargument-create"><span class="oo-ui-labelElement-label">Continue</span></button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
 		'<div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div>' +
 		'<template id="wk-addargument-candidate-button"><span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-progressive">' +
 		'<button type="button"><span class="oo-ui-labelElement-label">Reuse</span></button></span></template>'
@@ -52,6 +52,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	type( 'A first possible argument' );
 	type( 'A second possible argument' );
 	assert.equal( timers.size, 1 );
+	assert.equal( results.textContent, '', 'No loading message while the contributor is typing' );
 	fireTimer();
 	assert.equal( requests.length, 1 );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'searching' );
@@ -93,7 +94,8 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	assert.equal( results.querySelector( 'button' ), null );
 	assert.equal( timers.size, 0 );
-	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'short' );
+	assert.equal( results.textContent, '', 'Short titles remain silent without losing manual search' );
+	assert.equal( input.form.dataset.state, 'idle' );
 	type( 'A third possible argument' );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact', 'Cached results render without another debounce' );
 	assert.equal( requests.length, 2 );
@@ -115,6 +117,8 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'similar' );
 	assert.equal( results.querySelectorAll( '.wk-addargument__candidate' ).length, 1 );
 	assert.equal( input.form.dataset.state, 'similar' );
+	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'wikidebates-addargument-create' );
+	assert.equal( results.querySelectorAll( '.wk-addargument__status p' ).length, 1, 'One concise result message' );
 	assert.equal( results.querySelector( 'button' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
@@ -124,6 +128,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 		wikidebatesargumentcandidates: { status: 'missing', similar: [], searchAvailable: true }
 	} );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'no-results' );
+	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'wikidebates-addargument-continue' );
 	assert.equal( results.querySelector( 'button' ), null );
 	type( 'A failed search query' );
 	fireTimer();

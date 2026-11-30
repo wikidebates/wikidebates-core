@@ -127,7 +127,7 @@ The special page uses a scoped ResourceLoader stylesheet loaded separately from
 JavaScript, a linked parent context, a labeled title field, status panels and
 identity-bound candidate actions. Native skin color tokens support light and
 dark modes. The result states and markup agree between server rendering and
-live updates, including short and invalid titles. The GET form and separate
+live updates, including invalid titles. Short unsearched titles do not display a status. The GET form and separate
 CSRF-protected POST form still work without JavaScript. No search algorithm,
 transaction, attachment or creation logic is changed.
 
@@ -147,3 +147,13 @@ Trim-equivalent input events do not repeat searches or replace current
 candidate controls. A previously cached title renders immediately rather
 than waiting for the debounce. Explicit searches still refresh the cache;
 IME composition must finish before searching or submitting.
+
+The focused editorial layout opts in through an OutputPage body class and
+page-local CSS targeting the native Vector/Minerva title and action wrappers.
+It preserves the real H1, the appearance and site menus, native required-field
+validation and an accessible input label; no skin fork or global JS is needed.
+The original title note and three recommendations remain unchanged. The UI
+shows a single search message only when useful, starts loading feedback when
+the request begins, and labels the normal form handoff Continue (Create a new
+argument when similar candidates are displayed). Short titles can still be
+searched manually, and the server-side exact and creation checks are unchanged.

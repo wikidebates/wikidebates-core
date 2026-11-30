@@ -618,6 +618,8 @@
 			],
 			"messages": [
 				"wikidebates-addargument-searching",
+				"wikidebates-addargument-continue",
+				"wikidebates-addargument-create",
 				"wikidebates-addargument-no-results",
 				"wikidebates-addargument-search-failed",
 				"wikidebates-addargument-exact",
@@ -626,12 +628,7 @@
 				"wikidebates-addargument-attach-label",
 				"wikidebates-addargument-consult-label",
 				"wikidebates-addargument-invalid-title",
-				"wikidebates-addargument-self",
-				"wikidebates-addargument-short",
-				"wikidebates-addargument-exact-detail",
-				"wikidebates-addargument-similar-detail",
-				"wikidebates-addargument-no-results-detail",
-				"wikidebates-addargument-search-failed-detail"
+				"wikidebates-addargument-self"
 			]
 		},
 		"ext.wikidebates.addArgument.styles": {

@@ -229,13 +229,16 @@ try {
 		// Treat each skin's form as a real browser would, preserving the actual
 		// session-bound token and posting to the localized action.
 		$xpath = document( $page['body'] );
+		ensure( str_contains( skin( $page ), 'wk-addargument-page' ),
+			'Only this special page opts into the focused skin layout: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-form"][@data-state="exact"]' )->length === 1,
 			'Server-side form exposes the exact visual state: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
 			'Server-side exact status is visible without JavaScript: ' . $skinName );
-		ensure( $xpath->query( '//label[@for="wk-addargument-query"]' )->length === 1 &&
-			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"]' )->length === 1,
-			'Search field retains its accessible label and help: ' . $skinName );
+		ensure( $xpath->query( '//label[@for="wk-addargument-query"][contains(@class,"mw-visually-hidden")]' )->length === 1 &&
+			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"][@required]' )->length === 1 &&
+			$xpath->query( '//*[@id="wk-addargument-form"]//*[contains(@class,"oo-ui-indicator-required")]' )->length === 0,
+			'Required search input keeps its accessible name without a visible duplicate label or asterisk: ' . $skinName );
 		$guidance = $xpath->query( '//*[@class="wk-addargument__guidance"]' );
 		ensure( $guidance->length === 1 &&
 			$xpath->query( './/ol/li', $guidance->item( 0 ) )->length === 3 &&
@@ -248,6 +251,20 @@ try {
 		ensure( $xpath->query( '//*[@class="wk-addargument__title-note"]/following-sibling::*[1][@class="wk-addargument__context"]' )->length === 1 &&
 			$xpath->query( '//*[@class="wk-addargument__context"]/following-sibling::*[1][@class="wk-addargument__recommendations-heading"]' )->length === 1,
 			'Parent context follows the title note and precedes recommendations: ' . $skinName );
+		$help = $xpath->query( '//*[@id="wk-addargument-help"]' );
+		ensure( $help->length === 1 && $help->item( 0 )->textContent === ( $lang === 'fr' ?
+			'Des arguments similaires vous seront proposés pendant la saisie.' : 'Similar arguments will be suggested as you type.' ),
+			'One concise localized help message: ' . $skinName );
+		$relation = $xpath->query( '//*[@class="wk-addargument__relation"]' )->item( 0 );
+		ensure( $relation !== null && $relation->textContent === ( $lang === 'fr' ?
+			"Argument pour le débat\u{00a0}:" : 'Pro argument for the debate:' ),
+			'The parent relation is phrased as editorial context: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-title"]' )->length === 1 &&
+			$xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-detail"]' )->length === 0,
+			'Server-side search status has no redundant second paragraph: ' . $skinName );
+		$continue = $xpath->query( '//button[@id="wk-addargument-create"]//*[contains(@class,"oo-ui-labelElement-label")]' )->item( 0 );
+		ensure( $continue !== null && $continue->textContent === ( $lang === 'fr' ? 'Continuer' : 'Continue' ),
+			'The normal handoff button is labeled Continue: ' . $skinName );
 		$expectedHeading = $lang === 'fr' ? 'Entrez le titre de votre argument' : 'Enter the title of your argument';
 		ensure( str_contains( $xpath->query( '//h1' )->item( 0 )->textContent, $expectedHeading ),
 			'Visible special-page heading is localized independently of its route: ' . $skinName );
