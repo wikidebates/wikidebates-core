@@ -10,12 +10,13 @@ use MediaWiki\Title\Title;
 
 /**
  * One native list projection for page rendering and on-demand argument maps.
- * Preserve order, duplicate arguments and the displayed title exactly. Warnings
+ * Preserve order, duplicate arguments and displayed titles, apart from stray
+ * edge LRM characters copied into title fields. Warnings
  * belong to the full article, not the map. No semantic read or write here.
  */
 final class ArgumentMapProjection {
-	public const DATA_KEY = 'wikidebates-argument-map-v1';
-	private const MULTIPLE_KEY = 'wikidebates-argument-map-multiple-v1';
+	public const DATA_KEY = 'wikidebates-argument-map-v2';
+	private const MULTIPLE_KEY = 'wikidebates-argument-map-multiple-v2';
 
 	/** @return array{left:array,right:array} */
 	public static function items(Context $context, string $kind, array $args): array {
@@ -32,9 +33,21 @@ final class ArgumentMapProjection {
 		return $result;
 	}
 
+	/**
+	 * Strip accidental left-to-right marks at field boundaries (often copied
+	 * from MediaWiki lists). Do not alter internal bidi marks, joiners, accents
+	 * or other intentional label text. No dependency on SMW normalization.
+	 */
+	private static function mapField(string $value): string {
+		if (!str_contains($value, "\u{200E}")) {
+			return $value;
+		}
+		return preg_replace('/\A\x{200E}+|\x{200E}+\z/u', '', $value) ?? $value;
+	}
+
 	public static function compact(string $kind, string $language, array $left, array $right): array {
 		$column = static fn(array $items): array => array_map(static fn(array $item): array =>
-			['page' => $item['page'], 'title' => $item['title']], $items);
+			['page' => self::mapField($item['page']), 'title' => self::mapField($item['title'])], $items);
 		return ['kind' => $kind, 'language' => $language, 'left' => $column($left), 'right' => $column($right)];
 	}
 
