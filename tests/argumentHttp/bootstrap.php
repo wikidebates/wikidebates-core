@@ -27,7 +27,9 @@ function wdArgumentHttpSettings( $settings ): void {
 		'SQLiteDataDir' => $root,
 		'SecretKey' => 'disposable-addargument-test-only',
 		'CacheDirectory' => $root,
-		'MainCacheType' => CACHE_DB,
+		// During semantic fixture setup, do not cache positive job-queue hints.
+		// Real HTTP requests still use the persistent SQL-backed main cache.
+		'MainCacheType' => $semantic && PHP_SAPI === 'cli' ? CACHE_NONE : CACHE_DB,
 		'SessionCacheType' => CACHE_DB,
 		'MessageCacheType' => CACHE_NONE,
 		'ParserCacheType' => $semantic ? CACHE_DB : CACHE_NONE,
