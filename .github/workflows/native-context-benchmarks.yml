@@ -45,7 +45,7 @@
 						"BASE_SHA": "${{ github.event.pull_request.base.sha }}"
 					},
 					"shell": "bash",
-					"run": "git worktree add --detach \"$RUNNER_TEMP/native-context-base\" \"$BASE_SHA\"\n# Pinned migration validation for the one intentional HTML repair.\nif [ \"$BASE_SHA\" = \"168d2e6cbfe6b16b7f50e71e85d02a04c73ec9c8\" ]; then\n\tpython3 \"$RUNNER_TEMP/native-context-base/debatephp/tests/checkNativeCorpus.py\"\n\tpython3 debatephp/tests/auditWarningBannerRepair.py prepare \"$RUNNER_TEMP/native-context-base\"\n\tpython3 debatephp/tests/auditWarningBannerRepair.py native \"$RUNNER_TEMP/native-context-base\"\nfi\nmkdir -p \"$RUNNER_TEMP/native-context-benchmarks\"\ngit rev-parse HEAD > \"$RUNNER_TEMP/native-context-benchmarks/candidate-sha.txt\"\ngit -C \"$RUNNER_TEMP/native-context-base\" rev-parse HEAD > \"$RUNNER_TEMP/native-context-benchmarks/base-sha.txt\"\npython3 debatephp/tests/benchmarkNativeContexts.py --base-root=\"$RUNNER_TEMP/native-context-base\" --output=\"$RUNNER_TEMP/native-context-benchmarks\" | tee \"$RUNNER_TEMP/native-context-benchmarks/summary.txt\"\n"
+					"run": "git worktree add --detach \"$RUNNER_TEMP/native-context-base\" \"$BASE_SHA\"\nmkdir -p \"$RUNNER_TEMP/native-context-benchmarks\"\ngit rev-parse HEAD > \"$RUNNER_TEMP/native-context-benchmarks/candidate-sha.txt\"\ngit -C \"$RUNNER_TEMP/native-context-base\" rev-parse HEAD > \"$RUNNER_TEMP/native-context-benchmarks/base-sha.txt\"\npython3 debatephp/tests/benchmarkNativeContexts.py --base-root=\"$RUNNER_TEMP/native-context-base\" --output=\"$RUNNER_TEMP/native-context-benchmarks\" | tee \"$RUNNER_TEMP/native-context-benchmarks/summary.txt\"\n"
 				},
 				{
 					"uses": "actions/upload-artifact@v7.0.2",

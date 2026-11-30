@@ -271,8 +271,8 @@ conservée dans ce trait, sans modifier les messages, catégories, références
 ni requêtes. Le résidu inutilisé `wkSeoHas` est également retiré.
 La migration des empreintes est contrôlée par une comparaison avec le
 checkout antérieur épinglé, corrigé uniquement de ce guillemet. Les autres
-champs des contrats figés doivent rester identiques. Les étapes de migration
-sont réservées aux tests et à cette base précise.
+champs des contrats figés doivent rester identiques. Les étapes temporaires de migration ont été retirées après validation et
+restent reproductibles au commit `40805cce424e5b754558784852d28b736757320d`.
 
 Validation de la correction : les 129 cas natifs (deux contextes) et les 87
 cas Argument correspondent au checkout `168d2e6` avec pour seule modification
@@ -283,3 +283,34 @@ Le [job 141966654171](https://github.com/wikidebates/wikidebates-core/actions/ru
 confirme que les 144 cas MediaWiki/SMW, dont 14 persistances sémantiques,
 restent identiques au contrat full-stack existant : aucune actualisation de
 ce dernier n'est nécessaire.
+
+## Fin de l'audit des caches de parenté
+
+La PR #208 isole le coût du FIFO de normalisation des titres, sans changer
+l'algorithme de décodage. La campagne ajoute deux fixtures de 24 et 200
+titres encodés aux 129 cas habituels et trois cas de pression. PHP 8.4.28,
+21 répétitions par politique, ordre tournant, avec et sans OPcache CLI ;
+les sorties et effets ordonnés sont identiques.
+
+Avec OPcache, variations du temps mural lorsque chaque cache est contourné :
+
+| Scénario Argument | Normalisation | Cartes HTML | Titres SMW |
+| --- | ---: | ---: | ---: |
+| Corpus | -0,01 % | +0,20 % | -0,01 % |
+| Pression | +1,05 % | +0,37 % | +0,44 % |
+| 24 titres encodés | +1,42 % | +1,18 % | +0,27 % |
+| 200 titres encodés | -0,60 % | +11,50 % | +0,88 % |
+
+Sans OPcache, le contournement de la normalisation varie de -0,14 % sur le
+corpus à +1,15 % sous pression, +1,27 % pour 24 titres et -2,55 % pour 200.
+La mémoire PHP supplémentaire diminue de 5,29 % sur le scénario de 24 titres
+avec OPcache, sans baisse sur le corpus ordinaire. Le retrait du partage des
+références ralentit les gros débats de 8,09 % avec OPcache. Ces valeurs sont
+issues du [job de mesure](https://github.com/wikidebates/wikidebates-core/actions/runs/46453062226/job/141968504015).
+
+Décision : conserver les caches restants (normalisation bornée, cartes,
+listes de titres, résultats sémantiques, références, traductions et
+expansions). Le FIFO d'encodage des URL a déjà été remplacé par une seule
+valeur et le cache CSV supprimé. Les gains irréguliers ou proches du bruit
+ne justifient pas de nouvelles suppressions. Les mesures sont synthétiques
+et ne constituent pas une mesure de temps de réponse HTTP en production.
