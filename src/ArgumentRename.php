@@ -344,6 +344,25 @@ final class ArgumentRename {
 		return $plan;
 	}
 
+	/** Use the rendered section title, in the wiki's content language.
+	 * A multi-section edit has no single accurate section link.
+	 */
+	private static function editSummary( array $plan, string $new ): string {
+		$summary = wfMessage( 'wikidebates-rename-title-summary', $new )->inContentLanguage()->plain();
+		if ( count( $plan['roles'] ) !== 1 ) {
+			return $summary;
+		}
+		$key = match ( $plan['roles'][0] ) {
+			'Argument pour', 'Pro argument' => 'wikidebates-debate-text-args-pro-title',
+			'Argument contre', 'Con argument' => 'wikidebates-debate-text-args-con-title',
+			'Justification' => 'wikidebates-common-labels-justifications-label',
+			'Objection' => 'wikidebates-common-labels-objections-label',
+			default => null,
+		};
+		return $key === null ? $summary :
+			'/* ' . wfMessage( $key )->inContentLanguage()->plain() . ' */ ' . $summary;
+	}
+
 	/** Standard edit API: no bypass of protection, filters, blocks or cache invalidation. */
 	private static function save(
 		IContextSource $context, int $id, array $snapshot, array $proposal, array $config
@@ -380,7 +399,7 @@ final class ArgumentRename {
 			'action' => 'edit', 'pageid' => $id, 'baserevid' => $snapshot['revision'],
 			'text' => $plan['text'], 'nocreate' => 1, 'notminor' => 1, 'watchlist' => 'nochange',
 			'assert' => 'user', 'token' => $request->getText( 'wpEditToken' ),
-			'summary' => wfMessage( 'wikidebates-rename-title-summary', $proposal['new'] )->inContentLanguage()->plain(),
+			'summary' => self::editSummary( $plan, $proposal['new'] ),
 		], true ) );
 		global $wgTitle, $wgRequest;
 		$oldTitle = $wgTitle;

@@ -483,7 +483,7 @@
 	"wikidebates-rename-title-submit": "Mettre à jour les pages sélectionnées",
 	"wikidebates-rename-title-invalid": "Cette proposition n’est plus disponible ou n’a pas pu être validée. Aucune mise à jour n’a été effectuée.",
 	"wikidebates-rename-title-conflict": "La révision examinée ou la relation argumentative a changé.",
-	"wikidebates-rename-title-summary": "Actualisation du titre affiché après le renommage en « $1 »",
+	"wikidebates-rename-title-summary": "Renommage du titre affiché en « $1 »",
 	"wikidebates-rename-title-updated": "$1 {{PLURAL:$1|page parente mise à jour|pages parentes mises à jour}}.",
 	"wikidebates-rename-title-skipped": "{{PLURAL:$1|Une page sélectionnée n’a pas pu être mise à jour|$1 pages sélectionnées n’ont pas pu être mises à jour}}. La page, ses droits d’accès ou la relation argumentative ont peut-être changé.",
 	"wikidebates-rename-title-return": "Revenir à l’argument",

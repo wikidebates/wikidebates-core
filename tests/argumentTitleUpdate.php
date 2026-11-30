@@ -12,7 +12,7 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$page = $config['childPageParam'];
 	$label = $config['childDisplayTitleParam'];
 	$matches = static fn ( string $name ): bool => in_array( $name, [ $old, $new, 'Ancienne redirection' ], true );
-	foreach ( $config['types'] as $map ) {
+	foreach ( $config['types'] as $role => $map ) {
 		$root = $map['parentTemplate'];
 		$field = $map['parameter'];
 		$child = $map['template'];
@@ -43,6 +43,7 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
 		same( $expected, $plan['text'], "$lang/$child preserves all unrelated bytes" );
 		same( 3, $plan['changed'], "$lang/$child all explicit occurrences" );
+		same( [ $role ], $plan['roles'], "$lang/$child one edited role despite multiple occurrences" );
 		same( 2, $plan['customized'], "$lang/$child custom labels preserved" );
 		same( 0, ArgumentTitleUpdate::plan( $expected, $old, $new, $config, $matches )['changed'],
 			"$lang/$child idempotent" );
@@ -58,11 +59,29 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 			$plan = ArgumentTitleUpdate::plan( $unsafe, $old, $new, $config, $matches );
 			same( $unsafe, $plan['text'], "$lang/$child uncertain or nonmatching source ignored" );
 			same( 0, $plan['changed'], "$lang/$child no update" );
+			same( [], $plan['roles'], "$lang/$child no edited roles" );
 		}
 		foreach ( [ 'a{{b}}', "a''b", 'a__b', 'a~~~b', 'a&amp;b', "a\nb", 'a|b' ] as $unsafe ) {
 			same( 0, ArgumentTitleUpdate::plan( $text, $old, $unsafe, $config, $matches )['changed'],
 				"$lang/$child unsafe replacement ignored" );
 		}
 	}
+	// A second field with a customized label is not an edited section.
+	$maps = array_values( array_filter( $config['types'],
+		static fn ( array $map ): bool => $map['order'] === 'argument' ) );
+	$roles = array_keys( array_filter( $config['types'],
+		static fn ( array $map ): bool => $map['order'] === 'argument' ) );
+	$relation = static fn ( array $map, string $display ): string =>
+		'|' . $map['parameter'] . '={{' . $map['template'] . '|' . $page . '=' . $old .
+			'|' . $label . '=' . $display . '}}';
+	$one = '{{' . $config['argumentTemplate'] . $relation( $maps[0], $old ) .
+		$relation( $maps[1], 'Customized' ) . '}}';
+	$both = '{{' . $config['argumentTemplate'] . $relation( $maps[0], $old ) .
+		$relation( $maps[1], $old ) . '}}';
+	same( [ $roles[0] ], ArgumentTitleUpdate::plan( $one, $old, $new, $config, $matches )['roles'],
+		"$lang only the actually modified role is recorded" );
+	$plan = ArgumentTitleUpdate::plan( $both, $old, $new, $config, $matches );
+	same( $roles, $plan['roles'], "$lang both modified roles are recorded" );
+	same( 2, $plan['changed'], "$lang both sections updated in one revision" );
 }
 echo "Argument title update: FR/EN, all four roles, literal-only and byte-preserving.\n";

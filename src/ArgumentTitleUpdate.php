@@ -19,12 +19,12 @@ final class ArgumentTitleUpdate {
 	 * The caller resolves the explicit page parameter to the renamed page ID.
 	 * Missing, empty or duplicate page/label fields are never inferred.
 	 *
-	 * @return array{text:string,changed:int,customized:int}
+	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
 	 */
 	public static function plan(
 		string $text, string $old, string $new, array $config, callable $isTarget
 	): array {
-		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0 ];
+		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [] ];
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
 			return $result;
 		}
@@ -37,7 +37,7 @@ final class ArgumentTitleUpdate {
 		if ( $fields === null ) {
 			return $result;
 		}
-		foreach ( $config['types'] as $map ) {
+		foreach ( $config['types'] as $role => $map ) {
 			$indexes = $fields[$map['parameter']] ?? [];
 			if ( $root['name'] !== $map['parentTemplate'] || count( $indexes ) !== 1 ) {
 				continue;
@@ -50,6 +50,7 @@ final class ArgumentTitleUpdate {
 			if ( $children === null ) {
 				continue;
 			}
+			$changedBefore = $result['changed'];
 			// Work backwards so offsets of earlier templates remain valid.
 			foreach ( array_reverse( $children ) as $child ) {
 				if ( $child['name'] !== $map['template'] ) {
@@ -85,6 +86,9 @@ final class ArgumentTitleUpdate {
 				$value = substr( $value, 0, $child['start'] ) .
 					implode( '|', $childParts ) . '}}' . substr( $value, $child['end'] );
 				$result['changed']++;
+			}
+			if ( $result['changed'] > $changedBefore ) {
+				$result['roles'][] = $role;
 			}
 			$parts[$index] = substr( $part, 0, $eq + 1 ) . $value;
 		}
