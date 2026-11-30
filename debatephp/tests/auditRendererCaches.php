@@ -2,7 +2,7 @@
 /** Test-only ablation of one pure renderer cache at a time. Never load MediaWiki. */
 require __DIR__ . '/nativeCorpus.php';
 
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, DecodedReferences};
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, DecodedReferences, NativeText};
 
 trait FreshReferencesAudit {
 	protected function nativeReferenceValues(string $format, ?string $raw): array {
@@ -27,6 +27,24 @@ class BypassTitlesAudit extends ArgumentRenderer {
 
 	protected function cachePut($C = null, $k = null, $v = null) {
 		if ($C !== $this->SMW_TITLES_CACHE) { parent::cachePut($C, $k, $v); }
+	}
+}
+
+/** Exact current normalization without its FIFO. This is a test-only ablation. */
+class DirectTitleNormalizationAudit extends ArgumentRenderer {
+	protected function normalizeTitleForCard($s = null) {
+		$s = trim(NativeText::field($s), NativeText::ASCII_WHITESPACE);
+		if ($s === '' || ($s[0] !== ':' && strpbrk($s, '[<&') === false)) { return $s; }
+		$s = preg_replace('/^:[\x09-\x0d ]*/', '', $s);
+		if (preg_match('/^\[\[([^\]|]+)\|[^\n]*?\]\]$/D', $s, $match)
+			|| preg_match('/^\[\[([^\]]+)\]\]$/D', $s, $match)) { $s = $match[1]; }
+		$s = preg_replace('/^:[\x09-\x0d ]*/', '', trim($s, " \t\r\n\v\f"));
+		// str_replace applies pairs sequentially, preserving nested entity behavior.
+		if (str_contains($s, '&')) {
+			$s = str_replace(['&nbsp;', '&#160;', '&amp;', '&quot;', '&#39;', '&lt;', '&gt;'], [' ', ' ', '&', '"', "'", '<', '>'], $s);
+		}
+		$s = trim($s, " \t\r\n\v\f");
+		return $s;
 	}
 }
 
@@ -62,6 +80,26 @@ function cacheAuditStress(): array {
 	];
 }
 
+/** Encoded titles exercise the complex path, not just its plain-title fast path. */
+function cacheAuditEncodedTitles(): array {
+	$cases = [];
+	$title = "L'énergie & le climat";
+	foreach ([24, 200] as $count) {
+		$parents = [];
+		$breadcrumbs = [];
+		for ($i = 1; $i <= $count; $i++) {
+			$parent = 'Débat ' . $i . ' &amp; énergie';
+			$parents[] = ['fulltext' => ': [[' . $parent . '|libellé]]', 'pro' => $title, 'con' => $title];
+			$breadcrumbs[] = ['chain' => $parent . '⟭Argument intermédiaire'];
+		}
+		$cases[] = ['module' => 'Argument', 'name' => 'audit-title-encoded-' . $count, 'title' => $title,
+			'publication_date' => '2025-01-01T12:34:56Z',
+			'args' => ['lang' => 'fr', 'summary' => 'Résumé'],
+			'debate_rows' => $parents, 'breadcrumb_rows' => $breadcrumbs];
+	}
+	return $cases;
+}
+
 function cacheAuditMedian(array $values): float {
 	sort($values, SORT_NUMERIC);
 	$n = count($values);
@@ -71,13 +109,13 @@ function cacheAuditMedian(array $values): float {
 $classes = [
 	'Argument' => ['current' => ArgumentRenderer::class,
 		'references-fresh' => FreshReferencesArgumentAudit::class, 'cards-direct' => DirectCardsAudit::class,
-		'titles-bypass' => BypassTitlesAudit::class],
+		'titles-bypass' => BypassTitlesAudit::class, 'title-normalization-direct' => DirectTitleNormalizationAudit::class],
 	'Debate' => ['current' => DebateRenderer::class,
 		'references-fresh' => FreshReferencesDebateAudit::class]
 ];
 $repeats = $repeats ?: 21;
 $contextMode = 'native-schema';
-$cases = [...nativeCorpus(), ...cacheAuditStress()];
+$cases = [...nativeCorpus(), ...cacheAuditStress(), ...cacheAuditEncodedTitles()];
 $report = ['php' => PHP_VERSION, 'opcache_cli' => ini_get('opcache.enable_cli'), 'repeats' => $repeats,
 	'warmup' => $warmup, 'context' => $contextMode, 'cases' => []];
 $groups = [];
@@ -86,6 +124,10 @@ foreach ($cases as $case) {
 	$key = $module . '/' . $case['name'];
 	$variants = $classes[$module];
 	$expected = nativeRender($case, $variants['current'], $contextMode);
+	if (str_starts_with($case['name'], 'audit-title-encoded-') &&
+		!str_contains($expected['text'] ?? '', '[[Débat 1 & énergie]]')) {
+		throw new RuntimeException('Encoded-title stress case did not render its parent card');
+	}
 	foreach ($variants as $policy => $class) {
 		if (nativeRender($case, $class, $contextMode) !== $expected) {
 			throw new RuntimeException($key . '/' . $policy . ': output or ordered effects changed');
@@ -105,7 +147,8 @@ foreach ($cases as $case) {
 		$order[] = array_shift($order);
 	}
 	$report['cases'][$key] = $samples;
-	$group = $module . '/' . (str_starts_with($case['name'], 'audit-') ? 'stress' : 'corpus');
+	$group = $module . '/' . (str_starts_with($case['name'], 'audit-title-encoded-') ? $case['name']
+		: (str_starts_with($case['name'], 'audit-') ? 'stress' : 'corpus'));
 	foreach ($samples as $policy => $measurements) {
 		foreach (['wall_ns', 'cpu_us', 'peak_php_bytes_delta'] as $metric) {
 			$median = cacheAuditMedian(array_column($measurements, $metric));
