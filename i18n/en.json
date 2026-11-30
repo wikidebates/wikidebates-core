@@ -426,4 +426,20 @@
 	"wikidebates-debate-portal-unavailable": "The debate portal is temporarily unavailable.",
 	"wikidebates-debate-portal-topic-label": "Topic",
 	"wikidebates-debate-portal-topic-separator": ":"
+,
+	"addargument": "Add an argument",
+	"wikidebates-addargument-preview": "Search preview: no page will be created or edited.",
+	"wikidebates-addargument-title": "Argument title",
+	"wikidebates-addargument-parent": "Parent page: $1",
+	"wikidebates-addargument-context": "Relation: $1",
+	"wikidebates-addargument-invalid-context": "The creation context is missing, invalid or not editable.",
+	"wikidebates-addargument-search": "Search",
+	"wikidebates-addargument-searching": "Searching…",
+	"wikidebates-addargument-no-results": "No similar arguments found.",
+	"wikidebates-addargument-search-failed": "Similarity search is unavailable.",
+	"wikidebates-addargument-exact": "An argument already has this title.",
+	"wikidebates-addargument-occupied": "This title is already in use or cannot be verified.",
+	"wikidebates-addargument-similar": "Similar arguments",
+	"wikidebates-addargument-legacy": "Open the current form",
+	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument."
 }

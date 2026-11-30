@@ -426,4 +426,20 @@
 	"wikidebates-debate-portal-unavailable": "Le portail des débats est temporairement indisponible.",
 	"wikidebates-debate-portal-topic-label": "Sujet",
 	"wikidebates-debate-portal-topic-separator": " :"
+,
+	"addargument": "Ajouter un argument",
+	"wikidebates-addargument-preview": "Aperçu de la recherche : aucune page ne sera créée ni modifiée.",
+	"wikidebates-addargument-title": "Titre de l’argument",
+	"wikidebates-addargument-parent": "Page parente : $1",
+	"wikidebates-addargument-context": "Relation : $1",
+	"wikidebates-addargument-invalid-context": "Le contexte de création est absent, invalide ou non modifiable.",
+	"wikidebates-addargument-search": "Rechercher",
+	"wikidebates-addargument-searching": "Recherche en cours…",
+	"wikidebates-addargument-no-results": "Aucun argument similaire trouvé.",
+	"wikidebates-addargument-search-failed": "La recherche de similarité est indisponible.",
+	"wikidebates-addargument-exact": "Un argument porte déjà ce titre.",
+	"wikidebates-addargument-occupied": "Ce titre est déjà utilisé ou ne peut pas être vérifié.",
+	"wikidebates-addargument-similar": "Arguments similaires",
+	"wikidebates-addargument-legacy": "Ouvrir le formulaire actuel",
+	"wikidebates-addargument-invalid-title": "Ce titre ne peut pas être utilisé pour un argument."
 }

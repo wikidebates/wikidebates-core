@@ -248,8 +248,6 @@ class AutoParentLink {
 
 		$type = $parsedInit['type'];
 		$parentId = $parsedInit['parentId'];
-		$map = $config['types'][$type];
-
 		$services = MediaWikiServices::getInstance();
 		$wikiPageFactory = $services->getWikiPageFactory();
 		$permissionManager = $services->getPermissionManager();
@@ -310,74 +308,16 @@ class AutoParentLink {
 				return;
 			}
 
-			$expectedParentTemplate = $map['parentTemplate'];
-
-			if ( !preg_match( '/^\{\{' . preg_quote( $expectedParentTemplate, '/' ) . '\b/u', $parentText ) ) {
-				self::logProblem(
-					'La page parent ne commence pas par le modèle attendu; parent='
-					. $parentTitle->getPrefixedText()
-					. '; attendu=' . $expectedParentTemplate
-				);
-				return;
-			}
-
-			$parentTemplate = self::parseTopLevelTemplate( $parentText );
-			if ( $parentTemplate === null ) {
-				self::logProblem( 'Impossible de parser le modèle parent=' . $parentTitle->getPrefixedText() );
-				return;
-			}
-
-			if ( $parentTemplate['name'] !== $expectedParentTemplate ) {
-				self::logProblem(
-					'Le modèle principal parent est inattendu; parent='
-					. $parentTitle->getPrefixedText()
-					. '; attendu=' . $expectedParentTemplate
-					. '; trouvé=' . $parentTemplate['name']
-				);
-				return;
-			}
-
-			$parameterName = $map['parameter'];
-			$templateName = $map['template'];
-			$order = $map['order'] === 'debate' ? $config['orderDebate'] : $config['orderArgument'];
 			$childPageName = $title->getText();
-
-			$currentValue = self::getParameterValue( $parentTemplate['parts'], $parameterName );
-			if ( $currentValue !== null && self::parameterContainsChild( $currentValue, $templateName, $childPageName, $config ) ) {
+			$plan = self::planLink( $parentText, $childPageName, $type, $config );
+			if ( $plan['status'] !== 'insert' ) {
+				if ( $plan['status'] !== 'already-linked' ) {
+					self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
+						. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
+				}
 				return;
 			}
-
-			$childBlock = self::buildChildBlock( $templateName, $childPageName, $config );
-
-			$updatedParts = self::upsertParameterInParts(
-				$parentTemplate['parts'],
-				$parameterName,
-				$childBlock,
-				$order
-			);
-
-			if ( $updatedParts === null ) {
-				self::logProblem(
-					'Échec d’insertion dans le paramètre=' . $parameterName
-					. '; parent=' . $parentTitle->getPrefixedText()
-					. '; enfant=' . $childPageName
-				);
-				return;
-			}
-
-			$newTemplateText = self::joinTemplateParts( $updatedParts );
-			$newParentText =
-				substr( $parentText, 0, $parentTemplate['start'] ) .
-				$newTemplateText .
-				substr( $parentText, $parentTemplate['end'] );
-
-			if ( $newParentText === $parentText ) {
-				self::logProblem(
-					'Aucun changement effectif après modification; parent=' . $parentTitle->getPrefixedText()
-					. '; enfant=' . $childPageName
-				);
-				return;
-			}
+			$newParentText = $plan['text'];
 
 			$newContent = ContentHandler::makeContent( $newParentText, $parentTitle );
 
@@ -404,6 +344,57 @@ class AutoParentLink {
 			);
 			return;
 		}
+	}
+
+	/** Explicitly supported content languages; never guess a relation schema for a new UI. */
+	public static function supportedConfig( string $language ): ?array {
+		return self::WIKI_CONFIG[$language] ?? null;
+	}
+
+	/**
+	 * Pure parent text transformation shared by automatic creation and future
+	 * attachment of existing arguments. Authorization, revision checks and saving
+	 * are the caller's responsibility. The child name must be a canonical local
+	 * main-namespace page title supplied by the caller, not arbitrary wikitext.
+	 *
+	 * @return array{status:string,text?:string}
+	 */
+	public static function planLink(
+		string $parentText, string $childPageName, string $type, array $config
+	): array {
+		$map = $config['types'][$type] ?? null;
+		if ( $map === null || !Title::newFromText( $childPageName, NS_MAIN )
+			|| strpbrk( $childPageName, '{}[]|<>#' ) !== false
+			|| preg_match( '/[\x00-\x1f\x7f]/', $childPageName ) ) {
+			return [ 'status' => 'invalid-input' ];
+		}
+		$expectedParentTemplate = $map['parentTemplate'];
+		if ( !preg_match( '/^\{\{' . preg_quote( $expectedParentTemplate, '/' ) . '\b/u', $parentText ) ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$parentTemplate = self::parseTopLevelTemplate( $parentText );
+		if ( $parentTemplate === null || $parentTemplate['name'] !== $expectedParentTemplate ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$parameterName = $map['parameter'];
+		$templateName = $map['template'];
+		$order = $map['order'] === 'debate' ? $config['orderDebate'] : $config['orderArgument'];
+		$currentValue = self::getParameterValue( $parentTemplate['parts'], $parameterName );
+		if ( $currentValue !== null &&
+			self::parameterContainsChild( $currentValue, $templateName, $childPageName, $config ) ) {
+			return [ 'status' => 'already-linked' ];
+		}
+		$updatedParts = self::upsertParameterInParts(
+			$parentTemplate['parts'], $parameterName,
+			self::buildChildBlock( $templateName, $childPageName, $config ), $order
+		);
+		if ( $updatedParts === null ) {
+			return [ 'status' => 'invalid-parent' ];
+		}
+		$newParentText = substr( $parentText, 0, $parentTemplate['start'] ) .
+			self::joinTemplateParts( $updatedParts ) . substr( $parentText, $parentTemplate['end'] );
+		return $newParentText === $parentText ? [ 'status' => 'invalid-parent' ] :
+			[ 'status' => 'insert', 'text' => $newParentText ];
 	}
 
 	private static function getWikiConfig(): array {

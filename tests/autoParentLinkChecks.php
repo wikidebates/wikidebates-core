@@ -87,3 +87,29 @@ $fr = [ 'childPageParam' => 'page', 'childDisplayTitleParam' => "titre-affich\u{
 check( !$invoke( 'parameterContainsChild', "{{Argument pour|page=Autre|titre-affich\u{00e9}=Cible}}", 'Argument pour', 'Cible', $fr ),
 	'French labels are not targets either' );
 echo "OK: automatic parent syntax, target identity and byte preservation\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	check( $config !== null, 'Explicit relation configuration: ' . $language );
+	foreach ( $config['types'] as $type => $relation ) {
+		$field = $relation['parameter'];
+		$original = '{{' . $relation['parentTemplate'] . "\n|" . $field . "=\n|other= untouched  \n}}\n<!-- suffix -->";
+		$plan = AutoParentLink::planLink( $original, 'Existing child', $type, $config );
+		same( 'insert', $plan['status'], 'Plan existing child: ' . $type );
+		$block = '{{' . $relation['template'] . "\n|" . $config['childPageParam'] . "=Existing child\n|"
+			. $config['childDisplayTitleParam'] . "=Existing child\n}}";
+		same( str_replace( '|' . $field . '=', '|' . $field . '=' . $block, $original ),
+			$plan['text'], 'Only the requested parent field changes: ' . $type );
+		same( [ 'status' => 'already-linked' ],
+			AutoParentLink::planLink( $plan['text'], 'existing_child', $type, $config ),
+			'Idempotent second attachment: ' . $type );
+		same( [ 'status' => 'invalid-parent' ],
+			AutoParentLink::planLink( '{{Other}}', 'Existing child', $type, $config ),
+			'Wrong parent model refused: ' . $type );
+	}
+	same( [ 'status' => 'invalid-input' ],
+		AutoParentLink::planLink( '{{Other}}', 'Existing child', 'Unknown relation', $config ),
+		'Unknown relation refused' );
+}
+same( null, AutoParentLink::supportedConfig( 'de' ), 'Unsupported schema does not guess French names' );
+echo "OK: shared parent link plans for all eight supported relations\n";

@@ -426,4 +426,20 @@
 	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
 	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
 	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message."
+,
+	"addargument": "Title of the AddArgument special page.",
+	"wikidebates-addargument-preview": "Notice that the unlisted search preview cannot edit pages.",
+	"wikidebates-addargument-title": "Label for the argument title input.",
+	"wikidebates-addargument-parent": "Parent page label. $1 is its title.",
+	"wikidebates-addargument-context": "Relation label. $1 is the localized relation name.",
+	"wikidebates-addargument-invalid-context": "Error for an invalid or unauthorized parent context.",
+	"wikidebates-addargument-search": "Button to search for similar argument titles.",
+	"wikidebates-addargument-searching": "Status displayed while a title search runs.",
+	"wikidebates-addargument-no-results": "No similar argument titles were returned.",
+	"wikidebates-addargument-search-failed": "The lexical search backend is unavailable.",
+	"wikidebates-addargument-exact": "An existing argument matches the normalized title.",
+	"wikidebates-addargument-occupied": "Title is occupied or not verifiable; do not imply creation is possible.",
+	"wikidebates-addargument-similar": "Heading for lexical search results.",
+	"wikidebates-addargument-legacy": "Link to the historical argument title form.",
+	"wikidebates-addargument-invalid-title": "The input is not a valid main-namespace page title."
 }

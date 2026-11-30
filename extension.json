@@ -601,11 +601,29 @@
 				"wk-summary-warning-remove",
 				"wk-view-detailed-page"
 			]
+		},
+		"ext.wikidebates.addArgument": {
+			"scripts": [
+				"features/addArgument.js"
+			],
+			"dependencies": [
+				"mediawiki.api",
+				"mediawiki.util"
+			],
+			"messages": [
+				"wikidebates-addargument-searching",
+				"wikidebates-addargument-no-results",
+				"wikidebates-addargument-search-failed",
+				"wikidebates-addargument-exact",
+				"wikidebates-addargument-occupied",
+				"wikidebates-addargument-similar"
+			]
 		}
 	},
 	"ExtensionMessagesFiles": {
 		"WikidebatesMagic": "i18n/magic.php",
-		"DebatePHPMagic": "debatephp/DebatePHP.i18n.magic.php"
+		"DebatePHPMagic": "debatephp/DebatePHP.i18n.magic.php",
+		"WikidebatesSpecialPageAliases": "i18n/aliases.php"
 	},
 	"MessagesDirs": {
 		"Wikidebates": [
@@ -657,10 +675,14 @@
 	},
 	"APIModules": {
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
-		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment"
+		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
+		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates"
 	},
 	"JobClasses": {
 		"wikidebatesWarmReading": "MediaWiki\\Extension\\Wikidebates\\Reading\\WarmFragmentsJob",
 		"wikidebatesSemanticCachePurge": "MediaWiki\\Extension\\Wikidebates\\Reading\\SemanticCachePurgeJob"
+	},
+	"SpecialPages": {
+		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument"
 	}
 }
