@@ -51,7 +51,10 @@
 			"timeout-minutes": 30,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"fetch-depth": 0
+					}
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -148,6 +151,19 @@
 						"WD_TEST_EXPECTED_SMW": "7.4.1"
 					},
 					"run": "php -d memory_limit=768M tests/fullstackNativeSemantic.php"
+				},
+				{
+					"name": "Compare against the independently repaired reference",
+					"if": "github.event_name == 'pull_request' && github.event.pull_request.base.sha == '168d2e6cbfe6b16b7f50e71e85d02a04c73ec9c8'",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
+						"WD_FULLSTACK_NATIVE_RENDER": "1",
+						"WD_FULLSTACK_RENDER_OUTPUT": "${{ runner.temp }}/warning-before-renders.json",
+						"WD_FULLSTACK_OUTPUT": "${{ runner.temp }}/warning-before-summary.json",
+						"WD_TEST_EXPECTED_SMW": "7.4.1"
+					},
+					"shell": "bash",
+					"run": "git worktree add --detach \"$RUNNER_TEMP/warning-before\" 168d2e6cbfe6b16b7f50e71e85d02a04c73ec9c8\npython3 debatephp/tests/auditWarningBannerRepair.py prepare \"$RUNNER_TEMP/warning-before\"\nphp -d memory_limit=768M \"$RUNNER_TEMP/warning-before/tests/fullstackNativeSemantic.php\"\npython3 debatephp/tests/auditWarningBannerRepair.py fullstack \"$WD_FULLSTACK_RENDER_OUTPUT\" .seo-lab/results/native-renders.json\n"
 				},
 				{
 					"name": "Verify frozen complete native render contract",

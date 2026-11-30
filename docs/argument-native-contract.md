@@ -11,3 +11,10 @@ python3 debatephp/tests/argument_contract.py php
 ```
 
 Les tests d'intégration MediaWiki/SMW avec les oracles Lua restent provisoirement inchangés. Toute évolution intentionnelle d'une sortie figée doit être examinée et documentée avant la modification du contrat.
+
+### Correction intentionnelle du HTML des bandeaux (PR #207)
+
+Le contrat historique conserve ses entrées, sa provenance et ses empreintes
+non HTML. Seules 81 empreintes `text` sont actualisées, après comparaison
+exacte avec le moteur du commit `168d2e6` où seul le guillemet fermant de
+`class="bandeau-titre"` a été ajouté. Voir le [job de validation](https://github.com/wikidebates/wikidebates-core/actions/runs/46452545541/job/141966655629).
