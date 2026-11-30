@@ -240,6 +240,54 @@ final class ArgumentMapStorageStudy {
 		return 'exact';
 	}
 
+	/** Compare every field, not just the first mismatch. Bounded Unicode-safe diagnostic. */
+	public static function differences(array $properties, array $candidate, array $observation): array {
+		if ($candidate['status'] !== 'candidate' || $candidate['kind'] !== $observation['kind'] ||
+			$candidate['language'] !== $observation['language']) {
+			return [];
+		}
+		$names = self::names($candidate['language']);
+		$pair = $candidate['kind'] === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
+		$result = [];
+		foreach (['arg_map' => 'map', $pair[0] => 'left', $pair[1] => 'right'] as $key => $field) {
+			$values = $properties[$names[$key]] ?? [];
+			if (count($values) > 1 || ($values !== [] && $values[0][0] !== 2)) {
+				$result[$field] = ['status' => 'multiple-or-nontext'];
+				continue;
+			}
+			$stored = $values[0][1] ?? '';
+			$current = $candidate[$field];
+			if ($stored === $current) {
+				$result[$field] = ['status' => 'exact'];
+				continue;
+			}
+			$a = mb_str_split($stored, 1, 'UTF-8');
+			$b = mb_str_split($current, 1, 'UTF-8');
+			$offset = 0;
+			$length = min(count($a), count($b));
+			while ($offset < $length && $a[$offset] === $b[$offset]) {
+				$offset++;
+			}
+			$start = max(0, $offset - 80);
+			$result[$field] = [
+				'status' => 'different', 'stored_bytes' => strlen($stored),
+				'native_bytes' => strlen($current), 'first_difference_character' => $offset,
+				'context_start_character' => $start,
+				'stored_context' => implode('', array_slice($a, $start, 320)),
+				'native_context' => implode('', array_slice($b, $start, 320))
+			];
+			if ($field !== 'map') {
+				$separator = $candidate['kind'] === 'debate' ? '-;-' : '⟭';
+				$oldItems = iterator_to_array(SerializedData::mapItems($stored, $separator));
+				$newItems = iterator_to_array(SerializedData::mapItems($current, $separator));
+				$result[$field]['stored_items'] = count($oldItems);
+				$result[$field]['native_items'] = count($newItems);
+				$result[$field]['same_ordered_items'] = $oldItems === $newItems;
+			}
+		}
+		return $result;
+	}
+
 	/** Read only the seven relevant values per vocabulary, from one subject snapshot. */
 	public static function snapshot(\SMW\SemanticData $data): array {
 		$allowed = array_fill_keys([...array_values(self::names('fr')), ...array_values(self::names('en'))], true);
