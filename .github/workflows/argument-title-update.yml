@@ -1,0 +1,51 @@
+{
+	"name": "Argument title update syntax (PHP 8.4)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"src/ArgumentTitleUpdate.php",
+				"src/TemplateSyntax.php",
+				"src/AutoParentLink.php",
+				"tests/argumentTitleUpdate.php",
+				".github/workflows/argument-title-update.yml"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"src/ArgumentTitleUpdate.php",
+				"src/TemplateSyntax.php",
+				"src/AutoParentLink.php",
+				"tests/argumentTitleUpdate.php",
+				".github/workflows/argument-title-update.yml"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"syntax": {
+			"runs-on": "ubuntu-24.04",
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Lint and run byte-preserving transformation tests",
+					"run": "php -l src/ArgumentTitleUpdate.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php"
+				}
+			]
+		}
+	}
+}
