@@ -214,3 +214,13 @@ listes structurées et le JSON-LD restent inchangés. Les tests de migration
 vérifient également la disparition des anciennes valeurs après une édition
 normale. Le déploiement exige encore la vérification des consommateurs wiki.
 Aucun effacement de masse de valeurs stockées dans cette étape.
+
+Les contrats figés d'origine sont conservés. Le fichier supplémentaire
+`map-retirement-contract.json` contient uniquement les empreintes des
+annotations modifiées, dérivées des résultats vérifiés du commit a7f9587
+(job 142150564859, artefact full-stack 15417155389). La comparaison ne
+filtre jamais les sorties du moteur candidat. Le script de capture est
+conservé pour la traçabilité, pas comme dépendance d'exécution ou de CI.
+L'audit du stockage ignore désormais les sujets ne portant que leur
+numéro de page : ils ne représentent plus des cartes manquantes, mais
+des pages dont les anciennes annotations ont déjà disparu.

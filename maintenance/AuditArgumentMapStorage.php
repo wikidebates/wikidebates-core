@@ -27,7 +27,7 @@ class AuditArgumentMapStorage extends Maintenance {
 		$this->addOption('native-projection', 'Compare the actual candidate parser projection; other parser functions may execute');
 		$this->addOption('consumer-details', 'Include direct transclusion counts and matching source lines');
 		$this->addOption('difference-details', 'Explain every differing map/list field, with bounded text snippets');
-		$this->addOption('fresh-producer', 'On mismatches only, compare a fresh full parse; prefer an isolated staging wiki');
+		$this->addOption('fresh-producer', 'Historical producer comparison (only useful before retirement); prefer an isolated staging wiki');
 	}
 
 	private function emit(array $row): void {

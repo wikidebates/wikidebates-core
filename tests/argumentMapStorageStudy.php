@@ -63,7 +63,9 @@ final class ArgumentMapStorageStudy {
 			foreach ($names as $key => $name) {
 				$fields[$key] = $properties[$name] ?? [];
 			}
-			if (!array_filter($fields)) {
+			// The retained page number alone is not residual map storage.
+			if (!array_filter(array_intersect_key($fields,
+				array_fill_keys(['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'], true)))) {
 				continue;
 			}
 			$hasDebate = $fields['debate_number'] !== [];

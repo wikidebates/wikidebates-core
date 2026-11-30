@@ -11,19 +11,8 @@ use MediaWiki\Title\Title;
 require_once __DIR__ . '/LegacyArgumentMap.php';
 
 function fsArgumentMapCases(): void {
-	// Keep the immutable SMW-only fixtures as a test oracle. Never register
-	// this reader in the installed extension.
-	$hook = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserFirstCallInit',
-		static function($parser): void {
-			$parser->setFunctionHook('argumentmap',
-				[\MediaWiki\Extension\DebatePHP\LegacyArgumentMap::class, 'render'],
-				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-		});
-	try {
-		fsLegacyArgumentMapCases();
-	} finally {
-		ScopedCallback::consume($hook);
-	}
+	// The historical reader is confined to each private comparison parser.
+	fsLegacyArgumentMapCases();
 	fsNativeArgumentMapCases();
 	fsNativeArgumentMapBenchmark();
 }
@@ -34,8 +23,11 @@ function fsLegacyArgumentMapCases(): void {
 		? json_decode(file_get_contents(__DIR__ . '/../debatephp/tests/fixtures/fullstack-contract.json'), true, 512, JSON_THROW_ON_ERROR)['map_cases']
 		: null;
 	$parserHtml = static function(string $source): string {
-		return MediaWikiServices::getInstance()->getParserFactory()->create()
-			->parse($source, Title::newFromText('WD Map hover caller'), ParserOptions::newFromAnon())->getText();
+		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
+		$parser->setFunctionHook('argumentmap', [\MediaWiki\Extension\DebatePHP\LegacyArgumentMap::class, 'render'],
+			\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		return $parser->parse($source, Title::newFromText('WD Map hover caller'),
+			ParserOptions::newFromAnon())->getText();
 	};
 	$i18n = I18n::bundled();
 	$mapItems = \MediaWiki\Extension\DebatePHP\SerializedData::class;
@@ -200,7 +192,7 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 			return $typed->getResult()->getResultData([], ['Strip' => 'all']);
 		};
 		$typedResponse = $typedCall();
-		check(str_contains($visible($compact), 'wk-arg-map'), 'Transport comparison renders a real native map');
+		check(str_contains($visible($compact), 'wk-arg-map'), 'Transport comparison renders a real native map: ' . $page . '/' . $mode);
 		check(str_contains($visible($compact), 'Third label'), 'Native map contains the fixture items');
 		same($mode !== 'full', str_contains($visible($compact), '<b>Third label</b>'),
 			'Native map contextualizes only the selected source');
@@ -238,7 +230,7 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 		}
 		unset($samples);
 		echo 'ARGUMENTMAP_API_TIMING ' . json_encode(['lang' => $lang, 'mode' => $mode,
-			'read_mode' => in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true) ? 'direct' : 'query',
+			'read_mode' => 'native',
 			'compact_median_us' => ($times['compact'][5] + $times['compact'][6]) / 2,
 			'typed_median_us' => ($times['typed'][5] + $times['typed'][6]) / 2], JSON_THROW_ON_ERROR) . "\n";
 	}
