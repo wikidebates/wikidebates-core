@@ -28,7 +28,6 @@ final class ArgumentMap {
 		$i18n = I18n::bundled();
 		$lang = $i18n->language($args, MediaWikiServices::getInstance()->getContentLanguage()->getCode());
 		$property = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
-		$text = static fn(string $key): string => $i18n->message('ArgumentMap.text', $lang, $key);
 
 		// A semantic subject is a page identity, not a fragment or a query.
 		$target = Title::makeTitle($target->getNamespace(), $target->getDBkey());
@@ -38,30 +37,30 @@ final class ArgumentMap {
 		}
 
 		$sourceTitle = self::localTitle($source);
-		// Resolve source existence only if a card actually matches its identity.
-		// Share the answer across both columns, including a negative lookup.
-		$sourceExists = null;
 		$debate = trim($args[3] ?? '', NativeText::ASCII_WHITESPACE) !== '';
-		if ($debate) {
-			$row = ArgumentMapData::read($target, ['left' => $property('pro_list'), 'right' => $property('con_list')]);
-			$separator = '-;-';
-			$heads = ['arg_map_pro_label', 'arg_map_con_label'];
-			$empty = ['none_pro_args_msg_short', 'none_con_args_msg_short'];
-		} else {
-			$row = ArgumentMapData::read($target, ['left' => $property('justifs_list'), 'right' => $property('objs_list')]);
-			$separator = '⟭';
-			$heads = ['justifs_label', 'objs_label'];
-			$empty = ['none_justifications_msg', 'none_objections_msg'];
-		}
-		$columns = [];
-		foreach (['left', 'right'] as $i => $key) {
-			$cards = self::cards(ArgumentMapData::field($row[$key] ?? null), $separator, $sourceTitle, $sourceExists);
-			$columns[] = '<div class="wk-arg-map__col ' . ($i === 0 ? 'is-pro' : 'is-con') . '">'
-				. '<div class="wk-arg-map__th">' . $text($heads[$i]) . '</div>'
-				. '<div class="wk-arg-map__td">' . ($cards !== '' ? $cards
-					: '<div class="carte-vide">' . $text($empty[$i]) . '</div>') . '</div></div>';
-		}
-		return self::output('<div class="wk-arg-map navigation-not-searchable">' . implode('', $columns) . '</div>');
+		$row = ArgumentMapData::read($target, $debate
+			? ['left' => $property('pro_list'), 'right' => $property('con_list')]
+			: ['left' => $property('justifs_list'), 'right' => $property('objs_list')]);
+		$separator = $debate ? '-;-' : '⟭';
+		return self::output(self::contextual(
+			SerializedData::mapItems(ArgumentMapData::field($row['left'] ?? null), $separator),
+			SerializedData::mapItems(ArgumentMapData::field($row['right'] ?? null), $separator),
+			$sourceTitle, $debate, $lang
+		));
+	}
+
+	/** Contextualize ordered items; the current argument is deliberately not a link. */
+	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang): string {
+		$i18n = I18n::bundled();
+		$text = static fn(string $key): string => $i18n->message('ArgumentMap.text', $lang, $key);
+		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
+		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
+			['none_justifications_msg', 'none_objections_msg'];
+		$sourceExists = null;
+		return ArgumentMapMarkup::columns([
+			self::cards($left, $source, $sourceExists),
+			self::cards($right, $source, $sourceExists)
+		], array_map($text, $heads), array_map($text, $empty));
 	}
 
 	private static function input(string $value, bool $encoded): string {
@@ -74,9 +73,9 @@ final class ArgumentMap {
 		return $title && !$title->isExternal() && $title->getNamespace() >= 0 ? $title : null;
 	}
 
-	private static function cards(string $list, string $separator, ?Title $source, ?bool &$sourceExists): string {
+	private static function cards(iterable $items, ?Title $source, ?bool &$sourceExists): string {
 		$cards = [];
-		foreach (SerializedData::mapItems($list, $separator) as $item) {
+		foreach ($items as $item) {
 			$title = self::localTitle($item['page']);
 			if (!$title) {
 				continue;

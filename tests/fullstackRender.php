@@ -9,6 +9,8 @@ use MediaWiki\Parser\ParserOutputLinkTypes;
 use MediaWiki\Title\Title;
 
 require __DIR__ . '/nativeOptimizationSupport.php';
+require_once __DIR__ . '/argumentMapStorageStudy.php';
+require_once __DIR__ . '/argumentMapPreprocessStudy.php';
 $resources = dirname(__DIR__) . '/debatephp/resources/';
 $renderModes = ['optimized'];
 // Public snapshots already retained in the repository; no live wiki is contacted.
@@ -72,6 +74,12 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	check(!str_contains($out->getText(), 'scribunto-error'), 'Native renderer succeeds: ' . $title . '/' . $mode
 		. (str_contains($out->getText(), 'scribunto-error') ? ' ' . substr(strip_tags($out->getText()), 0, 1200) : ''));
 	check(str_contains($out->getText(), 'application/ld+json'), 'Real renderer emits JSON-LD: ' . $title . '/' . $mode);
+	// Observe the projection of the real article parse, not a second source parse.
+	// Keep test metadata outside the frozen before/after artifact.
+	if ($mode === 'optimized') {
+		$GLOBALS['wdMapProjectionObservation'] =
+			\MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($out);
+	}
 	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
 	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
 	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
@@ -125,6 +133,7 @@ foreach (['en', 'fr'] as $lang) {
 $quote = '{{#argument:render|lang=en|quotes=Quote⟬⟬⟬Author⟬⟬⟬Article⟬⟬⟬Book⟬⟬⟬1⟬⟬⟬2⟬⟬⟬Chapter⟬⟬⟬3⟬⟬⟬Publisher⟬⟬⟬Paris⟬⟬⟬2026⟬⟬⟬https://example.test⟬⟬⟬quote_translated⟭⟭⟭|creation-date=2026-01-01}}';
 $cases[] = ['title' => 'WD FS repeated quotes', 'text' => $quote . $quote];
 $results = [];
+$nativeMapProjectionStudy = [];
 foreach ($cases as $case) {
 	$seoSameDay = ($case['name'] ?? '') === 'argument init-today';
 	if ($seoSameDay) {
@@ -153,6 +162,22 @@ foreach ($cases as $case) {
 	];
 	foreach ($modes as $mode) {
 		$row['variants'][$mode] = fsRender($case['title'], $case['text'], $mode, false, null, $seoRevision);
+		if ($mode === 'optimized') {
+			$projection = $GLOBALS['wdMapProjectionObservation'];
+			$properties = $row['variants'][$mode]['semantic_snapshot']['properties'];
+			$candidate = $projection['status'] === 'candidate' ?
+				fsArgumentMapProjectionOracle($projection['data']) : $projection;
+			foreach (ArgumentMapStorageStudy::inspect($properties) as $observation) {
+				$status = ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation);
+				$nativeMapProjectionStudy[$status] = ($nativeMapProjectionStudy[$status] ?? 0) + 1;
+				check(in_array($status, ['exact', 'strip-markers', 'multiple-or-no-native-call'], true),
+					'Actual native map projection differs: ' . $row['name'] . ' / ' . $status);
+				if ($status !== 'exact') {
+					echo 'ARGUMENT_MAP_NATIVE_PROJECTION_EXCEPTION ' . json_encode(
+						['case' => $row['name'], 'status' => $status], JSON_THROW_ON_ERROR) . "\n";
+				}
+			}
+		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
@@ -166,6 +191,10 @@ foreach ($cases as $case) {
 	$results[] = $row;
 	echo 'Rendered real variants: ' . $row['name'] . "\n";
 }
+
+$report['argument_map_native_projection'] = $nativeMapProjectionStudy;
+check(($nativeMapProjectionStudy['exact'] ?? 0) >= 119, 'Real native projection covers the previously certified corpus');
+echo 'ARGUMENT_MAP_NATIVE_PROJECTION ' . json_encode($nativeMapProjectionStudy, JSON_THROW_ON_ERROR) . "\n";
 
 // Save actual rendered Debate/Argument pages, then compare their SQLStore data.
 $persisted = 0;

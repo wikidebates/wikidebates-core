@@ -1,6 +1,7 @@
 <?php
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapData;
+use MediaWiki\Extension\DebatePHP\ArgumentMap;
 use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\SerializedData;
@@ -82,52 +83,15 @@ final class ArgumentMapCacheStudy {
 		return ['status' => 'candidate', 'data' => $value['data'], 'hit' => false];
 	}
 
-	/** Reconstruct full raw map solely from the cached structured columns. */
 	public static function full(array $data): string {
-		$bodies = [];
-		foreach (['left', 'right'] as $side) {
-			$bodies[] = implode("\n", array_map(static fn(array $item): string =>
-				ArgumentMapMarkup::card('[[' . $item['page'] . '|' . $item['title'] . ']]'), $data[$side]));
-		}
-		return ArgumentMapStorageStudy::compose($data['language'], $data['kind'], $bodies);
+		return ArgumentMapMarkup::full($data);
 	}
 
-	/** Independent contextual rendering: no contextual cache key or stored HTML. */
 	public static function contextual(array $data, Title $source): string {
-		$lang = $data['language'];
-		$debate = $data['kind'] === 'debate';
-		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
-		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
-			['none_justifications_msg', 'none_objections_msg'];
-		$text = static fn(string $key): string => I18n::bundled()->message('ArgumentMap.text', $lang, $key);
-		$columns = [];
-		$exists = null;
-		foreach (['left', 'right'] as $i => $side) {
-			$cards = [];
-			foreach ($data[$side] as $item) {
-				$title = Title::newFromText($item['page']);
-				if (!$title || $title->isExternal() || $title->getNamespace() < 0) {
-					continue;
-				}
-				$label = $item['title'];
-				if ($title->equals($source) && ($exists ??= $source->exists())) {
-					$link = "'''" . $label . "'''";
-				} else {
-					$target = $title->getFullText();
-					if (in_array($title->getNamespace(), [NS_FILE, NS_CATEGORY], true)) {
-						$target = ':' . $target;
-					}
-					$link = '[[' . $target . '|' . $label . ']]';
-				}
-				$cards[] = ArgumentMapMarkup::card($link);
-			}
-			$columns[] = '<div class="wk-arg-map__col ' . ($i === 0 ? 'is-pro' : 'is-con') .
-				'"><div class="wk-arg-map__th">' . $text($heads[$i]) .
-				'</div><div class="wk-arg-map__td">' . ($cards ? implode('', $cards) :
-					'<div class="carte-vide">' . $text($empty[$i]) . '</div>') . '</div></div>';
-		}
-		return '<div class="wk-arg-map navigation-not-searchable">' . implode('', $columns) . '</div>';
+		return ArgumentMap::contextual($data['left'], $data['right'], $source,
+			$data['kind'] === 'debate', $data['language']);
 	}
+
 }
 
 function fsArgumentMapCacheHtml(string $text, ?string $candidate = null): string {

@@ -53,10 +53,6 @@ class ArgumentRenderer {
 		$C->put($k, $v);
 	}
 
-	protected function wkExtractItemsFromSerializedData($raw = null) {
-		return SerializedData::argumentItems($raw, true);
-	}
-
 	protected function addDataLink($formName = null, $pageTitle = null, $linktext = null, $tooltip = null, bool $editButton = false) {
 		$formName = NativeText::field($formName);
 		$pageTitle = NativeText::field($pageTitle);
@@ -1723,11 +1719,10 @@ class ArgumentRenderer {
 	}
 
 	protected function computeArgumentMapsFromData($args = null): array {
-		$justifications = $this->wkExtractItemsFromSerializedData(NativeText::field(($args['justifications'] ?? null)));
-		$objections = $this->wkExtractItemsFromSerializedData(NativeText::field(($args['objections'] ?? null)));
+		$items = ArgumentMapProjection::items($this->context, 'argument', $args ?? []);
 		return [
-			'justif' => $this->wkBuildArgumentData($justifications),
-			'obj' => $this->wkBuildArgumentData($objections)
+			'justif' => $this->wkBuildArgumentData($items['left']),
+			'obj' => $this->wkBuildArgumentData($items['right'])
 		];
 	}
 
@@ -1924,6 +1919,9 @@ class ArgumentRenderer {
 			}
 		}
 		$maps = $this->computeArgumentMapsFromData($args);
+		if ($this->context instanceof MediaWikiContext) {
+			$this->context->recordArgumentMap('argument', $lang, $maps['justif']['items'], $maps['obj']['items']);
+		}
 		$this->ensureBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
 		$pieces[] = $this->renderDebateParentsBoxes($pv, $cats, $lang, $cache, $PF);
 		$pieces[] = $this->renderArgumentParentsBoxes($pv, $cats, $lang, $cache, $PF);

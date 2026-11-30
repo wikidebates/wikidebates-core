@@ -2,8 +2,9 @@
 
 use MediaWiki\Content\TextContent;
 use MediaWiki\Extension\DebatePHP\ArgumentMapData;
-use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
-use MediaWiki\Extension\DebatePHP\DebateRenderer;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
+use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\MediaWikiContext;
 use MediaWiki\Extension\DebatePHP\NativeText;
@@ -46,27 +47,9 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 			$context = new MediaWikiContext($parser, $frame, $nodes, false, null, $module);
 			$args = $context->arguments();
 			$lang = $context->language($args);
-			if ($kind === 'debate') {
-				$renderer = new DebateRenderer($context);
-				$maps = (new ReflectionMethod($renderer, 'computeArgumentMapsFromArgs'))->invoke($renderer, $args, $lang);
-				$pair = [$maps['pro'], $maps['con']];
-			} else {
-				$renderer = new ArgumentRenderer($context);
-				$maps = (new ReflectionMethod($renderer, 'computeArgumentMapsFromData'))->invoke($renderer, $args);
-				$pair = [$maps['justif'], $maps['obj']];
-			}
-			$trim = static fn(string $text): string => trim($text, NativeText::ASCII_WHITESPACE);
-			$items = static fn(array $column): array => array_map(
-				static fn(array $item): array => ['page' => $item['page'], 'title' => $item['title']],
-				$column['items']);
-			$captures[] = [
-				'structured' => ['kind' => $kind, 'language' => $lang,
-					'left' => $items($pair[0]), 'right' => $items($pair[1])],
-				'kind' => $kind, 'language' => $lang,
-				'left' => $trim($pair[0]['argsVar']), 'right' => $trim($pair[1]['argsVar']),
-				'map' => ArgumentMapStorageStudy::compose($lang, $kind,
-					[$trim($pair[0]['mapHover']), $trim($pair[1]['mapHover'])])
-			];
+			$items = ArgumentMapProjection::items($context, $kind, $args);
+			$structured = ArgumentMapProjection::compact($kind, $lang, $items['left'], $items['right']);
+			$captures[] = fsArgumentMapProjectionOracle($structured);
 			return ['', 'noparse' => true, 'isHTML' => false];
 		}, Parser::SFH_OBJECT_ARGS);
 	}
@@ -78,12 +61,8 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 		return ['status' => 'multiple-or-no-native-call', 'calls' => count($captures)];
 	}
 	$candidate = $captures[0];
-	foreach (['left', 'right', 'map'] as $key) {
-		if (str_contains($candidate[$key], Parser::MARKER_SUFFIX)) {
-			// A strip marker is meaningful only in this parser. The stored SMW
-			// form uses a different escaping contract: do not certify raw parity.
-			return ['status' => 'strip-markers'];
-		}
+	if ($candidate['status'] !== 'candidate') {
+		return $candidate;
 	}
 	$dependencies = [];
 	$output = $parser->getOutput();
@@ -97,6 +76,20 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 	}
 	return ['status' => 'candidate', 'dependencies' => $dependencies,
 		'expiry' => $output->getCacheExpiry()] + $candidate;
+}
+
+
+/** Old serialized representation is a test oracle only, never a production read. */
+function fsArgumentMapProjectionOracle(array $data): array {
+	if (!ArgumentMapProjection::isPortable($data)) {
+		return ['status' => 'strip-markers'];
+	}
+	$separator = $data['kind'] === 'debate' ? ' -;- ' : '⟭';
+	$serialize = static fn(array $items): string => implode($separator, array_map(
+		static fn(array $item): string => SerializedData::mapItem($item['page'], $item['title']), $items));
+	return ['status' => 'candidate', 'structured' => $data, 'kind' => $data['kind'], 'language' => $data['language'],
+		'left' => $serialize($data['left']), 'right' => $serialize($data['right']),
+		'map' => ArgumentMapMarkup::full($data)];
 }
 
 function fsArgumentMapPreprocessStored(Title $title): array {

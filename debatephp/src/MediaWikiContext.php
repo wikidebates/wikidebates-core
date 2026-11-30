@@ -30,6 +30,11 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		$this->module = $caller->newChild($nodes, $title);
 		$this->i18n = I18n::bundled(true);
 	}
+	public function recordArgumentMap(string $kind, string $language, array $left, array $right): void {
+		ArgumentMapProjection::record($this->parser->getOutput(),
+			ArgumentMapProjection::compact($kind, $language, $left, $right));
+	}
+
 	public function arguments(): array {
 		$started = $this->telemetry?->start();
 		try { return $this->readArguments(); }

@@ -212,10 +212,6 @@ class DebateRenderer {
 		return $out;
 	}
 
-	protected function wkExtractArgumentItemsFromData($raw = null) {
-		return SerializedData::argumentItems($raw, false);
-	}
-
 	/** @param list<array{page:string,title:string,warnings:string}> $items */
 	protected function wkBuildArgumentData(array $items = [], $lang = null, $kind = null): array {
 		$idPrefix = $kind === 'pro' ? 'Pro_argument_' : 'Con_argument_';
@@ -241,17 +237,10 @@ class DebateRenderer {
 	}
 
 	protected function computeArgumentMapsFromArgs($args = null, $lang = null): array {
-		$rawPro = NativeText::field(($args['pro-arguments'] ?? null));
-		$rawCon = NativeText::field(($args['con-arguments'] ?? null));
-		if (($rawPro !== '')) {
-			$rawPro = $this->context->expandField($rawPro, 'debate.arguments.pro');
-		}
-		if (($rawCon !== '')) {
-			$rawCon = $this->context->expandField($rawCon, 'debate.arguments.con');
-		}
+		$items = ArgumentMapProjection::items($this->context, 'debate', $args ?? []);
 		return [
-			'pro' => $this->wkBuildArgumentData($this->wkExtractArgumentItemsFromData($rawPro), $lang, 'pro'),
-			'con' => $this->wkBuildArgumentData($this->wkExtractArgumentItemsFromData($rawCon), $lang, 'con')
+			'pro' => $this->wkBuildArgumentData($items['left'], $lang, 'pro'),
+			'con' => $this->wkBuildArgumentData($items['right'], $lang, 'con')
 		];
 	}
 
@@ -1009,6 +998,9 @@ class DebateRenderer {
 			SemanticProperties::add($smwPending, $this->smwProp($lang, 'keyword'), $keywords, true);
 		}
 		$maps = $this->computeArgumentMapsFromArgs($args, $lang);
+		if ($this->context instanceof MediaWikiContext) {
+			$this->context->recordArgumentMap('debate', $lang, $maps['pro']['items'], $maps['con']['items']);
+		}
 		$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'debates') . ']]');
 		if (($args['topic'] ?? null) !== null && ($args['topic'] ?? null) !== false && trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
 			SemanticProperties::add($smwPending, $this->smwProp($lang, 'debate_topic'), ($args['topic'] ?? null), false);
