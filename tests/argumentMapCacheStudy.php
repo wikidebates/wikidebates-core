@@ -211,8 +211,8 @@ function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
 	}
 	same($identity, AnonymousCacheSafety::forTitle($page), 'Public identity restored without a new revision');
 
-	// Real MediaWiki move: an identical revision under a new name has a new
-	// public identity; do not serve the cache entry of the old title.
+	// Real MediaWiki move: the page ID survives, but MediaWiki writes a null
+	// revision and changes the title. Do not serve the old identity.
 	global $fsUser;
 	$renamed = Title::newFromText('WD FS map cache lifecycle renamed');
 	$move = $services->getMovePageFactory()->newMovePage($page, $renamed)
@@ -221,7 +221,8 @@ function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
 	fsFlush();
 	$renamedIdentity = AnonymousCacheSafety::forTitle($renamed);
 	same($identity['pageId'], $renamedIdentity['pageId'], 'Move preserves page ID');
-	same($identity['revisionId'], $renamedIdentity['revisionId'], 'Move preserves content revision');
+	same($move->getValue()['nullRevision']->getId(), $renamedIdentity['revisionId'],
+		'Move creates a new current null revision');
 	check($identity['fingerprint'] !== $renamedIdentity['fingerprint'], 'Move changes title-sensitive cache identity');
 	$afterMove = $cache->read($renamed);
 	check($afterMove['status'] === 'candidate' && !$afterMove['hit'], 'Renamed target is rebuilt');
