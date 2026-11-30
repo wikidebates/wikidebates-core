@@ -19,7 +19,11 @@
 				"debatephp/src/RendererSupport.php",
 				"debatephp/src/MediaWikiContext.php",
 				"tests/argumentHttp/**",
-				"tests/readingFragments/http.php"
+				"tests/readingFragments/http.php",
+				"modules/features/addArgument.js",
+				"modules/features/addArgument.css",
+				"tests/js/add-argument.test.cjs",
+				"tests/browser/add-argument.test.cjs"
 			]
 		},
 		"push": {
@@ -43,7 +47,11 @@
 				"debatephp/src/RendererSupport.php",
 				"debatephp/src/MediaWikiContext.php",
 				"tests/argumentHttp/**",
-				"tests/readingFragments/http.php"
+				"tests/readingFragments/http.php",
+				"modules/features/addArgument.js",
+				"modules/features/addArgument.css",
+				"tests/js/add-argument.test.cjs",
+				"tests/browser/add-argument.test.cjs"
 			]
 		},
 		"workflow_dispatch": {}

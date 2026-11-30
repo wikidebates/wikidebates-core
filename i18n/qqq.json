@@ -459,5 +459,16 @@
 	"wikidebates-addargument-form-unavailable": "Error when the existing PageForms creation form is absent, unavailable or does not produce the expected literal argument template.",
 	"wikidebates-addargument-creation-conflict": "Creation-only guard rejected an attempted save because the title or parent context changed.",
 	"wikidebates-addargument-back": "Link back to the argument search after a guarded form error.",
-	"wikidebates-addargument-cancel": "Link to cancel argument creation and return to the parent page."
+	"wikidebates-addargument-cancel": "Link to cancel argument creation and return to the parent page.",
+	"wikidebates-addargument-intro": "Introductory explanation of searching before creating an argument.",
+	"wikidebates-addargument-parent-label": "Label above the linked parent page title.",
+	"wikidebates-addargument-relation-label": "Label above the selected relationship type.",
+	"wikidebates-addargument-placeholder": "Placeholder for the title search field.",
+	"wikidebates-addargument-help": "Help below the title field explaining automatic suggestions.",
+	"wikidebates-addargument-short": "Hint that explicit search also works for short titles.",
+	"wikidebates-addargument-self": "Status when the exact argument is the parent itself and cannot be attached.",
+	"wikidebates-addargument-exact-detail": "Explanation of reusing an existing argument without a new page.",
+	"wikidebates-addargument-similar-detail": "Explanation that similar titles must be compared for meaning before reuse.",
+	"wikidebates-addargument-no-results-detail": "Explanation that the user may continue creating after no lexical suggestions.",
+	"wikidebates-addargument-search-failed-detail": "Explanation that creation can continue when similarity search fails because exact-title validation remains authoritative."
 }

@@ -154,6 +154,23 @@ try {
 		// Treat each skin's form as a real browser would, preserving the actual
 		// session-bound token and posting to the localized action.
 		$xpath = document( $page['body'] );
+		ensure( $xpath->query( '//*[@id="wk-addargument-form"][@data-state="exact"]' )->length === 1,
+			'Server-side form exposes the exact visual state: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
+			'Server-side exact status is visible without JavaScript: ' . $skinName );
+		ensure( $xpath->query( '//label[@for="wk-addargument-query"]' )->length === 1 &&
+			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"]' )->length === 1,
+			'Search field retains its accessible label and help: ' . $skinName );
+		$hasStyle = false;
+		foreach ( $xpath->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
+			$href = urldecode( $sheet->getAttribute( 'href' ) );
+			if ( str_contains( $href, 'ext.wikidebates.addArgument.styles' ) ||
+				str_contains( $href, 'addArgument.styles' ) ) {
+				$hasStyle = true;
+				break;
+			}
+		}
+		ensure( $hasStyle, 'The dedicated stylesheet is loaded even without JavaScript: ' . $skinName );
 		$buttons = $xpath->query( '//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );
