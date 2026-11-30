@@ -5,7 +5,7 @@ use MediaWiki\Extension\DebatePHP\{ArgumentContext,ArgumentRenderer,I18n,JsonDat
 class ArgumentTestContext implements ArgumentContext {
 	public array $effects = ['preprocess' => [], 'ask' => [], 'set' => [], 'seo' => [], 'variables' => []];
 	private I18n $i18n;
-	public function __construct(private array $case) { $this->i18n = new I18n((require __DIR__ . '/../resources/I18nData.php')['data'], true); }
+	public function __construct(private array $case) { $this->i18n = I18n::bundled(true); }
 	public function arguments(): array { return $this->case['args']; }
 	public function language(array $args): string { return $this->i18n->language($args, $this->case['lang'] ?? 'fr'); }
 	public function message(string $domain, string $lang, string $key, ...$args): string { return $this->i18n->message($domain, $lang, $key, ...$args); }
