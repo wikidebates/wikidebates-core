@@ -206,7 +206,7 @@ if (\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('PageForm
 	$options->setTemplateCallback($fetch);
 	$parser->startExternalParse(Title::newFromText('Integration test'), $options, $parser::OT_HTML);
 	$context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext(
-		$parser, $parser->getPreprocessor()->newFrame(), [], true
+		$parser, $parser->getPreprocessor()->newFrame(), []
 	);
 	$button = $context->autoEdit([
 		'form' => 'Test form', 'target' => 'Target page', 'link text' => 'Finish | A=B',
@@ -235,7 +235,7 @@ if (!\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('HTMLTag
 }
 $parser->startExternalParse(Title::newFromText('Integration test'), ParserOptions::newFromAnon(), $parser::OT_HTML);
 $context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext(
-	$parser, $parser->getPreprocessor()->newFrame(), [], true
+	$parser, $parser->getPreprocessor()->newFrame(), []
 );
 $link = $context->htmlTag('a', 'Open A=B | C', [
 	'href' => 'javascript:void(0)',
@@ -277,7 +277,7 @@ $parser = $services->getParserFactory()->create();
 $parser->startExternalParse(Title::newFromText('Native SEO timestamps'), ParserOptions::newFromAnon(), $parser::OT_HTML);
 $parser->getOutput()->setRevisionTimestamp('20261123094521');
 $seoContext = new \MediaWiki\Extension\DebatePHP\MediaWikiContext(
-	$parser, $parser->getPreprocessor()->newFrame(), [], true
+	$parser, $parser->getPreprocessor()->newFrame(), []
 );
 $seoSchema = [
 	'@context' => 'https://schema.org',
@@ -364,7 +364,7 @@ foreach ($seoRevisions as [$kind, $revision]) {
 	$parser->startExternalParse($seoTitle, ParserOptions::newFromAnon(), $parser::OT_HTML, true, $revision->getId());
 	$parser->getOutput()->setRevisionTimestamp('20261123094521');
 	$context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext(
-		$parser, $parser->getPreprocessor()->newFrame(), [], true
+		$parser, $parser->getPreprocessor()->newFrame(), []
 	);
 	$script = $parser->getStripState()->unstripBoth($context->jsonLdData($seoSchema));
 	check(str_contains($script, wfTimestamp(TS_ISO_8601, $revision->getTimestamp())), 'Stored revision wins over parser timestamp: ' . $kind);

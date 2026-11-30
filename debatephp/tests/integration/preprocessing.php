@@ -32,7 +32,7 @@ class PreprocessingTest extends Maintenance {
 			}
 			$p->setFunctionHook('argument', static function($parser, $frame, $args) use ($case, &$events, &$trace) {
 				$telemetry = new Telemetry(true, false, [], static function($e) use (&$events) { $events[] = $e; });
-				$c = new MediaWikiContext($parser, $frame, [], true, true, $telemetry, 'Argument');
+				$c = new MediaWikiContext($parser, $frame, [], true, $telemetry, 'Argument');
 				if ($case === 'literal') {
 					$c->expandField("A\r\nB"); $c->expandField("A\r\nB");
 					$c->jsonLdData(['nested' => ['text' => '{{literal}} </script>']]);

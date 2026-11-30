@@ -31,7 +31,7 @@ final class Hooks {
 		try {
 			$started = $telemetry?->start();
 			try {
-				$context = new MediaWikiContext($parser, $frame, $args, true, false, $telemetry, $moduleName);
+				$context = new MediaWikiContext($parser, $frame, $args, false, $telemetry, $moduleName);
 				$renderer = $moduleName === 'Argument'
 					? new ArgumentRenderer($context)
 					: new DebateRenderer($context);

@@ -38,7 +38,7 @@ class DebateTagBenchmark extends Maintenance {
 	private function one(bool $native): array {
 		$parser=MediaWikiServices::getInstance()->getParserFactory()->create(); $elapsed=0;
 		$parser->setFunctionHook('debate',static function($p,$frame,$args) use($native,&$elapsed) {
-			unset($args[0]);$context=new MediaWikiContext($p,$frame,$args,true);$context->arguments();
+			unset($args[0]);$context=new MediaWikiContext($p,$frame,$args);$context->arguments();
 			$records=[];
 			for($i=0;$i<100;$i++){$records[]=['id'=>$i,'json'=>'{"@context":"https:\\/\\/schema.org","name":"'.str_repeat('sample ',70).'","serial":'.$i.'}'];}
 			$started=hrtime(true);$last='';

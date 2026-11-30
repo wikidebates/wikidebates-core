@@ -24,7 +24,7 @@ class ProfileNativeRender extends Maintenance {
 				$p->setFunctionHook(strtolower($module), static function($parser, $frame, $args) use ($module, $mode, &$profiles) {
 					unset($args[0]);
 					$t = new Telemetry(true, false, [], static function($event) use (&$profiles) { $profiles[] = $event; });
-					$c = new MediaWikiContext($parser, $frame, $args, true, false, $t, $module);
+					$c = new MediaWikiContext($parser, $frame, $args, false, $t, $module);
 					$class = $module === 'Argument' ? ArgumentRenderer::class : DebateRenderer::class;
 					$start = $t->start();
 					try { $text = (new $class($c))->render(); }

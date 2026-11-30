@@ -20,7 +20,7 @@ class DirectJsonLdTest extends Maintenance {
 		foreach($cases as $value) {
 		$p=MediaWikiServices::getInstance()->getParserFactory()->create();$trace=[];
 		$p->setFunctionHook('argument',static function($parser,$frame,$args) use($value,&$trace) {
-			unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,true,true,null,'Argument');
+			unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,true,null,'Argument');
 			$text=$c->jsonLdData(['@context'=>'https://schema.org','@type'=>'Thing','name'=>$value]);$trace=$c->trace();
 			return [$text,'noparse'=>true,'isHTML'=>false];
 		},Parser::SFH_OBJECT_ARGS);
@@ -36,7 +36,7 @@ class DirectJsonLdTest extends Maintenance {
 	}
 	$p=MediaWikiServices::getInstance()->getParserFactory()->create();$trace=[];
 	$p->setFunctionHook('argument',static function($parser,$frame,$args) use(&$trace) {
-		unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,true,true,null,'Argument');$parts=[];
+		unset($args[0]);$c=new MediaWikiContext($parser,$frame,$args,true,null,'Argument');$parts=[];
 		foreach(['0',"A\r\nB",'[[Page|Titre]]','A⟬Titre⟭','A=B | C'] as $text) { $parts[]=$c->expandField($text); }
 		$parts[]=$c->expandField('{{#if:1|DYNAMIC_OK|BAD}}');$trace=$c->trace();return [implode(';',$parts),'noparse'=>true,'isHTML'=>false];
 	},Parser::SFH_OBJECT_ARGS);

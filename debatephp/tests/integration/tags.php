@@ -61,7 +61,7 @@ class NativeTagsTest extends Maintenance {
 		$GLOBALS['wgHTMLTagsAttributes'] = ($case['denied'] ?? false) ? [] : ['a'=>['href','data-href','class','title'],'script'=>['class','type']];
 		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
 		$parser->setFunctionHook('debate', static function($p,$frame,$args) use ($case,$native) {
-			unset($args[0]); $context = new MediaWikiContext($p,$frame,$args,true,true);
+			unset($args[0]); $context = new MediaWikiContext($p,$frame,$args,true);
 			$context->arguments(); $xml = $case['kind'] === 'xml'; $name = $xml ? 'a' : 'script';
 			$attrs = $case['attrs'];
 			if ($xml) {

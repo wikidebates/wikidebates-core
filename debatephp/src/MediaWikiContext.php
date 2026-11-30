@@ -21,14 +21,14 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	private bool $argumentMode;
 	private array $titles = [];
 	private string $semanticOrigin = 'other';
-	public function __construct(Parser $parser, PPFrame $caller, array $nodes, bool $optimize, bool $tracing = false, ?Telemetry $telemetry = null, string $moduleName = 'Debate') {
+	public function __construct(Parser $parser, PPFrame $caller, array $nodes, bool $tracing = false, ?Telemetry $telemetry = null, string $moduleName = 'Debate') {
 		$this->telemetry = $telemetry; $this->argumentMode = $moduleName === 'Argument';
 		$this->parser = $parser; $this->caller = $caller; $this->tracing = $tracing;
 		if (!in_array($moduleName, ['Debate', 'Argument'], true)) { throw new \InvalidArgumentException('Unknown renderer'); }
 		$title = Title::newFromText('Module:' . $moduleName);
 		// Keep the historical parameter-frame identity without reading a wiki module.
 		$this->module = $caller->newChild($nodes, $title);
-		$this->i18n = I18n::bundled($optimize);
+		$this->i18n = I18n::bundled(true);
 	}
 	public function arguments(): array {
 		$started = $this->telemetry?->start();

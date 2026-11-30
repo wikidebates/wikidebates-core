@@ -184,7 +184,7 @@ $parser->getStripState()->addGeneral($marker, static function() use (&$called) {
 	$called = true;
 	return '<sup>Reference</sup>';
 });
-$context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), [], true);
+$context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
 same('Before after', $context->resolveSeoMarkers('Before ' . $marker . ' after'), 'General marker removed');
 check(!$called, 'General marker callback never executed');
 

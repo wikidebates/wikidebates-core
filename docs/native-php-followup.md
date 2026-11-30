@@ -213,3 +213,12 @@ conservent leurs traitements propres (formulaires, libellés, auteurs, structure
 et effets sémantiques). Les caches de décodage et de préparation restent propres
 à chaque instance et sont réinitialisés à chaque rendu, comme auparavant.
 Les contrats figés de rendu et les tests de réutilisation vérifient l’équivalence.
+
+## Contexte MediaWiki unique
+
+Le contexte de production n'accepte plus de paramètre `optimize`. La
+mémorisation des traductions à l'intérieur d'un rendu reste toujours active,
+comme dans le hook de production précédent. Le cache ne traverse pas les
+instances. La branche de comparaison d'un ancien checkout conserve la signature
+historique ; la suite de production ne simule plus deux modes de contexte.
+Cette simplification ne revendique pas de gain de vitesse supplémentaire.
