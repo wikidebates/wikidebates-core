@@ -59,7 +59,7 @@ function revision( string $title, array $headers ): ?array {
 
 function document( string $html ): DOMXPath {
 	$dom = new DOMDocument();
-	ensure( @$dom->loadHTML( $html, LIBXML_NONET ), 'HTTP response contains parseable HTML' );
+	ensure( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ), 'HTTP response contains parseable HTML' );
 	return new DOMXPath( $dom );
 }
 
@@ -122,7 +122,16 @@ try {
 	$summary = $lang === 'fr' ? 'résumé' : 'summary';
 	$initField = $lang === 'fr' ? 'initialisation' : 'initialization';
 	$context = [ 'parent' => $parent['pageid'], 'relation' => $role ];
-	$entry = [ 'title' => 'Special:AddArgument' ] + $context;
+	// MediaWiki canonicalizes special-page GET aliases in the content language.
+	// Assert the historical English alias redirects without dropping context.
+	$entry = [ 'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument' ] + $context;
+	if ( $lang === 'fr' ) {
+		$alias = request( [ 'title' => 'Special:AddArgument' ] + $context, false, $editor );
+		$destination = redirectParams( $alias );
+		ensure( str_replace( '_', ' ', $destination['title'] ?? '' ) === $entry['title'] &&
+			(string)$destination['parent'] === (string)$context['parent'] &&
+			$destination['relation'] === $context['relation'], 'Localized canonical alias preserves the parent and relation' );
+	}
 	$exact = [ 'action' => 'wikidebatesargumentcandidates', 'q' => 'WD HTTP alias' ] + $context;
 	$api = jsonRequest( $exact, $editor )['wikidebatesargumentcandidates'];
 	$selection = $child['pageid'] . ':' . $child['revid'];
@@ -134,6 +143,8 @@ try {
 		$page = request( $entry + [ 'q' => $childTitle, 'useskin' => $skinName ], $mobile, $editor );
 		ensure( $page['status'] === 200 && str_contains( skin( $page ), 'skin-' . ( $mobile ? 'minerva' : 'vector' ) ),
 			'Actual HTTP special page renders in ' . $skinName );
+		// Treat each skin's form as a real browser would, preserving the actual
+		// session-bound token and posting to the localized action.
 		$xpath = document( $page['body'] );
 		$buttons = $xpath->query( '//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
