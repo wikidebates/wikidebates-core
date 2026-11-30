@@ -161,13 +161,11 @@ Properties' page creator (_CUSER). They read revision and actor records
 instead. The real FR/EN portal tests run with automatic SMW revision
 metadata disabled and without SemanticExtraSpecialProperties.
 
-Before changing live configuration, audit all remaining wiki source,
-templates, modules, schema definitions, external consumers and installed
-extensions. Once unused, omit _CDAT, _MDAT and _LEDT from
-smwgPageSpecialProperties and _CUSER from sespgEnabledPropertyList, keeping
-other enabled keys. These are independent settings. Disabling annotation
-is not an immediate purge of all stored values; validate a small normal
-semantic refresh first. Do not remove predefined property registration,
-drop fixed property tables, or run a destructive full rebuild merely to
-remove these values. No runtime configuration change is made by this
-repository.
+On 2026-11-30, production FR and EN confirmed that
+`$smwgPageSpecialProperties = []` and SESP is unloaded. The one-time
+cleanup removed retired metadata from all ordinary current subjects.
+A small number of historical values remain intentionally untouched.
+See [retired semantic metadata](retired-semantic-metadata.md) for the
+production audit, its limitations, and the decision not to delete
+semantic identities or run a destructive rebuild for these values.
+No runtime configuration change is made by this repository.
