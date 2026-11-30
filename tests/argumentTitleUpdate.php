@@ -66,6 +66,44 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 				"$lang/$child unsafe replacement ignored" );
 		}
 	}
+	$name = $config['nameParam'];
+	$established = $lang === 'fr' ? 'nom-consacré' : 'established-name';
+	$argument = '{{' . $config['argumentTemplate'] . "\n|$name = $old \n|$established=$old\n}}\n<!-- $old -->";
+	$plan = ArgumentTitleUpdate::planName( $argument, $old, $new, $config );
+	same( str_replace( "|$name = $old ", "|$name = $new ", $argument ), $plan['text'],
+		"$lang exact root name, established name and comments preserved" );
+	same( 1, $plan['changed'], "$lang own name changed" );
+	same( [], $plan['roles'], "$lang own name has no parent section" );
+	foreach ( [
+		'{{' . $config['argumentTemplate'] . '}}',
+		'{{' . $config['argumentTemplate'] . "|$name=}}",
+		'{{' . $config['argumentTemplate'] . "|$name=Custom name}}",
+		'{{' . $config['argumentTemplate'] . "|$name=$old|$name=$old}}",
+		'{{' . $config['argumentTemplate'] . "|$name={{Other|$old}}}}",
+		'{{' . $config['argumentTemplate'] . "|$established=$old}}",
+		'{{' . $config['debateTemplate'] . "|$name=$old}}",
+		'{{' . $config['argumentTemplate'] . "|nested={{Other|$name=$old}}}}",
+	] as $untouched ) {
+		$plan = ArgumentTitleUpdate::planName( $untouched, $old, $new, $config );
+		same( $untouched, $plan['text'], "$lang absent, customized, nested or ambiguous name unchanged" );
+		same( 0, $plan['changed'], "$lang no own name edit" );
+	}
+	foreach ( $config['types'] as $map ) {
+		$prefix = '{{' . $map['parentTemplate'] . '|' . $map['parameter'] . '={{' . $map['template'];
+		foreach ( [
+			[ "|$page=$old|$label=$old|$name=$old", "|$page=$old|$label=$new|$name=$new", 1 ],
+			[ "|$page=$old|$label=Custom|$name=$old", "|$page=$old|$label=Custom|$name=$new", 1 ],
+			[ "|$page=$old|$label=$old|$name=Custom", "|$page=$old|$label=$new|$name=Custom", 1 ],
+			[ "|$page=$old|$name=$old", "|$page=$old|$name=$new", 1 ],
+			[ "|$name=$old|$label=$old", "|$name=$old|$label=$old", 0 ],
+			[ "|$page=Other|$name=$old|$label=$old", "|$page=Other|$name=$old|$label=$old", 0 ],
+			[ "|$page=$old|$name=$old|$name=Other", "|$page=$old|$name=$old|$name=Other", 0 ],
+		] as [ $before, $after, $changed ] ) {
+			$plan = ArgumentTitleUpdate::plan( $prefix . $before . '}}}}', $old, $new, $config, $matches );
+			same( $prefix . $after . '}}}}', $plan['text'], "$lang explicit name and title field rules" );
+			same( $changed, $plan['changed'], "$lang one count per affected relation" );
+		}
+	}
 	// A second field with a customized label is not an edited section.
 	$maps = array_values( array_filter( $config['types'],
 		static fn ( array $map ): bool => $map['order'] === 'argument' ) );
@@ -83,24 +121,5 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$plan = ArgumentTitleUpdate::plan( $both, $old, $new, $config, $matches );
 	same( $roles, $plan['roles'], "$lang both modified roles are recorded" );
 	same( 2, $plan['changed'], "$lang both sections updated in one revision" );
-}
-foreach ( [
-	[ 'Les chrétiens ont été principalement été persécutés', 'Les chrétiens ont été principalement persécutés',
-		[ 'prefix' => 'Les chrétiens ont été principalement ', 'old' => 'été ', 'new' => '', 'suffix' => 'persécutés' ] ],
-	[ 'Une émmision', 'Une émission',
-		[ 'prefix' => 'Une ém', 'old' => 'mi', 'new' => 'is', 'suffix' => 'sion' ] ],
-	[ 'Une émission', 'Une émission importante',
-		[ 'prefix' => 'Une émission', 'old' => '', 'new' => ' importante', 'suffix' => '' ] ],
-	[ 'e' . "\u{0301}", 'e',
-		[ 'prefix' => '', 'old' => 'e' . "\u{0301}", 'new' => 'e', 'suffix' => '' ] ],
-	[ 'Même titre', 'Même titre',
-		[ 'prefix' => 'Même titre', 'old' => '', 'new' => '', 'suffix' => '' ] ],
-	[ 'A & B', 'C & D',
-		[ 'prefix' => '', 'old' => 'A & B', 'new' => 'C & D', 'suffix' => '' ] ],
-] as [ $old, $new, $expected ] ) {
-	$diff = ArgumentTitleUpdate::comparison( $old, $new );
-	same( $expected, $diff, "Unicode comparison: $old → $new" );
-	same( $old, $diff['prefix'] . $diff['old'] . $diff['suffix'], 'Old title remains exact' );
-	same( $new, $diff['prefix'] . $diff['new'] . $diff['suffix'], 'New title remains exact' );
 }
 echo "Argument title update: FR/EN, all four roles, literal-only and byte-preserving.\n";

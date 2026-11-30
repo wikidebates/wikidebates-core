@@ -273,6 +273,7 @@ try {
 	$oldName = 'WD HTTP rename old argument';
 	$newName = 'WD HTTP rename corrected argument';
 	$labelField = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
+	$nameField = $lang === 'fr' ? 'nom' : 'name';
 	$parentNames = [
 		'WD HTTP rename debate parent', 'WD HTTP rename alias parent', 'WD HTTP rename deselected parent',
 		'WD HTTP rename stale parent', 'WD HTTP rename con parent', 'WD HTTP rename objection parent',
@@ -293,13 +294,16 @@ try {
 	}
 	$dom = document( $moved['body'] );
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
-	$oldPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]/dd' )->item( 0 );
-	$newPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-new")]/dd' )->item( 0 );
-	ensure( $oldPreview && $oldPreview->textContent === $oldName &&
-		$newPreview && $newPreview->textContent === $newName, 'Comparison preserves both complete titles' );
-	ensure( $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]//del' )->item( 0 )->textContent === 'ol' &&
-		$dom->query( '//*[contains(@class,"wk-rename-comparison-new")]//ins' )->item( 0 )->textContent === 'correcte',
-		'Only the changed text is semantically marked as removed or inserted' );
+	$formNode = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 );
+	$heading = $lang === 'fr' ? 'Renommer le titre affiché dans les pages parentes' : 'Rename the displayed title in parent pages';
+	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous.' :
+		'You can also rename the displayed title in the pages below.';
+	ensure( $formNode && str_contains( $formNode->textContent, $heading ) &&
+		str_contains( $formNode->textContent, $intro ), 'Compact proposal uses the requested heading and plural introduction' );
+	ensure( !str_contains( $formNode->textContent, $oldName ) &&
+		!str_contains( $formNode->textContent, $newName ) &&
+		$dom->query( './/*[contains(@class,"wk-rename-comparison") or contains(@class,"wk-rename-preserve") or contains(@class,"wk-rename-parent-label")]', $formNode )->length === 0,
+		'No duplicate old/new titles or redundant explanatory labels in the form' );
 	// Native PHP OOUI components, not imitations of their controls.
 	$nativeStyle = false;
 	foreach ( $dom->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
@@ -417,11 +421,13 @@ try {
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';
 	$successBefore = revision( $successParent, $editor );
+	$ownBefore = revision( $successOld, $editor );
 	$successMoved = moveArgument( $successOld, $successNew, $editor );
 	$successDom = document( $successMoved['body'] );
-	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
-		'One eligible parent needs no select-all control' );
+	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 1,
+		'One parent plus the own name are two independently selectable pages' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );
+	ensure( ( $successValues['argument'] ?? '' ) === '1', 'Exact own name is offered and selected by default' );
 	$successAction = $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 	parse_str( (string)parse_url( $successAction, PHP_URL_QUERY ), $successQuery );
 	$success = request( $successQuery, false, $editor, $successValues );
@@ -429,9 +435,66 @@ try {
 		str_replace( '_', ' ', redirectParams( $success )['title'] ?? '' ) === $successNew,
 		'Fully successful confirmation returns directly to the renamed argument' );
 	$successAfter = revision( $successParent, $editor );
-	ensure( $successAfter['text'] === str_replace( "|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
+	ensure( $successAfter['text'] === str_replace(
+		[ "|$labelField=$successOld\n", "|$nameField=$successOld\n" ],
+		[ "|$labelField=$successNew\n", "|$nameField=$successNew\n" ], $successBefore['text'] ) &&
 		$successAfter['revid'] !== $successBefore['revid'],
-		'Redirect follows the actual successful edit without changing its link' );
+		'Redirect follows both exact field updates in the parent without changing its link' );
+	$ownAfter = revision( $successNew, $editor );
+	ensure( $ownAfter['pageid'] === $ownBefore['pageid'] &&
+		$ownAfter['revid'] !== $ownBefore['revid'] &&
+		$ownAfter['text'] === str_replace( "|$nameField=$successOld\n", "|$nameField=$successNew\n", $ownBefore['text'] ),
+		'The same explicit confirmation safely updates the renamed argument itself' );
+	foreach ( [ 'only', 'stale', 'deselected', 'custom' ] as $case ) {
+		$ownOld = 'WD HTTP rename own ' . $case;
+		$ownNew = $ownOld . ' corrected';
+		$beforeMove = revision( $ownOld, $editor );
+		$ownMove = moveArgument( $ownOld, $ownNew, $editor );
+		// Native MediaWiki moves may create a null revision with a move comment.
+		// Compare subsequent confirmation requests against the post-move revision.
+		$beforeOwn = revision( $ownNew, $editor );
+		ensure( $beforeOwn['pageid'] === $beforeMove['pageid'] &&
+			$beforeOwn['text'] === $beforeMove['text'], 'Native move preserves argument identity and text' );
+		$ownDom = document( $ownMove['body'] );
+		if ( $case === 'custom' ) {
+			ensure( $ownDom->query( '//form[@id="wk-rename-form"]' )->length === 0 &&
+				revision( $ownNew, $editor ) === $beforeOwn, 'Customized own name is never offered or changed' );
+			continue;
+		}
+		ensure( $ownDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0, 'Own-only proposal needs no select-all' );
+		$ownValues = formFields( $ownDom, 'wk-rename-form' );
+		ensure( !isset( $ownValues['parents'] ) && ( $ownValues['argument'] ?? '' ) === '1',
+			'Own name can be confirmed even without eligible parents' );
+		$ownAction = $ownDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+		parse_str( (string)parse_url( $ownAction, PHP_URL_QUERY ), $ownQuery );
+		$forgedOwn = $ownValues;
+		$forgedOwn['argument'] = '2';
+		$invalidOwn = request( $ownQuery, false, $editor, $forgedOwn );
+		$afterForgery = revision( $ownNew, $editor );
+		ensure( $invalidOwn['status'] === 200 && $afterForgery === $beforeOwn,
+			'Forged own-name selection makes no edit: before=' . json_encode( $beforeOwn ) .
+			' after=' . json_encode( $afterForgery ) );
+		if ( $case === 'stale' ) {
+			$otherEdit = jsonRequest( [], $other, [
+				'action' => 'edit', 'title' => $ownNew, 'text' => $beforeOwn['text'] . "\n<!-- Concurrent -->",
+				'token' => $token,
+			] );
+			ensure( $otherEdit['edit']['result'] === 'Success', 'Other user can edit the renamed argument' );
+			$beforeOwn = revision( $ownNew, $other );
+		} elseif ( $case === 'deselected' ) {
+			unset( $ownValues['argument'] );
+		}
+		$ownResult = request( $ownQuery, false, $editor, $ownValues );
+		$afterOwn = revision( $ownNew, $editor );
+		if ( $case === 'only' ) {
+			ensure( $ownResult['status'] === 303 && $afterOwn['revid'] !== $beforeOwn['revid'] &&
+				$afterOwn['text'] === str_replace( "|$nameField=$ownOld\n", "|$nameField=$ownNew\n", $beforeOwn['text'] ),
+				'Own-only confirmation updates the exact name and returns to the argument' );
+		} else {
+			ensure( $ownResult['status'] === ( $case === 'stale' ? 200 : 303 ) &&
+				$afterOwn === $beforeOwn, 'Stale or deselected own name is preserved' );
+		}
+	}
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 		'No proposal when no eligible parent exists' );
