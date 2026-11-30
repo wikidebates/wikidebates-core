@@ -432,6 +432,7 @@
 	"wikidebates-recent-debates-more": "Voir plus…",
 	"wikidebates-recent-debates-see-all": "Voir tout : $1",
 	"addargument": "Ajouter un argument",
+	"wikidebates-addargument-page-title": "Entrez le titre de votre argument",
 	"wikidebates-addargument-title-note": "Ce titre sera celui affiché dans le débat.",
 	"wikidebates-addargument-recommendations-heading": "Recommandations",
 	"wikidebates-addargument-recommendations": "# Ce titre doit rendre '''la lecture la plus fluide possible'''.\n# Il doit présenter l'argument dans '''sa version la plus forte et convaincante'''.\n# Préférez les '''formulations courtes et compréhensibles de tous'''.",

@@ -15,37 +15,42 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 		try {
 			await page.setContent( '<!doctype html><meta name="viewport" content="width=device-width">' +
 				'<div class="wk-addargument">' +
-				'<div class="wk-addargument__context"><div class="wk-addargument__relation">Argument pour</div>' +
-				'<a class="wk-addargument__parent" href="#">Un revenu de base doit-il être instauré ?</a></div>' +
 				'<form class="wk-addargument__form" data-state="exact"><div class="wk-addargument__guidance">' +
 				'<div class="wk-addargument__title-note">Ce titre sera celui affiché dans le débat.</div>' +
+				'<div class="wk-addargument__context"><div class="wk-addargument__relation">Argument pour</div>' +
+				'<a class="wk-addargument__parent" href="#">Un revenu de base doit-il être instauré ?</a></div>' +
 				'<h2 class="wk-addargument__recommendations-heading">Recommandations</h2><ol>' +
 				'<li>Ce titre doit rendre <b>la lecture la plus fluide possible</b>.</li>' +
 				'<li>Il doit présenter l’argument dans <b>sa version la plus forte et convaincante</b>.</li>' +
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
 				'<label class="wk-addargument__label" for="query">Titre de l’argument</label>' +
-				'<div class="wk-addargument__search-row"><div class="cdx-text-input"><input class="cdx-text-input__input wk-addargument__input" id="query" type="search"></div>' +
-				'<button class="cdx-button wk-addargument__button">Rechercher</button></div><p class="wk-addargument__help">Suggestions automatiques.</p>' +
+				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
+				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div><p class="wk-addargument__help">Suggestions automatiques.</p>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
-				'<button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary wk-addargument__button wk-addargument__button--candidate" type="button">Réutiliser</button></li></ul></div>' +
-				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Annuler</a><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary wk-addargument__button" disabled>Créer un nouvel argument</button></div></form></div>' );
+				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul></div>' +
+				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Annuler</a><span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button" disabled>Créer un nouvel argument</button></span></div></form></div>' );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/addArgument.css' ) } );
 			const metrics = await page.evaluate( () => {
 				const rect = selector => document.querySelector( selector ).getBoundingClientRect();
 				return {
 					overflow: document.documentElement.scrollWidth > window.innerWidth,
-					input: rect( '.wk-addargument__input' ).toJSON(),
+					input: rect( '.wk-addargument__input input' ).toJSON(),
+					note: rect( '.wk-addargument__title-note' ).toJSON(),
+					context: rect( '.wk-addargument__context' ).toJSON(),
+					recommendations: rect( '.wk-addargument__recommendations-heading' ).toJSON(),
 					search: rect( '.wk-addargument__search-row button' ).toJSON(),
 					candidate: rect( '.wk-addargument__candidate button' ).toJSON(),
 					panel: rect( '.wk-addargument__form' ).toJSON()
 				};
 			} );
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
-			assert.ok( metrics.input.width > 0 && metrics.search.height >= 44 && metrics.candidate.height >= 44 );
+			const minHeight = width <= 600 ? 44 : 32;
+			assert.ok( metrics.input.width > 0 && metrics.search.height >= minHeight && metrics.candidate.height >= minHeight );
+			assert.ok( metrics.note.bottom <= metrics.context.top && metrics.context.bottom <= metrics.recommendations.top );
 			assert.ok( metrics.panel.width <= 736 );
-			for ( const selector of [ '.cdx-text-input', '.wk-addargument__input', '.wk-addargument__button', '.wk-addargument__context', '.wk-addargument__candidate' ] ) {
+			for ( const selector of [ '.wk-addargument__input input', '.wk-addargument__button button', '.wk-addargument__context', '.wk-addargument__candidate' ] ) {
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
 			assert.equal( await page.locator( '.wk-addargument__title-note' ).evaluate( el => getComputedStyle( el ).fontStyle ), 'italic' );

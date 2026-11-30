@@ -131,11 +131,19 @@ live updates, including short and invalid titles. The GET form and separate
 CSRF-protected POST form still work without JavaScript. No search algorithm,
 transaction, attachment or creation logic is changed.
 
-The layout uses the installed MediaWiki 1.43 Codex button and text-input
-CSS only, with square controls and compact panels. The editorial title note
-and numbered recommendations are localized. Candidate links open a new tab
+The layout uses the installed MediaWiki 1.43 PHP OOUI ButtonInputWidget
+and TextInputWidget, matching the MovePage confirmation, with square
+controls and native styles (no OOUI JavaScript dependency added).
+The localized visible heading is separate from the special-page alias.
+The editorial title note, parent context and numbered recommendations
+appear in that order. The inert server-rendered candidate-button template
+is cloned for live results, keeping the native markup in one place. Candidate links open a new tab
 with an accessible label. Manual search submits through the same API as
 automatic search when JavaScript is available, bypassing the minimum length
 and debounce, refreshing cached results without duplicating an active
 request for the same title. Without JavaScript, the original GET search
 remains available. Creation and attachment still use their original forms.
+Trim-equivalent input events do not repeat searches or replace current
+candidate controls. A previously cached title renders immediately rather
+than waiting for the debounce. Explicit searches still refresh the cache;
+IME composition must finish before searching or submitting.

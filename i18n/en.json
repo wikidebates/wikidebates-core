@@ -432,6 +432,7 @@
 	"wikidebates-recent-debates-more": "See more…",
 	"wikidebates-recent-debates-see-all": "See all: $1",
 	"addargument": "Add an argument",
+	"wikidebates-addargument-page-title": "Enter the title of your argument",
 	"wikidebates-addargument-title-note": "This title will be displayed in the debate.",
 	"wikidebates-addargument-recommendations-heading": "Recommendations",
 	"wikidebates-addargument-recommendations": "# The title should make '''reading as smooth as possible'''.\n# It should present the argument '''in its strongest and most convincing form'''.\n# Prefer '''short wording that everyone can understand'''.",

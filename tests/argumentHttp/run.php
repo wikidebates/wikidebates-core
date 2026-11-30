@@ -196,33 +196,42 @@ try {
 		ensure( $note !== null && $note->textContent === ( $lang === 'fr' ?
 			'Ce titre sera celui affiché dans le débat.' : 'This title will be displayed in the debate.' ),
 			'The displayed-title note is localized: ' . $skinName );
-		ensure( $xpath->query( '//input[@id="wk-addargument-query"][contains(@class,"cdx-text-input__input")]' )->length === 1 &&
-			$xpath->query( '//button[@id="wk-addargument-create"][contains(@class,"cdx-button")]' )->length === 1 &&
-			$xpath->query( '//button[@name="child"][contains(@class,"cdx-button--weight-primary")]' )->length === 1,
-			'Native Codex field and button markup is present without JavaScript: ' . $skinName );
+		ensure( $xpath->query( '//*[@class="wk-addargument__title-note"]/following-sibling::*[1][@class="wk-addargument__context"]' )->length === 1 &&
+			$xpath->query( '//*[@class="wk-addargument__context"]/following-sibling::*[1][@class="wk-addargument__recommendations-heading"]' )->length === 1,
+			'Parent context follows the title note and precedes recommendations: ' . $skinName );
+		$expectedHeading = $lang === 'fr' ? 'Entrez le titre de votre argument' : 'Enter the title of your argument';
+		ensure( str_contains( $xpath->query( '//h1' )->item( 0 )->textContent, $expectedHeading ),
+			'Visible special-page heading is localized independently of its route: ' . $skinName );
+		ensure( $xpath->query( '//input[@id="wk-addargument-query"][contains(@class,"oo-ui-inputWidget-input")]' )->length === 1 &&
+			$xpath->query( '//button[@id="wk-addargument-create"][contains(@class,"oo-ui-buttonElement-button")]' )->length === 1 &&
+			$xpath->query( '//*[@id="wk-addargument-results"]//*[contains(@class,"oo-ui-flaggedElement-primary")]/button[@name="child"]' )->length === 1,
+			'Native OOUI field and button markup is present without JavaScript: ' . $skinName );
 		ensure( $xpath->query( '//a[@class="wk-addargument__candidate-title"][@target="_blank"][@rel="noopener"][@aria-label]' )->length === 1,
 			'Candidate consultation preserves the title entry in the original tab: ' . $skinName );
 		$hasStyle = false;
+		$hasOOUI = false;
 		foreach ( $xpath->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
 			$href = urldecode( $sheet->getAttribute( 'href' ) );
 			if ( str_contains( $href, 'ext.wikidebates.addArgument.styles' ) ||
 				str_contains( $href, 'addArgument.styles' ) ) {
 				$hasStyle = true;
-				break;
+			}
+			if ( str_contains( $href, 'oojs-ui-core.styles' ) || str_contains( $href, 'oojs-ui-core.' ) ) {
+				$hasOOUI = true;
 			}
 		}
-		ensure( $hasStyle, 'The dedicated stylesheet is loaded even without JavaScript: ' . $skinName );
+		ensure( $hasStyle && $hasOOUI, 'The dedicated and native OOUI stylesheets load without JavaScript: ' . $skinName );
 		$styleQuery = http_build_query( [
-			'modules' => 'ext.wikidebates.addArgument.styles',
+			'modules' => 'ext.wikidebates.addArgument.styles|oojs-ui-core.styles',
 			'only' => 'styles', 'lang' => $lang, 'skin' => $skinName,
 		] );
 		$style = file_get_contents( 'http://127.0.0.1:8080/load.php?' . $styleQuery, false,
 			stream_context_create( [ 'http' => [ 'timeout' => 15 ] ] ) );
-		ensure( $style !== false && str_contains( $style, '.cdx-button' ) &&
-			str_contains( $style, '.cdx-text-input__input' ) &&
+		ensure( $style !== false && str_contains( $style, '.oo-ui-buttonElement-framed' ) &&
+			str_contains( $style, '.oo-ui-textInputWidget' ) &&
 			str_contains( $style, '.wk-addargument__guidance' ),
-			'ResourceLoader serves native Codex controls together with the local layout CSS: ' . $skinName );
-		$buttons = $xpath->query( '//button[@name="child"]' );
+			'ResourceLoader serves native OOUI controls together with the local layout CSS: ' . $skinName );
+		$buttons = $xpath->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );
 		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),

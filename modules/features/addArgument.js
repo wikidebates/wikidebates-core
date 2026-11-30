@@ -9,6 +9,8 @@
 	}
 	const attach = document.getElementById( 'wk-addargument-attach' );
 	const create = document.getElementById( 'wk-addargument-create' );
+	const createWidget = create && create.closest( '.oo-ui-buttonInputWidget' );
+	const candidateTemplate = document.getElementById( 'wk-addargument-candidate-button' );
 	const reviewed = form.elements.reviewed;
 	const announcement = document.getElementById( 'wk-addargument-announcement' );
 	const api = new mw.Api();
@@ -18,6 +20,9 @@
 	let requestValue = '';
 	let generation = 0;
 	let composing = false;
+	// Avoid repeating requests and DOM writes for edits that do not change
+	// the trimmed query (for example a trailing space).
+	let lastValue = input.value.trim();
 
 	function stop() {
 		generation++;
@@ -41,12 +46,31 @@
 		return node;
 	}
 
+	function setCreateDisabled( disabled ) {
+		if ( !create ) {
+			return;
+		}
+		create.disabled = disabled;
+		create.tabIndex = disabled ? -1 : 0;
+		if ( createWidget ) {
+			createWidget.classList.toggle( 'oo-ui-widget-disabled', disabled );
+			createWidget.classList.toggle( 'oo-ui-widget-enabled', !disabled );
+			if ( disabled ) {
+				createWidget.setAttribute( 'aria-disabled', 'true' );
+				create.setAttribute( 'aria-disabled', 'true' );
+			} else {
+				createWidget.removeAttribute( 'aria-disabled' );
+				create.removeAttribute( 'aria-disabled' );
+			}
+		}
+	}
+
 	function setState( state ) {
 		form.dataset.state = state;
 		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
-		if ( create ) {
-			create.classList.toggle( 'cdx-button--action-progressive', state !== 'similar' );
-			create.classList.toggle( 'cdx-button--weight-primary', state !== 'similar' );
+		if ( createWidget ) {
+			createWidget.classList.toggle( 'oo-ui-flaggedElement-progressive', state !== 'similar' );
+			createWidget.classList.toggle( 'oo-ui-flaggedElement-primary', state !== 'similar' );
 		}
 	}
 
@@ -73,9 +97,7 @@
 		if ( reviewed ) {
 			reviewed.value = data.searchAvailable ? value : '';
 		}
-		if ( create ) {
-			create.disabled = data.status !== 'missing';
-		}
+		setCreateDisabled( data.status !== 'missing' );
 		status( data.status === 'exact' ? ( data.exact ? 'exact' : 'self' ) :
 			data.status === 'occupied' ? 'occupied' :
 			data.status === 'invalid-title' ? 'invalid-title' :
@@ -94,16 +116,13 @@
 				a.setAttribute( 'aria-label', label );
 				a.title = label;
 				li.appendChild( a );
-				if ( attach && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
-					const button = element( 'button',
-						'cdx-button cdx-button--action-progressive wk-addargument__button wk-addargument__button--candidate' +
-						( data.exact ? ' cdx-button--weight-primary' : '' ), message( 'attach' ) );
-					button.type = 'submit';
-					button.setAttribute( 'form', attach.id );
-					button.name = 'child';
+				if ( attach && candidateTemplate && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
+					const widget = candidateTemplate.content.firstElementChild.cloneNode( true );
+					const button = widget.querySelector( 'button' );
+					widget.classList.toggle( 'oo-ui-flaggedElement-primary', Boolean( data.exact ) );
 					button.value = item.selection;
 					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
-					li.appendChild( button );
+					li.appendChild( widget );
 				}
 				list.appendChild( li );
 			} );
@@ -113,6 +132,10 @@
 
 	function search( manual = false ) {
 		const value = input.value.trim();
+		if ( !manual && value === lastValue ) {
+			return;
+		}
+		lastValue = value;
 		// An explicit search can skip the debounce or refresh a completed result,
 		// but must not duplicate a request already running for the same title.
 		if ( manual && request && requestValue === value ) {
@@ -125,9 +148,7 @@
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
-		if ( create ) {
-			create.disabled = value === '';
-		}
+		setCreateDisabled( value === '' || composing );
 		if ( attach ) {
 			attach.elements.q.value = value;
 		}
@@ -141,13 +162,13 @@
 			status( 'short' );
 			return;
 		}
+		if ( cache.has( value ) ) {
+			render( cache.get( value ), value );
+			return;
+		}
 		status( 'searching' );
 		const current = generation;
 		const run = () => {
-			if ( cache.has( value ) ) {
-				render( cache.get( value ), value );
-				return;
-			}
 			requestValue = value;
 			request = api.get( {
 				action: 'wikidebatesargumentcandidates',
@@ -186,12 +207,13 @@
 			timer = setTimeout( run, 700 );
 		}
 	}
-	if ( create && !input.value.trim() ) {
-		create.disabled = true;
+	if ( !input.value.trim() ) {
+		setCreateDisabled( true );
 	}
 	input.addEventListener( 'compositionstart', () => {
 		composing = true;
 		stop();
+		setCreateDisabled( true );
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
@@ -199,12 +221,17 @@
 	} );
 	input.addEventListener( 'compositionend', () => {
 		composing = false;
+		lastValue = null;
 		search();
 	} );
 	input.addEventListener( 'input', () => search() );
 	// Keep the native GET creation handoff and POST attachment untouched.
 	// Without JS the search button still performs the original GET request.
 	form.addEventListener( 'submit', ( event ) => {
+		if ( composing ) {
+			event.preventDefault();
+			return;
+		}
 		if ( create && event.submitter === create ) {
 			stop();
 			return;

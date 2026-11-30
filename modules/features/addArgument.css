@@ -1,4 +1,4 @@
-/* AddArgument only. Native Codex controls; square, compact editorial layout. */
+/* AddArgument only. Native OOUI controls; square, compact editorial layout. */
 .wk-addargument {
 	--wk-add-border: var( --border-color-subtle, #c8ccd1 );
 	--wk-add-muted: var( --color-subtle, #54595d );
@@ -20,7 +20,7 @@
 }
 
 .wk-addargument__context {
-	margin-bottom: 1.25rem;
+	margin: 0.75rem 0 1rem;
 	padding: 0.75rem 1rem;
 	border: 1px solid var( --wk-add-border );
 	background: var( --wk-add-neutral );
@@ -84,27 +84,36 @@
 	gap: 0.5rem;
 }
 
-.wk-addargument__search-row .cdx-text-input {
+.wk-addargument .wk-addargument__input {
 	flex: 1 1 0;
 	min-width: 0;
-	border-radius: 0;
-}
-
-.wk-addargument .wk-addargument__input {
-	width: 100%;
-	min-height: 2.75rem;
+	max-width: none;
 	margin: 0;
-	border-radius: 0;
-	font-size: 1rem;
 }
 
 .wk-addargument .wk-addargument__button {
-	min-height: 2.75rem;
+	flex: 0 1 auto;
+	min-width: 0;
 	max-width: 100%;
 	margin: 0;
+}
+
+.wk-addargument .wk-addargument__input > input,
+.wk-addargument .wk-addargument__button > button {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 2rem;
+	margin: 0;
 	border-radius: 0;
+}
+
+.wk-addargument .wk-addargument__button > button {
 	white-space: normal;
 	overflow-wrap: anywhere;
+}
+
+.wk-addargument__search-row .wk-addargument__button > button {
+	height: 100%;
 }
 
 .wk-addargument .wk-addargument__help {
@@ -228,10 +237,6 @@
 	font-weight: 400;
 }
 
-.wk-addargument__candidate .wk-addargument__button {
-	flex: 0 1 auto;
-}
-
 .wk-addargument .wk-addargument__notice {
 	margin: 0 0 1rem;
 }
@@ -258,7 +263,7 @@
 		align-items: stretch;
 	}
 
-	.wk-addargument__search-row .cdx-text-input,
+	.wk-addargument__search-row .wk-addargument__input,
 	.wk-addargument__candidate-title {
 		flex-basis: auto;
 	}
@@ -269,7 +274,8 @@
 		text-align: center;
 	}
 
-	.wk-addargument__actions .wk-addargument__button {
-		width: 100%;
+	.wk-addargument .wk-addargument__input > input,
+	.wk-addargument .wk-addargument__button > button {
+		min-height: 2.75rem;
 	}
 }

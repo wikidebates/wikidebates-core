@@ -623,7 +623,6 @@
 				"wikidebates-addargument-exact",
 				"wikidebates-addargument-occupied",
 				"wikidebates-addargument-similar",
-				"wikidebates-addargument-attach",
 				"wikidebates-addargument-attach-label",
 				"wikidebates-addargument-consult-label",
 				"wikidebates-addargument-invalid-title",
@@ -636,12 +635,6 @@
 			]
 		},
 		"ext.wikidebates.addArgument.styles": {
-			"class": "MediaWiki\\ResourceLoader\\CodexModule",
-			"codexComponents": [
-				"CdxButton",
-				"CdxTextInput"
-			],
-			"codexStyleOnly": true,
 			"styles": [
 				"features/addArgument.css"
 			]
