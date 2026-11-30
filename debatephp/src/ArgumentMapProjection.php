@@ -91,7 +91,8 @@ final class ArgumentMapProjection {
 				$context = new MediaWikiContext($parser, $frame, $nodes, false, null, $module);
 				$args = $context->arguments();
 				$items = self::items($context, $kind, $args);
-				$context->recordArgumentMap($kind, $context->language($args), $items['left'], $items['right']);
+				self::record($parser->getOutput(), self::compact($kind, $context->language($args),
+					$items['left'], $items['right']));
 				return ['', 'noparse' => true, 'isHTML' => false];
 			}, Parser::SFH_OBJECT_ARGS);
 		}
