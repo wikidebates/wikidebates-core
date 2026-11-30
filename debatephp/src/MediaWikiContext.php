@@ -32,6 +32,20 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		$this->module = $caller->newChild($nodes, $title);
 		$this->i18n = I18n::bundled(true);
 	}
+	/** Read a full map through the same shared list reader as the hover API. */
+	public function readArgumentMap(string $page, string $language): string {
+		$title = Title::newFromText($page);
+		if (!$title || $title->isExternal() || $title->getNamespace() < 0 || !$title->canExist()) {
+			return '';
+		}
+		if (!$this->parser->incrementExpensiveFunctionCount()) {
+			return '';
+		}
+		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title);
+		return $result['status'] === 'candidate' && $result['data']['language'] === $language
+			? ArgumentMapMarkup::full($result['data']) : '';
+	}
+
 	public function recordArgumentMap(string $kind, string $language, array $left, array $right): void {
 		ArgumentMapProjection::record($this->parser->getOutput(),
 			ArgumentMapProjection::compact($kind, $language, $left, $right));

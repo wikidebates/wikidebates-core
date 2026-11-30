@@ -70,17 +70,14 @@ final class ArgumentMap {
 		}
 		$lang = I18n::bundled()->language($args, MediaWikiServices::getInstance()->getContentLanguage()->getCode());
 		$debate = trim($args[3] ?? '', NativeText::ASCII_WHITESPACE) !== '';
-		$result = ($cache ?? ArgumentMapCache::newFromServices())->read($target);
+		$result = ($cache ?? ArgumentMapCache::newFromServices())->readForParser($parser, $target);
 		if ($result['status'] !== 'candidate') {
-			// A temporary failure must not persist a missing map in the caller.
-			$parser->getOutput()->updateCacheExpiry(0);
 			return self::output('');
 		}
-		ArgumentMapCache::registerDependencies($parser, $result);
 		$data = $result['data'];
 		if ($source === '') {
-			// Full maps keep the language of their target's native renderer.
-			return self::output(ArgumentMapMarkup::full($data));
+			// Preserve the requested vocabulary, as the former property did.
+			return self::output($data['language'] === $lang ? ArgumentMapMarkup::full($data) : '');
 		}
 		$sourceTitle = self::localTitle($source);
 		if ($sourceTitle) {

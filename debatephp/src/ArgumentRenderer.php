@@ -1104,39 +1104,7 @@ class ArgumentRenderer {
 		$edit = $this->addDataEditLink($PF['form_edit_detailed_debate'], $pv['rawTitle'], '&nbsp;', sprintf($PF['edit_detailed_debate_tooltip'], $pv['rawTitle']));
 		$h2 = ('<h2 class="section-modifiable wk-icon-before wk-icon-details">' . $PF['detailed_debate'] . $edit . '</h2>');
 		$debat = $this->canonicalTitle(($args['dedicated-debate'] ?? null));
-		$mapHtml = '';
-		if ($this->hasSMW() && NativeText::field($PF['prop_argument_map'] ?? null) !== '') {
-			$debatSafe = $this->smwSafeTitle($debat);
-			if (($debatSafe !== '')) {
-				$semantic = $this->readSemantic([1 => ('[[' . $debatSafe . ']]'), 2 => ('?' . $PF['prop_argument_map'] . '=map'), 3 => 'limit=1', 4 => 'link=none'], 'cards');
-				$res = $semantic->rows;
-				$v = $res[1]['map'] ?? null;
-				if ($v !== null && $v !== false) {
-					if ((is_string($v))) {
-						$mapHtml = $v;
-					}
-					else {
-						if ((is_array($v))) {
-							foreach (SemanticReadResult::sequence($v) as $_ => $x) {
-								if (((is_string($x)) && (trim($x, NativeText::ASCII_WHITESPACE) !== ''))) {
-									$mapHtml = $x;
-									break;
-								}
-								else {
-									if ((is_array($x))) {
-										$ft = $this->semanticRowTitle($x);
-										if (((is_string($ft)) && (trim($ft, NativeText::ASCII_WHITESPACE) !== ''))) {
-											$mapHtml = $ft;
-											break;
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		$mapHtml = $this->context->readArgumentMap($debat, $lang);
 		$box = ('<div class="bandeau-debat-detaille">' . '<div style="font-weight: bold;">' . sprintf($PF['arg_is_debate'], $this->context->nowiki($pv['rawTitle'])) . '</div>' . '<div class="bandeau-section wk-icon-before wk-icon-loupe mw-no-invert navigation-not-searchable onglet-externe">' . $PF['detailed_debate_label'] . '<span class="onglet-externe">[[ ' . $debat . ' ]]</span>' . '</div></div>');
 		$mapBox = '';
 		if (($mapHtml !== '')) {

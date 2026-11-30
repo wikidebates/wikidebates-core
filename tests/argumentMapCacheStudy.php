@@ -592,8 +592,44 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	} finally {
 		\Wikimedia\ScopedCallback::consume($hook);
 	}
+	// Exercise the actual third consumer: the dedicated debate in a native
+	// argument article, with the old map fields still absent on its target.
+	$consumerTitle = Title::newFromText('WD FS dedicated debate map consumer');
+	$consumerSource = '{{#argument:render|lang=en|summary=Dedicated debate study|dedicated-debate=' . $page . '}}';
+	$article = $services->getParserFactory()->create()->parse(
+		$consumerSource, $consumerTitle, ParserOptions::newFromAnon());
+	$html = $article->getRawText();
+	check(str_contains($html, 'encart-debat-detaille') && str_contains($html, 'Retained display label'),
+		'Native dedicated debate embeds the full cached map without SMW map fields');
+	$dependency = false;
+	foreach ($article->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+		if ($entry['link']->getNamespace() === $title->getNamespace() &&
+			$entry['link']->getDBkey() === $title->getDBkey()) {
+			$dependency = (int)$entry['pageid'] === $identity['pageId'] &&
+				(int)$entry['revid'] === $identity['revisionId'];
+		}
+	}
+	check($dependency, 'Dedicated debate registers the actual source revision');
+	$articleData = fsSnapshot($article->getExtensionData(\SMW\ParserData::DATA_ID));
+	$dedicatedProperty = str_replace(' ', '_', $i18n->message('Argument.props', 'en', 'detailed_debate'));
+	check(isset($articleData['properties'][$dedicatedProperty]), 'Real Page-valued dedicated debate relation is retained');
+
+	$missing = Title::newFromText('WD FS missing dedicated debate map');
+	$missingSource = str_replace($page, $missing->getPrefixedText(), $consumerSource);
+	$missingOutput = $services->getParserFactory()->create()->parse(
+		$missingSource, $consumerTitle, ParserOptions::newFromAnon());
+	check(!str_contains($missingOutput->getRawText(), 'encart-debat-detaille'), 'Missing debate has no map box');
+	$registeredMissing = false;
+	foreach ($missingOutput->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+		if ($entry['link']->getNamespace() === $missing->getNamespace() &&
+			$entry['link']->getDBkey() === $missing->getDBkey()) {
+			$registeredMissing = (int)$entry['pageid'] === 0 && (int)$entry['revid'] === 0;
+		}
+	}
+	check($registeredMissing, 'Missing debate creation can invalidate the article');
 	same($without, fsStored($page), 'Reading the new map does not restore retired semantic fields');
 	fsFlush();
 	return ['cold_projection' => true, 'wan_hit' => true, 'typed_api_bold' => true,
+		'dedicated_debate' => true, 'dedicated_dependency' => true, 'missing_target_dependency' => true,
 		'remaining_semantic_fields_preserved' => true];
 }

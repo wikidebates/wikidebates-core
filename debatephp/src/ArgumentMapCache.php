@@ -121,6 +121,27 @@ final class ArgumentMapCache {
 		return $result;
 	}
 
+	/**
+	 * Shared boundary for all parser consumers. Track a missing page as a
+	 * missing transclusion, so creating it invalidates a formerly empty map.
+	 * An inaccessible or temporarily uncertified page must not be cached.
+	 */
+	public function readForParser(Parser $parser, Title $title): array {
+		$result = $this->read($title);
+		if ($result['status'] === 'candidate') {
+			self::registerDependencies($parser, $result);
+		} elseif ($result['status'] === 'not-public' && !$title->isExternal() &&
+			$title->getNamespace() >= 0 && $title->canExist() &&
+			!MediaWikiServices::getInstance()->getPageStore()->getPageByName(
+				$title->getNamespace(), $title->getDBkey(), IDBAccessObject::READ_LATEST
+			)) {
+			$parser->getOutput()->addTemplate($title, 0, 0);
+		} else {
+			$parser->getOutput()->updateCacheExpiry(0);
+		}
+		return $result;
+	}
+
 	/** A cold miss does not update SMW, page properties, links or ParserCache. */
 	public function read(Title $title): array {
 		if ($title->isExternal() || $title->getNamespace() < 0 || !$title->canExist()) {
