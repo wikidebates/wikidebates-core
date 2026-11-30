@@ -205,6 +205,11 @@
 				"ext.wikidebates.features.scan"
 			]
 		},
+		"ext.wikidebates.minerva.styles": {
+			"styles": [
+				"minerva/styles.css"
+			]
+		},
 		"ext.wikidebates.boot.minerva": {
 			"scripts": [
 				"boot/minerva.js"
