@@ -21,25 +21,49 @@ use Wikimedia\Rdbms\IDBAccessObject;
 ( static function (): void {
 	$services = MediaWikiServices::getInstance();
 	$language = $services->getContentLanguage()->getCode();
-	// The production Cirrus engine returns Status<SearchResultSet>, unlike
-	// some native SQL engines. Exercise both result contracts without an index.
-	$engine = $services->getSearchEngineFactory()->create();
-	$engine->setNamespaces( [ NS_MAIN ] );
-	$engine->setLimitOffset( 5 );
-	$raw = $engine->searchText( 'wikidebates nonexistent fixture term' );
-	$set = ArgumentCandidates::resultSet( $raw );
-	check( $set instanceof \ISearchResultSet, 'Native full-text result is understood' );
+	// Isolate the native result contract from the search backend. SQLite in
+	// this lab is not a configured full-text index and may return null.
+	$set = new \FauxSearchResultSet( [ Title::newFromText( 'WD result fixture' ) ] );
+	same( $set, ArgumentCandidates::resultSet( $set ), 'Direct native search result is understood' );
 	same( $set, ArgumentCandidates::resultSet( Status::newGood( $set ) ), 'Cirrus-style Status is unwrapped' );
 	same( null, ArgumentCandidates::resultSet( Status::newFatal( 'error' ) ), 'Failed search is not an empty success' );
+	same( null, ArgumentCandidates::resultSet( null ), 'Unavailable engine is not an empty success' );
+	$empty = new \FauxSearchResultSet( [] );
+	same( $empty, ArgumentCandidates::resultSet( Status::newGood( $empty ) ), 'A successful zero-result search stays successful' );
 	same( '("nuclear" OR "energy") incategory:"Arguments"',
 		ArgumentCandidates::searchTerm( 'Nuclear energy', 'en', 'Arguments', true ),
 		'Cirrus query uses its native full-text category filter' );
 	same( '("category" OR "nuclear" OR "energy") incategory:"Arguments"',
 		ArgumentCandidates::searchTerm( 'nuclear energy -category: OR', 'en', 'Arguments', true ),
 		'User query operators cannot inject a filter' );
-	check( ArgumentCandidates::titleScore( 'nuclear energy emits carbon', 'Nuclear energy and carbon', 'en' ) >
-		ArgumentCandidates::titleScore( 'nuclear energy emits carbon', 'Energy prices', 'en' ),
-		'Shared significant title words rank close matches above broad ones' );
+
+	// Regression examples from the FR/EN production search report.
+	$examples = [
+		[ 'fr', 'revenu conditions vie base', 'Le revenu de base apporte de meilleures conditions de vie',
+			'Le revenu de base est un mauvais combat politique' ],
+		[ 'fr', 'liberté expression', 'La liberté d’expression doit être maximale',
+			'Le mélange des civilisations encourage la créativité artistique et l’appréciation de la diversité culturelle' ],
+		[ 'en', 'basic income poverty', 'Basic income helps fight poverty',
+			'Basic income is the wrong political battle' ],
+		[ 'en', 'freedom speech', 'Freedom of speech must be maximized',
+			'Discourse paves the way for actions and inspires them' ],
+	];
+	foreach ( $examples as [ $lang, $query, $good, $weak ] ) {
+		$score = ArgumentCandidates::titleScore( $query, $good, $lang );
+		check( $score > 0 && $score > ArgumentCandidates::titleScore( $query, $weak, $lang ),
+			'Relevant title ranked before broad topic match: ' . $lang . ' ' . $query );
+	}
+	same( 0.0, ArgumentCandidates::titleScore( 'nuclear carbon emissions',
+		'The Air Quotas system could be extended to all carbon products and services', 'en' ),
+		'An incidental carbon term does not justify a duplicate suggestion' );
+	same( 0.0, ArgumentCandidates::titleScore( 'nucléaire carbone émissions',
+		'Les voitures électriques réduisent les émissions de gaz à effet de serre', 'fr' ),
+		'An incidental emissions term does not justify a duplicate suggestion' );
+	check( ArgumentCandidates::titleScore( 'energie nucleaire emissions',
+		'Énergie nucléaire et émission', 'fr' ) > 0.9, 'Accent and conservative plural variants are ranked closely' );
+	check( ArgumentCandidates::titleScore( 'liberté expression', 'La liberté d’expression doit être limitée', 'fr' ) > 0,
+		'Lexically close opposite claims are suggestions, never automatically equivalent' );
+	echo "OK: native search result contracts and production-inspired title ranking\n";
 	$config = AutoParentLink::supportedConfig( $language );
 	if ( $config === null ) {
 		return;

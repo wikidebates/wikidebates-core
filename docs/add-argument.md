@@ -16,10 +16,21 @@ candidates are restricted to the argument category and literal Argument template
 Production FR/EN reports confirmed CirrusSearch. REL1_43 does not implement
 searchTitle(); its searchText() returns a Status-wrapped result set. Use its
 native full-text category filter, a bounded OR query of literal significant
-words, and title-overlap ranking of up to 30 candidates. Revalidate category,
-revision and root template before suggesting at most five results. This is
-lexical retrieval, not semantic equivalence; production relevance and latency
-still require measurement.
+words, and title-overlap ranking of up to 30 candidates. Normalize accents and
+conservative plural variants for ranking. Reject multiword candidates unless
+at least two significant terms and at least half the query terms match;
+require a Dice score of at least 0.35. Only then perform category and revision
+reads. Revalidate the root template before suggesting at most five results.
+Zero suggestions is valid; never pad the list. Opposite claims can be
+lexically close, so no result is treated as semantic equivalence.
+
+The initial production read-only probe returned 90.9/88.7 ms on the first
+French/English query and 16.1–18.4 ms on the following queries. Basic-income
+and freedom-of-expression searches ranked relevant pages, while nuclear
+searches included many broad full-text hits, particularly in English.
+Those are raw index timings and results, not the end-to-end feature. The
+new conservative scoring has regression examples from these observations;
+real-world recall and the final API latency still need validation.
 
 An explicitly selected result can be attached directly, via a POST with a
 registered session, CSRF token, and selected page/revision identity. The same
@@ -63,7 +74,7 @@ Representative isolated forms exercise both omitted and explicit hidden fields.
 
 ## Required before public rollout
 
-1. Run CI for the new Cirrus-compatible search and entry-point redirect.
+1. Run CI for the conservative title ranking and native search-result contract tests.
 2. Benchmark production search relevance and latency without writes; exercise
    the full HTTP flow on staging with real sessions, edit filters, preview,
    ordinary unmarked forms and concurrent requests. Check actual graph syntax

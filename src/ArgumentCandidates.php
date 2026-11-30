@@ -16,12 +16,13 @@ final class ArgumentCandidates {
 	private const LIMIT = 5;
 	private const SEARCH_LIMIT = 30;
 	private const MAX_SEARCH_WORDS = 8;
+	private const MIN_TITLE_SCORE = 0.35;
 	private const STOP_WORDS = [
-		'fr' => [ 'avec', 'aux', 'ces', 'cette', 'dans', 'des', 'donc', 'est', 'être', 'les', 'leur',
-			'leurs', 'mais', 'nous', 'ont', 'par', 'pas', 'plus', 'pour', 'que', 'qui', 'sans',
+		'fr' => [ 'avec', 'aux', 'ces', 'cette', 'dans', 'des', 'doit', 'doivent', 'donc', 'est', 'être', 'les', 'leur',
+			'leurs', 'mais', 'nous', 'ont', 'par', 'pas', 'peut', 'peuvent', 'plus', 'pour', 'que', 'qui', 'sans',
 			'ses', 'son', 'sont', 'sur', 'tout', 'tous', 'une', 'vous' ],
-		'en' => [ 'and', 'are', 'but', 'can', 'could', 'for', 'from', 'has', 'have', 'into',
-			'not', 'that', 'the', 'their', 'them', 'there', 'these', 'they', 'this', 'those',
+		'en' => [ 'and', 'are', 'but', 'can', 'could', 'for', 'from', 'has', 'have', 'into', 'does', 'must',
+			'not', 'should', 'that', 'the', 'their', 'them', 'there', 'these', 'they', 'this', 'those',
 			'was', 'were', 'which', 'will', 'with', 'would', 'you' ],
 	];
 
@@ -187,12 +188,44 @@ final class ArgumentCandidates {
 		return $result instanceof \ISearchResultSet ? $result : null;
 	}
 
-	/** A small title-overlap score; full-text-only matches are not duplicates. */
+	/**
+	 * Normalize only for ranking, not for canonical page identity or the
+	 * Cirrus query. Accents and a conservative trailing plural s should
+	 * not prevent suggestions of otherwise close titles.
+	 */
+	private static function comparisonWords( string $text, string $language ): array {
+		$words = self::words( $text, $language );
+		foreach ( $words as &$word ) {
+			$decomposed = \Normalizer::normalize( $word, \Normalizer::FORM_D );
+			if ( $decomposed !== false ) {
+				$word = preg_replace( '/\p{Mn}+/u', '', $decomposed ) ?? $word;
+			}
+			if ( mb_strlen( $word, 'UTF-8' ) >= 5 && str_ends_with( $word, 's' ) &&
+				!str_ends_with( $word, 'ss' ) ) {
+				$word = substr( $word, 0, -1 );
+			}
+		}
+		unset( $word );
+		return array_values( array_unique( $words ) );
+	}
+
+	/**
+	 * Conservative lexical similarity, not equivalence of reasoning.
+	 * Reject incidental overlap: a multiword query must share at least
+	 * two significant terms and at least half of its terms with the title.
+	 * A one-term query can still suggest a short, closely matching title.
+	 * The Dice score also penalizes long, weakly related titles.
+	 */
 	public static function titleScore( string $query, string $title, string $language ): float {
-		$a = self::words( $query, $language );
-		$b = self::words( $title, $language );
+		$a = self::comparisonWords( $query, $language );
+		$b = self::comparisonWords( $title, $language );
 		$shared = count( array_intersect( $a, $b ) );
-		return $shared ? ( 2 * $shared ) / ( count( $a ) + count( $b ) ) : 0.0;
+		$required = max( min( 2, count( $a ) ), (int)ceil( count( $a ) / 2 ) );
+		if ( $shared === 0 || $shared < $required ) {
+			return 0.0;
+		}
+		$score = ( 2 * $shared ) / ( count( $a ) + count( $b ) );
+		return $score >= self::MIN_TITLE_SCORE ? $score : 0.0;
 	}
 
 	public static function find( IContextSource $context, string $query, array $parent ): array {
@@ -223,11 +256,10 @@ final class ArgumentCandidates {
 			$ranked = [];
 			foreach ( array_slice( $matches->extractResults(), 0, self::SEARCH_LIMIT ) as $match ) {
 				$candidate = $match->getTitle();
-				if ( !$candidate || $candidate->isExternal() || $candidate->getNamespace() !== NS_MAIN ||
-					!ArgumentCategory::containsPage( $db, $candidate->getArticleID(), $category ) ) {
+				if ( !$candidate || $candidate->isExternal() || $candidate->getNamespace() !== NS_MAIN ) {
 					continue;
 				}
-				// Cheap title filter before loading the candidate's revision.
+				// Cheap title filter before any category or revision reads.
 				$score = self::titleScore( $query, $candidate->getText(), $language );
 				if ( $score <= 0 ) {
 					continue;
@@ -237,6 +269,9 @@ final class ArgumentCandidates {
 			// Stable PHP sort preserves Cirrus relevance on equal title scores.
 			usort( $ranked, static fn( array $a, array $b ): int => $b['score'] <=> $a['score'] );
 			foreach ( $ranked as $candidate ) {
+				if ( !ArgumentCategory::containsPage( $db, $candidate['title']->getArticleID(), $category ) ) {
+					continue;
+				}
 				$argument = self::resolveArgument( $context, $candidate['title'], $config, IDBAccessObject::READ_NORMAL );
 				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
 					isset( $seen[$argument['title']->getDBkey()] ) ) {
