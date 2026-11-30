@@ -63,7 +63,9 @@ class Hooks {
 		if ($restoredRevisionCount > 0) {
 			// The latest restored revision is not necessarily the page's current
 			// revision. Even restoring older history can change the rendered page.
-			self::queuePageAfterCommit((int)$page->getId(), null);
+			// MediaWiki 1.43 passes the pre-restore identity (which can
+			// still have ID 0). The inserted revision has the actual page ID.
+			self::queuePageAfterCommit((int)$restoredRev->getPageId(), null);
 		}
 	}
 
