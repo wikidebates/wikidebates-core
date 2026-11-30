@@ -43,9 +43,15 @@ using native intitle filters, applying the same PHP scoring and candidate
 checks. It alternates order and runs twice per representative FR/EN claim.
 It can be run from a temporary copy of the branch before deployment, by
 requiring the script through maintenance/run.php eval. This experiment is
-not the default search path; choose a different retrieval strategy only
-after comparing production relevance and cost. It is not a full API/HTTP
-benchmark because it does not select or authorize a specific parent.
+not the default search path. The production comparison (four complete claims
+per language, two runs per claim) found no errors in either strategy. The
+single-query approach was faster in 12 of 16 comparisons, with mean totals
+of 56.1 ms FR / 45.5 ms EN versus 64.3 ms FR / 46.7 ms EN for two queries.
+Global medians were 39.4 ms versus 56.0 ms. Both strategies produced useful
+and weak candidates; title anchors sometimes lost a relevant reformulation.
+Retain one query and the existing conservative PHP ranking. The experiment
+remains diagnostic only. This measures search, scoring and candidate checks,
+not full API/HTTP latency or recall against a labelled corpus.
 
 An explicitly selected result can be attached directly, via a POST with a
 registered session, CSRF token, and selected page/revision identity. The same
@@ -87,17 +93,23 @@ root, the hidden initialisation/initialization field and the existing content
 fields. This validates the handoff contract, not the live HTTP save path.
 Representative isolated forms exercise both omitted and explicit hidden fields.
 
-## Required before public rollout
+## Validation and release
 
-1. Run CI for the conservative title ranking and native search-result contract tests.
-2. Benchmark production search relevance and latency without writes; exercise
-   the full HTTP flow on staging with real sessions, edit filters, preview,
-   ordinary unmarked forms and concurrent requests. Check actual graph syntax
-   and traversal limits. No live wiki writes from CI.
-3. Keep the scoped legacy redirect while historical cached URLs can survive.
-   Validate the real FR/EN direct-renderer destination tests before rollout.
-4. Define other content-language relation schemas before enabling them.
-   Semantic embeddings are not part of this stage.
+The 23 checks on 69ba476 succeeded, including real fork FormEdit dispatch,
+direct renderer links and attachment regression tests. The additional
+tests/argumentHttp/ lab uses genuine loopback HTTP, two independent login
+sessions, JSON formatversion=2, Vector and Minerva, the actual PageForms
+form fields, preview/save, CSRF and a stale creation interleaving. Its database
+and caches are disposable; it neither connects to production nor attempts
+to represent the production Elasticsearch index. It does not establish
+transactional protection against arbitrary simultaneous ordinary wiki edits.
+
+Before merge/rollout, validate the new HTTP checks and the synchronized main
+branch. After deployment, smoke-test the FR/EN UI with an authorized account
+and monitor actual API latency, production graph syntax and edit failures.
+Do not globally purge existing page caches. Other languages retain the
+existing workflow until their schemas are verified. Semantic retrieval is
+a separate improvement, not a prerequisite for this lexical first release.
 
 No schema migration, SMW or Lua dependency is introduced. PageForms remains
 the existing creation form provider, not a new extension dependency.

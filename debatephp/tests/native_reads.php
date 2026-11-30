@@ -132,6 +132,17 @@ foreach ([ArgumentRenderer::class] as $class) {
 	$rendered = (new $class($parentContext))->render();
 	$breadcrumbQueries = array_filter($parentContext->effects['ask'], static fn($query) => str_contains(implode("\n", $query), '=chain'));
 	$equal(1, count($breadcrumbQueries), 'The used breadcrumb read remains, without the unused inherited-parent read');
+	$equal([1 => '[[Justification::Child]] OR [[Objection::Child]] OR [[Pro argument::Child]] OR [[Con argument::Child]]',
+		2 => '?Breadcrumb=chain', 3 => 'limit=200', 4 => 'link=none'], reset($breadcrumbQueries),
+		'Raw breadcrumb query has only the required printout and no extraneous delimiters');
+	$unions = array_values(array_filter($parentContext->effects['ask'], static fn($query) =>
+		isset($query[3]) && (str_ends_with($query[3], '=con') || str_ends_with($query[3], '=obj'))));
+	$equal(2, count($unions), 'Both direct relation union reads retained');
+	foreach ($unions as $query) {
+		$equal(true, str_starts_with($query[1], '[[') && str_ends_with($query[1], ']]'), 'Raw union is not parenthesized');
+		$equal('limit=200', $query[4], 'Direct parent union limit unchanged');
+		$equal('link=none', $query[5], 'Direct parent union link mode unchanged');
+	}
 	$semanticWrite = end($parentContext->effects['set']);
 	$equal(['Debate A', 'Debate & B', 'Debate C'], $semanticWrite['Parent debate'], 'Inherited roots remain in semantic parent debate writes');
 	preg_match_all('~<div class="bandeau-en-tete searchaux wk-icon-before [^"]+">.*?</div>~s', $rendered, $matches);
@@ -150,6 +161,18 @@ foreach ([ArgumentRenderer::class] as $class) {
 	}
 }
 
+// Check the FR raw query as well; the projection is confined to the frozen tests.
+$frContext = new ArgumentTestContext(['title' => 'Enfant', 'args' => ['lang' => 'fr']]);
+(new ArgumentRenderer($frContext))->render();
+$frBreadcrumb = array_values(array_filter($frContext->effects['ask'], static fn($query) => str_ends_with($query[2], '=chain')));
+$equal([[1 => '[[Justification::Enfant]] OR [[Objection::Enfant]] OR [[Argument pour::Enfant]] OR [[Argument contre::Enfant]]',
+	2 => "?Fil d'Ariane=chain", 3 => 'limit=200', 4 => 'link=none']], $frBreadcrumb, 'Raw French breadcrumb query');
+$equal([1 => '([[Justification::Enfant]] OR [[Objection::Enfant]] OR [[Argument pour::Enfant]] OR [[Argument contre::Enfant]] )',
+	2 => "?Fil d'Ariane=chain", 3 => '?Nom de débat=debateName', 4 => 'limit=200', 5 => 'link=none'],
+	frozenParentTrace($frBreadcrumb[0]), 'Only the test projection restores the immutable trace');
+$unrelated = [1 => '[[X::Y]] OR [[Z::Y]]', 2 => '?X=other', 3 => '?Z=other', 4 => 'limit=200', 5 => 'link=none'];
+$equal($unrelated, frozenParentTrace($unrelated), 'Unrelated query is not projected');
+
 // The native state distinguishes a not-yet-loaded relation from a known empty list.
 $relations = new \MediaWiki\Extension\DebatePHP\ParentRelations;
 $equal(null, $relations->proDebates, 'Unloaded parent relation');
@@ -161,7 +184,7 @@ $parentRenderer->render();
 $parentFields = [
 	'prop_arg_pro' => 'Pro', 'prop_arg_con' => 'Con',
 	'prop_justif' => 'Justif', 'prop_obj' => 'Obj',
-	'prop_breadcrumb' => 'Chain', 'prop_debate_name' => 'Debate'
+	'prop_breadcrumb' => 'Chain'
 ];
 $pv = $parentContext->pageVars();
 $relations = new \MediaWiki\Extension\DebatePHP\ParentRelations;

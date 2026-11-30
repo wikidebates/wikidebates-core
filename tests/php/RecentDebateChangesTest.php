@@ -41,7 +41,7 @@ class RecentDebateChangesTest extends Maintenance {
 			] )->caller( __METHOD__ )->execute();
 		}
 
-		$authors = [ 'Wikirobot', 'ChatGPT', 'Human editor', 'Other bot', '192.0.2.1' ];
+		$authors = [ 'Wikirobot', 'ChatGPT', 'Human editor', 'Other bot', '192.0.2.1', 'Second human', 'Flagged editor' ];
 		foreach ( $authors as $index => $name ) {
 			$user = $name === '192.0.2.1'
 				? $services->getUserFactory()->newAnonymous( $name )
@@ -54,6 +54,11 @@ class RecentDebateChangesTest extends Maintenance {
 			$updater->setContent( 'main', new WikitextContent( 'Performance fixture' ) );
 			$revision = $updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Fixture' ) );
 			$this->check( (bool)$revision, 'fixture revision saved' );
+			if ( $name === 'Flagged editor' ) {
+				$db->newUpdateQueryBuilder()->update( 'recentchanges' )->set( [ 'rc_bot' => 1 ] )
+					->where( [ 'rc_this_oldid' => $revision->getId() ] )->caller( __METHOD__ )->execute();
+				$this->check( $db->affectedRows() > 0, 'Flagged edit exists in recentchanges' );
+			}
 			$db->newInsertQueryBuilder()->insertInto( 'smw_object_ids' )->row( [
 				'smw_id' => 10 + $index, 'smw_title' => $title->getDBkey(), 'smw_namespace' => 0,
 			] )->caller( __METHOD__ )->execute();
@@ -62,6 +67,13 @@ class RecentDebateChangesTest extends Maintenance {
 			] )->caller( __METHOD__ )->execute();
 		}
 
+		// A bot editing a human contribution must not remove it or replace its attribution.
+		$humanTitle = Title::newFromText( 'Performance argument 2' );
+		$robot = $services->getUserFactory()->newFromName( 'Wikirobot' );
+		$updater = $services->getWikiPageFactory()->newFromTitle( $humanTitle )->newPageUpdater( $robot );
+		$updater->setContent( 'main', new WikitextContent( 'Robot correction' ) );
+		$this->check( (bool)$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Robot correction' ) ),
+			'Later robot edit saved' );
 		$fetch = new ReflectionMethod( RecentDebateChanges::class, 'fetchRecentChanges' );
 		$cache = $services->getMainWANObjectCache();
 		$now = microtime( true );
@@ -70,7 +82,9 @@ class RecentDebateChangesTest extends Maintenance {
 		$this->check( is_array( $first ) && count( $first ) === 3, 'SQL exclusion happens before LIMIT' );
 		$names = array_column( $first, 'user_label' );
 		$this->check( !in_array( 'Wikirobot', $names, true ) && !in_array( 'ChatGPT', $names, true ), 'both named accounts excluded' );
-		$this->check( in_array( 'Other bot', $names, true ) && in_array( '192.0.2.1', $names, true ), 'other accounts and anonymous edits retained' );
+		$this->check( !in_array( 'Other bot', $names, true ) && !in_array( 'Flagged editor', $names, true ), 'group and flagged bots excluded' );
+		$this->check( in_array( '192.0.2.1', $names, true ) && in_array( 'Human editor', $names, true ) &&
+			in_array( 'Second human', $names, true ), 'human and anonymous edits retained, including before a later bot edit' );
 		$this->output( "PASS SQL filtering and LIMIT\n" );
 		// The WAN entry can outlive an administrative RevisionDelete action.
 		// This must never make the now-hidden name or summary public.

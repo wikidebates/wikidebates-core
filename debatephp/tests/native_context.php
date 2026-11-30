@@ -10,7 +10,7 @@ class NativeReadTestContext extends ArgumentTestContext {
 	public array $skipped = [];
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
 		$rows = parent::readSemantic($query, $origin)->rows;
-		return new SemanticReadResult($rows, $this->certify && $rows === null && in_array($origin, ['debate-parents', 'argument-parents'], true) && str_starts_with($query[1], '('));
+		return new SemanticReadResult($rows, $this->certify && $rows === null && in_array($origin, ['debate-parents', 'argument-parents'], true) && count($query) === 5 && str_contains($query[1], ']] OR [['));
 	}
 	public function skipEmptyParentFallback(string $origin): void { $this->skipped[$origin] = ($this->skipped[$origin] ?? 0) + 2; }
 	public function jsonLdData(array $data): string {

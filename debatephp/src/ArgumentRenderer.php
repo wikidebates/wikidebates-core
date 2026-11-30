@@ -535,7 +535,7 @@ class ArgumentRenderer {
 		}
 		$firstCondition = '[[' . $firstProperty . '::' . $title . ']]';
 		$secondCondition = '[[' . $secondProperty . '::' . $title . ']]';
-		$query = [1 => '(' . $firstCondition . ' OR ' . $secondCondition . ' )',
+		$query = [1 => $firstCondition . ' OR ' . $secondCondition,
 			2 => '?' . $firstProperty . '=' . $firstAlias,
 			3 => '?' . $secondProperty . '=' . $secondAlias, 4 => 'limit=200', 5 => 'link=none'];
 		$result = $this->readSemantic($query, $origin);
@@ -909,7 +909,6 @@ class ArgumentRenderer {
 		}
 		$title = $this->smwSafeTitle($pv['rawTitle']);
 		$propBreadcrumb = NativeText::field($PF['prop_breadcrumb']);
-		$propDebateName = NativeText::field($PF['prop_debate_name']);
 		$propPro = NativeText::field($PF['prop_arg_pro']);
 		$propCon = NativeText::field($PF['prop_arg_con']);
 		$propJustif = NativeText::field($PF['prop_justif']);
@@ -917,16 +916,9 @@ class ArgumentRenderer {
 		if ($title === '' || $propBreadcrumb === '' || $propPro === '' || $propCon === '' || $propJustif === '' || $propObj === '') {
 			return;
 		}
-		$query = [1 => '([[' . $propJustif . '::' . $title . ']] OR [[' . $propObj . '::' . $title
-			. ']] OR [[' . $propPro . '::' . $title . ']] OR [[' . $propCon . '::' . $title . ']] )',
-			2 => '?' . $propBreadcrumb . '=chain'];
-		// Keep the historical query shape when a translation lacks the debate-name property.
-		// Its absent slot used to stop the one-based sequence before limit/link options.
-		if ($propDebateName !== '') {
-			$query[3] = '?' . $propDebateName . '=debateName';
-			$query[4] = 'limit=200';
-			$query[5] = 'link=none';
-		}
+		$query = [1 => '[[' . $propJustif . '::' . $title . ']] OR [[' . $propObj . '::' . $title
+			. ']] OR [[' . $propPro . '::' . $title . ']] OR [[' . $propCon . '::' . $title . ']]',
+			2 => '?' . $propBreadcrumb . '=chain', 3 => 'limit=200', 4 => 'link=none'];
 		$result = $this->readSemantic($query, 'breadcrumb');
 		$best = [];
 		foreach (SemanticReadResult::sequence($result->rows ?? []) as $row) {
@@ -1877,7 +1869,6 @@ class ArgumentRenderer {
 		$PF['prop_justif'] = $this->L($lang, 'props', 'justif');
 		$PF['prop_obj'] = $this->L($lang, 'props', 'obj');
 		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
-		$PF['prop_debate_name'] = $this->L($lang, 'props', 'debate_name');
 		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
 		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
 		$PF['prop_section'] = $this->L($lang, 'props', 'section');

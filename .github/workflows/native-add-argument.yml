@@ -17,7 +17,9 @@
 				"debatephp/src/ArgumentRenderer.php",
 				"debatephp/src/DebateRenderer.php",
 				"debatephp/src/RendererSupport.php",
-				"debatephp/src/MediaWikiContext.php"
+				"debatephp/src/MediaWikiContext.php",
+				"tests/argumentHttp/**",
+				"tests/readingFragments/http.php"
 			]
 		},
 		"push": {
@@ -39,7 +41,9 @@
 				"debatephp/src/ArgumentRenderer.php",
 				"debatephp/src/DebateRenderer.php",
 				"debatephp/src/RendererSupport.php",
-				"debatephp/src/MediaWikiContext.php"
+				"debatephp/src/MediaWikiContext.php",
+				"tests/argumentHttp/**",
+				"tests/readingFragments/http.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -50,7 +54,7 @@
 	"jobs": {
 		"pageforms-creation": {
 			"runs-on": "ubuntu-24.04",
-			"timeout-minutes": 15,
+			"timeout-minutes": 20,
 			"steps": [
 				{
 					"uses": "actions/checkout@v7.0.1"
@@ -84,6 +88,33 @@
 					}
 				},
 				{
+					"name": "Pinned HTTP skin dependency: Vector",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-Vector",
+						"ref": "726214f61ab790e218720592ef05f7b69f3a4565",
+						"path": ".add-argument-lab/mediawiki/skins/Vector"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MinervaNeue",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"path": ".add-argument-lab/mediawiki/skins/MinervaNeue"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MobileFrontend",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "6ad6fec0e68c585bd0a5b047bd3ab404160ea090",
+						"path": ".add-argument-lab/mediawiki/extensions/MobileFrontend"
+					}
+				},
+				{
 					"name": "Install isolated MediaWiki dependencies",
 					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress"
 				},
@@ -93,6 +124,13 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
 					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en"
+				},
+				{
+					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
 				}
 			]
 		}
