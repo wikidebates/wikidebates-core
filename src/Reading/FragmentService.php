@@ -39,8 +39,10 @@ class FragmentService {
 			(int)$config->get('WikidebatesReadingCacheTTL'), 4194304);
 	}
 
+	/** $prepared contains a raw page-output capture, not an API response. */
 	public static function read(IContextSource $context, string $pageName, string $skin, ?array $prepared = null,
 		?array &$preparation = null, bool $allowParserFallback = true): array {
+		$capturing = $prepared !== null;
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
 		if (!$title || !$title->canExist()) { throw new \InvalidArgumentException('Invalid page title'); }
@@ -55,14 +57,14 @@ class FragmentService {
 			$revision = $page->getRevisionRecord();
 			if (!$revision || !$revision->userCan(RevisionRecord::DELETED_TEXT, $context->getAuthority())) {
 				// Let ApiParse produce the same missing/suppressed revision error as before.
-				return self::render($context, $pageName, $skin);
+				return $capturing ? [] : self::render($context, $pageName, $skin);
 			}
 			if (!$title->isRedirect()) { break; }
-			if ($i === 10) { return self::render($context, $pageName, $skin); }
-			if (isset($seen[$title->getPrefixedDBkey()])) { return self::render($context, $pageName, $skin); }
+			if ($i === 10) { return $capturing ? [] : self::render($context, $pageName, $skin); }
+			if (isset($seen[$title->getPrefixedDBkey()])) { return $capturing ? [] : self::render($context, $pageName, $skin); }
 			$seen[$title->getPrefixedDBkey()] = true;
 			$target = $page->getRedirectTarget();
-			if (!$target || $target->getInterwiki() !== '') { return self::render($context, $pageName, $skin); }
+			if (!$target || $target->getInterwiki() !== '') { return $capturing ? [] : self::render($context, $pageName, $skin); }
 			$title = $target;
 		}
 		$config = $context->getConfig();
@@ -98,7 +100,8 @@ class FragmentService {
 				$store = self::store();
 				$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
-					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return $prepared; }
+					$prepared['pageid'] !== (int)$identity['pageid'] ||
+					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
 				if ($snapshot['entry']) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 					return $snapshot['entry']['metadata'] + ['html' => $snapshot['entry']['body'], 'source' => 'fragment-cache'];
@@ -107,7 +110,7 @@ class FragmentService {
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
-					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return $prepared; }
+					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
 					if ($snapshot['entry']) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
@@ -118,14 +121,23 @@ class FragmentService {
 					return ['source' => 'busy'];
 				}
 			} catch (\Throwable $e) {
+				if (is_resource($fill)) { fclose($fill); }
+				$fill = false;
 				self::log($e);
 			}
 		}
 		try {
-			// A freshly rendered public page already supplied this excerpt.
-			// Reading HTML files again would add disk I/O without improving caching.
-			$result = $prepared ?? ($eligible ? FileSources::read($context, $title, $page) : null);
-			if ($result) { unset($result['_generation'], $result['_touched']); }
+			if ($capturing) {
+				// Only a successful fill may need to extract the HTML already on hand.
+				// A capture must never trigger another render, nor wait for another fill.
+				if (!$fill || ($prepared['_expires'] ?? 0) <= time()) { return []; }
+				$result = $prepared;
+				$result['html'] = FragmentExtractor::canonical($prepared['rawHtml']);
+				unset($result['rawHtml'], $result['_generation'], $result['_touched']);
+				if ($result['html'] === '') { return []; }
+			} else {
+				$result = $eligible ? FileSources::read($context, $title, $page) : null;
+			}
 			// The cron must not parse an extra page solely to build a fragment.
 			// Real API reads keep the direct parser fallback (default true).
 			if (!$result && !$allowParserFallback) {
@@ -206,13 +218,12 @@ class FragmentService {
 	public static function capture($context, string $html, int $expires, int $revision, string $touched, string $generation): void {
 		if ($expires <= time() || $context->getUser()->isRegistered()) { return; }
 		$title = $context->getTitle();
-		$fragment = FragmentExtractor::canonical($html);
-		if (!$title || $fragment === '' || preg_match('/<[^>]+\\bnonce\\s*=/i', $html)) { return; }
+		if (!$title || !$title->canExist() || $title->isRedirect() || $html === '') { return; }
 		$derived = new DerivativeContext($context);
 		$derived->setRequest(new DerivativeRequest($context->getRequest(), [
 			'action' => 'wikidebatesreading', 'page' => $title->getPrefixedText()]));
 		self::read($derived, $title->getPrefixedText(), 'vector', [
-			'html' => $fragment, 'title' => $title->getPrefixedText(), 'pageid' => $title->getArticleID(),
+			'rawHtml' => $html, 'title' => $title->getPrefixedText(), 'pageid' => (int)$title->getArticleID(),
 			'revid' => $revision, 'source' => 'page-output', '_expires' => $expires,
 			'_touched' => $touched, '_generation' => $generation]);
 	}
