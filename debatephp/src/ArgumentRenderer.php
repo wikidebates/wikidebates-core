@@ -21,7 +21,8 @@ class ArgumentRenderer {
 	protected ?array $SUMMARY_WARNING_ALIASES;
 	protected array $DISPLAYED_TITLE_WARNING_BANNER_KEYS;
 	protected $SMW_TITLES_CACHE;
-	protected $URLENC_CACHE;
+	private ?string $encodedCardTitleSource = null;
+	private string $encodedCardTitle = '';
 	protected $CARD_CACHE;
 	protected array $TITLE_WARNING_BANNER_KEYS;
 	protected array $ARGUMENT_WARNING_BANNER_KEYS;
@@ -36,7 +37,6 @@ class ArgumentRenderer {
 		$this->SUMMARY_WARNING_BANNER_KEYS = ['summary_disadvantageous', 'summary_to_be_written', 'summary_unclear', 'summary_too_long', 'summary_to_separate', 'summary_style_to_review'];
 		$this->SUMMARY_WARNING_ALIASES = null;
 		$this->DISPLAYED_TITLE_WARNING_BANNER_KEYS = ['displayed_title_too_long', 'displayed_title_unclear', 'displayed_title_disadvantageous'];
-		$this->URLENC_CACHE = $this->cacheMake(2000);
 		$this->TITLE_WARNING_BANNER_KEYS = ['title_incomplete', 'title_disadvantageous', 'title_unclear', 'title_too_long'];
 		$this->ARGUMENT_WARNING_BANNER_KEYS = ['argument_sensitive', 'argument_fanciful', 'argument_potentially_illegal', 'argument_generated_by_ai'];
 	}
@@ -601,17 +601,15 @@ class ArgumentRenderer {
 
 	protected function mwUrlEncodePF($s = null) {
 		$s = NativeText::field($s);
-		$hit = $this->cacheGet($this->URLENC_CACHE, $s);
-		if (($hit !== null)) {
-			return $hit;
+		// All parent cards in one render share the same current argument title.
+		if ($s !== $this->encodedCardTitleSource) {
+			$this->encodedCardTitle = str_replace('%20', '+', $this->context->uriEncode($s, 'QUERY'));
+			$this->encodedCardTitleSource = $s;
 		}
-		$out = $this->context->uriEncode($s, 'QUERY');
-		$out = str_replace('%20', '+', $out);
-		$this->cachePut($this->URLENC_CACHE, $s, $out);
-		return $out;
+		return $this->encodedCardTitle;
 	}
 
-	protected function argumentMapCardLua($targetTitle = null, $currentArgTitle = null, $typeValue = null) {
+	protected function renderHoverCard($targetTitle = null, $currentArgTitle = null, $typeValue = null) {
 		$t = $this->normalizeTitleForCard($targetTitle);
 		$a = $this->normalizeTitleForCard($currentArgTitle);
 		$p2 = $this->mwUrlEncodePF($a);
@@ -632,7 +630,7 @@ class ArgumentRenderer {
 			$this->smwCacheHit('cards', 'card');
 			return $cached;
 		}
-		$rendered = $this->argumentMapCardLua($targetTitle, $currentArgTitle, $typeValue);
+		$rendered = $this->renderHoverCard($targetTitle, $currentArgTitle, $typeValue);
 		$this->cachePut($this->CARD_CACHE, $key, $rendered);
 		return $rendered;
 	}
@@ -1754,6 +1752,8 @@ class ArgumentRenderer {
 		$this->decodedReferences = null;
 		$this->renderData = null;
 		$this->cardTitleCache = null;
+		$this->encodedCardTitleSource = null;
+		$this->encodedCardTitle = '';
 		$this->SUMMARY_WARNING_ALIASES = null;
 		$this->vset('WD_QUOTES_AUTHORS', '');
 		$this->vset('WD_QUOTES_ARTICLES', '');

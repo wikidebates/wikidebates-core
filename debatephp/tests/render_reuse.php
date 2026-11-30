@@ -11,7 +11,6 @@ $checks = 0;
 foreach ([ArgumentRenderer::class] as $class) {
 	$context = new ArgumentTestContext($case);
 	$renderer = new $class($context);
-	$urlCache = $rendererClass->getProperty('URLENC_CACHE')->getValue($renderer);
 	$previousPreparation = null;
 	foreach (['fr', 'en', 'fr', 'en'] as $iteration => $lang) {
 		$case['args'] = ['lang' => $lang, 'creation-date' => '2026-01-01', 'summary' => 'Summary ' . $iteration,
@@ -26,11 +25,35 @@ foreach ([ArgumentRenderer::class] as $class) {
 		same($freshContext->effects, $context->effects, 'No variable, SEO or preprocessing effects skipped on reuse');
 		$preparation = $rendererClass->getProperty('renderData')->getValue($renderer);
 		check($preparation !== null && $preparation !== $previousPreparation, 'Pure preprocessing reset on render entry');
-		same($urlCache, $rendererClass->getProperty('URLENC_CACHE')->getValue($renderer), 'Pure URL FIFO keeps original renderer lifetime');
+		same(null, $rendererClass->getProperty('encodedCardTitleSource')->getValue($renderer), 'Render entry clears the single-value cache when no parent card is needed');
 		$previousPreparation = $preparation;
 		$checks += 4;
 	}
 }
+// The only production caller encodes the current argument title for its cards.
+$context = new class(['title' => 'Card encoding', 'smw' => false, 'args' => []]) extends ArgumentTestContext {
+	public int $queryEncodes = 0;
+	public function uriEncode(string $text, string $mode = 'QUERY'): string {
+		if ($mode === 'QUERY') { $this->queryEncodes++; }
+		return parent::uriEncode($text, $mode);
+	}
+};
+$renderer = new ArgumentRenderer($context);
+$method = new ReflectionMethod($renderer, 'mwUrlEncodePF');
+foreach (['', '0', 'Titre accentué & lien ?', '0', str_repeat('é', 200)] as $title) {
+	$before = $context->queryEncodes;
+	same(urlencode($title), $method->invoke($renderer, $title), 'Card title encoding preserves exact bytes');
+	same(urlencode($title), $method->invoke($renderer, $title), 'Repeated title reuses its encoded value');
+	same($before + 1, $context->queryEncodes, 'Only the most recent title is retained');
+	$checks += 3;
+}
+$renderer->render();
+$before = $context->queryEncodes;
+$title = str_repeat('é', 200);
+same(urlencode($title), $method->invoke($renderer, $title), 'Encoding after render entry is unchanged');
+same($before + 1, $context->queryEncodes, 'New render cannot reuse a previous title cache');
+$checks += 2;
+
 // The nine reference fields are expanded once, in the original order, and their
 // expanded values reach both HTML and the JSON-LD citation builder.
 foreach ([\MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
