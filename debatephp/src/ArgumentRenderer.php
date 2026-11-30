@@ -41,7 +41,6 @@ class ArgumentRenderer {
 		$this->ARGUMENT_WARNING_BANNER_KEYS = ['argument_sensitive', 'argument_fanciful', 'argument_potentially_illegal', 'argument_generated_by_ai'];
 	}
 
-
 	protected function cacheMake($max = null) {
 		return new FifoCache($max);
 	}
@@ -54,19 +53,8 @@ class ArgumentRenderer {
 		$C->put($k, $v);
 	}
 
-
 	protected function wkExtractItemsFromSerializedData($raw = null) {
 		return SerializedData::argumentItems($raw, true);
-	}
-
-	protected function wkEncodePathSegment($s = null) {
-		return NativeText::pathSegment($s);
-	}
-
-	protected function wkAddDataPath($formName = null, $pageTitle = null) {
-		$form = $this->wkEncodePathSegment($this->wkDbKey($formName));
-		$page = $this->wkEncodePathSegment($this->wkDbKey($pageTitle));
-		return ('Special:AddData/' . $form . '/' . $page);
 	}
 
 	protected function addDataLink($formName = null, $pageTitle = null, $linktext = null, $tooltip = null, bool $editButton = false) {
@@ -93,11 +81,6 @@ class ArgumentRenderer {
 
 	protected function addDataEditLink($formName = null, $pageTitle = null, $linktext = null, $tooltip = null) {
 		return $this->addDataLink($formName, $pageTitle, $linktext, $tooltip, true);
-	}
-
-	protected function wkRunQueryPath($formName = null) {
-		$form = $this->wkEncodePathSegment($this->wkDbKey($formName));
-		return ('Special:RunQuery/' . $form);
 	}
 
 	protected function wkRunQueryHtmlTagButton($formName = null, $label = null, $tooltip = null, ?array $query = null) {
@@ -156,7 +139,6 @@ class ArgumentRenderer {
 		return sprintf('<span class="wk-adddata-link">%s</span>', $link);
 	}
 
-
 	protected function pfProp(?array $PF = null, $k = null, $fallback = null) {
 		$value = trim(NativeText::field($PF[$k] ?? null), NativeText::ASCII_WHITESPACE);
 		return $value !== '' ? $value : ($fallback === false ? '' : ($fallback ?? ''));
@@ -201,7 +183,6 @@ class ArgumentRenderer {
 		}
 		return $a;
 	}
-
 
 	protected function wkRenderOneBiblioLi(?array $item = null, $pv = null, $lang = null, ?array &$cats = null, ?array $PF = null) {
 		$out = [];
@@ -341,7 +322,6 @@ class ArgumentRenderer {
 		$out = trim($out, NativeText::ASCII_WHITESPACE);
 		return $out;
 	}
-
 
 	protected function smwKeyFromArray(array $q): string {
 		return CacheKey::semantic($q);
@@ -752,7 +732,6 @@ class ArgumentRenderer {
 		return ('<div class="bandeau bandeau-' . $color . ' wk-icon-before ' . $icon . ' navigation-not-searchable">' . '<div class="bandeau-titre>' . $title . '</div>' . '<div class="bandeau-texte">' . $text . '</div>' . '</div>');
 	}
 
-
 	protected function renderBannersFromArgList($rawList = null, $lookup = null, $pv = null, $lang = null, ?array &$cats = null) {
 		$html = [];
 		foreach ($this->csvValues($rawList, ',') as $_ => $x) {
@@ -1045,20 +1024,6 @@ class ArgumentRenderer {
 		return $out;
 	}
 
-	protected function wkRenderArgumentLi($pv = null, $lang = null, $it = null, $kind = null, $idx = null, ?array &$cats = null) {
-		$isJustif = ($kind === 'justif');
-		$idPrefix = ($isJustif ? 'Justification_' : 'Objection_');
-		$page = NativeText::field($it['page']);
-		$titleShown = NativeText::field($it['title']);
-		if (($titleShown === '')) {
-			$titleShown = $page;
-		}
-		$aId = $this->anchorId($titleShown);
-		$warnings = NativeText::field($it['warnings']);
-		$banners = $this->renderArgumentItemBanners($warnings, $pv, $lang, $cats);
-		return ('<li id="' . $idPrefix . (string)$idx . '" class="argument level-1">' . '<div id="' . $this->escapeAttr($aId) . '" class="argument-title wk-icon-before wk-icon-argument wk-icon-after wk-carret">' . '[[' . $page . '|' . $titleShown . ']]' . implode('', $banners) . '</div>' . '</li>');
-	}
-
 	protected function renderKeywords($args = null, $pv = null, ?array &$cats = null, $lang = null, ?array $PF = null) {
 		$out = [];
 		$out[count($out) + 1] = ('<div style="font-size: 95%; margin-top: 1em;">' . $PF['keywords_label']);
@@ -1235,7 +1200,6 @@ class ArgumentRenderer {
 			return ('[[Category:' . $PF['cat_no_sections'] . ']]');
 		}
 	}
-
 
 	protected function wkRenderOneQuoteHtml(?array $item = null, $idx = null, $pv = null, $lang = null, ?array &$cats = null, ?array $PF = null) {
 		$quote = NativeText::field($item['quote']);
@@ -1499,7 +1463,6 @@ class ArgumentRenderer {
 		return $this->context->message('Argument.seo', $lang, $key, ...$rest);
 	}
 
-
 	protected function renderFullSEO($args = null, $pv = null, $lang = null) {
 		$titleText = NativeText::field($pv['rawTitle']);
 		$topic = trim(NativeText::field(($args['keywords'] ?? null)), NativeText::ASCII_WHITESPACE);
@@ -1510,7 +1473,6 @@ class ArgumentRenderer {
 		$this->wkSeoSet(['title' => ($titleText . $this->L($lang, 'seo', 'space') . ': ' . $this->L($lang, 'seo', 'shortdesc_plain') . ' – ' . $this->L($lang, 'seo', 'site_name')), 'title_mode' => ($titleText . $this->L($lang, 'seo', 'space') . ': ' . $this->L($lang, 'seo', 'shortdesc_plain')), 'title_separator' => sprintf($this->seoL($lang, 'title_separator'), $titleText), 'description' => sprintf($this->seoL($lang, 'description'), $topic), 'keywords' => $kw, 'author' => $this->seoL($lang, 'author'), 'image' => $this->seoL($lang, 'image'), 'image_alt' => $this->seoL($lang, 'image_alt'), 'type' => 'article', 'section' => $this->seoL($lang, 'section'), 'site_name' => $this->seoL($lang, 'site_name'), 'twitter_site' => $this->seoL($lang, 'twitter_site'), 'locale' => $this->seoL($lang, 'locale'), 'robots' => 'index,follow', 'googlebot' => 'index,follow']);
 		return '';
 	}
-
 
 	protected function wkFullUrl($titleText = null) {
 		$titleText = trim(NativeText::field($titleText), NativeText::ASCII_WHITESPACE);
@@ -1524,36 +1486,6 @@ class ArgumentRenderer {
 			return '';
 		}
 	}
-
-
-	protected function wkBuildBreadcrumbNode($pv = null, $lang = null) {
-		$homeLabel = $this->L($lang, 'urls', 'home_label');
-		$homeUrl = $this->L($lang, 'urls', 'home');
-		$argsLabel = $this->L($lang, 'urls', 'arguments_label');
-		$argsUrl = $this->wkBuildWikiUrl($lang, 'portal_prefix', 'arguments_label');
-		return ['@type' => 'BreadcrumbList', '@id' => ($pv['pageUrl'] . '#breadcrumb'), 'itemListElement' => [1 => ['@type' => 'ListItem', 'position' => 1, 'item' => ['@id' => $homeUrl, 'name' => $homeLabel]], 2 => ['@type' => 'ListItem', 'position' => 2, 'item' => ['@id' => $argsUrl, 'name' => $argsLabel]], 3 => ['@type' => 'ListItem', 'position' => 3, 'item' => ['@id' => $pv['pageUrl'], 'name' => $pv['rawTitle']]]]];
-	}
-
-	protected function wkBuildAboutAndMentions($args = null) {
-		$about = [];
-		$mentions = [];
-		$rawKeywords = $this->csvValues(($args['keywords'] ?? ''), ',');
-		$stop3 = count($rawKeywords);
-		for ($i = 1; $i <= $stop3; $i++) {
-			$kw = trim(NativeText::field($rawKeywords[$i]), NativeText::ASCII_WHITESPACE);
-			if (($kw !== '')) {
-				$node = ['@type' => 'Thing', 'name' => $kw];
-				if (($i <= 3)) {
-					$about[count($about) + 1] = $node;
-				}
-				else {
-					$mentions[count($mentions) + 1] = $node;
-				}
-			}
-		}
-		return [$about, $mentions];
-	}
-
 
 	protected function wkBuildDiscussionUrl($pv = null, $lang = null) {
 		return $this->wkBuildWikiUrlFromText($lang, 'discussion_prefix', $pv['rawTitle']);
@@ -1714,16 +1646,15 @@ class ArgumentRenderer {
 		});
 	}
 
-
 	protected function renderArgumentSchemaJSONLD($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null) {
 		$this->ensureDebateParents($pv, $cache, $PF);
 		$this->ensureArgumentParents($pv, $cache, $PF);
 		$schemaCategories = [];
 		$this->ensureBreadcrumbSelection($pv, $cache, $schemaCategories, $lang, $PF);
 		$websiteNode = $this->wkBuildWebsiteNode($lang);
-		$breadcrumbNode = $this->wkBuildBreadcrumbNode($pv, $lang);
+		$breadcrumbNode = $this->wkBuildBreadcrumbNode($pv, $lang, 'arguments_label');
 		$organizationNode = $this->wkBuildOrganizationNode($lang);
-		[$about, $mentions] = $this->wkBuildAboutAndMentions($args);
+		[$about, $mentions] = $this->wkBuildAboutAndMentions($args, 3);
 		$keywords = $this->wkBuildKeywords($args, $lang);
 		$isPartOf = $this->wkBuildClaimIsPartOf($lang, $cache);
 		$parts = SchemaData::argumentParts($args, $maps, $pv['pageUrl'], $lang,
@@ -2071,7 +2002,7 @@ class ArgumentRenderer {
 				$ulJ = (HtmlBuilder::create('ul'))->addClass('argument-list is-pro');
 				$lis = [];
 				foreach ($justifItems as $i => $it) {
-					$lis[] = $this->wkRenderArgumentLi($pv, $lang, $it, 'justif', $i + 1, $cats);
+					$lis[] = $this->wkRenderArgumentLi($pv, $lang, $it, 'Justification_', $i + 1, $cats);
 				}
 				($ulJ)->wikitext(implode("\n", $lis));
 				$out[] = (string)$ulJ;
@@ -2110,7 +2041,7 @@ class ArgumentRenderer {
 				$ulO = (HtmlBuilder::create('ul'))->addClass('argument-list is-con');
 				$lis = [];
 				foreach ($objItems as $i => $it) {
-					$lis[] = $this->wkRenderArgumentLi($pv, $lang, $it, 'obj', $i + 1, $cats);
+					$lis[] = $this->wkRenderArgumentLi($pv, $lang, $it, 'Objection_', $i + 1, $cats);
 				}
 				($ulO)->wikitext(implode("\n", $lis));
 				$out[] = (string)$ulO;
@@ -2174,11 +2105,5 @@ class ArgumentRenderer {
 	protected function smwCacheHit(string $origin, string $layer): void {
 		if ($this->context instanceof SemanticProfilingContext) { $this->context->smwCacheHit($origin, $layer); }
 	}
-	protected function getArgs($frame = null): array { return $this->context->arguments(); }
-	protected function detectLang(array $args): string { return $this->context->language($args); }
 	protected function L($lang = null, $section = null, $key = null, ...$rest) { return $this->context->message('Argument.' . $section, $lang, $key, ...$rest); }
-	protected function computePageVars(): array { return $this->context->pageVars(); }
-	protected function wkDbKey($page = null) { return $this->context->dbKey($page); }
-	protected function wkSeoSet(array $data) { $this->context->seoSet($data); }
-	protected function smwSetSafe(array $data): void { $this->context->smwSet($data); }
 }

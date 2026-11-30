@@ -222,3 +222,12 @@ comme dans le hook de production précédent. Le cache ne traverse pas les
 instances. La branche de comparaison d'un ancien checkout conserve la signature
 historique ; la suite de production ne simule plus deux modes de contexte.
 Cette simplification ne revendique pas de gain de vitesse supplémentaire.
+
+## Mutualisation complémentaire des aides de rendu
+
+Les aides identiques de contexte et les chemins Page Forms sont partagés dans
+`RendererSupport`. La construction des éléments de liste, des fils d'Ariane et
+des relations JSON-LD `about`/`mentions` partage désormais le même algorithme.
+Les différences métier restent explicites aux appels : préfixes des ancres,
+portail Argument/Débat, trois premiers mots-clés pour un argument et deux pour
+un débat. Aucun cache, réglage, contrat figé ni repli sémantique n'est modifié.

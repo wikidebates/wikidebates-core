@@ -239,4 +239,71 @@ trait RendererSupport {
 		return $node;
 		});
 	}
+
+	protected function getArgs($frame = null): array { return $this->context->arguments(); }
+
+	protected function detectLang(array $args): string { return $this->context->language($args); }
+
+	protected function computePageVars(): array { return $this->context->pageVars(); }
+
+	protected function wkDbKey($page = null) { return $this->context->dbKey($page); }
+
+	protected function wkSeoSet(array $data) { $this->context->seoSet($data); }
+
+	protected function smwSetSafe(array $data): void { $this->context->smwSet($data); }
+
+	protected function wkEncodePathSegment($s = null) {
+		return NativeText::pathSegment($s);
+	}
+
+	protected function wkAddDataPath($formName = null, $pageTitle = null) {
+		$form = $this->wkEncodePathSegment($this->wkDbKey($formName));
+		$page = $this->wkEncodePathSegment($this->wkDbKey($pageTitle));
+		return ('Special:AddData/' . $form . '/' . $page);
+	}
+
+	protected function wkRunQueryPath($formName = null) {
+		$form = $this->wkEncodePathSegment($this->wkDbKey($formName));
+		return ('Special:RunQuery/' . $form);
+	}
+
+	protected function wkBuildAboutAndMentions($args, int $aboutLimit) {
+		$about = [];
+		$mentions = [];
+		$keywords = $this->csvValues(($args['keywords'] ?? ''), ',');
+		$count = count($keywords);
+		for ($i = 1; $i <= $count; $i++) {
+			$kw = trim(NativeText::field($keywords[$i]), NativeText::ASCII_WHITESPACE);
+			if (($kw !== '')) {
+				$node = ['@type' => 'Thing', 'name' => $kw];
+				if (($i <= $aboutLimit)) {
+					$about[count($about) + 1] = $node;
+				}
+				else {
+					$mentions[count($mentions) + 1] = $node;
+				}
+			}
+		}
+		return [$about, $mentions];
+	}
+
+	protected function wkBuildBreadcrumbNode($pv, $lang, string $portalLabel) {
+		$homeLabel = $this->L($lang, 'urls', 'home_label');
+		$homeUrl = $this->L($lang, 'urls', 'home');
+		$sectionLabel = $this->L($lang, 'urls', $portalLabel);
+		$sectionUrl = $this->wkBuildWikiUrl($lang, 'portal_prefix', $portalLabel);
+		return ['@type' => 'BreadcrumbList', '@id' => ($pv['pageUrl'] . '#breadcrumb'), 'itemListElement' => [1 => ['@type' => 'ListItem', 'position' => 1, 'item' => ['@id' => $homeUrl, 'name' => $homeLabel]], 2 => ['@type' => 'ListItem', 'position' => 2, 'item' => ['@id' => $sectionUrl, 'name' => $sectionLabel]], 3 => ['@type' => 'ListItem', 'position' => 3, 'item' => ['@id' => $pv['pageUrl'], 'name' => $pv['rawTitle']]]]];
+	}
+
+	protected function wkRenderArgumentLi($pv, $lang, $it, string $idPrefix, $idx, ?array &$cats = null) {
+		$page = NativeText::field($it['page']);
+		$titleShown = NativeText::field($it['title']);
+		if (($titleShown === '')) {
+			$titleShown = $page;
+		}
+		$aId = $this->anchorId($titleShown);
+		$warnings = NativeText::field($it['warnings']);
+		$banners = $this->renderArgumentItemBanners($warnings, $pv, $lang, $cats);
+		return ('<li id="' . $idPrefix . (string)$idx . '" class="argument level-1">' . '<div id="' . $this->escapeAttr($aId) . '" class="argument-title wk-icon-before wk-icon-argument wk-icon-after wk-carret">' . '[[' . $page . '|' . $titleShown . ']]' . implode('', $banners) . '</div>' . '</li>');
+	}
 }
