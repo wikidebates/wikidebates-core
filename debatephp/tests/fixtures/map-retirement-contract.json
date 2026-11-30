@@ -1,0 +1,558 @@
+{
+	"reference_commit": "a7f95875df031adde80568402855a58bd3271800",
+	"capture_commit": "4260cdb97d3790a202194fb2537343a95f7df21d",
+	"capture_job": 142150564859,
+	"fullstack_reference_artifact": 15417155389,
+	"format": 1,
+	"native_blocks": [
+		"6669b504fe23330c2e56145711a6d6deeac366fa343913a8a354f32e08012fb2",
+		"f8e0648a585e8285b371630b56dd26c3eb41cb4c01b86395c6e9be452526614a",
+		"f0b50fa7d8c503006f17d747719b6669d9c231f4fcba58df1b914795dc20436b",
+		"a0046cf1a3f037437da69afc829825353db6e2e17c81e4111eb88834227f9142",
+		"f6cbcd292d985d461d670d22b5a7d2d2ef21a91a8ea3cc5e6b3284a1247ba0bb",
+		"44efe02aab6872884ab8783176ff5edb363d342638b9e8aa114160b5be499ec0",
+		"85078d197ca8c84246d9152ae6851a5377256b576a77311269134167b5893c11",
+		"3f6e4d7d5268c0d1007853c99b3937f8116df16cd7d2d2ce136ccce2b4d523a5",
+		"0dff592800f02ba61aaadfc49ac49cab711bd12382d8834ebc63a1f9226983aa",
+		"c61ba6b8577b5e07500dce87444c8139bb16c127a57440ccf2dd2d17edbfb628",
+		"a03b7c266357199342000494d6854c23002c2b4f3d763490c26d7f518331f05f",
+		"c5615922acd38f5c2dede5f82cd000c930fc170326c7889e84ab5aaf8eaffe02",
+		"7cbf8f2f58e527fb11ccf0c693041c44852996cab0a5253ab6f3d8cbed204fff"
+	],
+	"argument_set": {
+		"empty-fr": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"empty-en": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"summary": "d054cd99e8c88eda9cef1a709da09e4836a2365dab6003b422297cb1d68324b1",
+		"whitespace": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"zero": "222251d77b21a31e25fb461d40a6d30720e637d21f7417dde024ccbc4d27c168",
+		"dedicated": "c65be5e9f9f855267178cd7ace9c5d88bad0535594f6e4a2443dd63e91a9a82f",
+		"init-today": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"init-fr": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"warnings-fr": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"init-en": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"warnings-en": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"arguments": "e77276dfc99991a697dcebccf2dd25b2b7d9397d483aa6900fa0a4cce64ac107",
+		"one-item-without-separator": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"references": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"quote": "0f51f7c0443e5ddbc314beea08f9226016becccce182fc2a1c3d1b332acfa825",
+		"quotes-many": "0f51f7c0443e5ddbc314beea08f9226016becccce182fc2a1c3d1b332acfa825",
+		"quotes-no-variables": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"references-english": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"parents": "190f976908be3738f74b27358b3121116feaabf7c95ae639a4e039731917bb56",
+		"inherited": "ade5b96288d2a69e725c8ab9e5fb65b0b425f4485e4486e0c85c1379d86c17d7",
+		"long-chain": "f90771b80c49b69c38273aad01810fd8aab43d158b9a1065ef2b2d67c8c723a0",
+		"multiple-chains": "5b19b84ecafebe2c7cbe91af06700ba841add84830cea9e0413fa351864a1cec",
+		"queries-fail": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"translated-banners-fr": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"initialization-fr-pro": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"initialization-fr-con": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"initialization-fr-justification": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"initialization-fr-objection": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"translated-banners-en": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"initialization-en-pro": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"initialization-en-con": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"initialization-en-justification": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"initialization-en-objection": "36a4157db9090a6725232c8f96c1c80a5f159360a82d9302165b0ad354c15247",
+		"title-Court": "e680ca01f64fba0e392a6abb3154dbaa14a5dee6f8b014debc15097adcbb4d55",
+		"title-Deux mots": "1a1a294d6e62d90414e1ae233e37f5ee80a13e5bcee999cb87b675dc4005f9fc",
+		"title-Cela est vrai.": "35920252244c7b286c394f2badb50462a42ac75e8c19d0ebebe0e7bab43ec969",
+		"title-Ça suffit": "2b79d4df102dbe588abf6fed244b90729be5e9641854dd0767e6e8e0e42dc44e",
+		"title-Au contraire, cet argument est faux": "4dfb2a75201ab5ab3757aaa930872e85ff4dfd83d24a3a4aae298508242812fc",
+		"title-Un titre etc.": "a3b45fa1a8c65d5b91dd41db5bb444152d9e8441e902d981c0ed6f89f9d1c9b2",
+		"title-[[Titre|libellé]]": "5c5ddeb871d00974f37d4d498b63f044bc573883f297b8af86472becf437d346",
+		"title-Un titre &amp; des accents éàç": "9189a99e03c3871087d856e2b4c3ace878223d8f5298726e0954920ad7779e93",
+		"title-Un titre/avec ? # fragment": "a178015a7393fdf58721ca4954f6ba52bddfea8b77f58d4ac350d954990fa7c8",
+		"fallback-parents": "cf10cf8e9582e3c981e5be71f2f8289c6b1ee31ee10d9a0d57e51b11a56db42f",
+		"dedicated-map": "558a9d4a9fc2519156061516e7ade17475ca06a281872173dae8f93fe8eae6ef",
+		"preprocess-failure": "471d80372ee227b5d8667546db6e28de420c68d771c996b146d671a3bee9b3e9",
+		"both-parent-types": "f3c1ce616b6a356f33271c0b496bedf042f0a847a3888afdbf3430faf8a0f4c1",
+		"serialized-0": "0448b09821e71b873571a8390f5415e5124b41c5c2636d2b3101b7ee1a88732d",
+		"serialized-1": "9d94f3f4233b2cb4fd8d58af3289e0672498ed465c222871640e8135b3744802",
+		"serialized-2": "43369fef6e2b002ec40fdf95e259b8c3c9147f9e865165bef71e03ca9e15f43d",
+		"serialized-3": "b9cdacdc0a26116d42e94c031ca8555b620233a3efbd456b38e89addc5b1a7aa",
+		"serialized-4": "4483e06a2ce857261979d2b764936209875a572b8fb25b39e2b76349d2ecdede",
+		"serialized-5": "14a85d93d8755a9a38d847f0d6a67d6f16a3dfd25a8bb7dd55a790fb36e95f20",
+		"serialized-6": "f27817962ca6498838af5f30eb806ae4b0c220508b91607a42518bfb75bf8b23",
+		"serialized-7": "1edc51ac02c1fb489e0099f524ce7d6376024444f5246b8af2b5588f7ed0e2ea",
+		"serialized-8": "35b9376261fd97aa7fb58a5bd5637e9e1faa2ac47002824cf92785eb70139498",
+		"serialized-9": "0b07af9d48b7ef8c16fa9ef685691f3d5cd6f685d32283669c8dce5a1f6f310b",
+		"serialized-10": "c938bc003c84990f3980f64ac41d71f322b1fa3ff5e4f747503ff5c9598b18d9",
+		"serialized-11": "cfe95bf983aa17a2ede27b9648b4469efd6d5d5da18799939cfc8b7322f86f6f",
+		"serialized-12": "5fd6c381708ea6bef118f863534009fea51f8960d7b3f758a831534bf6045b32",
+		"serialized-13": "9d68dbf9bf70c24440482ef1e7b17e4b3ba8d95ef2ebf9b9ebd2be43f698bd43",
+		"serialized-14": "d998c763576bb08b062576df8493e2eb57a455ad7bea2976bb30537434ca1f2e",
+		"serialized-15": "905cd82a40c428379aa55a8aa4af369de9491c7a8a03a21964241dcf440e88e0",
+		"serialized-16": "dd33a2c9232a5fbe3c7d8009299966c99a38a5c41dd8e7e8de598b53043cd1a9",
+		"serialized-17": "614676d0f080bbcdea19b8115fb3269331c67af5d0c46e5ab2a609cd09ad5159",
+		"serialized-18": "6449c977b5407243354105789e3e3288b18c0389b788a027fd66878e11f41ffc",
+		"serialized-19": "7e988b3647d1776ad9efcb25eb6d793705c86d3eb97e4865ad99e490a355db8d",
+		"serialized-20": "89ef8162d402b530a2074f328336815af4ec646089066e64a5429220572ae281",
+		"serialized-21": "7b37ddcc83d54d4489fd47aa4be8e92f4782eba165eb0b463ca4c9df50db2448",
+		"serialized-22": "8dd0fbb7b5e966dc0863678a34f034935c3f6957bc3c56929eb5b2245c0406d2",
+		"serialized-23": "2bca822014b469c0afc43da869a076248418027eefa1bff8631e37eeaba7739f",
+		"serialized-24": "6ca539d9c99f3752aee2febdbb37b65c746c6c97e2a181714295c198806398d4",
+		"serialized-25": "1b8c4db55069ee672aca6632e78a88957a863e4986e4dedaf99e514bcef0eabb",
+		"serialized-26": "fa57ce0d635cb800573adac71cea2d777bc38f6b10bd952c34c0294bcff7af78",
+		"serialized-27": "fd28410c4d758de0ef2ad9147260732dae1d566d6de968167bbbdcfdba5a4dfd",
+		"serialized-28": "11a15c71ab42d8468cace727fea27f5d7ca15bed7440e25db4fbae398ff3f7c9",
+		"serialized-29": "c1e5be03a4f41ba97a7984821a090ce34546eb42f387bd32e98ad8b1fd9b9d45",
+		"serialized-30": "01e42b9108613415b4bc6a686412d3f5b97c4b473a50f163a5641f8e8bd9e367",
+		"serialized-31": "d309958f66ce4ac8518eace7b30ce4e9509cc9ea02134f5e46d0d4c3b1e90e25",
+		"serialized-32": "912911da574cfe5af507254e75963debebb2cb73346c181f0bbfb596e8eea01d",
+		"serialized-33": "b263510f1528705a86af395206c53714bceb10dff82446ed5ed9d70a12a63840",
+		"serialized-34": "694f6f9285901d5ad899ecc1973981e1709fd77dac11adbcaf949e830397ae06",
+		"serialized-35": "f0f32efb737099d52c36a63a48eeef977474ff991d5f9c87b35db52af346a741",
+		"serialized-36": "4a32c702b3cf6213f00b69c114a033c1731e13197db7508fd2c44d47ced54469",
+		"serialized-37": "4bd8a2943f81192449286960fdfead492a2f07b43635d551fc377985d35199d8",
+		"serialized-38": "976fd7bec24a5e223c29414803250bc769d51967aae800af3e30b6188d8d1de9",
+		"serialized-39": "3da9b8793510fa9325b3b8daa237b58fdb8348ddca7bd7738d54f6ac9c140cee"
+	},
+	"fullstack_fields": {
+		"Test vide": {
+			"semantic_snapshot": "b4db35ce0539bb9603fd1b9def362e96f87c0604adab31cc16f97372b480536f"
+		},
+		"Dieu existe-t-il ?": {
+			"semantic_snapshot": "ca735509522eff4994e6a752cde66825a6a546adb93b7e4d738db718c4323b15"
+		},
+		"Faut-il accepter l'immigration ?": {
+			"semantic_snapshot": "1b2c61d6a313737b4daa85742e6af2c3443d84494d3546d40ae6192fa0e17dc3"
+		},
+		"Un revenu de base doit-il être instauré ?": {
+			"semantic_snapshot": "de5aa8a3185834e7c59412c0e42a6a7440567285b0bfd6cff31cc032c1bb7a48"
+		},
+		"Pour ou contre l'IA générative ?": {
+			"semantic_snapshot": "b6bfb7ce796201fb9b7e534e2480962e5b9c21c8a9a4a85c50b6d7e46c36f461"
+		},
+		"Ecosia est-il un moteur de recherche écologique ?": {
+			"semantic_snapshot": "c431df1a8301d8d8fe77811f5eda7a7f737ad36f029d6fdc8552b641a3c6f5d7"
+		},
+		"Contexte parent enfant": {
+			"semantic_snapshot": "af0a3b78c4e959a91b8cb910b8d15e7e522d1ef78f50bffd982547d2b35a1230"
+		},
+		"Doubles expansions multiples": {
+			"semantic_snapshot": "55feb634de147d203b679a189f4f75a5c20b6931d5b7bee432a1145907cf9576"
+		},
+		"Paramètres anglais hérités": {
+			"semantic_snapshot": "d6873253f0213a16f976a784f968818df69bc6faceafcd8d2a70f3b0679a4765"
+		},
+		"Priorité valeur vide": {
+			"semantic_snapshot": "ce6ce4d27325a2b9b04622d382b6cb4a9614918cbc1b8f81d1236a1f4fc8f501"
+		},
+		"Priorité explicite": {
+			"semantic_snapshot": "b276d7c343875f34b74cfc0bcb8167c9ddfca6796550dba1bdd2c6ba6b866abc"
+		},
+		"Paramètres directs": {
+			"semantic_snapshot": "5c86e713fd1c9008f0f779dfa6ea47d8e25920a904a8ab6e2c0f93acef5bc39c"
+		},
+		"Tous bandeaux": {
+			"semantic_snapshot": "b3ce7167d231496e7eecf06432f6db47e5fc622929387733521dd06ba7201294"
+		},
+		"Bandeaux anglais": {
+			"semantic_snapshot": "9863ca8f6b53e2020510f1eb5d9ba33a14dabf4edceaf3ff449455933332f02a"
+		},
+		"Séparateurs incomplets": {
+			"semantic_snapshot": "9aa61f895b73a8d17c7440e33dfd562c3c6691c31e5a03e2343ba28b105492bc"
+		},
+		"Bibliographie complète": {
+			"semantic_snapshot": "9a649cf3d4988d3f28fa18775175d417bb1a407062f5e10bdf6db5aa2e2f4cb8"
+		},
+		"Bibliographie lien seul": {
+			"semantic_snapshot": "868897a73fc13dfaa3e71550ae35a9551012146436755ab19bdf9efc485ecbe3"
+		},
+		"Sitographie auteurs côtés": {
+			"semantic_snapshot": "22c40214f22ae1674f4b7fadba65310df78b9bd8effe4fd8b796419fcc77006b"
+		},
+		"Vidéographie mixte": {
+			"semantic_snapshot": "81677e86568c1a09ee0688eca2c844b845881430e630b9420e163f196c1ed118"
+		},
+		"Wikipedia connexes rubriques": {
+			"semantic_snapshot": "5d4fb987e73a4e7e0cc8f98e9fffff05c8ed257708dd3b6bd13f691ac9693661"
+		},
+		"Ébauche minimale": {
+			"semantic_snapshot": "9fc090d78fe69100b71c01fbadc0633a660bc7996a9f5085c47fe32f458d0d1d"
+		},
+		"Progression inconnue": {
+			"semantic_snapshot": "8093244cda7cf35cc0c76243c5951151c36ae7afc0abebd76463b8ec08453890"
+		},
+		"Utilisateur:Test apostrophe & pourcent % / sous-page": {
+			"semantic_snapshot": "6cd4f5138135117827dc267cd03a464c3811593c1dd03373fcf0d62e67dcea20"
+		},
+		"Titre et références avec accolades": {
+			"semantic_snapshot": "73b13939a5f9931fd7efaaa31a6e05c4b97ce9bad6ac0b4d5c99cc2b57274751"
+		},
+		"Citations et nowiki": {
+			"semantic_snapshot": "820be147ca7629a1106ef5edc4d0a0b0500ddf7bb0b1aa210dda6426451f0fa3"
+		},
+		"Deux débats dans une page": {
+			"semantic_snapshot": "7eeb59d92a7d5eb8fac266b951e7e1de72585a90405f37e5ea5ad9a521b932f8"
+		},
+		"Argument inutilisé avec effet": {
+			"semantic_snapshot": "0bc7f336b61c19d7666a73a8e394a9668324cf3a46cee634cf8849b80fc18c08"
+		},
+		"Horodatage dynamique": {
+			"semantic_snapshot": "0ed353f565e5450477c2d92210f74bcecd78ec8cf6ba81e069891211d7ea6476"
+		},
+		"Paramètre spécial dépendance": {
+			"semantic_snapshot": "fe3af60e543a7e7b10eb58138c049678996de5e1dc2f82aeb80d599c049ac89e"
+		},
+		"Arguments identiques et notes": {
+			"semantic_snapshot": "d8e44d5ff47185e88cf85b86af5cdd74aec2a0450a80bf26ebc9b303ed833074"
+		},
+		"Chaînes homonymes de fonctions PHP": {
+			"semantic_snapshot": "7089c1abd84f1d72ecbfafa290f3c1633080b3d086e235b8717b6632814113c7"
+		},
+		"Shortdesc avec pipe produit": {
+			"semantic_snapshot": "d64c9d02d5dcf0d647b128d267ee9fe2bd23fdb71900928ece7b7d66f1bdb16f"
+		},
+		"Shortdesc avec nowiki": {
+			"semantic_snapshot": "dd84971f43357d9d0239c8ae1f96bbc6c5f70363deb461fe683522d4828ee4ec"
+		},
+		"Shortdesc avec note": {
+			"semantic_snapshot": "11e5dd589bb597ddcd2a6eefd05cbda535d7078915b17204036c499f4d196092"
+		},
+		"Shortdesc espaces et entités": {
+			"semantic_snapshot": "f4533fde8199c15a3e0b1a4956f19877204baa623f9f9d40c891b372cdb4256a"
+		},
+		"rich native argument en": {
+			"semantic_snapshot": "93e8b6078f30a21ae85e3338d3c1ebb55f8cb52404c5bd560f42e9b2413d92d3",
+			"stored_semantics": "93e8b6078f30a21ae85e3338d3c1ebb55f8cb52404c5bd560f42e9b2413d92d3"
+		},
+		"rich native debate en": {
+			"semantic_snapshot": "a6ff4fc1d7376efa5990c766f295a960fca1cd20dab76f2f4a73902c5a694567",
+			"stored_semantics": "a6ff4fc1d7376efa5990c766f295a960fca1cd20dab76f2f4a73902c5a694567"
+		},
+		"measured lists debate en": {
+			"semantic_snapshot": "3f5a8b61eab56b1b8bd9425cf5dd9eb15684f05c9f89d2f5680cd5f42b6bc5a5",
+			"stored_semantics": "3f5a8b61eab56b1b8bd9425cf5dd9eb15684f05c9f89d2f5680cd5f42b6bc5a5"
+		},
+		"measured lists argument en": {
+			"semantic_snapshot": "e7f64994165aa6f71134d456bfaa8bb9a56a4b223dd1f81677fce250a6cb4216",
+			"stored_semantics": "e7f64994165aa6f71134d456bfaa8bb9a56a4b223dd1f81677fce250a6cb4216"
+		},
+		"native reference edges en": {
+			"semantic_snapshot": "5f6dbbec5568035a41ad19647be5bcee78c0c48b1ef97b71c0a937c443050e1d"
+		},
+		"rich native argument fr": {
+			"semantic_snapshot": "5206b69c61a055354a20bf8ca16a640b268005dc71fa7609fc8be1d14bfba3a3",
+			"stored_semantics": "5206b69c61a055354a20bf8ca16a640b268005dc71fa7609fc8be1d14bfba3a3"
+		},
+		"rich native debate fr": {
+			"semantic_snapshot": "9380173ef9e2badc7605e99cba4d064843d19e66f946b2bc79d64aac66b6804a",
+			"stored_semantics": "9380173ef9e2badc7605e99cba4d064843d19e66f946b2bc79d64aac66b6804a"
+		},
+		"measured lists debate fr": {
+			"semantic_snapshot": "edc402d445a9f0642ee53bc53021a744fe9fed601d2154b6a48d4fcf3f345959",
+			"stored_semantics": "edc402d445a9f0642ee53bc53021a744fe9fed601d2154b6a48d4fcf3f345959"
+		},
+		"measured lists argument fr": {
+			"semantic_snapshot": "a790ffa48c3aadcede9c1222107ec946a8f16a4349ff6aa3dea89fbe8ca7cdad",
+			"stored_semantics": "a790ffa48c3aadcede9c1222107ec946a8f16a4349ff6aa3dea89fbe8ca7cdad"
+		},
+		"native reference edges fr": {
+			"semantic_snapshot": "c6d7c8fe30fdd6c3238e841b750829933c7612b973efe1b383674f146d7d8c55"
+		},
+		"WD FS empty debate en": {
+			"semantic_snapshot": "d35da5275ce8afcc3f7d799cc7821bda13ee6f394b86bdb23936bce4a24f8ca1"
+		},
+		"WD FS empty argument en": {
+			"semantic_snapshot": "2d8ef090d5395522cc04b260a6e5b796f2b81bd53abf07815f18fc15a5794db0"
+		},
+		"WD FS complete debate en": {
+			"semantic_snapshot": "562f4177997e7564b1e60c5bd463e4bfaa97383fd344e4275611f785745bbd13",
+			"stored_semantics": "562f4177997e7564b1e60c5bd463e4bfaa97383fd344e4275611f785745bbd13"
+		},
+		"WD FS complete argument en": {
+			"semantic_snapshot": "7b0351e7b086901ca8af3cf4db5d1b974b80250f8a22cc818d08e984a45ae0da",
+			"stored_semantics": "7b0351e7b086901ca8af3cf4db5d1b974b80250f8a22cc818d08e984a45ae0da"
+		},
+		"WD FS empty debate fr": {
+			"semantic_snapshot": "abda147cc2e8fba69071dc17a7b51676f4dabd5cb614b5a7b202b1b33b6dcff6"
+		},
+		"WD FS empty argument fr": {
+			"semantic_snapshot": "6ace7f69bc7773c30e161c71521afe1146c3757a3be611cd73f4d7a963d8f130"
+		},
+		"WD FS complete debate fr": {
+			"semantic_snapshot": "2f94636d7bd1fe236e513340941a8261c53a669a167df8981bd4f0493551573d",
+			"stored_semantics": "2f94636d7bd1fe236e513340941a8261c53a669a167df8981bd4f0493551573d"
+		},
+		"WD FS complete argument fr": {
+			"semantic_snapshot": "3092cc4f5c9801f19fcedee7091648e355d4f126ba625c9196324fa5da5d9517",
+			"stored_semantics": "3092cc4f5c9801f19fcedee7091648e355d4f126ba625c9196324fa5da5d9517"
+		},
+		"WD FS French debate template": {
+			"semantic_snapshot": "2ea51fe9652e20ac16016a563c0d2e9fe0a55fcf33f25132575ffc153db45c8a"
+		},
+		"WD FS French argument template": {
+			"semantic_snapshot": "cac467e8b6757d29911b2d82d384ba1e0158e530b7588264d29beaa6323657ed"
+		},
+		"WD FS escaping and parameter boundaries": {
+			"semantic_snapshot": "4b097ec3ba33a593b5acf7f58f6eb6655ef25ee6027f1228e71b83a802948bb9"
+		},
+		"WD FS duplicate arguments and zero": {
+			"semantic_snapshot": "c69c3e5c00e809aae6af73bf4f1d06ce10c3da700928d941e3e81a3942cbda25"
+		},
+		"argument empty-fr": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument empty-en": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument summary": {
+			"semantic_snapshot": "e82565cc56000d4334018774e945a9d3f2a6ccd8a6aad740191d45bf48d43fe1"
+		},
+		"argument whitespace": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument zero": {
+			"semantic_snapshot": "00a379815d286d7d8bd24a6cc5363445a2b4fab85eb218d386f3ff9b2725eb6a"
+		},
+		"argument dedicated": {
+			"semantic_snapshot": "5751ada88164a586e8220251d5502a889aa0286a16738c8a8ee11e65554fbe84"
+		},
+		"argument init-today": {
+			"semantic_snapshot": "e0d6abcc28ce58795fa7416bd7d3848317ab818ee727905a0276a8824d26bf52"
+		},
+		"argument init-fr": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument warnings-fr": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument init-en": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument warnings-en": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument arguments": {
+			"semantic_snapshot": "4c4116336a2577cbf8b08941bbea4eb3675023963d2fdd903588ce6b2f6cd93b"
+		},
+		"argument one-item-without-separator": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument references": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument quote": {
+			"semantic_snapshot": "69b9016b9c4079634f8a3f0cced1d32ad4af0661a130aeebf7c5c46fb4828109"
+		},
+		"argument quotes-many": {
+			"semantic_snapshot": "69b9016b9c4079634f8a3f0cced1d32ad4af0661a130aeebf7c5c46fb4828109"
+		},
+		"argument references-english": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument parents": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument inherited": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument long-chain": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument multiple-chains": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument queries-fail": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument translated-banners-fr": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument initialization-fr-pro": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument initialization-fr-con": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument initialization-fr-justification": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument initialization-fr-objection": {
+			"semantic_snapshot": "83b39e08d9190cc365dccf7b35c07717bc656104fd9979e28903c78a02ca426d"
+		},
+		"argument translated-banners-en": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument initialization-en-pro": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument initialization-en-con": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument initialization-en-justification": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument initialization-en-objection": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument title-Court": {
+			"semantic_snapshot": "d3197bd9117acacff132246735ef5193f50ac37075c24a42355a1e905d29a2b2"
+		},
+		"argument title-Deux mots": {
+			"semantic_snapshot": "8bcd344ccd8d484803835cc8c505c74ad809328c5a4300e252b3f70a79e465b4"
+		},
+		"argument title-Cela est vrai.": {
+			"semantic_snapshot": "72f169240d30df0782daf2664408bb36372e87768db7d65db428b081e8694f8c"
+		},
+		"argument title-Ça suffit": {
+			"semantic_snapshot": "60fe9128e0ab6c99c7c1c59221e6310042620af1ac24de6a3d539e078c195d68"
+		},
+		"argument title-Au contraire, cet argument est faux": {
+			"semantic_snapshot": "6e69e28f1c06a1b9a63b03dde0a50b633b7102bc97744507375da1f980f1d57a"
+		},
+		"argument title-Un titre etc.": {
+			"semantic_snapshot": "1381835b3c862f104dc4668bc2e2db3030fe441f4c591e4728e1f9551df49c36"
+		},
+		"argument title-Un titre &amp; des accents éàç": {
+			"semantic_snapshot": "6cd0264e89eb280ccd6faeab979fe5552180b9828501836722cbf4dd41706138"
+		},
+		"argument title-Un titre/avec ? # fragment": {
+			"semantic_snapshot": "1cb3908b99c88f1478d7e653acc285a03b64c83d439f7e65ccda8203ef052075"
+		},
+		"argument fallback-parents": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument dedicated-map": {
+			"semantic_snapshot": "9e76f291fcc79358e67063175ec6c4a46e71c365fa18d8bbd2f9a88c5984b31d"
+		},
+		"argument preprocess-failure": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument both-parent-types": {
+			"semantic_snapshot": "a1fbad1ea668a1dffae83a07797c31a5d37e6cacd59c734aa322cd4a9aafa565"
+		},
+		"argument serialized-0": {
+			"semantic_snapshot": "5fe8e5581e8b472c36f30ac51af5e1190b6c0e250ec54661f50ce450ad5e00d9"
+		},
+		"argument serialized-1": {
+			"semantic_snapshot": "7288117f549f756beb1604a3e226e4683fd4f31744a95e89ed039b9d339ae47a"
+		},
+		"argument serialized-2": {
+			"semantic_snapshot": "085b14d86780dad1cbdb8f9f535c7cee410a261cdcdd0d6f83301fd6c9f2cbd2"
+		},
+		"argument serialized-3": {
+			"semantic_snapshot": "020f58c988a883aeef3ed257387ba513f938bbb8d29c5b4f69927bcf9b0b3727"
+		},
+		"argument serialized-4": {
+			"semantic_snapshot": "948981da41f0570ab2c1e3c39c9809d925e17517c97ad0dc2287e0562cae6cc8"
+		},
+		"argument serialized-5": {
+			"semantic_snapshot": "e6bf753d33387ed3bfaf58b80395d36c6e4abbbd0a6adb4241199ad1dd101781"
+		},
+		"argument serialized-6": {
+			"semantic_snapshot": "21dfb73efdba6e6ce9ceb8cf57c5196a19341761ed64543482c6712a36cd079a"
+		},
+		"argument serialized-7": {
+			"semantic_snapshot": "47e887d06c6824d03fa036981b3b18c805f41c7019a8c0cf342faeffe633c60d"
+		},
+		"argument serialized-8": {
+			"semantic_snapshot": "2b0162b830a6a0921eec536b967a7d40201b05feb55a35f593cc8109d57da355"
+		},
+		"argument serialized-9": {
+			"semantic_snapshot": "8f8638d8682dd2e9352831a3a40d6cce1bc5ff5d6f188410dae205a13edf1a0f"
+		},
+		"argument serialized-10": {
+			"semantic_snapshot": "e64f1ab0a0dc52dcd3a8159b5d87a268ca5fe5cadb301178b2cb6f60d419e7ad"
+		},
+		"argument serialized-11": {
+			"semantic_snapshot": "7988bf0521b2dcd48a4f856148c12793e3ac0a2ab2c2f02cd06279ecc28c0c29"
+		},
+		"argument serialized-12": {
+			"semantic_snapshot": "7d04e989330be4e2da5954e6c739cd7eaf23ffbe6d41a074ce5ba9aafae900a1"
+		},
+		"argument serialized-13": {
+			"semantic_snapshot": "75028db7823c839975650c58371fc135a319589fb7daaf06ff1461811a9d35da"
+		},
+		"argument serialized-14": {
+			"semantic_snapshot": "ef9097a9c06104b07d815f9b75db06c0731c14ea792f47ddebe9de006b3e66c2"
+		},
+		"argument serialized-15": {
+			"semantic_snapshot": "7052e1b6c647f1e6017749bc22fb00459f4e7c5dcb2a848896d661d7673cd9d8"
+		},
+		"argument serialized-16": {
+			"semantic_snapshot": "c9053d55888068432e4e01850a3ccf0a873fe26cd28db2df6184ac877672a694"
+		},
+		"argument serialized-17": {
+			"semantic_snapshot": "a0e0f93e5088e36f81c362947717d388d9f20cb782231c74b9eb739a56427c3c"
+		},
+		"argument serialized-18": {
+			"semantic_snapshot": "2b2f492f92d520c5d687f96d0b190648ad0e9af98543d7d191b17e14c567a740"
+		},
+		"argument serialized-19": {
+			"semantic_snapshot": "2928c257f297d8ec9bf47311860a045c265587287020c6e61b39c7afab545900"
+		},
+		"argument serialized-20": {
+			"semantic_snapshot": "79955a233f00a0beaf46ee6ec7397b952d5c2bcac6c9df6af8ed9cf703cfae3f"
+		},
+		"argument serialized-21": {
+			"semantic_snapshot": "40e8673d191f47e5cf3d0eea0f7fe40a8e622e7a8b82aa9cbea80d9ef79f72d0"
+		},
+		"argument serialized-22": {
+			"semantic_snapshot": "7cc851126ec53598479e3bc29f5360175478028ede03cd3eea3f5a529196a228"
+		},
+		"argument serialized-23": {
+			"semantic_snapshot": "bcec06eb22828d3e09884395670d0217ccea78815220a37417f2858ba2c80ef6"
+		},
+		"argument serialized-24": {
+			"semantic_snapshot": "94a9b2fd551a6edf4d675389fe9c6161ae8ec8516be7b6c9b1d2f883dc2a9076"
+		},
+		"argument serialized-25": {
+			"semantic_snapshot": "c1eedf6b06f0772c2535c1a8070da00fbdc9e4360b713322501a5bb219a26e3e"
+		},
+		"argument serialized-26": {
+			"semantic_snapshot": "2798e6bbeb3344f6f9db7dd61aeee39987d745507486d2f90e5199f442e3cfe8"
+		},
+		"argument serialized-27": {
+			"semantic_snapshot": "840e125995431f7901b7e5d4ba9382b175fad54d78eadfd027ab13a5efef2edf"
+		},
+		"argument serialized-28": {
+			"semantic_snapshot": "752ced71936550b9a3f98dd07a5a06d48868956659e838d026fa15841d52a803"
+		},
+		"argument serialized-29": {
+			"semantic_snapshot": "7ffb5ad0c5a9e923fa70c6b320e7ce9b5776102184563217c0278cb4921877fb"
+		},
+		"argument serialized-30": {
+			"semantic_snapshot": "d0a18b43fc59043ba1839967e3c1c021cf9a482e1ff3cec25b2eac425aea0ab4"
+		},
+		"argument serialized-31": {
+			"semantic_snapshot": "27ccdbb0a6d4500c7462fa729a5775a4a0844c84bcad05b32fc117c106891386"
+		},
+		"argument serialized-32": {
+			"semantic_snapshot": "2077d18aca0b5597858d7a2aff96f57619e97212e40d5931df9131b7c665f1c7"
+		},
+		"argument serialized-33": {
+			"semantic_snapshot": "1b197285d9971945f902149099b0b2e72b5ffbff57486baf00f869ab4c833923"
+		},
+		"argument serialized-34": {
+			"semantic_snapshot": "bbbf1e648e334e66fe4a197bca2bd9bd31153b3f1a96f0faffdb3e42ded707c4"
+		},
+		"argument serialized-35": {
+			"semantic_snapshot": "4916ff5e6ffd971641d76cac6b2e665321f6e9247f5909729570c8b72f20e9b7"
+		},
+		"argument serialized-36": {
+			"semantic_snapshot": "522267e4fdb0fb3d70c3ccbe91c7ded585d7720f9ebef8f7cd00a33145245805"
+		},
+		"argument serialized-37": {
+			"semantic_snapshot": "cbfcbaedca815dda2bef7a5048c6fbe2a3a11849068ceb65739b895ee4c7c184"
+		},
+		"argument serialized-38": {
+			"semantic_snapshot": "0f2e2be768b3d89361578632df72dde7acba530e5f707f68f0ada29128757eff"
+		},
+		"argument serialized-39": {
+			"semantic_snapshot": "26491c814e5200cdb04a1354eb7b9842a1e81a7f3c0e9696e7f8087ba1e25e78"
+		},
+		"semantic parent graph en": {
+			"semantic_snapshot": "2caa82381470c800bad6fc309dad4cfc54684fd45b4d839e14c8f8e4cd8b3f78",
+			"stored_semantics": "2caa82381470c800bad6fc309dad4cfc54684fd45b4d839e14c8f8e4cd8b3f78"
+		},
+		"semantic parent graph fr": {
+			"semantic_snapshot": "039960d47a37ca6b9fbc04f468ffd449665ace5d5eda138902038fbf4eb07ce2",
+			"stored_semantics": "039960d47a37ca6b9fbc04f468ffd449665ace5d5eda138902038fbf4eb07ce2"
+		},
+		"WD FS repeated quotes": {
+			"semantic_snapshot": "f1f7469c1cf02dca1e62c5719b397f7b4286e46707a9cd424193c9006b6e8bc8"
+		}
+	}
+}

@@ -12,6 +12,7 @@ from html_contract import html_key
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = '2593e16944ef5b0c0c52f00dcbe748de2d71fd4f'
 SNAPSHOT = ROOT / 'fixtures' / 'fullstack-contract.json'
+RETIREMENT = SNAPSHOT.with_name('map-retirement-contract.json')
 FORM_NAMES = {'New argument title', "Nouveau titre d'argument"}
 NUMBER_PROPERTIES = {'Argument_number', 'Debate_number', "Numéro_d'argument", 'Numéro_de_débat'}
 
@@ -121,7 +122,18 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 	if any(set(row['variants']) not in ({'optimized'}, {'optimized', 'before-optimized'}) for row in rows):
 		raise ValueError('Unexpected native-only variant')
 	actual = validate_rows(rows)
-	expected = contract['cases']
+	# Keep all original hashes, replacing only the semantic snapshots affected
+	# by the intentional retirement, never filtering the actual output.
+	expected = deepcopy(contract['cases'])
+	retirement = json.loads(RETIREMENT.read_text(encoding='utf-8'))
+	assert retirement['format'] == 1 and retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
+	changes = retirement['fullstack_fields']
+	assert set(changes) == {row['name'] for row in expected}
+	for row in expected:
+		fields = changes[row['name']]
+		assert fields.keys() <= {'semantic_snapshot', 'stored_semantics'}
+		assert fields.keys() <= row['fields'].keys()
+		row['fields'].update(fields)
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got in zip(expected, actual, strict=True):
