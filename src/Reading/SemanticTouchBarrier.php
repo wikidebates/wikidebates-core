@@ -80,9 +80,7 @@ final class SemanticTouchBarrier {
 						}
 						// The first HTML purge preceded the deferred SQL write.
 						// A second purge closes the gap for files published meanwhile.
-						SemanticPurgeScope::run(static function () use ($htmlCache, $details): void {
-							$htmlCache->purgeTitleUrls([$details['title']], $htmlCache::PURGE_NAIVE);
-						});
+						$htmlCache->purgeTitleUrls([$details['title']], $htmlCache::PURGE_NAIVE);
 						if ($queue->confirmTouched((int)$id, $details['revisionId'],
 							$details['generation'], (string)$row->page_touched)) {
 							$confirmed[(int)$id] = $details;

@@ -103,9 +103,7 @@ final class SemanticTouchRecovery {
 			}
 			$services->getParserCache()->deleteOptionsKey($page);
 			$htmlCache = $services->getHtmlCacheUpdater();
-			SemanticPurgeScope::run(static function () use ($htmlCache, $title): void {
-				$htmlCache->purgeTitleUrls([$title], $htmlCache::PURGE_NAIVE);
-			});
+			$htmlCache->purgeTitleUrls([$title], $htmlCache::PURGE_NAIVE);
 			SemanticTouchBarrier::schedule($this->queue, [
 				$pageId => [
 					'title' => $title,

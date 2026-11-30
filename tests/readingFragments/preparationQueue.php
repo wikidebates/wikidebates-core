@@ -167,6 +167,43 @@ try {
 		$fr->current(62)['revisionId'] === 703,
 		'A direct edit preserves its newer revision against manual recovery');
 
+	// An exhaustive summary is independent of the bounded pending-page sample.
+	$summaryQueue = new CachePreparationQueue($root, 'summary');
+	$emptySummary = ['total' => 0, 'schema_1' => 0, 'schema_2' => 0,
+		'legacy_ready' => 0, 'legacy_blocked' => 0, 'disappeared' => 0];
+	$check($summaryQueue->summary() === $emptySummary, 'A missing wiki directory has an empty journal');
+	$summaryQueue->enqueue(1, 100);
+	$summaryQueue->enqueue(2, 200);
+	$summaryQueue->enqueueInvalidation(3, 300, '20261122180000');
+	$readyGeneration = $summaryQueue->enqueueInvalidation(4, 400, '20261122180000');
+	$check($summaryQueue->confirmTouched(4, 400, $readyGeneration, '20261122180000'),
+		'Fixture contains a ready legacy entry');
+	$summaryRoot = $root . '/' . hash('sha256', 'summary');
+	file_put_contents($summaryRoot . '/5.json', json_encode([
+		'schema' => 1, 'pageId' => 5, 'revisionId' => 500, 'queuedAt' => 1
+	], JSON_THROW_ON_ERROR));
+	$before = [];
+	foreach (range(1, 5) as $id) { $before[$id] = file_get_contents($summaryRoot . '/' . $id . '.json'); }
+	$check(count($summaryQueue->pending(1)) === 1 && count($summaryQueue->pending(100, true)) === 3,
+		'Normal inspection can be bounded and direct workers exclude legacy entries');
+	$check($summaryQueue->summary() === [
+		'total' => 5, 'schema_1' => 1, 'schema_2' => 2,
+		'legacy_ready' => 1, 'legacy_blocked' => 1, 'disappeared' => 0
+	], 'Summary counts every schema, including both legacy states');
+	foreach ($before as $id => $bytes) {
+		$check(file_get_contents($summaryRoot . '/' . $id . '.json') === $bytes, 'Summary does not modify any record');
+	}
+	$check($en->summary()['total'] === 1, 'Summary remains isolated per wiki');
+	mkdir($summaryRoot . '/6.json');
+	$throws(static fn() => $summaryQueue->summary(), 'A numeric directory must not be counted as an absent record');
+	rmdir($summaryRoot . '/6.json');
+	symlink($summaryRoot . '/1.json', $summaryRoot . '/6.json');
+	$throws(static fn() => $summaryQueue->summary(), 'A symlink cannot hide a historical journal record');
+	unlink($summaryRoot . '/6.json');
+	file_put_contents($summaryRoot . '/6.json', '{"schema":3}');
+	$throws(static fn() => $summaryQueue->summary(), 'Corruption prevents an apparently complete summary');
+	unlink($summaryRoot . '/6.json');
+
 	// Corrupt entries must not be interpreted as valid pending edits.
 	$frRoot = $root . '/' . hash('sha256', 'fr');
 	file_put_contents($frRoot . '/51.json', '{"schema":2,"pageId":51,"revisionId":1001,"queuedAt":1,"generation":"bad"}');
