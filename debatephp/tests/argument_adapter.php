@@ -84,23 +84,25 @@ namespace MediaWiki\Parser {
 		public function getTTL() { return 3600; }
 		public function setVolatile() { $this->volatile = true; }
 	}
+	final class ParserOutput {
+		public array $flags = [];
+		public array $expiryUpdates = [];
+		public function updateCacheExpiry(int $seconds): void { $this->expiryUpdates[] = $seconds; }
+		private array $extensionData = [];
+		public function getExtensionData($key) { return $this->extensionData[$key] ?? null; }
+		public function setExtensionData($key, $value): void { $this->extensionData[$key] = $value; }
+		public function setOutputFlag($name) { $this->flags[] = $name; }
+		public function addLink($title) {}
+		public function setPageProperty($key, $value) {}
+	}
 	final class Parser {
 		const MARKER_PREFIX = "\x7f'\"`UNIQ-";
+		const MARKER_SUFFIX = "-QINU`\"'\x7f";
 		const SFH_OBJECT_ARGS = 2; const PTD_FOR_INCLUSION = 1;
 		public array $hooks = []; public array $fetched = []; public ?string $changed = null;
 		public \ExtVariables $variables;
-		private object $output;
-		public function __construct() { $this->variables = new \ExtVariables; $this->output = new class {
-			public array $flags = [];
-			public array $expiryUpdates = [];
-			public function updateCacheExpiry(int $seconds): void { $this->expiryUpdates[] = $seconds; }
-			private array $extensionData = [];
-			public function getExtensionData($key) { return $this->extensionData[$key] ?? null; }
-			public function setExtensionData($key, $value): void { $this->extensionData[$key] = $value; }
-			public function setOutputFlag($name) { $this->flags[] = $name; }
-			public function addLink($title) {}
-			public function setPageProperty($key, $value) {}
-		}; }
+		private ParserOutput $output;
+		public function __construct() { $this->variables = new \ExtVariables; $this->output = new ParserOutput; }
 		public function setFunctionHook($name, $callback, $flags) { $this->hooks[$name] = [$callback, $flags]; }
 		public function insertStripItem($text) { return $text; }
 		public function getTags() { return []; }
@@ -186,6 +188,9 @@ namespace {
 		\MediaWiki\MediaWikiServices::$mode = $mode;
 		$renderParser = new Parser;
 		$result = Hooks::argument($renderParser, new PPFrame, ['render', $node('summary', 'A=B|C')]);
+		$projection = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($renderParser->getOutput());
+		$check($projection === ['status' => 'candidate', 'data' => ['kind' => 'argument', 'language' => 'fr', 'left' => [], 'right' => []]],
+			'Native adapter records the empty structured argument map');
 		$payload = $renderParser->getOutput()->getExtensionData(
 			\MediaWiki\Extension\Wikidebates\Seo\Metadata::DATA_KEY);
 		$check(is_array($payload) && array_key_exists('wd_published_time', $payload) &&
