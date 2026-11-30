@@ -45,7 +45,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
 			assert.ok( metrics.input.width > 0 && metrics.search.height >= 44 && metrics.candidate.height >= 44 );
 			assert.ok( metrics.panel.width <= 736 );
-			for ( const selector of [ '.wk-addargument__input', '.wk-addargument__button', '.wk-addargument__context', '.wk-addargument__candidate' ] ) {
+			for ( const selector of [ '.cdx-text-input', '.wk-addargument__input', '.wk-addargument__button', '.wk-addargument__context', '.wk-addargument__candidate' ] ) {
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
 			assert.equal( await page.locator( '.wk-addargument__title-note' ).evaluate( el => getComputedStyle( el ).fontStyle ), 'italic' );

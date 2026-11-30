@@ -212,6 +212,16 @@ try {
 			}
 		}
 		ensure( $hasStyle, 'The dedicated stylesheet is loaded even without JavaScript: ' . $skinName );
+		$styleQuery = http_build_query( [
+			'modules' => 'ext.wikidebates.addArgument.styles',
+			'only' => 'styles', 'lang' => $lang, 'skin' => $skinName,
+		] );
+		$style = file_get_contents( 'http://127.0.0.1:8080/load.php?' . $styleQuery, false,
+			stream_context_create( [ 'http' => [ 'timeout' => 15 ] ] ) );
+		ensure( $style !== false && str_contains( $style, '.cdx-button' ) &&
+			str_contains( $style, '.cdx-text-input__input' ) &&
+			str_contains( $style, '.wk-addargument__guidance' ),
+			'ResourceLoader serves native Codex controls together with the local layout CSS: ' . $skinName );
 		$buttons = $xpath->query( '//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );

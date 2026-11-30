@@ -87,6 +87,7 @@
 .wk-addargument__search-row .cdx-text-input {
 	flex: 1 1 0;
 	min-width: 0;
+	border-radius: 0;
 }
 
 .wk-addargument .wk-addargument__input {
