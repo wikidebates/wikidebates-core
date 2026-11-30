@@ -1,0 +1,51 @@
+{
+	"name": "Isolated renderer cache ablation (PHP 8.4)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"debatephp/tests/auditRendererCaches.php",
+				".github/workflows/native-cache-audit.yml"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"cache-audit": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 10,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, opcache",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Compare each cache independently with exact renderer effects",
+					"shell": "bash",
+					"run": "mkdir -p \"$RUNNER_TEMP/native-cache-audit\"\nfor opcache in 0 1; do\n\tphp -d \"opcache.enable_cli=$opcache\" debatephp/tests/auditRendererCaches.php --repeats=21 --warmup=3 > \"$RUNNER_TEMP/native-cache-audit/opcache-$opcache.json\"\ndone\n"
+				},
+				{
+					"uses": "actions/upload-artifact@v7.0.2",
+					"if": "always()",
+					"with": {
+						"name": "native-cache-audit",
+						"path": "${{ runner.temp }}/native-cache-audit",
+						"if-no-files-found": "error"
+					}
+				}
+			]
+		}
+	}
+}
