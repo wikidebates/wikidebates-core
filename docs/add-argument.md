@@ -37,6 +37,16 @@ Those are raw index timings and results, not the end-to-end feature. The
 new conservative scoring has regression examples from these observations;
 real-world recall and the final API latency still need validation.
 
+The read-only maintenance probe tests/benchmarkArgumentSearch.php compares
+the current single 30-hit query with an experimental pair of 15-hit queries
+using native intitle filters, applying the same PHP scoring and candidate
+checks. It alternates order and runs twice per representative FR/EN claim.
+It can be run from a temporary copy of the branch before deployment, by
+requiring the script through maintenance/run.php eval. This experiment is
+not the default search path; choose a different retrieval strategy only
+after comparing production relevance and cost. It is not a full API/HTTP
+benchmark because it does not select or authorize a specific parent.
+
 An explicitly selected result can be attached directly, via a POST with a
 registered session, CSRF token, and selected page/revision identity. The same
 AutoParentLink planner is used for automatic creation and direct attachment.

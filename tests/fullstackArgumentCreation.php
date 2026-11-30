@@ -158,12 +158,12 @@ $handoffParams = static function ( string $name ) use ( $context, $parentId, $ty
 
 // Match the real special-page dispatch path, not a mock of PageForms or its
 // generated wikitext. The ordinary form reads the main request and session.
-$dispatch = static function ( array $params, bool $post = false ) use ( $services, $context, $session, $user ): array {
+$dispatch = static function ( array $params, bool $post = false, string $pageName = 'FormEdit' ) use ( $services, $context, $session, $user ): array {
 	global $wgRequest, $wgUser, $wgTitle, $wgOut;
 	$request = new FauxRequest( $params, $post, $session );
 	$context->setRequest( $request );
 	$context->setUser( $user );
-	$title = SpecialPage::getTitleFor( 'FormEdit' );
+	$title = SpecialPage::getTitleFor( $pageName );
 	@$context->setTitle( $title );
 	$out = new \OutputPage( $context );
 	$context->setOutput( $out );
@@ -171,8 +171,9 @@ $dispatch = static function ( array $params, bool $post = false ) use ( $service
 	$wgUser = $user;
 	$wgTitle = $title;
 	$wgOut = $out;
-	$special = $services->getSpecialPageFactory()->getPage( 'FormEdit' );
-	check( $special instanceof \PFFormEdit, 'The actual fork implements FormEdit' );
+	$special = $services->getSpecialPageFactory()->getPage( $pageName );
+	check( $pageName !== 'FormEdit' || $special instanceof \PFFormEdit, 'The actual fork implements FormEdit' );
+	check( $special instanceof SpecialPage, 'Real special page dispatch' );
 	$special->setContext( $context );
 	$special->run( null );
 	return [ 'html' => $out->getHTML(), 'redirect' => $out->getRedirect() ];
@@ -255,4 +256,43 @@ $ordinary = $dispatch( [ 'form' => $params['form'], 'target' => $race->getText()
 check( str_contains( $ordinary['html'], 'id="pfForm"' ) || str_contains( $ordinary['html'], "id='pfForm'" ),
 	'Ordinary editing is not intercepted' );
 check( !str_contains( $ordinary['html'], 'name="wkaddargumentparent"' ), 'Creation-only hooks have been removed' );
-echo "OK: real PageForms creation handoff and concurrent title protection ($language)\n";
+// Exercise the actual unified special page with a registered session, no JS,
+// and an existing argument that has never been linked to this parent.
+$existing = Title::newFromText( 'WD reusable argument' );
+$save( $existing, '{{' . $template . '|' . $field . '=Reusable content}}' );
+$flush();
+$existingRev = $record( $existing );
+$selection = $existingRev->getPageId() . ':' . $existingRev->getId();
+$parentBefore = $record( $parent )->getId();
+$searchParams = [ 'parent' => (string)$parentId, 'relation' => $type, 'q' => $existing->getText() ];
+$page = $dispatch( $searchParams + [ 'intent' => 'create' ], false, 'AddArgument' );
+same( '', $page['redirect'], 'An exact occupied title never redirects to FormEdit' );
+$dom = new \DOMDocument();
+@$dom->loadHTML( $page['html'] );
+$xpath = new \DOMXPath( $dom );
+$buttons = $xpath->query( '//button[@name="child"]' );
+same( 1, $buttons->length, 'Exact title offers one existing-argument action' );
+same( $selection, $buttons->item( 0 )->getAttribute( 'value' ), 'Form binds the child identity and revision' );
+same( 'wk-addargument-attach', $buttons->item( 0 )->getAttribute( 'form' ), 'The button targets the POST attachment form' );
+check( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+	'Exact match disables creation even without JavaScript' );
+$token = $xpath->query( '//form[@id="wk-addargument-attach"]//input[@name="wpEditToken"]' )->item( 0 )->getAttribute( 'value' );
+same( $parentBefore, $record( $parent )->getId(), 'Viewing search results cannot edit the parent' );
+$posted = $searchParams + [ 'intent' => 'attach', 'child' => $selection, 'wpEditToken' => $token ];
+$invalid = $posted;
+$invalid['wpEditToken'] = 'invalid';
+$dispatch( $invalid, true, 'AddArgument' );
+$flush();
+same( $parentBefore, $record( $parent )->getId(), 'Invalid POST through the special page leaves the parent untouched' );
+$saved = $dispatch( $posted, true, 'AddArgument' );
+$flush();
+same( $parent->getLocalURL(), $saved['redirect'], 'Successful attachment returns to the parent' );
+same( $existingRev->getId(), $record( $existing )->getId(), 'Existing child revision stays unchanged' );
+$after = $record( $parent );
+same( 'already-linked', AutoParentLink::planLink( $after->getContent( SlotRecord::MAIN )->getText(),
+	$existing->getText(), $type, $config )['status'], 'The special page linked the existing child' );
+$dispatch( $posted, true, 'AddArgument' );
+$flush();
+same( $after->getId(), $record( $parent )->getId(), 'Repeated special-page POST is idempotent' );
+
+echo "OK: real PageForms creation, concurrent title protection and unified special-page dispatch ($language)\n";
