@@ -78,7 +78,7 @@
 		} catch ( e2 ) {}
 	}
 
-	function bootAfterI18n() {
+	function init() {
 		if ( typeof WK.wkOnce === 'function' ) {
 			if ( !WK.wkOnce( 'wk:vector:booted' ) ) return;
 		}
@@ -88,19 +88,8 @@
 	}
 
 	function boot() {
-		function afterI18n() {
-			try { bootAfterI18n(); } catch ( e ) { console.error( 'WK Vector boot failed', e ); }
-		}
-
-		if ( typeof WK.wkLoadI18n === 'function' ) {
-			try {
-				jQuery.when( WK.wkLoadI18n() ).always( afterI18n );
-			} catch ( e2 ) {
-				afterI18n();
-			}
-		} else {
-			afterI18n();
-		}
+		// ResourceLoader has already installed the common messages.
+		try { init(); } catch ( e ) { console.error( 'WK Vector boot failed', e ); }
 	}
 
 	if ( D.readyState === 'loading' ) D.addEventListener( 'DOMContentLoaded', boot, { once: true } );
