@@ -4,7 +4,7 @@ require __DIR__ . '/../../tests/bootstrap.php';
 require __DIR__ . '/frozen_contract.php';
 require __DIR__ . '/argument_context.php';
 
-use MediaWiki\Extension\DebatePHP\{ArgumentContext, ArgumentRenderer, Context, JsonData, NativeJsonContext, NativeSemanticContext, RenderData, SemanticReadResult};
+use MediaWiki\Extension\DebatePHP\{ArgumentContext, ArgumentRenderer, Context, JsonData, NativeJsonContext, NativeSemanticContext, SerializedData, SemanticReadResult};
 
 set_error_handler(static function($severity, $message, $file, $line): void { throw new ErrorException($message, 0, $severity, $file, $line); });
 $assertions = 0;
@@ -30,14 +30,12 @@ $data = ['@graph' => [1 => ['name' => 'é', 'values' => [1 => '0', 2 => false]]]
 $originalData = $data;
 $equal(['@graph' => [['name' => 'é', 'values' => ['0', false]]]], JsonData::value($data), 'Native nested graph matches frozen conversion');
 $equal($originalData, $data, 'JSON leaves remain unmodified');
-$cache = new RenderData;
-$first = $cache->csvValues(' a,0,é,,b '); $first[1] = 'mutated'; unset($first[2]);
-$again = $cache->csvValues(' a,0,é,,b '); $again[1] = 'second mutation';
-$equal([1 => 'a', 2 => '0', 3 => 'é', 4 => 'b'], $cache->csvValues(' a,0,é,,b '), 'Independent native CSV views cannot poison cache');
-$equal(2, $cache->statistics()['hits'], 'Repeated native CSV reads share one cache');
-$cache->csvValues('empty', 'no match');
-try { $cache->csvValues('x', ''); throw new RuntimeException('Expected ValueError'); }
-catch (ValueError $e) { $equal(1, $cache->statistics()['failures'], 'Native CSV failure counted'); }
+$first = SerializedData::csvValues(' a,0,é,,b '); $first[1] = 'mutated'; unset($first[2]);
+$again = SerializedData::csvValues(' a,0,é,,b '); $again[1] = 'second mutation';
+$equal([1 => 'a', 2 => '0', 3 => 'é', 4 => 'b'], SerializedData::csvValues(' a,0,é,,b '), 'Independent native CSV results preserve order and literal zero');
+$equal([1 => 'empty'], SerializedData::csvValues('empty', 'no match'), 'Missing separator leaves the value intact');
+try { SerializedData::csvValues('x', ''); throw new RuntimeException('Expected ValueError'); }
+catch (ValueError $e) { $equal([1 => 'x'], SerializedData::csvValues('x'), 'Failed decoding leaves subsequent results intact'); }
 
 require_once __DIR__ . '/native_context.php';
 $cases = json_decode(file_get_contents(__DIR__ . '/fixtures/argument-cases.json'), true, 512, JSON_THROW_ON_ERROR);
