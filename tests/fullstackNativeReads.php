@@ -214,7 +214,7 @@ if (SMW_VERSION === '7.4.1') {
 		}
 		$printouts = [];
 		foreach ($printoutSpecs as $spec) {
-			$request = \SMW\Query\PrintRequest::newFromText($spec);
+			$request = \SMW\Query\PrintRequest::newFromText(substr($spec, 1));
 			check($request !== null, 'Valid experiment printout: ' . $spec);
 			$printouts[] = $request;
 		}
