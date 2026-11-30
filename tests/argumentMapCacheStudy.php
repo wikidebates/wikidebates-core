@@ -248,10 +248,21 @@ function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
 		'real_move' => true, 'real_delete' => true, 'redirect_replacement' => true];
 }
 
-/** Compare the same native DB cache backend for both formats, not production network latency. */
+/** Compare both formats with the same isolated Redis or DB cache backend. */
 function fsArgumentMapCacheStudy(): array {
 	$services = MediaWikiServices::getInstance();
-	$backend = $services->getObjectCacheFactory()->getInstance(CACHE_DB);
+	$socket = getenv('WD_MAP_REDIS_SOCKET');
+	if ($socket !== false) {
+		check(extension_loaded('redis') && str_starts_with($socket, '/tmp/wd-map-redis.') &&
+			basename($socket) === 'redis.sock' && filetype($socket) === 'socket',
+			'Only a private, disposable Redis socket is accepted by the experiment');
+		$backend = new \Wikimedia\ObjectCache\RedisBagOStuff([
+			'servers' => [$socket], 'keyspace' => 'wd-map-test-' . getmypid(),
+			'persistent' => false, 'automaticFailover' => false
+		]);
+	} else {
+		$backend = $services->getObjectCacheFactory()->getInstance(CACHE_DB);
+	}
 	$cache = new ArgumentMapCacheStudy(new WANObjectCache(['cache' => $backend]));
 	$parserCache = new ParserCache('wd-map-experiment-parser', $backend, '20200101000000',
 		$services->getHookContainer(), $services->getJsonCodec(), $services->getStatsFactory(),
@@ -265,6 +276,13 @@ function fsArgumentMapCacheStudy(): array {
 				$projection = $cache->read($title);
 				same('candidate', $projection['status'], 'Structured cache benchmark fixture');
 				$data = $projection['data'];
+				// A new reader has no in-memory state from the writer. Redis/SQL
+				// must serve the same compact data without another extraction.
+				$independent = new ArgumentMapCacheStudy(new WANObjectCache(['cache' => $backend]));
+				$shared = $independent->read($title);
+				check($shared['status'] === 'candidate' && $shared['hit'] && $independent->builds === 0,
+					'Independent cache reader receives the shared data');
+				same($data, $shared['data'], 'Independent reader preserves ordered lists');
 				$stored = fsArgumentMapPreprocessStored($title);
 				$separator = $kind === 'debate' ? '-;-' : '⟭';
 				foreach (['left', 'right'] as $side) {
