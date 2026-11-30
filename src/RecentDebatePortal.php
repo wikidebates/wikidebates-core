@@ -205,7 +205,11 @@ final class RecentDebatePortal {
 	 * Keyset paging and exact page IDs retain the 150/250 distinct-page sample
 	 * even after a burst of automated edits or many edits to one page.
 	 */
-	public static function scanHumanSources( MediaWikiServices $services, array $names ): \Generator {
+	public static function scanHumanSources( MediaWikiServices $services, array $names,
+		int $batchSize = self::REVISION_BATCH ): \Generator {
+		if ( $batchSize < 1 || $batchSize > self::REVISION_BATCH ) {
+			throw new \InvalidArgumentException( 'Invalid revision batch size' );
+		}
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$bots = RecentEditPolicy::botActorIds( $db );
 		$human = RecentEditPolicy::humanConditions( $db, 'r', $bots );
@@ -233,10 +237,10 @@ final class RecentDebatePortal {
 				->andWhere( $human )
 				->andWhere( 'EXISTS (' . $membership . ')' )
 				->orderBy( [ 'r.rev_timestamp', 'r.rev_id' ], 'DESC' )
-				->limit( self::REVISION_BATCH )->caller( __METHOD__ );
+				->limit( $batchSize )->caller( __METHOD__ );
 			if ( $cursor !== null ) {
 				$query->andWhere( $db->expr( 'r.rev_timestamp', '<', $cursor[0] )
-					->or( $db->expr( 'r.rev_timestamp', '=', $cursor[0] )
+					->orExpr( $db->expr( 'r.rev_timestamp', '=', $cursor[0] )
 						->and( 'r.rev_id', '<', $cursor[1] ) ) );
 			}
 			// Skip already examined pages in subsequent batches. Keep keyset
@@ -258,7 +262,7 @@ final class RecentDebatePortal {
 					yield $title->getDBkey();
 				}
 			}
-		} while ( $count === self::REVISION_BATCH );
+		} while ( $count === $batchSize );
 	}
 
 	/** One batched exact-identity read of the current Page-valued parent relations. */
