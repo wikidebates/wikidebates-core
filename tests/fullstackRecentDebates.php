@@ -293,6 +293,11 @@ $targets = $cleanup::targets( $db );
 $before = $cleanup::inventory( $db, $targets );
 same( [1,1,1,1,1,1], array_values( $before['counts'] ), 'Fixture contains all six retired values' );
 same( [ $title->getArticleID() ], array_keys( $before['pages'] ), 'Only affected current page selected' );
+same( [ $title->getArticleID() ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 1 ) ),
+	'One affected page despite six retired values in different tables' );
+same( [], $cleanup::selectBatch( $db, $targets, $title->getArticleID(), 1 ), 'Cursor excludes previous page' );
+same( $before['counts'], $cleanup::inventory( $db, $targets, [ $title->getArticleID() ] )['counts'],
+	'Bounded verification agrees with full inventory' );
 $services->getHookContainer()->register( 'SMW::Store::BeforeDataUpdateComplete',
 	static function ( $store, $data ): void {
 		$data->setOption( \SMW\DataModel\SemanticData::OPT_CHECK_REMNANT_ENTITIES, true );
@@ -304,5 +309,43 @@ fsFlush();
 $after = $cleanup::inventory( $db, $targets );
 same( [0,0,0,0,0,0], array_values( $after['counts'] ), 'Native refresh removes all six values' );
 same( 1, count( fsValues( $targetName, $names['parent'] ) ), 'Live semantic relation retained' );
+// Test unresolved subjects after the native refresh, so the parent reparse
+// cannot incidentally remove the fixture subobject.
+$subobject = new \SMW\DataItems\WikiPage( $title->getDBkey(), $title->getNamespace(), '', 'retired-fixture' );
+$orphan = \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Missing retired fixture' ) );
+$group = new \SMW\DataItems\Property( '___USERGROUP' );
+foreach ( [ $subobject, $orphan ] as $unresolvedSubject ) {
+	$unresolvedData = new \SMW\DataModel\SemanticData( $unresolvedSubject );
+	$unresolvedData->addPropertyObjectValue( $group, new \SMW\DataItems\Blob( 'editor' ) );
+	$store->updateData( $unresolvedData );
+}
+fsFlush();
+$targets = $cleanup::targets( $db );
+$unresolvedInventory = $cleanup::inventory( $db, $targets );
+same( 2, $unresolvedInventory['unresolved_subjects'], 'Separate missing and subobject subjects' );
+same( 2, $unresolvedInventory['unresolved_rows'], 'Two unresolved annotations' );
+same( 1, $unresolvedInventory['unresolved_by_reason']['subobject']['rows'], 'Subobject classified explicitly' );
+same( 1, $unresolvedInventory['unresolved_by_reason']['missing-page']['rows'], 'Missing page classified explicitly' );
+same( [], $cleanup::selectBatch( $db, $targets, 0, 25 ), 'Neither unresolved subject is automatically selected' );
+$scoped = $cleanup::inventory( $db, $targets, [ $title->getArticleID() ] );
+same( 1, $scoped['unresolved_rows'], 'Scoped audit includes local subobject but not orphan' );
+same( [], $scoped['pages'], 'Subobject is not classified as the page itself' );
+// Verify stable global page-ID order and cursor across different property tables.
+$secondTitle = Title::newFromText( 'WD Second retired fixture' );
+$save( $secondTitle->getText(), $category( 'debates' ), '20260203000000' );
+MWTimestamp::setFakeTime( false );
+foreach ( [ [ $title, '_CDAT' ], [ $secondTitle, '_MDAT' ] ] as [ $candidate, $key ] ) {
+	$candidateData = new \SMW\DataModel\SemanticData( \SMW\DataItems\WikiPage::newFromTitle( $candidate ) );
+	$candidateData->addPropertyObjectValue( new \SMW\DataItems\Property( $key ),
+		\SMW\DataItems\Time::newFromTimestamp( '20260202000000' ) );
+	$store->updateData( $candidateData );
+}
+fsFlush();
+$targets = $cleanup::targets( $db );
+$firstId = $title->getArticleID();
+$secondId = $secondTitle->getArticleID();
+same( [ $firstId ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 1 ) ), 'First page across table prefixes' );
+same( [ $secondId ], array_keys( $cleanup::selectBatch( $db, $targets, $firstId, 1 ) ), 'Next page across table prefixes' );
+same( [ $firstId, $secondId ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 2 ) ), 'Both pages in ascending order' );
 $cleanup::assertDisabled();
 echo "OK: retired semantic metadata cleanup through native SMW updater ($language)\n";

@@ -17,12 +17,20 @@ concurrent edits and semantic update workers before applying.
 It is intentionally limited to SMW 7.4.1, exact known table layouts,
 and disabled annotation configuration. A batch that leaves retired
 values for any of its selected pages stops with a nonzero exit.
-Missing/marked/foreign semantic subjects are counted but not deleted
-by this initial migration. Their cleanup is a separate operation.
+Missing/marked/foreign semantic subjects, subobjects and redirects
+are classified and sampled in the inventory, not selected for direct
+refresh by this initial migration. A native parent-page refresh can
+incidentally update its subobjects in the usual SMW manner.
+Their remaining cleanup is a separate operation.
 
     php maintenance/run.php Wikidebates:CleanRetiredSemanticMetadata --wiki=en
     php maintenance/run.php Wikidebates:CleanRetiredSemanticMetadata --wiki=en --apply --limit=25
 
-Review result and resume_after, then repeat with --after=CURSOR or
-restart from zero. Do not run batches in parallel. The script does not
-drop tables, rebuild all data or change persistent configuration.
+The default inventory (scope=all-subjects) reports global counts.
+Apply mode selects bounded ordered page IDs and checks only those
+pages (scope=selected-pages); its remaining counts are NOT global.
+Review the result and resume_after, then repeat with --after=CURSOR
+or restart from zero. A zero selection is not proof of global cleanup:
+always finish with a fresh unfiltered read-only inventory. Do not
+run batches in parallel. The script does not drop tables, rebuild all
+data or change persistent configuration.

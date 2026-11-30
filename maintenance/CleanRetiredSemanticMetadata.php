@@ -35,16 +35,23 @@ class CleanRetiredSemanticMetadata extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$targets = RetiredSemanticMetadata::targets( $db );
-		$before = RetiredSemanticMetadata::inventory( $db, $targets );
-		$pages = array_filter( $before['pages'], static fn ( int $id ): bool => $id > $after, ARRAY_FILTER_USE_KEY );
-		$batch = array_slice( $pages, 0, $limit, true );
+		$apply = $this->hasOption( 'apply' );
+		$batch = RetiredSemanticMetadata::selectBatch( $db, $targets, $after, $limit );
+		// In apply mode, avoid a full inventory for every bounded batch.
+		$before = !$apply || $batch ?
+			RetiredSemanticMetadata::inventory( $db, $targets, $apply ? array_keys( $batch ) : null ) : null;
 		$this->emit( [
-			'type' => 'inventory', 'wiki' => $db->getDBname(), 'apply' => $this->hasOption( 'apply' ),
-			'counts' => $before['counts'], 'current_pages' => count( $before['pages'] ),
-			'unresolved_subjects' => $before['unresolved_subjects'], 'unresolved_rows' => $before['unresolved_rows'],
+			'type' => 'inventory', 'wiki' => $db->getDBname(), 'apply' => $apply,
+			'scope' => $apply ? 'selected-pages' : 'all-subjects',
+			'counts' => $before['counts'] ?? null, 'current_pages' => count( $before['pages'] ?? [] ),
+			'unresolved_subjects' => $before['unresolved_subjects'] ?? null,
+			'unresolved_rows' => $before['unresolved_rows'] ?? null,
+			'unresolved_by_reason' => $before['unresolved_by_reason'] ?? [],
+			'unresolved_sample' => $before['unresolved_sample'] ?? [],
 			'selected' => count( $batch ), 'after' => $after,
+			'selected_page_ids' => array_keys( $batch ),
 		] );
-		if ( !$this->hasOption( 'apply' ) || !$batch ) {
+		if ( !$apply || !$batch ) {
 			return;
 		}
 		$factory = ServicesFactory::getInstance();
@@ -63,7 +70,11 @@ class CleanRetiredSemanticMetadata extends Maintenance {
 		foreach ( $batch as $id => $title ) {
 			// A move/deletion between inventory and refresh must not cause us
 			// to process the wrong page or clear a missing semantic subject.
-			if ( $title->getArticleID() !== $id ) {
+			$row = $db->newSelectQueryBuilder()->select( [ 'page_namespace', 'page_title', 'page_is_redirect' ] )
+				->from( 'page' )->where( [ 'page_id' => $id ] )->caller( __METHOD__ )->fetchRow();
+			if ( !$row || (int)$row->page_namespace !== $title->getNamespace() ||
+				$row->page_title !== $title->getDBkey() || (int)$row->page_is_redirect !== 0 ||
+				$title->getArticleID() !== $id ) {
 				$this->fatalError( 'Page identity changed at ID ' . $id );
 			}
 			$job = $factory->getJobFactory()->newUpdateJob( $title, [ UpdateJob::FORCED_UPDATE => true ] );
@@ -73,12 +84,15 @@ class CleanRetiredSemanticMetadata extends Maintenance {
 			DeferredUpdates::doUpdates();
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		}
-		$remaining = RetiredSemanticMetadata::inventory( $db, $targets );
-		$stillPresent = array_intersect_key( $remaining['pages'], $batch );
+		$remaining = RetiredSemanticMetadata::inventory( $db, $targets, array_keys( $batch ) );
+		$stillPresent = $remaining['pages'];
 		$this->emit( [
 			'type' => 'result', 'refreshed' => count( $batch ), 'resume_after' => array_key_last( $batch ),
-			'remaining_counts' => $remaining['counts'], 'remaining_current_pages' => count( $remaining['pages'] ),
+			'scope' => 'selected-pages', 'remaining_counts' => $remaining['counts'],
+			'remaining_current_pages' => count( $remaining['pages'] ),
 			'unresolved_subjects' => $remaining['unresolved_subjects'], 'unresolved_rows' => $remaining['unresolved_rows'],
+			'unresolved_by_reason' => $remaining['unresolved_by_reason'],
+			'unresolved_sample' => $remaining['unresolved_sample'],
 			'selected_still_present' => array_keys( $stillPresent ),
 		] );
 		if ( $stillPresent ) {

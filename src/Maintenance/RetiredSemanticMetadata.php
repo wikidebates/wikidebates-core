@@ -99,39 +99,110 @@ final class RetiredSemanticMetadata {
 		return $targets;
 	}
 
-	/** Include missing/marked/nonlocal subjects in the report, never silently delete them. */
-	public static function inventory( IDatabase $db, array $targets ): array {
-		$counts = $pages = $unresolved = [];
+	/**
+	 * Select at most $limit distinct current page IDs from each retired table.
+	 * The first $limit IDs of their union are necessarily in those prefixes.
+	 * Subobjects, redirects and marked/nonlocal IDs are deliberately excluded.
+	 */
+	public static function selectBatch( IDatabase $db, array $targets, int $after, int $limit ): array {
+		if ( $after < 0 || $limit < 1 || $limit > 500 ) {
+			throw new \InvalidArgumentException( 'Invalid page cursor or batch limit.' );
+		}
+		$pages = [];
 		foreach ( $targets as $target ) {
-			$table = $target['table'];
 			$query = $db->newSelectQueryBuilder()
-				->select( [ 's_id', 'smw_id', 'smw_title', 'smw_namespace', 'smw_iw', 'page_id',
-					'rows' => 'COUNT(*)' ] )->from( $table, 'v' )
+				->select( [ 'page_id', 'page_namespace', 'page_title' ] )
+				->from( $target['table'], 'v' )
+				->join( 'smw_object_ids', 's', 's.smw_id = v.s_id' )
+				->join( 'page', 'p', 'p.page_namespace = s.smw_namespace AND p.page_title = s.smw_title' )
+				->where( [ 's.smw_iw' => '', 's.smw_subobject' => '', 'p.page_is_redirect' => 0 ] )
+				->andWhere( $db->expr( 'p.page_id', '>', $after ) )
+				->groupBy( [ 'page_id', 'page_namespace', 'page_title' ] )
+				->orderBy( 'page_id', 'ASC' )->limit( $limit )->caller( __METHOD__ );
+			if ( $target['where'] ) {
+				$query->andWhere( $target['where'] );
+			}
+			foreach ( $query->fetchResultSet() as $row ) {
+				$title = Title::makeTitleSafe( (int)$row->page_namespace, $row->page_title );
+				if ( !$title || !$title->canExist() || $title->isExternal() || $title->hasFragment() ) {
+					throw new \RuntimeException( 'Unsupported current page ID ' . $row->page_id );
+				}
+				$pages[(int)$row->page_id] = $title;
+			}
+		}
+		ksort( $pages, SORT_NUMERIC );
+		return array_slice( $pages, 0, $limit, true );
+	}
+
+	/**
+	 * Exact inventory. When page IDs are supplied, restrict verification to
+	 * the selected current pages (including their local subobjects).
+	 * The unfiltered inventory is the authoritative end-of-migration audit.
+	 */
+	public static function inventory( IDatabase $db, array $targets, ?array $pageIds = null ): array {
+		if ( $pageIds === [] ) {
+			throw new \InvalidArgumentException( 'An empty page filter is not a full inventory.' );
+		}
+		$counts = $pages = $unresolved = $reasons = $samples = [];
+		foreach ( $targets as $target ) {
+			$query = $db->newSelectQueryBuilder()
+				->select( [ 's_id', 'smw_id', 'smw_title', 'smw_namespace', 'smw_iw', 'smw_subobject',
+					'page_id', 'page_is_redirect', 'rows' => 'COUNT(*)' ] )->from( $target['table'], 'v' )
 				->leftJoin( 'smw_object_ids', 's', 's.smw_id = v.s_id' )
 				->leftJoin( 'page', 'p', "p.page_namespace = s.smw_namespace AND p.page_title = s.smw_title AND s.smw_iw = ''" )
-				->groupBy( [ 's_id', 'smw_id', 'smw_title', 'smw_namespace', 'smw_iw', 'page_id' ] )
-				->caller( __METHOD__ );
+				->groupBy( [ 's_id', 'smw_id', 'smw_title', 'smw_namespace', 'smw_iw', 'smw_subobject',
+					'page_id', 'page_is_redirect' ] )->caller( __METHOD__ );
 			if ( $target['where'] ) {
-				$query->where( $target['where'] );
+				$query->andWhere( $target['where'] );
+			}
+			if ( $pageIds !== null ) {
+				$query->andWhere( [ 'p.page_id' => $pageIds ] );
 			}
 			foreach ( $query->fetchResultSet() as $row ) {
 				$count = (int)$row->rows;
 				$counts[$target['key']] = ( $counts[$target['key']] ?? 0 ) + $count;
 				$title = $row->page_id !== null ?
 					Title::makeTitleSafe( (int)$row->smw_namespace, $row->smw_title ) : null;
-				if ( $title && $title->canExist() && !$title->isExternal() && !$title->hasFragment() ) {
+				$reason = match ( true ) {
+					$row->smw_id === null => 'missing-object-id',
+					$row->smw_iw !== '' => 'marked-or-nonlocal',
+					$row->smw_subobject !== '' => 'subobject',
+					$row->page_id === null => 'missing-page',
+					(int)$row->page_is_redirect !== 0 => 'redirect',
+					!$title || !$title->canExist() || $title->isExternal() || $title->hasFragment() => 'unsupported-title',
+					default => null,
+				};
+				if ( $reason === null ) {
 					$pages[(int)$row->page_id] = $title;
-				} else {
-					$unresolved[(int)$row->s_id] = ( $unresolved[(int)$row->s_id] ?? 0 ) + $count;
+					continue;
+				}
+				$id = (int)$row->s_id;
+				$unresolved[$id] = ( $unresolved[$id] ?? 0 ) + $count;
+				$reasons[$reason]['rows'] = ( $reasons[$reason]['rows'] ?? 0 ) + $count;
+				$reasons[$reason]['ids'][$id] = true;
+				if ( count( $samples ) < 20 && !isset( $samples[$id] ) ) {
+					$samples[$id] = [
+						's_id' => $id, 'reason' => $reason, 'title' => $row->smw_title,
+						'namespace' => $row->smw_namespace, 'interwiki' => $row->smw_iw,
+						'subobject' => $row->smw_subobject, 'page_id' => $row->page_id,
+					];
 				}
 			}
 		}
+		foreach ( $reasons as &$reason ) {
+			$reason['subjects'] = count( $reason['ids'] );
+			unset( $reason['ids'] );
+		}
+		unset( $reason );
+		ksort( $reasons );
 		ksort( $pages, SORT_NUMERIC );
 		return [
 			'counts' => array_replace( array_fill_keys( array_merge( array_keys( self::FIXED ), array_keys( self::SESP ) ), 0 ), $counts ),
 			'pages' => $pages,
 			'unresolved_subjects' => count( $unresolved ),
 			'unresolved_rows' => array_sum( $unresolved ),
+			'unresolved_by_reason' => $reasons,
+			'unresolved_sample' => array_values( $samples ),
 		];
 	}
 }
