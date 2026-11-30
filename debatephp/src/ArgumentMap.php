@@ -49,7 +49,7 @@ final class ArgumentMap {
 	}
 
 	/** Contextualize ordered items; the current argument is deliberately not a link. */
-	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang, ?Parser $parser = null): string {
+	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang, ?Parser $parser = null, ?callable $renderLink = null): string {
 		$i18n = I18n::bundled();
 		$text = static fn(string $key): string => $i18n->message('ArgumentMap.text', $lang, $key);
 		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
@@ -58,8 +58,8 @@ final class ArgumentMap {
 		$sourceExists = null;
 		$aliases = null;
 		return ArgumentMapMarkup::columns([
-			self::cards($left, $source, $sourceExists, $aliases, $parser),
-			self::cards($right, $source, $sourceExists, $aliases, $parser)
+			self::cards($left, $source, $sourceExists, $aliases, $parser, $renderLink),
+			self::cards($right, $source, $sourceExists, $aliases, $parser, $renderLink)
 		], array_map($text, $heads), array_map($text, $empty));
 	}
 
@@ -139,7 +139,7 @@ final class ArgumentMap {
 	}
 
 	private static function cards(iterable $items, ?Title $source, ?bool &$sourceExists,
-		?array &$aliases, ?Parser $parser): string {
+		?array &$aliases, ?Parser $parser, ?callable $renderLink): string {
 		$cards = [];
 		foreach ($items as $item) {
 			$title = self::localTitle($item['page']);
@@ -147,13 +147,17 @@ final class ArgumentMap {
 				continue;
 			}
 			$display = $item['title'];
-			if (self::matchesSource($title, $source, $sourceExists, $aliases, $parser)) {
-				// A redirect identifies the current page, not its former name.
-				// Preserve an explicit display label for an exact title match.
-				if (!$title->equals($source)) {
-					$display = wfEscapeWikiText($source->getPrefixedText());
-				}
-				$link = "'''" . $display . "'''";
+			$highlighted = self::matchesSource($title, $source, $sourceExists, $aliases, $parser);
+			$alias = $highlighted && !$title->equals($source);
+			// A redirect displays the current destination; an exact match
+			// preserves the label. Escape literal titles for the chosen output.
+			if ($alias) {
+				$display = $source->getPrefixedText();
+			}
+			if ($renderLink !== null) {
+				$link = $renderLink($title, $display, $highlighted, $alias);
+			} elseif ($highlighted) {
+				$link = "'''" . ($alias ? wfEscapeWikiText($display) : $display) . "'''";
 			} else {
 				$target = $title->getFullText();
 				if (in_array($title->getNamespace(), [NS_FILE, NS_CATEGORY], true)) {

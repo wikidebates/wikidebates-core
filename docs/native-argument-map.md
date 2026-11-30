@@ -256,3 +256,19 @@ redirection. Les redirections sont consultées lors du rendu contextuel,
 et la révision d'une redirection mise en gras est enregistrée comme
 dépendance du parseur. Le cache HTML du navigateur conserve sa durée
 existante de 60 secondes.
+
+## Étude A : rendu HTML direct (expérimentale)
+
+Cette branche ajoute une comparaison appariée du rendu final après lecture de la
+projection native, sur le banc MariaDB/Redis existant. Les deux voies partagent
+la construction des colonnes et la résolution de l'argument courant. Le candidat
+utilise LinkBatch et LinkRenderer, sans parseur final, uniquement pour des titres
+simples et des libellés sans syntaxe wiki. Il n'est pas branché à l'API.
+Les résultats `WD_MAP_DIRECT_STUDY` donnent la médiane, le p95, la parité HTML et
+les échantillons bruts dans l'artefact, par taille, langue, type et état Redis.
+Les deux voies alternent sur la même révision et réinitialisent le LinkCache
+local. Ce sont des mesures CLI hors transport HTTP. Un écart HTML ou une absence
+de gain doit être analysé avant intégration. Les libellés avec balisage, les
+espaces de noms spéciaux, les messages personnalisés, les hooks de coloration,
+les variantes linguistiques et la parité des permissions restent à certifier.
+Aucun cache HTML partagé, aucune modification du format Redis.

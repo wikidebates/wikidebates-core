@@ -20,7 +20,7 @@ final class ArgumentMapMarkup {
 	}
 
 	/** Full hover and dedicated debate: same historical presentation, no SMW. */
-	public static function full(array $projection): string {
+	public static function full(array $projection, ?callable $renderLink = null): string {
 		$debate = $projection['kind'] === 'debate';
 		$lang = $projection['language'];
 		$i18n = I18n::bundled();
@@ -28,10 +28,11 @@ final class ArgumentMapMarkup {
 		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifications_title', 'objections_title'];
 		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
 			['none_justifications_short_msg', 'none_objections_short_msg'];
+		$renderLink ??= static fn(array $item): string => '[[' . $item['page'] . '|' . $item['title'] . ']]';
 		$bodies = [];
 		foreach (['left', 'right'] as $side) {
 			$bodies[] = implode("\n", array_map(static fn(array $item): string =>
-				self::card('[[' . $item['page'] . '|' . $item['title'] . ']]'), $projection[$side]));
+				self::card($renderLink($item)), $projection[$side]));
 		}
 		return self::columns($bodies, array_map($text, $heads), array_map($text, $empty),
 			$debate ? 'carte-vide' : 'argument-title--map carte-vide');
