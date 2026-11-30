@@ -426,5 +426,9 @@
 	"wikidebates-debate-portal-unavailable": "Error displayed when the native debate portal cannot read its data.",
 	"wikidebates-debate-portal-topic-label": "Label of the debate topic, used as the title attribute on the topic text in a portal result. Do not include a colon.",
 	"wikidebates-debate-portal-topic-separator": "Punctuation immediately following a nonempty topic in a debate portal result. Include the language-specific spacing before the colon (a nonbreaking space in French, no space in English). A single ordinary space is appended by the renderer after this message.",
-	"wikidebates-debate-portal-without-topic": "Heading for the final group in the debate portal, containing debates for which the debate-topic property has not been filled in. This does not imply that the debates have no subject matter."
+	"wikidebates-debate-portal-without-topic": "Heading for the final group in the debate portal, containing debates for which the debate-topic property has not been filled in. This does not imply that the debates have no subject matter.",
+	"wikidebates-recent-debates-automatic": "Introductory italic note on a generated recent debate portal.",
+	"wikidebates-recent-debates-created-by": "Creation attribution. $1 is a contributor link or the hidden contributor label, $2 is the localized date.",
+	"wikidebates-recent-debates-more": "Label of the existing expandable recent debate preview button.",
+	"wikidebates-recent-debates-see-all": "Footer link after a recent debate preview or extra list. $1 is the link to the recent changes special page or the full portal."
 }
