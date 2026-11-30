@@ -1,0 +1,244 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates;
+
+use MediaWiki\Extension\DebatePHP\DatabaseFailure;
+use MediaWiki\Extension\DebatePHP\MessageCatalog;
+use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Html\Html;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\Parser;
+use MediaWiki\Parser\PPFrame;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Title\Title;
+use SMW\DataItems\Blob;
+use SMW\DataItems\WikiPage;
+use SMW\Services\ServicesFactory;
+
+/** One content-language portal for the FR and EN semantic collections. */
+final class DebatePortal {
+	private const BATCH_SIZE = 200;
+	private const MAX_SCAN = 10000;
+	private const PROGRESS = [
+		'constructed' => 'Debate.categories.constructed',
+		'under-construction' => 'Debate.banners.progress_under_construction_category',
+		'draft' => 'Debate.banners.progress_draft_category',
+		'without-progress' => 'Debate.categories.progress_missing',
+	];
+
+	public static function register( Parser $parser ): void {
+		$parser->setFunctionHook( 'debateportal', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
+	}
+
+	/** Technical names follow the content language, never the visitor's language. */
+	public static function filters( array $params, string $language ): array {
+		$language = MessageCatalog::language( $language );
+		$names = MessageCatalog::json( 'resources/wiki-names.json' )['rendering'];
+		$progress = [];
+		foreach ( self::PROGRESS as $key => $name ) {
+			$progress[$key] = $names[$name];
+		}
+		$sections = MessageCatalog::json( 'resources/debate-portal-sections.json' );
+		$categories = [ $names['Debate.categories.debates'][$language] ];
+		foreach ( [
+			[ $params['progress'] ?? $params['avancement'] ?? '', $progress ],
+			[ $params['section'] ?? $params['rubrique'] ?? '', $sections ],
+		] as [ $value, $choices ] ) {
+			$category = self::resolveCategory( trim( $value ), $choices, $language );
+			if ( $category !== '' ) {
+				$categories[] = $category;
+			}
+		}
+		return [
+			'categories' => array_values( array_unique( $categories ) ),
+			'property' => $names['Debate.props.debate_topic'][$language],
+			'topic' => trim( $params['topic'] ?? $params['sujet'] ?? '' ),
+		];
+	}
+
+	private static function resolveCategory( string $value, array $choices, string $language ): string {
+		if ( in_array( mb_strtolower( $value ), [ '', 'all', 'tout', 'toutes' ], true ) ) {
+			return '';
+		}
+		foreach ( $choices as $key => $labels ) {
+			if ( in_array( mb_strtolower( $value ), array_map( 'mb_strtolower', [ $key, ...array_values( $labels ) ] ), true ) ) {
+				return $labels[$language];
+			}
+		}
+		// Additional local category names remain usable without a code release.
+		return $value;
+	}
+
+	private static function categoryCondition( string $name ): string {
+		$title = Title::newFromText( $name, NS_CATEGORY );
+		if ( !$title || $title->getNamespace() !== NS_CATEGORY || $title->isExternal() ||
+			$title->hasFragment() || !preg_match( "/^[\\p{L}\\p{M}\\p{N}][\\p{L}\\p{M}\\p{N} _'’.,()&\\-–]*$/u", $title->getText() ) ) {
+			throw new \InvalidArgumentException( 'Invalid portal category' );
+		}
+		return '[[Category:' . $title->getText() . ']]';
+	}
+
+	public static function render( Parser $parser, PPFrame $frame, array $args ): array {
+		$services = MediaWikiServices::getInstance();
+		$lang = $services->getContentLanguage();
+		try {
+			$params = [];
+			foreach ( $args as $arg ) {
+				$expanded = $frame->expand( $arg );
+				$pair = explode( '=', $expanded, 2 );
+				if ( count( $pair ) === 2 ) {
+					$params[trim( $pair[0] )] = trim( $pair[1] );
+				}
+			}
+			$filters = self::filters( $params, $lang->getCode() );
+			$rows = self::read( $filters );
+			$public = self::publicRows( $rows, $services );
+			$html = self::renderRows( $parser, $public, $lang );
+		} catch ( \InvalidArgumentException $e ) {
+			$parser->getOutput()->updateCacheExpiry( 0 );
+			$html = Html::element( 'div', [ 'class' => 'error' ],
+				wfMessage( 'wikidebates-debate-portal-invalid-filter' )->inLanguage( $lang )->text() );
+		} catch ( \Throwable $e ) {
+			DatabaseFailure::rethrow( $e );
+			$parser->getOutput()->updateCacheExpiry( 0 );
+			wfDebugLog( 'Wikidebates', 'Debate portal failed: ' . get_class( $e ) );
+			$html = Html::element( 'div', [ 'class' => 'error' ],
+				wfMessage( 'wikidebates-debate-portal-unavailable' )->inLanguage( $lang )->text() );
+		}
+		return [ $html, 'noparse' => true, 'isHTML' => true ];
+	}
+
+	/**
+	 * Native SMW query, not a nested #ask expansion. Read the actual subject
+	 * identity instead of trusting a duplicate semantic page-name property.
+	 * The topic filter is literal data, never interpolated into query syntax.
+	 */
+	private static function read( array $filters ): array {
+		if ( !NativeSemanticApi::available() ) {
+			throw new \RuntimeException( 'SMW unavailable' );
+		}
+		$condition = implode( '', array_map( [ self::class, 'categoryCondition' ], $filters['categories'] ) );
+		$store = ServicesFactory::getInstance()->getStore();
+		$rows = [];
+		$offset = 0;
+		$collator = new \Collator( MessageCatalog::language(
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
+		) );
+		do {
+			$result = NativeSemanticApi::query( $store, [
+				$condition, '?' . $filters['property'] . '=portal-topic',
+				'mainlabel=-', 'link=none', 'order=asc',
+				'limit=' . self::BATCH_SIZE, 'offset=' . $offset,
+			] );
+			if ( $result->getErrors() ) {
+				throw new \RuntimeException( 'Invalid SMW result' );
+			}
+			$count = $result->getCount();
+			while ( ( $fields = $result->getNext() ) !== false ) {
+				if ( count( $fields ) !== 1 ) {
+					throw new \RuntimeException( 'Unexpected SMW portal printouts' );
+				}
+				$field = $fields[0];
+				$subject = $field->getResultSubject();
+				if ( $subject->getNamespace() !== NS_MAIN || $subject->getInterwiki() !== '' ||
+					$subject->getSubobjectName() !== '' ) {
+					continue;
+				}
+				$key = $subject->getDBkey();
+				$topics = [];
+				while ( ( $item = $field->getNextDataItem() ) !== false ) {
+					if ( $item instanceof Blob ) {
+						$topics[] = $item->getString();
+					} elseif ( $item instanceof WikiPage && $item->getTitle() ) {
+						$topics[] = $item->getTitle()->getPrefixedText();
+					} else {
+						throw new \RuntimeException( 'Unsupported debate topic datatype' );
+					}
+				}
+				$topic = self::selectTopic( $topics, $filters['topic'], $collator );
+				if ( $topic !== null ) {
+					$rows[$key] = $topic;
+				}
+			}
+			$offset += $count;
+			$more = $result->hasFurtherResults();
+			if ( $more && ( !$count || $offset >= self::MAX_SCAN ) ) {
+				throw new \RuntimeException( 'Incomplete portal query' );
+			}
+		} while ( $more );
+		return $rows;
+	}
+
+	/** No silent loss of uncategorized topics; exact literal selection when requested. */
+	public static function selectTopic( array $topics, string $filter, \Collator $collator ): ?string {
+		$topics = array_values( array_unique( array_filter( array_map( 'trim', $topics ),
+			static fn ( string $value ): bool => $value !== '' ) ) );
+		if ( $filter !== '' ) {
+			return in_array( $filter, $topics, true ) ? $filter : null;
+		}
+		if ( !$topics ) {
+			return '';
+		}
+		usort( $topics, static fn ( string $a, string $b ): int =>
+			$collator->compare( $a, $b ) ?: strcmp( $a, $b ) );
+		return $topics[0];
+	}
+
+	/** One primary visibility lookup per batch; do not expose hidden or stale page identities. */
+	private static function publicRows( array $rows, MediaWikiServices $services ): array {
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		$public = [];
+		foreach ( array_chunk( array_keys( $rows ), self::BATCH_SIZE ) as $keys ) {
+			$result = $db->newSelectQueryBuilder()
+				->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
+					'page_touched', 'page_is_redirect', 'rev_deleted' ] )
+				->from( 'page' )
+				->join( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
+				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => array_map( 'strval', $keys ),
+					'page_is_redirect' => 0 ] )
+				->caller( __METHOD__ )
+				->fetchResultSet();
+			foreach ( $result as $row ) {
+				if ( (int)$row->rev_deleted & RevisionRecord::DELETED_TEXT ) {
+					continue;
+				}
+				$title = Title::newFromRow( $row );
+				if ( !$title || !$permissions->userCan( 'read', $anonymous, $title ) ) {
+					continue;
+				}
+				$public[] = [ 'title' => $title, 'id' => (int)$row->page_id, 'topic' => $rows[$row->page_title] ];
+			}
+		}
+		return $public;
+	}
+
+	private static function renderRows( Parser $parser, array $rows, \Language $lang ): string {
+		if ( !$rows ) {
+			return Html::element( 'p', [ 'class' => 'aucun-contenu' ],
+				wfMessage( 'wikidebates-debate-portal-none' )->inLanguage( $lang )->text() );
+		}
+		$collator = new \Collator( MessageCatalog::language( $lang->getCode() ) );
+		usort( $rows, static function ( array $a, array $b ) use ( $collator ): int {
+			// A missing topic sorts last, then by the actual page title.
+			return ( ( $a['topic'] === '' ) <=> ( $b['topic'] === '' ) ) ?:
+				$collator->compare( $a['topic'], $b['topic'] ) ?:
+				$collator->compare( $a['title']->getText(), $b['title']->getText() ) ?:
+				strcmp( $a['title']->getDBkey(), $b['title']->getDBkey() );
+		} );
+		$count = Html::element( 'p', [ 'class' => 'wk-debate-portal-count' ],
+			wfMessage( 'wikidebates-debate-portal-count', count( $rows ) )->inLanguage( $lang )->text() );
+		$items = [];
+		foreach ( $rows as $row ) {
+			$title = $row['title'];
+			$parser->getOutput()->addLink( $title, $row['id'] );
+			$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
+				$title->getText() );
+			$topic = $row['topic'] !== '' ? Html::element( 'strong', [], $row['topic'] ) . ' – ' : '';
+			$items[] = Html::rawElement( 'li', [], $topic . $link );
+		}
+		return Html::rawElement( 'div', [ 'class' => 'wk-debate-portal' ],
+			$count . Html::rawElement( 'ul', [], implode( '', $items ) ) );
+	}
+}

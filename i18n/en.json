@@ -419,5 +419,9 @@
 	"wk-reading-empty-fragment": "This page exists, but its reading extract is unavailable. You can retry or open the full page.",
 	"wk-reading-load-error": "The argument could not be loaded. Please retry or open the full page.",
 	"wk-reading-retry": "Retry",
-	"wk-link-copy-manual": "Automatic copying failed. Select this link to copy it manually:"
+	"wk-link-copy-manual": "Automatic copying failed. Select this link to copy it manually:",
+	"wikidebates-debate-portal-count": "$1 {{PLURAL:$1|debate|debates}}",
+	"wikidebates-debate-portal-none": "No debates found.",
+	"wikidebates-debate-portal-invalid-filter": "Invalid debate portal filter.",
+	"wikidebates-debate-portal-unavailable": "The debate portal is temporarily unavailable."
 }
