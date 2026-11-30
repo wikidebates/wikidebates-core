@@ -56,6 +56,8 @@ de lecture habituels (leurs fichiers peuvent être créés). Il ne constitue pas
 un instantané atomique : pour constater l'absence de journaux anciens avant
 leur retrait définitif, répéter le contrôle sans ancien worker de purge actif.
 Une entrée malformée provoque une erreur au lieu d'être comptée comme absente.
+Les entrées de schéma 3 restent inspectables mais aucun worker de la file ne
+les prépare ou ne les acquitte ; l'ancien mécanisme de récupération a été retiré.
 
 Les événements `PageSaveComplete` ajoutent une entrée ou actualisent sa révision,
 y compris lorsque l'ancienne version du même article était déjà en attente.

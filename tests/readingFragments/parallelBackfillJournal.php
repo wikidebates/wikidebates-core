@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../src/Reading/ParallelBackfillState.php';
 require_once __DIR__ . '/../../src/Reading/CachePreparationCoordinator.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillJournal.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillFailures.php';
+require_once __DIR__ . '/legacyJournalFixture.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal;
@@ -186,6 +187,12 @@ try {
 	$deferCycle = $deferJournal->activate(0, 4, 2, $signature);
 	$deferToken = $deferCycle['run_id'];
 	mustReject(fn() => $deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue));
+	foreach ([false, true] as $ready) {
+		$legacy = writeLegacyJournalFixture($deferRoot, 'deferredwikidebates', 1, 10, $ready);
+		mustReject(fn() => $deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue));
+		parallelAssert($deferJournal->snapshot()['lanes'][0]['after'] === 0 &&
+			$deferQueue->current(1) === $legacy, 'Retired records cannot justify advancing the scan');
+	}
 	parallelAssert($deferQueue->enqueue(1, 11), 'Prepare a durable retry queue record');
 	$deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue);
 	$deferred = $deferJournal->snapshot();

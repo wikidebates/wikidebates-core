@@ -5,8 +5,7 @@ on:
     paths:
       - 'src/Reading/CachePreparation*.php'
       - 'src/Reading/AnonymousCacheSafety.php'
-      - 'src/Reading/SemanticTouchRecovery.php'
-      - 'src/Reading/SemanticTouchBarrier.php'
+      - 'tests/readingFragments/legacyJournalFixture.php'
       - 'maintenance/prepareVectorViewCache.php'
       - 'tests/readingFragments/publicSafetyMediawiki.php'
       - 'tests/readingFragments/publicVisibilityBenchmark.php'

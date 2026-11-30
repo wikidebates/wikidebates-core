@@ -4,6 +4,7 @@ require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationQueue.php';
 require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require_once dirname(__DIR__, 2) . '/src/Reading/ParallelBackfillFailures.php';
 require_once dirname(__DIR__, 2) . '/src/Reading/DailyCacheDeferral.php';
+require_once dirname(__DIR__) . '/readingFragments/legacyJournalFixture.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
@@ -60,13 +61,13 @@ try {
 		in_array(103, array_column($failures->summary()['recent'], 'page_id'), true),
 		'Deferred scan cannot replace a newer queued edit');
 
-	$generation = $queue->enqueueInvalidation(104, 501, gmdate('YmdHis', time() + 300));
-	$assert(is_string($generation) && strlen($generation) === 32,
-		'Semantic invalidation establishes a separate generation');
-	$assert(!$deferral->enqueue(104, static fn(int $id): ?int => 501, 'HTTP_503') &&
-		$queue->current(104)['schema'] === 3 &&
-		$failures->summary()['open'] === 2,
-		'Deferred scan cannot overwrite an unready semantic touch barrier');
+	foreach ([false, true] as $ready) {
+		$legacy = writeLegacyJournalFixture($root, 'testwikidebates', 104, 501, $ready);
+		$assert(!$deferral->enqueue(104, static fn(int $id): ?int => 501, 'HTTP_503') &&
+			$queue->current(104) === $legacy &&
+			$failures->summary()['open'] === 2,
+			'Deferred scan cannot overwrite or checkpoint a retired semantic record');
+	}
 
 	$ready = $coordinator->process(
 		$queue->current(101),

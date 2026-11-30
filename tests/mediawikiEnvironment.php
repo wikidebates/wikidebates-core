@@ -58,6 +58,9 @@ define('MW_INSTALL_PATH', realpath($install));
 define('MW_CONFIG_CALLBACK', 'wikidebatesTestConfig');
 function wikidebatesTestConfig($settings): void {
 	global $temporary, $testSocket, $testDatabase;
+	// The SEO file-cache lab does not install SMW or a Vector skin.
+	$semanticCacheLab = getenv('WD_TEST_SEMANTIC_BASELINE') === '1' ||
+		(defined('WD_FULLSTACK_TEST') && defined('WD_TEST_PAGE_OWNED_CACHE'));
 	$settings->overrideConfigValues([
 		'Server' => 'https://example.test',
 		'ScriptPath' => '/w',
@@ -74,7 +77,7 @@ function wikidebatesTestConfig($settings): void {
 		'CacheDirectory' => $temporary,
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,
-		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || getenv('WD_TEST_SEMANTIC_BASELINE') === '1' || getenv('WD_TEST_SEMANTIC_TRACKING') === '1') ? CACHE_DB : CACHE_NONE,
+		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || $semanticCacheLab) ? CACHE_DB : CACHE_NONE,
 		// Do not change the settings of existing integration suites.
 		...(defined('WD_TEST_PAGE_OWNED_CACHE') ? [
 			'UseFileCache' => true,
@@ -86,14 +89,10 @@ function wikidebatesTestConfig($settings): void {
 		] : []),
 		'UseDatabaseMessages' => defined('WD_I18N_TEST'),
 		'JobRunRate' => 0,
-		// Real production workers need this exclusion before installing the pilot.
-		// The isolated lab executes semantic jobs only by explicit type.
+		// The isolated lab inspects legacy jobs without consuming them implicitly.
 		'JobTypesExcludedFromDefaultQueue' => ['wikidebatesSemanticCachePurge'],
-		'WikidebatesReadingFragments' => getenv('WD_TEST_SEMANTIC_BASELINE') === '1' || getenv('WD_TEST_SEMANTIC_TRACKING') === '1',
-		'WikidebatesSemanticCacheTracking' => getenv('WD_TEST_SEMANTIC_TRACKING') === '1',
-		// Opt in ONLY in disposable lab tests exercising active purge execution.
-		'WikidebatesSemanticCacheEagerPurge' => getenv('WD_TEST_SEMANTIC_TRACKING') === '1',
-		'WikidebatesReadingCacheDirectory' => (getenv('WD_TEST_SEMANTIC_BASELINE') === '1' || getenv('WD_TEST_SEMANTIC_TRACKING') === '1') ? $temporary : false,
+		'WikidebatesReadingFragments' => $semanticCacheLab,
+		'WikidebatesReadingCacheDirectory' => $semanticCacheLab ? $temporary : false,
 		'ShowExceptionDetails' => true
 	]);
 	if (defined('WD_FULLSTACK_TEST')) {
@@ -101,7 +100,7 @@ function wikidebatesTestConfig($settings): void {
 		$GLOBALS['smwgConfigFileDir'] = $temporary;
 		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
 		$GLOBALS['smwgEnableUpdateJobs'] = true;
-		if ((getenv('WD_TEST_SEMANTIC_BASELINE') === '1' || getenv('WD_TEST_SEMANTIC_TRACKING') === '1')) {
+		if ($semanticCacheLab) {
 			$GLOBALS['smwgEnabledQueryDependencyLinksStore'] = true;
 			$GLOBALS['smwgQueryProfiler'] = 0;
 			$GLOBALS['smwgQueryResultCacheType'] = 0;
@@ -120,7 +119,7 @@ function wikidebatesTestConfig($settings): void {
 		}
 		wfLoadExtension($extension);
 	}
-	if ((getenv('WD_TEST_SEMANTIC_BASELINE') === '1' || getenv('WD_TEST_SEMANTIC_TRACKING') === '1')) {
+	if ($semanticCacheLab) {
 		wfLoadSkin('Vector');
 	}
 	if (defined('WD_TEST_LUA_ARCHIVE')) {

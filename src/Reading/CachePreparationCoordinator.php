@@ -115,8 +115,8 @@ final class CachePreparationCoordinator {
 		$report = ['pageId' => $pageId, 'revisionId' => $revision, 'state' => 'pending',
 			'phases' => []];
 		try {
-			if ($record['schema'] === 3 && !$record['ready']) {
-				$report['state'] = 'awaiting-deferred-touch';
+			if ($record['schema'] === 3) {
+				$report['state'] = 'retired-semantic-record';
 				return $report;
 			}
 			if (!$this->requestMatches($record)) {
@@ -288,7 +288,7 @@ final class CachePreparationCoordinator {
 	}
 
 	/**
-	 * A semantic invalidation can supersede a request without changing its
+	 * A replaced request may have a different generation even at the same
 	 * revision. This check must be repeated before each phase and after the
 	 * last render; acknowledge() performs its own locked final comparison.
 	 */
@@ -301,8 +301,7 @@ final class CachePreparationCoordinator {
 		if ($record['schema'] === 1) {
 			return !isset($record['generation']);
 		}
-		return hash_equals($current['generation'], $record['generation']) &&
-			($current['schema'] !== 3 || ($record['ready'] && $current['ready']));
+		return $current['schema'] === 2 && hash_equals($current['generation'], $record['generation']);
 	}
 
 	/**

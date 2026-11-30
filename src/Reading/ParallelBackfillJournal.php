@@ -224,7 +224,7 @@ final class ParallelBackfillJournal {
 				throw new \RuntimeException('Cannot defer a page in a failed run');
 			}
 			$record = $queue->current($pageId);
-			if ($record === null || ($record['revisionId'] ?? 0) < 1) {
+			if ($record === null || $record['schema'] === 3 || ($record['revisionId'] ?? 0) < 1) {
 				throw new \RuntimeException('Cannot advance past an unqueued failed page');
 			}
 			$data['lanes'] = (new ParallelBackfillState($data['lanes']))

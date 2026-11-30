@@ -8,7 +8,6 @@
 define('WD_FULLSTACK_TEST', true);
 define('WD_TEST_PAGE_OWNED_CACHE', true);
 putenv('WD_TEST_LANGUAGE=en');
-putenv('WD_TEST_SEMANTIC_TRACKING=1');
 putenv('WD_TEST_EXTENSIONS=SemanticMediaWiki');
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
@@ -59,14 +58,14 @@ check(str_contains($parsed->getText(), 'Summary'),
 	'The real SMW page was parsed rather than accepting only a synthetic file');
 
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
-// Even with the historical flags enabled, no dependency ledger is installed.
+// No historical dependency ledger is installed.
 foreach (['wd_smw_entity_revisions', 'wd_smw_purge_state'] as $legacyTable) {
 	check(!$db->tableExists($legacyTable, __METHOD__), 'Retired table is not installed: ' . $legacyTable);
 }
 require_once __DIR__ . '/../maintenance/CheckSemanticCache.php';
 $legacyReport = (new CheckSemanticCache())->inspectConfiguration();
 same('retired', $legacyReport['status'], 'Legacy maintenance reports retirement');
-same(false, $legacyReport['purge_preconditions_met'], 'Historical flags cannot reactivate dependency purges');
+same(false, $legacyReport['purge_preconditions_met'], 'Dependent-page purges remain retired');
 check($legacyReport['job_factory_ready'], 'Legacy job type remains constructible');
 require_once __DIR__ . '/../maintenance/AuditSemanticCacheSources.php';
 $classify = new ReflectionMethod(AuditSemanticCacheSources::class, 'isQueryPage');

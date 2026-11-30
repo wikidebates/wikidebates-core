@@ -11,15 +11,15 @@ use MediaWiki\MediaWikiServices;
 $services = MediaWikiServices::getInstance();
 $jobType = 'wikidebatesSemanticCachePurge';
 $classes = $services->getMainConfig()->get('JobClasses');
-// Main does not register the experimental class, while the pilot does.
-// In both modes the inspector must read SQL directly without instantiating it.
-if ( $services->getMainConfig()->has( 'WikidebatesSemanticCacheTracking' ) ) {
+// Retain the no-op handler when the extension is loaded. The inspector
+// reads SQL directly and does not instantiate any queued job.
+if ( \MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'Wikidebates' ) ) {
 	check( ( $classes[$jobType] ?? null ) ===
 		\MediaWiki\Extension\Wikidebates\Reading\SemanticCachePurgeJob::class,
-		'Pilot registers the expected purge class without executing it' );
+		'Registered compatibility job is the harmless retired handler' );
 } else {
 	check( !isset( $classes[$jobType] ),
-		'Main inspector must work without any registered purge JobClass' );
+		'Inspector also supports an absent extension' );
 }
 
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
