@@ -95,6 +95,7 @@ function fsArgumentMapCases(): void {
 	}
 	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapBenchmarkMaintenance();
+		fsArgumentMapStorageAuditMaintenance();
 	}
 	echo "OK: native hover map, FR/EN, full fallback, contextual columns, empty/missing data and encoded titles; no Lua extensions loaded\n";
 }
@@ -368,4 +369,49 @@ function fsArgumentMapBenchmarkMaintenance(): void {
 	same(100, ($probe['hits'] ?? 0) + ($probe['misses'] ?? 0), 'Synthetic WAN probe accounts for all lookups');
 	same(100, $probe['round_trip']['count'], 'Synthetic WAN probe times all lookups');
 	echo "OK: bounded real-data audit and synthetic WAN cache probe\n";
+}
+
+
+/** The storage inventory uses a real persisted subject, without changing it. */
+function fsArgumentMapStorageAuditMaintenance(): void {
+	require_once dirname(__DIR__) . '/maintenance/AuditArgumentMapStorage.php';
+	$title = Title::newFromText('WD Map fixture fr');
+	check($title && $title->exists(), 'Storage inventory fixture exists');
+	$before = fsStored($title->getPrefixedText());
+	$services = MediaWikiServices::getInstance();
+	$revision = $services->getRevisionLookup()->getRevisionByTitle($title)->getId();
+	foreach ([true, false] as $sourcesOnly) {
+		$audit = new class extends AuditArgumentMapStorage {
+			public array $records = [];
+			protected function output($out, $channel = null) {
+				$this->records[] = json_decode(trim($out), true, 512, JSON_THROW_ON_ERROR);
+			}
+		};
+		$options = ['after' => $title->getArticleID() - 1, 'limit' => 1];
+		if ($sourcesOnly) {
+			$options['sources-only'] = true;
+		}
+		$audit->loadParamsAndArgs('AuditArgumentMapStorage', $options, []);
+		$audit->execute();
+		$records = array_column($audit->records, null, 'type');
+		$summary = $records['summary'] ?? [];
+		same(1, $summary['pages'], 'Bounded inventory reads one existing page');
+		same(0, $summary['unreadable'], 'Public inventory fixture readable');
+		same(0, $summary['errors'], 'Storage inventory succeeded');
+		same($sourcesOnly, $summary['sources_only'], 'Inventory mode preserved');
+		check(in_array('map-property-fr', $records['source-candidate']['signals'] ?? [], true),
+			'Literal French property reference detected in a real revision');
+		if ($sourcesOnly) {
+			same([], $summary['storage'], 'Source-only scan performs no semantic inspection');
+		} else {
+			same('unknown-or-mixed-kind', $records['storage-candidate']['status'] ?? null,
+				'An arbitrary legacy map without a kind marker is not certified');
+			check($summary['storage']['map_bytes'] > 0, 'Actual stored map byte count');
+		}
+	}
+	same($before, fsStored($title->getPrefixedText()), 'Inventory preserves stored semantic values');
+	same($revision, $services->getRevisionLookup()->getRevisionByTitle($title)->getId(),
+		'Inventory preserves page revision');
+	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Inventory schedules no jobs');
+	echo "OK: bounded argument-map storage and source audit on real persisted data\n";
 }
