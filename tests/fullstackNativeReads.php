@@ -252,7 +252,11 @@ if (SMW_VERSION === '7.4.1') {
 		];
 	};
 	$snapshotResult = static function(\SMW\Query\Query $query) use ($store): array {
+		// The text result must not mask a candidate mismatch through the result cache.
+		$query->setOption(\SMW\Query\Query::NO_CACHE, true);
+		$store->clear();
 		$result = $store->getQueryResult($query);
+		check(!$result->isFromCache(), 'Independent experiment store result');
 		return [
 			'count' => $result->getCount(),
 			'further' => $result->hasFurtherResults(),
