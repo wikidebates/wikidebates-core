@@ -15,7 +15,7 @@ test( 'Compact native rename selection wraps long labels and actions on mobile',
 		try {
 			await page.setContent( '<!doctype html><meta name="viewport" content="width=device-width">' +
 				'<div class="movepage-wrapper wk-rename-panel" style="box-sizing:border-box;max-width:50em;padding:1em;border:1px solid">' +
-				'<p>Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous.</p>' +
+				'<p>Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous :</p>' +
 				'<div class="wk-rename-parent"><label class="oo-ui-labelElement-label"><input type="checkbox" checked>' +
 				'Un argument ' + 'unmotlong'.repeat( 25 ) + '</label></div>' +
 				'<div class="wk-rename-actions"><button>Mettre à jour 1 page</button><a href="#">Ignorer</a></div></div>' );

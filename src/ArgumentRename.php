@@ -136,7 +136,8 @@ final class ArgumentRename {
 	}
 
 	private static function parent(
-		IContextSource $context, int $id, string $old, string $new, array $config, callable $resolve
+		IContextSource $context, int $id, string $old, string $new, array $config, callable $resolve,
+		?int $expectedRevision = null
 	): ?array {
 		$services = MediaWikiServices::getInstance();
 		$page = $services->getWikiPageFactory()->newFromID( $id, IDBAccessObject::READ_LATEST );
@@ -149,11 +150,21 @@ final class ArgumentRename {
 			return null;
 		}
 		$revision = $services->getRevisionLookup()->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
-		$content = $revision ? $revision->getContent( SlotRecord::MAIN ) : null;
-		if ( !$content instanceof WikitextContent || $revision->getPageId() !== $id ) {
+		// A stale revision can never be confirmed; do not decode or transform it.
+		if ( !$revision || $revision->getPageId() !== $id ||
+			( $expectedRevision !== null && $revision->getId() !== $expectedRevision ) ) {
 			return null;
 		}
-		$plan = ArgumentTitleUpdate::plan( $content->getText(), $old, $new, $config, $resolve );
+		$content = $revision->getContent( SlotRecord::MAIN );
+		if ( !$content instanceof WikitextContent ) {
+			return null;
+		}
+		$text = $content->getText();
+		// A literal exact-match label necessarily contains the old title bytes.
+		if ( !str_contains( $text, $old ) ) {
+			return null;
+		}
+		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve );
 		return $plan + [ 'title' => $title, 'revision' => $revision->getId() ];
 	}
 
@@ -187,10 +198,7 @@ final class ArgumentRename {
 				continue;
 			}
 			$plan = self::parent( $context, $parentId, $old, $new, $config, $resolve );
-			if ( $plan === null ) {
-				continue;
-			}
-			if ( $plan['changed'] ) {
+			if ( $plan && $plan['changed'] ) {
 				$parents[$parentId] = self::snapshot( $plan );
 			}
 		}
@@ -338,9 +346,9 @@ final class ArgumentRename {
 			return null;
 		}
 		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
-		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve );
+		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve, $snapshot['revision'] );
 		if ( !$plan || $plan['title']->getPrefixedText() !== $snapshot['title'] ||
-			$plan['revision'] !== $snapshot['revision'] || $plan['changed'] !== $snapshot['count'] ||
+			$plan['changed'] !== $snapshot['count'] ||
 			!hash_equals( $snapshot['hash'], hash( 'sha256', $plan['text'] ) ) ) {
 			return null;
 		}

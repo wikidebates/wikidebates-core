@@ -473,7 +473,7 @@
 	"wikidebates-addargument-search-failed-detail": "You can continue creating: the exact title will be checked again.",
 	"updateargumenttitles": "Update displayed argument titles",
 	"wikidebates-rename-title-heading": "Rename the displayed title in parent pages",
-	"wikidebates-rename-title-intro": "You can also rename the displayed title in the {{PLURAL:$1|page|pages}} below.",
+	"wikidebates-rename-title-intro": "You can also rename the displayed title in the {{PLURAL:$1|page|pages}} below:",
 	"wikidebates-rename-title-occurrences": "($1 occurrences)",
 	"wikidebates-rename-title-skip": "Skip",
 	"wikidebates-rename-title-invalid": "This proposal is no longer available or could not be validated. No update was performed.",

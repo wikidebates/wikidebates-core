@@ -42,17 +42,20 @@ final class ArgumentTitleUpdate {
 			if ( $root['name'] !== $map['parentTemplate'] || count( $indexes ) !== 1 ) {
 				continue;
 			}
-			$index = $indexes[0];
+			$index = array_key_first( $indexes );
 			$part = $parts[$index];
-			$eq = TemplateSyntax::equalsOffset( $part );
+			$eq = $indexes[$index];
 			$value = substr( $part, $eq + 1 );
 			$children = TemplateSyntax::literalTemplates( $value );
 			if ( $children === null ) {
 				continue;
 			}
 			$changedBefore = $result['changed'];
-			// Work backwards so offsets of earlier templates remain valid.
-			foreach ( array_reverse( $children ) as $child ) {
+			// Assemble only changed slices of the original field, once and in
+			// source order. The original offsets stay valid for every child.
+			$pieces = [];
+			$cursor = 0;
+			foreach ( $children as $child ) {
 				if ( $child['name'] !== $map['template'] ) {
 					continue;
 				}
@@ -63,14 +66,14 @@ final class ArgumentTitleUpdate {
 				if ( count( $pages ) !== 1 || count( $labels ) !== 1 ) {
 					continue;
 				}
-				$page = trim( substr( $childParts[$pages[0]],
-					TemplateSyntax::equalsOffset( $childParts[$pages[0]] ) + 1 ) );
+				$pageIndex = array_key_first( $pages );
+				$page = trim( substr( $childParts[$pageIndex], $pages[$pageIndex] + 1 ) );
 				if ( $page === '' || !self::safeLabel( $page ) || !$isTarget( $page ) ) {
 					continue;
 				}
-				$labelIndex = $labels[0];
+				$labelIndex = array_key_first( $labels );
 				$labelPart = $childParts[$labelIndex];
-				$labelEq = TemplateSyntax::equalsOffset( $labelPart );
+				$labelEq = $labels[$labelIndex];
 				$rawLabel = substr( $labelPart, $labelEq + 1 );
 				$label = trim( $rawLabel );
 				if ( $label !== $old ) {
@@ -83,14 +86,16 @@ final class ArgumentTitleUpdate {
 				$trailing = strlen( $rawLabel ) - strlen( rtrim( $rawLabel ) );
 				$childParts[$labelIndex] = substr( $labelPart, 0, $labelEq + 1 + $leading ) .
 					$new . ( $trailing ? substr( $rawLabel, -$trailing ) : '' );
-				$value = substr( $value, 0, $child['start'] ) .
-					implode( '|', $childParts ) . '}}' . substr( $value, $child['end'] );
+				$pieces[] = substr( $value, $cursor, $child['start'] - $cursor );
+				$pieces[] = implode( '|', $childParts ) . '}}';
+				$cursor = $child['end'];
 				$result['changed']++;
 			}
 			if ( $result['changed'] > $changedBefore ) {
 				$result['roles'][] = $role;
+				$pieces[] = substr( $value, $cursor );
+				$parts[$index] = substr( $part, 0, $eq + 1 ) . implode( '', $pieces );
 			}
-			$parts[$index] = substr( $part, 0, $eq + 1 ) . $value;
 		}
 		if ( $result['changed'] ) {
 			$result['text'] = implode( '|', $parts ) . '}}' . substr( $text, $root['end'] );
@@ -98,7 +103,12 @@ final class ArgumentTitleUpdate {
 		return $result;
 	}
 
-	/** Refuse dynamic or positional parameter names rather than guessing. */
+	/**
+	 * Refuse dynamic or positional names. Keep the validated equals offsets
+	 * so the caller need not scan any parameter value a second time.
+	 *
+	 * @return array<string,array<int,int>>|null
+	 */
 	private static function fields( array $parts ): ?array {
 		$fields = [];
 		foreach ( array_slice( $parts, 1, null, true ) as $index => $part ) {
@@ -110,7 +120,7 @@ final class ArgumentTitleUpdate {
 			if ( $name === '' || strpbrk( $name, '{}[]<>|' ) !== false ) {
 				return null;
 			}
-			$fields[$name][] = $index;
+			$fields[$name][$index] = $eq;
 		}
 		return $fields;
 	}

@@ -478,9 +478,16 @@ function fsArgumentMapRedirectCases(): void {
 	fsFlush();
 	foreach ($cases as [$page, $kind, $lang]) {
 		$html = $api($page, $current, $kind, $lang);
+		$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		// The formerly hidden redirect is public again and still points
+		// to the original destination. Only that alias should be bold.
+		same(1, substr_count($literal, '<b>' . $current . '</b>'),
+			'Restored public redirect displays the current destination title');
 		check(str_contains($html, '<b>Current label</b>') &&
-			!str_contains(html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'), '<b>' . $current . '</b>') &&
-			str_contains($html, '>First alias label</a>') && str_contains($html, '>' . $alias . '</a>'),
+			!str_contains($html, '>Hidden alias label</a>') &&
+			str_contains($html, '>First alias label</a>') &&
+			str_contains($html, '>Second alias label</a>') &&
+			str_contains($html, '>' . $alias . '</a>'),
 			'Redirect retargeted away from current page becomes an ordinary link');
 		$html = $api($page, $other, $kind, $lang);
 		check(substr_count($html, '<b>' . $other . '</b>') === 4 &&

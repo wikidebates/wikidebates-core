@@ -296,8 +296,8 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
 	$formNode = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 );
 	$heading = $lang === 'fr' ? 'Renommer le titre affiché dans les pages parentes' : 'Rename the displayed title in parent pages';
-	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous.' :
-		'You can also rename the displayed title in the pages below.';
+	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous :' :
+		'You can also rename the displayed title in the pages below:';
 	ensure( $formNode && str_contains( $formNode->textContent, $heading ) &&
 		str_contains( $formNode->textContent, $intro ), 'Compact proposal uses the requested heading and plural introduction' );
 	ensure( !str_contains( $formNode->textContent, $oldName ) &&
@@ -426,6 +426,10 @@ try {
 	$successDom = document( $successMoved['body'] );
 	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
 		'One eligible parent needs no select-all control' );
+	$singleIntro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans la page ci-dessous :' :
+		'You can also rename the displayed title in the page below:';
+	ensure( str_contains( $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->textContent, $singleIntro ),
+		'Compact singular introduction uses locale-correct colon spacing' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );
 	ensure( !isset( $successValues['argument'] ), 'The moved argument is not offered for editing' );
 	$successAction = $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
