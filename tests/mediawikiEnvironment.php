@@ -97,6 +97,22 @@ function wikidebatesTestConfig($settings): void {
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
+	if (defined('WD_TEST_MAP_PERFORMANCE')) {
+		$socket = getenv('WD_MAP_PERF_REDIS_SOCKET');
+		if (getenv('WD_MAP_PERF_DISPOSABLE') !== '1' || !$socket ||
+			!str_starts_with(dirname($socket), '/tmp/wd-map-perf.') ||
+			basename($socket) !== 'redis.sock' || is_link($socket) || filetype($socket) !== 'socket') {
+			throw new RuntimeException('Map benchmarks require a private disposable Redis socket');
+		}
+		$settings->overrideConfigValues([
+			'MainCacheType' => 'wd-map-perf',
+			'ParserCacheType' => 'wd-map-perf',
+			'ObjectCaches' => \MediaWiki\MainConfigSchema::ObjectCaches['default'] + [
+				'wd-map-perf' => ['class' => \Wikimedia\ObjectCache\RedisBagOStuff::class,
+					'servers' => [$socket], 'persistent' => false, 'automaticFailover' => false]
+			]
+		]);
+	}
 	if (defined('WD_FULLSTACK_TEST')) {
 		// These paths always belong to the new temporary SQLite installation above.
 		$GLOBALS['smwgConfigFileDir'] = $temporary;
