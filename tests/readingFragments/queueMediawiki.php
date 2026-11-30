@@ -8,6 +8,7 @@ if (!$root || !is_file($root . '/.wikidebates-minerva-lab') ||
 }
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/legacyJournalFixture.php';
 define('MEDIAWIKI', true);
 define('MW_ENTRY_POINT', 'cli');
 define('MW_INSTALL_PATH', $root . '/mediawiki');
@@ -66,7 +67,8 @@ if ($mode === 'initial') {
 if ($mode === 'after-template') {
 	// Seed a historical record in this disposable wiki, then execute the real
 	// maintenance command in an independent process using the same journal.
-	$queue->enqueueInvalidation($argumentId['pageId'], $argumentId['revisionId'], '20261122180000');
+	writeLegacyJournalFixture($root . '/state/preparation-queue', WikiMap::getCurrentWikiId(),
+		$argumentId['pageId'], $argumentId['revisionId']);
 	$before = $queue->pending(1000);
 	$conf = $root . '/empty-queue-inspector.php';
 	file_put_contents($conf, '<?php');

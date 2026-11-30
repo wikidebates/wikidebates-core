@@ -1,6 +1,7 @@
 <?php
 
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationQueue.php';
+require __DIR__ . '/legacyJournalFixture.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
@@ -163,45 +164,41 @@ try {
 	$check($superseded['state'] === 'superseded', 'Superseded snapshot is skipped');
 
 	$queue->enqueue(18, 700);
-	$oldSemantic = $queue->current(18);
-	$semanticMutation = $coordinator->process($oldSemantic,
+	$oldDirect = $queue->current(18);
+	$legacyMutation = $coordinator->process($oldDirect,
 		static fn(int $id): ?int => 700,
-		static function (string $phase, int $id) use ($queue): array {
+		static function (string $phase, int $id) use ($root): array {
 			if ($phase === 'vector') {
-				// SMW changed a parent relationship, but this page was not edited.
-				$queue->enqueueInvalidation($id, 700, '20261122140001');
+				// Simulate a leftover older process publishing the historical format.
+				writeLegacyJournalFixture($root, 'fr', $id, 700);
 			}
 			return ['ok' => true, 'status' => 'CREATED'];
 		});
-	$check($semanticMutation['state'] !== 'acknowledged' &&
-		count($semanticMutation['phases']) === 1 &&
+	$check($legacyMutation['state'] !== 'acknowledged' &&
+		count($legacyMutation['phases']) === 1 &&
 		$queue->current(18)['revisionId'] === 700 &&
-		$queue->current(18)['generation'] !== $oldSemantic['generation'],
-		'Same-revision semantic mutation survives a concurrent renderer');
-	$blockedSemantic = $coordinator->process($queue->current(18),
-		static fn(int $id): ?int => 700,
-		static function (): never {
-			throw new RuntimeException('Blocked semantic page was rendered before deferred touch');
-		});
-	$check($blockedSemantic['state'] === 'awaiting-deferred-touch' &&
-		$queue->current(18)['ready'] === false,
-		'Pending deferred invalidation cannot start any cache renderer');
-	$check(!in_array(18, array_column($queue->pending(100, true), 'pageId'), true),
-		'Legacy indirect-SMW requests cannot trigger direct-edit cache preparation');
-	$check(in_array(18, array_column($queue->pending(100), 'pageId'), true),
-		'Historic requests remain inspectable without being executed');
-
-	$pendingSemantic = $queue->current(18);
-	$check(!$queue->confirmTouched(18, 700, $pendingSemantic['generation'], '20261122140000'),
-		'Touch prior to the scheduled primary barrier cannot release this page');
-	$check($queue->confirmTouched(18, 700, $pendingSemantic['generation'], '20261122140001'),
-		'After completed deferred touch, the exact semantic generation becomes ready');
-
-	$semanticRetry = $coordinator->process($queue->current(18),
-		static fn(int $id): ?int => 700, $prepare);
-	$check($semanticRetry['state'] === 'acknowledged' && $queue->current(18) === null,
-		'The refreshed semantic generation is prepared and acknowledged on retry');
-
+		$queue->current(18)['generation'] !== $oldDirect['generation'],
+		'A replaced generation still fences an in-flight renderer');
+	foreach ([false, true] as $ready) {
+		$legacy = writeLegacyJournalFixture($root, 'fr', 18, 700, $ready);
+		$rejected = $coordinator->process($legacy,
+			static fn(int $id): ?int => 700,
+			static function (): never {
+				throw new RuntimeException('Retired record must not trigger rendering');
+			});
+		$check($rejected['state'] === 'retired-semantic-record' &&
+			$rejected['phases'] === [] && $queue->current(18) === $legacy,
+			'Both historical states remain untouched and cannot start queue preparation');
+		$check(!in_array(18, array_column($queue->pending(100, true), 'pageId'), true),
+			'Direct-edit preparation excludes retired journals');
+		$check(in_array(18, array_column($queue->pending(100), 'pageId'), true),
+			'Inspection still sees retired journals');
+	}
+	$queue->enqueue(18, 701);
+	$normalRetry = $coordinator->process($queue->current(18),
+		static fn(int $id): ?int => 701, $prepare);
+	$check($normalRetry['state'] === 'acknowledged' && $queue->current(18) === null,
+		'A subsequent direct edit follows the normal preparation path');
 
 	// A page can lose public-read access, have a revision suppressed, or be
 	// moved without changing its page_latest. The independent primary/ACL

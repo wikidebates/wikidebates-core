@@ -1,6 +1,7 @@
 <?php
 
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationQueue.php';
+require __DIR__ . '/legacyJournalFixture.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 
@@ -77,47 +78,13 @@ try {
 	$throws(static fn() => new CachePreparationQueue($root, ''),
 		'Missing wiki identity is rejected');
 
-	$beforeSemantic = $fr->current(42);
-	$touchTarget = '20261122130001';
-	$firstBarrier = $fr->enqueueInvalidation(42, 101, $touchTarget);
-	$afterSemantic = $fr->current(42);
-	$check($afterSemantic['schema'] === 3 && !$afterSemantic['ready'] &&
-		$afterSemantic['generation'] === $firstBarrier,
-		'Semantic invalidation remains blocked until deferred page_touched completes');
-	$check(!$fr->acknowledge(42, 101, $firstBarrier),
-		'No worker can acknowledge a blocked semantic request');
-	$check(!$fr->confirmTouched(42, 101, $firstBarrier, '20261122130000'),
-		'Primary page_touched older than target cannot open the barrier');
-	$check($fr->confirmTouched(42, 101, $firstBarrier, $touchTarget) &&
-		$fr->current(42)['ready'],
-		'Observed primary page_touched opens only the verified generation');
-	$check($afterSemantic['revisionId'] === 101 &&
-		$afterSemantic['generation'] !== $beforeSemantic['generation'],
-		'Semantic change supersedes pending work at the same page revision');
-	$check(!$fr->acknowledge(42, 101, $beforeSemantic['generation']),
-		'Worker cannot erase a same-revision semantic event with an obsolete generation');
-	$check(!$fr->acknowledge(42, 101),
-		'Schema-2 records cannot be acknowledged by legacy revision-only consumers');
-	$check(!$fr->enqueue(42, 101) &&
-		$fr->current(42)['generation'] === $afterSemantic['generation'],
-		'Duplicate direct hooks do not erase a pending semantic invalidation');
-	$nextBarrier = $fr->enqueueInvalidation(42, 99, '20261122130002');
-	$afterOlderSemantic = $fr->current(42);
-	$check(!$fr->confirmTouched(42, 101, $firstBarrier, '20261122140000') &&
-		!$fr->acknowledge(42, 101, $nextBarrier),
-		'Stale callbacks cannot release another blocked same-revision invalidation');
-	$check($fr->confirmTouched(42, 101, $nextBarrier, '20261122130002'),
-		'Only the newest pending semantic generation becomes available');
-	$check($afterOlderSemantic['revisionId'] === 101 &&
-		$afterOlderSemantic['generation'] !== $afterSemantic['generation'],
-		'A delayed SMW event preserves a newer direct revision while fencing work again');
-
-	$check($fr->acknowledge(42, 101, $afterOlderSemantic['generation']),
-		'Worker removes exactly the prepared revision and generation');
+	$direct = $fr->current(42);
+	$check(!$fr->acknowledge(42, 101), 'Schema 2 still requires its exact generation');
+	$check(!$fr->acknowledge(42, 101, str_repeat('a', 32)), 'Wrong generation cannot acknowledge a direct edit');
+	$check($fr->acknowledge(42, 101, $direct['generation']), 'Exact direct edit is acknowledged');
 	$check($fr->current(42) === null && count($fr->pending()) === 1,
 		'Completed page disappears and other pages remain queued');
-	$check(!$fr->acknowledge(42, 101, $afterOlderSemantic['generation']),
-		'Acknowledging the same generation twice has no effect');
+	$check(!$fr->acknowledge(42, 101, $direct['generation']), 'Repeated acknowledgement is harmless');
 
 	// Legacy schema-1 files remain readable and can be acknowledged without a token.
 	$legacyPath = $root . '/' . hash('sha256', 'fr') . '/51.json';
@@ -128,44 +95,17 @@ try {
 		'Existing schema-1 records can be drained during migration');
 	$check($fr->enqueue(51, 1001) && $fr->current(51)['schema'] === 2,
 		'Next edit upgrades legacy records to generation-fenced schema 2');
-	$fr->enqueueInvalidation(51, 1001, '20261122150000');
-	$check($fr->enqueue(51, 1002) &&
-		!$fr->confirmTouched(51, 1001, $fr->current(51)['generation'], '20261122160000'),
-		'A newer direct edit can supersede an in-flight deferred callback');
-
-
-	// Manual recovery never sets a stale generation ready. It atomically renews
-	// only the exact blocked schema-3 entry, with a strictly advancing touch.
-	$beforeRetry = $fr->enqueueInvalidation(61, 701, '20261122170000');
-	$check($fr->retryBlockedInvalidation(61, 702, $beforeRetry, '20261122170001') === null,
-		'Wrong revision cannot replace a blocked semantic generation');
-	$check($fr->retryBlockedInvalidation(61, 701, str_repeat('a', 32),
-		'20261122170001') === null,
-		'Wrong generation cannot replace a blocked semantic request');
-	$throws(static fn() => $fr->retryBlockedInvalidation(61, 701, $beforeRetry,
-		'20261122170000'), 'Recovery timestamp must advance the old touch barrier');
-	$afterRetry = $fr->retryBlockedInvalidation(61, 701, $beforeRetry, '20261122170002');
-	$check(is_string($afterRetry) && $afterRetry !== $beforeRetry &&
-		!$fr->current(61)['ready'] &&
-		$fr->current(61)['touchAfter'] === '20261122170002',
-		'Manual retry renews exactly the blocked generation without opening it');
-	$check(!$fr->confirmTouched(61, 701, $beforeRetry, '20261122180000') &&
-		!$fr->acknowledge(61, 701, $afterRetry),
-		'Late original callback and early worker cannot clear the replacement');
-	$check($fr->retryBlockedInvalidation(61, 701, $beforeRetry,
-		'20261122170003') === null,
-		'A second operator with a stale snapshot cannot overwrite new recovery work');
-	$check($fr->confirmTouched(61, 701, $afterRetry, '20261122170002') &&
-		$fr->retryBlockedInvalidation(61, 701, $afterRetry, '20261122170003') === null,
-		'Ready requests cannot be sent through manual recovery again');
-	$check($fr->acknowledge(61, 701, $afterRetry),
-		'Only the confirmed replacement generation is acknowledgeable');
-	$fr->enqueueInvalidation(62, 702, '20261122180000');
-	$third = $fr->current(62)['generation'];
-	$fr->enqueue(62, 703);
-	$check($fr->retryBlockedInvalidation(62, 702, $third, '20261122180001') === null &&
-		$fr->current(62)['revisionId'] === 703,
-		'A direct edit preserves its newer revision against manual recovery');
+	foreach ([false, true] as $ready) {
+		$legacy = writeLegacyJournalFixture($root, 'fr', 51, 1001, $ready);
+		$check(!$fr->acknowledge(51, 1001, $legacy['generation']),
+			'Neither ready nor blocked retired records can be acknowledged');
+		$check(!$fr->enqueue(51, 1000) && !$fr->enqueue(51, 1001) && $fr->current(51) === $legacy,
+			'Duplicate and stale edits cannot erase retired records');
+		$check($fr->enqueue(51, 1002) && $fr->current(51)['schema'] === 2,
+			'A strictly newer direct revision replaces a retired record');
+		$check(!$fr->acknowledge(51, 1002, $legacy['generation']),
+			'Old generation cannot erase the newer direct revision');
+	}
 
 	// An exhaustive summary is independent of the bounded pending-page sample.
 	$summaryQueue = new CachePreparationQueue($root, 'summary');
@@ -174,10 +114,8 @@ try {
 	$check($summaryQueue->summary() === $emptySummary, 'A missing wiki directory has an empty journal');
 	$summaryQueue->enqueue(1, 100);
 	$summaryQueue->enqueue(2, 200);
-	$summaryQueue->enqueueInvalidation(3, 300, '20261122180000');
-	$readyGeneration = $summaryQueue->enqueueInvalidation(4, 400, '20261122180000');
-	$check($summaryQueue->confirmTouched(4, 400, $readyGeneration, '20261122180000'),
-		'Fixture contains a ready legacy entry');
+	writeLegacyJournalFixture($root, 'summary', 3, 300);
+	writeLegacyJournalFixture($root, 'summary', 4, 400, true);
 	$summaryRoot = $root . '/' . hash('sha256', 'summary');
 	file_put_contents($summaryRoot . '/5.json', json_encode([
 		'schema' => 1, 'pageId' => 5, 'revisionId' => 500, 'queuedAt' => 1
