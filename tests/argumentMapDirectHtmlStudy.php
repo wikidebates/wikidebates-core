@@ -4,26 +4,32 @@
  * Disposable experiment, not an API or parser hook. Compare the same native
  * list reader and contextualization, varying only the final rendering.
  */
-use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
+use MediaWiki\Extension\DebatePHP\ArgumentMapHtml;
 use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
-use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
-use MediaWiki\Html\Html;
-use MediaWiki\HookContainer\HookRunner;
-use MediaWiki\Parser\Sanitizer;
-use UtfNormal\Validator;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\Parser;
 use MediaWiki\Title\Title;
 
-function perfMapApiHtml(string $page, string $source, string $mode, string $lang, bool $direct): string {
+function perfMapApiHtml(string $page, string $source, string $mode, string $lang, bool $direct,
+	?bool $expectedDirect = null): string {
 	$services = MediaWikiServices::getInstance();
-	$hook = $direct ? null : $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
-		static function($parser): void {
-			$parser->setFunctionHook('argumentmap', static function($parser, $frame, $nodes): array {
-				\MediaWiki\Extension\DebatePHP\ArgumentMapHtml::disable($parser);
-				return ArgumentMap::render($parser, $frame, $nodes);
-			}, \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+	$usedDirect = null;
+	// Install the same instrumentation in both arms. This verifies that
+	// the candidate really used HTML, rather than silently using wikitext.
+	$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
+		static function($parser) use ($direct, &$usedDirect): void {
+			$parser->setFunctionHook('argumentmap', static function($parser, $frame, $nodes) use ($direct, &$usedDirect): array {
+				$apiParser = ArgumentMapHtml::isEnabled($parser);
+				if (!$direct && $apiParser) {
+					ArgumentMapHtml::disable($parser);
+				}
+				$result = ArgumentMap::render($parser, $frame, $nodes);
+				if ($apiParser) {
+					$usedDirect = $result['isHTML'];
+				}
+				return $result;
+			}, Parser::SFH_OBJECT_ARGS);
 		});
 	try {
 		$api = new \MediaWiki\Api\ApiMain(new \MediaWiki\Request\FauxRequest([
@@ -33,16 +39,15 @@ function perfMapApiHtml(string $page, string $source, string $mode, string $lang
 		$api->execute();
 		$response = $api->getResult()->getResultData([], ['Strip' => 'all']);
 		json_encode($response, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+		same($expectedDirect ?? $direct, $usedDirect, 'Measured API used the expected rendering path: ' . $page);
 		return $response['wikidebatesargumentmap']['html'];
 	} finally {
-		if ($hook !== null) {
-			\Wikimedia\ScopedCallback::consume($hook);
-		}
+		\Wikimedia\ScopedCallback::consume($hook);
 	}
 }
 
-function perfDirectMap(string $page, string $source, string $mode, string $lang): string {
-	return perfMapApiHtml($page, $source, $mode, $lang, true);
+function perfDirectMap(string $page, string $source, string $mode, string $lang, bool $expectedDirect = true): string {
+	return perfMapApiHtml($page, $source, $mode, $lang, true, $expectedDirect);
 }
 
 function perfParserMap(string $page, string $source, string $mode, string $lang): string {
@@ -166,15 +171,16 @@ function perfDirectMapLabelCases(string $kind, string $lang): void {
 		$source = $mode === 'full' ? '' : $target;
 		$parser = perfParserMap($page, $source, $mode, $lang);
 		$direct = perfDirectMap($page, $source, $mode, $lang);
-		check(is_string($direct), 'Plain special-character fixture is eligible');
-		$equal = fsArgumentMapDom($parser) === fsArgumentMapDom($direct);
+		same(fsArgumentMapDom($parser), fsArgumentMapDom($direct), 'Special-character map DOM agrees');
+		same(fsArgumentMapDom(perfParserMap($empty, $source, $mode, $lang)),
+			fsArgumentMapDom(perfDirectMap($empty, $source, $mode, $lang)), 'Empty map DOM agrees');
+		$complex = perfDirectMap($marked, $source, $mode, $lang, false);
+		same(fsArgumentMapDom(perfParserMap($marked, $source, $mode, $lang)),
+			fsArgumentMapDom($complex), 'Wiki-markup map DOM agrees');
+		check(str_contains($complex, '<i>libellé</i>'), 'Wiki markup is preserved');
 		echo 'WD_MAP_DIRECT_LABEL_CASE ' . json_encode([
-			'lang' => $lang, 'kind' => $kind, 'mode' => $mode, 'plain_dom_equal' => $equal,
-			'empty_dom_equal' => fsArgumentMapDom(perfParserMap($empty, $source, $mode, $lang)) ===
-				fsArgumentMapDom(perfDirectMap($empty, $source, $mode, $lang)),
-			'complex_dom_equal' => fsArgumentMapDom(perfDirectMap($marked, $source, $mode, $lang)) ===
-				fsArgumentMapDom(perfParserMap($marked, $source, $mode, $lang)),
-			'complex_parser_preserved' => str_contains(perfDirectMap($marked, $source, $mode, $lang), '<i>libellé</i>')
+			'lang' => $lang, 'kind' => $kind, 'mode' => $mode, 'plain_dom_equal' => true,
+			'empty_dom_equal' => true, 'complex_dom_equal' => true, 'complex_parser_preserved' => true
 		], JSON_THROW_ON_ERROR) . "\n";
 	}
 }

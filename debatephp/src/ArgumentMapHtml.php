@@ -128,10 +128,8 @@ final class ArgumentMapHtml {
 		$renderer = $parser->getLinkRenderer();
 		$classes = [];
 		$pagemap = [];
-		$ids = [];
 		foreach ($unique as $key => $title) {
 			$id = $linkCache->getGoodLinkID((string)$key);
-			$ids[$key] = $id;
 			if ($title->isAlwaysKnown()) {
 				$classes[$key] = '';
 			} elseif ($id) {

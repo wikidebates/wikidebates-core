@@ -329,3 +329,8 @@ maintenant deux appels du même vrai endpoint, avec désactivation de ce
 marquage uniquement dans le banc de tests. Les contrats DOM remplacent la
 comparaison octet par octet pour le nouveau transport, tout en conservant
 les vérifications de stabilité HTML dans une même version.
+
+Les mesures vérifient explicitement le drapeau isHTML du callback réel :
+aucun résultat rapide n'est accepté si le chemin classique a été utilisé.
+Les tests de régression de l'API couvrent aussi les cartes sans projection,
+les incompatibilités de langue/type, les cartes incorporées et GetLinkColours.

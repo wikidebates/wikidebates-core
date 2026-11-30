@@ -15,6 +15,7 @@ function fsArgumentMapCases(): void {
 	fsRetiredArgumentMapFixtures();
 	fsNativeArgumentMapCases();
 	fsArgumentMapRedirectCases();
+	fsArgumentMapHtmlApiCases();
 	fsArgumentMapBatchIdentityCases();
 	fsNativeArgumentMapBenchmark();
 }
@@ -628,4 +629,102 @@ function fsArgumentMapBatchIdentityCases(): void {
 		], JSON_THROW_ON_ERROR) . "\n";
 	}
 	echo "OK: batched PRIMARY identity parity, missing, masked, duplicates and revision changes\n";
+}
+
+
+/** Verify the actual installed API specializes only the eligible content. */
+function fsArgumentMapHtmlApiCases(): void {
+	$services = MediaWikiServices::getInstance();
+	$target = 'WD HTML map target';
+	$other = 'WD HTML map other';
+	$page = 'WD HTML map plain';
+	$complex = 'WD HTML map with formatting';
+	$empty = 'WD HTML map empty';
+	fsSave($target, 'Public source');
+	fsSave($other, 'Public other');
+	fsSave($page, '{{#debate:render|lang=en|pro-arguments=' .
+		$target . '⟬Plain label⟬⟭' . $other . '⟬Other label⟬⟭}}');
+	fsSave($complex, '{{#debate:render|lang=en|pro-arguments=' .
+		$target . "⟬An ''italic'' label⟬⟭}}");
+	fsSave($empty, '{{#debate:render|lang=en}}');
+	fsFlush();
+
+	$seen = [];
+	$forceClassic = false;
+	$hooks = $services->getHookContainer();
+	$observer = $hooks->scopedRegister('ParserFirstCallInit',
+		static function($parser) use (&$seen, &$forceClassic): void {
+			$parser->setFunctionHook('argumentmap', static function($parser, $frame, $nodes) use (&$seen, &$forceClassic): array {
+				$api = \MediaWiki\Extension\DebatePHP\ArgumentMapHtml::isEnabled($parser);
+				if ($api && $forceClassic) {
+					\MediaWiki\Extension\DebatePHP\ArgumentMapHtml::disable($parser);
+				}
+				$result = \MediaWiki\Extension\DebatePHP\ArgumentMap::render($parser, $frame, $nodes);
+				$seen[] = [$api, $result['isHTML']];
+				return $result;
+			}, \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		});
+	$call = static function(string $page, string $source, string $mode, string $lang = 'en'): string {
+		$api = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap', 'page' => $page,
+			'source' => $source, 'mode' => $mode, 'lang' => $lang, 'formatversion' => 2], false));
+		$api->execute();
+		$html = $api->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? null;
+		check(is_string($html), 'Installed map API returns HTML');
+		return $html;
+	};
+	try {
+		foreach ([
+			[$page, '', 'full', 'en', true],
+			[$page, $target, 'debate', 'en', true],
+			[$page, 'WD HTML map missing', 'debate', 'en', true],
+			[$empty, '', 'full', 'en', true],
+			[$complex, '', 'full', 'en', false],
+			[$complex, $target, 'debate', 'en', false],
+			[$page, $target, 'argument', 'en', false],
+			[$page, $target, 'debate', 'fr', false],
+			['WD HTML map nonexistent', '', 'full', 'en', false]
+		] as [$subject, $source, $mode, $lang, $expected]) {
+			$seen = [];
+			$forceClassic = false;
+			$html = $call($subject, $source, $mode, $lang);
+			same([[true, $expected]], $seen, 'Installed endpoint chose the expected path');
+			$seen = [];
+			$forceClassic = true;
+			$classic = $call($subject, $source, $mode, $lang);
+			same([[true, false]], $seen, 'Same API can be measured with classic renderer');
+			same(fsArgumentMapDom($classic), fsArgumentMapDom($html), 'Complete DOM preserved for both API paths');
+			$forceClassic = false;
+		}
+
+		// In an article or generic parse, no parser is marked for the HTML
+		// specialization. Retain the original wikitext/link dependencies.
+		$seen = [];
+		$services->getParserFactory()->create()->parse(
+			'{{#argumentmap:render|' . rawurlencode($page) . '||encoding=uri|lang=en}}',
+			Title::newFromText('WD HTML map embedded caller'), ParserOptions::newFromAnon());
+		same([[false, false]], $seen, 'Embedded map stays on the ordinary parser path');
+
+		// Real local link-colour hooks must affect the fast path as well.
+		$colours = $hooks->scopedRegister('GetLinkColours', static function($ids, &$classes, $title): bool {
+			foreach ($ids as $key) {
+				if ($key === 'WD_HTML_map_other') {
+					$classes[$key] = 'wd-map-colour-test';
+				}
+			}
+			return true;
+		});
+		try {
+			$forceClassic = false;
+			$coloured = $call($page, $target, 'debate');
+			check(str_contains($coloured, 'wd-map-colour-test'), 'Fast path invokes link-colour hook');
+			$forceClassic = true;
+			same(fsArgumentMapDom($call($page, $target, 'debate')), fsArgumentMapDom($coloured),
+				'Link-colour hook gives the same result in both paths');
+		} finally {
+			ScopedCallback::consume($colours);
+		}
+	} finally {
+		ScopedCallback::consume($observer);
+	}
+	echo "OK: typed API direct rendering, wiki-markup dispatch, empty/mismatched/missing maps, embedded path and link colours\n";
 }
