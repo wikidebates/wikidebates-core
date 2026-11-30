@@ -6,7 +6,7 @@ use MediaWiki\MediaWikiServices;
 
 class ReadingHooks {
 	public static bool $warming = false;
-	private static array $pending = [];
+	private static ?\WeakMap $pending = null;
 	/** Temporary OutputPage-scoped candidates, discarded with the OutputPage itself. */
 	private static ?\WeakMap $parserOutputs = null;
 
@@ -50,6 +50,8 @@ class ReadingHooks {
 
 	/** Opportunistic extraction while an ordinary file-cacheable view is rendered. */
 	public static function onBeforePageDisplay($out, $skin): void {
+		$candidates = self::$parserOutputs[$out] ?? [];
+		if (!$candidates) { return; }
 		$context = $out->getContext();
 		$request = $context->getRequest();
 		if (!$context->getConfig()->get('WikidebatesReadingFragments') ||
@@ -65,16 +67,18 @@ class ReadingHooks {
 			// ordinary debates when their ParserOutput already tells us so.
 			if (!$title || !$title->canExist() || $title->getNamespace() !== NS_MAIN) { return; }
 			$categoryKey = ArgumentCategory::dbKey($context->getConfig());
-			$page = $services->getWikiPageFactory()->newFromTitle($title);
-			$touched = $page->getTouched();
-			$revision = (int)$page->getLatest();
+			$page = null;
 			$po = null;
-			foreach (self::$parserOutputs[$out] ?? [] as $candidate) {
-				// ParserOutput::getCategoryNames() is available on MW 1.43.
-				// Use its existing parsed categories, avoiding any extra SQL/parse.
-				if ($candidate->getCacheRevisionId() === $revision && $candidate->isCacheable() &&
-					!$candidate->expired($touched) &&
-					in_array($categoryKey, $candidate->getCategoryNames(), true)) {
+			foreach ($candidates as $candidate) {
+				// Check already-parsed categories before loading any page metadata.
+				if (!$candidate->isCacheable() ||
+					!in_array($categoryKey, $candidate->getCategoryNames(), true)) { continue; }
+				if ($page === null) {
+					$page = $services->getWikiPageFactory()->newFromTitle($title);
+					$touched = $page->getTouched();
+					$revision = (int)$page->getLatest();
+				}
+				if ($candidate->getCacheRevisionId() === $revision && !$candidate->expired($touched)) {
 					$po = $candidate;
 					break;
 				}
@@ -82,15 +86,17 @@ class ReadingHooks {
 			if (!$po) { return; }
 			$expires = (int)wfTimestamp(TS_UNIX, $po->getCacheTime()) + $po->getCacheExpiry();
 			$html = $out->getHTML();
-			$generation = FragmentService::store()->read($out->getTitle()->getPrefixedDBkey(), '', [])['generation'];
-			self::$pending[spl_object_id($out)] = [$html, $expires, $revision, $touched, $generation];
+			$generation = FragmentService::store()->generation($title->getPrefixedDBkey());
+			self::$pending ??= new \WeakMap();
+			self::$pending[$out] = [$html, $expires, $revision, $touched, $generation];
 		} catch (\Throwable $e) { FragmentService::log($e); }
 	}
 
 	public static function onAfterFinalPageOutput($out): void {
-		$key = spl_object_id($out);
-		$data = self::$pending[$key] ?? null;
-		unset(self::$pending[$key]);
+		$data = self::$pending[$out] ?? null;
+		if (self::$pending !== null && isset(self::$pending[$out])) {
+			unset(self::$pending[$out]);
+		}
 		if (self::$parserOutputs !== null && isset(self::$parserOutputs[$out])) {
 			unset(self::$parserOutputs[$out]);
 		}
