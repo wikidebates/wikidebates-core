@@ -169,3 +169,42 @@ CLI ne représentent pas nécessairement le backend ou les coûts FPM.
 Ne pas ajouter de cache de production uniquement sur la base d'un
 HIT rapide : considérer aussi le taux de HIT réel, les MISS et les
 coûts/risques d'invalidation.
+
+## Remplacement du stockage SMW (30 novembre 2026)
+
+Les sections historiques ci-dessus documentent les étapes déjà dépassées.
+Le lecteur de production utilise maintenant ArgumentMapProjection et
+ArgumentMapCache (WAN/Redis, avec réutilisation éventuelle de ParserOutput),
+sans repli SMW. Le lecteur historique est chargé exclusivement par les
+tests comparatifs. Les sept exceptions françaises ont été réexaminées
+après nettoyage ciblé des marques U+200E en bordure de titre : cinq
+correspondances exactes et deux listes équivalentes, avec carte strictement
+identique. Les 30 570 observations historiques sont ainsi couvertes par
+les deux campagnes successives (pas un instantané atomique).
+
+Les modèles FR Résultat de recherche et Carte des arguments doivent
+produire une enveloppe hover-map. Débat répertorié appelle déjà le second
+modèle : conserver son comptage et ses variables. Les attributs contextuels
+restent data-argument/data-debate, encodés en QUERY. L'ancien paramètre de
+position n'est pas consommé par le JavaScript natif. Vérifier les pages
+transcluant ces modèles et le HTML Vector après modification. Un compteur
+de transclusions nul ne suffit pas à exclure un consommateur dynamique.
+
+Le nouveau BenchmarkArgumentMap mesure le vrai lecteur natif :
+
+```bash
+php maintenance/run.php Wikidebates:BenchmarkArgumentMap --wiki=fr --limit=100 --rounds=5
+```
+
+Les origines WAN, ParserCache et projection sont mesurées séparément.
+La première lecture n'est pas nécessairement froide. Le script ne purge
+aucun cache de production et peut réchauffer ses entrées normales ; il
+n'exécute pas de mise à jour sémantique lui-même. D'autres fonctions de
+parseur peuvent s'exécuter sur un MISS. Les résultats CLI ne sont pas
+des mesures HTTP/FPM. Les anciens paramètres de lecture SMW
+(--cache-probe, --report-ineligible) ne font plus partie de cette commande.
+
+Ne supprimer les annotations redondantes qu'après validation des
+consommateurs restants et adaptation explicite des contrats de régression :
+seules les cinq familles de propriétés Text peuvent disparaître, jamais les
+relations Page. Aucun effacement de valeurs stockées dans cette étape.

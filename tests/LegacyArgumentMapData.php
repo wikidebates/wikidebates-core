@@ -9,7 +9,7 @@ use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
 use SMW\Services\ServicesFactory;
 
-/** Source-independent map reads with a conservative, guarded direct path. */
+/** Historical SMW reader, available exclusively to isolated comparison tests. */
 final class ArgumentMapData {
 	public static function read(Title $title, array $properties): array {
 		return self::readDirect($title, $properties) ?? self::readQuery($title, $properties);

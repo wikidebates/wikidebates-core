@@ -8,6 +8,7 @@
 				"debatephp/src/NativeSemanticApi.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
+				"tests/LegacyArgumentMap*.php",
 				"tests/mediawikiEnvironment.php",
 				"tests/fullstackSupport.php",
 				"extension.json",
@@ -27,6 +28,7 @@
 				"debatephp/src/NativeSemanticApi.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
+				"tests/LegacyArgumentMap*.php",
 				"tests/mediawikiEnvironment.php",
 				"tests/fullstackSupport.php",
 				"extension.json",
@@ -68,7 +70,7 @@
 				},
 				{
 					"name": "Audit PHP syntax",
-					"run": "php -l debatephp/src/ArgumentMapData.php\nphp -l tests/fullstackArgumentMapCases.php\nphp -l maintenance/BenchmarkArgumentMap.php\nphp -l debatephp/src/EmptyParentQuery.php\nphp -l tests/fullstackParentQueryModern.php"
+					"run": "php -l tests/LegacyArgumentMapData.php\nphp -l tests/fullstackArgumentMapCases.php\nphp -l maintenance/BenchmarkArgumentMap.php\nphp -l debatephp/src/EmptyParentQuery.php\nphp -l tests/fullstackParentQueryModern.php"
 				},
 				{
 					"name": "MediaWiki 1.43.12",

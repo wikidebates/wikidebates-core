@@ -8,6 +8,8 @@ use MediaWiki\Parser\PPFrame;
 use MediaWiki\Title\Title;
 use UtfNormal\Validator;
 
+require_once __DIR__ . '/LegacyArgumentMapData.php';
+
 /** Frozen SMW reader used only by the isolated historical compatibility tests. */
 final class LegacyArgumentMap {
 	public static function render(Parser $parser, PPFrame $frame, array $nodes): array {

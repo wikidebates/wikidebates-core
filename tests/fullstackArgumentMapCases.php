@@ -25,6 +25,7 @@ function fsArgumentMapCases(): void {
 		ScopedCallback::consume($hook);
 	}
 	fsNativeArgumentMapCases();
+	fsNativeArgumentMapBenchmark();
 }
 
 /** Historical map HTML and SMW read experiments, isolated from production registration. */
@@ -597,4 +598,33 @@ function fsNativeArgumentMapCases(): void {
 	$invalid = $render('WD Map]] OR [[+', $existing, 'debate', 'en');
 	check(!str_contains($invalid, 'wk-arg-map'), 'Invalid title is rejected by the default hook');
 	echo "OK: installed native map hook and typed API, FR/EN, both kinds, encoded titles, duplicates, zero, redlinks and edits\n";
+}
+
+
+/** Real native reader benchmark: no forced purge and no semantic dependency. */
+function fsNativeArgumentMapBenchmark(): void {
+	require_once dirname(__DIR__) . '/maintenance/BenchmarkArgumentMap.php';
+	$title = Title::newFromText('WD native map + 100% debate en');
+	$before = fsStored($title->getPrefixedText());
+	$benchmark = new class extends BenchmarkArgumentMap {
+		public array $records = [];
+		protected function output($out, $channel = null) {
+			$this->records[] = json_decode(trim($out), true, 512, JSON_THROW_ON_ERROR);
+		}
+	};
+	$benchmark->loadParamsAndArgs('BenchmarkArgumentMap', [
+		'ids' => (string)$title->getArticleID(), 'limit' => 1, 'rounds' => 3
+	], []);
+	$benchmark->execute();
+	$summary = array_column($benchmark->records, null, 'type')['summary'];
+	same(1, $summary['pages'], 'Native benchmark selected the requested page');
+	same(0, $summary['errors'], 'Real native benchmark succeeds');
+	same(0, $summary['unstable_pages'], 'Stable native benchmark result');
+	same(3, array_sum($summary['read_origins']), 'All requested reads measured');
+	foreach (array_keys($summary['read_origins']) as $origin) {
+		check(in_array($origin, ['wan', 'parser-cache', 'projection'], true),
+			'Native benchmark measures a certified map, not the historical reader');
+	}
+	same($before, fsStored($title->getPrefixedText()), 'Benchmark leaves semantic data unchanged');
+	echo "OK: real native map benchmark\n";
 }
