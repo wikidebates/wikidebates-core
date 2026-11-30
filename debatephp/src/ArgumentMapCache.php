@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\DebatePHP;
 use MediaWiki\Content\TextContent;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\ParserCache;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Parser\ParserOutput;
@@ -23,7 +24,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * dynamic dependencies and exceptional source forms have been certified.
  */
 final class ArgumentMapCache {
-	private const FORMAT = 1;
+	private const FORMAT = 2;
 	private const MAX_TTL = 3600;
 	/** Request-local recursion guard, never shared across requests. */
 	private static array $building = [];
@@ -65,11 +66,37 @@ final class ArgumentMapCache {
 		return $fingerprints;
 	}
 
-	/** Remaining lifetime, not a fresh TTL on an older ParserOutput. */
-	private static function lifetime(ParserOutput $output): int {
-		$created = (int)wfTimestamp(TS_UNIX, $output->getCacheTime());
-		return max(0, min(self::MAX_TTL, $output->getCacheExpiry() -
-			max(0, MWTimestamp::time() - $created)));
+	/** Actual parser expiry, not a fresh TTL on an older ParserOutput. */
+	private static function validUntil(ParserOutput $output): int {
+		return (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
+	}
+
+	private static function result(Title $title, array $identity, array $value, string $origin): array {
+		return ['status' => 'candidate', 'data' => $value['data'], 'origin' => $origin,
+			'dependencies' => [[
+				'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(),
+				'page' => $identity['pageId'], 'revision' => $identity['revisionId']
+			], ...$value['dependencies']],
+			'ttl' => max(0, $value['validUntil'] - MWTimestamp::time())];
+	}
+
+	/**
+	 * A map embedded in another page is a transclusion dependency, not just
+	 * a link. Preserve the target and its template revisions in ParserOutput.
+	 * The compact cache's one-hour storage cap does not shorten page lifetime.
+	 */
+	public static function registerDependencies(Parser $parser, array $result): void {
+		if ($result['status'] !== 'candidate') {
+			throw new \InvalidArgumentException('Cannot register an uncertified map');
+		}
+		$output = $parser->getOutput();
+		foreach ($result['dependencies'] as $dependency) {
+			$title = Title::makeTitle($dependency['namespace'], $dependency['title']);
+			if (!$title->equals($parser->getTitle())) {
+				$output->addTemplate($title, $dependency['page'], $dependency['revision']);
+			}
+		}
+		$output->updateCacheExpiry($result['ttl']);
 	}
 
 	private function publish(Title $title, array $identity, string $key, ParserOutput $output, string $origin): array {
@@ -86,16 +113,19 @@ final class ArgumentMapCache {
 			return ['status' => 'dependency-or-identity-changed'];
 		}
 		$value = ['data' => $projection['data'], 'dependencies' => $dependencies,
-			'fingerprints' => $fingerprints];
-		$ttl = self::lifetime($output);
-		if ($ttl > 0) {
-			$this->cache->set($key, $value, $ttl);
+			'fingerprints' => $fingerprints, 'validUntil' => self::validUntil($output)];
+		$result = self::result($title, $identity, $value, $origin);
+		if ($result['ttl'] > 0) {
+			$this->cache->set($key, $value, min(self::MAX_TTL, $result['ttl']));
 		}
-		return ['status' => 'candidate', 'data' => $value['data'], 'origin' => $origin, 'cacheable' => $ttl > 0];
+		return $result;
 	}
 
 	/** A cold miss does not update SMW, page properties, links or ParserCache. */
 	public function read(Title $title): array {
+		if ($title->isExternal() || $title->getNamespace() < 0 || !$title->canExist()) {
+			return ['status' => 'invalid-title'];
+		}
 		$title = Title::makeTitle($title->getNamespace(), $title->getDBkey());
 		$identity = AnonymousCacheSafety::forTitle($title);
 		if (!$identity) {
@@ -108,8 +138,9 @@ final class ArgumentMapCache {
 		$cached = $this->cache->get($key);
 		if (is_array($cached)) {
 			$current = self::fingerprints($cached['dependencies']);
-			if ($current !== null && $current === $cached['fingerprints']) {
-				return ['status' => 'candidate', 'data' => $cached['data'], 'origin' => 'redis'];
+			if ($current !== null && $current === $cached['fingerprints'] &&
+				$cached['validUntil'] > MWTimestamp::time()) {
+				return self::result($title, $identity, $cached, 'wan');
 			}
 			$this->cache->delete($key, WANObjectCache::HOLDOFF_TTL_NONE);
 		}

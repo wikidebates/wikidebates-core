@@ -279,7 +279,7 @@ function fsArgumentMapCacheStudy(): array {
 				same($data, $native['data'], 'Native page projection matches source study');
 				$secondReader = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
 				$sharedNative = $secondReader->read($title);
-				same('redis', $sharedNative['origin'], 'Compact native cache serves an independent reader');
+				same('wan', $sharedNative['origin'], 'Compact native cache serves an independent reader');
 				same($data, $sharedNative['data'], 'Shared native cache retains exact ordered arguments');
 
 				$i18n = I18n::bundled();
@@ -296,7 +296,7 @@ function fsArgumentMapCacheStudy(): array {
 				];
 				$readers['native_wan_lists'] = static function() use ($secondReader, $title, $data) {
 					$result = $secondReader->read($title);
-					check($result['status'] === 'candidate' && $result['origin'] === 'redis' && $result['data'] === $data,
+					check($result['status'] === 'candidate' && $result['origin'] === 'wan' && $result['data'] === $data,
 						'Native reader measures a genuine shared compact cache hit');
 				};
 				if ($parserAvailable) {
@@ -355,7 +355,25 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	same('Original label', $first['data']['left'][0]['title'], 'Cold parse extracts the current title label');
 	same($before, fsStored($title->getPrefixedText()), 'Cold read leaves the stored SMW data unchanged');
 	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Cold read schedules no jobs');
-	same('redis', $cache->read($title)['origin'], 'Cold parse seeds compact shared cache');
+	same('wan', $cache->read($title)['origin'], 'Cold parse seeds compact shared cache');
+	$warm = $cache->read($title);
+	$consumer = $services->getParserFactory()->create();
+	$consumer->startExternalParse(Title::newFromText('WD FS native map cache consumer'), ParserOptions::newFromAnon(),
+		\MediaWiki\Parser\Parser::OT_HTML);
+	ArgumentMapCache::registerDependencies($consumer, $warm);
+	$dependencies = [];
+	foreach ($consumer->getOutput()->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+		$dependencies[$entry['link']->getNamespace()][$entry['link']->getDBkey()] =
+			[(int)$entry['pageid'], (int)$entry['revid']];
+	}
+	$subject = AnonymousCacheSafety::forTitle($title);
+	same([$subject['pageId'], $subject['revisionId']], $dependencies[NS_MAIN][$title->getDBkey()],
+		'Embedded map records the target revision as a transclusion dependency');
+	$templateTitle = Title::newFromText($template);
+	$templateIdentity = AnonymousCacheSafety::forTitle($templateTitle);
+	same([$templateIdentity['pageId'], $templateIdentity['revisionId']], $dependencies[NS_TEMPLATE][$templateTitle->getDBkey()],
+		'Embedded map propagates its template dependency');
+	same($warm['ttl'], $consumer->getOutput()->getCacheExpiry(), 'Embedded map cannot outlive its parser data');
 	$identity = AnonymousCacheSafety::forTitle($title);
 
 	fsSave($template, 'WD FS native map item⟬Changed label⟬⟭');
@@ -372,7 +390,7 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	$edited = $cache->read($title);
 	same('candidate', $edited['status'], 'New current revision can rebuild a native map');
 	same('Edited', $edited['data']['right'][0]['title'], 'New page revision is read instead of old cached content');
-	same('redis', $cache->read($title)['origin'], 'New revision is cached');
+	same('wan', $cache->read($title)['origin'], 'New revision is cached');
 	$identity = AnonymousCacheSafety::forTitle($title);
 	$db = $services->getConnectionProvider()->getPrimaryDatabase();
 	$visibility = static function(int $flags) use ($db, $identity): void {
@@ -388,6 +406,6 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	fsSave($title->getPrefixedText(), '#REDIRECT [[WD FS native map other]]');
 	fsFlush();
 	same('not-current-wikitext', $cache->read($title)['status'], 'Native cache does not resurrect a redirect');
-	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true,
+	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true, 'consumer_dependencies' => true,
 		'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true, 'redirect_replacement' => true];
 }
