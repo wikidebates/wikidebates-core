@@ -4,8 +4,6 @@
 
 	var W = window;
 	var D = document;
-	var $ = jQuery;
-	var $D = $( D );
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 
@@ -28,10 +26,6 @@
 	function loadOnce( key, moduleName ) {
 		if ( !WK.wkOnce( key ) ) return;
 		try { mw.loader.load( moduleName ); } catch ( e ) {}
-	}
-
-	function idle( fn ) {
-		return WK.wkIdle( fn );
 	}
 
 	function env() {
@@ -229,14 +223,6 @@
 		} );
 	}
 
-	function reinitTooltips( root ) {
-		idle( function () {
-			try {
-				if ( typeof WK.wkReinitSMWTooltips === 'function' ) WK.wkReinitSMWTooltips( root || D );
-			} catch ( e ) {}
-		} );
-	}
-
 	function preloadVE_Minerva() {
 		once( 'wk:minerva:common:ve-preload', function () {
 			var e = env();
@@ -309,22 +295,11 @@
 		} );
 	}
 
-	function bootAfterI18n() {
+	function init() {
 		if ( typeof WK.wkOnce === 'function' && !WK.wkOnce( 'wk:minerva:booted' ) ) return;
-
-		/*	Dispatcher commun */
-		loadOnce( 'wk:minerva:load:scan', 'ext.wikidebates.features.scan' );
 
 		/*	Minerva-only */
 		lazyMenu_Minerva();
-
-		/*	SMW tooltips */
-		reinitTooltips( D );
-		once( 'wk:minerva:hook:tooltips', function () {
-			mw.hook( 'wikipage.content' ).add( function ( $content ) {
-				reinitTooltips( $content || $D );
-			} );
-		} );
 
 		/*	Préchargement VE mobile */
 		preloadVE_Minerva();
@@ -338,22 +313,8 @@
 	}
 
 	function boot() {
-		if ( typeof WK.wkOnce === 'function' && !WK.wkOnce( 'wk:minerva:boot:init' ) ) return;
-
-		function run() {
-			try { bootAfterI18n(); } catch ( e ) { console.error( 'WK Minerva boot failed', e ); }
-		}
-
-		/*	Non bloquant : run immédiat + rerun après i18n */
-		run();
-
-		if ( typeof WK.wkLoadI18n === 'function' ) {
-			try {
-				$.when( WK.wkLoadI18n() ).always( function () {
-					run();
-				} );
-			} catch ( e2 ) {}
-		}
+		// Common messages and feature dispatch are ResourceLoader dependencies.
+		try { init(); } catch ( e ) { console.error( 'WK Minerva boot failed', e ); }
 	}
 
 	if ( D.readyState === 'loading' ) D.addEventListener( 'DOMContentLoaded', boot, { once: true } );
