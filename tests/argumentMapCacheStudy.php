@@ -278,8 +278,12 @@ function fsArgumentMapCacheStudy(): array {
 						same(['status' => 'candidate', 'data' => $data], ArgumentMapProjection::fromOutput($result),
 							'Map-only and full article parse produce the same ordered lists');
 						if ($method === 'map_only') {
-							check($result->getExtensionData(\SMW\ParserData::DATA_ID) === null,
-								'Map-only render does not produce native SMW annotations');
+							// SMW's parser hook can attach a SemanticData container
+							// even without a native annotation. Assert actual values.
+							$semantic = $result->getExtensionData(\SMW\ParserData::DATA_ID);
+							same(['properties' => [], 'subobjects' => []],
+								$semantic === null ? ['properties' => [], 'subobjects' => []] : fsSnapshot($semantic),
+								'Map-only render produces no user-defined SMW annotations or subobjects');
 						}
 					}
 				}
