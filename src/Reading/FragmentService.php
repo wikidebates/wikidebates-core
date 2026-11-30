@@ -46,7 +46,8 @@ class FragmentService {
 		if (!$title || !$title->canExist()) { throw new \InvalidArgumentException('Invalid page title'); }
 		// Resolve every link in a redirect chain, checking authority before reading it.
 		$seen = [];
-		for ($i = 0; $i < 10; $i++) {
+		// Ten redirect hops require eleven authorized page lookups.
+		for ($i = 0; $i <= 10; $i++) {
 			if (!$context->getAuthority()->authorizeRead('read', $title)) {
 				throw new \PermissionsError('read');
 			}
@@ -57,13 +58,13 @@ class FragmentService {
 				return self::render($context, $pageName, $skin);
 			}
 			if (!$title->isRedirect()) { break; }
+			if ($i === 10) { return self::render($context, $pageName, $skin); }
 			if (isset($seen[$title->getPrefixedDBkey()])) { return self::render($context, $pageName, $skin); }
 			$seen[$title->getPrefixedDBkey()] = true;
 			$target = $page->getRedirectTarget();
 			if (!$target || $target->getInterwiki() !== '') { return self::render($context, $pageName, $skin); }
 			$title = $target;
 		}
-		if ($title->isRedirect()) { return self::render($context, $pageName, $skin); }
 		$config = $context->getConfig();
 		$request = $context->getRequest();
 		// Same-origin mw.Api AJAX requests may include X-Requested-With; that header
