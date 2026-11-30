@@ -201,11 +201,18 @@ final class ArgumentRename {
 		$msg = static fn ( string $key, ...$params ): string => $context->msg( 'wikidebates-rename-title-' . $key, ...$params )->text();
 		$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
 		$count = count( $proposal['parents'] );
+		$diff = ArgumentTitleUpdate::comparison( $proposal['old'], $proposal['new'] );
+		$row = static function ( string $label, string $change, string $tag, string $kind ) use ( $diff ): string {
+			$text = htmlspecialchars( $diff['prefix'], ENT_QUOTES )
+				. ( $change !== '' ? Html::element( $tag, [], $change ) : '' )
+				. htmlspecialchars( $diff['suffix'], ENT_QUOTES );
+			return Html::rawElement( 'div', [ 'class' => 'wk-rename-comparison-row wk-rename-comparison-' . $kind ],
+				Html::element( 'dt', [], $label ) . Html::rawElement( 'dd', [], $text ) );
+		};
 		$comparison = Html::element( 'p', [], $msg( 'intro', $count ) )
 			. Html::rawElement( 'dl', [ 'class' => 'wk-rename-comparison' ],
-				Html::element( 'dt', [], $msg( 'old' ) ) . Html::element( 'dd', [], $proposal['old'] )
-				. Html::element( 'dt', [], $msg( 'new' ) ) . Html::element( 'dd', [], $proposal['new'] ) )
-			. Html::element( 'p', [], $msg( 'preserve' ) )
+				$row( $msg( 'old' ), $diff['old'], 'del', 'old' ) .
+				$row( $msg( 'new' ), $diff['new'], 'ins', 'new' ) )
 			. Html::element( 'p', [ 'class' => 'wk-rename-parent-label' ], $msg( 'parents' ) );
 		$items = [ new \OOUI\PanelLayout( [
 			'expanded' => false,
@@ -238,6 +245,12 @@ final class ArgumentRename {
 				[ 'label' => $label, 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
 			);
 		}
+		$items[] = new \OOUI\PanelLayout( [
+			'expanded' => false,
+			'content' => [ new \OOUI\HtmlSnippet(
+				Html::element( 'p', [ 'class' => 'wk-rename-preserve' ], $msg( 'preserve' ) )
+			) ],
+		] );
 		$new = ArgumentCandidates::title( $proposal['new'] );
 		$items[] = new \OOUI\PanelLayout( [
 			'expanded' => false,

@@ -98,6 +98,38 @@ final class ArgumentTitleUpdate {
 		return $result;
 	}
 
+	/**
+	 * Preview the changed span in each title, preserving the original text
+	 * and whole Unicode graphemes. Multiple disjoint edits are grouped in
+	 * one span; this is presentation only, never a source transformation.
+	 *
+	 * @return array{prefix:string,old:string,new:string,suffix:string}
+	 */
+	public static function comparison( string $old, string $new ): array {
+		if ( preg_match_all( '/\X/u', $old, $oldMatches ) === false ||
+			preg_match_all( '/\X/u', $new, $newMatches ) === false ) {
+			return [ 'prefix' => '', 'old' => $old, 'new' => $new, 'suffix' => '' ];
+		}
+		$a = $oldMatches[0];
+		$b = $newMatches[0];
+		$limit = min( count( $a ), count( $b ) );
+		$prefix = 0;
+		while ( $prefix < $limit && $a[$prefix] === $b[$prefix] ) {
+			$prefix++;
+		}
+		$suffix = 0;
+		while ( $suffix < $limit - $prefix &&
+			$a[count( $a ) - 1 - $suffix] === $b[count( $b ) - 1 - $suffix] ) {
+			$suffix++;
+		}
+		return [
+			'prefix' => implode( '', array_slice( $a, 0, $prefix ) ),
+			'old' => implode( '', array_slice( $a, $prefix, count( $a ) - $prefix - $suffix ) ),
+			'new' => implode( '', array_slice( $b, $prefix, count( $b ) - $prefix - $suffix ) ),
+			'suffix' => $suffix ? implode( '', array_slice( $a, -$suffix ) ) : '',
+		];
+	}
+
 	/** Refuse dynamic or positional parameter names rather than guessing. */
 	private static function fields( array $parts ): ?array {
 		$fields = [];

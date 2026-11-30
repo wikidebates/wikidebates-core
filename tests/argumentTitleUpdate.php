@@ -84,4 +84,23 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	same( $roles, $plan['roles'], "$lang both modified roles are recorded" );
 	same( 2, $plan['changed'], "$lang both sections updated in one revision" );
 }
+foreach ( [
+	[ 'Les chrétiens ont été principalement été persécutés', 'Les chrétiens ont été principalement persécutés',
+		[ 'prefix' => 'Les chrétiens ont été principalement ', 'old' => 'été ', 'new' => '', 'suffix' => 'persécutés' ] ],
+	[ 'Une émmision', 'Une émission',
+		[ 'prefix' => 'Une ém', 'old' => 'mi', 'new' => 'is', 'suffix' => 'sion' ] ],
+	[ 'Une émission', 'Une émission importante',
+		[ 'prefix' => 'Une émission', 'old' => '', 'new' => ' importante', 'suffix' => '' ] ],
+	[ 'e' . "\u{0301}", 'e',
+		[ 'prefix' => '', 'old' => 'e' . "\u{0301}", 'new' => 'e', 'suffix' => '' ] ],
+	[ 'Même titre', 'Même titre',
+		[ 'prefix' => 'Même titre', 'old' => '', 'new' => '', 'suffix' => '' ] ],
+	[ 'A & B', 'C & D',
+		[ 'prefix' => '', 'old' => 'A & B', 'new' => 'C & D', 'suffix' => '' ] ],
+] as [ $old, $new, $expected ] ) {
+	$diff = ArgumentTitleUpdate::comparison( $old, $new );
+	same( $expected, $diff, "Unicode comparison: $old → $new" );
+	same( $old, $diff['prefix'] . $diff['old'] . $diff['suffix'], 'Old title remains exact' );
+	same( $new, $diff['prefix'] . $diff['new'] . $diff['suffix'], 'New title remains exact' );
+}
 echo "Argument title update: FR/EN, all four roles, literal-only and byte-preserving.\n";

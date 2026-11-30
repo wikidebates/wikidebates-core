@@ -293,6 +293,13 @@ try {
 	}
 	$dom = document( $moved['body'] );
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
+	$oldPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]/dd' )->item( 0 );
+	$newPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-new")]/dd' )->item( 0 );
+	ensure( $oldPreview && $oldPreview->textContent === $oldName &&
+		$newPreview && $newPreview->textContent === $newName, 'Comparison preserves both complete titles' );
+	ensure( $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]//del' )->item( 0 )->textContent === 'ol' &&
+		$dom->query( '//*[contains(@class,"wk-rename-comparison-new")]//ins' )->item( 0 )->textContent === 'correcte',
+		'Only the changed text is semantically marked as removed or inserted' );
 	// Native PHP OOUI components, not imitations of their controls.
 	$nativeStyle = false;
 	foreach ( $dom->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
@@ -369,7 +376,9 @@ try {
 	];
 	foreach ( $expectedSections as $name => $section ) {
 		$expectedSummary = $section === null ? $summary : '/* ' . $section . ' */ ' . $summary;
-		ensure( $after[$name]['comment'] === $expectedSummary, 'Stored revision uses exact localized edit summary: ' . $name );
+		ensure( $after[$name]['comment'] === $expectedSummary, 'Stored revision uses exact localized edit summary: ' . $name .
+			' expected=' . json_encode( $expectedSummary, JSON_UNESCAPED_UNICODE ) .
+			' actual=' . json_encode( $after[$name]['comment'], JSON_UNESCAPED_UNICODE ) );
 		ensure( $after[$name]['revid'] !== $before[$name]['revid'], 'The expected parent was edited: ' . $name );
 		if ( $name !== $aliasName ) {
 			ensure( $after[$name]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$name]['text'] ),
