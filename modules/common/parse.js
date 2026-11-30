@@ -14,7 +14,6 @@
 		bc: 80,
 		arg: 160,
 		hover: 120,
-		latest: 10,
 		more: 10,
 		def: 80
 	};
@@ -22,7 +21,6 @@
 	var wkParseCacheBC = new Map();
 	var wkParseCacheArg = new Map();
 	var wkParseCacheHover = new Map();
-	var wkParseCacheLatest = new Map();
 	var wkParseCacheMore = new Map();
 	var wkParseCacheDef = new Map();
 
@@ -67,7 +65,6 @@
 		if ( bucket === 'bc' ) return wkParseCacheBC;
 		if ( bucket === 'arg' ) return wkParseCacheArg;
 		if ( bucket === 'hover' ) return wkParseCacheHover;
-		if ( bucket === 'latest' ) return wkParseCacheLatest;
 		if ( bucket === 'more' ) return wkParseCacheMore;
 		return wkParseCacheDef;
 	}
@@ -404,11 +401,13 @@
 					if ( html && typeof html === 'object' ) html = html[ '*' ];
 					if ( typeof html !== 'string' ) throw new Error( 'wkParse:invalid-response' );
 					html = html.replace( /<!--[\S\s]*?-->/gm, '' );
-					var cache = job.bucket === 'latest' ? null : wkGetBucketCache( job.bucket );
-					var max = WK_PARSE_CACHE_MAX[ job.bucket ];
-					if ( typeof max !== 'number' ) max = WK_PARSE_CACHE_MAX.def;
-					wkCacheSetLRU( cache, max, job.cacheKey, job.isMap ?
-						{ html: html, expires: Date.now() + WK_MAP_CACHE_TTL_MS } : html );
+					if ( job.bucket !== 'latest' ) {
+						var cache = wkGetBucketCache( job.bucket );
+						var max = WK_PARSE_CACHE_MAX[ job.bucket ];
+						if ( typeof max !== 'number' ) max = WK_PARSE_CACHE_MAX.def;
+						wkCacheSetLRU( cache, max, job.cacheKey, job.isMap ?
+							{ html: html, expires: Date.now() + WK_MAP_CACHE_TTL_MS } : html );
+					}
 				} catch ( error ) {
 					wkParseFinish( job, false, error );
 					return;

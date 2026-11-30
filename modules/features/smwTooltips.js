@@ -32,12 +32,8 @@
 			if ( !WK.wkOnce( 'wk:smwTooltips:init' ) ) return;
 		}
 
-		wkReinitSMWTooltips( D );
-
-		mw.hook( 'wikipage.content' ).add( function ( $content ) {
-			var root = ( $content && $content[ 0 ] ) ? $content[ 0 ] : D;
-			wkReinitSMWTooltips( root );
-		} );
+		// Coalesce initial and overlapping content notifications in both skins.
+		WK.wkBindContentScan( wkReinitSMWTooltips );
 	}
 
 	WK.wkHasSmwTooltips = wkHasSmwTooltips;
