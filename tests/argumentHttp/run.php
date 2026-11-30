@@ -47,14 +47,15 @@ function loginEditor( string $name ): array {
 function revision( string $title, array $headers ): ?array {
 	$data = jsonRequest( [
 		'action' => 'query', 'prop' => 'revisions', 'titles' => $title,
-		'rvprop' => 'ids|content', 'rvslots' => 'main',
+		'rvprop' => 'ids|content|comment', 'rvslots' => 'main',
 	], $headers );
 	$page = $data['query']['pages'][0];
 	if ( isset( $page['missing'] ) ) {
 		return null;
 	}
 	$rev = $page['revisions'][0];
-	return [ 'pageid' => $page['pageid'], 'revid' => $rev['revid'], 'text' => $rev['slots']['main']['content'] ];
+	return [ 'pageid' => $page['pageid'], 'revid' => $rev['revid'], 'text' => $rev['slots']['main']['content'],
+		'comment' => $rev['comment'] ];
 }
 
 function document( string $html ): DOMXPath {
@@ -274,7 +275,8 @@ try {
 	$labelField = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
 	$parentNames = [
 		'WD HTTP rename debate parent', 'WD HTTP rename alias parent', 'WD HTTP rename deselected parent',
-		'WD HTTP rename stale parent', 'WD HTTP rename custom parent', 'WD HTTP rename malformed parent',
+		'WD HTTP rename stale parent', 'WD HTTP rename con parent', 'WD HTTP rename objection parent',
+		'WD HTTP rename mixed parent', 'WD HTTP rename custom parent', 'WD HTTP rename malformed parent',
 		'WD HTTP rename ordinary backlink',
 	];
 	$before = [];
@@ -291,6 +293,13 @@ try {
 	}
 	$dom = document( $moved['body'] );
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
+	$oldPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]/dd' )->item( 0 );
+	$newPreview = $dom->query( '//*[contains(@class,"wk-rename-comparison-new")]/dd' )->item( 0 );
+	ensure( $oldPreview && $oldPreview->textContent === $oldName &&
+		$newPreview && $newPreview->textContent === $newName, 'Comparison preserves both complete titles' );
+	ensure( $dom->query( '//*[contains(@class,"wk-rename-comparison-old")]//del' )->item( 0 )->textContent === 'ol' &&
+		$dom->query( '//*[contains(@class,"wk-rename-comparison-new")]//ins' )->item( 0 )->textContent === 'correcte',
+		'Only the changed text is semantically marked as removed or inserted' );
 	// Native PHP OOUI components, not imitations of their controls.
 	$nativeStyle = false;
 	foreach ( $dom->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
@@ -308,12 +317,12 @@ try {
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
-		'/input[@name="parents[]" and @checked]' )->length === 4,
+		'/input[@name="parents[]" and @checked]' )->length === 7,
 		'All offered parents use native selected checkboxes' );
 	$values = formFields( $dom, 'wk-rename-form' );
 	$ids = array_map( 'intval', $values['parents'] ?? [] );
 	sort( $ids );
-	$expectedIds = array_column( array_slice( $before, 0, 4 ), 'pageid' );
+	$expectedIds = array_column( array_slice( $before, 0, 7 ), 'pageid' );
 	sort( $expectedIds );
 	ensure( $ids === $expectedIds, 'Only eligible explicit relations are offered; all are checked by default' );
 	$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
@@ -357,9 +366,28 @@ try {
 	ensure( $after[$aliasName]['text'] === str_replace( "|$labelField=$oldName\n", "|$labelField=$newName\n", $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved to the moved argument, without changing its link' );
+	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
+	$expectedSections = [
+		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
+		$aliasName => 'Justifications',
+		'WD HTTP rename con parent' => $lang === 'fr' ? 'Arguments « contre »' : 'Cons',
+		'WD HTTP rename objection parent' => 'Objections',
+		'WD HTTP rename mixed parent' => null,
+	];
+	foreach ( $expectedSections as $name => $section ) {
+		$expectedSummary = $section === null ? $summary : '/* ' . $section . ' */ ' . $summary;
+		ensure( $after[$name]['comment'] === $expectedSummary, 'Stored revision uses exact localized edit summary: ' . $name .
+			' expected=' . json_encode( $expectedSummary, JSON_UNESCAPED_UNICODE ) .
+			' actual=' . json_encode( $after[$name]['comment'], JSON_UNESCAPED_UNICODE ) );
+		ensure( $after[$name]['revid'] !== $before[$name]['revid'], 'The expected parent was edited: ' . $name );
+		if ( $name !== $aliasName ) {
+			ensure( $after[$name]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$name]['text'] ),
+				'Role tracking changes only the intended title fields: ' . $name );
+		}
+	}
 	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
 	foreach ( array_slice( $parentNames, 2 ) as $name ) {
-		if ( $name !== $staleName ) {
+		if ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
 			ensure( $after[$name] === $before[$name], 'Deselected or ineligible parent is unchanged: ' . $name );
 		}
 	}

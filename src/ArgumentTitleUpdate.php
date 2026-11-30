@@ -19,12 +19,12 @@ final class ArgumentTitleUpdate {
 	 * The caller resolves the explicit page parameter to the renamed page ID.
 	 * Missing, empty or duplicate page/label fields are never inferred.
 	 *
-	 * @return array{text:string,changed:int,customized:int}
+	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
 	 */
 	public static function plan(
 		string $text, string $old, string $new, array $config, callable $isTarget
 	): array {
-		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0 ];
+		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [] ];
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
 			return $result;
 		}
@@ -37,7 +37,7 @@ final class ArgumentTitleUpdate {
 		if ( $fields === null ) {
 			return $result;
 		}
-		foreach ( $config['types'] as $map ) {
+		foreach ( $config['types'] as $role => $map ) {
 			$indexes = $fields[$map['parameter']] ?? [];
 			if ( $root['name'] !== $map['parentTemplate'] || count( $indexes ) !== 1 ) {
 				continue;
@@ -50,6 +50,7 @@ final class ArgumentTitleUpdate {
 			if ( $children === null ) {
 				continue;
 			}
+			$changedBefore = $result['changed'];
 			// Work backwards so offsets of earlier templates remain valid.
 			foreach ( array_reverse( $children ) as $child ) {
 				if ( $child['name'] !== $map['template'] ) {
@@ -86,12 +87,47 @@ final class ArgumentTitleUpdate {
 					implode( '|', $childParts ) . '}}' . substr( $value, $child['end'] );
 				$result['changed']++;
 			}
+			if ( $result['changed'] > $changedBefore ) {
+				$result['roles'][] = $role;
+			}
 			$parts[$index] = substr( $part, 0, $eq + 1 ) . $value;
 		}
 		if ( $result['changed'] ) {
 			$result['text'] = implode( '|', $parts ) . '}}' . substr( $text, $root['end'] );
 		}
 		return $result;
+	}
+
+	/**
+	 * Preview the changed span in each title, preserving the original text
+	 * and whole Unicode graphemes. Multiple disjoint edits are grouped in
+	 * one span; this is presentation only, never a source transformation.
+	 *
+	 * @return array{prefix:string,old:string,new:string,suffix:string}
+	 */
+	public static function comparison( string $old, string $new ): array {
+		if ( preg_match_all( '/\X/u', $old, $oldMatches ) === false ||
+			preg_match_all( '/\X/u', $new, $newMatches ) === false ) {
+			return [ 'prefix' => '', 'old' => $old, 'new' => $new, 'suffix' => '' ];
+		}
+		$a = $oldMatches[0];
+		$b = $newMatches[0];
+		$limit = min( count( $a ), count( $b ) );
+		$prefix = 0;
+		while ( $prefix < $limit && $a[$prefix] === $b[$prefix] ) {
+			$prefix++;
+		}
+		$suffix = 0;
+		while ( $suffix < $limit - $prefix &&
+			$a[count( $a ) - 1 - $suffix] === $b[count( $b ) - 1 - $suffix] ) {
+			$suffix++;
+		}
+		return [
+			'prefix' => implode( '', array_slice( $a, 0, $prefix ) ),
+			'old' => implode( '', array_slice( $a, $prefix, count( $a ) - $prefix - $suffix ) ),
+			'new' => implode( '', array_slice( $b, $prefix, count( $b ) - $prefix - $suffix ) ),
+			'suffix' => $suffix ? implode( '', array_slice( $a, -$suffix ) ) : '',
+		];
 	}
 
 	/** Refuse dynamic or positional parameter names rather than guessing. */

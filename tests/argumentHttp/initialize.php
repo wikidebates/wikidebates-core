@@ -101,6 +101,14 @@ $save( Title::newFromText( 'WD HTTP rename alias parent' ),
 foreach ( [ 'WD HTTP rename deselected parent', 'WD HTTP rename stale parent' ] as $name ) {
 	$save( Title::newFromText( $name ), $parentText( $roles[0], $exact ) );
 }
+$save( Title::newFromText( 'WD HTTP rename con parent' ),
+	$parentText( $roles[1], $block( $roles[1], $renameOld, $renameOld ) ) );
+$save( Title::newFromText( 'WD HTTP rename objection parent' ),
+	$parentText( $roles[3], $block( $roles[3], $renameOld, $renameOld ) ) );
+$save( Title::newFromText( 'WD HTTP rename mixed parent' ),
+	'{{' . $roles[2]['parentTemplate'] . "\n|" . $roles[2]['parameter'] . "=\n" .
+		$block( $roles[2], $renameOld, $renameOld ) . "\n|" . $roles[3]['parameter'] . "=\n" .
+		$block( $roles[3], $renameOld, $renameOld ) . "\n}}" );
 $save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
 $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );

@@ -201,11 +201,18 @@ final class ArgumentRename {
 		$msg = static fn ( string $key, ...$params ): string => $context->msg( 'wikidebates-rename-title-' . $key, ...$params )->text();
 		$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
 		$count = count( $proposal['parents'] );
+		$diff = ArgumentTitleUpdate::comparison( $proposal['old'], $proposal['new'] );
+		$row = static function ( string $label, string $change, string $tag, string $kind ) use ( $diff ): string {
+			$text = htmlspecialchars( $diff['prefix'], ENT_QUOTES )
+				. ( $change !== '' ? Html::element( $tag, [], $change ) : '' )
+				. htmlspecialchars( $diff['suffix'], ENT_QUOTES );
+			return Html::rawElement( 'div', [ 'class' => 'wk-rename-comparison-row wk-rename-comparison-' . $kind ],
+				Html::element( 'dt', [], $label ) . Html::rawElement( 'dd', [], $text ) );
+		};
 		$comparison = Html::element( 'p', [], $msg( 'intro', $count ) )
 			. Html::rawElement( 'dl', [ 'class' => 'wk-rename-comparison' ],
-				Html::element( 'dt', [], $msg( 'old' ) ) . Html::element( 'dd', [], $proposal['old'] )
-				. Html::element( 'dt', [], $msg( 'new' ) ) . Html::element( 'dd', [], $proposal['new'] ) )
-			. Html::element( 'p', [], $msg( 'preserve' ) )
+				$row( $msg( 'old' ), $diff['old'], 'del', 'old' ) .
+				$row( $msg( 'new' ), $diff['new'], 'ins', 'new' ) )
 			. Html::element( 'p', [ 'class' => 'wk-rename-parent-label' ], $msg( 'parents' ) );
 		$items = [ new \OOUI\PanelLayout( [
 			'expanded' => false,
@@ -238,6 +245,12 @@ final class ArgumentRename {
 				[ 'label' => $label, 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
 			);
 		}
+		$items[] = new \OOUI\PanelLayout( [
+			'expanded' => false,
+			'content' => [ new \OOUI\HtmlSnippet(
+				Html::element( 'p', [ 'class' => 'wk-rename-preserve' ], $msg( 'preserve' ) )
+			) ],
+		] );
 		$new = ArgumentCandidates::title( $proposal['new'] );
 		$items[] = new \OOUI\PanelLayout( [
 			'expanded' => false,
@@ -344,6 +357,25 @@ final class ArgumentRename {
 		return $plan;
 	}
 
+	/** Use the rendered section title, in the wiki's content language.
+	 * A multi-section edit has no single accurate section link.
+	 */
+	private static function editSummary( array $plan, string $new ): string {
+		$summary = wfMessage( 'wikidebates-rename-title-summary', $new )->inContentLanguage()->plain();
+		if ( count( $plan['roles'] ) !== 1 ) {
+			return $summary;
+		}
+		$key = match ( $plan['roles'][0] ) {
+			'Argument pour', 'Pro argument' => 'wikidebates-debate-text-args-pro-title',
+			'Argument contre', 'Con argument' => 'wikidebates-debate-text-args-con-title',
+			'Justification' => 'wikidebates-common-labels-justifications-label',
+			'Objection' => 'wikidebates-common-labels-objections-label',
+			default => null,
+		};
+		return $key === null ? $summary :
+			'/* ' . wfMessage( $key )->inContentLanguage()->plain() . ' */ ' . $summary;
+	}
+
 	/** Standard edit API: no bypass of protection, filters, blocks or cache invalidation. */
 	private static function save(
 		IContextSource $context, int $id, array $snapshot, array $proposal, array $config
@@ -380,7 +412,7 @@ final class ArgumentRename {
 			'action' => 'edit', 'pageid' => $id, 'baserevid' => $snapshot['revision'],
 			'text' => $plan['text'], 'nocreate' => 1, 'notminor' => 1, 'watchlist' => 'nochange',
 			'assert' => 'user', 'token' => $request->getText( 'wpEditToken' ),
-			'summary' => wfMessage( 'wikidebates-rename-title-summary', $proposal['new'] )->inContentLanguage()->plain(),
+			'summary' => self::editSummary( $plan, $proposal['new'] ),
 		], true ) );
 		global $wgTitle, $wgRequest;
 		$oldTitle = $wgTitle;

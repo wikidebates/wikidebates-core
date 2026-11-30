@@ -1,28 +1,79 @@
-/* Keep the native MovePage frame, typography, inputs and buttons.
- * Only space our own content and allow long argument titles to wrap. */
+/* Native OOUI MovePage frame and controls; only style the comparison and
+ * the spacing of our own content, using the active skin's color tokens. */
 .wk-rename-panel {
 	margin-block: 1em;
 }
 
-.wk-rename-comparison {
-	margin-block: 1em;
+.wk-rename-panel .wk-rename-comparison {
+	margin: 1em 0 1.25em;
+	padding: 0;
+	border: 1px solid var( --border-color-subtle, #a2a9b1 );
+	background: var( --background-color-neutral-subtle, transparent );
 }
 
-.wk-rename-comparison dt {
+.wk-rename-comparison-row {
+	display: grid;
+	grid-template-columns: minmax( 0, 7.5em ) minmax( 0, 1fr );
+	gap: 0.25em 0.8em;
+	align-items: baseline;
+	padding: 0.75em 0.9em;
+}
+
+.wk-rename-comparison-row + .wk-rename-comparison-row {
+	border-block-start: 1px solid var( --border-color-subtle, #a2a9b1 );
+}
+
+.wk-rename-comparison-row dt {
 	font-weight: bold;
+	color: var( --color-subtle, inherit );
 }
 
-.wk-rename-comparison dd {
-	margin: 0 0 0.75em;
+.wk-rename-comparison-row dd {
+	margin: 0;
+	min-width: 0;
 	overflow-wrap: anywhere;
 }
 
-.wk-rename-parent-label {
+.wk-rename-comparison-new dd {
 	font-weight: bold;
+}
+
+.wk-rename-comparison del,
+.wk-rename-comparison ins {
+	padding-block: 0.08em;
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+
+.wk-rename-comparison del {
+	background: var( --background-color-error-subtle, transparent );
+	color: var( --color-error, inherit );
+	text-decoration: line-through;
+}
+
+.wk-rename-comparison ins {
+	background: var( --background-color-success-subtle, transparent );
+	color: var( --color-success, inherit );
+	text-decoration: underline;
+}
+
+.wk-rename-panel .wk-rename-parent-label {
+	font-weight: bold;
+	margin-block: 0 0.65em;
+}
+
+.wk-rename-panel .wk-rename-parent {
+	margin-block: 0.5em;
 }
 
 .wk-rename-parent .oo-ui-labelElement-label {
 	overflow-wrap: anywhere;
+}
+
+.wk-rename-panel .wk-rename-preserve {
+	margin-block: 1em 0;
+	font-size: 0.9em;
+	color: var( --color-subtle, inherit );
 }
 
 .wk-rename-actions {
@@ -30,9 +81,15 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 0.5em;
-	margin-block-start: 1.5em;
+	margin-block-start: 1.25em;
 }
 
 .wk-rename-actions .oo-ui-buttonElement {
 	margin: 0;
+}
+
+@media ( max-width: 540px ) {
+	.wk-rename-comparison-row {
+		grid-template-columns: minmax( 0, 1fr );
+	}
 }
