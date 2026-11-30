@@ -479,6 +479,17 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 	$candidate = $projectionMethod->invoke($audit, $source, $title, $revision);
 	same('exact', ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation),
 		'Diagnostic fixture starts with an exact native projection');
+	$equivalent = $candidate;
+	$equivalent['left'] = str_replace(' -;- WD native map other -;- ',
+		' -;- WD native map other⟬WD native map other -;- ', $candidate['left'], $count);
+	same(1, $count, 'Diagnostic fixture includes one bare title');
+	same('different-left', ArgumentMapStorageStudy::compareSource($properties, $equivalent, $observation),
+		'Historical serialized strings remain strictly distinct');
+	same('equivalent-ordered-items', ArgumentMapStorageStudy::compareNative($properties, $equivalent, $observation),
+		'Identical ordered items and full map are certified independently of redundant serialization');
+	$equivalent['right'] .= ' -;- Diagnostic extra item';
+	same('different-left', ArgumentMapStorageStudy::compareNative($properties, $equivalent, $observation),
+		'A real difference in the other column prevents equivalence');
 	$candidate['map'] .= 'é';
 	$candidate['left'] .= ' -;- Diagnostic extra item';
 	$fields = ArgumentMapStorageStudy::differences($properties, $candidate, $observation);
@@ -508,6 +519,16 @@ function fsNativeArgumentMapCases(): void {
 		return $services->getParserFactory()->create()
 			->parse($call, Title::newFromText('WD native map caller'), ParserOptions::newFromAnon())->getRawText();
 	};
+	$normalized = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::compact('argument', 'fr', [
+		['page' => "\u{200E}Accents été\u{200E}\u{200E}", 'title' => "0\u{200E}"],
+		['page' => 'Accents été', 'title' => "Mixed\u{200E}direction"],
+		['page' => 'Accents été', 'title' => "Join\u{200D}er\u{200F}"]
+	], []);
+	same([
+		['page' => 'Accents été', 'title' => '0'],
+		['page' => 'Accents été', 'title' => "Mixed\u{200E}direction"],
+		['page' => 'Accents été', 'title' => "Join\u{200D}er\u{200F}"]
+	], $normalized['left'], 'Only boundary LRM marks are cleaned; preserve internal direction marks, joiners and duplicates');
 	$existing = 'WD native argument été + 100%';
 	$other = 'WD native map other';
 	$redlink = 'WD native map not created';
@@ -517,9 +538,9 @@ function fsNativeArgumentMapCases(): void {
 		foreach (['debate', 'argument'] as $kind) {
 			$page = 'WD native map + 100% ' . $kind . ' ' . $lang;
 			$fields = $kind === 'debate' ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
-			$left = $existing . '⟬First label⟬⟭' . $other . '⟬0⟬⟭' .
-				$existing . '⟬Second label⟬⟭';
-			$right = $existing . '⟬Third label⟬⟭' . $redlink . '⟬Missing label⟬⟭';
+			$left = $existing . "\u{200E}⟬First label\u{200E}⟬⟭" . $other . "⟬0\u{200E}⟬⟭" .
+				$other . '⟬' . $other . '⟬⟭' . $existing . '⟬Second label⟬⟭';
+			$right = $existing . "\u{200E}\u{200E}⟬Third label\u{200E}\u{200E}⟬⟭" . $redlink . '⟬Missing label⟬⟭';
 			$text = '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}';
 			fsSave($page, $text);
@@ -533,6 +554,8 @@ function fsNativeArgumentMapCases(): void {
 					'Default hook highlights every matching source');
 			}
 			check(str_contains($contextual, '>0</a>'), 'Literal zero remains the displayed title');
+			check(!str_contains($full, "\u{200E}") && !str_contains($contextual, "\u{200E}"),
+				'Full and contextual native map discard stray title-field boundary marks');
 			$missing = $render($page, $redlink, $kind, $lang);
 			check(!str_contains($missing, '<b>Missing label</b>') && str_contains($missing, 'class="new"'),
 				'Missing source remains a red link');
