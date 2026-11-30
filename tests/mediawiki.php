@@ -189,15 +189,9 @@ if (\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('WikiSEO'
 	same(0, $legacySeoPagePropHooks, 'Native SEO never invokes the WikiSEO parser page-property hook');
 }
 
-$csvHits = 0; $csvBypassed = 0;
 foreach ($profileEvents as $event) {
-	check(isset($event['preparation']), 'Real hooks expose pure preprocessing observations');
-	$p = $event['preparation'];
-	same($p['calls'], $p['hits'] + $p['misses'] + $p['bypassed'] + $p['failures'], 'CSV observations account for all calls');
-	check($p['entries'] <= 256 && $p['peak_payload_bytes'] <= 131072, 'Real parser respects CSV retention bounds');
-	$csvHits += $p['hits']; $csvBypassed += $p['bypassed'];
+	check(!isset($event['preparation']), 'Retired CSV cache observations are absent from real hooks');
 }
-check($csvHits > 0 && $csvBypassed > 0, 'Real keyword/section reuse and empty-field bypass are observed');
 
 // Exercise Page Forms through a genuine child frame, with literal delimiters in values.
 if (\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('PageForms')) {

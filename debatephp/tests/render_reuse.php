@@ -11,7 +11,6 @@ $checks = 0;
 foreach ([ArgumentRenderer::class] as $class) {
 	$context = new ArgumentTestContext($case);
 	$renderer = new $class($context);
-	$previousPreparation = null;
 	foreach (['fr', 'en', 'fr', 'en'] as $iteration => $lang) {
 		$case['args'] = ['lang' => $lang, 'creation-date' => '2026-01-01', 'summary' => 'Summary ' . $iteration,
 			'summary-warnings' => 'summary_unclear', 'keywords' => '0,é,kw ' . $iteration, 'sections' => 'section ' . $iteration,
@@ -23,11 +22,8 @@ foreach ([ArgumentRenderer::class] as $class) {
 		$expected = (new $class($freshContext))->render();
 		same($expected, $actual, 'Reusing renderer across languages/changed text equals fresh renderer');
 		same($freshContext->effects, $context->effects, 'No variable, SEO or preprocessing effects skipped on reuse');
-		$preparation = $rendererClass->getProperty('renderData')->getValue($renderer);
-		check($preparation !== null && $preparation !== $previousPreparation, 'Pure preprocessing reset on render entry');
 		same(null, $rendererClass->getProperty('encodedCardTitleSource')->getValue($renderer), 'Render entry clears the single-value cache when no parent card is needed');
-		$previousPreparation = $preparation;
-		$checks += 4;
+		$checks += 3;
 	}
 }
 // The only production caller encodes the current argument title for its cards.
@@ -170,8 +166,7 @@ foreach ([ArgumentRenderer::class] as $class) {
 	same($fresh->effects, $context->effects, 'Whitespace-only and absent normalized fields produce identical effects');
 	$checks += 5;
 }
-// Both renderer classes use the same helper implementations while keeping
-// distinct mutable decode and preparation objects, including after reuse.
+// Both renderer classes share helpers, not mutable reference decoding state.
 foreach ([ArgumentRenderer::class,
 	\MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
 	$fixture = ['title' => 'Independent renderer state', 'smw' => false, 'args' => [
@@ -183,17 +178,15 @@ foreach ([ArgumentRenderer::class,
 	$reference = new ReflectionMethod($class, 'nativeReferenceValues');
 	$csv = new ReflectionMethod($class, 'csvValues');
 	$decoded = new ReflectionProperty($class, 'decodedReferences');
-	$prepared = new ReflectionProperty($class, 'renderData');
 	$reference->invoke($a, 'bibliography', $fixture['args']['bibliography']);
 	$reference->invoke($b, 'bibliography', $fixture['args']['bibliography']);
-	$csv->invoke($a, '0,A');
-	$csv->invoke($b, '0,A');
+	$values = $csv->invoke($a, '0,A');
+	$values[1] = 'changed';
+	same([1 => '0', 2 => 'A'], $csv->invoke($b, '0,A'), 'Direct CSV is independent of another renderer');
+	same([1 => '0', 2 => 'A'], $csv->invoke($a, '0,A'), 'Direct CSV has no mutable retained result');
 	$oldDecoded = $decoded->getValue($a);
-	$oldPrepared = $prepared->getValue($a);
 	check($oldDecoded !== $decoded->getValue($b), 'Shared helpers never share mutable decoded references across instances');
-	check($oldPrepared !== $prepared->getValue($b), 'Shared helpers never share mutable CSV preparation across instances');
 	$a->render();
-	check($oldPrepared !== $prepared->getValue($a), 'Shared preparation is reset by each renderer entry');
 	check($oldDecoded !== $decoded->getValue($a), 'Shared reference decoding is reset by each renderer entry');
 	$checks += 4;
 }

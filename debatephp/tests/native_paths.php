@@ -2,7 +2,7 @@
 require __DIR__ . '/../../tests/bootstrap.php';
 require __DIR__ . '/frozen_contract.php';
 
-use MediaWiki\Extension\DebatePHP\{CacheKey, DecodedReferences, JsonData, RenderData};
+use MediaWiki\Extension\DebatePHP\{CacheKey, DecodedReferences, JsonData};
 
 $checks = 0;
 foreach ([null, false, true, 0, '0', '', 'é', "\0:\n"] as $input) {
@@ -44,41 +44,6 @@ $combined = $decoder->values('bibliography', 'A⟬B');
 same('A', $combined[1]['authors'], 'Cached blocks are isolated across lists');
 same(['decoded_blocks' => 2, 'reused_blocks' => 1], $decoder->statistics(), 'Native lists still share decoded blocks');
 $checks += 5;
-
-$prepared = new RenderData(3, 80, 60);
-$first = $prepared->csvValues('one,two');
-same(1, $prepared->statistics()['entries'], 'Small reusable fields retain immediate admission');
-$prepared->csvValues('one,two');
-same(1, $prepared->statistics()['entries'], 'Repeated read reuses the entry');
-$first[1] = 'mutated';
-same('one', $prepared->csvValues('one,two')[1], 'Cache read returns an independent array');
-$prepared->expectReuse(['three,four']); $prepared->csvValues('three,four');
-same(2, $prepared->statistics()['entries'], 'Known reuse admits on first read');
-for ($i = 0; $i < 200; $i++) { $raw = $i . ',' . str_repeat('x', $i % 35); $prepared->csvValues($raw); $prepared->csvValues($raw); }
-$prepared->csvValues(str_repeat('huge,', 100)); $prepared->csvValues("\0 a\0"); $prepared->csvValues('');
-try { $prepared->csvValues('a', ''); throw new LogicException('Empty separator accepted'); }
-catch (ValueError $e) {}
-$s = $prepared->statistics();
-check($s['entries'] <= 3 && $s['admission_entries'] <= 3 && $s['peak_payload_bytes'] <= 80 && $s['evicted'] > 0, 'Entry and byte bounds enforced under pressure');
-same($s['calls'], $s['hits'] + $s['misses'] + $s['bypassed'] + $s['failures'], 'All calls accounted for, including errors');
-same(1, $s['failures'], 'Errors counted without poisoning cache');
-check($s['bypassed'] >= 2 && !str_contains(json_encode($s), 'huge'), 'Empty/oversized texts bypass caching and observations contain no text');
-foreach ([[0, 80, 60], [3, 0, 60], [3, 80, 0]] as $limits) {
-	$disabled = new RenderData(...$limits);
-	for ($i = 0; $i < 3; $i++) { same([1 => 'a', 2 => 'b'], $disabled->csvValues('a,b'), 'Disabled cache retains CSV results'); }
-	same(0, $disabled->statistics()['entries'], 'Disabled cache keeps no payload');
-}
-$checks += 20;
-$largeText = str_repeat('large,', 200);
-$large = new RenderData(1, 6000, 6000); $large->csvValues('seed');
-$large->csvValues($largeText);
-same(1, $large->statistics()['entries'], 'Large unique text keeps existing entry under pressure');
-same(0, $large->statistics()['evicted'], 'First large read does not evict hot data');
-$large->csvValues($largeText);
-same(1, $large->statistics()['entries'], 'Second read admits large text');
-$hinted = new RenderData(1, 6000, 6000); $hinted->csvValues('seed'); $hinted->expectReuse([$largeText]); $hinted->csvValues($largeText);
-same(1, $hinted->statistics()['entries'], 'Known large keyword/section reuse admits immediately');
-$checks += 4;
 
 // The shared lookup retains message order, last-label wins, and the different
 // fallback policies of page-level and subsection warnings.
@@ -138,4 +103,4 @@ foreach ([new class extends \MediaWiki\Extension\DebatePHP\DebateRenderer { use 
 	}
 	$checks += 4;
 }
-echo "$checks native-path assertions: exact cache keys, JSON shape/order, native input isolation and byte-bounded selective CSV\n";
+echo "$checks native-path assertions: exact cache keys, JSON shape/order, native input isolation and warning labels\n";

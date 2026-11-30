@@ -4,7 +4,7 @@
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/../debatephp/tests/native_context.php';
 
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, RenderData, SemanticReadResult, TextEscaper};
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SerializedData, SemanticReadResult, TextEscaper};
 
 $options = getopt('', ['baseline:', 'output:']);
 $baseline = realpath($options['baseline'] ?? '');
@@ -55,8 +55,8 @@ $operations['csv-read-only-160'] = [
 		return $out;
 	},
 	'after' => static function() use ($requests): array {
-		$d = new RenderData; $out = [];
-		foreach ($requests as $text) { foreach ($d->csvValues($text) as $item) { $out[] = $item; } }
+		$out = [];
+		foreach ($requests as $text) { foreach (SerializedData::csvValues($text) as $item) { $out[] = $item; } }
 		return $out;
 	}
 ];
