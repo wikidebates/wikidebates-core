@@ -257,3 +257,106 @@ same( array_slice( $expectedSources, 0, 3 ), array_keys( $context->parents( 3 ) 
 same( $expectedSources, array_keys( $context->parents( 250 ) ), 'Shared context resumes across multiple SQL batches' );
 echo "OK: timeline and diagnostic page-first pagination, tied timestamps, duplicates and shared continuation ($language)\n";
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";
+
+
+// Migration fixture: all retired storage definitions are available to the
+// native updater in this CLI only, while their automatic annotators stay off.
+$cleanup = \MediaWiki\Extension\Wikidebates\Maintenance\RetiredSemanticMetadata::class;
+$cleanup::registerStorage( $store, $cleanup::FIXED );
+check( $store->setup( false ), 'Create retired fixed tables in isolated fixture' );
+$schema = $GLOBALS;
+( new \SMW\SetupFile )->loadSchema( $schema );
+\SMW\Globals::replace( $schema );
+$cleanup::assertDisabled();
+$targetName = 'WD Retired metadata fixture';
+$save( $targetName, $category( 'debates' ) . $parent( [ 'WD Recent Alpha' ] ), '20260202000000' );
+MWTimestamp::setFakeTime( false );
+$title = Title::newFromText( $targetName );
+$subject = \SMW\DataItems\WikiPage::newFromTitle( $title );
+$data = new \SMW\DataModel\SemanticData( $subject );
+$data->addPropertyObjectValue( \SMW\DataItems\Property::newFromUserLabel( $names['parent'] ),
+	\SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Recent Alpha' ) ) );
+foreach ( [
+	'_CDAT' => \SMW\DataItems\Time::newFromTimestamp( '20260202000000' ),
+	'_MDAT' => \SMW\DataItems\Time::newFromTimestamp( '20260202000000' ),
+	'_LEDT' => \SMW\DataItems\WikiPage::newFromTitle( Title::makeTitle( NS_USER, 'WD_editor' ) ),
+	'___CUSER' => \SMW\DataItems\WikiPage::newFromTitle( Title::makeTitle( NS_USER, 'WD_creator' ) ),
+	'___USERREG' => \SMW\DataItems\Time::newFromTimestamp( '20260101000000' ),
+	'___USERGROUP' => new \SMW\DataItems\Blob( 'editor' ),
+] as $key => $item ) {
+	$data->addPropertyObjectValue( new \SMW\DataItems\Property( $key ), $item );
+}
+$store->updateData( $data );
+fsFlush();
+$db = $services->getConnectionProvider()->getPrimaryDatabase();
+$targets = $cleanup::targets( $db );
+// Capture an actual SMW-encoded blob row before cleanup. Later deliberately
+// seed inconsistent legacy rows: the live updater may reject or normalize
+// such subjects and is not a reliable way to manufacture orphaned data.
+$groupTarget = array_values( array_filter( $targets,
+	static fn ( array $target ): bool => $target['key'] === '___USERGROUP' ) )[0];
+$legacyBlob = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $groupTarget['table'] )
+	->where( $groupTarget['where'] )->caller( __METHOD__ )->fetchRow();
+check( isset( $legacyBlob['s_id'], $legacyBlob['p_id'] ), 'Capture real retired blob encoding' );
+$before = $cleanup::inventory( $db, $targets );
+same( [1,1,1,1,1,1], array_values( $before['counts'] ), 'Fixture contains all six retired values' );
+same( [ $title->getArticleID() ], array_keys( $before['pages'] ), 'Only affected current page selected' );
+same( [ $title->getArticleID() ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 1 ) ),
+	'One affected page despite six retired values in different tables' );
+same( [], $cleanup::selectBatch( $db, $targets, $title->getArticleID(), 1 ), 'Cursor excludes previous page' );
+same( $before['counts'], $cleanup::inventory( $db, $targets, [ $title->getArticleID() ] )['counts'],
+	'Bounded verification agrees with full inventory' );
+$services->getHookContainer()->register( 'SMW::Store::BeforeDataUpdateComplete',
+	static function ( $store, $data ): void {
+		$data->setOption( \SMW\DataModel\SemanticData::OPT_CHECK_REMNANT_ENTITIES, true );
+	} );
+$job = ServicesFactory::getInstance()->getJobFactory()->newUpdateJob( $title,
+	[ \SMW\MediaWiki\Jobs\UpdateJob::FORCED_UPDATE => true ] );
+check( $job->run(), 'Native refresh of retired property fixture' );
+fsFlush();
+$after = $cleanup::inventory( $db, $targets );
+same( [0,0,0,0,0,0], array_values( $after['counts'] ), 'Native refresh removes all six values' );
+same( 1, count( fsValues( $targetName, $names['parent'] ) ), 'Live semantic relation retained' );
+// Test unresolved subjects after the native refresh, so the parent reparse
+// cannot incidentally remove the fixture subobject.
+$subobject = new \SMW\DataItems\WikiPage( $title->getDBkey(), $title->getNamespace(), '', 'retired-fixture' );
+$orphan = \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( 'WD Missing retired fixture' ) );
+foreach ( [ $subobject, $orphan ] as $unresolvedSubject ) {
+	$sid = $store->getObjectIds()->makeSMWPageID( $unresolvedSubject->getDBkey(),
+		$unresolvedSubject->getNamespace(), '', $unresolvedSubject->getSubobjectName(), false );
+	check( $sid > 0, 'Create exact semantic ID for unresolved fixture' );
+	// Only in this disposable database: reproduce residual data without
+	// asking the updater to accept a missing page or a standalone subobject.
+	$db->newInsertQueryBuilder()->insertInto( $groupTarget['table'] )
+		->row( array_replace( $legacyBlob, [ 's_id' => $sid ] ) )->caller( __METHOD__ )->execute();
+}
+fsFlush();
+$targets = $cleanup::targets( $db );
+$unresolvedInventory = $cleanup::inventory( $db, $targets );
+same( 2, $unresolvedInventory['unresolved_subjects'], 'Separate missing and subobject subjects' );
+same( 2, $unresolvedInventory['unresolved_rows'], 'Two unresolved annotations' );
+same( 1, $unresolvedInventory['unresolved_by_reason']['subobject']['rows'], 'Subobject classified explicitly' );
+same( 1, $unresolvedInventory['unresolved_by_reason']['missing-page']['rows'], 'Missing page classified explicitly' );
+same( [], $cleanup::selectBatch( $db, $targets, 0, 25 ), 'Neither unresolved subject is automatically selected' );
+$scoped = $cleanup::inventory( $db, $targets, [ $title->getArticleID() ] );
+same( 1, $scoped['unresolved_rows'], 'Scoped audit includes local subobject but not orphan' );
+same( [], $scoped['pages'], 'Subobject is not classified as the page itself' );
+// Verify stable global page-ID order and cursor across different property tables.
+$secondTitle = Title::newFromText( 'WD Second retired fixture' );
+$save( $secondTitle->getText(), $category( 'debates' ), '20260203000000' );
+MWTimestamp::setFakeTime( false );
+foreach ( [ [ $title, '_CDAT' ], [ $secondTitle, '_MDAT' ] ] as [ $candidate, $key ] ) {
+	$candidateData = new \SMW\DataModel\SemanticData( \SMW\DataItems\WikiPage::newFromTitle( $candidate ) );
+	$candidateData->addPropertyObjectValue( new \SMW\DataItems\Property( $key ),
+		\SMW\DataItems\Time::newFromTimestamp( '20260202000000' ) );
+	$store->updateData( $candidateData );
+}
+fsFlush();
+$targets = $cleanup::targets( $db );
+$firstId = $title->getArticleID();
+$secondId = $secondTitle->getArticleID();
+same( [ $firstId ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 1 ) ), 'First page across table prefixes' );
+same( [ $secondId ], array_keys( $cleanup::selectBatch( $db, $targets, $firstId, 1 ) ), 'Next page across table prefixes' );
+same( [ $firstId, $secondId ], array_keys( $cleanup::selectBatch( $db, $targets, 0, 2 ) ), 'Both pages in ascending order' );
+$cleanup::assertDisabled();
+echo "OK: retired semantic metadata cleanup through native SMW updater ($language)\n";
