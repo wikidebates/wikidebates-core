@@ -270,6 +270,8 @@ same( '', $page['redirect'], 'An exact occupied title never redirects to FormEdi
 $dom = new \DOMDocument();
 @$dom->loadHTML( $page['html'] );
 $xpath = new \DOMXPath( $dom );
+same( 1, $xpath->query( '//template[@id="wk-addargument-candidate-button"]//button[@type="button"][not(@name)][not(@form)]' )->length,
+	'The native candidate template does not submit or identify a child' );
 $buttons = $xpath->query( '//button[@name="child"]' );
 same( 1, $buttons->length, 'Exact title offers one existing-argument action' );
 same( $selection, $buttons->item( 0 )->getAttribute( 'value' ), 'Form binds the child identity and revision' );

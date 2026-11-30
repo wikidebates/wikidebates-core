@@ -5,8 +5,10 @@ const { environment } = require( './fixture.cjs' );
 test( 'debounced search displays explicit identity-bound POST buttons and drops stale results', async ( t ) => {
 	const env = await environment(
 		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
-		'<input id="wk-addargument-query" name="q"><input name="reviewed"><button id="wk-addargument-create">Create</button></form><form id="wk-addargument-attach"><input name="q"></form>' +
-		'<div id="wk-addargument-results"></div>'
+		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled"><button id="wk-addargument-create">Create</button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
+		'<div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div>' +
+		'<template id="wk-addargument-candidate-button"><span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-progressive">' +
+		'<button type="button"><span class="oo-ui-labelElement-label">Reuse</span></button></span></template>'
 	);
 	t.after( env.close );
 	const { window, $ } = env;
@@ -65,11 +67,26 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( results.getAttribute( 'aria-busy' ), 'false' );
 	assert.ok( button.closest( '.wk-addargument__candidate' ) );
 	assert.equal( results.querySelector( '.wk-addargument__candidate-title' ).textContent, 'Existing argument' );
+	assert.ok( button.parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ) );
+	const link = results.querySelector( '.wk-addargument__candidate-title' );
+	assert.equal( link.target, '_blank' );
+	assert.equal( link.rel, 'noopener' );
+	assert.match( link.getAttribute( 'aria-label' ), /consult-label Existing argument/ );
+	assert.equal( window.document.getElementById( 'wk-addargument-announcement' ).textContent, 'wikidebates-addargument-exact' );
+	assert.equal( button.type, 'submit' );
 	assert.equal( button.name, 'child' );
+	const templateButton = window.document.getElementById( 'wk-addargument-candidate-button' ).content.querySelector( 'button' );
+	assert.equal( templateButton.type, 'button' );
+	assert.equal( templateButton.hasAttribute( 'name' ), false );
+	assert.equal( templateButton.hasAttribute( 'form' ), false );
 	assert.equal( button.value, '20:30' );
 	assert.equal( button.form.id, 'wk-addargument-attach' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true, 'An exact match cannot offer creation' );
 	assert.equal( input.form.elements.reviewed.value, 'A third possible argument' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-widget-disabled' ), true );
+	type( 'A third possible argument ' );
+	assert.equal( results.querySelector( 'button' ), button, 'Whitespace does not invalidate identical results' );
+	assert.equal( timers.size, 0 );
 	assert.equal( window.document.getElementById( 'wk-addargument-attach' ).elements.q.value, 'A third possible argument' );
 	type( 'Short' );
 	assert.equal( input.form.elements.reviewed.value, '', 'Typing invalidates the reviewed result' );
@@ -77,6 +94,10 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( results.querySelector( 'button' ), null );
 	assert.equal( timers.size, 0 );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'short' );
+	type( 'A third possible argument' );
+	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact', 'Cached results render without another debounce' );
+	assert.equal( requests.length, 2 );
+	assert.equal( timers.size, 0 );
 	type( 'An invalid argument title' );
 	fireTimer();
 	requests[ 2 ].deferred.resolve( {
@@ -94,6 +115,8 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'similar' );
 	assert.equal( results.querySelectorAll( '.wk-addargument__candidate' ).length, 1 );
 	assert.equal( input.form.dataset.state, 'similar' );
+	assert.equal( results.querySelector( 'button' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	type( 'An entirely different argument' );
 	fireTimer();
@@ -108,4 +131,30 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'search-failed' );
 	assert.equal( results.getAttribute( 'aria-busy' ), 'false' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
+
+	function submit( submitter ) {
+		const event = new window.SubmitEvent( 'submit', { cancelable: true, submitter } );
+		input.form.dispatchEvent( event );
+		return event.defaultPrevented;
+	}
+	type( 'Short' );
+	assert.equal( submit(), true, 'Manual search stays on the page even for short titles' );
+	assert.equal( requests.length, 7 );
+	assert.equal( requests[ 6 ].params.q, 'Short' );
+	assert.equal( timers.size, 0 );
+	assert.equal( submit(), true );
+	assert.equal( requests.length, 7, 'Do not duplicate an active manual request' );
+	reply( 6, 'Short', '22:32' );
+	assert.equal( submit(), true );
+	assert.equal( requests.length, 8, 'Manual search refreshes even a cached title' );
+	type( 'A new title for creation' );
+	assert.equal( requests[ 7 ].request.aborted, true );
+	assert.equal( submit( window.document.getElementById( 'wk-addargument-create' ) ), false, 'Creation retains native submission' );
+	assert.equal( timers.size, 0 );
+
+	input.dispatchEvent( new window.Event( 'compositionstart' ) );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true );
+	assert.equal( submit(), true, 'Do not submit an unfinished IME composition' );
+	input.dispatchEvent( new window.Event( 'compositionend' ) );
+	assert.equal( timers.size, 1, 'Composition end schedules the completed title' );
 } );
