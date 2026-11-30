@@ -165,6 +165,11 @@ function measureNativeRender(array $case, string $class, string $contextMode = '
 	];
 }
 
+// Other isolated benchmarks reuse the exact same fixtures and timing driver.
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+	return;
+}
+
 $output = [];
 $cases = nativeCorpus();
 foreach ($cases as $case) {
