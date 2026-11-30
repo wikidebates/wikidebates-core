@@ -94,7 +94,8 @@ function wikidebatesTestConfig($settings): void {
 		'WikidebatesReadingFragments' => $semanticCacheLab,
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab ? $temporary : false,
 		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,
-		'ShowExceptionDetails' => true
+		'ShowExceptionDetails' => true,
+		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
 	if (defined('WD_FULLSTACK_TEST')) {
 		// These paths always belong to the new temporary SQLite installation above.

@@ -16,7 +16,9 @@
 				"resources/**",
 				"tests/nativeOptimizationSupport.php",
 				"tests/nativeOptimizationBenchmarks.php",
-				"tests/fullstack.py"
+				"tests/fullstack.py",
+				"tests/profileStoredRender.php",
+				"tests/fullstackSupport.php"
 			]
 		},
 		"push": {
@@ -37,7 +39,9 @@
 				"resources/**",
 				"tests/nativeOptimizationSupport.php",
 				"tests/nativeOptimizationBenchmarks.php",
-				"tests/fullstack.py"
+				"tests/fullstack.py",
+				"tests/profileStoredRender.php",
+				"tests/fullstackSupport.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -159,6 +163,13 @@
 				{
 					"name": "Verify frozen complete native render contract",
 					"run": "python3 debatephp/tests/integration/fullstack_contract.py .seo-lab/results/native-renders.json"
+				},
+				{
+					"name": "Verify stored page profiling on the isolated MediaWiki and SMW installation",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
+					},
+					"run": "php -l debatephp/tests/integration/profile_render.php\nphp -l debatephp/tests/integration/StoredRenderProfile.php\nphp -d memory_limit=768M tests/profileStoredRender.php"
 				},
 				{
 					"name": "Check native graph vocabulary against official Schema.org 30.1",
