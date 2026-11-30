@@ -133,6 +133,49 @@ fraîcheur après modification d'une relation parentale. Les en-têtes
 `Cache-Control: private` des URL `index.php?useskin=...` ne prouvent
 pas le comportement des URL publiques canoniques.
 
+## 2 ter. Observer les latences des URL publiques canoniques
+
+Pour mesurer les vrais parcours anonymes de Wikidébats sans forcer
+`useskin`, utiliser le même outil avec `--html-route=canonical` :
+
+```sh
+node maintenance/probeSemanticHttp.cjs \
+	--base=https://fr.wikidebates.org \
+	--title="Un revenu de base doit-il être instauré ?" \
+	--html-route=canonical \
+	--surfaces=vector,minerva \
+	--iterations=3 \
+	--delay-ms=2000
+```
+
+Cette option utilise `/wiki/Titre` et deux User-Agents explicites. Elle
+vérifie la classe du skin dans le HTML ; l'API Lecture conserve ses routes
+d'origine. Le mode historique `index` reste la valeur par défaut. Une
+comparaison avec un fichier de référence d'une autre route est refusée.
+
+Les mesures monotones `headers_ms` et `total_ms` couvrent respectivement
+la réception des en-têtes finaux et la lecture du corps décodé. Elles
+incluent les éventuelles redirections (comptées séparément) et peuvent
+réutiliser une connexion HTTP. Elles ne sont ni un TTFB réseau mesuré par
+curl, ni des temps CPU de MediaWiki. Les médianes par surface et les
+échantillons bruts sont conservés, même en cas d'interruption partielle.
+Avec 1 à 4 observations par surface, aucun p95/p99 n'est publié.
+
+`X-Minerva-File-Cache`, son âge et `CF-Cache-Status` permettent de
+distinguer les indices disponibles. Le marqueur HTML natif
+`<!-- Cached ... -->` peut aussi être ajouté lors de la création du
+fichier : il ne prouve donc pas un HIT Vector. Un HIT CDN peut également
+rejouer les en-têtes d'origine. Ne pas traiter une absence de marqueur
+comme une preuve de cache froid et ne pas mélanger les couches de cache
+pour tirer une conclusion sur le coût du rendu PHP.
+
+Les requêtes sont séquentielles, sans cookie, sans purge, sans paramètre
+anti-cache et sans reprise après erreur. La limite existante de quatre
+observations par surface reste inchangée (les redirections peuvent
+occasionner des GET supplémentaires). Toute réponse challenge signalée
+par Cloudflare interrompt la campagne, même si son statut est 200.
+Le premier échantillon ne constitue pas un cache froid contrôlé.
+
 ## 3. Changer une relation sémantique en préproduction uniquement
 
 Dans la copie de préproduction, modifier une relation de parent sur une
