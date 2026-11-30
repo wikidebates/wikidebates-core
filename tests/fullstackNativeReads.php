@@ -129,4 +129,52 @@ same(1, $union->getCount(), 'Union limit applies to both parent branches togethe
 check($union->hasFurtherResults(), 'Limited parent union is incomplete in the genuine store');
 same(2, $a->getCount() + $b->getCount(), 'Separate queries retain one result per branch');
 $report['native_reads']['parent_union_limit_counterexample'] = ['limit' => 1, 'union_count' => $union->getCount(), 'union_further' => $union->hasFurtherResults(), 'separate_count' => $a->getCount() + $b->getCount()];
+// Candidate syntax only: no production query builder or frozen trace is changed.
+foreach (['Parent C', 'Parent D'] as $name) {
+	fsSave('Property:WD FS ' . $name, '[[Has type::Page]]');
+}
+fsSave('Property:WD FS Chain', '[[Has type::Text]]');
+fsSave('WD FS variant A', '{{#set:WD FS Parent A=WD FS variant target|WD FS Parent B=WD FS variant target|WD FS Chain=Root A|WD FS Chain=Root B|WD FS Text=Name A}}');
+fsSave('WD FS variant C', '{{#set:WD FS Parent C=WD FS variant target|WD FS Chain=Root C|WD FS Text=Name C}}');
+fsSave('WD FS variant D', '{{#set:WD FS Parent D=WD FS variant target|WD FS Chain=Root D}}');
+fsFlush();
+$observe = static function(array $params) use ($queryStore): array {
+	$result = $queryStore($params);
+	return [
+		'count' => $result->getCount(),
+		'further' => $result->hasFurtherResults(),
+		'errors' => $result->getErrors(),
+		'rows' => NativeSemanticApi::format($result)
+	];
+};
+foreach (['WD FS variant target', 'WD FS variant absent'] as $target) {
+	foreach ([1, 200] as $limit) {
+		$parts = array_map(static fn(string $suffix): string => '[[WD FS Parent ' . $suffix . '::' . $target . ']]', ['A', 'B', 'C', 'D']);
+		$two = implode(' OR ', array_slice($parts, 0, 2));
+		$four = implode(' OR ', $parts);
+		foreach ([
+			[$two, ['?WD FS Parent A=pro', '?WD FS Parent B=con']],
+			[$four, ['?WD FS Chain=chain', '?WD FS Text=debateName']]
+		] as [$condition, $printouts]) {
+			$options = [...$printouts, 'limit=' . $limit, 'link=none'];
+			$old = $observe(['(' . $condition . ' )', ...$options]);
+			$clean = $observe([$condition, ...$options]);
+			// Compare actual typed/formatted rows in exact order and cardinality.
+			same([], $clean['errors'], 'Ungrouped top-level union has no delimiter warnings');
+			unset($old['errors'], $clean['errors']);
+			same($old, $clean, 'Removing outer parentheses preserves top-level union result');
+			if (count($printouts) === 2 && $printouts[1] === '?WD FS Text=debateName') {
+				$reduced = $observe([$condition, $printouts[0], 'limit=' . $limit, 'link=none']);
+				same([], $reduced['errors'], 'Reduced breadcrumb query has no errors');
+				unset($reduced['errors']);
+				if ($clean['rows'] !== null) {
+					foreach ($clean['rows'] as &$row) { unset($row['debateName']); }
+					unset($row);
+				}
+				same($clean, $reduced, 'Removing unused debate name preserves ordered breadcrumb projection');
+			}
+		}
+	}
+}
+$report['native_reads']['query_variant_comparisons'] = 12;
 echo 'Native SMW reads: exact formatted values; empty union proof ' . ($empty->completeEmpty ? 'accepted' : 'conservatively rejected') . "\n";

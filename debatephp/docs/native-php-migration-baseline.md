@@ -109,3 +109,36 @@ not a guarantee that every extension performs no synchronous technical
 writes. SQL, SMW, renderer and template timing scopes overlap; do not sum
 them or equate them to production TTFB. The instrumented time includes
 profiling overhead. Incremental PHP peak memory is not process RSS.
+
+## Attribute the first semantic read before optimizing it
+
+The 2026-11-30 dialectica observations (PHP 8.4.28 CLI, SMW 7.4.1)
+on the two basic-income argument translations show that the cost follows
+the first query, not the breadcrumb itself. Standalone first query plus
+formatting: 194–200 ms; repetitions in the same process: 2.1–2.6 ms.
+The first render-time semantic query is cheaper (roughly 79 ms) because
+other request work has already occurred. These are not FPM measurements.
+
+The existing opt-in DebatePHP profile now includes nested read phases:
+`store-init`, `query-build` (parameters and query construction),
+`query-store` (the SMW store and its hooks), and the previous `result`
+(formatting). It also splits annotation preparation and parsing into
+`write-prepare` and `write-parse`. The latter do not measure deferred
+persistence. The previous inclusive `query`, `read` and `write` fields
+remain; never add inclusive parents to their children. Durations include
+lazy class/service initialization when it happens during the phase.
+
+Two query candidates are exercised on the existing isolated real store:
+remove the outer literal parentheses around a top-level union, and omit
+the unused breadcrumb `debateName` printout. Compare ordered formatted
+results, limits, pagination and empty results. This diagnostic change
+does not change any production query, semantic fallback, or frozen
+renderer expectation. Real-wiki equivalence and broader edge cases must
+be checked before adopting the candidates.
+
+The FR Sous-partie / EN Subsection templates supplied by the administrator
+only concatenate three expanded fields. Their inclusive parser time
+(about 59–62 ms for seven calls on the two example debates) cannot be
+assigned to the concatenation itself; nested content expansion is
+included. Do not replace these editable templates or change Page Forms
+syntax based on this inclusive timing.

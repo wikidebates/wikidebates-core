@@ -258,7 +258,7 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 				if (is_array($value)) { foreach ($value as $item) { $raw[] = $key . '=' . $item; } }
 				else { $raw[] = (!is_int($key) && !preg_match('/^[0-9]+$/D', (string)$key)) ? $key . '=' . $value : $value; }
 			}
-			$result = NativeSemanticApi::write($this->parser, $raw);
+			$result = NativeSemanticApi::write($this->parser, $raw, $this->telemetry);
 			if (is_array($result) && !($result['noparse'] ?? true)) { $this->parser->recursiveTagParseFully($result[0]); }
 			$error = is_array($result) ? ($result[0] ?? '') : $result;
 			$failed = is_string($error) && trim($error) !== '';
@@ -339,8 +339,11 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			$queryStarted = $this->telemetry?->start();
 			$queryFailed = true;
 			try {
-				$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
-				$result = NativeSemanticApi::query($store, array_values($query));
+				$store = $this->telemetry?->isProfiling()
+					? $this->telemetry->measureSemantic($this->semanticOrigin, 'store-init',
+						static fn() => \SMW\Services\ServicesFactory::getInstance()->getStore())
+					: \SMW\Services\ServicesFactory::getInstance()->getStore();
+				$result = NativeSemanticApi::query($store, array_values($query), $this->telemetry, $this->semanticOrigin);
 				$queryFailed = false;
 			} finally { $this->telemetry?->semanticFinish($this->semanticOrigin, 'query', $queryStarted, $queryFailed); }
 			// Keep SMW's formatted printouts and the established one-based row shape.

@@ -41,6 +41,17 @@ foreach (['Debate', 'Argument'] as $module) {
 	check(count($row['native']) > 0, 'Real hook emits native telemetry');
 	same($module, $row['native'][0]['module'], 'Correct native renderer telemetry');
 	check(isset($row['native'][0]['semantic'], $row['native'][0]['preprocessing']), 'Semantic and expansion telemetry retained');
+	$semantic = $row['native'][0]['semantic'];
+	foreach (['write-prepare', 'write-parse'] as $phase) {
+		same(1, $semantic['writes'][$phase]['calls'], 'One measured native annotation phase: ' . $phase);
+		same(0, $semantic['writes'][$phase]['failures'], 'Native annotation phase succeeded: ' . $phase);
+	}
+	if ($module === 'Argument') {
+		foreach (['store-init', 'query-build', 'query-store', 'result', 'read'] as $phase) {
+			same(1, $semantic['breadcrumb'][$phase]['calls'], 'One measured breadcrumb phase: ' . $phase);
+			same(0, $semantic['breadcrumb'][$phase]['failures'], 'Breadcrumb phase succeeded: ' . $phase);
+		}
+	}
 	same($provider, LoggerFactory::getProvider(), 'Logger restored');
 	same(0, $row['deferred_updates_pending'], 'No unexpected deferred updates from the render');
 	same($before, fsStored($title), 'No semantic state change');
