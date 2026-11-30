@@ -237,6 +237,7 @@ function fsArgumentMapCacheStudy(): array {
 	$report = ['backend' => get_class($backend), 'lifecycle' => fsArgumentMapCacheLifecycle($cache), 'cases' => []];
 	$production = new ArgumentMapCache(new WANObjectCache(['cache' => $backend]), $parserCache);
 	$report['native_cache_lifecycle'] = fsNativeArgumentMapCacheLifecycle($production);
+	$report['retired_storage_consumer'] = fsArgumentMapWithoutStoredFields($production);
 	foreach (['fr', 'en'] as $lang) {
 		foreach (['debate', 'argument'] as $kind) {
 			foreach (['complete', 'measured'] as $size) {
@@ -525,4 +526,74 @@ function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, arra
 		}
 	}
 	return $report;
+}
+
+
+/** Test the intended migration state without changing the native producers yet.
+ * Remove the exact five map fields through SMW's own store API on one disposable
+ * subject, then exercise a cold parse and actual typed API against that subject.
+ */
+function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
+	$services = MediaWikiServices::getInstance();
+	$page = 'WD FS map retired fields';
+	$source = 'WD FS map retired fields argument';
+	fsSave($source, 'Existing argument for retired-map test');
+	fsSave($page, '{{#debate:render|lang=en|topic=Retired map fields|pro-arguments=' .
+		$source . '⟬Retained display label⟬⟭}}');
+	fsFlush();
+	$title = Title::newFromText($page);
+	$identity = AnonymousCacheSafety::forTitle($title);
+	$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
+	$store->clear();
+	$data = $store->getSemanticData(\SMW\DataItems\WikiPage::newFromTitle($title));
+	$before = fsSnapshot($data);
+	$fields = [];
+	$i18n = I18n::bundled();
+	foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $name) {
+		$key = str_replace(' ', '_', $i18n->message('ArgumentMap.props', 'en', $name));
+		$fields[$key] = true;
+	}
+	check(count(array_intersect_key($before['properties'], $fields)) >= 2,
+		'The persisted fixture genuinely had legacy map fields');
+	foreach ($data->getProperties() as $property) {
+		if (isset($fields[$property->getKey()])) {
+			$data->removeProperty($property);
+		}
+	}
+	$store->updateData($data);
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
+	$without = fsStored($page);
+	$expected = $before;
+	$expected['properties'] = array_diff_key($before['properties'], $fields);
+	same($expected, $without, 'Only map fields are removed from the disposable subject');
+	same($identity['revisionId'], AnonymousCacheSafety::forTitle($title)['revisionId'],
+		'Retiring the fields does not edit the source');
+	$result = $cache->read($title);
+	same('candidate', $result['status'], 'A page with no stored map fields still builds a map');
+	same('projection', $result['origin'], 'Cold read uses source, not a previous map or ParserCache seed');
+	same([['page' => $source, 'title' => 'Retained display label']], $result['data']['left'],
+		'The exact list is recovered without SMW map fields');
+	same('wan', $cache->read($title)['origin'], 'The regenerated list is shared through WAN');
+	$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
+		static function($parser) use ($cache): void {
+			$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
+				ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
+				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		});
+	try {
+		$api = new \MediaWiki\Api\ApiMain(new \MediaWiki\Request\FauxRequest([
+			'action' => 'wikidebatesargumentmap', 'page' => $page, 'source' => $source,
+			'mode' => 'debate', 'lang' => 'en', 'formatversion' => 2
+		], false));
+		$api->execute();
+		$html = $api->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? '';
+		check(str_contains($html, '<b>Retained display label</b>'),
+			'Typed API highlights the existing source without any stored map fields');
+	} finally {
+		\Wikimedia\ScopedCallback::consume($hook);
+	}
+	same($without, fsStored($page), 'Reading the new map does not restore retired semantic fields');
+	fsFlush();
+	return ['cold_projection' => true, 'wan_hit' => true, 'typed_api_bold' => true,
+		'remaining_semantic_fields_preserved' => true];
 }
