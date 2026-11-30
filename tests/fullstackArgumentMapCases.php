@@ -11,6 +11,7 @@ use MediaWiki\Title\Title;
 function fsArgumentMapCases(): void {
 	fsRetiredArgumentMapFixtures();
 	fsNativeArgumentMapCases();
+	fsArgumentMapRedirectCases();
 	fsNativeArgumentMapBenchmark();
 }
 
@@ -372,6 +373,113 @@ function fsNativeArgumentMapCases(): void {
 	$invalid = $render('WD Map]] OR [[+', $existing, 'debate', 'en');
 	check(!str_contains($invalid, 'wk-arg-map'), 'Invalid title is rejected by the default hook');
 	echo "OK: installed native map hook and typed API, FR/EN, both kinds, encoded titles, duplicates, zero, redlinks and edits\n";
+}
+
+
+/** Current page identity includes its direct, publicly readable local aliases. */
+function fsArgumentMapRedirectCases(): void {
+	$services = MediaWikiServices::getInstance();
+	$current = 'WD map redirect target été + 100%';
+	$other = 'WD map redirect unrelated';
+	$alias = 'WD map former argument title';
+	$otherAlias = 'WD map other alias';
+	$double = 'WD map double redirect';
+	$broken = 'WD map broken redirect';
+	$hidden = 'WD map hidden redirect';
+	fsSave($current, 'Current argument');
+	fsSave($other, 'Unrelated argument');
+	fsSave($alias, '#REDIRECT [[' . $current . ']]');
+	fsSave($otherAlias, '#REDIRECT [[' . $other . ']]');
+	fsSave($double, '#REDIRECT [[' . $alias . ']]');
+	fsSave($broken, '#REDIRECT [[WD map missing destination]]');
+	fsSave($hidden, '#REDIRECT [[' . $current . ']]');
+	fsFlush();
+
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$hiddenTitle = Title::newFromText($hidden);
+	$hiddenRevision = $services->getRevisionLookup()->getRevisionByTitle($hiddenTitle)->getId();
+	$visibility = static function(int $flags) use ($db, $hiddenRevision): void {
+		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
+			->where(['rev_id' => $hiddenRevision])->caller(__METHOD__)->execute();
+	};
+	$api = static function(string $page, string $source, string $mode, string $lang): string {
+		$request = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap',
+			'page' => $page, 'source' => $source, 'mode' => $mode, 'lang' => $lang,
+			'formatversion' => 2], false));
+		$request->execute();
+		$html = $request->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? null;
+		check(is_string($html) && str_contains($html, 'wk-arg-map'), 'Real native API map');
+		return $html;
+	};
+	$cases = [];
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['debate', 'argument'] as $kind) {
+			$page = 'WD map redirect ' . $kind . ' ' . $lang;
+			$fields = $kind === 'debate' ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
+			$left = $current . '⟬Current label⟬⟭' . $alias . '⟬First alias label⟬⟭' .
+				$otherAlias . '⟬Other alias label⟬⟭' . $double . '⟬Double alias label⟬⟭';
+			$right = $alias . '⟬Second alias label⟬⟭' . $broken . '⟬Broken alias label⟬⟭' .
+				$other . '⟬Same label as current page⟬⟭' . $hidden . '⟬Hidden alias label⟬⟭';
+			fsSave($page, '{{#' . $kind . ':render|lang=' . $lang . '|' .
+				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}');
+			fsFlush();
+			fsAssertNoRetiredMapFields(fsStored($page), $page);
+			$cases[] = [$page, $kind, $lang];
+		}
+	}
+
+	try {
+		$visibility(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT |
+			\MediaWiki\Revision\RevisionRecord::DELETED_RESTRICTED);
+		foreach ($cases as [$page, $kind, $lang]) {
+			$call = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($current) . '|' .
+				($kind === 'debate' ? 'debate' : '') . '|encoding=uri|lang=' . $lang . '}}';
+			$output = $services->getParserFactory()->create()->parse($call,
+				Title::newFromText('WD map redirect caller'), ParserOptions::newFromAnon());
+			foreach ([$output->getRawText(), $api($page, $current, $kind, $lang)] as $html) {
+				foreach (['Current label', 'First alias label', 'Second alias label'] as $label) {
+					check(str_contains($html, '<b>' . $label . '</b>') && !str_contains($html, '>' . $label . '</a>'),
+						'Canonical title and direct redirect highlighted without a link: ' . $label);
+				}
+				foreach (['Other alias label', 'Double alias label', 'Broken alias label',
+					'Same label as current page', 'Hidden alias label'] as $label) {
+					check(!str_contains($html, '<b>' . $label . '</b>') && str_contains($html, '>' . $label . '</a>'),
+						'Unrelated, broken, double or hidden redirect remains a link: ' . $label);
+				}
+			}
+			$aliasTitle = Title::newFromText($alias);
+			$dependency = false;
+			foreach ($output->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+				if ($entry['link']->getNamespace() === $aliasTitle->getNamespace() &&
+					$entry['link']->getDBkey() === $aliasTitle->getDBkey()) {
+					$dependency = (int)$entry['pageid'] === $aliasTitle->getArticleID() &&
+						(int)$entry['revid'] === $services->getRevisionLookup()->getRevisionByTitle($aliasTitle)->getId();
+				}
+			}
+			check($dependency, 'Highlighted redirect revision recorded as a dependency');
+			$full = $api($page, '', 'full', $lang);
+			check(str_contains($full, '>First alias label</a>') && !str_contains($full, '<b>First alias label</b>'),
+				'Full map retains unchanged links and labels');
+		}
+	} finally {
+		$visibility(0);
+	}
+
+	// Do not edit the map or clear its projection cache. A redirect retarget
+	// must take effect on the next server response even with warm map lists.
+	fsSave($alias, '#REDIRECT [[' . $other . ']]');
+	fsFlush();
+	foreach ($cases as [$page, $kind, $lang]) {
+		$html = $api($page, $current, $kind, $lang);
+		check(str_contains($html, '<b>Current label</b>') &&
+			!str_contains($html, '<b>First alias label</b>') && str_contains($html, '>First alias label</a>'),
+			'Redirect retargeted away from current page becomes an ordinary link');
+		$html = $api($page, $other, $kind, $lang);
+		check(str_contains($html, '<b>First alias label</b>') &&
+			str_contains($html, '<b>Second alias label</b>') && str_contains($html, '<b>Other alias label</b>') &&
+			!str_contains($html, '<b>Current label</b>'), 'Retargeted alias highlights only on its new destination');
+	}
+	echo "OK: contextual map direct redirect identity, both kinds and languages, visibility and retargeting\n";
 }
 
 

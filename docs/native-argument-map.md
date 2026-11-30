@@ -238,3 +238,18 @@ mais son option --fresh-producer est retirée puisque le producteur ne les
 modèles et le balisage de survol retiré, en plus des noms de propriétés.
 Aucun nettoyage des valeurs de la base ni des modèles wiki n'est effectué
 par cette modification.
+
+## Mise en gras des redirections
+
+Dans une carte contextualisée, le libellé est mis en gras, sans lien,
+si le titre de l'argument correspond à la page courante ou si sa
+redirection locale directe et publiquement lisible pointe vers cette page.
+Une lecture groupée sur l'index MediaWiki de la table redirect est partagée
+entre les deux colonnes. Les redirections doubles, cassées, circulaires ou
+interwiki ne sont pas suivies. Les révisions masquées ne sont pas utilisées.
+Les libellés, l'ordre et les doublons sont conservés ; les cartes complètes
+ne changent pas. La liste en Redis reste indépendante de la résolution de
+redirection. Les redirections sont consultées lors du rendu contextuel,
+et la révision d'une redirection mise en gras est enregistrée comme
+dépendance du parseur. Le cache HTML du navigateur conserve sa durée
+existante de 60 secondes.

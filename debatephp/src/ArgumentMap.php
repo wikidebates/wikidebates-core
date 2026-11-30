@@ -2,11 +2,13 @@
 
 namespace MediaWiki\Extension\DebatePHP;
 
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
 use MediaWiki\Title\Title;
 use UtfNormal\Validator;
+use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Read-only argument map for the on-demand hover parser requests. */
 final class ArgumentMap {
@@ -43,20 +45,21 @@ final class ArgumentMap {
 			// The former fields belonged to a particular vocabulary and role.
 			return self::output(self::contextual([], [], $sourceTitle, $debate, $lang));
 		}
-		return self::output(self::contextual($data['left'], $data['right'], $sourceTitle, $debate, $lang));
+		return self::output(self::contextual($data['left'], $data['right'], $sourceTitle, $debate, $lang, $parser));
 	}
 
 	/** Contextualize ordered items; the current argument is deliberately not a link. */
-	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang): string {
+	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang, ?Parser $parser = null): string {
 		$i18n = I18n::bundled();
 		$text = static fn(string $key): string => $i18n->message('ArgumentMap.text', $lang, $key);
 		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
 		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
 			['none_justifications_msg', 'none_objections_msg'];
 		$sourceExists = null;
+		$aliases = null;
 		return ArgumentMapMarkup::columns([
-			self::cards($left, $source, $sourceExists),
-			self::cards($right, $source, $sourceExists)
+			self::cards($left, $source, $sourceExists, $aliases, $parser),
+			self::cards($right, $source, $sourceExists, $aliases, $parser)
 		], array_map($text, $heads), array_map($text, $empty));
 	}
 
@@ -70,7 +73,73 @@ final class ArgumentMap {
 		return $title && !$title->isExternal() && $title->getNamespace() >= 0 ? $title : null;
 	}
 
-	private static function cards(iterable $items, ?Title $source, ?bool &$sourceExists): string {
+	/**
+	 * Find direct local redirects to the current page in one indexed lookup,
+	 * not one redirect lookup per argument. Keep the compact map cache
+	 * independent of the current page and of mutable redirect targets.
+	 * The source must be a live nonredirect; broken, double, circular and
+	 * interwiki redirects are not equivalent to it.
+	 */
+	private static function directAliases(Title $source): array {
+		if ($source->isRedirect(IDBAccessObject::READ_LATEST)) {
+			return [];
+		}
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$rows = $db->newSelectQueryBuilder()
+			->select(['page_id', 'page_namespace', 'page_title', 'page_latest'])
+			->from('redirect')
+			->join('page', null, 'page_id = rd_from')
+			->join('revision', null, 'rev_id = page_latest AND rev_page = page_id')
+			->where([
+				'rd_namespace' => $source->getNamespace(),
+				'rd_title' => $source->getDBkey(),
+				'page_is_redirect' => 1,
+				'rev_deleted' => 0
+			])
+			->andWhere("(rd_interwiki IS NULL OR rd_interwiki = '')")
+			->caller(__METHOD__)->fetchResultSet();
+		$aliases = [];
+		foreach ($rows as $row) {
+			$aliases[$row->page_namespace . ':' . $row->page_title] = $row;
+		}
+		return $aliases !== [] && AnonymousCacheSafety::forTitle($source) === null ? [] : $aliases;
+	}
+
+	private static function matchesSource(Title $title, ?Title $source, ?bool &$sourceExists,
+		?array &$aliases, ?Parser $parser): bool {
+		if (!$source || !($sourceExists ??= $source->exists(IDBAccessObject::READ_LATEST))) {
+			return false;
+		}
+		if ($title->equals($source)) {
+			return true;
+		}
+		$aliases ??= self::directAliases($source);
+		$key = $title->getNamespace() . ':' . $title->getDBkey();
+		if (!isset($aliases[$key])) {
+			return false;
+		}
+		$row = $aliases[$key];
+		$alias = Title::newFromRow($row);
+		$services = MediaWikiServices::getInstance();
+		if (!$services->getPermissionManager()->userCan('read',
+			$services->getUserFactory()->newAnonymous(), $alias)) {
+			unset($aliases[$key]);
+			return false;
+		}
+		if ($parser) {
+			// A highlighted alias is no longer a visible link, but a change
+			// to its redirect revision must invalidate any embedded map.
+			$parser->getOutput()->addLink($alias);
+			if (!$alias->equals($parser->getTitle())) {
+				$parser->getOutput()->addTemplate($alias, (int)$row->page_id, (int)$row->page_latest);
+			}
+		}
+		return true;
+	}
+
+	private static function cards(iterable $items, ?Title $source, ?bool &$sourceExists,
+		?array &$aliases, ?Parser $parser): string {
 		$cards = [];
 		foreach ($items as $item) {
 			$title = self::localTitle($item['page']);
@@ -78,8 +147,7 @@ final class ArgumentMap {
 				continue;
 			}
 			$display = $item['title'];
-			// Distinct live titles have distinct IDs. Do not follow redirects.
-			if ($source && $title->equals($source) && ($sourceExists ??= $source->exists())) {
+			if (self::matchesSource($title, $source, $sourceExists, $aliases, $parser)) {
 				$link = "'''" . $display . "'''";
 			} else {
 				$target = $title->getFullText();
