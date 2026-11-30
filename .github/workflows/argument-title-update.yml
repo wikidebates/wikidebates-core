@@ -12,7 +12,9 @@
 				"src/SpecialUpdateArgumentTitles.php",
 				"i18n/**",
 				"extension.json",
-				"modules/features/argumentRename.css"
+				"modules/features/argumentRename.css",
+				"modules/features/argumentRename.js",
+				"tests/argumentHttp/**"
 			]
 		},
 		"push": {
@@ -29,7 +31,9 @@
 				"src/SpecialUpdateArgumentTitles.php",
 				"i18n/**",
 				"extension.json",
-				"modules/features/argumentRename.css"
+				"modules/features/argumentRename.css",
+				"modules/features/argumentRename.js",
+				"tests/argumentHttp/**"
 			]
 		},
 		"workflow_dispatch": {}
@@ -53,7 +57,7 @@
 				},
 				{
 					"name": "Lint and run byte-preserving transformation tests",
-					"run": "php -l src/ArgumentTitleUpdate.php\nphp -l src/ArgumentRename.php\nphp -l src/SpecialUpdateArgumentTitles.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php"
+					"run": "php -l src/ArgumentTitleUpdate.php\nphp -l src/ArgumentRename.php\nphp -l src/SpecialUpdateArgumentTitles.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php\nnode --check modules/features/argumentRename.js"
 				}
 			]
 		}

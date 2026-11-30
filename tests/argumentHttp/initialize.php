@@ -51,12 +51,24 @@ $debate = $config['debateTemplate'];
 $summary = $lang === 'fr' ? 'résumé' : 'summary';
 $initialization = $config['initializationParam'];
 $form = MessageCatalog::siteNames( $lang )['wk-reading-form-name'];
-$save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
-	'<includeonly>{{{' . $summary . '|}}}[[Category:Arguments]]</includeonly>' );
-$save( Title::makeTitleSafe( NS_TEMPLATE, $debate ), '<includeonly>Debate</includeonly>' );
-foreach ( array_keys( $config['types'] ) as $role ) {
-	$save( Title::makeTitleSafe( NS_TEMPLATE, $role ), '<includeonly>{{{page|}}}</includeonly>' );
+$argumentFields = '';
+$debateFields = '';
+foreach ( $config['types'] as $role => $map ) {
+	$field = '{{{' . $map['parameter'] . '|}}}';
+	if ( $map['order'] === 'argument' ) {
+		$argumentFields .= $field;
+	} else {
+		$debateFields .= $field;
+	}
+	$label = '{{{' . $config['childDisplayTitleParam'] . '|}}}';
+	// Render real wikilinks so the isolated lab exercises native pagelinks,
+	// including malformed legacy blocks that rely on a displayed-title fallback.
+	$save( Title::makeTitleSafe( NS_TEMPLATE, $role ),
+		'<includeonly>[[{{{page|' . $label . '}}}|' . $label . ']]</includeonly>' );
 }
+$save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
+	'<includeonly>{{{' . $summary . '|}}}' . $argumentFields . '[[Category:Arguments]]</includeonly>' );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $debate ), '<includeonly>' . $debateFields . '</includeonly>' );
 $save( Title::makeTitleSafe( PF_NS_FORM, $form ),
 	'{{{for template|' . $template . "}}}\n{{{field|" . $initialization . "|hidden}}}\n" .
 	"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n" .
@@ -65,6 +77,35 @@ $save( Title::newFromText( 'WD HTTP parent debate' ), '{{' . $debate . '}}' );
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
+$renameOld = 'WD HTTP rename old argument';
+$renameAlias = 'WD HTTP rename alias';
+$renameOther = 'WD HTTP rename unrelated argument';
+foreach ( [ $renameOld, $renameOther, 'WD HTTP rename mobile argument', 'WD HTTP rename without parents' ] as $name ) {
+	$save( Title::newFromText( $name ), '{{' . $template . '|' . $summary . '=Rename fixture}}' );
+}
+$save( Title::newFromText( $renameAlias ), '#REDIRECT [[' . $renameOld . ']]' );
+$roles = array_values( $config['types'] );
+$labelParam = $config['childDisplayTitleParam'];
+$block = static fn ( array $map, string $target, string $label ): string =>
+	'{{' . $map['template'] . "\n|page=" . $target . "\n|" . $labelParam . '=' . $label . "\n}}";
+$parentText = static fn ( array $map, string $blocks ): string =>
+	'{{' . $map['parentTemplate'] . "\n|" . $map['parameter'] . "=\n" . $blocks . "\n}}";
+$exact = $block( $roles[0], $renameOld, $renameOld );
+$custom = $block( $roles[0], $renameOld, 'A contextual label' );
+$unrelated = $block( $roles[0], $renameOther, $renameOld );
+$malformed = '{{' . $roles[0]['template'] . '|' . $labelParam . '=' . $renameOld . '}}';
+$save( Title::newFromText( 'WD HTTP rename debate parent' ),
+	$parentText( $roles[0], implode( "\n", [ $exact, $exact, $custom, $unrelated, $malformed ] ) ) );
+$save( Title::newFromText( 'WD HTTP rename alias parent' ),
+	$parentText( $roles[2], $block( $roles[2], $renameAlias, $renameOld ) ) );
+foreach ( [ 'WD HTTP rename deselected parent', 'WD HTTP rename stale parent' ] as $name ) {
+	$save( Title::newFromText( $name ), $parentText( $roles[0], $exact ) );
+}
+$save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
+$save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
+$save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
+$save( Title::newFromText( 'WD HTTP rename mobile parent' ),
+	$parentText( $roles[1], $block( $roles[1], 'WD HTTP rename mobile argument', 'WD HTTP rename mobile argument' ) ) );
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "Initialized disposable AddArgument HTTP database: $lang\n";

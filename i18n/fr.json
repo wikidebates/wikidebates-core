@@ -487,5 +487,8 @@
 	"wikidebates-rename-title-updated": "$1 {{PLURAL:$1|page parente mise à jour|pages parentes mises à jour}}.",
 	"wikidebates-rename-title-skipped": "{{PLURAL:$1|Une page sélectionnée n’a pas pu être mise à jour|$1 pages sélectionnées n’ont pas pu être mises à jour}}. La page, ses droits d’accès ou la relation argumentative ont peut-être changé.",
 	"wikidebates-rename-title-return": "Revenir à l’argument",
-	"wikidebates-rename-title-unavailable": "La page a été renommée, mais la proposition de mise à jour des titres affichés n’est pas disponible."
+	"wikidebates-rename-title-unavailable": "La page a été renommée, mais la proposition de mise à jour des titres affichés n’est pas disponible.",
+	"wikidebates-rename-title-select-all": "Tout sélectionner",
+	"wikidebates-rename-title-deselect-all": "Tout désélectionner",
+	"wikidebates-rename-title-submit-count": "Mettre à jour $1 {{PLURAL:$1|page|pages}}"
 }

@@ -43,6 +43,7 @@ final class ArgumentRename {
 			$proposal['wiki'] = WikiMap::getCurrentWikiId();
 			$session->set( self::SESSION_KEY, $proposal );
 			$context->getOutput()->addModuleStyles( 'ext.wikidebates.argumentRename.styles' );
+			$context->getOutput()->addModules( 'ext.wikidebates.argumentRename' );
 			$context->getOutput()->addHTML( self::form( $context, $proposal ) );
 		} catch ( \Throwable $e ) {
 			// A failure of this optional follow-up must never turn a completed
@@ -90,7 +91,7 @@ final class ArgumentRename {
 		if ( count( $ids ) > self::MAX_PARENTS ) {
 			throw new \RuntimeException( 'Argument rename parent limit exceeded' );
 		}
-		return array_map( 'intval', $ids );
+		return [ 'ids' => array_map( 'intval', $ids ), 'targets' => $titles ];
 	}
 
 	private static function config(): ?array {
@@ -111,14 +112,18 @@ final class ArgumentRename {
 		return $item;
 	}
 
-	private static function resolver( IContextSource $context, array $config, int $id, string $new ): callable {
+	private static function resolver( IContextSource $context, array $config, int $id, string $new, array $targets ): callable {
 		$cache = [];
-		return static function ( string $name ) use ( $context, $config, $id, $new, &$cache ): bool {
+		$allowed = array_fill_keys( $targets, true );
+		return static function ( string $name ) use ( $context, $config, $id, $new, $allowed, &$cache ): bool {
 			$title = ArgumentCandidates::title( $name );
 			if ( !$title ) {
 				return false;
 			}
 			$key = $title->getDBkey();
+			if ( !isset( $allowed[$key] ) ) {
+				return false;
+			}
 			if ( !array_key_exists( $key, $cache ) ) {
 				$item = ArgumentCandidates::resolveArgument( $context, $title, $config, IDBAccessObject::READ_LATEST );
 				$cache[$key] = $item['status'] === 'argument' &&
@@ -163,10 +168,11 @@ final class ArgumentRename {
 			return null;
 		}
 		$id = $child['revision']->getPageId();
-		$resolve = self::resolver( $context, $config, $id, $new );
+		$candidates = self::candidateIds( $oldTitle, $child['title'] );
+		$resolve = self::resolver( $context, $config, $id, $new, $candidates['targets'] );
 		$parents = [];
 		$customized = 0;
-		foreach ( self::candidateIds( $oldTitle, $child['title'] ) as $parentId ) {
+		foreach ( $candidates['ids'] as $parentId ) {
 			if ( $parentId === $id ) {
 				continue;
 			}
@@ -180,12 +186,13 @@ final class ArgumentRename {
 					'title' => $plan['title']->getPrefixedText(),
 					'revision' => $plan['revision'],
 					'count' => $plan['changed'],
+					'hash' => hash( 'sha256', $plan['text'] ),
 				];
 			}
 		}
 		uasort( $parents, static fn ( array $a, array $b ): int => strcmp( $a['title'], $b['title'] ) );
 		return [ 'old' => $old, 'new' => $new, 'child' => $id,
-			'parents' => $parents, 'customized' => $customized ];
+			'parents' => $parents, 'customized' => $customized, 'targets' => $candidates['targets'] ];
 	}
 
 	private static function form( IContextSource $context, array $proposal ): string {
@@ -205,11 +212,13 @@ final class ArgumentRename {
 		$fields = Html::hidden( 'proposal', $proposal['id'] ) . Html::hidden( 'wpEditToken', $token )
 			. Html::rawElement( 'fieldset', [],
 				Html::element( 'legend', [], $msg( 'parents' ) )
+				. Html::element( 'button', [ 'type' => 'button', 'id' => 'wk-rename-toggle', 'hidden' => true ],
+					$msg( 'deselect-all' ) )
 				. Html::rawElement( 'ul', [ 'class' => 'wk-rename-parents' ], $list ) );
 		$new = ArgumentCandidates::title( $proposal['new'] );
 		$fields .= Html::rawElement( 'div', [ 'class' => 'wk-rename-actions' ],
 			Html::element( 'a', [ 'href' => $new->getLocalURL() ], $msg( 'skip' ) )
-			. Html::element( 'button', [ 'type' => 'submit', 'class' => 'wk-rename-submit' ], $msg( 'submit' ) ) );
+			. Html::element( 'button', [ 'type' => 'submit', 'class' => 'wk-rename-submit', 'id' => 'wk-rename-submit' ], $msg( 'submit' ) ) );
 		$comparison = Html::rawElement( 'dl', [ 'class' => 'wk-rename-comparison' ],
 			Html::element( 'dt', [], $msg( 'old' ) ) . Html::element( 'dd', [], $proposal['old'] )
 			. Html::element( 'dt', [], $msg( 'new' ) ) . Html::element( 'dd', [], $proposal['new'] ) );
@@ -218,7 +227,8 @@ final class ArgumentRename {
 			. Html::element( 'p', [], $msg( 'intro', count( $proposal['parents'] ) ) ) . $comparison
 			. Html::element( 'p', [ 'class' => 'wk-rename-muted' ], $msg( 'preserve' ) )
 			. Html::rawElement( 'form', [
-				'method' => 'post', 'action' => SpecialPage::getTitleFor( 'UpdateArgumentTitles' )->getLocalURL(),
+				'id' => 'wk-rename-form', 'method' => 'post',
+				'action' => SpecialPage::getTitleFor( 'UpdateArgumentTitles' )->getLocalURL(),
 			], $fields ) );
 	}
 
@@ -238,7 +248,7 @@ final class ArgumentRename {
 			return null;
 		}
 		$chosen = $request->getArray( 'parents', [] );
-		if ( count( $chosen ) > self::MAX_PARENTS ) {
+		if ( !is_array( $chosen ) || count( $chosen ) > self::MAX_PARENTS ) {
 			return null;
 		}
 		$selected = [];
@@ -278,10 +288,11 @@ final class ArgumentRename {
 		if ( !self::movedArgument( $context, $proposal['new'], $config, $proposal['child'] ) ) {
 			return null;
 		}
-		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'] );
+		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
 		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve );
 		if ( !$plan || $plan['title']->getPrefixedText() !== $snapshot['title'] ||
-			$plan['revision'] !== $snapshot['revision'] || $plan['changed'] !== $snapshot['count'] ) {
+			$plan['revision'] !== $snapshot['revision'] || $plan['changed'] !== $snapshot['count'] ||
+			!hash_equals( $snapshot['hash'], hash( 'sha256', $plan['text'] ) ) ) {
 			return null;
 		}
 		return $plan;

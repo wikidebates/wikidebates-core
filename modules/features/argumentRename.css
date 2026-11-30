@@ -108,3 +108,19 @@
 		justify-content: space-between;
 	}
 }
+
+#wk-rename-toggle {
+	padding: 0.4rem 0;
+	border: 0;
+	background: transparent;
+	color: var( --color-progressive, #36c );
+	font: inherit;
+	cursor: pointer;
+}
+
+.wk-rename-submit:disabled {
+	border-color: var( --border-color-disabled, #c8ccd1 );
+	background: var( --background-color-disabled, #c8ccd1 );
+	color: var( --color-disabled, #72777d );
+	cursor: default;
+}

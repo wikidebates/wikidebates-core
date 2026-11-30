@@ -487,5 +487,8 @@
 	"wikidebates-rename-title-updated": "$1 {{PLURAL:$1|parent page updated|parent pages updated}}.",
 	"wikidebates-rename-title-skipped": "{{PLURAL:$1|One selected page could not be updated|$1 selected pages could not be updated}}. The page, its permissions or the argument relation may have changed.",
 	"wikidebates-rename-title-return": "Return to the argument",
-	"wikidebates-rename-title-unavailable": "The page was renamed, but the proposal to update displayed titles is unavailable."
+	"wikidebates-rename-title-unavailable": "The page was renamed, but the proposal to update displayed titles is unavailable.",
+	"wikidebates-rename-title-select-all": "Select all",
+	"wikidebates-rename-title-deselect-all": "Deselect all",
+	"wikidebates-rename-title-submit-count": "Update $1 {{PLURAL:$1|page|pages}}"
 }

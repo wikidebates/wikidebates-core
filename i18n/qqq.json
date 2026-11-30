@@ -487,5 +487,8 @@
 	"wikidebates-rename-title-updated": "Argument rename follow-up: updated. $1 is a count.",
 	"wikidebates-rename-title-skipped": "Argument rename follow-up: skipped. $1 is a count.",
 	"wikidebates-rename-title-return": "Argument rename follow-up: return.",
-	"wikidebates-rename-title-unavailable": "Argument rename follow-up: unavailable."
+	"wikidebates-rename-title-unavailable": "Argument rename follow-up: unavailable.",
+	"wikidebates-rename-title-select-all": "Button selecting every offered parent page.",
+	"wikidebates-rename-title-deselect-all": "Button deselecting every offered parent page.",
+	"wikidebates-rename-title-submit-count": "Button to confirm the proposal. $1 is the number of selected parent pages."
 }

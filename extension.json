@@ -643,6 +643,19 @@
 			"styles": [
 				"features/argumentRename.css"
 			]
+		},
+		"ext.wikidebates.argumentRename": {
+			"scripts": [
+				"features/argumentRename.js"
+			],
+			"messages": [
+				"wikidebates-rename-title-select-all",
+				"wikidebates-rename-title-deselect-all",
+				"wikidebates-rename-title-submit-count"
+			],
+			"dependencies": [
+				"mediawiki.message"
+			]
 		}
 	},
 	"ExtensionMessagesFiles": {
