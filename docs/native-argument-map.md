@@ -256,3 +256,19 @@ redirection. Les redirections sont consultées lors du rendu contextuel,
 et la révision d'une redirection mise en gras est enregistrée comme
 dépendance du parseur. Le cache HTML du navigateur conserve sa durée
 existante de 60 secondes.
+
+## Optimisation B : certification groupée des dépendances
+
+La lecture du sujet sur PRIMARY reste nécessaire avant la lecture WAN. Les
+modèles dépendants sont ensuite vérifiés par lots de 500 titres maximum sur
+PRIMARY, avec une jointure LEFT JOIN sur la révision courante. Une page qui
+existe mais dont la révision est masquée ou absente n'est jamais considérée
+comme une transclusion manquante. Les permissions anonymes et les empreintes
+restent exactement celles de la vérification individuelle. À la publication,
+la relecture du sujet est incluse dans le lot. Aucun changement de format WAN,
+de durée de conservation ni de politique d'invalidation. Les autres lecteurs
+AnonymousCacheSafety gardent leur interface individuelle.
+Le test d'intégration compare les identités et les temps des deux méthodes
+sur 3, 12 et 40 dépendances réelles. Les nombres de SELECT d'identité sont
+structurels ; les éventuelles requêtes des hooks de permission ne sont pas
+comptées. Les mesures sont CLI, pas des latences HTTP.
