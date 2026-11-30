@@ -292,6 +292,14 @@ try {
 	$dom = document( $moved['body'] );
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
 	// Native PHP OOUI components, not imitations of their controls.
+	$nativeStyle = false;
+	foreach ( $dom->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
+		if ( str_contains( urldecode( $sheet->getAttribute( 'href' ) ), 'mediawiki.special' ) ) {
+			$nativeStyle = true;
+			break;
+		}
+	}
+	ensure( $nativeStyle, 'Success screen loads native special-page styles including MovePage frame width' );
 	ensure( $dom->query( '//*[contains(@class,"movepage-wrapper") and contains(@class,"oo-ui-panelLayout-framed")]' .
 		'//form[@id="wk-rename-form" and contains(@class,"oo-ui-formLayout")]' .
 		'//fieldset[@id="wk-rename-heading" and contains(@class,"oo-ui-fieldsetLayout")]/legend' )->length === 1,

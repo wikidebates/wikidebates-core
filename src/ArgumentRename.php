@@ -43,7 +43,8 @@ final class ArgumentRename {
 			$proposal['wiki'] = WikiMap::getCurrentWikiId();
 			$session->set( self::SESSION_KEY, $proposal );
 			$context->getOutput()->enableOOUI();
-			$context->getOutput()->addModuleStyles( 'ext.wikidebates.argumentRename.styles' );
+			// The native move form loads mediawiki.special, but its success screen does not.
+			$context->getOutput()->addModuleStyles( [ 'mediawiki.special', 'ext.wikidebates.argumentRename.styles' ] );
 			$context->getOutput()->addModules( 'ext.wikidebates.argumentRename' );
 			$context->getOutput()->addHTML( self::form( $context, $proposal ) );
 		} catch ( \Throwable $e ) {
