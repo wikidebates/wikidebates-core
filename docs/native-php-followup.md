@@ -261,3 +261,15 @@ sérialisée et les contrats de rendu ne sont pas modifiés. Les comparaisons
 historiques utilisent le cache d'un checkout de référence, non une seconde
 implémentation en production. La campagne CSV d'origine reste reproductible
 au commit `604c5ee1ecd9040123a8e94d8140cf8d0f026173` (PR #205).
+
+## Correction du HTML des bandeaux
+
+Le trait `WarningLabels` appelle indirectement `renderMetaWarningHtml` dans
+les deux moteurs. La version Argument omettait le guillemet final de
+l'attribut `class="bandeau-titre"`. Une seule implémentation correcte est
+conservée dans ce trait, sans modifier les messages, catégories, références
+ni requêtes. Le résidu inutilisé `wkSeoHas` est également retiré.
+La migration des empreintes est contrôlée par une comparaison avec le
+checkout antérieur épinglé, corrigé uniquement de ce guillemet. Les autres
+champs des contrats figés doivent rester identiques. Les étapes de migration
+sont réservées aux tests et à cette base précise.

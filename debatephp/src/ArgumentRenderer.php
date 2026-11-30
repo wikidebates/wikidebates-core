@@ -722,14 +722,6 @@ class ArgumentRenderer {
 		return $this->context->message('Argument.banners', $lang, $key, ...$rest);
 	}
 
-	protected function renderMetaWarningHtml(array $params = []) {
-		$color = NativeText::field($params['color'] ?? null);
-		$icon = NativeText::field($params['icon'] ?? null);
-		$title = NativeText::field($params['title'] ?? null);
-		$text = NativeText::field($params['text'] ?? null);
-		return ('<div class="bandeau bandeau-' . $color . ' wk-icon-before ' . $icon . ' navigation-not-searchable">' . '<div class="bandeau-titre>' . $title . '</div>' . '<div class="bandeau-texte">' . $text . '</div>' . '</div>');
-	}
-
 	protected function renderBannersFromArgList($rawList = null, $lookup = null, $pv = null, $lang = null, ?array &$cats = null) {
 		$html = [];
 		foreach ($this->csvValues($rawList, ',') as $_ => $x) {
@@ -2081,7 +2073,6 @@ class ArgumentRenderer {
 	}
 
 	protected function hasSMW() { return $this->context->smwAvailable(); }
-	protected function wkSeoHas() { return true; }
 	protected function vset($name, $value) { $this->context->variableSet($name, $value === false ? 'false' : NativeText::field($value)); }
 	protected function vget($name) { return $this->context->variableGet($name); }
 	protected function titleNewCached($text) { return $this->context->titleInfo($text); }

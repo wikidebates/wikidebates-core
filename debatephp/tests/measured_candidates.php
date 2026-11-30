@@ -36,6 +36,16 @@ foreach ([DebateRenderer::class, ArgumentRenderer::class] as $class) {
 
 }
 
+// Both renderers must close the title class attribute before its text.
+foreach ([ArgumentRenderer::class, DebateRenderer::class] as $class) {
+	$renderer = new $class($context);
+	$banner = new ReflectionMethod($renderer, 'renderMetaWarningHtml');
+	$equal('<div class="bandeau bandeau-orange wk-icon-before wk-icon-test navigation-not-searchable">'
+		. '<div class="bandeau-titre">Titre</div><div class="bandeau-texte">Texte</div></div>',
+		$banner->invoke($renderer, ['color' => 'orange', 'icon' => 'wk-icon-test', 'title' => 'Titre', 'text' => 'Texte']),
+		'Meta warning has a closed title-class attribute in both renderers');
+}
+
 $r = new ArgumentRenderer($context); $normalize = new ReflectionMethod($r, 'normalizeTitleForCard');
 foreach ([[': [[A &amp;quot;B&amp;quot;|label]]', 'A "B"'], ['&amp;nbsp;', '&nbsp;'], ['&amp;lt;', '<'], [' 0 ', '0'], [false, ''], [': [[A_B|label]]', 'A_B'], [": [[A|line\nbreak]]", "A|line\nbreak"]] as [$input, $expected]) {
 	$equal($expected, $normalize->invoke($r, $input), 'Historical title decoding order and link patterns');
