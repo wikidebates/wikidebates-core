@@ -6,9 +6,8 @@ namespace MediaWiki\Extension\DebatePHP;
  */
 class DebateRenderer {
 	use WarningLabels;
+	use RendererSupport;
 
-	private ?DecodedReferences $decodedReferences = null;
-	private ?RenderData $renderData = null;
 	protected Context $context;
 	protected $ITEM_SEP;
 	protected $FIELD_SEP;
@@ -17,12 +16,8 @@ class DebateRenderer {
 	protected array $PROGRESS_BANNER_KEYS;
 	protected array $TITLE_WARNING_BANNER_KEYS;
 	protected array $DEBATE_WARNING_BANNER_KEYS;
-	protected $INTRO_SUB_SEP;
-	protected $INTRO_FIELD_SEP;
 	protected array $INTRO_SUB_WARNING_KEYS;
 	protected array $REFERENCE_WARNING_BANNER_KEYS;
-	protected $REF_SEP;
-	protected $REF_FIELD_SEP;
 	public function __construct(Context $context) {
 		$this->context = $context;
 		$this->ITEM_SEP = '⟭';
@@ -32,12 +27,8 @@ class DebateRenderer {
 		$this->PROGRESS_BANNER_KEYS = ['progress_under_construction', 'progress_draft'];
 		$this->TITLE_WARNING_BANNER_KEYS = ['title_non_standard', 'title_to_explain', 'title_to_simplify'];
 		$this->DEBATE_WARNING_BANNER_KEYS = ['debate_unbalanced', 'debate_redundant', 'debate_fanciful', 'debate_sensitive', 'outline_to_improve', 'debate_generated_by_ai'];
-		$this->INTRO_SUB_SEP = '⟭⟭⟭';
-		$this->INTRO_FIELD_SEP = '⟬⟬⟬';
 		$this->INTRO_SUB_WARNING_KEYS = ['too_long', 'to_develop', 'unclear', 'biased', 'refs_missing', 'style_to_review'];
 		$this->REFERENCE_WARNING_BANNER_KEYS = ['reference_quality_insufficient', 'reference_incomplete', 'dead_link'];
-		$this->REF_SEP = '⟭';
-		$this->REF_FIELD_SEP = '⟬';
 	}
 
 	protected function smwProp($lang = null, $key = null) {
@@ -52,29 +43,6 @@ class DebateRenderer {
 		return ($val === $label);
 	}
 
-	protected function anchorId($s = null) {
-		return NativeText::anchorId($s);
-	}
-
-	protected function nativeReferenceValues(string $format, ?string $raw): array {
-		return ($this->decodedReferences ??= new DecodedReferences)->values($format, $raw);
-	}
-
-	/** Native one-based JSON lists; JsonData preserves the historical serialization contract. */
-	protected function wkBuildNodesFromNativeItems(array $items, callable $builder): array {
-		$out = [];
-		foreach ($items as $item) {
-			$node = $builder($item);
-			if ($node === null) {
-				continue;
-			}
-			$node = SchemaData::reference($node, $this->context);
-			if (trim((string)($node['name'] ?? '')) !== '') {
-				$out[count($out) + 1] = $node;
-			}
-		}
-		return $out;
-	}
 
 	protected function wkRenderNativeReferenceList(?string $raw, string $format, callable $builder): string {
 		$out = [];
@@ -84,11 +52,6 @@ class DebateRenderer {
 		}
 		return implode("\n", $out);
 	}
-
-	protected function csvValues(?string $text, ?string $separator = null): array {
-		return ($this->renderData ??= new RenderData)->csvValues($text, $separator);
-	}
-
 
 
 	/** @return list<string> */
@@ -113,13 +76,6 @@ class DebateRenderer {
 	}
 
 
-	protected function buildSeoKeywords($args = null, $lang = null) {
-		return NativeText::seoKeywords(
-			$this->csvValues(($args['keywords'] ?? null), ','),
-			$this->csvValues(($args['sections'] ?? null), ',')
-		);
-	}
-
 	protected function renderFullSEO($args = null, $pv = null, $lang = null) {
 		$pageTitle = NativeText::field($pv['rawTitle']);
 		$topic = trim(NativeText::field(($args['expanded-topic'] ?? null)), NativeText::ASCII_WHITESPACE);
@@ -133,52 +89,6 @@ class DebateRenderer {
 	protected function subMsg($lang = null, $key = null, ...$rest) {
 		return $this->context->message('Debate.subsections', $lang, $key, ...$rest);
 	}
-
-	protected function renderSubsectionBanner($pv = null, $lang = null, $key = null, ?array $opts = null, ?array &$cats = null) {
-		$key = NativeText::field($key);
-		if (($key === '')) {
-			return '';
-		}
-		$isReorg = (($opts['reorg'] ?? false) === true);
-		$linkHtml = '';
-		$title = '';
-		$text = '';
-		if ($isReorg) {
-			$formName = NativeText::field($opts['form'] ?? null);
-			$tooltip = NativeText::field($opts['tooltip'] ?? null);
-			$linkLabel = NativeText::field($opts['link_label'] ?? null);
-			if (($linkLabel === '')) {
-				$linkLabel = $this->L($lang, 'text', 'reorganize_link_label');
-			}
-			if (($formName !== '')) {
-				$linkHtml = $this->addDataLink($formName, $pv['rawTitle'], $linkLabel, $tooltip);
-			}
-		}
-		if (($isReorg && ($linkHtml !== ''))) {
-			$title = $this->subMsg($lang, ($key . '_title'));
-			$title = trim(NativeText::field($title), NativeText::ASCII_WHITESPACE);
-			if (($title !== '')) {
-				$title = ($title . '&nbsp;' . $linkHtml);
-			}
-			else {
-				$title = $linkHtml;
-			}
-		}
-		else {
-			$title = $this->subMsg($lang, ($key . '_title'), $pv['rawTitle']);
-		}
-		$text = $this->subMsg($lang, ($key . '_text'), $pv['rawTitle']);
-		if ((($title === '') && ($text === ''))) {
-			return '';
-		}
-		$html = ('<div class="bandeau-avertissement wk-icon-before wk-icon-sensible">' . $title . '<span class="smw-highlighter smwttinline wk-icon-before wk-icon-help mw-no-invert" data-state="inline">' . '<div class="smwttcontent">' . $text . '</div>' . '</span>' . '</div>');
-		$cat = $this->subMsg($lang, ($key . '_category'));
-		if ($cats !== null && $cat !== '') {
-			$cats[] = ('[[Category:' . $cat . ']]');
-		}
-		return $html;
-	}
-
 
 
 	protected function wkEncodeAddDataSegment($s = null) {
@@ -222,9 +132,6 @@ class DebateRenderer {
 		return ('Special:RunQuery/' . $form);
 	}
 
-	protected function normalizeTooltipText($s = null) {
-		return NativeText::tooltip($s);
-	}
 
 	protected function wkRunQueryHtmlTagButton($formName = null, $label = null, $tooltip = null, ?array $query = null) {
 		$formName = NativeText::field($formName);
@@ -296,11 +203,6 @@ class DebateRenderer {
 		return implode(', ', $items) . $conjunction . $last;
 	}
 
-	protected function listBreaker() {
-		return '
-
-<!--__WD_LIST_BREAK__-->';
-	}
 
 	protected function getArgumentWarningLookup($lang = null): array {
 		$lang = NativeText::field($lang);
@@ -332,9 +234,6 @@ class DebateRenderer {
 		return $out;
 	}
 
-	protected function wkSplit2($s = null, $sep = null) {
-		return NativeText::splitOnce($s, $sep);
-	}
 
 	protected function wkExtractArgumentItemsFromData($raw = null) {
 		return SerializedData::argumentItems($raw, false);
@@ -410,25 +309,6 @@ class DebateRenderer {
 		return $this->context->message('Debate.banners', $lang, $key, ...$rest);
 	}
 
-	protected function renderBannerByKey($pv = null, $lang = null, $key = null, ?array &$cats = null) {
-		$key = NativeText::field($key);
-		if (($key === '')) {
-			return '';
-		}
-		$color = $this->bannerMsg($lang, ($key . '_color'));
-		$icon = $this->bannerMsg($lang, ($key . '_icon'));
-		$title = $this->bannerMsg($lang, ($key . '_title'), $pv['rawTitle']);
-		$text = $this->bannerMsg($lang, ($key . '_text'), $pv['rawTitle']);
-		if ((((($color === '') && ($icon === '')) && ($title === '')) && ($text === ''))) {
-			return '';
-		}
-		$html = $this->renderMetaWarningHtml(['color' => $color, 'icon' => $icon, 'title' => $title, 'text' => $text]);
-		$cat = $this->bannerMsg($lang, ($key . '_category'));
-		if ($cats !== null && $cat !== '') {
-			$cats[] = ('[[Category:' . $cat . ']]');
-		}
-		return $html;
-	}
 
 	protected function renderWarningBanners($args = null, $pv = null, ?array &$cats = null, $lang = null) {
 		$av = ($args['progress'] ?? null);
@@ -678,22 +558,6 @@ class DebateRenderer {
 		return implode('', $out);
 	}
 
-	protected function renderReferenceItemBanners($itemWarnings = null, $pv = null, $lang = null, ?array &$cats = null, ?array &$out = null) {
-		$warnsRef = trim(NativeText::field($itemWarnings), NativeText::ASCII_WHITESPACE);
-		if (($warnsRef === '')) {
-			return null;
-		}
-		$lookup = $this->buildSummaryLabelLookup($lang, $this->REFERENCE_WARNING_BANNER_KEYS);
-		foreach ($this->csvValues($warnsRef, ',') as $_ => $x) {
-			$key = $this->resolveKeyFromLookup($x, $lookup, $this->REFERENCE_WARNING_BANNER_KEYS);
-			if (($key !== '')) {
-				$fragment = $this->renderSubsectionBanner($pv, $lang, $key, null, $cats);
-				if ($fragment !== null) { $out[] = $fragment; }
-			}
-		}
-	}
-
-
 
 	protected function wkRenderOneBiblioLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null, array &$smwPending = []) {
 		$out = [];
@@ -934,17 +798,6 @@ class DebateRenderer {
 		return [implode('', $wrap), $refRaw];
 	}
 
-	protected function wkBuildWikiUrl($lang = null, $prefixKey = null, $labelKey = null) {
-		return ($this->L($lang, 'urls', 'wiki_base') . $this->context->uriEncode(($this->L($lang, 'urls', $prefixKey) . $this->L($lang, 'urls', $labelKey)), 'WIKI'));
-	}
-
-	protected function wkBuildWikiUrlFromText($lang = null, $prefixKey = null, $text = null) {
-		$text = trim(NativeText::field($text), NativeText::ASCII_WHITESPACE);
-		if (($text === '')) {
-			return '';
-		}
-		return ($this->L($lang, 'urls', 'wiki_base') . $this->context->uriEncode(($this->L($lang, 'urls', $prefixKey) . $text), 'WIKI'));
-	}
 
 	protected function wkFullUrl($titleText = null) {
 		$titleText = trim(NativeText::field($titleText), NativeText::ASCII_WHITESPACE);
@@ -954,17 +807,6 @@ class DebateRenderer {
 		return $this->context->fullUrl($titleText) ?? 'nil';
 	}
 
-	protected function wkBuildWebsiteNode($lang = null) {
-		$homeUrl = $this->L($lang, 'urls', 'home');
-		$siteName = $this->L($lang, 'seo', 'site_name');
-		return ['@type' => 'WebSite', '@id' => ($homeUrl . '#website'), 'url' => $homeUrl, 'name' => $siteName];
-	}
-
-	protected function wkBuildOrganizationNode($lang = null) {
-		$homeUrl = $this->L($lang, 'urls', 'home');
-		$siteName = $this->L($lang, 'seo', 'site_name');
-		return ['@type' => 'Organization', '@id' => ($homeUrl . '#organization'), 'name' => $siteName, 'url' => $homeUrl];
-	}
 
 	protected function wkBuildBreadcrumbNode($pv = null, $lang = null) {
 		$homeLabel = $this->L($lang, 'urls', 'home_label');
@@ -998,22 +840,6 @@ class DebateRenderer {
 		return $out;
 	}
 
-	protected function wkBuildKeywords($args = null, $lang = null) {
-		$out = [];
-		$sections = $this->csvValues(($args['sections'] ?? ''), ',');
-		$termSetId = $this->wkBuildWikiUrl($lang, 'category_prefix', 'sections_label');
-		$stop3 = count($sections);
-		for ($i = 1; $i <= $stop3; $i++) {
-			if (($i > 4)) {
-				break;
-			}
-			$section = trim(NativeText::field($sections[$i]), NativeText::ASCII_WHITESPACE);
-			if (($section !== '')) {
-				$out[count($out) + 1] = ['@type' => 'DefinedTerm', '@id' => $this->wkBuildWikiUrlFromText($lang, 'category_prefix', $section), 'name' => $section, 'inDefinedTermSet' => ['@id' => $termSetId]];
-			}
-		}
-		return $out;
-	}
 
 	protected function wkBuildAboutAndMentions($args = null) {
 		$about = [];
@@ -1041,7 +867,6 @@ class DebateRenderer {
 	}
 
 
-
 	protected function wkBuildQuoteAuthorValue($authors = null) {
 		$authors = trim(NativeText::field($authors), NativeText::ASCII_WHITESPACE);
 		if (($authors === '')) {
@@ -1063,141 +888,6 @@ class DebateRenderer {
 		return $out;
 	}
 
-	protected function wkBuildClaimCitationsFromBibliography($raw = null) {
-		$raw = trim(NativeText::field($raw), NativeText::ASCII_WHITESPACE);
-		if (($raw === '')) {
-			return [];
-		}
-		$items = $this->nativeReferenceValues('bibliography', $raw);
-		return $this->wkBuildNodesFromNativeItems($items, function($item = null) {
-		$authors = $item['authors'];
-		$article = $item['article'];
-		$work = $item['work'];
-		$volume = $item['volume'];
-		$number = $item['number'];
-		$publisher = $item['publisher'];
-		$date = $item['date'];
-		$link = $item['link'];
-		$node = null;
-		if (((($number !== '') && ($article !== '')) && ($work !== ''))) {
-			$node = ['@type' => 'Article', 'name' => $article, 'isPartOf' => ['@type' => 'Periodical', 'name' => $work]];
-			if (($volume !== '')) {
-				$node['volumeNumber'] = $volume;
-			}
-			$node['issueNumber'] = $number;
-		}
-		else {
-			if ((($publisher !== '') && ($work !== ''))) {
-				$node = ['@type' => 'Book', 'name' => $work];
-				if (($article !== '')) {
-					$node['description'] = $article;
-				}
-				if (($volume !== '')) {
-					$node['volumeNumber'] = $volume;
-				}
-				if (($number !== '')) {
-					$node['issueNumber'] = $number;
-				}
-			}
-			else {
-				if ((($link !== '') && ($article !== ''))) {
-					$node = ['@type' => 'WebPage', 'name' => $article];
-					if (($work !== '')) {
-						$node['isPartOf'] = ['@type' => 'WebSite', 'name' => $work];
-					}
-				}
-			}
-		}
-		if ($node === null) {
-			if ($article === '' && $work === '') {
-				return null;
-			}
-			$node = ['@type' => 'CreativeWork', 'name' => $article !== '' ? $article : $work];
-			if ($article !== '' && $work !== '') {
-				$node['isPartOf'] = ['@type' => 'CreativeWork', 'name' => $work];
-			}
-			// Preserve ambiguous volume/number as literal identifiers.
-			$identifiers = [];
-			foreach (['volume' => $volume, 'number' => $number] as $key => $value) {
-				if ($value !== '') {
-					$identifiers[count($identifiers) + 1] = [
-						'@type' => 'PropertyValue', 'propertyID' => $key, 'value' => $value
-					];
-				}
-			}
-			if ($identifiers !== []) {
-				$node['identifier'] = $identifiers;
-			}
-		}
-		$authorValue = $this->wkBuildQuoteAuthorValue($authors);
-		if ($authorValue !== null) {
-			$node['author'] = $authorValue;
-		}
-		if (($publisher !== '')) {
-			$node['publisher'] = ['@type' => 'Organization', 'name' => $publisher];
-		}
-		if (($date !== '')) {
-			$node['datePublished'] = $date;
-		}
-		if (($link !== '')) {
-			$node['url'] = $link;
-		}
-		return $node;
-		});
-	}
-
-	protected function wkBuildClaimCitationsFromWebliography($raw = null) {
-		$raw = trim(NativeText::field($raw), NativeText::ASCII_WHITESPACE);
-		if (($raw === '')) {
-			return [];
-		}
-		$items = $this->nativeReferenceValues('webliography', $raw);
-		return $this->wkBuildNodesFromNativeItems($items, function($item = null) {
-		$page = $item['page'];
-		$site = $item['site'];
-		$link = $item['link'];
-		$date = $item['date'];
-		if ($page === '' && $site === '') {
-			return null;
-		}
-		$node = ['@type' => 'WebPage', 'name' => $page !== '' ? $page : $site];
-		if ($link !== '') {
-			$node['url'] = $link;
-		}
-		if ($page !== '' && $site !== '') {
-			$node['isPartOf'] = ['@type' => 'WebSite', 'name' => $site];
-		}
-		if (($date !== '')) {
-			$node['datePublished'] = $date;
-		}
-		return $node;
-		});
-	}
-
-	protected function wkBuildClaimCitationsFromVideography($raw = null) {
-		$raw = trim(NativeText::field($raw), NativeText::ASCII_WHITESPACE);
-		if (($raw === '')) {
-			return [];
-		}
-		$items = $this->nativeReferenceValues('videography', $raw);
-		return $this->wkBuildNodesFromNativeItems($items, function($item = null) {
-		$title = $item['title'];
-		$link = $item['link'];
-		$authors = $item['authors'];
-		if ($title === '') {
-			return null;
-		}
-		$node = ['@type' => 'VideoObject', 'name' => $title];
-		if ($link !== '') {
-			$node['url'] = $link;
-		}
-		$authorValue = $this->wkBuildQuoteAuthorValue($authors);
-		if ($authorValue !== null) {
-			$node['author'] = $authorValue;
-		}
-		return $node;
-		});
-	}
 
 	protected function renderDebateSchemaJSONLD($pv = null, $lang = null, $args = null, $maps = null, array $refRaw = []) {
 		$websiteNode = $this->wkBuildWebsiteNode($lang);
@@ -1389,9 +1079,6 @@ class DebateRenderer {
 		$this->smwSetSafe($props);
 	}
 
-	protected function escapeAttr($s = null) {
-		return NativeText::attribute($s);
-	}
 
 	public function render($frame = null) {
 		$this->decodedReferences = null;
