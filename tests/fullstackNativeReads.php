@@ -273,6 +273,11 @@ if (SMW_VERSION === '7.4.1') {
 		$report['native_reads']['typed_query_experiment']['cold'] = wdTypedColdComparison(
 			$temporary . '/' . $testDatabase . '.sqlite', $temporary . '/typed-query-fixture.sqlite'
 		);
+		if (getenv('WD_TYPED_FPM_BIN')) {
+			$report['native_reads']['typed_query_experiment']['fpm'] = wdTypedFpmComparison(
+				$temporary . '/typed-query-fixture.sqlite'
+			);
+		}
 	}
 	echo 'Typed SMW query experiment: ' . json_encode($report['native_reads']['typed_query_experiment'],
 		JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";

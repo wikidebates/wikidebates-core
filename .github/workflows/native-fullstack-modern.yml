@@ -18,7 +18,8 @@
 				"tests/nativeOptimizationBenchmarks.php",
 				"tests/fullstack.py",
 				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php"
+				"tests/fullstackSupport.php",
+				"tests/typedQueryExperiment.php"
 			]
 		},
 		"push": {
@@ -41,7 +42,8 @@
 				"tests/nativeOptimizationBenchmarks.php",
 				"tests/fullstack.py",
 				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php"
+				"tests/fullstackSupport.php",
+				"tests/typedQueryExperiment.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -150,13 +152,19 @@
 					"run": "php tests/fullstackDebatePortal.php fr\nphp tests/fullstackDebatePortal.php en\nphp tests/fullstackRecentDebates.php fr\nphp tests/fullstackRecentDebates.php en"
 				},
 				{
+					"name": "Install FPM tools for isolated query experiment",
+					"run": "if ! test -x /usr/sbin/php-fpm8.4 || ! test -x /usr/bin/cgi-fcgi; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends php8.4-fpm libfcgi-bin\nfi\ntest -x /usr/sbin/php-fpm8.4 && test -x /usr/bin/cgi-fcgi"
+				},
+				{
 					"name": "Exercise the complete native render corpus without any Lua extensions",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
 						"WD_FULLSTACK_NATIVE_RENDER": "1",
 						"WD_FULLSTACK_RENDER_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-renders.json",
 						"WD_FULLSTACK_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-summary.json",
-						"WD_TEST_EXPECTED_SMW": "7.4.1"
+						"WD_TEST_EXPECTED_SMW": "7.4.1",
+						"WD_TYPED_FPM_BIN": "/usr/sbin/php-fpm8.4",
+						"WD_TYPED_FCGI_BIN": "/usr/bin/cgi-fcgi"
 					},
 					"run": "php -d memory_limit=768M tests/fullstackNativeSemantic.php"
 				},
