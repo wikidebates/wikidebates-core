@@ -15,9 +15,24 @@
 		if ( !WK.wkOnce( 'wkMoreInit' ) ) return;
 
 		$D.on( 'click.wkMore', '.more-content-button', function () {
-			WK.wkWarmI18nCaches();
-
 			var ds = this.dataset || null;
+			// Native recent-portal buttons carry a bounded snapshot of public IDs,
+			// not a template name, property value or arbitrary wikitext.
+			if ( ds && ds.recentDebates ) {
+				var mode = ds.recentDebates;
+				var ids = ds.recentDebatesIds || '';
+				if ( ( mode !== 'modified' && mode !== 'created' ) ||
+					!/^[1-9][0-9]{0,9}(,[1-9][0-9]{0,9})*$/.test( ids ) ||
+					ids.split( ',' ).length > ( mode === 'modified' ? 6 : 15 ) ) return;
+				var nativeQuery = WK_OPEN + '#recentdebates:' + mode + '|view=extra|ids=' + ids + WK_CLOSE;
+				// Reuse the nonpersistent recent-contribution bucket and retry UI.
+				WK.wkExpandWikitext( this, 'more-content-wrapper', 'more-content-drop',
+					nativeQuery, 'latest', 'wk-recent-debates-extra' );
+				return;
+			}
+
+			// Other wiki pages may still use the generic additional-content button.
+			WK.wkWarmI18nCaches();
 			var page = ds && ds.page ? ds.page : jQuery( this ).data( 'page' );
 			if ( !page ) return;
 

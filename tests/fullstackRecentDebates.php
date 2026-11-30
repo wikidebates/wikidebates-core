@@ -37,9 +37,11 @@ $services->getUserGroupManager()->addUserToGroup( $robots['WD recent group robot
 
 $names = RecentDebatePortal::names( $language );
 $prefix = $language === 'fr' ? 'Attribut:' : 'Property:';
-foreach ( [ 'parent', 'preview', 'extra' ] as $key ) {
-	$type = $key === 'parent' ? 'Page' : ( $language === 'fr' ? 'Texte' : 'Text' );
-	fsSave( $prefix . $names[$key], $language === 'fr' ?
+$legacy = $language === 'fr' ? [ 'Contenu à afficher', 'Contenu supplémentaire' ] :
+	[ 'Content to display', 'Additional content' ];
+foreach ( [ $names['parent'], ...$legacy ] as $name ) {
+	$type = $name === $names['parent'] ? 'Page' : ( $language === 'fr' ? 'Texte' : 'Text' );
+	fsSave( $prefix . $name, $language === 'fr' ?
 		'[[A le type::' . $type . ']]' : '[[Has type::' . $type . ']]' );
 }
 fsFlush();
@@ -122,16 +124,66 @@ same( [ 'WD Recent Gamma' ], $links( $render( 'created|limit=1|publish=no' ) ), 
 same( [], $links( $render( 'created|view=extra' ) ), 'No empty expansion items' );
 check( str_contains( $render( 'invalid' ), 'class="error"' ), 'Invalid mode fails visibly' );
 
-// Save real portal output and verify the existing homepage semantic contract.
-fsSave( 'WD Recent Published portal', '{{#recentdebates:created}}' );
-fsFlush();
-foreach ( [ 'preview', 'extra' ] as $key ) {
-	$values = fsValues( 'WD Recent Published portal', $names[$key] );
-	same( 1, count( $values ), 'One semantic value for ' . $key );
-	check( is_string( $values[0][1] ) && str_contains( $values[0][1], 'bandeau-section' ),
-		'Existing footer and semantic content for ' . $key );
+// Make more than one preview window. These older pages must not change the
+// three most recent creation results already checked above.
+try {
+	for ( $i = 1; $i <= 12; $i++ ) {
+		$name = 'WD Recent older ' . $i;
+		$save( $name, $category( 'debates' ) . $parent( [ $name ] ), sprintf( '202512%02d000000', $i ) );
+	}
+} finally {
+	MWTimestamp::setFakeTime( false );
 }
-$preview = fsValues( 'WD Recent Published portal', $names['preview'] )[0][1];
-check( str_contains( $preview, 'hover-map' ) && str_contains( $preview, 'WD Recent Gamma' ),
-	'Existing homepage property carries the real hover links' );
-echo "OK: recent debate portals through real parser, SMW, revision dates and semantic writes ($language)\n";
+$store->clear();
+$buttonIds = static function ( string $html, string $mode ): string {
+	$doc = new DOMDocument();
+	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+	$xpath = new DOMXPath( $doc );
+	$button = $xpath->query( '//*[@data-recent-debates="' . $mode . '"]' )->item( 0 );
+	check( $button !== null && !$button->hasAttribute( 'data-page' ), 'Direct native expansion button' );
+	return $button->getAttribute( 'data-recent-debates-ids' );
+};
+foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $initialSize, $extraSize ] ) {
+	$full = $links( $render( $mode ) );
+	$preview = $render( $mode . '|view=preview' );
+	same( array_slice( $full, 0, $initialSize ), $links( $preview ), 'Direct preview window for ' . $mode );
+	$ids = $buttonIds( $preview, $mode );
+	$expected = array_slice( $full, $initialSize, $extraSize );
+	$extra = $render( $mode . '|view=extra|ids=' . $ids );
+	check( str_contains( $extra, 'wk-recent-debates-extra' ), 'Successful expansion marker' );
+	same( $expected, $links( $extra ), 'Exact nonoverlapping expansion for ' . $mode );
+	// Reverse the ID order to prove expansion is not a new sorted ranking.
+	$reversed = implode( ',', array_reverse( explode( ',', $ids ) ) );
+	same( array_reverse( $expected ), $links( $render( $mode . '|view=extra|ids=' . $reversed ) ),
+		'Snapshot order retained for ' . $mode );
+	$unrelated = Title::newFromText( 'WD Recent Unrelated' )->getArticleID();
+	same( [], $links( $render( $mode . '|view=extra|ids=' . $unrelated ) ), 'Nondebate ID never rendered' );
+}
+$active = $render( 'active|view=preview' );
+same( 5, count( $links( $active ) ), 'Active preview contains five results' );
+check( !str_contains( $active, 'data-recent-debates' ), 'Active does not offer an expansion' );
+check( str_contains( $render( 'modified|view=preview|ids=1' ), 'class="error"' ), 'IDs allowed only for extra view' );
+check( str_contains( $render( 'active|view=extra|ids=1' ), 'class="error"' ), 'Active snapshot is invalid' );
+check( str_contains( $render( 'created|view=extra|ids=1,1' ), 'class="error"' ), 'Duplicate IDs rejected' );
+
+// The next normal parse/save removes the old published values. No full view,
+// homepage preview or expansion generates these properties or adds a portal
+// category to the homepage.
+$published = 'WD Recent Published portal';
+fsSave( $published, '{{#set:' . $legacy[0] . '=old preview|' . $legacy[1] . '=old extra}}' );
+fsFlush();
+foreach ( $legacy as $property ) {
+	same( 1, count( fsValues( $published, $property ) ), 'Legacy property fixture exists' );
+}
+fsSave( $published, '{{#recentdebates:created}}' );
+fsFlush();
+foreach ( $legacy as $property ) {
+	same( [], fsValues( $published, $property ), 'Native portal no longer publishes ' . $property );
+}
+$home = $services->getParserFactory()->create()->parse(
+	'{{#recentdebates:modified|view=preview}}{{#recentdebates:active|view=preview}}{{#recentdebates:created|view=preview}}',
+	Title::newFromText( 'WD Recent homepage' ), ParserOptions::newFromAnon()
+);
+check( !isset( $home->getCategories()[str_replace( ' ', '_', $names['category'] )] ), 'No portal category on homepage' );
+same( 20, count( $links( $home->getText() ) ), 'Three direct homepage previews' );
+echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";
