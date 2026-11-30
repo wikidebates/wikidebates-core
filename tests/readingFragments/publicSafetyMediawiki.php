@@ -53,6 +53,9 @@ $originalTouch = (string)$db->selectField('page', 'page_touched',
 $check(ReadingHooks::onIsFileCacheable($article) === null &&
 	AnonymousCacheSafety::matchesView($title, $revisionId, $originalTouch),
 	'Native Vector file-cache hook allows the currently public PRIMARY revision');
+$check(AnonymousCacheSafety::forTitle($title) === [
+	'fingerprint' => $original, 'pageId' => $pageId, 'revisionId' => $revisionId, 'touched' => $originalTouch
+], 'Title and ID fingerprint consumers retain the exact same public snapshot');
 $check(!AnonymousCacheSafety::matchesView($title, $revisionId + 1, $originalTouch),
 	'Native file cache rejects a stale revision even at the same title');
 
@@ -146,7 +149,9 @@ try {
 	$db->newUpdateQueryBuilder()->update('page')->set(['page_touched' => $newTouch])
 		->where(['page_id' => $pageId])->caller(__METHOD__)->execute();
 	$check($page->getLatest() === $revisionId && 
-		AnonymousCacheSafety::fingerprint($pageId) !== $original,
+		AnonymousCacheSafety::fingerprint($pageId) !== $original &&
+		!AnonymousCacheSafety::matchesView($title, $revisionId, $oldTouch) &&
+		AnonymousCacheSafety::matchesView($title, $revisionId, $newTouch),
 		'page_touched-only invalidation changes the public identity without a new revision');
 } finally {
 	$db->newUpdateQueryBuilder()->update('page')->set(['page_touched' => $oldTouch])
@@ -162,10 +167,10 @@ $readingFiles = $root . '/state/reading-cache/*/*/*/*.cache';
 $beforeFiles = glob($readingFiles) ?: [];
 $check(count($beforeFiles) > 0, 'Existing reading fragment was published in disposable lab');
 $fragmentStore = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::store();
-$oldGeneration = $fragmentStore->read($title->getPrefixedDBkey(), '', [])['generation'];
+$oldGeneration = $fragmentStore->generation($title->getPrefixedDBkey());
 ReadingHooks::onArticleRevisionVisibilitySet($title, [$revisionId],
 	[$revisionId => ['oldBits' => 0, 'newBits' => 1]]);
-$newGeneration = $fragmentStore->read($title->getPrefixedDBkey(), '', [])['generation'];
+$newGeneration = $fragmentStore->generation($title->getPrefixedDBkey());
 $afterFiles = glob($readingFiles) ?: [];
 $check($oldGeneration !== $newGeneration && count($afterFiles) < count($beforeFiles),
 	'Postcommit RevisionDelete hook removes existing reading HTML and prevents stale writers');
