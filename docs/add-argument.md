@@ -130,3 +130,12 @@ dark modes. The result states and markup agree between server rendering and
 live updates, including short and invalid titles. The GET form and separate
 CSRF-protected POST form still work without JavaScript. No search algorithm,
 transaction, attachment or creation logic is changed.
+
+The layout uses the installed MediaWiki 1.43 Codex button and text-input
+CSS only, with square controls and compact panels. The editorial title note
+and numbered recommendations are localized. Candidate links open a new tab
+with an accessible label. Manual search submits through the same API as
+automatic search when JavaScript is available, bypassing the minimum length
+and debounce, refreshing cached results without duplicating an active
+request for the same title. Without JavaScript, the original GET search
+remains available. Creation and attachment still use their original forms.

@@ -10,10 +10,12 @@
 	const attach = document.getElementById( 'wk-addargument-attach' );
 	const create = document.getElementById( 'wk-addargument-create' );
 	const reviewed = form.elements.reviewed;
+	const announcement = document.getElementById( 'wk-addargument-announcement' );
 	const api = new mw.Api();
 	const cache = new Map();
 	let timer = null;
 	let request = null;
+	let requestValue = '';
 	let generation = 0;
 	let composing = false;
 
@@ -42,17 +44,25 @@
 	function setState( state ) {
 		form.dataset.state = state;
 		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
+		if ( create ) {
+			create.classList.toggle( 'cdx-button--action-progressive', state !== 'similar' );
+			create.classList.toggle( 'cdx-button--weight-primary', state !== 'similar' );
+		}
 	}
 
 	function status( state ) {
 		setState( state );
+		const title = state === 'idle' ? '' : message( state );
+		if ( announcement && announcement.textContent !== title ) {
+			announcement.textContent = title;
+		}
 		if ( state === 'idle' ) {
 			results.replaceChildren();
 			return;
 		}
 		const panel = element( 'div', 'wk-addargument__status' );
 		panel.dataset.state = state;
-		panel.appendChild( element( 'p', 'wk-addargument__status-title', message( state ) ) );
+		panel.appendChild( element( 'p', 'wk-addargument__status-title', title ) );
 		if ( [ 'exact', 'similar', 'no-results', 'search-failed' ].includes( state ) ) {
 			panel.appendChild( element( 'p', 'wk-addargument__status-detail', message( state + '-detail' ) ) );
 		}
@@ -78,9 +88,16 @@
 				const li = element( 'li', 'wk-addargument__candidate' );
 				const a = element( 'a', 'wk-addargument__candidate-title', item.title );
 				a.href = mw.util.getUrl( item.title );
+				a.target = '_blank';
+				a.rel = 'noopener';
+				const label = mw.msg( 'wikidebates-addargument-consult-label', item.title );
+				a.setAttribute( 'aria-label', label );
+				a.title = label;
 				li.appendChild( a );
 				if ( attach && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
-					const button = element( 'button', 'wk-addargument__button wk-addargument__button--candidate', message( 'attach' ) );
+					const button = element( 'button',
+						'cdx-button cdx-button--action-progressive wk-addargument__button wk-addargument__button--candidate' +
+						( data.exact ? ' cdx-button--weight-primary' : '' ), message( 'attach' ) );
 					button.type = 'submit';
 					button.setAttribute( 'form', attach.id );
 					button.name = 'child';
@@ -94,9 +111,17 @@
 		}
 	}
 
-	function search() {
-		stop();
+	function search( manual = false ) {
 		const value = input.value.trim();
+		// An explicit search can skip the debounce or refresh a completed result,
+		// but must not duplicate a request already running for the same title.
+		if ( manual && request && requestValue === value ) {
+			return;
+		}
+		stop();
+		if ( manual ) {
+			cache.delete( value );
+		}
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
@@ -107,22 +132,23 @@
 			attach.elements.q.value = value;
 		}
 		// Never leave actionable candidates from the previous title visible.
-		status( 'idle' );
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
 		if ( composing || !value ) {
+			status( 'idle' );
 			return;
 		}
-		if ( value.length < 15 || words.length < 3 ) {
+		if ( !manual && ( value.length < 15 || words.length < 3 ) ) {
 			status( 'short' );
 			return;
 		}
+		status( 'searching' );
 		const current = generation;
-		timer = setTimeout( () => {
+		const run = () => {
 			if ( cache.has( value ) ) {
 				render( cache.get( value ), value );
 				return;
 			}
-			status( 'searching' );
+			requestValue = value;
 			request = api.get( {
 				action: 'wikidebatesargumentcandidates',
 				parent: form.elements.parent.value,
@@ -153,7 +179,12 @@
 					status( 'search-failed' );
 				}
 			} );
-		}, 700 );
+		};
+		if ( manual ) {
+			run();
+		} else {
+			timer = setTimeout( run, 700 );
+		}
 	}
 	if ( create && !input.value.trim() ) {
 		create.disabled = true;
@@ -170,9 +201,17 @@
 		composing = false;
 		search();
 	} );
-	input.addEventListener( 'input', search );
-	// The explicit form submission works without JS and checks short titles.
-	form.addEventListener( 'submit', stop );
+	input.addEventListener( 'input', () => search() );
+	// Keep the native GET creation handoff and POST attachment untouched.
+	// Without JS the search button still performs the original GET request.
+	form.addEventListener( 'submit', ( event ) => {
+		if ( create && event.submitter === create ) {
+			stop();
+			return;
+		}
+		event.preventDefault();
+		search( true );
+	} );
 	if ( attach ) {
 		attach.addEventListener( 'submit', stop );
 	}

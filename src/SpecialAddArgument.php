@@ -76,18 +76,10 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
 		}
 		$state = $result === null ? 'idle' : self::resultState( $result );
-		$context = Html::element( 'p', [ 'class' => 'wk-addargument__intro' ],
-			$this->msg( 'wikidebates-addargument-intro' )->text() )
-			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__context' ],
-				Html::rawElement( 'div', [ 'class' => 'wk-addargument__parent' ],
-					Html::element( 'span', [ 'class' => 'wk-addargument__meta' ],
-						$this->msg( 'wikidebates-addargument-parent-label' )->text() )
-					. Html::element( 'a', [ 'href' => $parent['title']->getLocalURL() ],
-						$parent['title']->getPrefixedText() ) )
-				. Html::rawElement( 'div', [ 'class' => 'wk-addargument__relation' ],
-					Html::element( 'span', [ 'class' => 'wk-addargument__meta' ],
-						$this->msg( 'wikidebates-addargument-relation-label' )->text() )
-					. Html::element( 'span', [ 'class' => 'wk-addargument__relation-name' ], $type ) ) );
+		$context = Html::rawElement( 'div', [ 'class' => 'wk-addargument__context' ],
+			Html::element( 'div', [ 'class' => 'wk-addargument__relation' ], $type )
+			. Html::element( 'a', [ 'class' => 'wk-addargument__parent', 'href' => $parent['title']->getLocalURL() ],
+				$parent['title']->getPrefixedText() ) );
 		if ( !$this->getUser()->isRegistered() ) {
 			$notice .= Html::element( 'p', [ 'class' => 'wk-addargument__notice' ],
 				$this->msg( 'wikidebates-addargument-login' )->text() );
@@ -95,24 +87,35 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$fields = Html::hidden( 'title', $this->getPageTitle()->getPrefixedText() )
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
 			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
+			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__guidance' ],
+				Html::element( 'div', [ 'class' => 'wk-addargument__title-note' ],
+					$this->msg( 'wikidebates-addargument-title-note' )->text() )
+				. Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
+					$this->msg( 'wikidebates-addargument-recommendations-heading' )->text() )
+				. $this->msg( 'wikidebates-addargument-recommendations' )->parseAsBlock() )
 			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__label' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
-				Html::element( 'input', [
-					'id' => 'wk-addargument-query', 'name' => 'q', 'type' => 'search',
-					'class' => 'wk-addargument__input',
-					'value' => $query, 'maxlength' => 255, 'required' => true,
-					'placeholder' => $this->msg( 'wikidebates-addargument-placeholder' )->text(),
-					'aria-describedby' => 'wk-addargument-help',
-					'autocomplete' => 'off',
-				] )
-				. Html::element( 'button', [ 'type' => 'submit', 'class' => 'wk-addargument__button' ],
+				Html::rawElement( 'div', [ 'class' => 'cdx-text-input' ],
+					Html::element( 'input', [
+						'id' => 'wk-addargument-query', 'name' => 'q', 'type' => 'search',
+						'class' => 'cdx-text-input__input wk-addargument__input',
+						'value' => $query, 'maxlength' => 255, 'required' => true,
+						'placeholder' => $this->msg( 'wikidebates-addargument-placeholder' )->text(),
+						'aria-describedby' => 'wk-addargument-help',
+						'autocomplete' => 'off',
+					] ) )
+				. Html::element( 'button', [ 'type' => 'submit', 'class' => 'cdx-button wk-addargument__button' ],
 					$this->msg( 'wikidebates-addargument-search' )->text() ) )
 			. Html::element( 'p', [ 'id' => 'wk-addargument-help', 'class' => 'wk-addargument__help' ],
 				$this->msg( 'wikidebates-addargument-help' )->text() )
+			. Html::element( 'div', [
+				'id' => 'wk-addargument-announcement', 'class' => 'mw-visually-hidden',
+				'role' => 'status', 'aria-atomic' => 'true',
+			] )
 			. Html::rawElement( 'div', [
 				'id' => 'wk-addargument-results', 'class' => 'wk-addargument__results',
-				'aria-live' => 'polite', 'aria-busy' => 'false',
+				'aria-busy' => 'false',
 			], $result === null ? '' : $this->results( $result, $state ) )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__actions' ],
 				Html::element( 'a', [
@@ -120,7 +123,8 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
 				. Html::element( 'button', [
 					'id' => 'wk-addargument-create', 'type' => 'submit', 'name' => 'intent', 'value' => 'create',
-					'class' => 'wk-addargument__button wk-addargument__button--primary wk-addargument__create',
+					'class' => 'cdx-button wk-addargument__button wk-addargument__create' .
+						( $state === 'similar' ? '' : ' cdx-button--action-progressive cdx-button--weight-primary' ),
 					'disabled' => $result !== null && $result['status'] !== 'missing',
 				], $this->msg( 'wikidebates-addargument-create' )->text() ) );
 		$body = $context . $notice . Html::rawElement( 'form', [
@@ -164,12 +168,17 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		if ( $items ) {
 			$list = '';
 			foreach ( $items as $item ) {
-				$link = Html::element( 'a', [ 'href' => $item['url'], 'class' => 'wk-addargument__candidate-title' ],
-					$item['title'] );
+				$link = Html::element( 'a', [
+					'href' => $item['url'], 'class' => 'wk-addargument__candidate-title',
+					'target' => '_blank', 'rel' => 'noopener',
+					'aria-label' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
+					'title' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
+				], $item['title'] );
 				if ( $this->getUser()->isRegistered() ) {
 					$link .= Html::element( 'button', [
 						'type' => 'submit', 'form' => 'wk-addargument-attach', 'name' => 'child',
-						'class' => 'wk-addargument__button wk-addargument__button--candidate',
+						'class' => 'cdx-button cdx-button--action-progressive wk-addargument__button wk-addargument__button--candidate' .
+							( $state === 'exact' ? ' cdx-button--weight-primary' : '' ),
 						'value' => $item['selection'],
 						'aria-label' => $this->msg( 'wikidebates-addargument-attach-label', $item['title'] )->text(),
 					], $this->msg( 'wikidebates-addargument-attach' )->text() );

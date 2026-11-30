@@ -187,6 +187,21 @@ try {
 		ensure( $xpath->query( '//label[@for="wk-addargument-query"]' )->length === 1 &&
 			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"]' )->length === 1,
 			'Search field retains its accessible label and help: ' . $skinName );
+		$guidance = $xpath->query( '//*[@class="wk-addargument__guidance"]' );
+		ensure( $guidance->length === 1 &&
+			$xpath->query( './/ol/li', $guidance->item( 0 ) )->length === 3 &&
+			$xpath->query( './/ol/li/b | .//ol/li/strong', $guidance->item( 0 ) )->length === 3,
+			'All three localized editorial recommendations retain their list and emphasis: ' . $skinName );
+		$note = $xpath->query( '//*[@class="wk-addargument__title-note"]' )->item( 0 );
+		ensure( $note !== null && $note->textContent === ( $lang === 'fr' ?
+			'Ce titre sera celui affiché dans le débat.' : 'This title will be displayed in the debate.' ),
+			'The displayed-title note is localized: ' . $skinName );
+		ensure( $xpath->query( '//input[@id="wk-addargument-query"][contains(@class,"cdx-text-input__input")]' )->length === 1 &&
+			$xpath->query( '//button[@id="wk-addargument-create"][contains(@class,"cdx-button")]' )->length === 1 &&
+			$xpath->query( '//button[@name="child"][contains(@class,"cdx-button--weight-primary")]' )->length === 1,
+			'Native Codex field and button markup is present without JavaScript: ' . $skinName );
+		ensure( $xpath->query( '//a[@class="wk-addargument__candidate-title"][@target="_blank"][@rel="noopener"][@aria-label]' )->length === 1,
+			'Candidate consultation preserves the title entry in the original tab: ' . $skinName );
 		$hasStyle = false;
 		foreach ( $xpath->query( '//link[@rel="stylesheet"]' ) as $sheet ) {
 			$href = urldecode( $sheet->getAttribute( 'href' ) );
