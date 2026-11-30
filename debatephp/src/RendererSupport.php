@@ -266,6 +266,20 @@ trait RendererSupport {
 		return ('Special:RunQuery/' . $form);
 	}
 
+	/**
+	 * Live supported wikis render the direct native URL. Other languages and
+	 * contexts without a valid saved parent retain their original form link.
+	 */
+	protected function wkArgumentEntryUrl( string $form, array $query ): ?string {
+		if ( $this->context instanceof ArgumentEntryContext ) {
+			$direct = $this->context->argumentEntryUrl( $form, $query );
+			if ( $direct !== null ) {
+				return $direct;
+			}
+		}
+		return $this->context->localUrl( $this->wkRunQueryPath( $form ), $query );
+	}
+
 	protected function wkBuildAboutAndMentions($args, int $aboutLimit) {
 		$about = [];
 		$mentions = [];

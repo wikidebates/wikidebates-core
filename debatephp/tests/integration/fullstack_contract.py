@@ -23,6 +23,19 @@ def own_form_id(url, page_id):
 	if parts.path != '/w/index.php':
 		return url
 	pairs = parse_qsl(parts.query, keep_blank_values=True)
+	# Intentional navigation migration, not a general URL normalization:
+	# the frozen full-stack lab is English. Real FR/EN renderer tests assert
+	# that the new direct destination, parent and role are actually emitted.
+	direct = dict(pairs)
+	if (len(pairs) == 3 and set(direct) == {'parent', 'relation', 'title'}
+		and direct['title'] == 'Special:AddArgument'
+		and direct['parent'] == str(page_id)
+		and direct['relation'] in {'Pro argument', 'Con argument', 'Justification', 'Objection'}
+		and not parts.fragment):
+		legacy = [('New argument title[ID]', '@subject'),
+			('New argument title[type]', direct['relation']),
+			('_run', '1'), ('title', 'Special:RunQuery/New_argument_title')]
+		return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(legacy), parts.fragment))
 	form_names = {name.replace(' ', '_') for name in FORM_NAMES}
 	if not any(k == 'title' and any(v == 'Special:RunQuery/' + name for name in form_names) for k, v in pairs):
 		return url
@@ -124,6 +137,12 @@ def self_test():
 	assert '%40subject' not in own_form_id(url, 32)
 	assert '%40subject' in own_form_id(url, 31)
 	assert own_form_id('/wiki/Test?New+argument+title%5BID%5D=31', 31).endswith('=31')
+	direct = '/w/index.php?parent=31&relation=Pro+argument&title=Special%3AAddArgument'
+	legacy = '/w/index.php?New+argument+title%5BID%5D=31&New+argument+title%5Btype%5D=Pro+argument&_run=1&title=Special%3ARunQuery%2FNew_argument_title'
+	assert own_form_id(direct, 31) == own_form_id(legacy, 31)
+	assert own_form_id(direct, 32) == direct
+	for changed in (direct + '&extra=1', direct + '#fragment', direct.replace('Pro+argument', 'Unknown')):
+		assert own_form_id(changed, 31) == changed
 	data = {'properties': {'Argument_number': [[9, '31#0##']], 'Other': [[9, '31#0##']]}, 'subobjects': {}}
 	assert semantic_contract(data, 31)['properties'] == {'Argument_number': [[9, '@subject#0##']], 'Other': [[9, '31#0##']]}
 	assert semantic_contract(data, 32) == data

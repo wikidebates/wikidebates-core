@@ -1,10 +1,15 @@
 # Native AddArgument special page — draft implementation
 
-The four existing add buttons in ArgumentRenderer and DebateRenderer route through
-an exact, non-writing legacy RunQuery redirect to the unlisted special page. This
-also covers old links in parser/reading/CDN caches without a bulk purge. It adds
-one navigation redirect only when a contributor clicks an add button; unrelated
-PageForms queries and POSTs are not intercepted. FR and EN relation schemas:
+The four add buttons in the native ArgumentRenderer and DebateRenderer now
+emit the direct AddArgument URL on saved main-namespace FR/EN parents. A
+shared renderer URL helper uses the same strictly validated context as the
+legacy RunQuery redirect, which remains only for old parser/reading/CDN cache
+URLs and historical links. Other languages, unsaved pages and unrelated
+PageForms queries are unchanged. No cache purge or epoch change is needed.
+The frozen full-stack comparison projects only the intended English
+own-parent navigation URL change back to its historical equivalent; the real
+FR/EN renderer tests independently require both direct buttons on each kind
+of page. FR and EN relation schemas:
 
 - Special:AddArgument?parent=PAGE_ID&relation=Argument%20pour (FR)
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
@@ -79,9 +84,8 @@ Representative isolated forms exercise both omitted and explicit hidden fields.
    the full HTTP flow on staging with real sessions, edit filters, preview,
    ordinary unmarked forms and concurrent requests. Check actual graph syntax
    and traversal limits. No live wiki writes from CI.
-3. A later direct-renderer URL change can remove the navigation redirect for
-   newly rendered pages after the frozen render contracts are deliberately
-   updated. Keep the scoped redirect while historical cached URLs can survive.
+3. Keep the scoped legacy redirect while historical cached URLs can survive.
+   Validate the real FR/EN direct-renderer destination tests before rollout.
 4. Define other content-language relation schemas before enabling them.
    Semantic embeddings are not part of this stage.
 

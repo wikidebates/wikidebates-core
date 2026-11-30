@@ -37,6 +37,23 @@ final class ArgumentEntryPoint {
 		return [ 'parent' => (int)$id, 'relation' => $type ];
 	}
 
+	/**
+	 * Native renderers still supply the flat query keys of the historical
+	 * title form. Verify exactly the same relation and page ID as the cached
+	 * URL redirect, without parsing a generated URL or changing other links.
+	 */
+	public static function renderedContext( string $language, string $form, array $query ): ?array {
+		$idKey = $form . '[ID]';
+		$typeKey = $form . '[type]';
+		if ( count( $query ) !== 3 || !isset( $query[$idKey], $query[$typeKey], $query['_run'] ) ) {
+			return null;
+		}
+		return self::legacyContext( $language, $form, [
+			$form => [ 'ID' => $query[$idKey], 'type' => $query[$typeKey] ],
+			'_run' => $query['_run'],
+		] );
+	}
+
 	public static function onSpecialPageBeforeExecute( $special, $subPage ): bool {
 		if ( $special->getName() !== 'RunQuery' || $special->including() ) {
 			return true;

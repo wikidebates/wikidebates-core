@@ -1,15 +1,17 @@
 <?php
 namespace MediaWiki\Extension\DebatePHP;
 
+use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\Seo\PublicationDate;
 use MediaWiki\Json\FormatJson;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
+use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -247,6 +249,20 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	}
 	public function fullUrl(string $page, ?array $query = null): ?string { return $this->url($page, $query, 'getFullURL'); }
 	public function localUrl(string $page, ?array $query = null): ?string { return $this->url($page, $query, 'getLocalURL'); }
+	/** Use the content-language relation schema, never the visitor's language. */
+	public function argumentEntryUrl( string $form, array $query ): ?string {
+		$title = $this->parser->getTitle();
+		if ( $title->getNamespace() !== NS_MAIN ) {
+			return null;
+		}
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		$context = ArgumentEntryPoint::renderedContext( $language, $form, $query );
+		if ( $context === null || (string)$context['parent'] !== (string)$title->getArticleID() ) {
+			return null;
+		}
+		return $this->localUrl( SpecialPage::getTitleFor( 'AddArgument' )->getPrefixedText(), $context );
+	}
+
 	public function smwSet(array $data): void {
 		if (!$this->smwAvailable()) { $this->telemetry?->problem('semantic', 'service-unavailable'); return; }
 		$started = $this->telemetry?->start();

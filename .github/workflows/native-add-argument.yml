@@ -12,7 +12,12 @@
 				"tests/fullstackArgumentCreation.php",
 				"tests/mediawikiEnvironment.php",
 				"extension.json",
-				".github/workflows/native-add-argument.yml"
+				".github/workflows/native-add-argument.yml",
+				"debatephp/src/ArgumentEntryContext.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php",
+				"debatephp/src/RendererSupport.php",
+				"debatephp/src/MediaWikiContext.php"
 			]
 		},
 		"push": {
@@ -29,7 +34,12 @@
 				"tests/fullstackArgumentCreation.php",
 				"tests/mediawikiEnvironment.php",
 				"extension.json",
-				".github/workflows/native-add-argument.yml"
+				".github/workflows/native-add-argument.yml",
+				"debatephp/src/ArgumentEntryContext.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php",
+				"debatephp/src/RendererSupport.php",
+				"debatephp/src/MediaWikiContext.php"
 			]
 		},
 		"workflow_dispatch": {}

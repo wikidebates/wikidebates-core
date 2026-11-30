@@ -18,6 +18,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentCreation;
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Request\FauxRequest;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Session\CsrfTokenSet;
@@ -73,9 +74,53 @@ foreach ( array_keys( $config['types'] ) as $role ) {
 		'Legacy button context is routed: ' . $role );
 	same( null, ArgumentEntryPoint::legacyContext( $language, 'Unrelated query', $legacy ),
 		'Other query forms are not routed' );
+	$flat = [ $oldForm . '[ID]' => (string)$parentId, $oldForm . '[type]' => $role, '_run' => '1' ];
+	same( [ 'parent' => $parentId, 'relation' => $role ],
+		ArgumentEntryPoint::renderedContext( $language, $oldForm, $flat ), 'Renderer direct route: ' . $role );
+	same( null, ArgumentEntryPoint::renderedContext( $language, $oldForm, $flat + [ 'extra' => '1' ] ),
+		'Unrecognized renderer query is not routed' );
+	same( null, ArgumentEntryPoint::renderedContext( 'de', $oldForm, $flat ),
+		'Unsupported language retains its previous route' );
 	$invalid = $legacy;
 	$invalid[str_replace( ' ', '_', $oldForm )]['ID'] = '0';
 	same( null, ArgumentEntryPoint::legacyContext( $language, $oldForm, $invalid ), 'Invalid parent ID is not routed' );
+}
+// Check the actual HTML from both native renderers on existing parents.
+// In particular, these checks must not pass merely because the old URL is
+// still handled by the legacy redirect.
+$argumentParent = Title::newFromText( 'WD direct link argument parent' );
+$save( $argumentParent, '{{' . $template . '}}' );
+$flush();
+foreach ( [ [ $parent, 'debate', array_slice( array_keys( $config['types'] ), 0, 2 ) ],
+	[ $argumentParent, 'argument', array_slice( array_keys( $config['types'] ), 2, 2 ) ] ] as [ $subject, $kind, $expectedRoles ] ) {
+	$parser = $services->getParserFactory()->create();
+	$source = '{{#' . $kind . ':render|lang=' . $language . '|creation-date=2020-01-01}}';
+	$html = $parser->parse( $source, $subject, ParserOptions::newFromAnon(), true, true,
+		$record( $subject )->getId() )->getText();
+	$matches = [];
+	preg_match_all( '/\bdata-href="([^"]+)"/', $html, $matches );
+	$actual = [];
+	foreach ( $matches[1] as $encoded ) {
+		$url = html_entity_decode( $encoded, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$params = [];
+		parse_str( (string)parse_url( $url, PHP_URL_QUERY ), $params );
+		if ( !isset( $params['parent'], $params['relation'] ) ) {
+			continue;
+		}
+		$expectedUrl = SpecialPage::getTitleFor( 'AddArgument' )->getLocalURL( [
+			'parent' => $record( $subject )->getPageId(), 'relation' => $params['relation'],
+		] );
+		$expectedParams = [];
+		parse_str( (string)parse_url( $expectedUrl, PHP_URL_QUERY ), $expectedParams );
+		ksort( $params );
+		ksort( $expectedParams );
+		same( $expectedParams, $params, 'Direct URL points at the native special page and actual parent' );
+		same( parse_url( $expectedUrl, PHP_URL_PATH ), parse_url( $url, PHP_URL_PATH ), 'Direct URL path' );
+		$actual[] = $params['relation'];
+	}
+	sort( $actual );
+	sort( $expectedRoles );
+	same( $expectedRoles, $actual, 'Both relation buttons use the native direct route: ' . $kind . '/' . $language );
 }
 $session = SessionManager::singleton()->getEmptySession();
 $session->setUser( $user );

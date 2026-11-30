@@ -120,8 +120,7 @@ class DebateRenderer {
 		if (($formName === '')) {
 			return '';
 		}
-		$title = $this->wkRunQueryPath($formName);
-		$href = $this->context->localUrl($title, $query ?? []) ?? 'nil';
+		$href = $this->wkArgumentEntryUrl($formName, $query ?? []) ?? 'nil';
 		$content = ('＋ ' . $label);
 		$attributes = ['href' => 'javascript:void(0)', 'data-href' => $this->escapeAttr($href), 'class' => 'wk-btn__a wk-js-nav'];
 		if ($tooltip !== '') { $attributes['title'] = $this->escapeAttr($tooltip); }
