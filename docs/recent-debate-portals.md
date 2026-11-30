@@ -12,11 +12,12 @@ adds the localized Portals category. No semantic preview/extra fields are
 written or read. The page title and technical category names remain in
 resources/wiki-names.json; visible wording remains in the FR/EN i18n catalogues.
 
-## Homepage migration
+## Migration of pages embedding previews
 
-Before deploying the version that removes the old SMW fields, replace the
-three homepage reads of Contenu à afficher (Content to display) with these
-direct calls, in their existing sections:
+Before deploying the version that removes the old SMW fields, replace any
+reads of Contenu à afficher (Content to display) with these direct calls,
+in their existing sections. The supplied FR/EN homepages no longer use them;
+FR Portail:Contributions still has created and active previews to migrate.
 
     {{#recentdebates:modified|view=preview}}
     {{#recentdebates:active|view=preview}}
@@ -46,11 +47,18 @@ so old flags that have been purged and former bot memberships cannot be
 reconstructed exactly. Parent relations reflect the current semantic graph.
 
 The revision timeline is read in indexed, keyset-paged batches, stopping at
-150/250 distinct eligible pages. The current parent relations are fetched in
+150/250 distinct eligible pages. Modified and active calls sharing a single
+ParserOutput reuse the same ordered source prefix and fetch only missing
+parent relations. A modified-only render never intentionally scans a full
+250-source sample. The parser-local context is not serialized or persisted. The current parent relations are fetched in
 one exact-identity, Page-valued SQLStore query (SMW 7.3.1 / 7.4.1), without
 SMW's general query engine or per-page property reads. Public page and category
-membership checks are retained. The renderer only formats the items actually displayed in the selected view. Measure live
-query plans and latency before claiming a numerical performance improvement.
+membership checks are retained, but stop when the requested view and its
+expansion IDs are filled. Both portals share public page reads and native
+HTML links with ParserOutput link registration. Creation attribution messages
+and repeated author links are resolved once per displayed list. The separate
+recent-contributions panel now uses the same latest-human revision policy.
+Measure live query plans and latency before claiming a numerical gain.
 Created returns up to 25 current public debates in descending order of actual
 first revision timestamp, with public creator and localized date, using
 MediaWiki's indexed revision history rather than copied semantic dates.
@@ -94,3 +102,24 @@ generic expansion, malformed inputs and retry behavior. Compare the live
 homepage output and cold/cache-hit timings after migration; direct reads
 avoid semantic HTML intermediates but also move ranking work to homepage
 cache misses.
+
+
+## Read-only comparison on the live wiki
+
+After deploying the new code, compare the existing revision-timeline scan
+against the diagnostic per-category-page latest-human-revision query, and
+two independent samples against one incrementally shared sample:
+
+    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=fr --repeats=3
+    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=en --repeats=3
+
+From the farm's MediaWiki root. The diagnostic uses the same visibility and
+bot rules as production, alternates pair order, verifies exact ordered
+results, and reports elapsed PHP time, SELECT count/time and additional peak
+PHP memory. It emits no page contents or titles. CLI/SQL timings are not
+HTTP measurements; DB and process caches may warm, and concurrent wiki
+edits can cause a mismatch. Do not select the page-first query without
+representative exact-match measurements on both live wikis. It lives only
+in the diagnostic test helper, not a production fallback. The full creation
+list still uses the indexed earliest-revision lookup; no unmeasured
+replacement was introduced.

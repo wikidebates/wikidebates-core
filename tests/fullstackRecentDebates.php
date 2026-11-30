@@ -135,6 +135,18 @@ try {
 	MWTimestamp::setFakeTime( false );
 }
 $store->clear();
+require_once __DIR__ . '/benchmarks/RecentDebateSourceCandidate.php';
+foreach ( [ 1, 5, 150, 250 ] as $limit ) {
+	$timeline = [];
+	foreach ( RecentDebatePortal::scanHumanSources( $services, $names ) as $key ) {
+		$timeline[] = $key;
+		if ( count( $timeline ) >= $limit ) {
+			break;
+		}
+	}
+	same( $timeline, \MediaWiki\Extension\Wikidebates\Tests\RecentDebateSourceCandidate::read( $services, $names, $limit ),
+		'Diagnostic page-first candidate has exactly the same ordered sources' );
+}
 $buttonIds = static function ( string $html, string $mode ): string {
 	$doc = new DOMDocument();
 	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
@@ -186,4 +198,24 @@ $home = $services->getParserFactory()->create()->parse(
 );
 check( !in_array( str_replace( ' ', '_', $names['category'] ), $home->getCategoryNames(), true ), 'No portal category on homepage' );
 same( 20, count( $links( $home->getText() ) ), 'Three direct homepage previews' );
+$separate = array_merge( $links( $render( 'modified|view=preview' ) ), $links( $render( 'active|view=preview' ) ) );
+foreach ( [ [ 'modified', 'active' ], [ 'active', 'modified' ] ] as $modes ) {
+	$actual = $services->getParserFactory()->create()->parse(
+		implode( '', array_map( static fn ( string $mode ): string => '{{#recentdebates:' . $mode . '|view=preview}}', $modes ) ),
+		Title::newFromText( 'WD Recent combined' ), ParserOptions::newFromAnon()
+	);
+	$expected = $modes[0] === 'modified' ? $separate : array_merge( array_slice( $separate, 5 ), array_slice( $separate, 0, 5 ) );
+	same( $expected, $links( $actual->getText() ), 'Shared context preserves rankings in either order' );
+	$recorded = [];
+	foreach ( $actual->getLinkList( \MediaWiki\Parser\ParserOutputLinkTypes::LOCAL ) as $link ) {
+		if ( $link['link']->getNamespace() === NS_MAIN ) {
+			$recorded[$link['link']->getDBkey()] = $link['pageid'];
+		}
+	}
+	foreach ( array_unique( $expected ) as $name ) {
+		$key = Title::newFromText( $name )->getDBkey();
+		check( !empty( $recorded[$key] ), 'Direct HTML records each debate link and page ID' );
+	}
+}
+
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";

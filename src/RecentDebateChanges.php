@@ -167,7 +167,7 @@ class RecentDebateChanges {
 		}
 		$cache = $services->getMainWANObjectCache();
 		$key = $cache->makeKey(
-			'wikidebates', 'recent-debate-changes', 'v2',
+			'wikidebates', 'recent-debate-changes', 'v3',
 			$title->getPrefixedDBkey(), $services->getContentLanguage()->getCode(), $limit
 		);
 
@@ -223,6 +223,7 @@ class RecentDebateChanges {
 
 		$rows = [];
 		$childIds = [];
+		$latestHuman = RecentEditPolicy::latestHumanRevisionSQL( $dbr, 'page', RecentEditPolicy::botActorIds( $dbr ) );
 		$res = $dbr->newSelectQueryBuilder()
 			->select( [
 				'child_id'		=> 'child_ids.smw_id',
@@ -245,11 +246,12 @@ class RecentDebateChanges {
 				'page',
 				'page.page_namespace = child_ids.smw_namespace AND page.page_title = child_ids.smw_title'
 			)
-			->leftJoin(
+			->join(
 				'revision',
 				'rev',
-				'rev.rev_id = page.page_latest'
+				'rev.rev_id = (' . $latestHuman . ')'
 			)
+			->join( 'revision', 'current_rev', 'current_rev.rev_id = page.page_latest' )
 			->leftJoin(
 				'actor',
 				'actor',
@@ -264,10 +266,8 @@ class RecentDebateChanges {
 				'smw_di_wikipage.o_id' => $debateId,
 				'smw_di_wikipage.p_id' => $parentPropertyIds
 			] )
-			->andWhere(
-				$dbr->expr( 'actor.actor_name', '!=', RecentEditPolicy::AUTOMATED_ACCOUNTS )
-					->or( 'actor.actor_name', '=', null )
-			)
+			->andWhere( [ 'page.page_is_redirect' => 0 ] )
+			->andWhere( '(current_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
 			->orderBy( 'rev.rev_timestamp', 'DESC' )
 			->orderBy( 'child_ids.smw_id', 'ASC' )
 			->limit( $limit )
@@ -358,11 +358,13 @@ class RecentDebateChanges {
 		try {
 			$dbw = $services->getConnectionProvider()->getPrimaryDatabase();
 			$res = $dbw->newSelectQueryBuilder()
-				->select( [ 'rev_id', 'rev_deleted', 'page_id', 'page_namespace',
+				->select( [ 'rev_id' => 'shown.rev_id', 'rev_deleted' => 'shown.rev_deleted', 'page_id', 'page_namespace',
 					'page_title', 'page_latest', 'page_touched', 'page_is_redirect' ] )
-				->from( 'revision' )
-				->join( 'page', null, 'page_id = rev_page' )
-				->where( [ 'rev_id' => $revisionIds ] )
+				->from( 'revision', 'shown' )
+				->join( 'page', null, 'page_id = shown.rev_page' )
+				->join( 'revision', 'current_rev', 'current_rev.rev_id = page_latest' )
+				->where( [ 'shown.rev_id' => $revisionIds, 'page_is_redirect' => 0 ] )
+				->andWhere( '(current_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
 				->caller( __METHOD__ )
 				->fetchResultSet();
 			foreach ( $res as $row ) {

@@ -9,7 +9,6 @@ use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
-use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
 use SMW\DataItems\Blob;
 use SMW\DataItems\WikiPage;
@@ -192,32 +191,12 @@ final class DebatePortal {
 
 	/** One primary visibility lookup per batch; do not expose hidden or stale page identities. */
 	private static function publicRows( array $rows, MediaWikiServices $services ): array {
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		$permissions = $services->getPermissionManager();
-		$anonymous = $services->getUserFactory()->newAnonymous();
-		$public = [];
-		foreach ( array_chunk( array_keys( $rows ), self::BATCH_SIZE ) as $keys ) {
-			$result = $db->newSelectQueryBuilder()
-				->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
-					'page_touched', 'page_is_redirect', 'rev_deleted' ] )
-				->from( 'page' )
-				->join( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
-				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => array_map( 'strval', $keys ),
-					'page_is_redirect' => 0 ] )
-				->caller( __METHOD__ )
-				->fetchResultSet();
-			foreach ( $result as $row ) {
-				if ( (int)$row->rev_deleted & RevisionRecord::DELETED_TEXT ) {
-					continue;
-				}
-				$title = Title::newFromRow( $row );
-				if ( !$title || !$permissions->userCan( 'read', $anonymous, $title ) ) {
-					continue;
-				}
-				$public[] = [ 'title' => $title, 'id' => (int)$row->page_id, 'topic' => $rows[$row->page_title] ];
-			}
+		$public = PortalPages::read( $services, array_keys( $rows ) );
+		foreach ( $public as $key => &$row ) {
+			$row['topic'] = $rows[$key];
 		}
-		return $public;
+		unset( $row );
+		return array_values( $public );
 	}
 
 	/** Heading for a topic: accent/case-insensitive Latin initials, with Unicode letters retained. */
@@ -281,9 +260,7 @@ final class DebatePortal {
 			$items = [];
 			foreach ( $group as $row ) {
 				$title = $row['title'];
-				$parser->getOutput()->addLink( $title, $row['id'] );
-				$link = Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
-					$title->getText() );
+				$link = PortalPages::knownLink( $parser, $title, $row['id'] );
 				// Preserve the existing result template and the argument-map hover hook.
 				$topic = $row['topic'] === '' ? '' :
 					Html::element( 'span', [ 'class' => 'wk-debate-portal-topic', 'title' => $topicLabel ], $row['topic'] ) . $separator;
