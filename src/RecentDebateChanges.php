@@ -202,15 +202,12 @@ class RecentDebateChanges {
 		$parentPropertyLabel = $names['wikidebates-recent-changes-parent-property'];
 		$breadcrumbPropertyLabel = $names['wikidebates-recent-changes-breadcrumb-property'];
 
-		$parentPropertyIds = self::findPropertyIds(
-			$dbr,
-			[ $parentPropertyLabel ]
-		);
-
-		$breadcrumbPropertyIds = self::findPropertyIds(
-			$dbr,
-			[ $breadcrumbPropertyLabel ]
-		);
+		$propertyIds = self::findPropertyIds( $dbr, [
+			'parent' => $parentPropertyLabel,
+			'breadcrumb' => $breadcrumbPropertyLabel
+		] );
+		$parentPropertyIds = $propertyIds['parent'];
+		$breadcrumbPropertyIds = $propertyIds['breadcrumb'];
 
 		if ( !$parentPropertyIds ) {
 			return self::makeError(
@@ -461,36 +458,36 @@ class RecentDebateChanges {
 		return (int)$row->smw_id;
 	}
 
+	/** Resolve all required SMW property IDs in one query, retaining each label's group. */
 	private static function findPropertyIds( $dbr, array $labels ): array {
-		$dbKeys = [];
+		$ids = array_fill_keys( array_keys( $labels ), [] );
+		$keysByTitle = [];
 
-		foreach ( $labels as $label ) {
+		foreach ( $labels as $key => $label ) {
 			$propertyTitle = Title::newFromText( $label, SMW_NS_PROPERTY );
-
-			if ( !$propertyTitle ) {
-				continue;
+			if ( $propertyTitle ) {
+				$keysByTitle[$propertyTitle->getDBkey()][] = $key;
 			}
-
-			$dbKeys[] = $propertyTitle->getDBkey();
 		}
 
-		if ( !$dbKeys ) {
-			return [];
+		if ( !$keysByTitle ) {
+			return $ids;
 		}
 
 		$res = $dbr->newSelectQueryBuilder()
-			->select( [ 'smw_id' ] )
+			->select( [ 'smw_title', 'smw_id' ] )
 			->from( 'smw_object_ids' )
 			->where( [
 				'smw_namespace' => SMW_NS_PROPERTY,
-				'smw_title' => $dbKeys
+				'smw_title' => array_map( 'strval', array_keys( $keysByTitle ) )
 			] )
+			->caller( __METHOD__ )
 			->fetchResultSet();
 
-		$ids = [];
-
 		foreach ( $res as $row ) {
-			$ids[] = (int)$row->smw_id;
+			foreach ( $keysByTitle[$row->smw_title] ?? [] as $key ) {
+				$ids[$key][] = (int)$row->smw_id;
+			}
 		}
 
 		return $ids;
