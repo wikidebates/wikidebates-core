@@ -39,7 +39,65 @@ final class AnonymousCacheSafety {
 	 */
 	public static function forTitle(Title $title): ?array {
 		$page = self::publicPageForTitle($title);
-		if ($page === null) { return null; }
+		return $page === null ? null : self::identity($page);
+	}
+
+	/**
+	 * Batched PRIMARY snapshots, preserving input keys and distinguishing
+	 * absence from an existing but non-public (or inconsistent) page.
+	 * The left join is important: a page lacking its current revision
+	 * must not be certified as a missing transclusion.
+	 *
+	 * @param array<int,Title> $titles
+	 * @return array<int,array> Each entry has status missing, not-public,
+	 *   or public with the exact same identity as forTitle().
+	 */
+	public static function forTitles(array $titles): array {
+		if ($titles === []) {
+			return [];
+		}
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$result = [];
+		// Bound SQL statement size even on unusually large transclusion lists.
+		foreach (array_chunk($titles, 500, true) as $chunk) {
+			$names = [];
+			foreach ($chunk as $title) {
+				if ($title->canExist()) {
+					$names[$title->getNamespace()][$title->getDBkey()] = true;
+				}
+			}
+			$pages = [];
+			if ($names !== []) {
+				$rows = $db->newSelectQueryBuilder()
+					->select(array_merge(self::PAGE_FIELDS, ['rev_deleted']))
+					->from('page')
+					->leftJoin('revision', null, 'rev_id = page_latest AND rev_page = page_id')
+					->where($db->makeWhereFrom2d($names, 'page_namespace', 'page_title'))
+					->caller(__METHOD__)->fetchResultSet();
+				foreach ($rows as $row) {
+					$pages[$row->page_namespace][$row->page_title] = $row;
+				}
+			}
+			foreach ($chunk as $key => $title) {
+				if (!$title->canExist()) {
+					$result[$key] = ['status' => 'not-public'];
+					continue;
+				}
+				$page = $pages[$title->getNamespace()][$title->getDBkey()] ?? null;
+				if ($page === null) {
+					$result[$key] = ['status' => 'missing'];
+				} elseif (self::isPublic($page, $services)) {
+					$result[$key] = ['status' => 'public', 'identity' => self::identity($page)];
+				} else {
+					$result[$key] = ['status' => 'not-public'];
+				}
+			}
+		}
+		return $result;
+	}
+
+	private static function identity($page): array {
 		return [
 			'fingerprint' => self::pageFingerprint($page),
 			'pageId' => (int)$page->page_id,
@@ -87,7 +145,7 @@ final class AnonymousCacheSafety {
 
 	private static function isPublic($page, $services): bool {
 		if (!$page || (int)$page->page_id < 1 || (int)$page->page_latest < 1 ||
-			(int)$page->rev_deleted !== 0) {
+			!isset($page->rev_deleted) || (int)$page->rev_deleted !== 0) {
 			return false;
 		}
 		$id = (int)$page->page_id;

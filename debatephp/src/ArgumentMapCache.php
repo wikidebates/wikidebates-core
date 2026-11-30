@@ -60,23 +60,37 @@ final class ArgumentMapCache {
 		return $dependencies;
 	}
 
-	private static function fingerprints(array $dependencies): ?array {
-		$fingerprints = [];
+	private static function fingerprints(array $dependencies, ?Title $subject = null,
+		?array $expectedIdentity = null): ?array {
+		$titles = [];
 		foreach ($dependencies as $dependency) {
-			$title = Title::makeTitle($dependency['namespace'], $dependency['title']);
+			$titles[] = Title::makeTitle($dependency['namespace'], $dependency['title']);
+		}
+		// On publication, revalidate the subject together with the dependencies.
+		// The initial subject lookup (needed for the WAN key) is unchanged.
+		if ($subject !== null) {
+			$titles[] = $subject;
+		}
+		$current = AnonymousCacheSafety::forTitles($titles);
+		if ($subject !== null && (array_pop($current)['identity'] ?? null) !== $expectedIdentity) {
+			return null;
+		}
+		$fingerprints = [];
+		foreach (array_values($dependencies) as $index => $dependency) {
+			$entry = $current[$index];
 			if ($dependency['page'] === 0 && $dependency['revision'] === 0) {
-				if (!self::isMissing($title)) {
+				if ($entry['status'] !== 'missing') {
 					return null;
 				}
 				$fingerprints[] = 'missing';
 				continue;
 			}
-			$current = AnonymousCacheSafety::forTitle($title);
-			if (!$current || $current['pageId'] !== $dependency['page'] ||
-				$current['revisionId'] !== $dependency['revision']) {
+			$identity = $entry['identity'] ?? null;
+			if (!$identity || $identity['pageId'] !== $dependency['page'] ||
+				$identity['revisionId'] !== $dependency['revision']) {
 				return null;
 			}
-			$fingerprints[] = $current['fingerprint'];
+			$fingerprints[] = $identity['fingerprint'];
 		}
 		return $fingerprints;
 	}
@@ -123,8 +137,8 @@ final class ArgumentMapCache {
 			return ['status' => 'different-revision'];
 		}
 		$dependencies = self::dependencies($output);
-		$fingerprints = self::fingerprints($dependencies);
-		if ($fingerprints === null || AnonymousCacheSafety::forTitle($title) !== $identity) {
+		$fingerprints = self::fingerprints($dependencies, $title, $identity);
+		if ($fingerprints === null) {
 			return ['status' => 'dependency-or-identity-changed'];
 		}
 		$value = ['data' => $projection['data'], 'dependencies' => $dependencies,
