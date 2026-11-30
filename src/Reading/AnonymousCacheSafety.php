@@ -27,7 +27,7 @@ final class AnonymousCacheSafety {
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$page = self::selectCurrentPage($db, ['page_id' => $pageId]);
-		return self::checkedFingerprint($page, $services);
+		return self::isPublic($page, $services) ? self::pageFingerprint($page) : null;
 	}
 
 	/**
@@ -38,21 +38,10 @@ final class AnonymousCacheSafety {
 	 * @return array{fingerprint:string,pageId:int,revisionId:int,touched:string}|null
 	 */
 	public static function forTitle(Title $title): ?array {
-		if (!$title->canExist()) {
-			return null;
-		}
-		$services = MediaWikiServices::getInstance();
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		$page = self::selectCurrentPage($db, [
-			'page_namespace' => $title->getNamespace(),
-			'page_title' => $title->getDBkey()
-		]);
-		$fingerprint = self::checkedFingerprint($page, $services);
-		if ($fingerprint === null) {
-			return null;
-		}
+		$page = self::publicPageForTitle($title);
+		if ($page === null) { return null; }
 		return [
-			'fingerprint' => $fingerprint,
+			'fingerprint' => self::pageFingerprint($page),
 			'pageId' => (int)$page->page_id,
 			'revisionId' => (int)$page->page_latest,
 			'touched' => (string)$page->page_touched
@@ -64,9 +53,21 @@ final class AnonymousCacheSafety {
 	 * if the caller has a stale replica Page or Title object.
 	 */
 	public static function matchesView(Title $title, int $revisionId, string $touched): bool {
-		$public = self::forTitle($title);
-		return $public !== null && $public['revisionId'] === $revisionId &&
-			$public['touched'] === $touched;
+		$page = self::publicPageForTitle($title);
+		return $page !== null && (int)$page->page_latest === $revisionId &&
+			(string)$page->page_touched === $touched;
+	}
+
+	/** Keep the exact same visibility guard for both fingerprint and boolean callers. */
+	private static function publicPageForTitle(Title $title): ?object {
+		if (!$title->canExist()) { return null; }
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$page = self::selectCurrentPage($db, [
+			'page_namespace' => $title->getNamespace(),
+			'page_title' => $title->getDBkey()
+		]);
+		return self::isPublic($page, $services) ? $page : null;
 	}
 
 	/**
@@ -84,10 +85,10 @@ final class AnonymousCacheSafety {
 		);
 	}
 
-	private static function checkedFingerprint($page, $services): ?string {
+	private static function isPublic($page, $services): bool {
 		if (!$page || (int)$page->page_id < 1 || (int)$page->page_latest < 1 ||
 			(int)$page->rev_deleted !== 0) {
-			return null;
+			return false;
 		}
 		$id = (int)$page->page_id;
 		$title = Title::newFromRow($page);
@@ -95,10 +96,14 @@ final class AnonymousCacheSafety {
 			!$services->getPermissionManager()->userCan(
 				'read', $services->getUserFactory()->newAnonymous(), $title
 			)) {
-			return null;
+			return false;
 		}
+		return true;
+	}
+
+	private static function pageFingerprint($page): string {
 		return hash('sha256', json_encode([
-			$id, (int)$page->page_latest, (int)$page->page_namespace,
+			(int)$page->page_id, (int)$page->page_latest, (int)$page->page_namespace,
 			(string)$page->page_title, (string)$page->page_touched,
 			(int)$page->page_is_redirect
 		], JSON_THROW_ON_ERROR));
