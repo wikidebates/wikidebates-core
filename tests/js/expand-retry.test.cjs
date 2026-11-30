@@ -148,3 +148,50 @@ test( 'unexpected successful markup insertion errors leave the original button r
 	assert.equal( $( '#first .wk-expand-status' ).attr( 'role' ), 'alert' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-disabled' ), undefined );
 } );
+
+test( 'native recent portal expands exact IDs, rejects parser errors and keeps a working retry', async ( t ) => {
+	const { $, calls, click, resolve } = await fixture( t );
+	$( '#first .more-content-button' ).removeAttr( 'data-page' ).attr( {
+		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
+	} );
+	click( '#first .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	resolve( 0, '<div class="error">Unavailable</div>' );
+	await tick();
+	assert.equal( $( '#first .wk-expand-status' ).attr( 'role' ), 'alert' );
+	assert.notEqual( $( '#first .more-content-button' ).css( 'display' ), 'none' );
+	click( '#first .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 2 );
+	resolve( 1, '<div class="wk-recent-debates-extra"><p id="native-extra">Available</p></div>' );
+	await tick();
+	assert.equal( $( '#native-extra' ).text(), 'Available' );
+	assert.equal( $( '#first .more-content-button' ).css( 'display' ), 'none' );
+	// A second independent widget must revalidate the public result on the server.
+	$( '#second .more-content-button' ).removeAttr( 'data-page' ).attr( {
+		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
+	} );
+	click( '#second .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 3, 'no persistent browser success cache for native expansions' );
+	resolve( 2, '<div class="wk-recent-debates-extra"></div>' );
+	await tick();
+} );
+
+test( 'native recent portal never parses arbitrary data attributes as wikitext', async ( t ) => {
+	const { $, calls, click } = await fixture( t );
+	$( '#first .more-content-button' ).attr( {
+		'data-recent-debates': 'modified', 'data-recent-debates-ids': '1}}|{{unsafe'
+	} );
+	click( '#first .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 0 );
+	$( '#first .more-content-button' ).attr( {
+		'data-recent-debates': 'active', 'data-recent-debates-ids': '1'
+	} );
+	click( '#first .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 0 );
+} );

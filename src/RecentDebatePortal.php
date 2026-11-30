@@ -17,11 +17,12 @@ use SMW\DataItems\Property;
 use SMW\SQLStore\SQLStore;
 use SMW\Services\ServicesFactory;
 
-/** Recent debate collections and the existing homepage's semantic content contract. */
+/** Recent debate collections, direct homepage previews and on-demand public expansions. */
 final class RecentDebatePortal {
 	private const SAMPLE = [ 'modified' => 150, 'active' => 250, 'created' => 25 ];
 	private const PREVIEW = [ 'modified' => 5, 'active' => 5, 'created' => 10 ];
 	private const REVISION_BATCH = 500;
+	private const EXTRA = [ 'modified' => 6, 'active' => 0, 'created' => 15 ];
 
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook( 'recentdebates', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
@@ -35,8 +36,6 @@ final class RecentDebatePortal {
 			'debates' => 'Debate.categories.debates',
 			'arguments' => 'Argument.categories.arguments',
 			'parent' => 'Debate.props.parent_debate',
-			'preview' => 'RecentDebatePortal.props.preview',
-			'extra' => 'RecentDebatePortal.props.extra',
 			'category' => 'RecentDebatePortal.categories.portals',
 			'modified-page' => 'RecentDebatePortal.pages.modified',
 			'active-page' => 'RecentDebatePortal.pages.active',
@@ -70,8 +69,35 @@ final class RecentDebatePortal {
 		$size = self::PREVIEW[$mode];
 		return [
 			array_slice( $rows, 0, $size ),
-			$mode === 'active' ? [] : array_slice( $rows, $size, $mode === 'modified' ? 6 : null ),
+			array_slice( $rows, $size, self::EXTRA[$mode] ),
 		];
+	}
+
+	/** A small, ordered list of page IDs; no title or wikitext input is accepted. */
+	public static function expansionIds( string $mode, string $value ): array {
+		$maximum = self::EXTRA[$mode] ?? 0;
+		if ( !$maximum || strlen( $value ) > 11 * $maximum ||
+			!preg_match( '/^[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9})*$/D', $value ) ) {
+			throw new \InvalidArgumentException( 'Invalid expansion page IDs' );
+		}
+		$ids = array_map( 'intval', explode( ',', $value ) );
+		if ( count( $ids ) > $maximum || count( array_unique( $ids ) ) !== count( $ids ) ||
+			max( $ids ) > 4294967295 ) {
+			throw new \InvalidArgumentException( 'Invalid expansion page IDs' );
+		}
+		return $ids;
+	}
+
+	/** Preserve the visible preview's result order even after later edits or moves. */
+	public static function orderSnapshot( array $rows, array $ids ): array {
+		$byId = array_column( $rows, null, 'id' );
+		$ordered = [];
+		foreach ( $ids as $id ) {
+			if ( isset( $byId[$id] ) ) {
+				$ordered[] = $byId[$id];
+			}
+		}
+		return $ordered;
 	}
 
 	public static function render( Parser $parser, PPFrame $frame, array $args ): array {
@@ -87,61 +113,55 @@ final class RecentDebatePortal {
 				}
 			}
 			$view = $params['view'] ?? 'full';
-			$publish = $params['publish'] ?? 'yes';
+			// Keep the documented publish=no category opt-out; no mode writes SMW data.
+			$category = $params['publish'] ?? 'yes';
 			if ( !isset( self::SAMPLE[$mode] ) || !in_array( $view, [ 'full', 'preview', 'extra' ], true ) ||
-				!in_array( $publish, [ 'yes', 'no' ], true ) ||
-				( isset( $params['limit'] ) && !preg_match( '/^[1-9][0-9]{0,2}$/D', $params['limit'] ) ) ) {
+				!in_array( $category, [ 'yes', 'no' ], true ) ||
+				( isset( $params['limit'] ) && !preg_match( '/^[1-9][0-9]{0,2}$/D', $params['limit'] ) ) ||
+				( isset( $params['ids'] ) && ( $view !== 'extra' || isset( $params['limit'] ) ) ) ) {
 				throw new \InvalidArgumentException( 'Invalid recent debate portal parameters' );
 			}
-			if ( !$parser->incrementExpensiveFunctionCount() || !NativeSemanticApi::available() ) {
+			$ids = isset( $params['ids'] ) ? self::expansionIds( $mode, $params['ids'] ) : null;
+			if ( !$parser->incrementExpensiveFunctionCount() ||
+				( $ids === null && $mode !== 'created' && !NativeSemanticApi::available() ) ) {
 				throw new \RuntimeException( 'Recent debate portal unavailable' );
 			}
 			$names = self::names( $lang->getCode() );
-			$rows = $mode === 'created' ? self::created( $services, $names ) :
-				self::changed( $services, $names, $mode, $lang );
-			$limit = isset( $params['limit'] ) ? min( 250, (int)$params['limit'] ) :
-				( $mode === 'active' ? self::PREVIEW[$mode] : count( $rows ) );
-			$rows = array_slice( $rows, 0, $limit );
-			// Existing preview/extra readers expect the owning portal's title.
-			$portal = $view === 'full' ? $parser->getTitle() : Title::newFromText( $names[$mode . '-page'] );
-			if ( !$portal || $portal->isExternal() || !$portal->canExist() ) {
-				throw new \RuntimeException( 'Invalid portal title' );
-			}
-			// Format each item once, including when the same item is published in a preview.
-			$items = self::renderItems( $rows, $lang );
-			$previewText = $extraText = '';
-			if ( $view !== 'full' || $publish === 'yes' ) {
-				[ $preview, $extra ] = self::windows( $mode, $items );
-				$previewText = self::listText( $preview, $lang );
-				if ( $mode !== 'active' ) {
-					$footer = self::footer( $mode, $portal, $lang );
-					$previewText .= $extra ? self::moreButton( $portal, $lang ) : $footer;
-					$extraText = ( $extra ? self::listText( $extra, $lang ) : '' ) . $footer;
-				}
+			if ( $ids !== null ) {
+				// The click receives only the public page IDs selected by the preview.
+				// Do not recompute the expensive activity ranking or trust cached HTML.
+				$rows = $mode === 'created' ? self::created( $services, $names, $ids ) :
+					array_values( self::publicPages( $services, $ids, [ $names['debates'] ], true ) );
+				$rows = self::orderSnapshot( $rows, $ids );
+			} else {
+				$rows = $mode === 'created' ? self::created( $services, $names ) :
+					self::changed( $services, $names, $mode, $lang );
+				$limit = isset( $params['limit'] ) ? min( 250, (int)$params['limit'] ) :
+					( $mode === 'active' ? self::PREVIEW[$mode] : count( $rows ) );
+				$rows = array_slice( $rows, 0, $limit );
 			}
 			if ( $view === 'full' ) {
-				if ( $publish === 'yes' ) {
-					// Persist the same semantic values as the old templates, using the
-					// native SMW set interface rather than reconstructing a #set call.
-					$raw = [ $names['preview'] . '=' . $previewText ];
-					if ( $mode !== 'active' ) {
-						$raw[] = $names['extra'] . '=' . $extraText;
-					}
-					$result = NativeSemanticApi::write( $parser, $raw );
-					$error = is_array( $result ) ? ( $result[0] ?? '' ) : $result;
-					if ( is_string( $error ) && trim( $error ) !== '' ) {
-						throw new \RuntimeException( 'Cannot publish recent debate portal content' );
-					}
-					$category = Title::newFromText( $names['category'], NS_CATEGORY );
-					if ( $category ) {
-						$parser->getOutput()->addCategory( $category->getDBkey() );
-					}
+				if ( $category === 'yes' ) {
+					$parser->getOutput()->addCategory( self::categoryKey( $names['category'] ) );
 				}
-				// Keep the original italic introduction.
 				$text = Html::rawElement( 'p', [], Html::element( 'i', [],
-					self::message( 'wikidebates-recent-debates-automatic', $lang ) ) ) . self::listText( $items, $lang );
+					self::message( 'wikidebates-recent-debates-automatic', $lang ) ) ) .
+					self::listText( self::renderItems( $rows, $lang ), $lang );
 			} else {
-				$text = $view === 'preview' ? $previewText : $extraText;
+				$portal = Title::newFromText( $names[$mode . '-page'] );
+				if ( !$portal || $portal->isExternal() || !$portal->canExist() ) {
+					throw new \RuntimeException( 'Invalid portal title' );
+				}
+				[ $preview, $extra ] = $ids === null ? self::windows( $mode, $rows ) : [ [], $rows ];
+				$footer = $mode === 'active' ? '' : self::footer( $mode, $portal, $lang );
+				if ( $view === 'preview' ) {
+					$text = self::listText( self::renderItems( $preview, $lang ), $lang ) .
+						( $extra ? self::moreButton( $mode, $extra, $lang ) : $footer );
+				} else {
+					// The marker distinguishes successful empty results from a parser error.
+					$text = Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
+						( $extra ? self::listText( self::renderItems( $extra, $lang ), $lang ) : '' ) . $footer );
+				}
 			}
 			return self::output( $text );
 		} catch ( \InvalidArgumentException $e ) {
@@ -287,25 +307,25 @@ final class RecentDebatePortal {
 		$rows = [];
 		foreach ( $ranked as $key ) {
 			if ( isset( $publicDebates[$key] ) ) {
-				$rows[] = [ 'title' => $publicDebates[$key] ];
+				$rows[] = $publicDebates[$key];
 			}
 		}
 		return $rows;
 	}
 
-	private static function publicPages( MediaWikiServices $services, array $keys, array $categories ): array {
+	private static function publicPages( MediaWikiServices $services, array $keys, array $categories, bool $byId = false ): array {
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$pages = [];
-		foreach ( array_chunk( array_values( array_unique( array_map( 'strval', $keys ) ) ), 200 ) as $batch ) {
+		foreach ( array_chunk( array_values( array_unique( array_map( $byId ? 'intval' : 'strval', $keys ) ) ), 200 ) as $batch ) {
 			$result = $db->newSelectQueryBuilder()
 				->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
 					'page_touched', 'page_is_redirect', 'rev_deleted' ] )
 				->from( 'page' )
 				->join( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
 				->join( 'categorylinks', null, 'cl_from = page_id' )
-				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $batch, 'page_is_redirect' => 0,
+				->where( [ 'page_namespace' => NS_MAIN, ( $byId ? 'page_id' : 'page_title' ) => $batch, 'page_is_redirect' => 0,
 					'cl_to' => array_map( [ self::class, 'categoryKey' ], $categories ) ] )
 				->caller( __METHOD__ )->fetchResultSet();
 			foreach ( $result as $row ) {
@@ -314,14 +334,14 @@ final class RecentDebatePortal {
 				}
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
-					$pages[$row->page_title] = $title;
+					$pages[$byId ? (int)$row->page_id : $row->page_title] = [ 'title' => $title, 'id' => (int)$row->page_id ];
 				}
 			}
 		}
 		return $pages;
 	}
 
-	private static function created( MediaWikiServices $services, array $names ): array {
+	private static function created( MediaWikiServices $services, array $names, ?array $ids = null ): array {
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		// One indexed earliest-revision lookup per candidate category member inside
 		// SQL; no per-page PHP query and no dependence on copied SMW dates/creators.
@@ -330,7 +350,7 @@ final class RecentDebatePortal {
 			->where( 'history_rev.rev_page = p.page_id' )
 			->orderBy( [ 'history_rev.rev_timestamp', 'history_rev.rev_id' ], 'ASC' )
 			->limit( 1 )->getSQL();
-		$result = $db->newSelectQueryBuilder()
+		$query = $db->newSelectQueryBuilder()
 			->select( [ 'page_id' => 'p.page_id', 'page_namespace' => 'p.page_namespace',
 				'page_title' => 'p.page_title', 'page_latest' => 'p.page_latest',
 				'page_touched' => 'p.page_touched', 'page_is_redirect' => 'p.page_is_redirect',
@@ -345,7 +365,11 @@ final class RecentDebatePortal {
 				'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0 ] )
 			->andWhere( '(latest_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
 			->orderBy( 'first_rev.rev_timestamp', 'DESC' )->orderBy( 'p.page_title', 'ASC' )
-			->limit( self::SAMPLE['created'] )->caller( __METHOD__ )->fetchResultSet();
+			->limit( self::SAMPLE['created'] )->caller( __METHOD__ );
+		if ( $ids !== null ) {
+			$query->andWhere( [ 'p.page_id' => $ids ] );
+		}
+		$result = $query->fetchResultSet();
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$rows = [];
@@ -355,7 +379,7 @@ final class RecentDebatePortal {
 				continue;
 			}
 			$rows[] = [
-				'title' => $title, 'created' => (string)$row->created,
+				'title' => $title, 'id' => (int)$row->page_id, 'created' => (string)$row->created,
 				'creator' => ( (int)$row->creator_flags & RevisionRecord::DELETED_USER ) ? '' : (string)$row->creator_name,
 			];
 		}
@@ -398,10 +422,11 @@ final class RecentDebatePortal {
 		return Html::rawElement( 'ul', [ 'class' => 'wk-recent-debates-list' ], implode( '', $items ) );
 	}
 
-	private static function moreButton( Title $portal, \Language $lang ): string {
+	private static function moreButton( string $mode, array $extra, \Language $lang ): string {
 		return Html::rawElement( 'div', [ 'class' => 'more-content' ],
 			Html::element( 'div', [ 'class' => 'more-content-button', 'style' => 'margin-left: 1em;',
-				'data-page' => $portal->getPrefixedText() ], self::message( 'wikidebates-recent-debates-more', $lang ) ) .
+				'data-recent-debates' => $mode, 'data-recent-debates-ids' => implode( ',', array_column( $extra, 'id' ) ) ],
+				self::message( 'wikidebates-recent-debates-more', $lang ) ) .
 			Html::rawElement( 'div', [ 'class' => 'more-content-wrapper' ],
 				Html::element( 'div', [ 'class' => 'more-content-drop hide' ] ) ) );
 	}

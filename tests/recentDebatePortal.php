@@ -16,8 +16,23 @@ same( [ range( 0, 9 ), range( 10, 24 ) ], RecentDebatePortal::windows( 'created'
 	'Created preview and expansion share no missing index' );
 same( [ [ 0 ], [] ], RecentDebatePortal::windows( 'modified', [ 0 ] ), 'No fabricated placeholder items' );
 same( [ range( 0, 4 ), [] ], RecentDebatePortal::windows( 'active', range( 0, 5 ) ), 'Active preview has no expansion' );
-same( 'Contenu à afficher', RecentDebatePortal::names( 'fr' )['preview'], 'Original French preview property' );
-same( 'Contenu supplémentaire', RecentDebatePortal::names( 'fr' )['extra'], 'Original French extra property' );
+check( !isset( RecentDebatePortal::names( 'fr' )['preview'], RecentDebatePortal::names( 'fr' )['extra'] ),
+	'Retired semantic preview names are not in the portal catalogue' );
+same( [ 5, 3, 10 ], RecentDebatePortal::expansionIds( 'modified', '5,3,10' ), 'Ordered numeric snapshot' );
+same( [ [ 'id' => 3 ], [ 'id' => 5 ] ], RecentDebatePortal::orderSnapshot(
+	[ [ 'id' => 5 ], [ 'id' => 3 ] ], [ 3, 8, 5 ] ), 'Keep snapshot order and omit no-longer-public rows' );
+foreach ( [
+	[ 'active', '1' ], [ 'modified', '' ], [ 'modified', '0' ],
+	[ 'modified', '1,1' ], [ 'modified', '1,2,3,4,5,6,7' ],
+	[ 'created', '4294967296' ], [ 'created', '1|view=full' ],
+] as [ $mode, $bad ] ) {
+	try {
+		RecentDebatePortal::expansionIds( $mode, $bad );
+		throw new RuntimeException( 'Invalid expansion IDs accepted' );
+	} catch ( InvalidArgumentException $expected ) {
+		// Correctly rejected.
+	}
+}
 same( 'Parent debate', RecentDebatePortal::names( 'en' )['parent'], 'Reuse English parent property' );
 foreach ( [
 	'fr' => [ 'Portail:Débats récemment modifiés', 'Portail:Débats récemment actifs', 'Portail:Débats récemment créés' ],
