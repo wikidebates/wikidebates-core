@@ -1,11 +1,7 @@
 <?php
 
 use MediaWiki\Content\TextContent;
-use MediaWiki\Extension\DebatePHP\ArgumentMapData;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
-use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
-use MediaWiki\Extension\DebatePHP\SerializedData;
-use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\MediaWikiContext;
 use MediaWiki\Extension\DebatePHP\NativeText;
 use MediaWiki\MediaWikiServices;
@@ -14,8 +10,6 @@ use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
-
-require_once __DIR__ . '/LegacyArgumentMapData.php';
 
 /**
  * Test-only alternative to the literal source scanner. Execute actual template
@@ -51,11 +45,13 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 			$lang = $context->language($args);
 			$items = ArgumentMapProjection::items($context, $kind, $args);
 			$structured = ArgumentMapProjection::compact($kind, $lang, $items['left'], $items['right']);
-			$captures[] = fsArgumentMapProjectionOracle($structured);
+			$captures[] = ArgumentMapProjection::isPortable($structured)
+				? ['status' => 'candidate', 'structured' => $structured]
+				: ['status' => 'strip-markers'];
 			return ['', 'noparse' => true, 'isHTML' => false];
 		}, Parser::SFH_OBJECT_ARGS);
 	}
-	// Avoid recursing into the old SMW map reader while measuring this candidate.
+	// Keep this independent test parser from recursively rendering nested maps.
 	$parser->setFunctionHook('argumentmap', static fn() => ['', 'noparse' => true, 'isHTML' => false],
 		Parser::SFH_OBJECT_ARGS);
 	$parser->replaceVariables(fsSource($source));
@@ -81,19 +77,6 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 }
 
 
-/** Old serialized representation is a test oracle only, never a production read. */
-function fsArgumentMapProjectionOracle(array $data): array {
-	if (!ArgumentMapProjection::isPortable($data)) {
-		return ['status' => 'strip-markers'];
-	}
-	$separator = $data['kind'] === 'debate' ? ' -;- ' : '⟭';
-	$serialize = static fn(array $items): string => implode($separator, array_map(
-		static fn(array $item): string => SerializedData::mapItem($item['page'], $item['title']), $items));
-	return ['status' => 'candidate', 'structured' => $data, 'kind' => $data['kind'], 'language' => $data['language'],
-		'left' => $serialize($data['left']), 'right' => $serialize($data['right']),
-		'map' => ArgumentMapMarkup::full($data)];
-}
-
 function fsArgumentMapPreprocessStored(Title $title): array {
 	$revision = MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionByTitle($title);
 	$content = $revision?->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC);
@@ -101,55 +84,4 @@ function fsArgumentMapPreprocessStored(Title $title): array {
 		return ['status' => 'no-public-wikitext'];
 	}
 	return fsArgumentMapPreprocess($content->getText(), $title, $revision->getId());
-}
-
-/** Compare warm current reads and source extraction on identical stored fixtures.
- * Scope: CLI read/projection only, not a complete HTML/HTTP benchmark.
- */
-function fsArgumentMapPreprocessBenchmark(): array {
-	$report = [];
-	$i18n = I18n::bundled();
-	foreach (['fr', 'en'] as $lang) {
-		foreach (['debate', 'argument'] as $kind) {
-			foreach (['complete', 'measured'] as $size) {
-				$title = Title::newFromText('WD FS ' . ($size === 'complete' ?
-					'complete ' . $kind . ' ' . $lang : 'measured ' . $kind . ' ' . $lang));
-				check($title && $title->exists(), 'Stored map benchmark subject');
-				$properties = $kind === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
-				$name = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
-				$readers = [
-					'old_full' => static fn() => ArgumentMapData::read($title, ['map' => $name('arg_map')]),
-					'old_contextual' => static fn() => ArgumentMapData::read($title,
-						['left' => $name($properties[0]), 'right' => $name($properties[1])]),
-					'preprocess' => static fn() => fsArgumentMapPreprocessStored($title)
-				];
-				$expected = $readers['old_full']() + $readers['old_contextual']();
-				$candidate = $readers['preprocess']();
-				$equivalent = $candidate['status'] === 'candidate';
-				foreach (['map', 'left', 'right'] as $key) {
-					$equivalent = $equivalent && ArgumentMapData::field($expected[$key] ?? null) === ($candidate[$key] ?? null);
-				}
-				$samples = array_fill_keys(array_keys($readers), []);
-				for ($round = 0; $round < 7; $round++) {
-					$order = array_keys($readers);
-					if ($round % 2 !== 0) {
-						$order = array_reverse($order);
-					}
-					foreach ($order as $reader) {
-						$start = hrtime(true);
-						$readers[$reader]();
-						$samples[$reader][] = (hrtime(true) - $start) / 1000000;
-					}
-				}
-				$medians = [];
-				foreach ($samples as $reader => $times) {
-					sort($times, SORT_NUMERIC);
-					$medians[$reader] = round($times[3], 4);
-				}
-				$report[] = ['lang' => $lang, 'kind' => $kind, 'size' => $size, 'equivalent' => $equivalent,
-					'status' => $candidate['status'], 'median_ms' => $medians, 'samples_ms' => $samples];
-			}
-		}
-	}
-	return $report;
 }

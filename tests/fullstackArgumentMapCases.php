@@ -8,27 +8,14 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
-require_once __DIR__ . '/LegacyArgumentMap.php';
-
 function fsArgumentMapCases(): void {
-	// The historical reader is confined to each private comparison parser.
-	fsLegacyArgumentMapCases();
+	fsRetiredArgumentMapFixtures();
 	fsNativeArgumentMapCases();
 	fsNativeArgumentMapBenchmark();
 }
 
-/** Historical map HTML and SMW read experiments, isolated from production registration. */
-function fsLegacyArgumentMapCases(): void {
-	$contract = getenv('WD_FULLSTACK_NATIVE_RENDER') === '1'
-		? json_decode(file_get_contents(__DIR__ . '/../debatephp/tests/fixtures/fullstack-contract.json'), true, 512, JSON_THROW_ON_ERROR)['map_cases']
-		: null;
-	$parserHtml = static function(string $source): string {
-		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
-		$parser->setFunctionHook('argumentmap', [\MediaWiki\Extension\DebatePHP\LegacyArgumentMap::class, 'render'],
-			\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
-		return $parser->parse($source, Title::newFromText('WD Map hover caller'),
-			ParserOptions::newFromAnon())->getText();
-	};
+/** Persist obsolete fields only to prove the native transports ignore them. */
+function fsRetiredArgumentMapFixtures(): void {
 	$i18n = I18n::bundled();
 	$mapItems = \MediaWiki\Extension\DebatePHP\SerializedData::class;
 	same([['page' => 'A', 'title' => 'A'], ['page' => 'B', 'title' => '0'],
@@ -38,7 +25,6 @@ function fsLegacyArgumentMapCases(): void {
 	same('A⟬B', $mapItems::mapItem('A', 'B'), 'Shared serialization preserves different labels');
 	fsSave('WD Map source', 'Source');
 	fsSave('WD Map other', 'Other');
-	fsSave('WD Map été + 100%', 'Encoded source');
 	foreach (['fr', 'en'] as $lang) {
 		$properties = [];
 		foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
@@ -58,103 +44,13 @@ function fsLegacyArgumentMapCases(): void {
 			$assign[] = $properties[$key] . '=' . $value;
 		}
 		fsSave($page, '{{#set:' . implode('|', $assign) . '}}');
-		fsSave('WD Map cible + 100% ' . $lang, '{{#set:' . implode('|', $assign) . '}}');
 		fsFlush();
-		$cases = [
-			'fallback' => [$page, '', ''],
-			'debate' => [$page, 'WD Map source', 'debate'],
-			'argument' => [$page, 'WD Map source', ''],
-			'unknown source' => [$page, 'WD Map missing source', 'debate'],
-			'empty target' => ['', 'WD Map source', 'debate'],
-			'empty properties' => ['WD Map other', 'WD Map source', '']
-		];
-		foreach ($cases as $case => $params) {
-			$call = implode('|', $params) . '|lang=' . $lang . '}}';
-			$html = $parserHtml('{{#argumentmap:render|' . $call);
-			if ($contract !== null) {
-				same($contract[$lang][$case], hash('sha256', $html), 'Frozen exact map HTML: ' . $lang . '/' . $case);
-			}
-			if ($case === 'fallback') {
-				check(str_contains($html, 'WD Map stored fallback'), 'Stored full-map fallback');
-			} elseif ($case === 'empty target') {
-				check(!str_contains($html, 'wk-arg-map'), 'Empty target returns no map');
-			} else {
-				// MediaWiki may serialize underscores as numeric HTML entities.
-				$decoded = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-				check(str_contains($decoded, 'wk-arg-map__col is-pro') && str_contains($decoded, 'wk-arg-map__col is-con'),
-					'Two map columns: ' . $lang . '/' . $case . '\n' . $html);
-				if ($case === 'argument' || $case === 'debate') {
-					check(str_contains($html, '<b>Source alias</b>'), 'Existing source highlighted by canonical identity: ' . $html);
-					check(str_contains($html, 'Other label') || str_contains($html, '>0</a>'), 'Other links and zero labels survive');
-				} elseif ($case === 'unknown source') {
-					check(!str_contains($html, '<b>Source alias</b>'), 'Missing source is not highlighted');
-				} else {
-					check(substr_count($html, 'class="carte-vide"') === 2, 'Empty properties produce two empty cards');
-				}
-			}
-		}
-		$encoded = $parserHtml('{{#argumentmap:render|' . rawurlencode('WD Map cible + 100% ' . $lang) . '|'
-			. rawurlencode('WD Map été + 100%') . '||encoding=uri|lang=' . $lang . '}}');
-		check(str_contains($encoded, '<b>Encoded source</b>'), 'Accents and literal plus/percent survive URI encoding: ' . $encoded);
-		$invalid = $parserHtml('{{#argumentmap:render|' . rawurlencode('WD Map]] OR [[+')
-			. '||debate|encoding=uri|lang=' . $lang . '}}');
-		check(!str_contains($invalid, 'WD Map stored fallback') && !str_contains($invalid, 'wk-arg-map'),
-			'Injected semantic syntax is rejected');
-		fsArgumentMapLazyLookup($parserHtml, $page, $properties, $lang);
-		fsArgumentMapDirectReadStudy($page, $properties, $lang);
-		fsArgumentMapUpdatedData($parserHtml, $properties, $lang);
+		same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
+			'All five retired fields really exist on the disposable legacy-only page');
 	}
 	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapStorageAuditMaintenance();
 	}
-	echo "OK: native hover map, FR/EN, full fallback, contextual columns, empty/missing data and encoded titles; no Lua extensions loaded\n";
-}
-
-
-/** A source not present in a card must cause zero existence probes. */
-function fsArgumentMapLazyLookup(callable $render, string $page, array $properties, string $lang): void {
-	$services = MediaWikiServices::getInstance();
-	$source = 'WD Map probe ' . $lang;
-	$target = 'WD Map repeated ' . $lang;
-	fsSave($source, 'Probe source');
-	$repeated = $source . '⟬First occurrence-;-' . $source . '⟬Second occurrence';
-	fsSave($target, '{{#set:' . $properties['pro_list'] . '=' . $repeated . '|'
-		. $properties['con_list'] . '=' . $source . '⟬Third occurrence}}');
-	fsFlush();
-	$exists = 0;
-	$queries = 0;
-	$hook = $services->getHookContainer()->scopedRegister('TitleExists',
-		static function(Title $title, &$value) use ($source, &$exists): void {
-			if ($title->getPrefixedText() === $source) {
-				$exists++;
-			}
-		});
-	$queryHook = $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
-		static function() use (&$queries): bool {
-			$queries++;
-			return true;
-		});
-	try {
-		$expectedQueries = in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true) ? 0 : 1;
-		$absent = $render('{{#argumentmap:render|' . $page . '|' . $source . '|debate|lang=' . $lang . '}}');
-		check(str_contains($absent, 'Other label'), 'Nonmatching source still renders the map');
-		same(0, $exists, 'Unmatched source incurs no existence probe');
-		same($expectedQueries, $queries, 'Automatic reader uses the expected number of SMW queries');
-		$queries = 0;
-		$matched = $render('{{#argumentmap:render|' . $target . '|' . $source . '|debate|lang=' . $lang . '}}');
-		same(1, $exists, 'All three matching cards share one source existence probe');
-		same($expectedQueries, $queries, 'Automatic reader works across two populated columns');
-		foreach (['First', 'Second', 'Third'] as $label) {
-			check(str_contains($matched, '<b>' . $label . ' occurrence</b>'), 'All matching cards are highlighted');
-		}
-	} finally {
-		ScopedCallback::consume($queryHook);
-		ScopedCallback::consume($hook);
-	}
-	$red = $render('{{#argumentmap:render|' . $page . '|WD Map redlink|debate|lang=' . $lang . '}}');
-	check(str_contains($red, 'class="new"') && !str_contains($red, '<b>Missing</b>'),
-		'Nonexistent matching source remains a red link, not a bold label');
-	echo "OK: semantic query count $expectedQueries; source existence probes 0 for no match, 1 for three matches across both columns ($lang)\n";
 }
 
 /** Measure real MediaWiki API payloads rather than a synthetic JSON estimate. */
@@ -234,126 +130,6 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 			'compact_median_us' => ($times['compact'][5] + $times['compact'][6]) / 2,
 			'typed_median_us' => ($times['typed'][5] + $times['typed'][6]) / 2], JSON_THROW_ON_ERROR) . "\n";
 	}
-}
-
-/**
- * Lab-only comparison: direct Store reads can differ for redirects, property
- * aliases, missing subjects, multiple values or output formatting. Report
- * exact map-field parity and paired timings; do not switch the production path.
- */
-function fsArgumentMapDirectReadStudy(string $page, array $properties, string $lang): void {
-	$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
-	$read = \MediaWiki\Extension\DebatePHP\ArgumentMapData::class;
-	$factory = \SMW\DataValueFactory::getInstance();
-	$propertyClass = class_exists(\SMW\DataItems\Property::class) ? \SMW\DataItems\Property::class : \SMW\DIProperty::class;
-	$subjectClass = class_exists(\SMW\DataItems\WikiPage::class) ? \SMW\DataItems\WikiPage::class : \SMW\DIWikiPage::class;
-	$direct = static function(Title $title, array $props) use ($store, $factory, $propertyClass, $subjectClass, $read): ?array {
-		$subject = $subjectClass::newFromTitle($title);
-		$row = [];
-		$linker = new \MediaWiki\Linker\Linker();
-		foreach ($props as $alias => $name) {
-			$property = $propertyClass::newFromUserLabel($name);
-			// The experiment is deliberately limited to text properties.
-			if ($property->findPropertyValueType() !== '_txt') {
-				return null;
-			}
-			$values = [];
-			foreach ($store->getPropertyValues($subject, $property) as $item) {
-				$value = $factory->newDataValueByItem($item, $property);
-				$values[] = $value->getShortText(SMW_OUTPUT_WIKI, $linker);
-			}
-			$row[$alias] = $read::field(match (count($values)) { 0 => null, 1 => $values[0], default => $values });
-		}
-		return $row;
-	};
-	$redirect = 'WD Map redirect ' . $lang;
-	$multi = 'WD Map multiple ' . $lang;
-	fsSave($redirect, '#REDIRECT [[' . $page . ']]');
-	fsSave($multi, '{{#set:' . $properties['pro_list'] . '=First|' . $properties['pro_list'] . '=Second}}');
-	fsFlush();
-	$cases = [
-		'full' => [$page, ['map' => $properties['arg_map']]],
-		'debate' => [$page, ['left' => $properties['pro_list'], 'right' => $properties['con_list']]],
-		'argument' => [$page, ['left' => $properties['justifs_list'], 'right' => $properties['objs_list']]],
-		'empty' => ['WD Map other', ['left' => $properties['pro_list']]],
-		'missing' => ['WD Map missing ' . $lang, ['left' => $properties['pro_list']]],
-		'redirect' => [$redirect, ['left' => $properties['pro_list']]],
-		'multiple' => [$multi, ['left' => $properties['pro_list']]]
-	];
-	foreach ($cases as $case => [$name, $props]) {
-		$title = Title::newFromText($name);
-		$reference = static function() use ($read, $title, $props): array {
-			$row = $read::readQuery($title, $props);
-			return array_map(static fn($alias) => $read::field($row[$alias] ?? null), array_combine(array_keys($props), array_keys($props)));
-		};
-		$expected = $reference();
-		$candidate = $direct($title, $props);
-		$reason = 'stale';
-		$runtime = $read::readDirect($title, $props, $reason);
-		$eligible = in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true) &&
-			in_array($case, ['full', 'debate', 'argument', 'empty'], true);
-		same($eligible, $runtime !== null, 'Restricted runtime direct-read eligibility: ' . $case);
-		$expectedReason = $eligible ? null : (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)
-			? ['missing' => 'missing-page', 'redirect' => 'redirect', 'multiple' => 'multiple-values'][$case]
-			: 'unsupported-smw');
-		same($expectedReason, $reason, 'Restricted runtime diagnostic reason: ' . $case);
-		if ($runtime !== null) {
-			same($expected, array_map(static fn($alias) => $read::field($runtime[$alias] ?? null),
-				array_combine(array_keys($props), array_keys($props))), 'Restricted direct read preserves formatted fields: ' . $case);
-		}
-		$selected = $read::read($title, $props);
-		same($expected, array_map(static fn($alias) => $read::field($selected[$alias] ?? null),
-			array_combine(array_keys($props), array_keys($props))), 'Automatic path preserves fields: ' . $case);
-		$equal = $candidate === $expected;
-		$queryNs = $directNs = $runtimeNs = [];
-		// Alternate order to reduce warming bias. Clear SMW's local store state
-		// before each measurement; database/shared cache state may remain warm.
-		for ($i = 0; $i < 12; $i++) {
-			foreach ($i % 2 === 0 ? ['query', 'direct', 'runtime'] : ['runtime', 'direct', 'query'] as $mode) {
-				$store->clear();
-				$start = hrtime(true);
-				$result = match ($mode) {
-					'query' => $reference(),
-					'direct' => $direct($title, $props),
-					'runtime' => $read::readDirect($title, $props)
-				};
-				$elapsed = hrtime(true) - $start;
-				if ($mode === 'query') {
-					$queryNs[] = $elapsed;
-				} elseif ($mode === 'runtime') {
-					$runtimeNs[] = $elapsed;
-					same($runtime, $result, 'Restricted lookup remains stable');
-				} else {
-					$directNs[] = $elapsed;
-					$equal = $equal && $result === $expected;
-				}
-			}
-		}
-		sort($queryNs);
-		sort($directNs);
-		sort($runtimeNs);
-		echo 'ARGUMENTMAP_DIRECT_READ ' . json_encode(['lang' => $lang, 'case' => $case,
-			'equal' => $equal, 'query_median_us' => ($queryNs[5] + $queryNs[6]) / 2000,
-			'direct_median_us' => ($directNs[5] + $directNs[6]) / 2000,
-			'runtime_eligible' => $eligible, 'runtime_median_us' => ($runtimeNs[5] + $runtimeNs[6]) / 2000], JSON_THROW_ON_ERROR) . "\n";
-	}
-}
-
-/** New semantic values must be read after the real deferred update commits. */
-function fsArgumentMapUpdatedData(callable $render, array $properties, string $lang): void {
-	$page = 'WD Map fresh ' . $lang;
-	$source = 'WD Map source';
-	$call = '{{#argumentmap:render|' . $page . '|' . $source . '|debate|lang=' . $lang . '}}';
-	foreach (['Before update', 'After update'] as $label) {
-		fsSave($page, '{{#set:' . $properties['pro_list'] . '=' . $source . '⟬' . $label . '}}');
-		fsFlush();
-		\SMW\Services\ServicesFactory::getInstance()->getStore()->clear();
-		check(str_contains($render($call), '<b>' . $label . '</b>'), 'Selected map path reads newly persisted data: ' . $label);
-	}
-	fsSave($page, 'Removed semantic list');
-	fsFlush();
-	\SMW\Services\ServicesFactory::getInstance()->getStore()->clear();
-	check(!str_contains($render($call), 'After update'), 'Removed semantic value is not retained by the read path');
 }
 
 /** The storage inventory uses a real persisted subject, without changing it. */
@@ -550,24 +326,49 @@ function fsNativeArgumentMapCases(): void {
 	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapNativeProjectionAuditMaintenance('WD native map + 100% debate en');
 	}
-	// Old SMW-only fixtures remain persisted, but neither installed transport may read them.
-	foreach (['fr', 'en'] as $lang) {
-		$page = 'WD Map fixture ' . $lang;
-		foreach (['full', 'debate', 'argument'] as $mode) {
-			$source = $mode === 'full' ? '' : 'WD Map source';
-			$html = $render($page, $source, $mode, $lang);
-			$typed = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap',
-				'page' => $page, 'source' => $source, 'mode' => $mode, 'lang' => $lang,
-				'formatversion' => 2], false));
-			$typed->execute();
-			$apiHtml = $typed->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? null;
-			check(is_string($apiHtml), 'Typed API returns HTML for a legacy-only subject');
-			foreach ([$html, $apiHtml] as $result) {
-				check(!str_contains($result, 'wk-arg-map') && !str_contains($result, 'WD Map stored fallback') &&
-					!str_contains($result, 'Source alias'), 'Installed reader never falls back to SMW: ' . $lang . '/' . $mode);
+	// Keep the legacy-only subjects persisted; neither installed transport
+	// may query SMW or recover a map from these obsolete annotations.
+	$queries = 0;
+	$queryHook = $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
+		static function() use (&$queries): bool {
+			$queries++;
+			return true;
+		});
+	try {
+		foreach (['fr', 'en'] as $lang) {
+			$page = 'WD Map fixture ' . $lang;
+			foreach (['full', 'debate', 'argument'] as $mode) {
+				$source = $mode === 'full' ? '' : 'WD Map source';
+				$html = $render($page, $source, $mode, $lang);
+				$typed = new ApiMain(new FauxRequest(['action' => 'wikidebatesargumentmap',
+					'page' => $page, 'source' => $source, 'mode' => $mode, 'lang' => $lang,
+					'formatversion' => 2], false));
+				$typed->execute();
+				$apiHtml = $typed->getResult()->getResultData([], ['Strip' => 'all'])['wikidebatesargumentmap']['html'] ?? null;
+				check(is_string($apiHtml), 'Typed API returns HTML for a legacy-only subject');
+				foreach ([$html, $apiHtml] as $result) {
+					check(!str_contains($result, 'wk-arg-map') && !str_contains($result, 'WD Map stored fallback') &&
+						!str_contains($result, 'Source alias'), 'Installed reader never falls back to SMW: ' . $lang . '/' . $mode);
+				}
 			}
 		}
+	} finally {
+		ScopedCallback::consume($queryHook);
 	}
+	same(0, $queries, 'Both native transports ignore obsolete SMW-only maps without querying SMW');
+	// Empty native lists must still render the two normal empty columns.
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['debate', 'argument'] as $kind) {
+			$page = 'WD native empty ' . $kind . ' ' . $lang;
+			fsSave($page, '{{#' . $kind . ':render|lang=' . $lang . '}}');
+			fsFlush();
+			$html = $render($page, '', $kind, $lang);
+			check(str_contains($html, 'wk-arg-map') && substr_count($html, 'carte-vide') === 2,
+				'An actual native page with empty lists retains both empty columns');
+			fsAssertNoRetiredMapFields(fsStored($page), $page);
+		}
+	}
+
 	$invalid = $render('WD Map]] OR [[+', $existing, 'debate', 'en');
 	check(!str_contains($invalid, 'wk-arg-map'), 'Invalid title is rejected by the default hook');
 	echo "OK: installed native map hook and typed API, FR/EN, both kinds, encoded titles, duplicates, zero, redlinks and edits\n";

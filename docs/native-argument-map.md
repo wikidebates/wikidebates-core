@@ -175,8 +175,9 @@ coûts/risques d'invalidation.
 Les sections historiques ci-dessus documentent les étapes déjà dépassées.
 Le lecteur de production utilise maintenant ArgumentMapProjection et
 ArgumentMapCache (WAN/Redis, avec réutilisation éventuelle de ParserOutput),
-sans repli SMW. Le lecteur historique est chargé exclusivement par les
-tests comparatifs. Les sept exceptions françaises ont été réexaminées
+sans repli SMW. Les lecteurs historiques ont été supprimés, y compris
+leurs anciens benchmarks et tests d'implémentation. Les données de référence
+restent dans l'historique Git et les contrats figés. Les sept exceptions françaises ont été réexaminées
 après nettoyage ciblé des marques U+200E en bordure de titre : cinq
 correspondances exactes et deux listes équivalentes, avec carte strictement
 identique. Les 30 570 observations historiques sont ainsi couvertes par
@@ -224,3 +225,16 @@ conservé pour la traçabilité, pas comme dépendance d'exécution ou de CI.
 L'audit du stockage ignore désormais les sujets ne portant que leur
 numéro de page : ils ne représentent plus des cartes manquantes, mais
 des pages dont les anciennes annotations ont déjà disparu.
+
+## Fin du nettoyage
+
+Les deux classes de lecture historique SMW et les benchmarks de lecture
+singleton/directe sont supprimés. Les tests conservent de vrais sujets
+portant les anciennes annotations pour vérifier que les deux transports
+natifs ne les relisent jamais, ainsi que l'audit de migration. La commande
+d'audit conserve les comparaisons avec les anciennes valeurs déjà stockées,
+mais son option --fresh-producer est retirée puisque le producteur ne les
+émet plus. La recherche lexicale signale également les anciens appels de
+modèles et le balisage de survol retiré, en plus des noms de propriétés.
+Aucun nettoyage des valeurs de la base ni des modèles wiki n'est effectué
+par cette modification.

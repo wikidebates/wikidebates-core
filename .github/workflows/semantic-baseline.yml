@@ -9,13 +9,12 @@
 				"docs/semantic-baseline-audit.md",
 				".github/workflows/semantic-baseline.yml",
 				"tests/fullstackPageOwnedCache.php",
-				"debatephp/src/ArgumentMap.php",
 				"debatephp/src/NativeSemanticApi.php",
 				"tests/fullstackArgumentMapCases.php",
 				"tests/fullstackArgumentMapModern.php",
-				"debatephp/src/ArgumentMapData.php",
 				"debatephp/src/ApiArgumentMap.php",
-				"extension.json"
+				"extension.json",
+				"debatephp/src/ArgumentMap*.php"
 			]
 		},
 		"push": {
@@ -27,13 +26,12 @@
 				"tests/mediawikiEnvironment.php",
 				"maintenance/AuditSemanticFreshness.php",
 				".github/workflows/semantic-baseline.yml",
-				"debatephp/src/ArgumentMap.php",
 				"debatephp/src/NativeSemanticApi.php",
 				"tests/fullstackArgumentMapCases.php",
 				"tests/fullstackArgumentMapModern.php",
-				"debatephp/src/ArgumentMapData.php",
 				"debatephp/src/ApiArgumentMap.php",
-				"extension.json"
+				"extension.json",
+				"debatephp/src/ArgumentMap*.php"
 			]
 		}
 	},

@@ -3,7 +3,6 @@
 use MediaWiki\Extension\DebatePHP\ArgumentMap;
 use MediaWiki\Extension\DebatePHP\ArgumentMapCache;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
-use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
@@ -228,8 +227,7 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 
 /**
  * Exercise the real function arguments and typed API, not an injected HTML
- * response. The historical hook is registered only during the oracle
- * calls; the actual installed hook is compared as well.
+ * response. Compare the explicitly injected native reader with the installed hook.
  */
 function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, array $data): array {
 	$services = MediaWikiServices::getInstance();

@@ -336,7 +336,10 @@ final class ArgumentMapStorageStudy {
 			'lists-en' => '~(?:Pro|Con|Justification|Objection)\s+list\b~iu',
 			'native-map-call' => '~#\s*argumentmap\s*:~iu',
 			'legacy-map-module' => '~(?:#\s*invoke|module)\s*:\s*argumentmap\b~iu',
-			'map-api' => '~wikidebatesargumentmap\b~iu'
+			'map-api' => '~wikidebatesargumentmap\b~iu',
+			'legacy-template-fr' => "~\{\{\s*(?:(?:safe)?subst\s*:\s*)?(?:(?:Modèle|Template)\s*:\s*)?(?:Résultat\s+de\s+recherche|Débat\s+répertorié|Carte\s+des\s+arguments|Survol\s+de\s+carte\s+des\s+arguments|Contenu\s+d['’]argument(?:\s+à\s+évaluer)?)\s*(?=[|}])~iu",
+			'legacy-template-en' => '~\{\{\s*(?:(?:safe)?subst\s*:\s*)?(?:Template\s*:\s*)?(?:Argument\s+map\s+hover|Argument\s+content)\s*(?=[|}])~iu',
+			'legacy-hover-markup' => '~\b(?:wk-tpl-hover-map|hover-link)\b~iu'
 		];
 		$signals = [];
 		foreach ($patterns as $key => $pattern) {

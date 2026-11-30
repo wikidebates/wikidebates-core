@@ -253,6 +253,11 @@ same('multiple-or-unparsed-root', ArgumentMapStorageStudy::fromSource(
 same(['lists-fr', 'lists-en'], ArgumentMapStorageStudy::sourceSignals(
 	'?Liste_des_arguments_pour|?Liste des justifications|?Pro list|?Objection_list'),
 	'Inventory includes all list property families');
+same(['legacy-template-fr'], ArgumentMapStorageStudy::sourceSignals('{{subst:Modèle:Débat_répertorié|X}}'),
+	'Inventory detects obsolete template invocations without a property name');
+same(['map-property-en', 'legacy-template-en', 'legacy-hover-markup'], ArgumentMapStorageStudy::sourceSignals(
+	'{{Template:Argument<!-- split --> map hover|X}} <span class="hover-link">X</span>'),
+	'Inventory detects obsolete hover templates and markup even with split spellings');
 // Compare the native projection with the separately intercepted preprocessor on the corpus.
 $projectionChecks = 0;
 foreach ($results as $index => $row) {
