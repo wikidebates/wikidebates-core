@@ -614,6 +614,11 @@ class PrepareParallelCaches extends Maintenance {
 							$journal->acknowledgedQueue($session, $result['phases']);
 							$this->report(['mode' => 'queue', 'page_id' => $id,
 								'state' => 'acknowledged']);
+						} elseif ($result['state'] === 'discarded-deleted') {
+							unset($deferredQueuePages[$id]);
+							$failures->resolved($id);
+							$this->report(['mode' => 'queue', 'page_id' => $id,
+								'state' => 'discarded-deleted']);
 						} else {
 							$deferredQueuePages[$id] = [
 								'until' => time() + ($result['state'] === 'retry' ? 300 : 60),
@@ -672,7 +677,11 @@ class PrepareParallelCaches extends Maintenance {
 							if ($queued !== null) {
 								$result = $coordinator->process($queued, $latest, $prepare, $identity);
 								// A newly enqueued generation must not be skipped.
-								if ($result['state'] === 'acknowledged' && $queue->current($id) !== null) {
+								if ($result['state'] === 'discarded-deleted') {
+									// A lane can skip a missing row, not a restored page.
+									$result['state'] = $queue->current($id) === null && $latest($id) === null
+										? 'skipped-nonpublic' : 'queue-changed-after-preparation';
+								} elseif ($result['state'] === 'acknowledged' && $queue->current($id) !== null) {
 									$result['state'] = 'queue-changed-after-preparation';
 								}
 							} else {

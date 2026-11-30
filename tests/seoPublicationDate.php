@@ -6,6 +6,8 @@ require __DIR__ . '/mediawikiEnvironment.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Seo\Metadata;
 use MediaWiki\Extension\Wikidebates\Seo\PublicationDate;
 use MediaWiki\MediaWikiServices;
@@ -203,7 +205,11 @@ echo "OK: real partial history merge refreshes publication dates on both pages\n
 $restore = 'SEO lifecycle restore';
 publicationLifecycleSave($restore, '20180102131415', 'Original archived revision', $user);
 publicationLifecycleSave($restore, '20190102131415', 'Latest archived revision', $user);
-publicationLifecycleView($restore, '2018-01-02T13:14:15Z');
+$beforeDeletion = publicationLifecycleView($restore, '2018-01-02T13:14:15Z');
+$queue = new CachePreparationQueue($temporary, \MediaWiki\WikiMap\WikiMap::getCurrentWikiId());
+$pendingDeletion = $queue->current($beforeDeletion['page']);
+check($pendingDeletion !== null && $pendingDeletion['revisionId'] === $beforeDeletion['revision'],
+	'Committed direct edit is queued before deletion');
 sleep(1);
 $status = $services->getDeletePageFactory()->newDeletePage(
 	publicationLifecyclePage($restore), $authority
@@ -211,12 +217,23 @@ $status = $services->getDeletePageFactory()->newDeletePage(
 check($status->isOK(), 'Real deletion succeeds');
 publicationLifecycleFlush();
 check(!publicationLifecyclePage($restore)->exists(), 'Page no longer exists');
+$primary = $services->getConnectionProvider()->getPrimaryDatabase();
+$deletedRequest = (new CachePreparationCoordinator($queue))->process($pendingDeletion,
+	static function (int $id) use ($primary): ?int {
+		$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
+		return $row ? (int)$row->page_latest : null;
+	}, static function (): never { throw new RuntimeException('Deleted page must not render'); });
+same('discarded-deleted', $deletedRequest['state'], 'Deleted page journal is discarded');
+same(null, $queue->current($beforeDeletion['page']), 'Exact deleted request no longer exists');
 $status = $services->getUndeletePageFactory()->newUndeletePage(
 	Title::newFromText($restore)->toPageIdentity(), $authority
 )->setUndeleteOnlyTimestamps(['20190102131415'])->undeleteUnsafe('Restore latest only');
 check($status->isOK(), 'Real partial restoration succeeds');
 publicationLifecycleFlush();
 $latestOnly = publicationLifecycleView($restore, '2019-01-02T13:14:15Z');
+$restoredRequest = $queue->current($latestOnly['page']);
+check($restoredRequest !== null && $restoredRequest['revisionId'] === $latestOnly['revision'],
+	'Restored page is queued again after commit');
 sleep(1);
 $status = $services->getUndeletePageFactory()->newUndeletePage(
 	Title::newFromText($restore)->toPageIdentity(), $authority
@@ -225,6 +242,10 @@ check($status->isOK(), 'Restore earlier history into existing page');
 publicationLifecycleFlush();
 $restored = publicationLifecycleView($restore, '2018-01-02T13:14:15Z');
 same($latestOnly, $restored, 'Restoring old revision changes date without changing current revision');
+$historyRequest = $queue->current($restored['page']);
+check($historyRequest !== null && $historyRequest['revisionId'] === $restored['revision'] &&
+	$historyRequest['generation'] !== $restoredRequest['generation'],
+	'Restoring old history refreshes the same current revision generation');
 echo "OK: real delete, partial restore and earlier-history restore refresh current publication dates\n";
 
 

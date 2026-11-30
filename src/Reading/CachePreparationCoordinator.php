@@ -6,7 +6,8 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * Small, testable state machine for one page from the persistent edit queue.
  * It never acknowledges a request unless all three cache operations report
  * safe completion, its generation is unchanged, and a primary-database
- * revision check still matches.
+ * revision check still matches. An initially obsolete request is separately
+ * reconciled under its record lock before any anonymous rendering.
  */
 final class CachePreparationCoordinator {
 	public const PHASES = ['vector', 'minerva', 'reading'];
@@ -123,8 +124,10 @@ final class CachePreparationCoordinator {
 				$report['state'] = 'superseded';
 				return $report;
 			}
-			if (!$this->revisionMatches($pageId, $revision, $latestRevision)) {
-				$report['state'] = 'revision-changed-or-deleted';
+			if ($latestRevision($pageId) !== $revision) {
+				$report['state'] = $this->queue->reconcileRevision(
+					$pageId, $revision, $record['generation'] ?? null, $latestRevision
+				);
 				return $report;
 			}
 			$baselineIdentity = $publicIdentity !== null ? $publicIdentity($pageId) : null;
@@ -199,7 +202,7 @@ final class CachePreparationCoordinator {
 					return $report;
 				}
 			}
-			// This is the sole destructive queue operation and is both revision- and
+			// A successful render is acknowledged only here, with both revision- and
 			// generation-safe under the per-page exclusive lock.
 			$report['state'] = $this->queue->acknowledge($pageId, $revision, $record['generation'] ?? null) ?
 				'acknowledged' : 'superseded';

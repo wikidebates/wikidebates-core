@@ -109,3 +109,22 @@ acquittement obsolète, la partition par wiki, la résistance à la corruption
 et les permissions. Une intégration HTTP/MediaWiki 1.43 jetable vérifie
 également que la modification d'un modèle n'inscrit pas automatiquement
 l'argument dépendant.
+
+## Pages supprimées ou restaurées
+
+Le consommateur vérifie les révisions auprès de la base primaire. Une entrée
+obsolète n'est retirée comme `discarded-deleted` que si la ligne `page` reste
+absente lors d'une seconde lecture sous le verrou du journal, après comparaison
+de la révision et de la génération. Une erreur SQL ne vaut jamais absence.
+Une révision actuelle différente, y compris plus ancienne après restauration,
+remplace la demande obsolète et sera préparée lors d'un passage ultérieur.
+Le compteur quotidien `queue_discarded_deleted` est distinct des préparations
+réussies (`queue_acknowledged`). Aucun fichier HTML ni historique de révisions
+n'est supprimé par cette opération.
+
+Les éditions sont inscrites après validation de la transaction primaire. Une
+restauration directe (`PageUndeleteComplete`) réinscrit après commit la révision
+courante avec une nouvelle génération, même si son identifiant est inchangé.
+Ce traitement reste limité au journal opt-in ; les purges et dépendances SMW
+ne sont pas réintroduites. Les modes d'inspection restent en lecture seule.
+Aucun nouveau cron ni paramètre de configuration n'est nécessaire.
