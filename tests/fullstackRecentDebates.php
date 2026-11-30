@@ -218,4 +218,33 @@ foreach ( [ [ 'modified', 'active' ], [ 'active', 'modified' ] ] as $modes ) {
 	}
 }
 
+// Production FR can exhaust the first SQL batch before finding 250 distinct
+// pages. Exercise the exact continuation predicates with small internal batches,
+// including equal timestamps and multiple revisions of the same source.
+try {
+	$sameTime = '20260201000000';
+	$save( 'WD Cursor first', $category( 'arguments' ) . $parent( [ 'WD Recent Alpha' ] ), $sameTime );
+	$save( 'WD Cursor second', $category( 'arguments' ) . $parent( [ 'WD Recent Beta' ] ), $sameTime );
+	$save( 'WD Cursor first', 'Repeat ' . $category( 'arguments' ) . $parent( [ 'WD Recent Alpha' ] ), $sameTime );
+	$save( 'WD Cursor third', $category( 'arguments' ) . $parent( [ 'WD Recent Gamma' ] ), $sameTime );
+} finally {
+	MWTimestamp::setFakeTime( false );
+}
+$expectedSources = iterator_to_array( RecentDebatePortal::scanHumanSources( $services, $names ), false );
+same( [ 'WD_Cursor_third', 'WD_Cursor_first', 'WD_Cursor_second' ],
+	array_slice( $expectedSources, 0, 3 ), 'Equal timestamps sort by descending revision ID, one entry per page' );
+check( count( $expectedSources ) > 10, 'Fixture exceeds small batches' );
+foreach ( [ 1, 2, 5 ] as $batchSize ) {
+	$actualSources = iterator_to_array( RecentDebatePortal::scanHumanSources( $services, $names, $batchSize ), false );
+	same( $expectedSources, $actualSources, 'Timeline keyset pagination: batch ' . $batchSize );
+	same( $expectedSources, \MediaWiki\Extension\Wikidebates\Tests\RecentDebateSourceCandidate::read(
+		$services, $names, 250, $batchSize ), 'Page-first keyset pagination: batch ' . $batchSize );
+}
+$context = new \MediaWiki\Extension\Wikidebates\RecentDebateReadContext(
+	RecentDebatePortal::scanHumanSources( $services, $names, 2 ),
+	static fn ( array $sources ): array => $sources
+);
+same( array_slice( $expectedSources, 0, 3 ), array_keys( $context->parents( 3 ) ), 'Shared context crosses first SQL batch' );
+same( $expectedSources, array_keys( $context->parents( 250 ) ), 'Shared context resumes across multiple SQL batches' );
+echo "OK: timeline and diagnostic page-first pagination, tied timestamps, duplicates and shared continuation ($language)\n";
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";

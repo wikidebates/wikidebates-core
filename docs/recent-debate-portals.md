@@ -110,8 +110,8 @@ After deploying the new code, compare the existing revision-timeline scan
 against the diagnostic per-category-page latest-human-revision query, and
 two independent samples against one incrementally shared sample:
 
-    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=fr --repeats=3
-    php maintenance/run.php Wikidebates:benchmarkRecentDebates --wiki=en --repeats=3
+    php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=fr --repeats=3
+    php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=en --repeats=3
 
 From the farm's MediaWiki root. The diagnostic uses the same visibility and
 bot rules as production, alternates pair order, verifies exact ordered
@@ -123,3 +123,7 @@ representative exact-match measurements on both live wikis. It lives only
 in the diagnostic test helper, not a production fallback. The full creation
 list still uses the indexed earliest-revision lookup; no unmeasured
 replacement was introduced.
+
+Pagination regression tests force multiple SQL batches with tied revision
+timestamps, repeated source pages and resumed shared contexts in FR/EN.
+MediaWiki 1.43 requires orExpr() (not or()) when combining an expression group.

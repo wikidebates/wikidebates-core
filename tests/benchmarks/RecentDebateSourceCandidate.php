@@ -10,7 +10,11 @@ use MediaWiki\Title\Title;
 
 /** Diagnostic alternative only. Never called by the production parser. */
 final class RecentDebateSourceCandidate {
-	public static function read( MediaWikiServices $services, array $names, int $limit ): array {
+	public static function read( MediaWikiServices $services, array $names, int $limit, ?int $batchSize = null ): array {
+		$batchSize ??= $limit;
+		if ( $batchSize < 1 || $batchSize > $limit ) {
+			throw new \InvalidArgumentException( 'Invalid candidate batch size' );
+		}
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$bots = RecentEditPolicy::botActorIds( $db );
 		$latest = RecentEditPolicy::latestHumanRevisionSQL( $db, 'p', $bots );
@@ -37,10 +41,10 @@ final class RecentDebateSourceCandidate {
 				->andWhere( '(latest_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
 				->andWhere( 'EXISTS (' . $membership . ')' )
 				->orderBy( [ 'r.rev_timestamp', 'r.rev_id' ], 'DESC' )
-				->limit( $limit )->caller( __METHOD__ );
+				->limit( $batchSize )->caller( __METHOD__ );
 			if ( $cursor !== null ) {
 				$query->andWhere( $db->expr( 'r.rev_timestamp', '<', $cursor[0] )
-					->or( $db->expr( 'r.rev_timestamp', '=', $cursor[0] )->and( 'r.rev_id', '<', $cursor[1] ) ) );
+					->orExpr( $db->expr( 'r.rev_timestamp', '=', $cursor[0] )->and( 'r.rev_id', '<', $cursor[1] ) ) );
 			}
 			$count = 0;
 			foreach ( $query->fetchResultSet() as $row ) {
@@ -54,7 +58,7 @@ final class RecentDebateSourceCandidate {
 					}
 				}
 			}
-		} while ( $count === $limit );
+		} while ( $count === $batchSize );
 		return $rows;
 	}
 }
