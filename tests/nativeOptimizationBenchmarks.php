@@ -71,13 +71,7 @@ foreach ($benchmark['profiles'] as $modes) {
 	foreach (['optimized'] as $mode) {
 		foreach ($modes[$mode] as $event) {
 			foreach ($event['semantic'] as $origin => $phases) { $origins[$origin] = true; }
-			check(isset($event['preparation']), 'Real renderer emits CSV observations when profiling is enabled');
-			if (isset($event['preparation'])) {
-				$p = $event['preparation'];
-				check($p['calls'] === $p['hits'] + $p['misses'] + $p['bypassed'] + $p['failures'], 'CSV profile accounts for every call');
-				check($p['entries'] <= 256 && $p['admission_entries'] <= 256 && $p['peak_payload_bytes'] <= 131072, 'Real CSV cache respects both limits');
-				foreach ($p as $value) { check(is_int($value) && $value >= 0, 'CSV profile contains only nonnegative integers'); }
-			}
+			check(!isset($event['preparation']), 'Retired CSV cache observations are absent');
 			check(!str_contains(json_encode($event), 'https://example.test'), 'Semantic profile omits content URLs');
 		}
 	}

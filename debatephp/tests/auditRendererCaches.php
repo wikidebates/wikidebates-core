@@ -2,13 +2,7 @@
 /** Test-only ablation of one pure renderer cache at a time. Never load MediaWiki. */
 require __DIR__ . '/nativeCorpus.php';
 
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, DecodedReferences, SerializedData};
-
-trait DirectCsvAudit {
-	protected function csvValues(?string $text, ?string $separator = null): array {
-		return SerializedData::csvValues($text, $separator);
-	}
-}
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, DecodedReferences};
 
 trait FreshReferencesAudit {
 	protected function nativeReferenceValues(string $format, ?string $raw): array {
@@ -17,8 +11,6 @@ trait FreshReferencesAudit {
 	}
 }
 
-class DirectCsvArgumentAudit extends ArgumentRenderer { use DirectCsvAudit; }
-class DirectCsvDebateAudit extends DebateRenderer { use DirectCsvAudit; }
 class FreshReferencesArgumentAudit extends ArgumentRenderer { use FreshReferencesAudit; }
 class FreshReferencesDebateAudit extends DebateRenderer { use FreshReferencesAudit; }
 
@@ -77,10 +69,10 @@ function cacheAuditMedian(array $values): float {
 }
 
 $classes = [
-	'Argument' => ['current' => ArgumentRenderer::class, 'csv-direct' => DirectCsvArgumentAudit::class,
+	'Argument' => ['current' => ArgumentRenderer::class,
 		'references-fresh' => FreshReferencesArgumentAudit::class, 'cards-direct' => DirectCardsAudit::class,
 		'titles-bypass' => BypassTitlesAudit::class],
-	'Debate' => ['current' => DebateRenderer::class, 'csv-direct' => DirectCsvDebateAudit::class,
+	'Debate' => ['current' => DebateRenderer::class,
 		'references-fresh' => FreshReferencesDebateAudit::class]
 ];
 $repeats = $repeats ?: 21;

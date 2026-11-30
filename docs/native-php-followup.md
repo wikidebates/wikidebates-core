@@ -240,3 +240,24 @@ entrée/résultat, réinitialisée à chaque rendu, remplace ce FIFO. Le contrat
 `QUERY` et les octets des attributs HTML restent inchangés. La méthode de
 construction des cartes porte désormais un nom PHP sans référence à Lua.
 Les caches de résultats sémantiques et de cartes complètes restent inchangés.
+
+## Audit indépendant des caches et retrait du cache CSV
+
+La PR #205 mesure 129 cas habituels et trois cas de pression (200 parents
+ou références), 21 répétitions avec ordre tournant, PHP 8.4.28 avec et sans
+OPcache. Les rendus et effets ordonnés sont identiques. Avec OPcache, le
+décodage CSV direct réduit la somme des médianes de 1,08 % pour Argument
+et 0,51 % pour Débat ; sans OPcache : 0,98 % et 0,21 %. La mémoire PHP
+supplémentaire diminue aussi sur ce banc. Le décodage des références sans
+réutilisation ralentit les gros débats de 7,91 %. Les résultats des cartes
+et listes de titres sont mitigés (légère accélération sur le corpus, léger
+ralentissement sous pression) ; ces caches restent en place à ce stade.
+Les mesures synthétiques ne sont pas un benchmark HTTP ou SMW réel.
+
+Le cache CSV `RenderData` est supprimé au profit de `SerializedData::csvValues`.
+La télémétrie spécifique `preparation` disparaît ; les profils des expansions,
+messages et requêtes SMW restent disponibles. Les tests de compatibilité
+sérialisée et les contrats de rendu ne sont pas modifiés. Les comparaisons
+historiques utilisent le cache d'un checkout de référence, non une seconde
+implémentation en production. La campagne CSV d'origine reste reproductible
+au commit `604c5ee1ecd9040123a8e94d8140cf8d0f026173` (PR #205).

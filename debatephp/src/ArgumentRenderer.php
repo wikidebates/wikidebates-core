@@ -1750,7 +1750,6 @@ class ArgumentRenderer {
 	public function render($frame = null) {
 		$this->nativeSemanticCache = null;
 		$this->decodedReferences = null;
-		$this->renderData = null;
 		$this->cardTitleCache = null;
 		$this->encodedCardTitleSource = null;
 		$this->encodedCardTitle = '';
@@ -1791,8 +1790,6 @@ class ArgumentRenderer {
 		if ((!is_string(($args['objections'] ?? null)))) {
 			unset($args['objections']);
 		}
-		$this->renderData = new RenderData;
-		$this->renderData->expectReuse([($args['keywords'] ?? null), ($args['sections'] ?? null)]);
 		$lang = $this->detectLang($args);
 		$pv = $this->computePageVars();
 		$pv['lang'] = $lang;
@@ -2080,9 +2077,6 @@ class ArgumentRenderer {
 			$pieces[] = ('<span id="bouton-modifier-interlangue" style="display: none;"' . ' data-wk-tooltip="' . $this->escapeAttr($PF['edit_interlanguage_tooltip']) . '">' . $this->addDataEditLink($PF['form_edit_interlanguage'], $pv['rawTitle'], $PF['edit'], $PF['edit_interlanguage_tooltip']) . '</span>');
 		}
 		$pieces[] = $this->renderArgumentSchemaJSONLD($args, $pv, $lang, $cache, $PF, $maps);
-		if ($this->context instanceof PreparationProfilingContext) {
-			$this->context->profilePreparation($this->renderData->statistics());
-		}
 		return implode('', $pieces);
 	}
 

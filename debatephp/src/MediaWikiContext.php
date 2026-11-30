@@ -9,7 +9,7 @@ use MediaWiki\Parser\PPFrame;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, PreparationProfilingContext, SeoTextContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -228,7 +228,6 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		return TextEscaper::nowiki($text, MediaWikiServices::getInstance()->getMainConfig()->get('UrlProtocols'));
 	}
 	public function uriEncode(string $text, string $mode = 'QUERY'): string { return TextEscaper::uriEncode($text, $mode); }
-	public function profilePreparation(array $statistics): void { $this->telemetry?->preparation($statistics); }
 	private function url(string $page, ?array $query, string $method): ?string {
 		$t = Title::newFromText($page) ?? Title::newFromURL(urldecode($page));
 		if (!$t) { return null; }

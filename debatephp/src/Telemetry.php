@@ -13,18 +13,11 @@ final class Telemetry {
 	private array $preprocessing = [];
 	private array $semantic = [];
 	private array $semanticCacheHits = [];
-	private array $preparation = [];
 	private array $semanticFallbacksSkipped = [];
 	public function semanticFallbackSkipped(string $origin): void {
 		if (!$this->profiling) { return; }
 		$origin = $this->semanticOrigin($origin);
 		$this->semanticFallbacksSkipped[$origin] = ($this->semanticFallbacksSkipped[$origin] ?? 0) + 2;
-	}
-	public function preparation(array $statistics): void {
-		if (!$this->profiling) { return; }
-		foreach (['calls', 'hits', 'misses', 'bypassed', 'admitted', 'evicted', 'failures', 'entries', 'admission_entries', 'payload_bytes', 'peak_payload_bytes'] as $key) {
-			$this->preparation[$key] = isset($statistics[$key]) && is_int($statistics[$key]) ? max(0, $statistics[$key]) : 0;
-		}
 	}
 	public function __construct(bool $profiling, bool $diagnostics, array $context = [], ?callable $sink = null) {
 		$this->profiling = $profiling; $this->diagnostics = $diagnostics;
@@ -109,7 +102,6 @@ final class Telemetry {
 			'render_other_ms' => round($other / 1e6, 4), 'stages' => $stages,
 			'counters' => $this->counters, 'preprocessing' => $preprocessing,
 			'semantic' => $semantic, 'semantic_cache_hits' => $this->semanticCacheHits];
-		if ($this->preparation) { $event['preparation'] = $this->preparation; }
 		if ($this->semanticFallbacksSkipped) { $event['semantic_fallbacks_skipped'] = $this->semanticFallbacksSkipped; }
 		$this->emit($event);
 	}

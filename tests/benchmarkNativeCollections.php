@@ -4,7 +4,7 @@
 require __DIR__ . '/bootstrap.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
-use MediaWiki\Extension\DebatePHP\RenderData;
+use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\DebatePHP\NativeText;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 
@@ -63,8 +63,8 @@ $operations['csv-reused-four-times'] = [
 		return $out;
 	},
 	'after' => static function() use ($requests): array {
-		$out = []; $prepared = new RenderData;
-		foreach ($requests as $raw) { $out[] = $prepared->csvValues($raw); }
+		$out = [];
+		foreach ($requests as $raw) { $out[] = SerializedData::csvValues($raw); }
 		return $out;
 	}
 ];
@@ -76,8 +76,8 @@ $operations['csv-unique-only'] = [
 		return $out;
 	},
 	'after' => static function() use ($uniqueRequests): array {
-		$out = []; $prepared = new RenderData;
-		foreach ($uniqueRequests as $raw) { $out[] = $prepared->csvValues($raw); }
+		$out = [];
+		foreach ($uniqueRequests as $raw) { $out[] = SerializedData::csvValues($raw); }
 		return $out;
 	}
 ];

@@ -1007,10 +1007,7 @@ class DebateRenderer {
 
 	public function render($frame = null) {
 		$this->decodedReferences = null;
-		$this->renderData = null;
 		$args = $this->getArgs($frame);
-		$this->renderData = new RenderData;
-		$this->renderData->expectReuse([($args['keywords'] ?? null), ($args['sections'] ?? null)]);
 		$lang = $this->detectLang($args);
 		$pv = $this->computePageVars();
 		[$pieces, $cats] = [[], []];
@@ -1071,9 +1068,6 @@ class DebateRenderer {
 			$pieces[] = ('<span id="bouton-modifier-interlangue" class="bouton-modifier navigation-not-searchable noprint" style="display: none;"' . ' data-wk-tooltip="' . $this->escapeAttr($this->L($lang, 'text', 'interlanguage_edit_tt')) . '">' . $this->addDataLink($this->L($lang, 'forms', 'interlanguage_edit_title'), $pv['rawTitle'], $this->L($lang, 'text', 'edit_label')) . '</span>');
 		}
 		$pieces[] = $this->renderDebateSchemaJSONLD($pv, $lang, $args, $maps, $refRaw);
-		if ($this->context instanceof PreparationProfilingContext) {
-			$this->context->profilePreparation($this->renderData->statistics());
-		}
 		return implode('', $pieces);
 	}
 

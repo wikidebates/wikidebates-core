@@ -8,7 +8,6 @@ namespace MediaWiki\Extension\DebatePHP;
  */
 trait RendererSupport {
 	private ?DecodedReferences $decodedReferences = null;
-	private ?RenderData $renderData = null;
 
 	protected function anchorId($s = null) {
 		return NativeText::anchorId($s);
@@ -43,7 +42,7 @@ trait RendererSupport {
 	}
 
 	protected function csvValues(?string $text, ?string $separator = null): array {
-		return ($this->renderData ??= new RenderData)->csvValues($text, $separator);
+		return SerializedData::csvValues($text, $separator);
 	}
 
 	protected function wkSplit2($s = null, $sep = null) {

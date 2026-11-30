@@ -3,7 +3,6 @@ require __DIR__ . '/../../tests/bootstrap.php';
 require __DIR__ . '/frozen_contract.php';
 
 use MediaWiki\Extension\DebatePHP\FifoCache;
-use MediaWiki\Extension\DebatePHP\RenderData;
 use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 
@@ -75,20 +74,17 @@ same([], SerializedData::quotes('not a serialized quote'), 'Quotes require their
 same([['page' => 'A', 'title' => 'B', 'warnings' => '']], SerializedData::argumentItems('A⟬B', false), 'Debate permits a single field-delimited record');
 $checks += 14;
 
-$prepared = new RenderData;
-foreach ([null, '', '0', 'a, b,,a', "\0a\0,\v b\f, c ", 'é⟬0⟬é'] as $raw) {
-	foreach ([null, ',', '⟬'] as $separator) {
-		$expected = SerializedData::csvValues($raw, $separator);
-		$first = $prepared->csvValues($raw, $separator);
-		same($expected, $first, 'Prepared CSV output equivalence');
-		$first[1] = 'caller mutation';
-		same($expected, $prepared->csvValues($raw, $separator), 'Caller cannot poison prepared CSV');
-		$checks += 2;
-	}
-}
-for ($i = 0; $i < 600; $i++) { $prepared->csvValues('unique,' . $i); }
-same(SerializedData::csvValues('a, b'), $prepared->csvValues('a, b'), 'Eviction preserves results');
-try { $prepared->csvValues('a', ''); throw new LogicException('Expected empty separator error'); }
+// The direct decoder is stateless, including after a caller mutates a result.
+$raw = " 0, A, A, , B ";
+$expected = [1 => '0', 2 => 'A', 3 => 'A', 4 => 'B'];
+$first = SerializedData::csvValues($raw);
+same($expected, $first, 'Direct CSV keeps literal zero and duplicate order');
+$first[1] = 'caller mutation';
+same($expected, SerializedData::csvValues($raw), 'Caller mutation cannot affect the next decode');
+same([1 => 'é', 2 => '0', 3 => 'é'], SerializedData::csvValues('é⟬0⟬é', '⟬'), 'Custom separator');
+same([], SerializedData::csvValues(null), 'Absent input');
+try { SerializedData::csvValues('a', ''); throw new LogicException('Expected empty separator error'); }
 catch (ValueError $e) { $checks++; }
-same(['a', 'b'], array_values($prepared->csvValues('a, b')), 'Failed preprocessing does not poison cache');
+same([1 => 'a', 2 => 'b'], SerializedData::csvValues('a, b'), 'Failed decoding cannot poison subsequent results');
+$checks += 5;
 echo "$checks native collection assertions: snapshots, nil, FIFO eviction, aliases and isolated preprocessing\n";

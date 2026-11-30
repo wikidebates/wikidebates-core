@@ -4,7 +4,7 @@
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/../debatephp/tests/argument_context.php';
 
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DecodedReferences, JsonData, RenderData};
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DecodedReferences, JsonData, SerializedData};
 
 $options = getopt('', ['baseline:', 'output:']);
 $baseline = realpath($options['baseline'] ?? '');
@@ -92,31 +92,32 @@ foreach (['unique' => $unique, 'four-reads' => array_merge($unique, $unique, $un
 			$d = new \NativePathsBefore\RenderData; $out = [];
 			foreach ($requests as $text) { $out[] = $d->csv($text)->values; } return $out;
 		},
-		'after' => static function() use ($requests, $name): array {
-			$d = new RenderData; $out = [];
-			if (str_contains($name, 'hinted')) { $d->expectReuse(array_slice($requests, 0, 40)); }
-			foreach ($requests as $text) { $out[] = $d->csvValues($text); } return $out;
+		'after' => static function() use ($requests): array {
+			$out = [];
+			foreach ($requests as $text) { $out[] = SerializedData::csvValues($text); } return $out;
 		}
 	];
 }
 $stress = [];
 for ($i = 0; $i < 64; $i++) { $stress[] = implode(',', array_fill(0, 200, ' stress ' . $i)); }
-foreach (['before' => \NativePathsBefore\RenderData::class, 'after' => RenderData::class] as $mode => $class) {
-	$operations['csv-pressure-unique-64'][$mode] = static function() use ($class, $stress, $mode): int {
-		$d = new $class; $sum = 0;
-		foreach ($stress as $text) { $sum += count($mode === 'before' ? $d->csv($text) : $d->csvValues($text)); }
+$operations['csv-pressure-unique-64'] = [
+	'before' => static function() use ($stress): int {
+		$d = new \NativePathsBefore\RenderData; $sum = 0;
+		foreach ($stress as $text) { $sum += count($d->csv($text)); }
 		return $sum;
-	};
-}
+	},
+	'after' => static function() use ($stress): int {
+		$sum = 0;
+		foreach ($stress as $text) { $sum += count(SerializedData::csvValues($text)); }
+		return $sum;
+	}
+];
 $plain = static function($value) use (&$plain) {
 	if ($value instanceof \NativePathsBefore\Table) { $value = $value->values; }
 	return is_array($value) ? array_map($plain, $value) : $value;
 };
 $report = ['php' => PHP_VERSION, 'baseline_commit' => trim(shell_exec('git -C ' . escapeshellarg($baseline) . ' rev-parse HEAD')),
 	'scope' => 'Pure helper operations against the actual previous caches; no whole-page performance claim', 'repeats' => 31, 'iterations' => 5, 'scenarios' => []];
-$observed = new RenderData;
-foreach ($stress as $text) { $observed->csvValues($text); }
-$report['cache_pressure_observation'] = $observed->statistics();
 $cpu = static function(): float {
 	$u = getrusage(); return ($u['ru_utime.tv_sec'] + $u['ru_stime.tv_sec']) * 1000 + ($u['ru_utime.tv_usec'] + $u['ru_stime.tv_usec']) / 1000;
 };
