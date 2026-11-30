@@ -17,7 +17,8 @@ final class ArgumentTitleUpdate {
 	 * templates in their corresponding parent relation fields.
 	 *
 	 * The caller resolves the explicit page parameter to the renamed page ID.
-	 * Missing, empty or duplicate page/label fields are never inferred.
+	 * Missing, empty or duplicate page fields are never inferred. Only explicit,
+	 * unambiguous title/name fields matching the old title are changed.
 	 *
 	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
 	 */
@@ -59,8 +60,17 @@ final class ArgumentTitleUpdate {
 				$childParts = $child['parts'];
 				$childFields = self::fields( $childParts );
 				$pages = $childFields[$config['childPageParam']] ?? [];
-				$labels = $childFields[$config['childDisplayTitleParam']] ?? [];
-				if ( count( $pages ) !== 1 || count( $labels ) !== 1 ) {
+				$labels = [];
+				foreach ( [ $config['childDisplayTitleParam'], $config['nameParam'] ] as $field ) {
+					$indexes = $childFields[$field] ?? [];
+					if ( count( $indexes ) > 1 ) {
+						continue 2;
+					}
+					if ( $indexes ) {
+						$labels[] = $indexes[0];
+					}
+				}
+				if ( count( $pages ) !== 1 || !$labels ) {
 					continue;
 				}
 				$page = trim( substr( $childParts[$pages[0]],
@@ -68,21 +78,20 @@ final class ArgumentTitleUpdate {
 				if ( $page === '' || !self::safeLabel( $page ) || !$isTarget( $page ) ) {
 					continue;
 				}
-				$labelIndex = $labels[0];
-				$labelPart = $childParts[$labelIndex];
-				$labelEq = TemplateSyntax::equalsOffset( $labelPart );
-				$rawLabel = substr( $labelPart, $labelEq + 1 );
-				$label = trim( $rawLabel );
-				if ( $label !== $old ) {
-					if ( $label !== '' ) {
+				$changed = false;
+				foreach ( $labels as $labelIndex ) {
+					$partBefore = $childParts[$labelIndex];
+					$replacement = self::replaceLabel( $partBefore, $old, $new );
+					if ( $replacement !== null ) {
+						$childParts[$labelIndex] = $replacement;
+						$changed = true;
+					} elseif ( trim( substr( $partBefore, TemplateSyntax::equalsOffset( $partBefore ) + 1 ) ) !== '' ) {
 						$result['customized']++;
 					}
+				}
+				if ( !$changed ) {
 					continue;
 				}
-				$leading = strlen( $rawLabel ) - strlen( ltrim( $rawLabel ) );
-				$trailing = strlen( $rawLabel ) - strlen( rtrim( $rawLabel ) );
-				$childParts[$labelIndex] = substr( $labelPart, 0, $labelEq + 1 + $leading ) .
-					$new . ( $trailing ? substr( $rawLabel, -$trailing ) : '' );
 				$value = substr( $value, 0, $child['start'] ) .
 					implode( '|', $childParts ) . '}}' . substr( $value, $child['end'] );
 				$result['changed']++;
@@ -98,36 +107,47 @@ final class ArgumentTitleUpdate {
 		return $result;
 	}
 
-	/**
-	 * Preview the changed span in each title, preserving the original text
-	 * and whole Unicode graphemes. Multiple disjoint edits are grouped in
-	 * one span; this is presentation only, never a source transformation.
+	/** Update the explicit name field of the renamed argument itself. Never
+	 * create a missing field or touch the distinct established-name field.
 	 *
-	 * @return array{prefix:string,old:string,new:string,suffix:string}
+	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
 	 */
-	public static function comparison( string $old, string $new ): array {
-		if ( preg_match_all( '/\X/u', $old, $oldMatches ) === false ||
-			preg_match_all( '/\X/u', $new, $newMatches ) === false ) {
-			return [ 'prefix' => '', 'old' => $old, 'new' => $new, 'suffix' => '' ];
+	public static function planName( string $text, string $old, string $new, array $config ): array {
+		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [] ];
+		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
+			return $result;
 		}
-		$a = $oldMatches[0];
-		$b = $newMatches[0];
-		$limit = min( count( $a ), count( $b ) );
-		$prefix = 0;
-		while ( $prefix < $limit && $a[$prefix] === $b[$prefix] ) {
-			$prefix++;
+		$root = TemplateSyntax::parse( $text );
+		if ( !$root || $root['start'] !== 0 || $root['name'] !== $config['argumentTemplate'] ) {
+			return $result;
 		}
-		$suffix = 0;
-		while ( $suffix < $limit - $prefix &&
-			$a[count( $a ) - 1 - $suffix] === $b[count( $b ) - 1 - $suffix] ) {
-			$suffix++;
+		$parts = $root['parts'];
+		$fields = self::fields( $parts );
+		$indexes = $fields[$config['nameParam']] ?? [];
+		if ( count( $indexes ) !== 1 ) {
+			return $result;
 		}
-		return [
-			'prefix' => implode( '', array_slice( $a, 0, $prefix ) ),
-			'old' => implode( '', array_slice( $a, $prefix, count( $a ) - $prefix - $suffix ) ),
-			'new' => implode( '', array_slice( $b, $prefix, count( $b ) - $prefix - $suffix ) ),
-			'suffix' => $suffix ? implode( '', array_slice( $a, -$suffix ) ) : '',
-		];
+		$index = $indexes[0];
+		$replacement = self::replaceLabel( $parts[$index], $old, $new );
+		if ( $replacement !== null ) {
+			$parts[$index] = $replacement;
+			$result['text'] = implode( '|', $parts ) . '}}' . substr( $text, $root['end'] );
+			$result['changed'] = 1;
+		}
+		return $result;
+	}
+
+	/** Preserve the original spacing and parameter spelling byte for byte. */
+	private static function replaceLabel( string $part, string $old, string $new ): ?string {
+		$eq = TemplateSyntax::equalsOffset( $part );
+		$raw = substr( $part, $eq + 1 );
+		if ( trim( $raw ) !== $old ) {
+			return null;
+		}
+		$leading = strlen( $raw ) - strlen( ltrim( $raw ) );
+		$trailing = strlen( $raw ) - strlen( rtrim( $raw ) );
+		return substr( $part, 0, $eq + 1 + $leading ) . $new .
+			( $trailing ? substr( $raw, -$trailing ) : '' );
 	}
 
 	/** Refuse dynamic or positional parameter names rather than guessing. */
