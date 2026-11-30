@@ -49,6 +49,50 @@ final class ArgumentMap {
 		));
 	}
 
+	/**
+	 * Candidate entry point for the cache migration. The old hook is still
+	 * registered until the real-consumer comparison and live inventory pass.
+	 * No SMW fallback: an uncertified map is never published in an article cache.
+	 */
+	public static function renderCached(Parser $parser, PPFrame $frame, array $nodes, ?ArgumentMapCache $cache = null): array {
+		$entry = trim(isset($nodes[0]) ? $frame->expand($nodes[0]) : '');
+		if ($entry !== 'render') {
+			return self::output('');
+		}
+		unset($nodes[0]);
+		$args = $frame->newChild($nodes, $frame->getTitle())->getArguments();
+		$encoded = ($args['encoding'] ?? '') === 'uri';
+		$page = self::input($args[1] ?? '', $encoded);
+		$source = self::input($args[2] ?? '', $encoded);
+		$target = self::localTitle($page);
+		if (!$target || !$parser->incrementExpensiveFunctionCount()) {
+			return self::output('');
+		}
+		$lang = I18n::bundled()->language($args, MediaWikiServices::getInstance()->getContentLanguage()->getCode());
+		$debate = trim($args[3] ?? '', NativeText::ASCII_WHITESPACE) !== '';
+		$result = ($cache ?? ArgumentMapCache::newFromServices())->read($target);
+		if ($result['status'] !== 'candidate') {
+			// A temporary failure must not persist a missing map in the caller.
+			$parser->getOutput()->updateCacheExpiry(0);
+			return self::output('');
+		}
+		ArgumentMapCache::registerDependencies($parser, $result);
+		$data = $result['data'];
+		if ($source === '') {
+			// Full maps keep the language of their target's native renderer.
+			return self::output(ArgumentMapMarkup::full($data));
+		}
+		$sourceTitle = self::localTitle($source);
+		if ($sourceTitle) {
+			$parser->getOutput()->addLink($sourceTitle);
+		}
+		if ($debate !== ($data['kind'] === 'debate') || $lang !== $data['language']) {
+			// The former fields belonged to a particular vocabulary and role.
+			return self::output(self::contextual([], [], $sourceTitle, $debate, $lang));
+		}
+		return self::output(self::contextual($data['left'], $data['right'], $sourceTitle, $debate, $lang));
+	}
+
 	/** Contextualize ordered items; the current argument is deliberately not a link. */
 	public static function contextual(iterable $left, iterable $right, ?Title $source, bool $debate, string $lang): string {
 		$i18n = I18n::bundled();

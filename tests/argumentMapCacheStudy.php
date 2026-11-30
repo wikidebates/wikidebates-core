@@ -311,6 +311,7 @@ function fsArgumentMapCacheStudy(): array {
 				$sharedNative = $secondReader->read($title);
 				same('wan', $sharedNative['origin'], 'Compact native cache serves an independent reader');
 				same($data, $sharedNative['data'], 'Shared native cache retains exact ordered arguments');
+				$consumerStudy = fsArgumentMapConsumerStudy($production, $title, $data);
 
 				$i18n = I18n::bundled();
 				$name = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
@@ -359,7 +360,7 @@ function fsArgumentMapCacheStudy(): array {
 					'items' => count($data['left']) + count($data['right']),
 					'structured_json_bytes' => strlen(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
 					'full_html_bytes' => strlen($output->getRawText()), 'parser_cache_hit' => (bool)$parserAvailable,
-					'native_parser_seed_ms' => round($seedMs, 4), 'parse_median_ms' => $projectionMedians, 'median_ms' => $medians, 'samples_ms' => $samples];
+					'consumer_study' => $consumerStudy, 'native_parser_seed_ms' => round($seedMs, 4), 'parse_median_ms' => $projectionMedians, 'median_ms' => $medians, 'samples_ms' => $samples];
 			}
 		}
 	}
@@ -446,4 +447,82 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	same('not-current-wikitext', $cache->read($title)['status'], 'Native cache does not resurrect a redirect');
 	return ['cold_parse_ms' => round($coldMs, 4), 'cold_read_only' => true, 'consumer_dependencies' => true, 'recursive_projection_rejected' => true,
 		'multiple_native_calls_rejected' => true, 'template_edit_before_jobs' => true, 'revision_edit' => true, 'suppressed_revision' => true, 'redirect_replacement' => true];
+}
+
+
+/**
+ * Exercise the real function arguments and typed API, not an injected HTML
+ * response. Only the isolated parser hook is switched; production hook
+ * registration stays unchanged until this comparison is certified.
+ */
+function fsArgumentMapConsumerStudy(ArgumentMapCache $cache, Title $target, array $data): array {
+	$services = MediaWikiServices::getInstance();
+	$lang = $data['language'];
+	$mode = $data['kind'];
+	$page = $target->getPrefixedText();
+	$source = $data['left'][0]['page'] ?? $data['right'][0]['page'] ?? 'WD FS map unrelated';
+	// Source existence was tested separately; use the actual fixture source.
+	$contexts = ['full' => '', 'matching' => $source, 'missing' => 'WD FS map unrelated'];
+	$read = static function(string $source, bool $candidate) use ($services, $cache, $page, $mode, $lang): \MediaWiki\Parser\ParserOutput {
+		$parser = $services->getParserFactory()->create();
+		if ($candidate) {
+			$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
+				ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
+				\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+		}
+		$call = '{{#argumentmap:render|' . rawurlencode($page) . '|' . rawurlencode($source) . '|' .
+			($mode === 'debate' ? 'debate' : '') . '|encoding=uri|lang=' . $lang . '}}';
+		return $parser->parse($call, Title::newFromText('WD FS real map consumer'), ParserOptions::newFromAnon());
+	};
+	$api = static function(string $source) use ($page, $mode, $lang): array {
+		$request = new \MediaWiki\Request\FauxRequest(['action' => 'wikidebatesargumentmap',
+			'page' => $page, 'source' => $source, 'mode' => $source === '' ? 'full' : $mode,
+			'lang' => $lang, 'formatversion' => 2], false);
+		$api = new \MediaWiki\Api\ApiMain($request);
+		$api->execute();
+		return $api->getResult()->getResultData([], ['Strip' => 'all']);
+	};
+	$report = [];
+	foreach ($contexts as $context => $source) {
+		$old = $read($source, false);
+		$new = $read($source, true);
+		$oldApi = $api($source);
+		$hook = $services->getHookContainer()->scopedRegister('ParserFirstCallInit',
+			static function($parser) use ($cache): void {
+				$parser->setFunctionHook('argumentmap', static fn($parser, $frame, $nodes) =>
+					ArgumentMap::renderCached($parser, $frame, $nodes, $cache),
+					\MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+			});
+		try {
+			$newApi = $api($source);
+		} finally {
+			\Wikimedia\ScopedCallback::consume($hook);
+		}
+		$identity = AnonymousCacheSafety::forTitle($target);
+		$recorded = false;
+		foreach ($new->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+			if ($entry['link']->getNamespace() === $target->getNamespace() &&
+				$entry['link']->getDBkey() === $target->getDBkey()) {
+				$recorded = (int)$entry['pageid'] === $identity['pageId'] &&
+					(int)$entry['revid'] === $identity['revisionId'];
+			}
+		}
+		check($recorded, 'Real function invocation records target dependency');
+		$oldHtml = $old->getRawText();
+		$newHtml = $new->getRawText();
+		$oldApiHtml = $oldApi['wikidebatesargumentmap']['html'] ?? null;
+		$newApiHtml = $newApi['wikidebatesargumentmap']['html'] ?? null;
+		check(is_string($oldApiHtml) && is_string($newApiHtml), 'Real typed API returns HTML for both readers');
+		check(str_contains($newHtml, 'wk-arg-map'), 'Candidate renders the real map');
+		$report[$context] = ['parser_exact' => $oldHtml === $newHtml, 'api_exact' => $oldApiHtml === $newApiHtml];
+		if (!$report[$context]['parser_exact'] || !$report[$context]['api_exact']) {
+			echo 'ARGUMENT_MAP_CONSUMER_DIFFERENCE ' . json_encode([
+				'page' => $page, 'context' => $context, 'old_hash' => hash('sha256', $oldHtml),
+				'new_hash' => hash('sha256', $newHtml), 'old_sample' => substr($oldHtml, 0, 1000),
+				'new_sample' => substr($newHtml, 0, 1000), 'old_api_sample' => substr($oldApiHtml, 0, 1000),
+				'new_api_sample' => substr($newApiHtml, 0, 1000)
+			], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+		}
+	}
+	return $report;
 }
