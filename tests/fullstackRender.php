@@ -292,6 +292,11 @@ foreach ($results as $index => $row) {
 $preprocessStudy['benchmark'] = fsArgumentMapPreprocessBenchmark();
 $report['argument_map_preprocess_study'] = $preprocessStudy;
 echo 'ARGUMENT_MAP_PREPROCESS_STUDY ' . json_encode($preprocessStudy, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+// Compare compact and existing native page caches using the same isolated DB backend.
+require_once __DIR__ . '/argumentMapCacheStudy.php';
+$report['argument_map_cache_study'] = fsArgumentMapCacheStudy();
+echo 'ARGUMENT_MAP_CACHE_STUDY ' . json_encode($report['argument_map_cache_study'],
+	JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 $report['persisted_render_variants'] = $persisted;
 $report['render_cases'] = count($results);
 $report['native_before_after_comparisons'] = getenv('WD_OPTIMIZATION_BASELINE') ? count($results) : 0;

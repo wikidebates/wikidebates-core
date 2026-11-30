@@ -1,0 +1,286 @@
+<?php
+
+use MediaWiki\Extension\DebatePHP\ArgumentMapData;
+use MediaWiki\Extension\DebatePHP\ArgumentMapMarkup;
+use MediaWiki\Extension\DebatePHP\I18n;
+use MediaWiki\Extension\DebatePHP\SerializedData;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserCache;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+/**
+ * Test-only compact cache. Store neither HTML nor contextual variants.
+ * Restricted to the controlled corpus: the experimental preprocessor may
+ * execute other parser functions, and not all dynamic dependencies are known.
+ * No global hook, production cache write or new cache backend configuration.
+ */
+final class ArgumentMapCacheStudy {
+	private const FORMAT = 1;
+	public int $builds = 0;
+
+	public function __construct(private WANObjectCache $cache) {}
+
+	private static function currentDependencies(array $dependencies): ?array {
+		$snapshot = [];
+		foreach ($dependencies as $dependency) {
+			$title = Title::makeTitle($dependency['namespace'], $dependency['title']);
+			$current = AnonymousCacheSafety::forTitle($title);
+			// A missing, inaccessible, moved or changed dependency is not
+			// certified. Never extend the life of a stale shared result.
+			if (!$current || $current['pageId'] !== $dependency['page'] ||
+				$current['revisionId'] !== $dependency['revision']) {
+				return null;
+			}
+			$snapshot[] = $current['fingerprint'];
+		}
+		return $snapshot;
+	}
+
+	public function read(Title $title): array {
+		$identity = AnonymousCacheSafety::forTitle($title);
+		if (!$identity) {
+			return ['status' => 'not-public'];
+		}
+		$key = $this->cache->makeKey('wd-map-experiment', self::FORMAT,
+			$identity['pageId'], $identity['revisionId'], $identity['fingerprint']);
+		$cached = $this->cache->get($key);
+		if (is_array($cached)) {
+			$snapshot = self::currentDependencies($cached['dependencies']);
+			if ($snapshot !== null && $snapshot === $cached['fingerprints']) {
+				return ['status' => 'candidate', 'data' => $cached['data'], 'hit' => true];
+			}
+			$this->cache->delete($key, WANObjectCache::HOLDOFF_TTL_NONE);
+		}
+		++$this->builds;
+		$revision = MediaWikiServices::getInstance()->getRevisionLookup()
+			->getRevisionById($identity['revisionId'], IDBAccessObject::READ_LATEST, $title);
+		$content = $revision?->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC);
+		if (!$revision || $revision->getPageId() !== $identity['pageId'] ||
+			!$content instanceof \MediaWiki\Content\TextContent ||
+			$content->getModel() !== CONTENT_MODEL_WIKITEXT || $content->isRedirect()) {
+			return ['status' => 'not-current-wikitext'];
+		}
+		$projection = fsArgumentMapPreprocess($content->getText(), $title, $revision->getId());
+		if ($projection['status'] !== 'candidate') {
+			return ['status' => $projection['status']];
+		}
+		$snapshot = self::currentDependencies($projection['dependencies']);
+		if ($snapshot === null || AnonymousCacheSafety::forTitle($title) !== $identity) {
+			return ['status' => 'dependency-or-identity-changed'];
+		}
+		$value = ['data' => $projection['structured'], 'dependencies' => $projection['dependencies'],
+			'fingerprints' => $snapshot];
+		if ($projection['expiry'] > 0) {
+			$this->cache->set($key, $value, min(3600, $projection['expiry']));
+		}
+		return ['status' => 'candidate', 'data' => $value['data'], 'hit' => false];
+	}
+
+	/** Reconstruct full raw map solely from the cached structured columns. */
+	public static function full(array $data): string {
+		$bodies = [];
+		foreach (['left', 'right'] as $side) {
+			$bodies[] = implode("\n", array_map(static fn(array $item): string =>
+				ArgumentMapMarkup::card('[[' . $item['page'] . '|' . $item['title'] . ']]'), $data[$side]));
+		}
+		return ArgumentMapStorageStudy::compose($data['language'], $data['kind'], $bodies);
+	}
+
+	/** Independent contextual rendering: no contextual cache key or stored HTML. */
+	public static function contextual(array $data, Title $source): string {
+		$lang = $data['language'];
+		$debate = $data['kind'] === 'debate';
+		$heads = $debate ? ['arg_map_pro_label', 'arg_map_con_label'] : ['justifs_label', 'objs_label'];
+		$empty = $debate ? ['none_pro_args_msg_short', 'none_con_args_msg_short'] :
+			['none_justifications_msg', 'none_objections_msg'];
+		$text = static fn(string $key): string => I18n::bundled()->message('ArgumentMap.text', $lang, $key);
+		$columns = [];
+		$exists = null;
+		foreach (['left', 'right'] as $i => $side) {
+			$cards = [];
+			foreach ($data[$side] as $item) {
+				$title = Title::newFromText($item['page']);
+				if (!$title || $title->isExternal() || $title->getNamespace() < 0) {
+					continue;
+				}
+				$label = $item['title'];
+				if ($title->equals($source) && ($exists ??= $source->exists())) {
+					$link = "'''" . $label . "'''";
+				} else {
+					$target = $title->getFullText();
+					if (in_array($title->getNamespace(), [NS_FILE, NS_CATEGORY], true)) {
+						$target = ':' . $target;
+					}
+					$link = '[[' . $target . '|' . $label . ']]';
+				}
+				$cards[] = ArgumentMapMarkup::card($link);
+			}
+			$columns[] = '<div class="wk-arg-map__col ' . ($i === 0 ? 'is-pro' : 'is-con') .
+				'"><div class="wk-arg-map__th">' . $text($heads[$i]) .
+				'</div><div class="wk-arg-map__td">' . ($cards ? implode('', $cards) :
+					'<div class="carte-vide">' . $text($empty[$i]) . '</div>') . '</div></div>';
+		}
+		return '<div class="wk-arg-map navigation-not-searchable">' . implode('', $columns) . '</div>';
+	}
+}
+
+function fsArgumentMapCacheHtml(string $text, ?string $candidate = null): string {
+	$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
+	if ($candidate !== null) {
+		$parser->setFunctionHook('argumentmap', static fn() =>
+			[$candidate, 'noparse' => true, 'isHTML' => false], \MediaWiki\Parser\Parser::SFH_OBJECT_ARGS);
+	}
+	return $parser->parse($text, Title::newFromText('WD FS map request'),
+		ParserOptions::newFromAnon())->getRawText();
+}
+
+/** Real edit and template-edit exercise; cached variants share one structured entry. */
+function fsArgumentMapCacheLifecycle(ArgumentMapCacheStudy $cache): array {
+	$services = MediaWikiServices::getInstance();
+	$page = Title::newFromText('WD FS map cache lifecycle');
+	$first = Title::newFromText('WD FS map cache first');
+	$second = Title::newFromText('WD FS map cache second');
+	$template = 'Template:WD FS map cache item';
+	fsSave($first->getPrefixedText(), 'First existing argument');
+	fsSave($second->getPrefixedText(), 'Second existing argument');
+	fsSave($template, 'WD FS map cache first⟬First label⟬⟭WD FS map cache second⟬Second label⟬⟭');
+	$source = '{{#debate:render|lang=en|topic=Cache study|pro-arguments={{WD FS map cache item}}|con-arguments=WD FS map cache first⟬Opposite label⟬⟭}}';
+	fsSave($page->getPrefixedText(), $source);
+	fsFlush();
+	$old = $cache->read($page);
+	same('candidate', $old['status'], 'Current public map can be cached');
+	$builds = $cache->builds;
+	$hit = $cache->read($page);
+	check($hit['hit'] && $cache->builds === $builds, 'Second read does not expand source again');
+	same($old['data'], $hit['data'], 'Compact cached data is exact');
+	$call = '{{#argumentmap:render|' . $page->getPrefixedText();
+	$full = fsArgumentMapCacheHtml($call . '|lang=en}}');
+	same($full, fsArgumentMapCacheHtml($call . '|lang=en}}', ArgumentMapCacheStudy::full($hit['data'])),
+		'Full cached map HTML matches current implementation');
+	foreach ([$first, $second] as $argument) {
+		$contextual = ArgumentMapCacheStudy::contextual($hit['data'], $argument);
+		$query = $call . '|' . $argument->getPrefixedText() . '|debate|lang=en}}';
+		same(fsArgumentMapCacheHtml($query), fsArgumentMapCacheHtml($query, $contextual),
+			'Contextual cached map matches current HTML');
+	}
+	check(str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $first), "'''First label'''") &&
+		str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $first), "'''Opposite label'''") &&
+		str_contains(ArgumentMapCacheStudy::contextual($hit['data'], $second), "'''Second label'''"),
+		'Highlight different sources and repeated arguments from a single cached list');
+	same($builds, $cache->builds, 'No variant causes a new source extraction');
+
+	$before = AnonymousCacheSafety::forTitle($page);
+	fsSave($template, 'WD FS map cache first⟬Updated label⟬⟭');
+	// Commit the edit, but deliberately do not drain dependent-page jobs yet.
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
+	$updated = $cache->read($page);
+	same('candidate', $updated['status'], 'Current template projection is usable');
+	check(!$updated['hit'] && $cache->builds > $builds &&
+		$updated['data']['left'][0]['title'] === 'Updated label' && count($updated['data']['left']) === 1,
+		'Template edit invalidates cached list before draining dependency jobs');
+	same($before['revisionId'], AnonymousCacheSafety::forTitle($page)['revisionId'],
+		'Template edit does not change the subject revision');
+	fsFlush();
+
+	fsSave($page->getPrefixedText(), str_replace('Opposite label', 'Edited label', $source));
+	fsFlush();
+	$edited = $cache->read($page);
+	check($edited['status'] === 'candidate' && !$edited['hit'] &&
+		$edited['data']['right'][0]['title'] === 'Edited label', 'New page revision cannot reuse old lists');
+	same(true, $cache->read($page)['hit'], 'New revision is shared again');
+	fsSave($page->getPrefixedText(), '#REDIRECT [[' . $first->getPrefixedText() . ']]');
+	fsFlush();
+	same('not-current-wikitext', $cache->read($page)['status'], 'Redirect never serves previously cached map');
+	return ['full_html' => true, 'contextual_html' => 2, 'shared_contexts' => 3,
+		'template_edit_before_jobs' => true, 'revision_edit' => true, 'redirect_replacement' => true];
+}
+
+/** Compare the same native DB cache backend for both formats, not production network latency. */
+function fsArgumentMapCacheStudy(): array {
+	$services = MediaWikiServices::getInstance();
+	$backend = $services->getObjectCacheFactory()->getInstance(CACHE_DB);
+	$cache = new ArgumentMapCacheStudy(new WANObjectCache(['cache' => $backend]));
+	$parserCache = new ParserCache('wd-map-experiment-parser', $backend, '20200101000000',
+		$services->getHookContainer(), $services->getJsonCodec(), $services->getStatsFactory(),
+		new \Psr\Log\NullLogger(), $services->getTitleFactory(), $services->getWikiPageFactory(),
+		$services->getGlobalIdGenerator());
+	$report = ['backend' => get_class($backend), 'lifecycle' => fsArgumentMapCacheLifecycle($cache), 'cases' => []];
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['debate', 'argument'] as $kind) {
+			foreach (['complete', 'measured'] as $size) {
+				$title = Title::newFromText('WD FS ' . $size . ' ' . $kind . ' ' . $lang);
+				$projection = $cache->read($title);
+				same('candidate', $projection['status'], 'Structured cache benchmark fixture');
+				$data = $projection['data'];
+				$stored = fsArgumentMapPreprocessStored($title);
+				$separator = $kind === 'debate' ? '-;-' : '⟭';
+				foreach (['left', 'right'] as $side) {
+					same(iterator_to_array(SerializedData::mapItems($stored[$side], $separator), false),
+						$data[$side], 'No separator conversion or label/order change in cache');
+				}
+				$identity = AnonymousCacheSafety::forTitle($title);
+				$page = $services->getPageStore()->getPageById($identity['pageId'], IDBAccessObject::READ_LATEST);
+				$revision = $services->getRevisionLookup()->getRevisionById($identity['revisionId']);
+				$source = $revision->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC)->getText();
+				$options = ParserOptions::newFromAnon();
+				$output = $services->getParserFactory()->create()->parse($source, $title, $options, true, true, $revision->getId());
+				$output->setExtensionData('wd-map-experiment', $data);
+				$output->setCacheTime(wfTimestampNow());
+				$output->setCacheRevisionId($revision->getId());
+				$parserCache->save($output, $page, $options);
+				$parserHit = $parserCache->get($page, $options);
+				$parserAvailable = $parserHit && $parserHit->getExtensionData('wd-map-experiment') === $data;
+
+				$i18n = I18n::bundled();
+				$name = static fn(string $key): string => $i18n->message('ArgumentMap.props', $lang, $key);
+				$fields = $kind === 'debate' ? ['pro_list', 'con_list'] : ['justifs_list', 'objs_list'];
+				$readers = [
+					'smw_full' => static fn() => ArgumentMapData::read($title, ['map' => $name('arg_map')]),
+					'smw_lists' => static fn() => ArgumentMapData::read($title, ['left' => $name($fields[0]), 'right' => $name($fields[1])]),
+					'wan_lists' => static function() use ($cache, $title, $data) {
+						$result = $cache->read($title);
+						check($result['status'] === 'candidate' && $result['hit'] && $result['data'] === $data,
+							'WAN benchmark uses an actual correct cache hit');
+					}
+				];
+				if ($parserAvailable) {
+					$readers['parser_output'] = static function() use ($services, $parserCache, $title, $options, $data) {
+						$identity = AnonymousCacheSafety::forTitle($title);
+						$page = $services->getPageStore()->getPageById($identity['pageId'], IDBAccessObject::READ_LATEST);
+						$result = $parserCache->get($page, $options);
+						check($result && $result->getExtensionData('wd-map-experiment') === $data,
+							'ParserCache benchmark uses an actual correct cache hit');
+					};
+				}
+				$samples = array_fill_keys(array_keys($readers), []);
+				$builds = $cache->builds;
+				for ($round = 0; $round < 7; $round++) {
+					$order = array_keys($readers);
+					if ($round % 2) { $order = array_reverse($order); }
+					foreach ($order as $reader) {
+						$start = hrtime(true);
+						$readers[$reader]();
+						$samples[$reader][] = (hrtime(true) - $start) / 1000000;
+					}
+				}
+				same($builds, $cache->builds, 'All measured WAN reads were hits');
+				$medians = [];
+				foreach ($samples as $reader => $times) {
+					sort($times, SORT_NUMERIC);
+					$medians[$reader] = round($times[3], 4);
+				}
+				$report['cases'][] = ['language' => $lang, 'kind' => $kind, 'size' => $size,
+					'items' => count($data['left']) + count($data['right']),
+					'structured_json_bytes' => strlen(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+					'full_html_bytes' => strlen($output->getRawText()), 'parser_cache_hit' => (bool)$parserAvailable,
+					'median_ms' => $medians, 'samples_ms' => $samples];
+			}
+		}
+	}
+	return $report;
+}

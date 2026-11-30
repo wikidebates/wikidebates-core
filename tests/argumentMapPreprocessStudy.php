@@ -56,7 +56,12 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 				$pair = [$maps['justif'], $maps['obj']];
 			}
 			$trim = static fn(string $text): string => trim($text, NativeText::ASCII_WHITESPACE);
+			$items = static fn(array $column): array => array_map(
+				static fn(array $item): array => ['page' => $item['page'], 'title' => $item['title']],
+				$column['items']);
 			$captures[] = [
+				'structured' => ['kind' => $kind, 'language' => $lang,
+					'left' => $items($pair[0]), 'right' => $items($pair[1])],
 				'kind' => $kind, 'language' => $lang,
 				'left' => $trim($pair[0]['argsVar']), 'right' => $trim($pair[1]['argsVar']),
 				'map' => ArgumentMapStorageStudy::compose($lang, $kind,
@@ -80,7 +85,18 @@ function fsArgumentMapPreprocess(string $source, Title $title, int $revisionId):
 			return ['status' => 'strip-markers'];
 		}
 	}
-	return ['status' => 'candidate'] + $candidate;
+	$dependencies = [];
+	$output = $parser->getOutput();
+	foreach ($output->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE) as $entry) {
+		$dependencies[] = [
+			'namespace' => $entry['link']->getNamespace(),
+			'title' => $entry['link']->getDBkey(),
+			'page' => (int)$entry['pageid'],
+			'revision' => (int)$entry['revid']
+		];
+	}
+	return ['status' => 'candidate', 'dependencies' => $dependencies,
+		'expiry' => $output->getCacheExpiry()] + $candidate;
 }
 
 function fsArgumentMapPreprocessStored(Title $title): array {
