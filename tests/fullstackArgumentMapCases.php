@@ -411,7 +411,7 @@ function fsArgumentMapStorageAuditMaintenance(): void {
 				$this->records[] = json_decode(trim($out), true, 512, JSON_THROW_ON_ERROR);
 			}
 		};
-		$options = ['after' => $title->getArticleID() - 1, 'limit' => 1];
+		$options = ['after' => $title->getArticleID() - 1, 'limit' => 1, 'consumer-details' => true];
 		if ($sourcesOnly) {
 			$options['sources-only'] = true;
 		}
@@ -425,6 +425,9 @@ function fsArgumentMapStorageAuditMaintenance(): void {
 		same($sourcesOnly, $summary['sources_only'], 'Inventory mode preserved');
 		check(in_array('map-property-fr', $records['source-candidate']['signals'] ?? [], true),
 			'Literal French property reference detected in a real revision');
+		check(is_int($records['source-candidate']['direct_transclusions'] ?? null) &&
+			($records['source-candidate']['matching_lines'] ?? 0) > 0,
+			'Consumer details include actual incoming transclusions and source lines');
 		if ($sourcesOnly) {
 			same([], $summary['storage'], 'Source-only scan performs no semantic inspection');
 		} else {
@@ -440,6 +443,36 @@ function fsArgumentMapStorageAuditMaintenance(): void {
 	echo "OK: bounded argument-map storage and source audit on real persisted data\n";
 }
 
+
+/** The native audit runs the production projection and must not persist its ParserOutput. */
+function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
+	require_once dirname(__DIR__) . '/maintenance/AuditArgumentMapStorage.php';
+	$title = Title::newFromText($page);
+	$before = fsStored($page);
+	$services = MediaWikiServices::getInstance();
+	$revision = $services->getRevisionLookup()->getRevisionByTitle($title)->getId();
+	$audit = new class extends AuditArgumentMapStorage {
+		public array $records = [];
+		protected function output($out, $channel = null) {
+			$this->records[] = json_decode(trim($out), true, 512, JSON_THROW_ON_ERROR);
+		}
+	};
+	$audit->loadParamsAndArgs('AuditArgumentMapStorage', [
+		'after' => $title->getArticleID() - 1, 'limit' => 1, 'native-projection' => true
+	], []);
+	$audit->execute();
+	$records = array_column($audit->records, null, 'type');
+	$summary = $records['summary'] ?? [];
+	same(1, $summary['pages'], 'Native audit reads one persisted subject');
+	same(0, $summary['errors'], 'Native audit has no read errors');
+	same(['exact' => 1], $summary['native_projection'], 'Actual candidate matches the stored full map and both lists');
+	check(!isset($records['native-projection-candidate']), 'Valid native page is certified');
+	same($before, fsStored($page), 'Private projection preserves stored semantic values');
+	same($revision, $services->getRevisionLookup()->getRevisionByTitle($title)->getId(),
+		'Private projection preserves page revision');
+	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Native audit schedules no jobs for native fixture');
+	echo "OK: actual native projection audit on a persisted page\n";
+}
 
 /** Exercise the installed hook, without replacing it or injecting an oracle. */
 function fsNativeArgumentMapCases(): void {
@@ -491,6 +524,9 @@ function fsNativeArgumentMapCases(): void {
 			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
 				'Default map hook reads new revisions');
 		}
+	}
+	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
+		fsArgumentMapNativeProjectionAuditMaintenance('WD native map + 100% debate en');
 	}
 	// Old SMW-only fixtures remain persisted, but neither installed transport may read them.
 	foreach (['fr', 'en'] as $lang) {
