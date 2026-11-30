@@ -76,11 +76,16 @@ dans l'historique Git, mais ne s'exécutent plus sur la branche actuelle.
 
 L'ancien type de job `wikidebatesSemanticCachePurge` est toujours enregistré :
 il peut être acquitté sans invalider de cache. Les anciens journaux de préparation
-de schéma 3 restent lisibles et peuvent être comptés avec
-`inspectCachePreparationQueue --summary --json` ; les outils explicites de récupération ne sont pas
-retirés tant que leur usage sur la ferme n'a pas été vérifié. Les quatre paramètres
-historiques sont conservés à ce stade pour cette compatibilité. Ne pas les activer
-pour réintroduire l'ancien suivi. Aucune table ni donnée de production n'est supprimée.
+de schéma 3 restent lisibles pour inspection avec
+`inspectCachePreparationQueue --summary --json`, mais ne déclenchent plus
+de préparation via la file, ne sont plus acquittés et ne peuvent plus être
+créés ou réactivés par l'extension. Seule une révision strictement
+plus récente peut les remplacer normalement. Les anciens outils de récupération
+et les quatre paramètres du pilote ont été retirés. Vérifier l'absence de
+processus de l'ancien pilote avant le déploiement ; ne supprimer manuellement
+aucun journal et ne réactiver aucune purge de dépendances.
+Les diagnostics historiques restent consultables dans Git. Aucune table ni
+donnée de production n'est supprimée.
 
 ## Tests
 
