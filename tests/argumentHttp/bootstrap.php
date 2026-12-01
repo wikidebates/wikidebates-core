@@ -55,4 +55,17 @@ function wdArgumentHttpSettings( $settings ): void {
 		wfLoadExtension( 'SemanticMediaWiki' );
 	}
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__, 2 ) . '/extension.json' );
+
+	// Only the disposable lab may intentionally leave an atomic section open.
+	// Inject the fault in the real edit path, after the rename has succeeded.
+	if ( PHP_SAPI === 'cli-server' && !$semantic ) {
+		$GLOBALS['wgHooks']['EditFilterMergedContent'][] = static function ( $context ): bool {
+			if ( $context->getTitle()->getText() !== 'WD HTTP rename fault parent' ) {
+				return true;
+			}
+			$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+			$db->startAtomic( 'WD disposable rename failure' );
+			throw new RuntimeException( 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' );
+		};
+	}
 }

@@ -138,6 +138,10 @@ foreach ( [ 'WD HTTP rename own only', 'WD HTTP rename own custom' ] as $name ) 
 	$value = $name === 'WD HTTP rename own custom' ? 'Customized name' : $name;
 	$save( Title::newFromText( $name ), '{{' . $template . "\n|$nameParam=$value\n|$summary=Rename fixture\n}}" );
 }
+$faultName = 'WD HTTP rename fault argument';
+$save( Title::newFromText( $faultName ), '{{' . $template . '|' . $summary . '=Rename failure fixture}}' );
+$save( Title::newFromText( 'WD HTTP rename fault parent' ),
+	$parentText( $roles[0], $block( $roles[0], $faultName, $faultName ) ) );
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "Initialized disposable AddArgument HTTP database: $lang\n";

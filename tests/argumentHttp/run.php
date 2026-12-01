@@ -203,7 +203,48 @@ try {
 			file_put_contents( $timings, json_encode( [ 'lang' => $lang, 'variant' => $variant,
 				'rows' => $creationTimings ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n" );
 		}
-		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation HTTP assertions (' . $lang . ")\n";
+		// Exercise the real rename POST with SMW loaded, too. Give the
+		// renamed child a second parent so the internal API saves twice in
+		// the same request, as it does on the production special page.
+		$oldName = 'WD semantic HTTP child 0';
+		$newName = 'WD semantic HTTP child corrected';
+		$labelField = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
+		$debateTemplate = $lang === 'fr' ? 'Débat' : 'Debate';
+		$field = $lang === 'fr' ? 'arguments-pour' : 'pro-arguments';
+		$secondParent = 'WD semantic rename second debate';
+		$token = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $editor )['query']['tokens']['csrftoken'];
+		$extra = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $secondParent,
+			'text' => '{{' . $debateTemplate . "\n|$field={{" . $roles[0] .
+				"\n|page=$oldName\n|$labelField=$oldName\n}}\n}}",
+			'createonly' => '1', 'token' => $token,
+		] );
+		ensure( $extra['edit']['result'] === 'Success', 'Second real semantic parent created' );
+		$before = [];
+		foreach ( [ $parentDebate, $secondParent ] as $parent ) {
+			$before[$parent] = revision( $parent, $editor );
+		}
+		$move = moveArgument( $oldName, $newName, $editor );
+		$dom = document( $move['body'] );
+		$values = formFields( $dom, 'wk-rename-form' );
+		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
+		$expectedIds = array_column( $before, 'pageid' );
+		sort( $actualIds );
+		sort( $expectedIds );
+		ensure( $actualIds === $expectedIds, 'Both real semantic parents are offered' );
+		$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+		parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
+		$saved = request( $query, false, $editor, $values );
+		$destination = redirectParams( $saved );
+		ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $newName,
+			'Real SMW multi-parent rename confirmation commits and redirects' );
+		foreach ( $before as $parent => $record ) {
+			$after = revision( $parent, $editor );
+			ensure( $after['revid'] !== $record['revid'] &&
+				$after['text'] === str_replace( "|$labelField=$oldName", "|$labelField=$newName", $record['text'] ),
+				'Real SMW rename updates only the exact displayed title: ' . $parent );
+		}
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation and rename HTTP assertions (' . $lang . ")\n";
 		return;
 	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );
@@ -577,6 +618,23 @@ try {
 			document( $ownMove['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 			'An own name alone never causes a follow-up proposal or content edit' );
 	}
+	// Reproduce an unexpected write-path exception with an open transaction.
+	// The outer entry point must report the original error, not a secondary
+	// "Explicit transaction still active" error during the final commit.
+	$faultParent = 'WD HTTP rename fault parent';
+	$faultBefore = revision( $faultParent, $editor );
+	$faultMove = moveArgument( 'WD HTTP rename fault argument', 'WD HTTP rename fault corrected', $editor );
+	$faultDom = document( $faultMove['body'] );
+	$faultValues = formFields( $faultDom, 'wk-rename-form' );
+	$faultAction = $faultDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $faultAction, PHP_URL_QUERY ), $faultQuery );
+	$fault = request( $faultQuery, false, $editor, $faultValues );
+	ensure( $fault['status'] === 500 &&
+		str_contains( $fault['body'], 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' ) &&
+		!str_contains( $fault['body'], 'Explicit transaction still active' ),
+		'Open transaction exception reaches MediaWiki rollback and preserves original diagnostics' );
+	ensure( revision( $faultParent, $editor ) === $faultBefore, 'Failed confirmation does not change the parent' );
+
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 		'No proposal when no eligible parent exists' );
