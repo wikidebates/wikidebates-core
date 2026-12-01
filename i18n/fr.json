@@ -467,6 +467,8 @@
 	"wikidebates-addargument-creation-denied": "Vous n’avez pas le droit de créer une page portant ce titre.",
 	"wikidebates-addargument-form-unavailable": "Le formulaire de création d’argument est indisponible ou ne correspond pas au modèle attendu.",
 	"wikidebates-addargument-creation-conflict": "La création a été refusée : le titre ou le contexte a changé. Aucun argument existant n’a été modifié.",
+	"wikidebates-addargument-recovery": "Votre argument a bien été enregistré, mais son rattachement automatique a échoué. Il n’est pas nécessaire de recréer la page.",
+	"wikidebates-addargument-recovery-view": "Voir l’argument enregistré",
 	"wikidebates-addargument-back": "Retour à la recherche d’arguments",
 	"wikidebates-addargument-cancel": "Annuler",
 	"wikidebates-addargument-placeholder": "Saisissez votre titre…",

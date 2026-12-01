@@ -31,6 +31,8 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$parentId = $request->getInt( 'parent' );
 		$type = $request->getText( 'relation' );
 		$notice = '';
+		$query = trim( $request->getText( 'q' ) );
+		$recovery = ArgumentCreation::consumeRecovery( $this->getContext(), $parentId, $type, $query );
 		if ( $request->wasPosted() && $request->getText( 'intent' ) === 'attach' ) {
 			$attachment = ArgumentAttachment::attach(
 				$this->getContext(), $parentId, $type, $request->getText( 'child' ), $request->getText( 'wpEditToken' )
@@ -46,13 +48,31 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			}
 		}
 		$parent = ArgumentCandidates::parent( $this->getContext(), $parentId, $type );
+		if ( $recovery ) {
+			$child = ArgumentCandidates::title( $query );
+			if ( $child !== null && $this->getAuthority()->authorizeRead( 'read', $child ) ) {
+				// A concurrent correction may already have completed the link.
+				if ( $parent !== null && AutoParentLink::planLink( $parent['content']->getText(), $child->getText(),
+					$type, $parent['config'] )['status'] === 'already-linked' ) {
+					$out->redirect( $child->getLocalURL() );
+					return;
+				}
+				$link = Html::element( 'a', [ 'href' => $child->getLocalURL() ],
+					$this->msg( 'wikidebates-addargument-recovery-view' )->text() );
+			} else {
+				$link = '';
+			}
+			$notice .= Html::rawElement( 'div', [
+				'id' => 'wk-addargument-recovery', 'class' => 'wk-addargument__notice wk-addargument__notice--error',
+				'role' => 'alert',
+			], Html::element( 'p', [], $this->msg( 'wikidebates-addargument-recovery' )->text() ) . $link );
+		}
 		if ( $parent === null ) {
-			$out->addHTML( Html::rawElement( 'div', [ 'class' => 'wk-addargument' ],
+			$out->addHTML( Html::rawElement( 'div', [ 'class' => 'wk-addargument' ], $notice .
 				Html::element( 'p', [ 'class' => 'wk-addargument__notice wk-addargument__notice--error', 'role' => 'alert' ],
 					$this->msg( 'wikidebates-addargument-invalid-context' )->text() ) ) );
 			return;
 		}
-		$query = trim( $request->getText( 'q' ) );
 		$result = null;
 		if ( $query !== '' && !$request->wasPosted() && $request->getText( 'intent' ) === 'create' ) {
 			// A quick click must not skip the first lexical check. A reviewed

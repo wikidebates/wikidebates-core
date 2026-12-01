@@ -49,6 +49,7 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 	fsSave( Title::makeTitleSafe( PF_NS_FORM, $form )->getPrefixedText(),
 		'{{{for template|' . $config['argumentTemplate'] . "}}}\n{{{field|" . $initialization . "|hidden}}}\n" .
 		"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n{{{standard input|save}}}" );
+	fsSave( 'WD HTTP failed link parent', '{{' . $config['debateTemplate'] . '}}' );
 	fsFlush();
 	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
 	return;
@@ -87,6 +88,7 @@ $save( Title::makeTitleSafe( PF_NS_FORM, $form ),
 	"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n" .
 	"{{{standard input|preview}}}\n{{{standard input|save}}}" );
 $save( Title::newFromText( 'WD HTTP parent debate' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD HTTP failed link parent' ), '{{' . $debate . '}}' );
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );

@@ -101,6 +101,69 @@ function redirectParams( array $response ): array {
 	return $params;
 }
 
+/** Save through PageForms, refuse only the parent edit, then retry via AddArgument. */
+function verifyFailedCreation( string $lang, array $editor ): void {
+	$role = $lang === 'fr' ? 'Argument pour' : 'Pro argument';
+	$summary = $lang === 'fr' ? 'résumé' : 'summary';
+	$parentName = 'WD HTTP failed link parent';
+	$other = loginEditor( 'ArgumentHttpOtherEditor' );
+	foreach ( [ false, true ] as $mobile ) {
+		$skin = $mobile ? 'minerva' : 'vector-2022';
+		$childName = 'WD HTTP failed link child ' . $skin;
+		$parent = revision( $parentName, $editor );
+		$entry = [
+			'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
+			'parent' => $parent['pageid'], 'relation' => $role, 'useskin' => $skin,
+		];
+		$handoff = redirectParams( request( $entry + [
+			'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
+		], $mobile, $editor ) );
+		$form = request( $handoff + [ 'useskin' => $skin ], $mobile, $editor );
+		$values = formFields( document( $form['body'] ), 'pfForm' );
+		$values['Argument'][$summary] = 'Saved despite automatic parent refusal';
+		$saved = request( $handoff + [ 'useskin' => $skin ], $mobile, $editor, $values + [ 'wpSave' => '1' ] );
+		$destination = redirectParams( $saved );
+		$child = revision( $childName, $editor );
+		ensure( $child !== null && str_contains( $child['text'], 'Saved despite automatic parent refusal' ) &&
+			revision( $parentName, $editor ) === $parent, 'Only the child was saved on a real link failure: ' . $skin );
+		ensure( $saved['status'] === 303 && ( $destination['recover'] ?? '' ) === (string)$child['revid'] &&
+			( $destination['q'] ?? '' ) === $childName && ( $destination['parent'] ?? '' ) === (string)$parent['pageid'],
+			'Failed creation redirects to the recovery page with the actual saved identity: ' .
+			json_encode( [ 'status' => $saved['status'], 'destination' => $destination, 'revision' => $child['revid'] ],
+				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+		ensure( ( $saved['headers']['x-location'][0] ?? '' ) === ( $saved['headers']['location'][0] ?? '' ),
+			'PageForms and MediaWiki agree on the failure redirect' );
+		$warning = '//*[@id="wk-addargument-recovery"]';
+		$unrelated = request( $destination, $mobile, $other );
+		ensure( document( $unrelated['body'] )->query( $warning )->length === 0,
+			'Another authenticated session cannot read the private notice' );
+		$forged = $destination;
+		$forged['q'] = 'WD HTTP unrelated recovery title';
+		ensure( document( request( $forged, $mobile, $editor )['body'] )->query( $warning )->length === 0,
+			'A changed recovery URL does not display or consume the notice' );
+		$recovery = request( $destination, $mobile, $editor );
+		$xpath = document( $recovery['body'] );
+		ensure( $recovery['status'] === 200 && $xpath->query( $warning )->length === 1 &&
+			$xpath->query( $warning . '//a' )->length === 1, 'Actual editor sees the warning and saved argument link: ' . $skin );
+		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+			'Recovery cannot recreate the saved page' );
+		$selection = $child['pageid'] . ':' . $child['revid'];
+		$button = $xpath->query( '//button[@form="wk-addargument-attach" and @value="' . $selection . '"]' );
+		ensure( $button->length === 1, 'Recovery offers the actual saved child for native attachment' );
+		$replay = request( $destination, $mobile, $editor );
+		ensure( document( $replay['body'] )->query( $warning )->length === 0,
+			'Refreshing the recovery URL does not replay the one-shot notice' );
+		$post = formFields( $xpath, 'wk-addargument-attach' ) + [ 'child' => $selection ];
+		$retry = request( $entry, $mobile, $editor, $post );
+		$return = redirectParams( $retry );
+		ensure( $retry['status'] === 303 && str_replace( '_', ' ', $return['title'] ?? '' ) === $parentName,
+			'Explicit native retry successfully returns to the parent' );
+		$linked = revision( $parentName, $editor );
+		ensure( $linked['revid'] !== $parent['revid'] && str_contains( $linked['text'], '|page=' . $childName ) &&
+			revision( $childName, $editor ) === $child, 'Retry edits only the parent, never the existing argument' );
+	}
+}
+
 /** Drive the actual Special:MovePage form, not the action=move API. */
 function moveArgument( string $old, string $new, array $headers, bool $mobile = false ): array {
 	$query = [ 'title' => 'Special:MovePage', 'target' => $old, 'useskin' => $mobile ? 'minerva' : 'vector-2022' ];
@@ -147,6 +210,7 @@ try {
 	ensure( $ready, 'Disposable server is listening' );
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
+	verifyFailedCreation( $lang, $editor );
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
@@ -269,7 +333,62 @@ try {
 		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
 		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
-		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation and rename HTTP assertions (' . $lang . ")\n";
+		// Existing children keep their revisions. Warm their anonymous parser
+		// output in separate HTTP requests, then exercise the actual attachment
+		// POST and follow the redirect with no reload or intervening purge.
+		foreach ( $roles as $index => $role ) {
+			$childName = match ( $index ) {
+				0 => $newName,
+				1 => $customNew,
+				default => 'WD semantic HTTP child ' . $index,
+			};
+			$parentName = $index < 2 ? $parentDebate : $parentArgument;
+			$newRoleIndex = $index ^ 1;
+			$newRole = $roles[$newRoleIndex];
+			$skinName = $index % 2 === 0 ? 'vector-2022' : 'minerva';
+			$mobile = $index % 2 === 1;
+			$parent = revision( $parentName, $editor );
+			$child = revision( $childName, $editor );
+			$selection = $child['pageid'] . ':' . $child['revid'];
+			$kind = $newRoleIndex % 2 === 0 ? 'is-pro' : 'is-against';
+			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
+				$kind . '")]//a[@title="' . $parentName . '"]';
+			$oldKind = $index % 2 === 0 ? 'is-pro' : 'is-against';
+			$oldXpath = str_replace( $kind, $oldKind, $xpath );
+			for ( $round = 0; $round < 2; $round++ ) {
+				$warm = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile );
+				$doc = document( $warm['body'] );
+				ensure( $warm['status'] === 200 && $doc->query( $oldXpath )->length > 0 &&
+					$doc->query( $xpath )->length === 0, 'Existing child view has original role only before attachment' );
+			}
+			$entry = [
+				'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
+				'parent' => $parent['pageid'], 'relation' => $newRole, 'q' => $childName,
+			];
+			$form = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor );
+			$doc = document( $form['body'] );
+			$button = $doc->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' )->item( 0 );
+			ensure( $form['status'] === 200 && $button && $button->getAttribute( 'value' ) === $selection,
+				'Exact existing argument can be attached in a second role' );
+			$post = formFields( $doc, 'wk-addargument-attach' ) + [ 'child' => $selection ];
+			$attached = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor, $post );
+			$destination = redirectParams( $attached );
+			ensure( $attached['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $parentName,
+				'Existing semantic attachment redirects to its parent' );
+			$parentView = request( $destination + [ 'useskin' => $skinName ], $mobile, $editor );
+			ensure( $parentView['status'] === 200, 'First redirected parent is readable' );
+			foreach ( [ [], $editor ] as $headers ) {
+				$view = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile, $headers );
+				$doc = document( $view['body'] );
+				ensure( $view['status'] === 200 && $doc->query( $xpath )->length > 0 &&
+					$doc->query( $oldXpath )->length > 0,
+					'First existing-child view includes both roles after attachment: ' . $role );
+			}
+			ensure( revision( $childName, $editor ) === $child &&
+				revision( $parentName, $editor )['revid'] !== $parent['revid'],
+				'Actual attachment writes only the parent, not the existing child' );
+		}
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
 	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );

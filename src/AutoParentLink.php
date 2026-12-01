@@ -179,6 +179,7 @@ class AutoParentLink {
 		],
 	];
 
+	/** Return the source-link outcome, not the eventual semantic indexing status. */
 	public static function onPageSaveComplete(
 		$wikiPage,
 		$user,
@@ -186,41 +187,41 @@ class AutoParentLink {
 		$flags,
 		$revisionRecord,
 		$editResult
-	): void {
+	): ?bool {
 		if ( !method_exists( $editResult, 'isNew' ) || !$editResult->isNew() ) {
-			return;
+			return null;
 		}
 
 		$title = $wikiPage->getTitle();
 		$config = self::getWikiConfig();
 
 		if ( $title->getNamespace() !== NS_MAIN ) {
-			return;
+			return null;
 		}
 
 		$content = $wikiPage->getContent( SlotRecord::MAIN );
 		if ( !$content ) {
 			self::logProblem( 'Contenu principal absent pour page=' . $title->getPrefixedText() );
-			return;
+			return false;
 		}
 
 		$text = $content instanceof TextContent ? $content->getText() : null;
 		if ( $text === null || $text === '' ) {
 			self::logProblem( 'Texte principal vide pour page=' . $title->getPrefixedText() );
-			return;
+			return false;
 		}
 
 		$trimmedText = ltrim( $text );
 		$expectedStart = '{{' . $config['argumentTemplate'];
 
 		if ( substr( $trimmedText, 0, strlen( $expectedStart ) ) !== $expectedStart ) {
-			return;
+			return null;
 		}
 
 		$childTemplate = self::parseTopLevelTemplate( $text );
 		if ( $childTemplate === null ) {
 			self::logProblem( 'Impossible de parser le modèle enfant sur page=' . $title->getPrefixedText() );
-			return;
+			return false;
 		}
 
 		if ( $childTemplate['name'] !== $config['argumentTemplate'] ) {
@@ -230,7 +231,7 @@ class AutoParentLink {
 				. '; attendu=' . $config['argumentTemplate']
 				. '; trouvé=' . $childTemplate['name']
 			);
-			return;
+			return false;
 		}
 
 		$initialisation = self::getParameterValue( $childTemplate['parts'], $config['initializationParam'] );
@@ -238,7 +239,7 @@ class AutoParentLink {
 			self::logProblem(
 				'Paramètre ' . $config['initializationParam'] . ' absent sur page=' . $title->getPrefixedText()
 			);
-			return;
+			return false;
 		}
 
 		$parsedInit = self::parseInitialisation( $initialisation, $config );
@@ -246,7 +247,7 @@ class AutoParentLink {
 			self::logProblem(
 				'Initialisation invalide sur page=' . $title->getPrefixedText() . '; valeur=' . $initialisation
 			);
-			return;
+			return false;
 		}
 
 		$type = $parsedInit['type'];
@@ -260,7 +261,7 @@ class AutoParentLink {
 			self::logProblem(
 				'Parent introuvable pour page=' . $title->getPrefixedText() . '; page_id=' . $parentId
 			);
-			return;
+			return false;
 		}
 
 		$parentTitle = $parentPage->getTitle();
@@ -268,12 +269,12 @@ class AutoParentLink {
 			self::logProblem(
 				'Parent inexistant pour page=' . $title->getPrefixedText() . '; page_id=' . $parentId
 			);
-			return;
+			return false;
 		}
 
 		if ( $parentTitle->equals( $title ) ) {
 			self::logProblem( 'Le parent est la page elle-même pour page=' . $title->getPrefixedText() );
-			return;
+			return false;
 		}
 
 		// A bounded retry prevents concurrent additions from silently replacing each other.
@@ -283,7 +284,7 @@ class AutoParentLink {
 				$parentPage = $wikiPageFactory->newFromID( $parentId );
 				if ( !$parentPage || !$parentPage->getTitle()->equals( $parentTitle ) ) {
 					self::logProblem( 'Parent disparu ou renommé pendant le conflit : ' . $parentId );
-					return;
+					return false;
 				}
 			}
 			// Require both rights for a content-copying edit, including after a conflict.
@@ -293,7 +294,7 @@ class AutoParentLink {
 					'Droits insuffisants pour lire ou modifier le parent=' . $parentTitle->getPrefixedText()
 					. '; page enfant=' . $title->getPrefixedText()
 				);
-				return;
+				return false;
 			}
 			// Use the revision remembered by PageUpdater as the transformation base.
 			// The compare-and-swap check prevents overwriting concurrent parent edits.
@@ -302,25 +303,25 @@ class AutoParentLink {
 			$parentContent = $parentRevision ? $parentRevision->getContent( SlotRecord::MAIN ) : null;
 			if ( !$parentContent ) {
 				self::logProblem( 'Contenu parent absent pour parent=' . $parentTitle->getPrefixedText() );
-				return;
+				return false;
 			}
 
 			$parentText = $parentContent instanceof TextContent ? $parentContent->getText() : null;
 			if ( $parentText === null || $parentText === '' ) {
 				self::logProblem( 'Texte parent vide pour parent=' . $parentTitle->getPrefixedText() );
-				return;
+				return false;
 			}
 
 			$childPageName = $title->getText();
 			$plan = self::planLink( $parentText, $childPageName, $type, $config );
 			if ( $plan['status'] !== 'insert' ) {
 				if ( $plan['status'] === 'already-linked' ) {
-					self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
-				} else {
-					self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
-						. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
+					self::refreshLinkedArgument( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
+					return true;
 				}
-				return;
+				self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
+					. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
+				return false;
 			}
 			$newParentText = $plan['text'];
 
@@ -334,8 +335,8 @@ class AutoParentLink {
 				)
 			);
 			if ( $pageUpdater->wasSuccessful() && $pageUpdater->wasRevisionCreated() ) {
-				self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
-				return;
+				self::refreshLinkedArgument( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
+				return true;
 			}
 			$status = $pageUpdater->getStatus();
 			if ( $status->failedBecauseOfConflict() && $attempt === 0 ) {
@@ -348,26 +349,29 @@ class AutoParentLink {
 				'Échec de liaison parent=' . $parentTitle->getPrefixedText()
 				. '; enfant=' . $childPageName . '; statut=' . $status->getWikiText()
 			);
-			return;
+			return false;
 		}
+		return false;
 	}
 
 	/**
 	 * PageUpdater's normal LinksUpdate and SMW's store writes may run POSTSEND.
-	 * The newly created child was also parsed before its parent was edited.
-	 * Refresh just this pair, in that order, before the editor follows the
+	 * A new child was parsed before its parent was edited; an existing child
+	 * can also have a valid but outdated parser cache and semantic membership.
+	 * Refresh just this pair, parent first, before the editor follows the
 	 * redirect. Each deferred update gets its own transaction boundary.
 	 * Keep normal secondary updates and jobs in place for everything else.
 	 */
-	private static function refreshCreation(
-		Title $parent, Title $child, int $childRevisionId, string $type, array $config
+	public static function refreshLinkedArgument(
+		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
+		bool $propagateDescendants = false
 	): void {
 		if ( !NativeSemanticApi::available() ) {
 			return;
 		}
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -380,7 +384,7 @@ class AutoParentLink {
 				return;
 			}
 			ArgumentSemanticRefresh::update( $parent );
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
 				if ( !$revision || $revision->getId() !== $childRevisionId ) {
@@ -390,6 +394,9 @@ class AutoParentLink {
 					ArgumentSemanticRefresh::update( $child );
 				} finally {
 					ArgumentSemanticRefresh::invalidate( $child );
+				}
+				if ( $propagateDescendants ) {
+					ArgumentDescendantRefreshJob::enqueueAfterRefresh( $child, $revision, $config );
 				}
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );

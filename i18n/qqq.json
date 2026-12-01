@@ -467,6 +467,8 @@
 	"wikidebates-addargument-creation-denied": "Error when the user cannot create or edit the requested missing title.",
 	"wikidebates-addargument-form-unavailable": "Error when the existing PageForms creation form is absent, unavailable or does not produce the expected literal argument template.",
 	"wikidebates-addargument-creation-conflict": "Creation-only guard rejected an attempted save because the title or parent context changed.",
+	"wikidebates-addargument-recovery": "Private, one-shot notice shown after a successful argument creation but unsuccessful automatic parent edit. The existing attachment form allows an explicit retry.",
+	"wikidebates-addargument-recovery-view": "Link to the argument that was saved before automatic attachment failed.",
 	"wikidebates-addargument-back": "Link back to the argument search after a guarded form error.",
 	"wikidebates-addargument-cancel": "Link to cancel argument creation and return to the parent page.",
 	"wikidebates-addargument-placeholder": "Placeholder for the argument title input.",

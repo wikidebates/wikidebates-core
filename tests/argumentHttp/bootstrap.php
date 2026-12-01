@@ -56,6 +56,21 @@ function wdArgumentHttpSettings( $settings ): void {
 	}
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__, 2 ) . '/extension.json' );
 
+	// Reject only the automatic parent save, after the new child passed every
+	// preflight. The explicit recovery POST must still be able to attach it.
+	if ( PHP_SAPI === 'cli-server' ) {
+		$GLOBALS['wgHooks']['MultiContentSave'][] = static function ( $rendered, $user, $summary, $flags, $status ): bool {
+			$title = \MediaWiki\Title\Title::castFromLinkTarget( $rendered->getRevision()->getPageAsLinkTarget() );
+			$request = \MediaWiki\Context\RequestContext::getMain()->getRequest();
+			if ( $title && $title->getText() === 'WD HTTP failed link parent' &&
+				$request->getText( 'wkaddargument' ) === '1' ) {
+				$status->fatal( 'wikidebates-addargument-edit-refused' );
+				return false;
+			}
+			return true;
+		};
+	}
+
 	// Only the disposable lab may intentionally leave an atomic section open.
 	// Inject the fault in the real edit path, after the rename has succeeded.
 	if ( PHP_SAPI === 'cli-server' && !$semantic ) {
