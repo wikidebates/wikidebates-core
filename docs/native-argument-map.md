@@ -275,15 +275,30 @@ comptées. Les mesures sont CLI, pas des latences HTTP.
 
 ## Étude D : durée de conservation des listes Redis
 
-Le plafond de production reste 3600 s. Le banc MariaDB/Redis jetable mesure
-la durée de validité réelle du parseur, les TTL WAN/physiques et la mémoire
-Redis d'une liste identique avec le plafond actuel puis avec 86400 s, sans
-modifier validUntil. Le test restaure le plafond courant. Les résultats
-`WD_MAP_RETENTION_STUDY` ne sont pas un taux de HIT en production.
-La maintenance BenchmarkArgumentMap expose aussi, sur les premières lectures
-stables, les origines, trois classes de durée restante du parseur et le poids
-sérialisé des listes. Ces tailles excluent le surcoût Redis et les métadonnées.
-Ce sondage de pages peut réchauffer les entrées normalement, sans purge ni
-écriture sémantique ; ses origines ne représentent pas le trafic réel.
-Ne retenir un plafond plus long qu'après évaluation de la validité disponible,
-du renouvellement des entrées après édition et de la capacité Redis.
+Le plafond de production est porté de 3600 à 86400 s (24 h), le
+1er décembre 2026. La décision repose sur le banc MariaDB/Redis jetable
+(run 46537229543) et un sondage réel de 500 pages FR et 500 pages EN :
+989 projections stables, toutes valides plus de 24 h, aucune erreur.
+La taille sérialisée moyenne est de 665 octets en FR et 324 octets en EN.
+Le Redis observé utilisait 1,31 Gio sur 8 Gio, sans éviction cumulée.
+Les lectures WAN répétées prenaient environ 0,34 ms en médiane, contre
+5,2 à 5,3 ms pour la reconstruction. Ces observations ne mesurent ni
+le taux de HIT des cartes dans le trafic réel, ni la latence HTTP.
+
+La seule modification d'exécution concerne MAX_TTL. La durée stockée reste
+min(86400, validité restante du parseur). L'identité courante du sujet,
+les permissions anonymes et les empreintes des dépendances restent
+vérifiées à chaque lecture. Le format des clés est inchangé : les entrées
+créées avant le déploiement expirent normalement, puis sont renouvelées.
+Aucune purge, aucun préchargement massif, aucun changement de configuration
+Redis ou MediaWiki. Les anciennes révisions peuvent occuper davantage
+de mémoire jusqu'à expiration ; surveiller used_memory et evicted_keys.
+
+Le banc jetable vérifie désormais le TTL logique WAN, le TTL physique
+Redis et MEMORY USAGE des entrées réellement publiées, sans les réécrire.
+Le test d'intégration vérifie également qu'un ParserOutput de 120 s
+ne reçoit jamais une durée de conservation de 24 h. Les contrats existants
+vérifient toujours les modifications des pages et des modèles, les révisions
+masquées et les redirections. BenchmarkArgumentMap conserve les mesures
+de durée restante et de taille des listes ; les tailles sérialisées
+excluent les métadonnées et le surcoût Redis.
