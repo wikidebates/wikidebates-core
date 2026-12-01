@@ -26,7 +26,13 @@ final class ArchiveContentHandler extends CodeContentHandler {
 	}
 
 	public function canBeUsedOn(Title $title) {
-		return $title->getNamespace() === NS_MODULE && parent::canBeUsedOn($title);
+		// FR/EN may move retired modules into their configured Archive namespace.
+		// Keep the stored Scribunto model; do not enable Lua on ordinary archives.
+		$isArchivedModule = $title->getNamespace() === 3200 &&
+			$title->getNsText() === 'Archive' &&
+			str_starts_with($title->getDBkey(), 'Module:');
+		return ($title->getNamespace() === NS_MODULE || $isArchivedModule) &&
+			parent::canBeUsedOn($title);
 	}
 
 	public function preSaveTransform(Content $content, PreSaveTransformParams $pstParams): Content {

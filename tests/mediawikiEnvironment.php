@@ -97,6 +97,12 @@ function wikidebatesTestConfig($settings): void {
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
+	if (defined('WD_TEST_LUA_ARCHIVE_MOVE')) {
+		$settings->overrideConfigValues([
+			'ExtraNamespaces' => [3200 => 'Archive', 3201 => 'Discussion_archive'],
+			'NonincludableNamespaces' => [3200, 3201]
+		]);
+	}
 	if (defined('WD_TEST_MAP_PERFORMANCE')) {
 		$socket = getenv('WD_MAP_PERF_REDIS_SOCKET');
 		if (getenv('WD_MAP_PERF_DISPOSABLE') !== '1' || !$socket ||

@@ -55,3 +55,13 @@ Sur le Core actuel, le chargement explicite de l'archive à l'étape 3 n'est
 plus nécessaire après retrait des extensions Lua. Les tests rejouent la
 migration sur le même instantané avec l'archive autonome, le Core seul et
 les deux chargements pour vérifier la transition.
+
+## Déplacement vers Archive sur FR et EN
+
+Si le site configure `Archive` (3200) et son espace de discussion (3201),
+le gestionnaire accepte aussi le modèle historique Scribunto pour les titres
+`Archive:Module:…`. Le renommage conserve le modèle de contenu et les révisions,
+sans réactiver Lua. Les autres pages d'Archive ne deviennent pas des modules.
+Le gestionnaire ne crée pas ces espaces de noms : ils restent dans la
+configuration de la ferme. Déplacer sans redirection et conserver les anciens
+titres dans un inventaire de restauration. Ne pas convertir le code en wikicode.
