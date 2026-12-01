@@ -7,6 +7,7 @@ use MediaWiki\Api\ApiUsageException;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\EditPage\EditPage;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Html\Html;
@@ -17,6 +18,7 @@ use MediaWiki\Session\CsrfTokenSet;
 use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
+use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Explicit editorial follow-up to a successful interactive page move. */
@@ -309,69 +311,120 @@ final class ArgumentRename {
 		] );
 	}
 
-	/** Validate the session-bound proposal and accept only explicitly offered parent IDs. */
-	public static function apply( IContextSource $context ): ?array {
+	/**
+	 * Validate and consume the session-bound proposal in the main request.
+	 * Complete the response only after the independent edit transactions.
+	 * The callback receives null for an invalid proposal.
+	 */
+	public static function apply( IContextSource $context, callable $finish ): void {
 		$request = $context->getRequest();
 		$session = $request->getSession();
 		$user = $context->getUser();
 		if ( !$request->wasPosted() || !$user->isRegistered() || $session->getUser()->getId() !== $user->getId() ||
 			!( new CsrfTokenSet( $request ) )->matchToken( $request->getText( 'wpEditToken' ) ) ) {
-			return null;
+			$finish( null );
+			return;
 		}
 		$proposal = $session->get( self::SESSION_KEY );
 		if ( !is_array( $proposal ) || !hash_equals( $proposal['id'], $request->getText( 'proposal' ) ) ||
 			$proposal['expires'] < time() || $proposal['user'] !== $user->getId() ||
 			$proposal['wiki'] !== WikiMap::getCurrentWikiId() ) {
-			return null;
+			$finish( null );
+			return;
 		}
 		$chosen = $request->getArray( 'parents', [] );
 		if ( !is_array( $chosen ) || count( $chosen ) > self::MAX_PARENTS ) {
-			return null;
+			$finish( null );
+			return;
 		}
 		$selected = [];
 		foreach ( $chosen as $id ) {
 			if ( !is_string( $id ) || !ctype_digit( $id ) || (string)(int)$id !== $id ||
 				(int)$id === $proposal['child'] || !isset( $proposal['parents'][(int)$id] ) ) {
-				return null;
+				$finish( null );
+				return;
 			}
 			$selected[(int)$id] = $proposal['parents'][(int)$id];
 		}
 		// Reject obsolete own-name confirmations, including a form opened
 		// before deployment. This operation must never edit the moved page.
 		if ( isset( $proposal['argument'] ) || $request->getVal( 'argument', '' ) !== '' ) {
-			return null;
+			$finish( null );
+			return;
 		}
 		// Single active proposal per session; a replay cannot offer new edits.
 		$session->set( self::SESSION_KEY, null );
 		$config = self::config();
 		$result = [ 'updated' => 0, 'skipped' => count( $selected ), 'new' => $proposal['new'] ];
-		if ( $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
-			return $result;
+		if ( !$selected || $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
+			$finish( $result );
+			return;
 		}
-		// Internal ApiMain calls do not run the external API exception handler.
-		// Expected refusals return null from save(). Unexpected exceptions must
-		// reach MediaWiki's entry point, which rolls back open transactions and
-		// logs the original exception. Returning a partial-success report here
-		// would instead attempt to commit a potentially broken transaction.
+
+		// Native deferred updates run after the main request transaction and
+		// before output. Each selected parent gets a fresh transaction round,
+		// rather than sharing a potentially old InnoDB read view with every
+		// preceding edit. MediaWiki owns commit, rollback and error logging.
 		$sources = [];
 		foreach ( $selected as $id => $snapshot ) {
-			$revisionId = self::save( $context, $id, $snapshot, $proposal, $config );
-			if ( $revisionId !== null ) {
-				$result['updated']++;
-				$result['skipped']--;
-				$sources[] = [
-					'title' => Title::newFromText( $snapshot['title'] ),
-					'id' => $id,
-					'revision' => $revisionId,
-				];
+			self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $result, $sources );
+		}
+		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+		DeferredUpdates::addCallableUpdate( static function () use ( $proposal, &$result, &$sources, $finish ): void {
+			if ( $sources ) {
+				ArgumentSemanticRefresh::afterRename(
+					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
+				);
 			}
-		}
-		if ( $sources ) {
-			ArgumentSemanticRefresh::afterRename(
-				ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
-			);
-		}
-		return $result;
+			$finish( $result );
+		}, DeferredUpdates::PRESEND, $db );
+	}
+
+	private static function scheduleSave(
+		IContextSource $context, int $id, array $snapshot, array $proposal, array $config,
+		array &$result, array &$sources, bool $firstAttempt = true
+	): void {
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		DeferredUpdates::addCallableUpdate( static function () use (
+			$context, $id, $snapshot, $proposal, $config, &$result, &$sources, $firstAttempt
+		): void {
+			if ( !$firstAttempt ) {
+				// Discard only process-local title/link state after rollback.
+				// freshPlan will reread the reviewed revision on the primary.
+				Title::clearCaches();
+			}
+			try {
+				$revisionId = self::save( $context, $id, $snapshot, $proposal, $config );
+			} catch ( DBQueryError $e ) {
+				// MariaDB snapshot isolation can abort the entire transaction
+				// at the initial page row lock, even for a page_touched change.
+				// Never retry a query in the failed transaction. Queue at most
+				// one fresh round, then let DeferredUpdates roll back this one.
+				if ( $firstAttempt && (int)$e->errno === 1020 && $e->fname === 'WikiPage::lockAndGetLatest' ) {
+					self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $result, $sources, false );
+				}
+				throw $e;
+			}
+			if ( $revisionId === null ) {
+				return;
+			}
+			// A successful API result is not yet a committed revision. Count
+			// only after native commit, and refresh only committed parents.
+			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()
+				->onTransactionCommitOrIdle( static function () use (
+					$id, $snapshot, $revisionId, &$result, &$sources
+				): void {
+					$result['updated']++;
+					$result['skipped']--;
+					$sources[] = [
+						'title' => Title::newFromText( $snapshot['title'] ),
+						'id' => $id,
+						'revision' => $revisionId,
+					];
+				}, __METHOD__ );
+		}, DeferredUpdates::PRESEND, $firstAttempt ? $db : [] );
+		// A retry deliberately has no dependency on the aborted transaction.
 	}
 
 	private static function freshPlan(

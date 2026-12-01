@@ -74,13 +74,28 @@ function wdArgumentHttpSettings( $settings ): void {
 	// Only the disposable lab may intentionally leave an atomic section open.
 	// Inject the fault in the real edit path, after the rename has succeeded.
 	if ( PHP_SAPI === 'cli-server' && !$semantic ) {
-		$GLOBALS['wgHooks']['EditFilterMergedContent'][] = static function ( $context ): bool {
-			if ( $context->getTitle()->getText() !== 'WD HTTP rename fault parent' ) {
+		$GLOBALS['wgHooks']['EditFilterMergedContent'][] = static function ( $context ) use ( $root ): bool {
+			$title = $context->getTitle()->getText();
+			if ( $title === 'WD HTTP rename fault parent' ) {
+				$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+				$db->startAtomic( 'WD disposable rename failure' );
+				throw new RuntimeException( 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' );
+			}
+			$transient = in_array( $title, [ 'WD HTTP rename success parent', 'WD HTTP rename retry b transient' ], true );
+			$persistent = $title === 'WD HTTP rename retry c persistent';
+			if ( !$transient && !$persistent ) {
 				return true;
 			}
-			$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-			$db->startAtomic( 'WD disposable rename failure' );
-			throw new RuntimeException( 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' );
+			static $attempts = [];
+			$attempts[$title] = ( $attempts[$title] ?? 0 ) + 1;
+			file_put_contents( $root . '/rename-attempts.log', $title . "\n", FILE_APPEND );
+			if ( $persistent || $attempts[$title] === 1 ) {
+				$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+				$db->startAtomic( 'WD disposable snapshot conflict' );
+				throw new \Wikimedia\Rdbms\DBQueryError( $db,
+					'WD_DISPOSABLE_RECORD_CHANGED', 1020, 'SELECT page_latest FOR UPDATE', 'WikiPage::lockAndGetLatest' );
+			}
+			return true;
 		};
 	}
 }
