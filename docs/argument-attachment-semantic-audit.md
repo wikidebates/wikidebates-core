@@ -1,0 +1,45 @@
+# Existing-argument attachment and failed creation audit
+
+Research only, with the deployed creation fix kept intact.
+
+The existing attachment path edits the parent through the standard edit
+API, preserves the existing child's revision, and redirects to the
+parent. It does not currently call the creation-specific PRESEND refresh.
+Unlike a newly created child, an existing child can have an independent
+old debate, warm parser cache entries and descendants.
+
+The audit uses actual MediaWiki 1.43.12 / SMW 7.4.1 SQL-store revisions,
+the native attachment POST operation with a real session/token in a CLI
+FauxRequest, and all four relation types in FR/EN. A pre-existing child
+and its descendant already belong to another debate. Their normal parser
+cache entries are warmed before the new attachment. It observes stored
+relations before reading HTML, then observes the redirected parent,
+child and descendant, both after PRESEND and after ordinary jobs.
+Source edits, revision identity and the starting fixture relationships
+are hard assertions. Missing propagated semantic or HTML observations
+are deliberately recorded as findings, not accepted as correctness.
+
+This first diagnostic is single-process CLI with SQLite and the SQL
+parser cache, not production Redis/CDN or a real HTTP benchmark. Reading
+the initial HTML may itself schedule normal updates, so the subsequent
+job result is explicitly after that observation. No explicit purge or
+manual semantic refresh is performed between observations.
+
+The audit also simulates an invalid parent schema after a hypothetical
+FormEdit handoff, bypassing preflight solely inside the lab to exercise
+the automatic hook. It checks that the real child is saved, the invalid
+parent is unchanged and no fake edge is indexed. The renderer currently
+has a same-day grace period before its detailed recovery warning.
+The experiment does not claim that a normal FormEdit request accepts an
+invalid parent at preflight.
+
+## Next decision
+
+If propagation is missing, keep source changes, rights, cycle protection
+and revision checks intact. Consider targeted parent/child coherence
+before redirect; assess descendants separately, since updating an
+unbounded subtree in the foreground is not acceptable. For failed
+creation, distinguish failure of the actual parent edit from lag in
+indexing. A private, author-scoped notice with an explicit native
+attachment retry would be safer than a public cache-dependent warning
+or an automatic replay of a stale graph plan.
