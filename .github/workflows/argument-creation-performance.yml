@@ -1,0 +1,124 @@
+{
+	"name": "Paired argument creation study (MariaDB/Redis and real FormEdit)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"tests/fullstackArgumentCreationPerformance.php",
+				"tests/summarizeArgumentCreationPerformance.py",
+				"tests/benchmarks/prepared-parent-refresh.patch",
+				".github/workflows/argument-creation-performance.yml",
+				"tests/argumentHttp/run.php",
+				"tests/argumentCreationSemanticFixtures.php"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"study": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 30,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"fetch-depth": 0,
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl , redis, mysqli, pdo_mysql",
+						"coverage": "none",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "MediaWiki 1.43.12",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".add-argument-lab/mediawiki"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Pinned production PageForms fork only",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-farm",
+						"ref": "53920faf8b480cdd37c8a33d7a0fada1486636f0",
+						"path": ".add-argument-lab/farm",
+						"sparse-checkout": "extensions/PageFormsWikidebates"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: Vector",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-Vector",
+						"ref": "726214f61ab790e218720592ef05f7b69f3a4565",
+						"path": ".add-argument-lab/mediawiki/skins/Vector"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MinervaNeue",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"path": ".add-argument-lab/mediawiki/skins/MinervaNeue"
+					}
+				},
+				{
+					"name": "Pinned HTTP skin dependency: MobileFrontend",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "6ad6fec0e68c585bd0a5b047bd3ab404160ea090",
+						"path": ".add-argument-lab/mediawiki/extensions/MobileFrontend"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Production SMW 7.4.1",
+					"with": {
+						"repository": "SemanticMediaWiki/SemanticMediaWiki",
+						"ref": "7.4.1",
+						"path": ".add-argument-lab/mediawiki/extensions/SemanticMediaWiki"
+					}
+				},
+				{
+					"name": "Install isolated MediaWiki dependencies",
+					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".add-argument-lab/mediawiki/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.add-argument-lab/mediawiki/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress"
+				},
+				{
+					"name": "Disposable MariaDB via private Unix socket",
+					"run": "LAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.4 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
+				},
+				{
+					"name": "Measure baseline and prepared-parent experiment on the same runner",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-perf.XXXXXX)\nexport WD_MAP_PERF_REDIS_SOCKET=\"$DIR/redis.sock\"\nexport WD_MAP_PERF_DISPOSABLE=1\ncleanup() {\n\tredis-cli -s \"$WD_MAP_PERF_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\tgit worktree remove --force \"$DIR/baseline\" 2>/dev/null || true\n\tgit worktree remove --force \"$DIR/prepared\" 2>/dev/null || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_PERF_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_PERF_REDIS_SOCKET\" ping)\" = PONG\ngit worktree add --detach \"$DIR/baseline\" \"$GITHUB_SHA\"\ngit worktree add --detach \"$DIR/prepared\" \"$GITHUB_SHA\"\ngit -C \"$DIR/prepared\" apply \"$GITHUB_WORKSPACE/tests/benchmarks/prepared-parent-refresh.patch\"\nphp -l \"$DIR/prepared/src/AutoParentLink.php\"\ntest \"$(git -C \"$DIR/prepared\" diff --name-only)\" = src/AutoParentLink.php\nmkdir -p \"$GITHUB_WORKSPACE/.add-argument-lab/creation-results\"\nOUT=\"$GITHUB_WORKSPACE/.add-argument-lab/creation-results\"\nfor pass in 1 2; do\n\texport WD_CREATION_PERF_PASS=\"$pass\"\n\tif [ \"$pass\" = 1 ]; then\n\t\torder=\"baseline prepared\"\n\telse\n\t\torder=\"prepared baseline\"\n\tfi\n\tfor variant in $order; do\n\t\tfor lang in fr en; do\n\t\t\tphp -d memory_limit=1024M \"$DIR/$variant/tests/fullstackArgumentCreationPerformance.php\" \"$lang\" \"$variant\" \"$OUT/cli-$pass-$lang-$variant.json\"\n\t\tdone\n\tdone\ndone\n# Separate real HTTP requests are an end-to-end correctness check and\n# illustrative uninstrumented timing, not a statistically paired speed claim.\nfor variant in baseline prepared; do\n\tfor lang in fr en; do\n\t\tWD_ARGUMENT_HTTP_SEMANTIC=1 WD_CREATION_HTTP_VARIANT=\"$variant\" WD_CREATION_HTTP_OUTPUT=\"$OUT/http-$lang-$variant.json\" php \"$DIR/$variant/tests/argumentHttp/run.php\" \"$lang\"\n\tdone\ndone\npython3 tests/summarizeArgumentCreationPerformance.py \"$OUT\"\n"
+				},
+				{
+					"name": "Retain paired diagnostics",
+					"uses": "actions/upload-artifact@v7.0.2",
+					"if": "always()",
+					"with": {
+						"name": "argument-creation-study",
+						"path": ".add-argument-lab/creation-results/*.json",
+						"if-no-files-found": "ignore",
+						"include-hidden-files": true
+					}
+				}
+			]
+		}
+	}
+}

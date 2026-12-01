@@ -153,6 +153,7 @@ try {
 		$summary = $lang === 'fr' ? 'résumé' : 'summary';
 		$parentDebate = 'WD semantic creation debate';
 		$parentArgument = 'WD semantic creation parent argument';
+		$creationTimings = [];
 		foreach ( $roles as $index => $role ) {
 			$parentName = $index < 2 ? $parentDebate : $parentArgument;
 			$parent = revision( $parentName, $editor );
@@ -184,6 +185,9 @@ try {
 				$kind . '")]//a[@title="' . $parentName . '"]';
 			ensure( $view['status'] === 200 && document( $view['body'] )->query( $xpath )->length > 0,
 				'First redirected HTML already shows the actual parent in ' . $skinName . ': ' . $role );
+			$creationTimings[] = [ 'role' => $role, 'skin' => $skinName,
+				'save_ms' => $saved['totalMs'], 'first_view_ms' => $view['totalMs'],
+				'total_ms' => $saved['totalMs'] + $view['totalMs'] ];
 			$second = request( $destination + [ 'useskin' => $skinName ], $mobile, [] );
 			ensure( $second['status'] === 200 && document( $second['body'] )->query( $xpath )->length > 0,
 				'Anonymous view also shows the correct parent: ' . $role );
@@ -192,6 +196,12 @@ try {
 			ensure( $child !== null && $linked['revid'] !== $parent['revid'] &&
 				str_contains( $linked['text'], '|page=' . $childName ),
 				'Real semantic creation persists both source revisions: ' . $role );
+		}
+		if ( $timings = getenv( 'WD_CREATION_HTTP_OUTPUT' ) ) {
+			$variant = getenv( 'WD_CREATION_HTTP_VARIANT' );
+			ensure( in_array( $variant, [ 'baseline', 'prepared' ], true ), 'Explicit study variant' );
+			file_put_contents( $timings, json_encode( [ 'lang' => $lang, 'variant' => $variant,
+				'rows' => $creationTimings ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n" );
 		}
 		// Exercise the real rename POST with SMW loaded, too. Give the
 		// renamed child a second parent so the internal API saves twice in
