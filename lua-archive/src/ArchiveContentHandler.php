@@ -26,7 +26,12 @@ final class ArchiveContentHandler extends CodeContentHandler {
 	}
 
 	public function canBeUsedOn(Title $title) {
-		return $title->getNamespace() === NS_MODULE && parent::canBeUsedOn($title);
+		// FR/EN use namespace 3200 to archive pages under their original names.
+		// Keep the historical model inert; only allow Module-prefixed archives.
+		$isArchive = $title->getNamespace() === 3200 &&
+			$title->getNsText() === 'Archive' &&
+			str_starts_with($title->getDBkey(), 'Module:');
+		return ($title->getNamespace() === NS_MODULE || $isArchive) && parent::canBeUsedOn($title);
 	}
 
 	public function preSaveTransform(Content $content, PreSaveTransformParams $pstParams): Content {

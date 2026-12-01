@@ -87,6 +87,10 @@ function wikidebatesTestConfig($settings): void {
 			'CacheEpoch' => '20200101000000',
 			'DefaultSkin' => 'vector'
 		] : []),
+		...(defined('WD_TEST_LUA_ARCHIVE_DESTINATION') ? [
+			'ExtraNamespaces' => [3200 => 'Archive', 3201 => 'Discussion_archive'],
+			'NonincludableNamespaces' => [3200, 3201]
+		] : []),
 		'UseDatabaseMessages' => defined('WD_I18N_TEST'),
 		'JobRunRate' => 0,
 		// The isolated lab inspects legacy jobs without consuming them implicitly.

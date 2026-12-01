@@ -20,6 +20,7 @@ if (!in_array($phase, ['seed', 'verify', 'verify-integrated', 'verify-both'], tr
 	throw new RuntimeException('Use only a private disposable SQLite archive test directory');
 }
 define('WD_FULLSTACK_TEST', true);
+define('WD_TEST_LUA_ARCHIVE_DESTINATION', true);
 if (in_array($phase, ['seed', 'verify'], true)) {
 	define('WD_TEST_WITHOUT_WIKIDEBATES', true);
 }
@@ -122,3 +123,41 @@ $html = $parser->parse('{{#invoke:WD archive|hello}}{{:Module:WD archive}}', $ti
 check(!str_contains($html, 'WD_LUA_EXECUTED') && !str_contains($html, 'WD_LUA_NEW'), 'No legacy invoke or module transclusion executes or includes Lua');
 check(!class_exists(\MediaWiki\Extension\Scribunto\Engines\LuaCommon\LuaEngine::class, false), 'No Lua engine is loaded');
 echo "OK: same database and IDs; source, historical models, diffs and visibility preserved; no Lua execution\n";
+
+$source = Title::newFromText('Module:WD archive');
+$destination = Title::newFromText('Archive:Module:WD archive');
+same(3200, $destination->getNamespace(), 'Archive namespace is configured');
+check($handler->canBeUsedOn($destination), 'Inert Lua model allowed at archived module title');
+check(!$handler->canBeUsedOn(Title::newFromText('Archive:Unrelated')), 'Unrelated archive remains disallowed');
+check(!$handler->canBeUsedOn(Title::newFromText('WD unrelated')), 'Main namespace remains disallowed');
+$originalId = $lookup->getRevisionById($ids['current'])->getPageId();
+$fsUser = \MediaWiki\User\User::newSystemUser('Lua archive move fixture', ['steal' => false]);
+check($fsUser !== null, 'Archive move author exists');
+$status = $services->getMovePageFactory()->newMovePage($source, $destination)
+	->move($fsUser, 'Archive Lua fixture', false);
+check($status->isOK(), 'MediaWiki moves the original Lua page: ' . $status->getWikiText());
+fsFlush();
+$db = $services->getConnectionProvider()->getPrimaryDatabase();
+$row = $db->newSelectQueryBuilder()->select(['page_id', 'page_latest'])
+	->from('page')->where(['page_namespace' => 3200, 'page_title' => 'Module:WD_archive'])
+	->caller(__METHOD__)->fetchRow();
+check($row !== false, 'Archive destination exists');
+same($originalId, (int)$row->page_id, 'Original page identity retained');
+check(!$db->newSelectQueryBuilder()->select('page_id')->from('page')
+	->where(['page_namespace' => 828, 'page_title' => 'WD_archive'])->caller(__METHOD__)->fetchField(),
+	'No redirect at the former module title');
+$latest = $lookup->getRevisionById((int)$row->page_latest);
+check($latest !== null, 'Moved current revision readable');
+$content = $latest->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC);
+same('Scribunto', $content->getModel(), 'Moved current revision retains the Lua model');
+same($new, $content->serialize(), 'Moved current source is unchanged');
+$oldRevision = $lookup->getRevisionById($ids['old']);
+same($originalId, $oldRevision->getPageId(), 'Old revision belongs to the moved page');
+same($old, $oldRevision->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC)->serialize(),
+	'Historical source remains readable after move');
+$html = $services->getContentRenderer()->getParserOutput($content, $destination, $latest, ParserOptions::newFromAnon())->getRawText();
+same($new, trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'), "\r\n"),
+	'Archive renders unchanged literal source');
+same(null, $lookup->getRevisionById($ids['hidden'])->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC),
+	'Restricted source remains restricted after move');
+echo "OK: native archive move preserves page identity, old revisions, current Lua model and visibility\n";
