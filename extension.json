@@ -23,14 +23,21 @@
 	"Hooks": {
 		"BeforePageDisplay": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
-			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay"
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay"
 		],
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
-		"PageSaveComplete": "MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
+		"PageSaveComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
+		],
 		"AuthChangeFormFields": "MediaWiki\\Extension\\Wikidebates\\Hooks::onAuthChangeFormFields",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
-		"ArticleRevisionVisibilitySet": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
+		"ArticleRevisionVisibilitySet": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
+		],
 		"OutputPageParserOutput": [
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onOutputPageParserOutput"
@@ -43,7 +50,8 @@
 		"ArticleMergeComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete",
 		"PageUndeleteComplete": [
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
-			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete"
+			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageUndeleteComplete"
 		],
 		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput",
 		"SpecialPageBeforeExecute": [
@@ -51,8 +59,13 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentEntryPoint::onSpecialPageBeforeExecute"
 		],
 		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute",
-		"PageMoveCompleting": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
-		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove"
+		"PageMoveCompleting": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
+		],
+		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
+		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
+		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
@@ -668,6 +681,22 @@
 			"dependencies": [
 				"mediawiki.message"
 			]
+		},
+		"ext.wikidebates.bibliography": {
+			"scripts": [
+				"features/bibliography.js"
+			],
+			"styles": [
+				"features/bibliography.css"
+			],
+			"dependencies": [
+				"mediawiki.api",
+				"mediawiki.message"
+			],
+			"messages": [
+				"wikidebates-bibliography-suggestions",
+				"wikidebates-bibliography-replace"
+			]
 		}
 	},
 	"ExtensionMessagesFiles": {
@@ -726,7 +755,8 @@
 	"APIModules": {
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
-		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates"
+		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",
+		"wikidebatesbibliography": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\ApiReferenceSearch"
 	},
 	"JobClasses": {
 		"wikidebatesWarmReading": "MediaWiki\\Extension\\Wikidebates\\Reading\\WarmFragmentsJob",

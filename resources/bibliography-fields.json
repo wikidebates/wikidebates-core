@@ -1,0 +1,109 @@
+{
+	"fr": {
+		"roots": {
+			"débat": {
+				"bibliographie-pour": "bibliography",
+				"bibliographie-contre": "bibliography",
+				"bibliographie-ni-pour-ni-contre": "bibliography"
+			},
+			"argument": {
+				"citations": "quote",
+				"références-bibliographiques": "bibliography"
+			}
+		},
+		"templates": {
+			"référence bibliographique": "bibliography",
+			"référence bibliographique pour": "bibliography",
+			"référence bibliographique contre": "bibliography",
+			"citation": "quote"
+		},
+		"fields": {
+			"authors": [
+				"auteurs",
+				"auteur"
+			],
+			"article": [
+				"article"
+			],
+			"work": [
+				"ouvrage"
+			],
+			"volume": [
+				"volume"
+			],
+			"number": [
+				"numéro"
+			],
+			"publisher": [
+				"édition"
+			],
+			"place": [
+				"lieu"
+			],
+			"date": [
+				"date"
+			],
+			"link": [
+				"lien"
+			]
+		}
+	},
+	"en": {
+		"roots": {
+			"debate": {
+				"pro-bibliography": "bibliography",
+				"con-bibliography": "bibliography",
+				"bibliography": "bibliography"
+			},
+			"argument": {
+				"quotes": "quote",
+				"bibliography": "bibliography"
+			}
+		},
+		"templates": {
+			"bibliographical reference": "bibliography",
+			"pro bibliographical reference": "bibliography",
+			"con bibliographical reference": "bibliography",
+			"bibliographical reference pro": "bibliography",
+			"bibliographical reference con": "bibliography",
+			"bibliographic reference": "bibliography",
+			"pro bibliographic reference": "bibliography",
+			"con bibliographic reference": "bibliography",
+			"quote": "quote",
+			"quotation": "quote",
+			"citation": "quote"
+		},
+		"fields": {
+			"authors": [
+				"authors",
+				"author"
+			],
+			"article": [
+				"article"
+			],
+			"work": [
+				"work",
+				"book"
+			],
+			"volume": [
+				"volume"
+			],
+			"number": [
+				"number"
+			],
+			"publisher": [
+				"publisher",
+				"edition"
+			],
+			"place": [
+				"place"
+			],
+			"date": [
+				"date"
+			],
+			"link": [
+				"link"
+			]
+		}
+	}
+}

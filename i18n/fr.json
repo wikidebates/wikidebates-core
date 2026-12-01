@@ -487,5 +487,7 @@
 	"wikidebates-rename-title-unavailable": "La page a été renommée, mais la proposition de mise à jour des titres affichés n’est pas disponible.",
 	"wikidebates-rename-title-select-all": "Tout sélectionner",
 	"wikidebates-rename-title-deselect-all": "Tout désélectionner",
-	"wikidebates-rename-title-submit-count": "Mettre à jour $1 {{PLURAL:$1|page|pages}}"
+	"wikidebates-rename-title-submit-count": "Mettre à jour $1 {{PLURAL:$1|page|pages}}",
+	"wikidebates-bibliography-suggestions": "Références déjà utilisées",
+	"wikidebates-bibliography-replace": "Remplacer les informations bibliographiques déjà saisies par celles de la référence sélectionnée ? Le texte de la citation et les numéros de page ne seront pas modifiés."
 }

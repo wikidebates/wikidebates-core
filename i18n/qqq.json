@@ -487,5 +487,7 @@
 	"wikidebates-rename-title-unavailable": "Argument rename follow-up: unavailable.",
 	"wikidebates-rename-title-select-all": "Button selecting every offered parent page.",
 	"wikidebates-rename-title-deselect-all": "Button deselecting every offered parent page.",
-	"wikidebates-rename-title-submit-count": "Button to confirm the proposal. $1 is the number of selected pages."
+	"wikidebates-rename-title-submit-count": "Button to confirm the proposal. $1 is the number of selected pages.",
+	"wikidebates-bibliography-suggestions": "Accessible label of the suggestions for previously used bibliographic references in Page Forms.",
+	"wikidebates-bibliography-replace": "Confirmation shown before replacing non-empty bibliographic fields. The quoted text and cited page numbers are never filled by the suggestion."
 }
