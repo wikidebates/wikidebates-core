@@ -319,12 +319,15 @@ $save( Title::makeTitleSafe( NS_TEMPLATE, $referenceTemplate ), $templateBody( a
 // PF 1.43 fork splits sections with while ( $offset = strpos(...) );
 // a first tag at byte zero is not found. Use an ordinary form heading.
 $formDefinition = "Bibliography fixture\n" . '{{{for template|' . $referenceRoot . "}}}\n" .
-	'{{{field|' . $quoteSlot . "|holds template}}}\n" .
-	'{{{field|' . $referenceSlot . "|holds template}}}\n{{{end template}}}\n";
+	'<div>{{{field|' . $quoteSlot . "|holds template}}}</div>\n" .
+	'<div>{{{field|' . $referenceSlot . "|holds template}}}</div>\n{{{end template}}}\n";
 foreach ( [ $quoteTemplate => $quoteSlot, $referenceTemplate => $referenceSlot ] as $innerTemplate => $slot ) {
 	$formDefinition .= '{{{for template|' . $innerTemplate . '|multiple|embed in field=' . $referenceRoot . '[' . $slot . "]}}}\n";
 	foreach ( array_values( $referenceFields ) as $fieldName ) {
-		$formDefinition .= '{{{field|' . $fieldName . "|input type=text}}}\n";
+		$formDefinition .= '<div>{{{field|' . $fieldName . "|input type=text}}}</div>\n";
+	}
+	if ( $innerTemplate === $quoteTemplate ) {
+		$formDefinition .= '<div>{{{field|' . $quoteTextField . "|input type=textarea}}}</div>\n";
 	}
 	$formDefinition .= "{{{end template}}}\n";
 }
@@ -340,10 +343,17 @@ $referenceOutput = $dispatch( [ 'form' => $referenceForm, 'target' => $reference
 $referenceDom = new \DOMDocument();
 @$referenceDom->loadHTML( '<?xml encoding="UTF-8">' . $referenceOutput['html'] );
 $referenceXPath = new \DOMXPath( $referenceDom );
+$referenceAllNames = [];
+foreach ( $referenceXPath->query( '//input[@name] | //textarea[@name]' ) as $node ) {
+	$referenceAllNames[] = $node->getAttribute( 'name' );
+}
+check( $referenceXPath->query( '//div[contains(concat(" ",normalize-space(@class)," "), " multipleTemplateInstance ")]' )->length >= 2,
+	'Expected real embedded rows; names anywhere: ' . json_encode( $referenceAllNames, JSON_UNESCAPED_UNICODE ) .
+	"\nForm fixture HTML:\n" . substr( $referenceOutput['html'], 0, 20000 ) );
 foreach ( [ $quoteTemplate, $referenceTemplate ] as $innerTemplate ) {
 	$referenceInputs = [];
 	$actualNames = [];
-	foreach ( $referenceXPath->query( '//form[@id="pfForm"]//input[@name]' ) as $node ) {
+	foreach ( $referenceXPath->query( '//form[@id="pfForm"]//input[@name] | //form[@id="pfForm"]//textarea[@name]' ) as $node ) {
 		$name = $node->getAttribute( 'name' );
 		$actualNames[] = $name;
 		if ( preg_match( '/^' . preg_quote( $innerTemplate, '/' ) . '\[([0-9]+a)\]\[([^\]]+)\]$/u', $name, $parts ) ) {
@@ -351,7 +361,9 @@ foreach ( [ $quoteTemplate, $referenceTemplate ] as $innerTemplate ) {
 		}
 	}
 	foreach ( $referenceFields as $fieldName ) {
-		check( isset( $referenceInputs[$fieldName] ), "Actual PF field name: $innerTemplate / $fieldName; received " . json_encode( $actualNames, JSON_UNESCAPED_UNICODE ) );
+		check( isset( $referenceInputs[$fieldName] ), "Actual PF field name: $innerTemplate / $fieldName; received " . json_encode( $actualNames, JSON_UNESCAPED_UNICODE ) .
+			'; all named inputs: ' . json_encode( $referenceAllNames, JSON_UNESCAPED_UNICODE ) .
+			"\nForm fixture HTML:\n" . substr( $referenceOutput['html'], 0, 20000 ) );
 	}
 	same( 'Existing work', $referenceInputs[$workField]->getAttribute( 'value' ), 'Existing embedded field retained' );
 }
