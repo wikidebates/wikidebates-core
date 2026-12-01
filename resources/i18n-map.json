@@ -586,9 +586,6 @@
 				"debate_name": {
 					"wiki": "Debate.props.debate_name"
 				},
-				"debate_number": {
-					"wiki": "Debate.props.debate_number"
-				},
 				"parent_debate": {
 					"wiki": "Debate.props.parent_debate"
 				},
@@ -1418,12 +1415,6 @@
 				}
 			},
 			"props": {
-				"arg_number": {
-					"wiki": "Argument.props.arg_number"
-				},
-				"debate_number": {
-					"wiki": "Argument.props.debate_number"
-				},
 				"justif_list": {
 					"wiki": "Argument.props.justif_list"
 				},

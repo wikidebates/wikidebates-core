@@ -33,6 +33,8 @@ entries = {f'{component}.{section}.{key}': entry
 for kind in ('Debate', 'Argument'):
 	retired = kind + '.categories.creation_date_missing'
 	assert retired not in entries and retired not in names['rendering'], 'Retired category: ' + retired
+for retired in ('Debate.props.debate_number', 'Argument.props.debate_number', 'Argument.props.arg_number'):
+	assert retired not in entries and retired not in names['rendering'], 'Retired semantic property: ' + retired
 unresolved = {}
 for path, entry in entries.items():
 	assert ('message' in entry) != ('wiki' in entry), path

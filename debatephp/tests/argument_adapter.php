@@ -26,6 +26,17 @@ namespace MediaWiki {
 		public function getMainConfig() { return new class {
 			public function get($key) { return match ($key) { 'DebatePHPMode' => MediaWikiServices::$mode, 'UrlProtocols' => [], default => false }; }
 		}; }
+		public function getWikiPageFactory() {
+			return new class {
+				public function newFromID($id) {
+					return match ($id) {
+						123 => new class { public function getTitle() { return \MediaWiki\Title\Title::newFromText('Renamed parent'); } },
+						124 => new class { public function getTitle() { return \MediaWiki\Title\Title::newFromText('Special:Example'); } },
+						default => null
+					};
+				}
+			};
+		}
 		public function getContentLanguage() { return new class { public function getCode() { return 'fr'; } }; }
 		public function getHookContainer() { return new class { public function run(...$args) {} }; }
 	}
@@ -188,6 +199,8 @@ namespace {
 	$check($c->variableGet('absent') === null, 'Missing Variables must be a no-op'); ExtensionRegistry::$variables = true;
 	$check($c->titleInfo('A_B')['prefixedText'] === 'A B' && $c->titleInfo('[') === null, 'Title normalization changed');
 	$check($c->pageVars()['pageId'] === '42' && in_array('vary-page-id', $p->getOutput()->flags), 'Page id cache dependency missing');
+	$check($c->titleByPageId(123) === 'Renamed parent', 'Native page ID resolves current parent title');
+	$check($c->titleByPageId(124) === null && $c->titleByPageId(999) === null && $c->titleByPageId(0) === null, 'Reject non-article, missing and invalid parent IDs');
 	$formName = "Nouveau titre d'argument";
 	$entry = [ $formName . '[ID]' => '42', $formName . '[type]' => 'Justification', '_run' => '1' ];
 	$check( $c->argumentEntryUrl( $formName, $entry ) === '/wiki/Special%3AAddArgument?parent=42&relation=Justification',

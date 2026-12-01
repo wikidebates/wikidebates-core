@@ -337,10 +337,6 @@
 			"fr": "Nom de débat",
 			"en": "Debate name"
 		},
-		"Debate.props.debate_number": {
-			"fr": "Numéro de débat",
-			"en": "Debate number"
-		},
 		"Debate.props.parent_debate": {
 			"fr": "Débat parent",
 			"en": "Parent debate"
@@ -729,14 +725,6 @@
 		"Argument.urls.objection_label": {
 			"fr": "Objection",
 			"en": "Objection"
-		},
-		"Argument.props.arg_number": {
-			"fr": "Numéro d'argument",
-			"en": "Argument number"
-		},
-		"Argument.props.debate_number": {
-			"fr": "Numéro de débat",
-			"en": "Debate number"
 		},
 		"Argument.props.justif_list": {
 			"fr": "Liste des justifications",

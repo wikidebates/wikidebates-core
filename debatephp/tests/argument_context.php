@@ -15,6 +15,11 @@ class ArgumentTestContext implements ArgumentContext {
 	public function pageVars(): array { $t = $this->case['title']; return ['rawTitle'=>$t,'encoded'=>$this->uriEncode($t,'WIKI'),'pageUrl'=>$this->fullUrl($t),'pageId'=>'42']; }
 	public function dbKey(string $page): string { return str_replace(' ', '_', $page); }
 	public function titleInfo(string $text): ?array { return ['prefixedText' => str_replace('_', ' ', $text)]; }
+	public array $initializationLookups = [];
+	public function titleByPageId(int $pageId): ?string {
+		$this->initializationLookups[] = ['offset' => count($this->effects['ask']), 'id' => $pageId];
+		return $pageId === 123 ? ($this->case['init_rows'][0]['fulltext'] ?? null) : null;
+	}
 	public function shortDescription(string $text): string { return $this->preprocess('{{SHORTDESC: ' . $text . '}}'); }
 	public function htmlTag(string $name, string $content, array $attributes, bool $xml = false): string {
 		$attrs=$attributes;
