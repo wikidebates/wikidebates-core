@@ -47,7 +47,7 @@ class Hooks {
 		$revisionRecord,
 		$editResult
 	): void {
-		AutoParentLink::onPageSaveComplete(
+		$linked = AutoParentLink::onPageSaveComplete(
 			$wikiPage,
 			$user,
 			$summary,
@@ -55,6 +55,9 @@ class Hooks {
 			$revisionRecord,
 			$editResult
 		);
+		if ( $linked === false ) {
+			ArgumentCreation::recordLinkFailure( $wikiPage->getTitle(), (int)$revisionRecord->getId() );
+		}
 		// Direct edits (not dependent SMW changes or purges) enter the journal.
 		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
 	}

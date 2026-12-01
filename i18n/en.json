@@ -467,6 +467,8 @@
 	"wikidebates-addargument-creation-denied": "You do not have permission to create a page with this title.",
 	"wikidebates-addargument-form-unavailable": "The argument creation form is unavailable or does not match the expected template.",
 	"wikidebates-addargument-creation-conflict": "Creation was refused: the title or context changed. No existing argument was edited.",
+	"wikidebates-addargument-recovery": "Your argument was saved, but automatic attachment failed. You do not need to create the page again.",
+	"wikidebates-addargument-recovery-view": "View the saved argument",
 	"wikidebates-addargument-back": "Return to the argument search",
 	"wikidebates-addargument-cancel": "Cancel",
 	"wikidebates-addargument-placeholder": "Enter your title…",

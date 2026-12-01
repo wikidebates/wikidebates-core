@@ -84,3 +84,22 @@ page identity/revision causes a bounded replan (two restarts), never replay of
 old source. This does not claim atomic isolation from ordinary concurrent
 wiki edits or redirect retargeting between batches, nor retroactive repair of
 old attachments. Verify real queue behavior and performance before deployment.
+
+## Explicit creation failure and recovery
+
+The automatic source-link hook reports its actual success or failure to the
+marked FormEdit POST only. On a saved child with a refused parent edit, replace
+the ordinary success redirect with a 303 to AddArgument. Store at most five
+pending one-shot notices in the editor's session, matched by revision ID and
+exact parent, relation and title. The special page consumes only a matching
+notice, stays non-cacheable, links to the saved argument and reuses the normal
+CSRF-protected attachment form. Successful creation and ordinary edits keep
+their previous behavior. No parser-cache metadata, JavaScript, SMW property or
+automatic replay is needed. A disappeared or unauthorized parent still allows
+the editor to see the saved argument (subject to normal read rights), but not
+to attach it until the context is valid again.
+
+The HTTP lab refuses the parent MultiContentSave only inside the marked
+FormEdit POST. It checks the child's successful save, unchanged parent, private
+one-shot notice in Vector and Minerva, rejection of altered/shared URLs and
+explicit retry without a child revision, with and without real SMW in FR/EN.

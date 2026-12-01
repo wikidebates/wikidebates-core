@@ -101,6 +101,65 @@ function redirectParams( array $response ): array {
 	return $params;
 }
 
+/** Save through PageForms, refuse only the parent edit, then retry via AddArgument. */
+function verifyFailedCreation( string $lang, array $editor ): void {
+	$role = $lang === 'fr' ? 'Argument pour' : 'Pro argument';
+	$summary = $lang === 'fr' ? 'résumé' : 'summary';
+	$parentName = 'WD HTTP failed link parent';
+	$other = loginEditor( 'ArgumentHttpOtherEditor' );
+	foreach ( [ false, true ] as $mobile ) {
+		$skin = $mobile ? 'minerva' : 'vector-2022';
+		$childName = 'WD HTTP failed link child ' . $skin;
+		$parent = revision( $parentName, $editor );
+		$entry = [
+			'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
+			'parent' => $parent['pageid'], 'relation' => $role, 'useskin' => $skin,
+		];
+		$handoff = redirectParams( request( $entry + [
+			'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
+		], $mobile, $editor ) );
+		$form = request( $handoff + [ 'useskin' => $skin ], $mobile, $editor );
+		$values = formFields( document( $form['body'] ), 'pfForm' );
+		$values['Argument'][$summary] = 'Saved despite automatic parent refusal';
+		$saved = request( $handoff + [ 'useskin' => $skin ], $mobile, $editor, $values + [ 'wpSave' => '1' ] );
+		$destination = redirectParams( $saved );
+		$child = revision( $childName, $editor );
+		ensure( $child !== null && str_contains( $child['text'], 'Saved despite automatic parent refusal' ) &&
+			revision( $parentName, $editor ) === $parent, 'Only the child was saved on a real link failure: ' . $skin );
+		ensure( $saved['status'] === 303 && ( $destination['recover'] ?? '' ) === (string)$child['revid'] &&
+			( $destination['q'] ?? '' ) === $childName && ( $destination['parent'] ?? '' ) === (string)$parent['pageid'],
+			'Failed creation redirects to the recovery page with the actual saved identity' );
+		$warning = '//*[@id="wk-addargument-recovery"]';
+		$unrelated = request( $destination, $mobile, $other );
+		ensure( document( $unrelated['body'] )->query( $warning )->length === 0,
+			'Another authenticated session cannot read the private notice' );
+		$forged = $destination;
+		$forged['q'] = 'WD HTTP unrelated recovery title';
+		ensure( document( request( $forged, $mobile, $editor )['body'] )->query( $warning )->length === 0,
+			'A changed recovery URL does not display or consume the notice' );
+		$recovery = request( $destination, $mobile, $editor );
+		$xpath = document( $recovery['body'] );
+		ensure( $recovery['status'] === 200 && $xpath->query( $warning )->length === 1 &&
+			$xpath->query( $warning . '//a' )->length === 1, 'Actual editor sees the warning and saved argument link: ' . $skin );
+		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+			'Recovery cannot recreate the saved page' );
+		$selection = $child['pageid'] . ':' . $child['revid'];
+		$button = $xpath->query( '//button[@form="wk-addargument-attach" and @value="' . $selection . '"]' );
+		ensure( $button->length === 1, 'Recovery offers the actual saved child for native attachment' );
+		$replay = request( $destination, $mobile, $editor );
+		ensure( document( $replay['body'] )->query( $warning )->length === 0,
+			'Refreshing the recovery URL does not replay the one-shot notice' );
+		$post = formFields( $xpath, 'wk-addargument-attach' ) + [ 'child' => $selection ];
+		$retry = request( $entry, $mobile, $editor, $post );
+		$return = redirectParams( $retry );
+		ensure( $retry['status'] === 303 && str_replace( '_', ' ', $return['title'] ?? '' ) === $parentName,
+			'Explicit native retry successfully returns to the parent' );
+		$linked = revision( $parentName, $editor );
+		ensure( $linked['revid'] !== $parent['revid'] && str_contains( $linked['text'], '|page=' . $childName ) &&
+			revision( $childName, $editor ) === $child, 'Retry edits only the parent, never the existing argument' );
+	}
+}
+
 /** Drive the actual Special:MovePage form, not the action=move API. */
 function moveArgument( string $old, string $new, array $headers, bool $mobile = false ): array {
 	$query = [ 'title' => 'Special:MovePage', 'target' => $old, 'useskin' => $mobile ? 'minerva' : 'vector-2022' ];
@@ -147,6 +206,7 @@ try {
 	ensure( $ready, 'Disposable server is listening' );
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
+	verifyFailedCreation( $lang, $editor );
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
