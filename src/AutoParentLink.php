@@ -317,7 +317,7 @@ class AutoParentLink {
 			$plan = self::planLink( $parentText, $childPageName, $type, $config );
 			if ( $plan['status'] !== 'insert' ) {
 				if ( $plan['status'] === 'already-linked' ) {
-					self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
+					self::refreshLinkedArgument( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
 				} else {
 					self::logProblem( 'Liaison refusée; parent=' . $parentTitle->getPrefixedText()
 						. '; enfant=' . $childPageName . '; statut=' . $plan['status'] );
@@ -336,7 +336,7 @@ class AutoParentLink {
 				)
 			);
 			if ( $pageUpdater->wasSuccessful() && $pageUpdater->wasRevisionCreated() ) {
-				self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
+				self::refreshLinkedArgument( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
 				return;
 			}
 			$status = $pageUpdater->getStatus();
@@ -356,12 +356,14 @@ class AutoParentLink {
 
 	/**
 	 * PageUpdater's normal LinksUpdate and SMW's store writes may run POSTSEND.
-	 * The newly created child was also parsed before its parent was edited.
-	 * Refresh just this pair, in that order, before the editor follows the
-	 * redirect. Each deferred update gets its own transaction boundary.
+	 * A new child was parsed before its parent was edited; an existing child
+	 * can also have a valid but outdated parser cache and semantic membership.
+	 * Both successful source-edit paths refresh just this pair, parent first,
+	 * before the editor follows the redirect. Each deferred update gets its
+	 * own transaction boundary. Do not edit the child's revision.
 	 * Keep normal secondary updates and jobs in place for everything else.
 	 */
-	private static function refreshCreation(
+	public static function refreshLinkedArgument(
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config
 	): void {
 		if ( !NativeSemanticApi::available() ) {
