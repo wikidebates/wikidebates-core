@@ -92,7 +92,7 @@ final class ReferenceIndex {
 				$db->insert( self::TABLE, $rows, __METHOD__ );
 			}
 			return count( $rows );
-		} );
+		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
 	/**

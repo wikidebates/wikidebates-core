@@ -21,7 +21,7 @@ final class BibliographyHooks {
 
 	public static function onBeforePageDisplay( OutputPage $out, Skin $skin ): void {
 		if ( !$out->getTitle()?->isSpecial( 'FormEdit' ) &&
-			$out->getRequest()->getVal( 'action' ) !== 'formedit' ) {
+			$out->getContext()->getRequest()->getVal( 'action' ) !== 'formedit' ) {
 			return;
 		}
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();

@@ -31,8 +31,8 @@ class RebuildBibliography extends Maintenance {
 		}
 
 		$scanned = $matched = $references = 0;
-		// Include moved-out pages with old index rows in write mode. Deleted
-		// pages are never returned by the API, even if a hook was missed.
+		// The scan covers the main namespace. Moved-out/deleted sources are
+		// excluded by the API even if a post-commit cleanup was interrupted.
 		while ( $scanned < $limit ) {
 			$ids = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
 				->where( [ 'page_namespace' => NS_MAIN, $db->expr( 'page_id', '>', $after ) ] )
@@ -50,7 +50,7 @@ class RebuildBibliography extends Maintenance {
 				$references += $count;
 			}
 			// Keep primary transaction rounds bounded, with no global locks.
-			$this->commitTransactionRound( __METHOD__ );
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			$this->output( json_encode( [
 				'mode' => $write ? 'write' : 'audit', 'pages' => $scanned,
 				'pages_with_references' => $matched, 'references' => $references, 'resume_after' => $after,

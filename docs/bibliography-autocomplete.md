@@ -52,6 +52,8 @@ classement sur des correspondances très fréquentes est donc approximatif.
 php tests/run.php
 npm ci --prefix tests --ignore-scripts
 node --test tests/js/bibliography.test.cjs
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/bibliographyMediaWiki.php fr
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/bibliographyMediaWiki.php en
 ```
 
 Avant déploiement, vérifier les noms de modèles/paramètres FR et EN,

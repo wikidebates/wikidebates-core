@@ -132,6 +132,9 @@
 			option.setAttribute( 'aria-selected', String( i === selected ) );
 		} );
 		active.setAttribute( 'aria-activedescendant', options[ selected ].id );
+		if ( typeof options[ selected ].scrollIntoView === 'function' ) {
+			options[ selected ].scrollIntoView( { block: 'nearest' } );
+		}
 	}
 
 	function render( records, field ) {
@@ -241,7 +244,17 @@
 	} );
 
 	doc.addEventListener( 'keydown', ( event ) => {
-		if ( event.target !== active || !panel ) {
+		if ( event.target !== active ) {
+			return;
+		}
+		if ( event.key === 'Escape' || event.key === 'Tab' ) {
+			if ( event.key === 'Escape' && panel ) {
+				event.preventDefault();
+			}
+			close();
+			return;
+		}
+		if ( !panel ) {
 			return;
 		}
 		if ( event.key === 'ArrowDown' || event.key === 'ArrowUp' ) {
@@ -252,13 +265,8 @@
 			event.preventDefault();
 			event.stopPropagation();
 			choose( options[ selected ].wkReference );
-		} else if ( event.key === 'Escape' || event.key === 'Tab' ) {
-			if ( event.key === 'Escape' ) {
-				event.preventDefault();
-			}
-			close();
 		}
-	} );
+	}, true );
 
 	doc.addEventListener( 'focusin', ( event ) => {
 		if ( active && event.target !== active && !( panel && panel.contains( event.target ) ) ) {

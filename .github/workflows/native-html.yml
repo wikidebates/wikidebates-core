@@ -112,7 +112,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "php tests/mediawiki.php"
+					"run": "php tests/mediawiki.php\nphp tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en"
 				},
 				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",

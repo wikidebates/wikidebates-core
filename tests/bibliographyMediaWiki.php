@@ -1,0 +1,82 @@
+<?php
+
+/** Isolated real MediaWiki DB + save-hook integration; no production DB is used. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new RuntimeException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = ReferenceIndex::database();
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/bibliography.sql' );
+check( ReferenceIndex::available( $db ), 'Real index schema installed in disposable database' );
+
+$user = User::newSystemUser( 'WD bibliography test', [ 'steal' => false ] );
+check( $user !== null, 'Test author exists' );
+$factory = $services->getWikiPageFactory();
+$lookup = $services->getRevisionLookup();
+$flush = static function () use ( $services ): void {
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	DeferredUpdates::doUpdates();
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+};
+$save = static function ( Title $title, string $text ) use ( $factory, $user, $lookup, $flush ): RevisionRecord {
+	$updater = $factory->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture saved: ' . $title->getPrefixedText() );
+	$flush();
+	return $lookup->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
+};
+
+$debate = $language === 'fr' ?
+	'{{Débat|bibliographie-pour={{Référence bibliographique pour|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|date=1960|page=12}}}}' :
+	'{{Debate|pro-bibliography={{Pro bibliographical reference|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|date=1960|page=12}}}}';
+$quote = $language === 'fr' ?
+	'{{Argument|citations={{Citation|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|date=1960|page=40|citation=SECRET TEST}}}}' :
+	'{{Argument|quotes={{Quote|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|date=1960|page=40|quote=SECRET TEST}}}}';
+
+$firstTitle = Title::newFromText( 'WD bibliography first' );
+$secondTitle = Title::newFromText( 'WD bibliography second' );
+$first = $save( $firstTitle, $debate );
+$second = $save( $secondTitle, $quote );
+$expected = [ [ 'authors' => 'Émile Durkheim', 'work' => 'Le Suicide', 'publisher' => 'PUF', 'date' => '1960' ] ];
+same( $expected, ReferenceIndex::search( 'emile suic', 'work', $user ),
+	'Automatic post-save indexing, accent-insensitive search and cross-page deduplication' );
+same( [], ReferenceIndex::search( 'SECRET TEST', 'work', $user ), 'Quote contents never searchable' );
+same( [], ReferenceIndex::search( 'Le Suicide', 'article', $user ), 'Work-only result is not an article' );
+
+$second = $save( $secondTitle, str_replace( '1960', '1990', $quote ) );
+$editions = array_column( ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'date' );
+sort( $editions );
+same( [ '1960', '1990' ], $editions, 'Different editions remain selectable after an edit' );
+$save( $firstTitle, '{{Argument}}' );
+$expected[0]['date'] = '1990';
+same( $expected, ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Last occurrence of removed edition disappears' );
+
+// Simulate a visibility change BEFORE its deferred cleanup executes: the live
+// revision join itself must prevent an indexed hidden revision from leaking.
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => $second->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [], ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Hidden source filtered even with stale rows' );
+$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $second->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( $expected, ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Visible source remains available' );
+
+$save( $secondTitle, '{{Argument}}' );
+same( [], ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Final deleted reference disappears after save' );
+echo "OK: $language live database index, automatic updates, deduplication, edition identity and visibility\n";
