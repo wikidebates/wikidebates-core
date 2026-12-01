@@ -1,0 +1,55 @@
+.wk-bibliography-suggestions {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	max-width: 48em;
+	max-height: 18em;
+	overflow-y: auto;
+	margin-top: 2px;
+	border: 1px solid var( --border-color-base, #a2a9b1 );
+	border-radius: 2px;
+	background: var( --background-color-base, #fff );
+	color: var( --color-base, #202122 );
+	box-shadow: 0 2px 6px rgba( 0, 0, 0, 0.12 );
+}
+
+.wk-bibliography-option {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 0.6em 0.8em;
+	border: 0;
+	border-bottom: 1px solid var( --border-color-subtle, #eaecf0 );
+	background: transparent;
+	color: inherit;
+	text-align: start;
+	font: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.wk-bibliography-option:last-child {
+	border-bottom: 0;
+}
+
+.wk-bibliography-option:hover,
+.wk-bibliography-option[aria-selected="true"],
+.wk-bibliography-option:focus-visible {
+	background: var( --background-color-interactive-subtle, #eaecf0 );
+}
+
+.wk-bibliography-option-title,
+.wk-bibliography-option-details {
+	display: block;
+}
+
+.wk-bibliography-option-title {
+	font-weight: 600;
+}
+
+.wk-bibliography-option-details {
+	margin-top: 0.15em;
+	color: var( --color-subtle, #54595d );
+	font-size: 0.9em;
+}
