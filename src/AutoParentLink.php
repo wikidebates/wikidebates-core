@@ -10,8 +10,6 @@ use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
-use SMW\MediaWiki\Jobs\UpdateJob;
-use SMW\Services\ServicesFactory;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 class AutoParentLink {
@@ -358,9 +356,8 @@ class AutoParentLink {
 	 * PageUpdater's normal LinksUpdate and SMW's store writes may run POSTSEND.
 	 * A new child was parsed before its parent was edited; an existing child
 	 * can also have a valid but outdated parser cache and semantic membership.
-	 * Both successful source-edit paths refresh just this pair, parent first,
-	 * before the editor follows the redirect. Each deferred update gets its
-	 * own transaction boundary. Do not edit the child's revision.
+	 * Refresh just this pair, parent first, before the editor follows the
+	 * redirect. Each deferred update gets its own transaction boundary.
 	 * Keep normal secondary updates and jobs in place for everything else.
 	 */
 	public static function refreshLinkedArgument(
@@ -383,7 +380,7 @@ class AutoParentLink {
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
 			}
-			self::refreshSemanticData( $parent );
+			ArgumentSemanticRefresh::update( $parent );
 			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
@@ -391,30 +388,12 @@ class AutoParentLink {
 					return;
 				}
 				try {
-					self::refreshSemanticData( $child );
+					ArgumentSemanticRefresh::update( $child );
 				} finally {
-					$page = $services->getWikiPageFactory()->newFromTitle( $child );
-					// page_touched has one-second precision; explicitly drop the
-					// cache metadata even if creation and purge share a timestamp.
-					$services->getParserCache()->deleteOptionsKey( $page );
-					$page->doPurge();
-					Reading\FragmentService::invalidate( $child );
+					ArgumentSemanticRefresh::invalidate( $child );
 				}
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );
-	}
-
-	private static function refreshSemanticData( Title $title ): void {
-		$factory = ServicesFactory::getInstance();
-		$factory->getStore()->clear();
-		$job = $factory->newJobFactory()->newUpdateJob( $title, [
-			UpdateJob::FORCED_UPDATE => true,
-			'origin' => __METHOD__,
-		] );
-		if ( !$job->run() ) {
-			self::logProblem( 'Échec de rafraîchissement sémantique : ' . $title->getPrefixedText() );
-			throw new \RuntimeException( 'Semantic refresh failed: ' . $title->getPrefixedText() );
-		}
 	}
 
 	/** Explicitly supported content languages; never guess a relation schema for a new UI. */

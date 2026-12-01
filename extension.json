@@ -51,6 +51,7 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentEntryPoint::onSpecialPageBeforeExecute"
 		],
 		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute",
+		"PageMoveCompleting": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove"
 	},
 	"ResourceFileModulePaths": {
