@@ -322,17 +322,15 @@ final class ArgumentRename {
 		if ( $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
 			return $result;
 		}
+		// Internal ApiMain calls do not run the external API exception handler.
+		// Expected refusals return false from save(). Unexpected exceptions must
+		// reach MediaWiki's entry point, which rolls back open transactions and
+		// logs the original exception. Returning a partial-success report here
+		// would instead attempt to commit a potentially broken transaction.
 		foreach ( $selected as $id => $snapshot ) {
-			try {
-				if ( self::save( $context, $id, $snapshot, $proposal, $config ) ) {
-					$result['updated']++;
-					$result['skipped']--;
-				}
-			} catch ( \Throwable $e ) {
-				// Stop on infrastructure failure rather than attempting further
-				// writes in a potentially failed database transaction.
-				wfDebugLog( 'Wikidebates', 'Argument rename update interrupted: ' . $e->getMessage() );
-				break;
+			if ( self::save( $context, $id, $snapshot, $proposal, $config ) ) {
+				$result['updated']++;
+				$result['skipped']--;
 			}
 		}
 		return $result;
