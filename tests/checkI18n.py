@@ -41,6 +41,7 @@ for directory in ('src', 'debatephp/src', 'debatephp/resources', 'modules', 'mai
 	for path in (root / directory).rglob('*'):
 		if path.is_file() and path.suffix in {'.php', '.json', '.js', '.cjs', '.wikitext', '.sh', '.lua'}:
 			assert not retired_pattern.search(path.read_text(encoding='utf-8')), 'Retired semantic page number: ' + str(path.relative_to(root))
+assert not retired_pattern.search((root / 'tests/argumentMapStorageStudy.php').read_text(encoding='utf-8')), 'Retired semantic page number in maintenance audit helper'
 unresolved = {}
 for path, entry in entries.items():
 	assert ('message' in entry) != ('wiki' in entry), path

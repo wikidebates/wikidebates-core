@@ -7,3 +7,5 @@ This change does not remove existing wiki property pages or perform a store-wide
 ## Regression contracts
 
 The frozen renderer and full-stack contracts still record the historic page-ID field. Their test-only comparisons first reject any actual retired property or semantic ID query, then reconstruct only that field and the historical trace of the observed native lookup. Benchmark read counts remain the actual SMW calls. The full-stack missing-parent fixture uses a large, unallocated ID rather than relying on the laboratory's allocation order. No compatibility writes or reads are present in production.
+
+The residual argument-map storage audit classifies debates and arguments by their retained page-name properties, rather than the removed page numbers. This also applies to the diagnostic helper under `tests/` loaded by `maintenance/AuditArgumentMapStorage.php`.

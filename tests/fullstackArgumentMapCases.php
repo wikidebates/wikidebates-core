@@ -216,7 +216,7 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 		'Argument_map' => [[2, $candidate['map']]],
 		'Pro_list' => [[2, $candidate['left']]],
 		'Con_list' => [[2, $candidate['right']]],
-		'Debate_number' => [[9, '42#0##']]
+		'Debate_name' => [[9, 'WD_native_map_debate#0##']]
 	];
 	$observation = ArgumentMapStorageStudy::inspect($properties)[0];
 	same('exact', ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation),
