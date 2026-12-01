@@ -14,7 +14,13 @@ BASELINE = '2593e16944ef5b0c0c52f00dcbe748de2d71fd4f'
 SNAPSHOT = ROOT / 'fixtures' / 'fullstack-contract.json'
 RETIREMENT = SNAPSHOT.with_name('map-retirement-contract.json')
 FORM_NAMES = {'New argument title', "Nouveau titre d'argument"}
-NUMBER_PROPERTIES = {'Argument_number', 'Debate_number', "Numéro_d'argument", 'Numéro_de_débat'}
+NUMBER_NAMES = {
+	'Argument_page_name': 'Argument_number',
+	"Nom_de_page_d'argument": "Numéro_d'argument",
+	'Debate_name': 'Debate_number',
+	'Nom_de_débat': 'Numéro_de_débat',
+}
+NUMBER_PROPERTIES = set(NUMBER_NAMES.values())
 
 
 def own_form_id(url, page_id):
@@ -59,12 +65,14 @@ def html_contract(html, page_id):
 
 def semantic_contract(snapshot, page_id):
 	result = deepcopy(snapshot)
-	for key, values in result.get('properties', {}).items():
-		if key not in NUMBER_PROPERTIES:
-			continue
-		for item in values:
-			if item == [9, str(page_id) + '#0##']:
-				item[1] = '@subject#0##'
+	# Assert absence in the actual snapshot, including persisted SMW data.
+	# Restore only the known historic fixture value in the comparison copy.
+	properties = result.get('properties', {})
+	if NUMBER_PROPERTIES.intersection(properties):
+		raise ValueError('Retired semantic page number present in full-stack snapshot')
+	for name, number in NUMBER_NAMES.items():
+		if name in properties:
+			properties[number] = [[9, '@subject#0##']]
 	return result
 
 
@@ -122,14 +130,28 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 	if any(set(row['variants']) not in ({'optimized'}, {'optimized', 'before-optimized'}) for row in rows):
 		raise ValueError('Unexpected native-only variant')
 	actual = validate_rows(rows)
-	# Keep all original hashes, replacing only the semantic snapshots affected
-	# by the intentional retirement, never filtering the actual output.
+	# Keep the existing map-retirement hashes. The number comparison above
+	# validates absence first, then reconstructs only the historical ID value.
 	expected = deepcopy(contract['cases'])
 	retirement = json.loads(RETIREMENT.read_text(encoding='utf-8'))
 	assert retirement['format'] == 1 and retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
 	changes = retirement['fullstack_fields']
 	assert set(changes) == {row['name'] for row in expected}
+	# Derive exact replacement source hashes from the unchanged standalone fixtures.
+	init_cases = json.loads((ROOT / 'fixtures' / 'argument-cases.json').read_text(encoding='utf-8'))
+	init_hashes = {}
+	for case in init_cases:
+		if 'init_rows' not in case:
+			continue
+		args = case['args']
+		old_source = '{{#argument:render' + ''.join('|' + k + '=' + v.replace('|', '{{!}}') for k, v in args.items()) + '}}<references/>'
+		new_source = old_source.replace(args['initialization'], args['initialization'][:-3] + '2147483647', 1)
+		init_hashes['argument ' + case['name']] = (hashlib.sha256(old_source.encode()).hexdigest(), hashlib.sha256(new_source.encode()).hexdigest())
 	for row in expected:
+		if row['name'] in init_hashes:
+			old_hash, new_hash = init_hashes[row['name']]
+			assert row['source_sha256'] == old_hash
+			row['source_sha256'] = new_hash
 		fields = changes[row['name']]
 		assert fields.keys() <= {'semantic_snapshot', 'stored_semantics'}
 		assert fields.keys() <= row['fields'].keys()
@@ -161,9 +183,15 @@ def self_test():
 	assert own_form_id(direct, 32) == direct
 	for changed in (direct + '&extra=1', direct + '#fragment', direct.replace('Pro+argument', 'Unknown')):
 		assert own_form_id(changed, 31) == changed
-	data = {'properties': {'Argument_number': [[9, '31#0##']], 'Other': [[9, '31#0##']]}, 'subobjects': {}}
-	assert semantic_contract(data, 31)['properties'] == {'Argument_number': [[9, '@subject#0##']], 'Other': [[9, '31#0##']]}
-	assert semantic_contract(data, 32) == data
+	data = {'properties': {'Argument_page_name': [[9, 'Child#0##']], 'Other': [[9, '31#0##']]}, 'subobjects': {}}
+	assert semantic_contract(data, 31)['properties'] == {**data['properties'], 'Argument_number': [[9, '@subject#0##']]}
+	assert 'Argument_number' not in data['properties']
+	try:
+		semantic_contract({'properties': {'Argument_number': [[9, '31#0##']]}}, 31)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Retired property not rejected')
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
 
 

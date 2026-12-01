@@ -15,6 +15,11 @@ class ArgumentTestContext implements ArgumentContext {
 	public function pageVars(): array { $t = $this->case['title']; return ['rawTitle'=>$t,'encoded'=>$this->uriEncode($t,'WIKI'),'pageUrl'=>$this->fullUrl($t),'pageId'=>'42']; }
 	public function dbKey(string $page): string { return str_replace(' ', '_', $page); }
 	public function titleInfo(string $text): ?array { return ['prefixedText' => str_replace('_', ' ', $text)]; }
+	public array $initializationLookups = [];
+	public function titleByPageId(int $pageId): ?string {
+		$this->initializationLookups[] = ['offset' => count($this->effects['ask']), 'id' => $pageId];
+		return $pageId === 123 ? ($this->case['init_rows'][0]['fulltext'] ?? null) : null;
+	}
 	public function shortDescription(string $text): string { return $this->preprocess('{{SHORTDESC: ' . $text . '}}'); }
 	public function htmlTag(string $name, string $content, array $attributes, bool $xml = false): string {
 		$attrs=$attributes;
@@ -114,12 +119,14 @@ if ($actual !== ['Parent A', 'Parent & B', 'Parent C']) {
 	throw new LogicException('Parent title deduplication failed: ' . json_encode($actual));
 }
 set_error_handler(static function($severity, $message, $file, $line) { throw new ErrorException($message, 0, $severity, $file, $line); });
+require_once __DIR__ . '/frozenNumberTrace.php';
 $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); $out = [];
 foreach ($cases as $case) {
 	$row = [];
 	foreach ([ArgumentRenderer::class] as $renderer) {
 		$c = new ArgumentTestContext($case);
-		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects]; }
+		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects,
+			'frozen_effects' => frozenNumberEffects($c->effects, $c->initializationLookups, $c->language($case['args']))]; }
 		catch (Throwable $e) { $row[] = ['error' => (string)$e]; }
 	}
 	$out[] = $row;

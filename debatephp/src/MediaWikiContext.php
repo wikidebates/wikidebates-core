@@ -410,6 +410,15 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		if (count($this->titles) >= 600) { unset($this->titles[array_key_first($this->titles)]); }
 		return $this->titles[$text] = $title ? ['prefixedText' => $title->getPrefixedText()] : null;
 	}
+	/** Resolve the stable MediaWiki page ID without querying the semantic store. */
+	public function titleByPageId(int $pageId): ?string {
+		if ($pageId <= 0) {
+			return null;
+		}
+		$page = MediaWikiServices::getInstance()->getWikiPageFactory()->newFromID($pageId);
+		$title = $page ? $page->getTitle() : null;
+		return $title && $title->getNamespace() === NS_MAIN ? $title->getPrefixedText() : null;
+	}
 	public function variableSet(string $name, string $value): void {
 		if (!class_exists(\ExtVariables::class) || !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('Variables')) { return; }
 		try {

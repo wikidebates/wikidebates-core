@@ -252,14 +252,17 @@ $initContext = new class(['title' => 'Child argument test', 'args' => ['lang' =>
 	public int $initQueries = 0;
 	public int $edits = 0;
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
-		if (!in_array('limit=1', $query, true)) {
-			return parent::readSemantic($query, $origin);
+		if ($origin === 'initialization') {
+			throw new LogicException('Initialization must not query SMW');
 		}
+		return parent::readSemantic($query, $origin);
+	}
+	public function titleByPageId(int $pageId): ?string {
 		$this->initQueries++;
 		if ($this->queryFailure) {
 			throw $this->queryFailure;
 		}
-		return new SemanticReadResult([1 => ['fulltext' => 'Parent title']]);
+		return $pageId === 123 ? 'Parent title' : null;
 	}
 	public function autoEdit(array $params): string {
 		$this->edits++;
@@ -280,6 +283,8 @@ $initHtml = $initRenderer->render();
 $equal(1, $initContext->initQueries, 'Initialization does one uncached lookup');
 $equal(1, $initContext->edits, 'Initialization still renders its edit button');
 $equal(true, str_contains($initHtml, 'Parent title'), 'Initialization shows the found parent');
+$equal(false, array_key_exists('Argument number', end($initContext->effects['set'])), 'No semantic argument number');
+$equal(false, array_key_exists('Debate number', end($initContext->effects['set'])), 'No semantic debate number');
 $initContext->queryFailure = new RuntimeException('Recoverable query');
 $initContext->editFailure = new RuntimeException('Recoverable edit');
 $recovered = $initRenderer->render();

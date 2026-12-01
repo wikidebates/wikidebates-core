@@ -822,21 +822,10 @@ class ArgumentRenderer {
 		$parentId = trim($parts[1] ?? '', NativeText::ASCII_WHITESPACE);
 		$parentPage = '';
 		if (preg_match('/([0-9]+)/', $parentId, $matches) && $this->context->smwAvailable()) {
-			$parentId = $matches[1];
-			$PF['prop_debate_number'] = $this->L($lang, 'props', 'debate_number');
-			$query = [1 => '[[' . $PF['prop_debate_number'] . '::' . $parentId . ']] OR [[' . $PF['prop_arg_number'] . '::' . $parentId . ']]',
-				2 => 'limit=1', 3 => 'link=none'];
 			try {
-				$result = $this->context->readSemantic($query, 'initialization')->rows;
+				$parentPage = $this->context->titleByPageId((int)$matches[1]) ?? '';
 			} catch (\Throwable $error) {
 				DatabaseFailure::rethrow($error);
-				$result = null;
-			}
-			if (isset($result[1]) && $result[1] !== false) {
-				$title = $this->semanticRowTitle($result[1]);
-				if (is_string($title)) {
-					$parentPage = trim($title, NativeText::ASCII_WHITESPACE);
-				}
 			}
 		}
 		$parentPage = $this->canonicalTitle($parentPage);
@@ -1259,7 +1248,6 @@ class ArgumentRenderer {
 	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
 		$props = [];
 		$props[$PF['prop_arg_name']] = $pv['rawTitle'];
-		$props[$PF['prop_arg_number']] = $pv['pageId'];
 		if ($this->hasSMW()) {
 			$this->ensureDebateParents($pv, $cache, $PF);
 			$this->ensureArgumentParents($pv, $cache, $PF);
@@ -1776,7 +1764,6 @@ class ArgumentRenderer {
 		$PF['cat_content_to_transfer'] = $this->L($lang, 'categories', 'content_to_transfer');
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
 		$PF['prop_arg_name'] = $this->L($lang, 'props', 'arg_page_name');
-		$PF['prop_arg_number'] = $this->L($lang, 'props', 'arg_number');
 		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
 		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
 		$PF['prop_author'] = $this->L($lang, 'props', 'author');

@@ -947,7 +947,6 @@ class DebateRenderer {
 		}
 		$props = [];
 		$props[$this->smwProp($lang, 'debate_name')] = $pv['rawTitle'];
-		$props[$this->smwProp($lang, 'debate_number')] = $pv['pageId'];
 		$props[$this->smwProp($lang, 'breadcrumb')] = $pv['rawTitle'];
 		$props[$this->smwProp($lang, 'parent_debate')] = $pv['rawTitle'];
 		if ((count($pourPages) > 0)) {

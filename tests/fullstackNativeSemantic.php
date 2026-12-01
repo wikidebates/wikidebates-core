@@ -79,6 +79,9 @@ fsFlush();
 $parser = $services->getParserFactory()->create();
 $parser->startExternalParse(Title::newFromText('WD FS query'), ParserOptions::newFromAnon(), $parser::OT_HTML);
 $context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
+$parentId = Title::newFromText('WD FS query target')->getArticleID();
+same('WD FS query target', $context->titleByPageId($parentId), 'Native parent lookup works without semantic number properties');
+same(null, $context->titleByPageId(0), 'Invalid native parent ID');
 $rows = $context->readSemantic(['[[WD FS Text::updated]]', '?WD FS Text=text', '?WD FS Number=number',
 	'?WD FS Flag=flag', '?WD FS Parent A=missing', 'mainlabel=page', 'link=none', 'limit=10'], 'other')->rows;
 same(1, count($rows ?? []), 'Direct SMW read returns persisted native data');
@@ -109,6 +112,8 @@ foreach (['complete debate en', 'complete argument en', 'complete debate fr', 'c
 	check($data instanceof \SMW\SemanticData, 'Renderer produces real semantic parser data: ' . $name);
 	$snapshot = fsSnapshot($data);
 	check($snapshot['properties'] !== [], 'Renderer writes semantic properties: ' . $name);
+	fsAssertNoRetiredMapFields($snapshot, $name);
+	fsAssertNoRetiredNumberFields($snapshot, $name);
 }
 if (getenv('WD_FULLSTACK_NATIVE_RENDER') === '1') {
 	$report = [];
