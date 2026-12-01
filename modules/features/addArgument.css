@@ -3,15 +3,26 @@
 	--wk-add-width: 46rem;
 }
 
-/* Keep the skin's real H1 and align it with the editor. Suppress only
- * page-specific navigation; leave account, site and appearance menus alone. */
-.wk-addargument-page .vector-page-titlebar,
-.wk-addargument-page .heading-holder .page-heading {
+/* Keep the full-width skin header, including its native background and
+ * horizontal padding. Constrain the actual H1, not the padded header:
+ * otherwise custom Vector skins inset the text inside the editor's width. */
+.wk-addargument-page .vector-page-titlebar {
+	display: block;
+	padding-block-end: 0;
+}
+
+.wk-addargument-page .vector-page-titlebar > #firstHeading,
+.wk-addargument-page .heading-holder .page-heading > #firstHeading {
 	box-sizing: border-box;
 	width: 100%;
 	max-width: var( --wk-add-width );
 	margin-inline: auto;
+	padding-inline: 0;
+	text-align: start;
+	overflow-wrap: anywhere;
 }
+
+/* Suppress only page-specific navigation, not account or site menus. */
 
 .wk-addargument-page .vector-page-toolbar,
 .wk-addargument-page .vector-column-end .vector-page-tools-landmark,
@@ -20,7 +31,14 @@
 	display: none;
 }
 
-.wk-addargument-page .vector-page-titlebar {
+/* Replace Vector's full-width decorative line with a single editor-width
+ * separator. This is part of the title, not a leftover toolbar. */
+.wk-addargument-page .vector-page-titlebar::after {
+	content: none;
+}
+
+.wk-addargument-page .vector-page-titlebar > #firstHeading {
+	margin-block-end: 0;
 	padding-block-end: 0.5rem;
 	border-block-end: 1px solid var( --border-color-subtle, #c8ccd1 );
 }
@@ -43,6 +61,21 @@
 .wk-addargument *::before,
 .wk-addargument *::after {
 	box-sizing: border-box;
+}
+
+/* The special page must not depend on a skin or gadget supplying an
+ * accessibility utility class. Retain the associated label and live status
+ * in the accessibility tree without occupying visual layout space. */
+.wk-addargument .wk-addargument__sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset( 50% );
+	white-space: nowrap;
+	border: 0;
 }
 
 .wk-addargument__context {
