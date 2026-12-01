@@ -929,14 +929,22 @@ class ArgumentRenderer {
 				}
 			}
 		}
-		$multiple = count($best) > 1;
+		// Prefer all nearby debates; keep the nearest one if none is nearby.
+		$selected = array_filter($best, static fn(array $item): bool => $item['len'] < 4);
+		if ($selected === [] && $best !== []) {
+			$shortest = null;
+			foreach ($best as $item) {
+				if ($shortest === null || $item['len'] < $shortest['len'] ||
+					($item['len'] === $shortest['len'] && strcmp($item['root'], $shortest['root']) < 0)) {
+					$shortest = $item;
+				}
+			}
+			$selected = [$shortest];
+		}
 		$chains = [];
 		$debates = [];
 		$tooLong = false;
-		foreach ($best as $item) {
-			if ($multiple && $item['len'] >= 4) {
-				continue;
-			}
+		foreach ($selected as $item) {
 			$chain = $item['chain'] . '⟭' . $title;
 			$tooLong = $this->breadcrumbLenByteSafe($chain) > 4 || $tooLong;
 			$chains[] = $chain;
