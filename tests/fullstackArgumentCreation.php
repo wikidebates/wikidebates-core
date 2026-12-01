@@ -310,9 +310,15 @@ $quoteTemplate = $language === 'fr' ? 'Citation' : 'Quote';
 $referenceTemplate = $language === 'fr' ? 'Référence bibliographique' : 'Bibliographical reference';
 $quoteTextField = $language === 'fr' ? 'citation' : 'quote';
 $referenceFields = array_map( static fn ( array $names ): string => $names[0], $bibliographyConfig['fields'] );
-$save( Title::makeTitleSafe( NS_TEMPLATE, $quoteTemplate ), '<includeonly>{{{' . $quoteTextField . '|}}}</includeonly>' );
-$save( Title::makeTitleSafe( NS_TEMPLATE, $referenceTemplate ), '<includeonly>{{{' . $referenceFields['work'] . '|}}}</includeonly>' );
-$formDefinition = '{{{for template|' . $referenceRoot . "}}}\n" .
+$templateBody = static fn ( array $fields ): string => '<includeonly>' . implode( "\n", array_map(
+	static fn ( string $name ): string => '{{{' . $name . '|}}}', $fields
+) ) . '</includeonly>';
+$save( Title::makeTitleSafe( NS_TEMPLATE, $referenceRoot ), $templateBody( [ $quoteSlot, $referenceSlot ] ) );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $quoteTemplate ), $templateBody( array_merge( [ $quoteTextField ], array_values( $referenceFields ) ) ) );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $referenceTemplate ), $templateBody( array_values( $referenceFields ) ) );
+// PF 1.43 fork splits sections with while ( $offset = strpos(...) );
+// a first tag at byte zero is not found. Use an ordinary form heading.
+$formDefinition = "Bibliography fixture\n" . '{{{for template|' . $referenceRoot . "}}}\n" .
 	'{{{field|' . $quoteSlot . "|holds template}}}\n" .
 	'{{{field|' . $referenceSlot . "|holds template}}}\n{{{end template}}}\n";
 foreach ( [ $quoteTemplate => $quoteSlot, $referenceTemplate => $referenceSlot ] as $innerTemplate => $slot ) {
@@ -336,14 +342,16 @@ $referenceDom = new \DOMDocument();
 $referenceXPath = new \DOMXPath( $referenceDom );
 foreach ( [ $quoteTemplate, $referenceTemplate ] as $innerTemplate ) {
 	$referenceInputs = [];
+	$actualNames = [];
 	foreach ( $referenceXPath->query( '//form[@id="pfForm"]//input[@name]' ) as $node ) {
 		$name = $node->getAttribute( 'name' );
+		$actualNames[] = $name;
 		if ( preg_match( '/^' . preg_quote( $innerTemplate, '/' ) . '\[([0-9]+a)\]\[([^\]]+)\]$/u', $name, $parts ) ) {
 			$referenceInputs[$parts[2]] = $node;
 		}
 	}
 	foreach ( $referenceFields as $fieldName ) {
-		check( isset( $referenceInputs[$fieldName] ), "Actual PF field name: $innerTemplate / $fieldName" );
+		check( isset( $referenceInputs[$fieldName] ), "Actual PF field name: $innerTemplate / $fieldName; received " . json_encode( $actualNames, JSON_UNESCAPED_UNICODE ) );
 	}
 	same( 'Existing work', $referenceInputs[$workField]->getAttribute( 'value' ), 'Existing embedded field retained' );
 }

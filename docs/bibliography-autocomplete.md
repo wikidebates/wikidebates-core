@@ -62,3 +62,8 @@ Avant déploiement, vérifier les instances Page Forms ajoutées dynamiquement,
 les formulaires réels
 de débats et arguments sous Vector et Minerva, puis le cycle
 édition/suppression/restauration/masquage et le temps des recherches MariaDB.
+
+Le workflow `native-html` exécute aussi les tests FR/EN sur MariaDB 11.4
+isolée, puis mesure la recherche dans un index synthétique de 10 000
+références provenant de 100 pages. Les durées de ce laboratoire ne sont
+pas des mesures de production ; elles servent à repérer les régressions.
