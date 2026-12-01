@@ -90,9 +90,12 @@ function perfCheckStored(string $name, string $kind, string $lang, int $count, i
 	global $variant, $i18n, $retiredKeys;
 	$snapshot = fsStored($name);
 	$obsolete = array_intersect_key($snapshot['properties'], $retiredKeys);
-	same($variant === 'native-no-smw' ? 0 : 3, count($obsolete), 'Expected historical fields: ' . $name);
+	same($variant === 'native-no-smw' ? 0 : 3, count($obsolete), 'Expected historical map fields: ' . $name);
+	$numbers = array_intersect_key($snapshot['properties'], fsRetiredNumberKeys());
+	same($variant === 'native-no-smw' ? 0 : 1, count($numbers), 'Expected historical number fields: ' . $name);
 	if ($variant === 'native-no-smw') {
 		fsAssertNoRetiredMapFields($snapshot, $name);
+		fsAssertNoRetiredNumberFields($snapshot, $name);
 	}
 	$keys = $kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'];
 	$relations = [];

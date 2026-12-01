@@ -189,6 +189,7 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 	$title = Title::newFromText($page);
 	$before = fsStored($page);
 	fsAssertNoRetiredMapFields($before, $page);
+	fsAssertNoRetiredNumberFields($before, $page);
 	$services = MediaWikiServices::getInstance();
 	$record = $services->getRevisionLookup()->getRevisionByTitle($title);
 	$revision = $record->getId();
@@ -293,6 +294,7 @@ function fsNativeArgumentMapCases(): void {
 			fsFlush();
 			$snapshot = fsStored($page);
 			fsAssertNoRetiredMapFields($snapshot, $page);
+			fsAssertNoRetiredNumberFields($snapshot, $page);
 			foreach ($kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'] as $key) {
 				$name = str_replace(' ', '_', I18n::bundled()->message('Argument.props', $lang, $key));
 				check(!empty($snapshot['properties'][$name]), 'Real argument relation retained: ' . $name);
@@ -321,6 +323,7 @@ function fsNativeArgumentMapCases(): void {
 			fsSave($page, str_replace('First label', 'Updated label', $text));
 			fsFlush();
 			fsAssertNoRetiredMapFields(fsStored($page), $page . '/edit');
+			fsAssertNoRetiredNumberFields(fsStored($page), $page . '/edit');
 			$updated = $render($page, $existing, $kind, $lang);
 			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
 				'Default map hook reads new revisions');
@@ -369,6 +372,7 @@ function fsNativeArgumentMapCases(): void {
 			check(str_contains($html, 'wk-arg-map') && substr_count($html, 'carte-vide') === 2,
 				'An actual native page with empty lists retains both empty columns');
 			fsAssertNoRetiredMapFields(fsStored($page), $page);
+			fsAssertNoRetiredNumberFields(fsStored($page), $page);
 		}
 	}
 
@@ -427,6 +431,7 @@ function fsArgumentMapRedirectCases(): void {
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}');
 			fsFlush();
 			fsAssertNoRetiredMapFields(fsStored($page), $page);
+			fsAssertNoRetiredNumberFields(fsStored($page), $page);
 			$cases[] = [$page, $kind, $lang];
 		}
 	}

@@ -113,6 +113,7 @@ foreach (['complete debate en', 'complete argument en', 'complete debate fr', 'c
 	$snapshot = fsSnapshot($data);
 	check($snapshot['properties'] !== [], 'Renderer writes semantic properties: ' . $name);
 	fsAssertNoRetiredMapFields($snapshot, $name);
+	fsAssertNoRetiredNumberFields($snapshot, $name);
 }
 if (getenv('WD_FULLSTACK_NATIVE_RENDER') === '1') {
 	$report = [];
