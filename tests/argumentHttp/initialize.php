@@ -144,6 +144,12 @@ $faultName = 'WD HTTP rename fault argument';
 $save( Title::newFromText( $faultName ), '{{' . $template . '|' . $summary . '=Rename failure fixture}}' );
 $save( Title::newFromText( 'WD HTTP rename fault parent' ),
 	$parentText( $roles[0], $block( $roles[0], $faultName, $faultName ) ) );
+$retryName = 'WD HTTP rename retry argument';
+$save( Title::newFromText( $retryName ), '{{' . $template . '|' . $summary . '=Snapshot conflict fixture}}' );
+foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+	$save( Title::newFromText( 'WD HTTP rename retry ' . $suffix ),
+		$parentText( $roles[0], $block( $roles[0], $retryName, $retryName ) ) );
+}
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "Initialized disposable AddArgument HTTP database: $lang\n";

@@ -748,6 +748,9 @@ try {
 	ensure( $success['status'] === 303 &&
 		str_replace( '_', ' ', redirectParams( $success )['title'] ?? '' ) === $successNew,
 		'Fully successful confirmation returns directly to the renamed argument' );
+	ensure( count( array_filter( file( $root . '/rename-attempts.log', FILE_IGNORE_NEW_LINES ),
+		static fn ( string $name ): bool => $name === $successParent ) ) === 2,
+		'One injected snapshot error retries once and still redirects normally' );
 	$successAfter = revision( $successParent, $editor );
 	ensure( $successAfter['text'] === str_replace(
 		"|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
@@ -767,8 +770,8 @@ try {
 			'An own name alone never causes a follow-up proposal or content edit' );
 	}
 	// Reproduce an unexpected write-path exception with an open transaction.
-	// The outer entry point must report the original error, not a secondary
-	// "Explicit transaction still active" error during the final commit.
+	// Native deferred rollback must log the original error and the response
+	// must report refusal, rather than trying to commit a broken transaction.
 	$faultParent = 'WD HTTP rename fault parent';
 	$faultBefore = revision( $faultParent, $editor );
 	$faultMove = moveArgument( 'WD HTTP rename fault argument', 'WD HTTP rename fault corrected', $editor );
@@ -777,11 +780,57 @@ try {
 	$faultAction = $faultDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 	parse_str( (string)parse_url( $faultAction, PHP_URL_QUERY ), $faultQuery );
 	$fault = request( $faultQuery, false, $editor, $faultValues );
-	ensure( $fault['status'] === 500 &&
-		str_contains( $fault['body'], 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' ) &&
+	ensure( $fault['status'] === 200 &&
+		document( $fault['body'] )->query( '//p[contains(@class,"warningbox")]' )->length > 0 &&
+		str_contains( file_get_contents( $root . '/exceptions.log' ), 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' ) &&
 		!str_contains( $fault['body'], 'Explicit transaction still active' ),
-		'Open transaction exception reaches MediaWiki rollback and preserves original diagnostics' );
+		'Open transaction exception reaches MediaWiki rollback, logs the original cause and reports refusal' );
 	ensure( revision( $faultParent, $editor ) === $faultBefore, 'Failed confirmation does not change the parent' );
+
+	// Simulate the exact production 1020 at the write boundary. A
+	// persistent failure cannot roll back earlier committed parents or
+	// prevent independent later parents from being updated.
+	$retryOld = 'WD HTTP rename retry argument';
+	$retryNew = 'WD HTTP rename retry corrected';
+	$retryBefore = [];
+	foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+		$name = 'WD HTTP rename retry ' . $suffix;
+		$retryBefore[$name] = revision( $name, $editor );
+	}
+	$retryMove = moveArgument( $retryOld, $retryNew, $editor );
+	$retryOwn = revision( $retryNew, $editor );
+	$retryDom = document( $retryMove['body'] );
+	$retryValues = formFields( $retryDom, 'wk-rename-form' );
+	ensure( count( $retryValues['parents'] ) === 4, 'Four independent parent edits offered' );
+	$retryAction = $retryDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
+	parse_str( (string)parse_url( $retryAction, PHP_URL_QUERY ), $retryQuery );
+	$retry = request( $retryQuery, false, $editor, $retryValues );
+	$retryResult = document( $retry['body'] );
+	$countText = $lang === 'fr' ? '3 pages mises à jour.' : '3 pages updated.';
+	ensure( $retry['status'] === 200 && str_contains( $retry['body'], $countText ) &&
+		$retryResult->query( '//p[contains(@class,"warningbox")]' )->length > 0,
+		'Only committed parent revisions count as success, persistent conflict explicitly reported' );
+	$attempts = array_count_values( file( $root . '/rename-attempts.log', FILE_IGNORE_NEW_LINES ) );
+	ensure( $attempts['WD HTTP rename retry b transient'] === 2 &&
+		$attempts['WD HTTP rename retry c persistent'] === 2, 'Transient and persistent errors each receive exactly one retry' );
+	foreach ( $retryBefore as $name => $record ) {
+		$after = revision( $name, $editor );
+		if ( str_ends_with( $name, 'c persistent' ) ) {
+			ensure( $after === $record, 'Repeated snapshot conflict leaves parent untouched' );
+		} else {
+			ensure( $after['text'] === str_replace( "|$labelField=$retryOld\n", "|$labelField=$retryNew\n", $record['text'] ) &&
+				$after['revid'] !== $record['revid'], 'Independent parent committed: ' . $name );
+			$history = jsonRequest( [
+				'action' => 'query', 'prop' => 'revisions', 'titles' => $name, 'rvprop' => 'ids', 'rvlimit' => 2,
+			], $editor )['query']['pages'][0]['revisions'];
+			ensure( array_column( $history, 'revid' ) === [ $after['revid'], $record['revid'] ],
+				'Exactly one new revision for successfully updated parent: ' . $name );
+		}
+	}
+	ensure( revision( $retryNew, $editor ) === $retryOwn, 'Snapshot conflict recovery never edits the renamed argument' );
+	request( $retryQuery, false, $editor, $retryValues );
+	ensure( array_count_values( file( $root . '/rename-attempts.log', FILE_IGNORE_NEW_LINES ) ) === $attempts,
+		'Consumed proposal cannot repeat failed or successful edits' );
 
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,

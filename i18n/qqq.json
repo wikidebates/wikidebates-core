@@ -482,7 +482,7 @@
 	"wikidebates-rename-title-conflict": "Argument rename follow-up: conflict.",
 	"wikidebates-rename-title-summary": "Argument rename follow-up: summary. $1 is the new argument title.",
 	"wikidebates-rename-title-updated": "Number of selected parent pages successfully updated. $1 is the count.",
-	"wikidebates-rename-title-skipped": "Argument rename follow-up: skipped. $1 is a count.",
+	"wikidebates-rename-title-skipped": "Number of selected parent pages not updated, including conflicts, permission refusals and temporary write failures. $1 is a count.",
 	"wikidebates-rename-title-return": "Argument rename follow-up: return.",
 	"wikidebates-rename-title-unavailable": "Argument rename follow-up: unavailable.",
 	"wikidebates-rename-title-select-all": "Button selecting every offered parent page.",
