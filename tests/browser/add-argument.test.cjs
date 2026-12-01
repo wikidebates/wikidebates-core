@@ -15,7 +15,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 		try {
 			await page.setContent( '<!doctype html><meta name="viewport" content="width=device-width">' +
 				'<body class="wk-addargument-page skin-vector-2022"><main id="content">' +
-				'<header class="vector-page-titlebar"><h1 id="firstHeading">Entrez le titre de votre argument</h1></header>' +
+				'<header class="mw-body-header vector-page-titlebar"><h1 class="firstHeading mw-first-heading" id="firstHeading">Entrez le titre de votre argument</h1><div id="contentSub"></div></header>' +
 				'<div class="vector-page-toolbar">Outils</div><div class="vector-column-end">' +
 				'<nav class="vector-page-tools-landmark">Outils épinglés</nav><nav class="vector-appearance-landmark">Apparence</nav></div>' +
 				'<div id="bodyContent"><div class="wk-addargument">' +
@@ -27,14 +27,27 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<li>Ce titre doit rendre <b>la lecture la plus fluide possible</b>.</li>' +
 				'<li>Il doit présenter l’argument dans <b>sa version la plus forte et convaincante</b>.</li>' +
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
-				'<label class="mw-visually-hidden" for="query" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Titre de l’argument</label>' +
+				'<label class="wk-addargument__sr-only" for="query">Titre de l’argument</label>' +
 				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
 				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div><p class="wk-addargument__help">Suggestions automatiques.</p>' +
+				'<div id="wk-addargument-announcement" class="wk-addargument__sr-only" role="status" aria-atomic="true">Un argument porte déjà ce titre.</div>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
 				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul></div>' +
 				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Annuler</a><span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
+			// Reproduce the production symptom: the outer header and body share
+			// skin padding, and the header has its own full-width background.
+			// Do not inject a visually-hidden rule: the extension must supply it.
+			await page.addStyleTag( { content: [
+				'body { margin: 0; }',
+				'.mw-body-header, #bodyContent, .heading-holder { box-sizing: border-box; padding-inline: 2rem; }',
+				'.mw-body-header { position: relative; display: flex; padding-block: 1rem; background: #f8f9fa; }',
+				'.vector-page-titlebar::after { content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 1px; background: #a2a9b1; }',
+				'.vector-page-titlebar .firstHeading { flex-grow: 1; padding: 0; border: 0; margin: 0; }',
+				'.heading-holder .page-heading { margin-block-end: 12px; }',
+				'@media ( max-width: 600px ) { .mw-body-header, #bodyContent, .heading-holder { padding-inline: 1rem; } }'
+			].join( '\n' ) } );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/addArgument.css' ) } );
 			const metrics = await page.evaluate( () => {
 				const rect = selector => document.querySelector( selector ).getBoundingClientRect();
@@ -47,7 +60,9 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					search: rect( '.wk-addargument__search-row button' ).toJSON(),
 					candidate: rect( '.wk-addargument__candidate button' ).toJSON(),
 					panel: rect( '.wk-addargument__form' ).toJSON(),
-					heading: rect( '.vector-page-titlebar' ).toJSON()
+					heading: rect( '#firstHeading' ).toJSON(),
+					header: rect( '.vector-page-titlebar' ).toJSON(),
+					body: rect( '#bodyContent' ).toJSON()
 				};
 			} );
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
@@ -55,7 +70,22 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.ok( metrics.input.width > 0 && metrics.search.height >= minHeight && metrics.candidate.height >= minHeight );
 			assert.ok( metrics.note.bottom <= metrics.context.top && metrics.context.bottom <= metrics.recommendations.top );
 			assert.ok( metrics.panel.width <= 736 );
-			assert.ok( Math.abs( metrics.heading.left - metrics.panel.left ) < 1, 'The native title aligns with the form' );
+			assert.ok( Math.abs( metrics.heading.left - metrics.panel.left ) < 1, 'The actual H1 aligns with the form despite skin padding' );
+			assert.ok( Math.abs( metrics.heading.width - metrics.panel.width ) < 1, 'The title and editor share the same width' );
+			assert.ok( Math.abs( metrics.header.width - metrics.body.width ) < 1, 'The native header background stays full width' );
+			assert.equal( await page.locator( '.vector-page-titlebar' ).evaluate( el => getComputedStyle( el, '::after' ).content ), 'none' );
+			assert.equal( await page.locator( '#firstHeading' ).evaluate( el => getComputedStyle( el ).paddingInlineStart ), '0px' );
+			assert.equal( await page.getByRole( 'textbox', { name: 'Titre de l’argument', exact: true } ).count(), 1 );
+			for ( const selector of [ 'label[for="query"]', '#wk-addargument-announcement' ] ) {
+				const hidden = await page.locator( selector ).evaluate( el => {
+					const css = getComputedStyle( el );
+					const rect = el.getBoundingClientRect();
+					return [ css.position, css.clipPath, rect.width, rect.height, css.display, css.visibility ];
+				} );
+				assert.deepEqual( hidden.slice( 0, 4 ), [ 'absolute', 'inset(50%)', 1, 1 ] );
+				assert.notEqual( hidden[ 4 ], 'none', 'Assistive text is not display:none' );
+				assert.equal( hidden[ 5 ], 'visible' );
+			}
 			assert.equal( await page.locator( '.vector-page-toolbar' ).isVisible(), false );
 			assert.equal( await page.locator( '.vector-page-tools-landmark' ).isVisible(), false );
 			assert.equal( await page.locator( '.vector-appearance-landmark' ).isVisible(), true );
@@ -78,13 +108,14 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				document.body.classList.replace( 'skin-vector-2022', 'skin-minerva' );
 				const header = document.querySelector( '.vector-page-titlebar' );
 				header.className = 'pre-content heading-holder';
-				header.innerHTML = '<div class="page-heading"><h1>Entrez le titre de votre argument</h1></div>' +
+				header.innerHTML = '<div class="page-heading"><h1 id="firstHeading" class="firstHeading mw-first-heading">Entrez le titre de votre argument</h1></div>' +
 					'<nav class="page-actions-menu">Actions</nav><ul class="minerva__tab-container"><li>Onglets</li></ul>';
 			} );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
-			const minervaHeading = await page.locator( '.page-heading' ).boundingBox();
+			const minervaHeading = await page.locator( '#firstHeading' ).boundingBox();
 			assert.ok( Math.abs( minervaHeading.x - metrics.panel.left ) < 1 );
+			assert.ok( Math.abs( minervaHeading.width - metrics.panel.width ) < 1 );
 			await page.evaluate( () => document.body.classList.remove( 'wk-addargument-page' ) );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), true, 'Other pages retain their skin actions' );
 			assert.equal( await page.locator( '.vector-page-toolbar' ).isVisible(), true, 'Other pages retain their toolbar' );

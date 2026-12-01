@@ -157,3 +157,15 @@ shows a single search message only when useful, starts loading feedback when
 the request begins, and labels the normal form handoff Continue (Create a new
 argument when similar candidates are displayed). Short titles can still be
 searched manually, and the server-side exact and creation checks are unchanged.
+
+The production Vector skin adds horizontal padding and a background to the
+native titlebar. Keep that wrapper full width and constrain the actual H1
+instead; otherwise its text is inset from the editor even when the wrapper
+has the correct width. Replace the skin's decorative titlebar line with a
+single editor-width H1 separator. Both the associated input label and the
+live status use the local screen-reader-only utility, independent of which
+accessibility CSS the skin loads. Browser regression fixtures include the
+shared skin padding and assert actual H1 coordinates and visually clipped,
+still accessible text, rather than assuming a bare header or injecting a
+fake utility class. A hard refresh may be needed after deployment because
+public ResourceLoader styles are served through unversioned batch URLs.

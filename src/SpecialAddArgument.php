@@ -104,7 +104,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				. Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
 					$this->msg( 'wikidebates-addargument-recommendations-heading' )->text() )
 				. $this->msg( 'wikidebates-addargument-recommendations' )->parseAsBlock() )
-			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'mw-visually-hidden' ],
+			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__sr-only' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
 				$this->titleInput( $query )
@@ -112,7 +112,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::element( 'p', [ 'id' => 'wk-addargument-help', 'class' => 'wk-addargument__help' ],
 				$this->msg( 'wikidebates-addargument-suggestions-help' )->text() )
 			. Html::element( 'div', [
-				'id' => 'wk-addargument-announcement', 'class' => 'mw-visually-hidden',
+				'id' => 'wk-addargument-announcement', 'class' => 'wk-addargument__sr-only',
 				'role' => 'status', 'aria-atomic' => 'true',
 			] )
 			. Html::rawElement( 'div', [

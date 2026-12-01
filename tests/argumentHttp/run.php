@@ -311,10 +311,12 @@ try {
 			'Server-side form exposes the exact visual state: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
 			'Server-side exact status is visible without JavaScript: ' . $skinName );
-		ensure( $xpath->query( '//label[@for="wk-addargument-query"][contains(@class,"mw-visually-hidden")]' )->length === 1 &&
+		ensure( $xpath->query( '//label[@for="wk-addargument-query"][contains(@class,"wk-addargument__sr-only")]' )->length === 1 &&
 			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"][@required]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-form"]//*[contains(@class,"oo-ui-indicator-required")]' )->length === 0,
 			'Required search input keeps its accessible name without a visible duplicate label or asterisk: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-announcement"][@role="status"][contains(@class,"wk-addargument__sr-only")]' )->length === 1,
+			'Live search announcement uses the same local screen-reader-only style: ' . $skinName );
 		$guidance = $xpath->query( '//*[@class="wk-addargument__guidance"]' );
 		ensure( $guidance->length === 1 &&
 			$xpath->query( './/ol/li', $guidance->item( 0 ) )->length === 3 &&
@@ -371,7 +373,9 @@ try {
 			stream_context_create( [ 'http' => [ 'timeout' => 15 ] ] ) );
 		ensure( $style !== false && str_contains( $style, '.oo-ui-buttonElement-framed' ) &&
 			str_contains( $style, '.oo-ui-textInputWidget' ) &&
-			str_contains( $style, '.wk-addargument__guidance' ),
+			str_contains( $style, '.wk-addargument__guidance' ) &&
+			str_contains( $style, '.wk-addargument__sr-only' ) &&
+			str_contains( $style, '#firstHeading' ),
 			'ResourceLoader serves native OOUI controls together with the local layout CSS: ' . $skinName );
 		ensure( $xpath->query( '//template[@id="wk-addargument-candidate-button"]//button[@type="button"][not(@name)][not(@form)]' )->length === 1,
 			'The inactive native widget template has no form or child identity: ' . $skinName );
