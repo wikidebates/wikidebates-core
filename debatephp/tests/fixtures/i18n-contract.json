@@ -3,7 +3,7 @@
 	"baseline": "ad37f75b2257b3bf0cb16d47ecf67fd20383a26e",
 	"validated_capture": "a03bad3cf369c4403f3e9eb43bf75ec5d187b188",
 	"workflow_job": 140616831443,
-	"count": 1255,
+	"count": 1251,
 	"cases": [
 		{
 			"query": [
@@ -10458,28 +10458,6 @@
 			"query": [
 				"Debate.props",
 				"en",
-				"author_con",
-				"PAGE",
-				"SIDE",
-				"THIRD"
-			],
-			"expected": "Con author"
-		},
-		{
-			"query": [
-				"Debate.props",
-				"en",
-				"author_pro",
-				"PAGE",
-				"SIDE",
-				"THIRD"
-			],
-			"expected": "Pro author"
-		},
-		{
-			"query": [
-				"Debate.props",
-				"en",
 				"breadcrumb",
 				"PAGE",
 				"SIDE",
@@ -10662,28 +10640,6 @@
 				"THIRD"
 			],
 			"expected": "Auteur"
-		},
-		{
-			"query": [
-				"Debate.props",
-				"fr",
-				"author_con",
-				"PAGE",
-				"SIDE",
-				"THIRD"
-			],
-			"expected": "Auteur contre"
-		},
-		{
-			"query": [
-				"Debate.props",
-				"fr",
-				"author_pro",
-				"PAGE",
-				"SIDE",
-				"THIRD"
-			],
-			"expected": "Auteur pour"
 		},
 		{
 			"query": [

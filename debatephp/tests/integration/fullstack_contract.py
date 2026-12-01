@@ -21,6 +21,21 @@ NUMBER_NAMES = {
 	'Nom_de_débat': 'Numéro_de_débat',
 }
 NUMBER_PROPERTIES = set(NUMBER_NAMES.values())
+SIDE_AUTHOR_PROPERTIES = {'Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'}
+# Exact former Page values from the immutable reference fixtures (the full-stack
+# lab content language is English; only explicit lang=fr calls use FR names).
+# These are comparison-only: actual parser and SQL snapshots must omit them.
+SIDE_AUTHOR_FIXTURES = {
+	'Dieu existe-t-il ?': {'Pro_author': ['Yann_Schmitt']},
+	"Faut-il accepter l'immigration ?": {
+		'Pro_author': ['Positivr_Studio', 'Simon_Verdiere'], 'Con_author': ['Collectif_Némésis']},
+	'Un revenu de base doit-il être instauré ?': {'Pro_author': ['Contributeurs_de_Wikibéral', 'François_Jortay']},
+	'Sitographie auteurs côtés': {'Pro_author': ['A', 'B'], 'Con_author': ['A', 'C']},
+	'rich native debate en': {'Pro_author': ['Author'], 'Con_author': ['Author']},
+	'rich native debate fr': {'Auteur_pour': ['Author'], 'Auteur_contre': ['Author']},
+	'WD FS complete debate en': {'Con_author': ['Author']},
+	'WD FS complete debate fr': {'Auteur_contre': ['Author']},
+}
 
 
 def own_form_id(url, page_id):
@@ -68,6 +83,8 @@ def semantic_contract(snapshot, page_id):
 	# Assert absence in the actual snapshot, including persisted SMW data.
 	# Restore only the known historic fixture value in the comparison copy.
 	properties = result.get('properties', {})
+	if SIDE_AUTHOR_PROPERTIES.intersection(properties):
+		raise ValueError('Retired side author property present in full-stack snapshot')
 	if NUMBER_PROPERTIES.intersection(properties):
 		raise ValueError('Retired semantic page number present in full-stack snapshot')
 	for name, number in NUMBER_NAMES.items():
@@ -164,7 +181,22 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 			row['fields']['expiry'] = digest(0)
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
-	for want, got in zip(expected, actual, strict=True):
+	for want, got, row in zip(expected, actual, rows, strict=True):
+		# Keep every independent historical field digest. If an old fixture had
+		# side author annotations, reconstruct only those exact known values in
+		# a comparison copy; the actual semantic data has already been checked
+		# for absence. A missing template expansion in the English lab may
+		# mean an old fixture never had those annotations, in which case its
+		# unchanged digest already matches and no reconstruction is needed.
+		former = SIDE_AUTHOR_FIXTURES.get(want['name'], {})
+		for field in ('semantic_snapshot', 'stored_semantics'):
+			if former and field in got['fields'] and got['fields'][field] != want['fields'][field]:
+				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'])
+				comparison['properties'].update({
+					key: [[9, title + '#0##'] for title in sorted(titles)]
+					for key, titles in former.items()
+				})
+				got['fields'][field] = digest(comparison)
 		if want != got:
 			keys = sorted(k for k in want['fields'].keys() | got['fields'].keys()
 				if want['fields'].get(k) != got['fields'].get(k))
@@ -192,6 +224,13 @@ def self_test():
 		pass
 	else:
 		raise AssertionError('Retired property not rejected')
+	for name in SIDE_AUTHOR_PROPERTIES:
+		try:
+			semantic_contract({'properties': {name: [[9, 'Author#0##']]}}, 31)
+		except ValueError:
+			pass
+		else:
+			raise AssertionError('Retired side author property not rejected')
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
 
 

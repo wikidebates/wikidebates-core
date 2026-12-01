@@ -637,12 +637,6 @@
 					"wiki": "Debate.props.author",
 					"legacy_alias": "@Common.props.author"
 				},
-				"author_pro": {
-					"wiki": "Debate.props.author_pro"
-				},
-				"author_con": {
-					"wiki": "Debate.props.author_con"
-				},
 				"website_name": {
 					"wiki": "Debate.props.website_name",
 					"legacy_alias": "@Common.props.website_name"
