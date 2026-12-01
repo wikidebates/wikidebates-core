@@ -716,7 +716,8 @@
 	},
 	"JobClasses": {
 		"wikidebatesWarmReading": "MediaWiki\\Extension\\Wikidebates\\Reading\\WarmFragmentsJob",
-		"wikidebatesSemanticCachePurge": "MediaWiki\\Extension\\Wikidebates\\Reading\\SemanticCachePurgeJob"
+		"wikidebatesSemanticCachePurge": "MediaWiki\\Extension\\Wikidebates\\Reading\\SemanticCachePurgeJob",
+		"wikidebatesArgumentDescendants": "MediaWiki\\Extension\\Wikidebates\\ArgumentDescendantRefreshJob"
 	},
 	"SpecialPages": {
 		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument",

@@ -27,7 +27,8 @@
 				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
 				"tests/argumentCreationSemanticFixtures.php",
-				"tests/auditArgumentAttachmentSemantic.php"
+				"tests/auditArgumentAttachmentSemantic.php",
+				"src/ArgumentDescendantRefreshJob.php"
 			]
 		},
 		"push": {
@@ -59,7 +60,8 @@
 				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
 				"tests/argumentCreationSemanticFixtures.php",
-				"tests/auditArgumentAttachmentSemantic.php"
+				"tests/auditArgumentAttachmentSemantic.php",
+				"src/ArgumentDescendantRefreshJob.php"
 			]
 		},
 		"workflow_dispatch": {}

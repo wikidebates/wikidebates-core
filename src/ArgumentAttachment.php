@@ -245,7 +245,7 @@ final class ArgumentAttachment {
 				$edit = $api->getResult()->getResultData( [ 'edit' ], [ 'Strip' => 'all' ] );
 				if ( ( $edit['result'] ?? '' ) === 'Success' && (int)( $edit['pageid'] ?? 0 ) === $parentId ) {
 					AutoParentLink::refreshLinkedArgument( $parentTitle, $plan['child']['title'],
-						(int)$plan['child']['revision']->getId(), $type, $parent['config'] );
+						(int)$plan['child']['revision']->getId(), $type, $parent['config'], true );
 					return [ 'status' => 'attached', 'parent' => $parent ];
 				}
 				return [ 'status' => 'edit-refused' ];

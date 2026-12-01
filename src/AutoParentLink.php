@@ -361,14 +361,15 @@ class AutoParentLink {
 	 * Keep normal secondary updates and jobs in place for everything else.
 	 */
 	public static function refreshLinkedArgument(
-		Title $parent, Title $child, int $childRevisionId, string $type, array $config
+		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
+		bool $propagateDescendants = false
 	): void {
 		if ( !NativeSemanticApi::available() ) {
 			return;
 		}
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -381,7 +382,7 @@ class AutoParentLink {
 				return;
 			}
 			ArgumentSemanticRefresh::update( $parent );
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
 				if ( !$revision || $revision->getId() !== $childRevisionId ) {
@@ -391,6 +392,9 @@ class AutoParentLink {
 					ArgumentSemanticRefresh::update( $child );
 				} finally {
 					ArgumentSemanticRefresh::invalidate( $child );
+				}
+				if ( $propagateDescendants ) {
+					ArgumentDescendantRefreshJob::enqueueAfterRefresh( $child, $revision, $config );
 				}
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );

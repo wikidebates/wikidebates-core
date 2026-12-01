@@ -173,8 +173,7 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 	echo 'WD_ATTACHMENT_PAIR_OBSERVATION ' . json_encode( [ 'lang' => $lang, 'role' => $key,
 		'presend' => $before, 'after_jobs' => $after ], JSON_THROW_ON_ERROR ) . "\n";
 	// The pair refresh is the acceptance gate for this first correction.
-	// Descendant observations remain diagnostic until bounded propagation
-	// is designed and tested; never perform a full subtree parse here.
+	// Descendants are explicitly deferred, not reparsed during PRESEND.
 	foreach ( [ 'PRESEND' => $before, 'after jobs' => $after ] as $stage => $state ) {
 		foreach ( [ 'parent_edge', 'child_old_root', 'child_new_root', 'redirected_parent_view',
 			'child_parent_banner', 'child_root_view', 'descendant_old_root', 'descendant_direct_parent' ] as $field ) {
@@ -184,6 +183,11 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 			check( $state['child_new_direct_parent'], 'New direct argument parent persists: ' . $stage );
 		}
 	}
+	check( !$before['descendant_new_root'] && !$before['descendant_root_view'],
+		'Descendant propagation does not run before the response' );
+	check( $after['descendant_new_root'] && $after['descendant_root_view'],
+		'Queued descendant propagation refreshes stored relations and persistent HTML' );
+	check( ( $jobs['wikidebatesArgumentDescendants'] ?? 0 ) === 1, 'Single descendant batch' );
 	$results[] = [
 		'role' => $key,
 		'presend' => $before,
@@ -191,6 +195,70 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 		'jobs' => $jobs,
 	];
 }
+
+// A diamond with more than one batch. The shared leaf must follow BOTH
+// parents; the original root and every source revision remain unchanged.
+$diamond = 'WD attachment diamond root';
+$oldDiamondRoot = 'WD attachment diamond old debate';
+$newDiamondRoot = 'WD attachment diamond new debate';
+$left = 'WD attachment diamond left';
+$right = 'WD attachment diamond right';
+$shared = 'WD attachment diamond shared';
+$extra = array_map( static fn ( int $i ): string => 'WD attachment diamond extra ' . $i, range( 0, 3 ) );
+$baseText = '{{' . $config['argumentTemplate'] . '|' . $summary . '=Diamond fixture}}';
+$texts = [
+	$diamond => $append( $append( $baseText, $left, $roles[2] ), $right, $roles[3] ),
+	$left => $append( $baseText, $shared, $roles[2] ),
+	$right => $append( $baseText, $shared, $roles[3] ),
+	$shared => $baseText,
+];
+foreach ( $extra as $leaf ) {
+	$texts[$diamond] = $append( $texts[$diamond], $leaf, $roles[2] );
+	$texts[$leaf] = $baseText;
+}
+foreach ( $texts as $name => $text ) {
+	fsSave( $name, $text );
+}
+fsFlush();
+fsSave( $oldDiamondRoot, $append( '{{' . $config['debateTemplate'] . '}}', $diamond, $roles[0] ) );
+fsSave( $newDiamondRoot, '{{' . $config['debateTemplate'] . '}}' );
+fsFlush();
+foreach ( $texts as $name => $text ) {
+	fsSave( $name, $text . "\n<!-- Establish old diamond breadcrumb -->" );
+	fsFlush();
+}
+$identities = [];
+foreach ( $texts as $name => $text ) {
+	check( $has( $name, 'parent_debate', $oldDiamondRoot ), 'Old diamond membership is stored: ' . $name );
+	$identities[$name] = $record( $name )->getId();
+	$view( $name );
+}
+fsFlush();
+$parent = $record( $newDiamondRoot );
+$child = $record( $diamond );
+$guard = DeferredUpdates::preventOpportunisticUpdates();
+try {
+	$result = ArgumentAttachment::attach( $context, $parent->getPageId(), $roles[0],
+		$child->getPageId() . ':' . $child->getId(), $token );
+	same( 'attached', $result['status'], 'Attach a genuine multi-batch diamond' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	DeferredUpdates::doUpdates( DeferredUpdates::PRESEND );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	check( $has( $diamond, 'parent_debate', $newDiamondRoot ), 'Diamond root is immediately coherent' );
+	check( !$has( $shared, 'parent_debate', $newDiamondRoot ), 'Shared leaf waits for background work' );
+} finally {
+	ScopedCallback::consume( $guard );
+}
+$counts = fsFlush();
+same( 2, $counts['wikidebatesArgumentDescendants'] ?? 0, 'Seven descendants use two bounded batches' );
+foreach ( $identities as $name => $revisionId ) {
+	same( $revisionId, $record( $name )->getId(), 'No diamond descendant revision changed' );
+	check( $has( $name, 'parent_debate', $oldDiamondRoot ) &&
+		$has( $name, 'parent_debate', $newDiamondRoot ), 'Diamond preserves both roots: ' . $name );
+	check( $link( $view( $name ), $newDiamondRoot ), 'Diamond descendant HTML is coherent: ' . $name );
+}
+fsFlush();
+echo "OK: two-batch diamond attachment, preserved revisions and both debate roots ($lang)\n";
 
 // Simulate a parent whose schema changed after a hypothetical form handoff.
 // This deliberately bypasses the normal FormEdit preflight to reach the

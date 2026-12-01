@@ -63,3 +63,24 @@ this LRU. The revised test instantiates a fresh access object for every simulate
 view, asserts the persistent cache really was warmed, and adds real independent
 HTTP attachment/redirect/view tests in both skins. The original observation was
 not sufficient to establish a stale cache across HTTP requests.
+
+## Bounded descendant propagation prototype
+
+The direct pair test passed independently (408 real HTTP assertions on the prior
+head). On a successful existing-child attachment, enqueue work POSTSEND only if
+the refreshed child's source is not a verified leaf. Use the same public literal
+relation reader as attachment, resolve aliases, plan a reachable DAG and sort
+parent-first (shared nodes once). Each job processes up to five descendants;
+continuations retain only bounded page identities and offsets. Each semantic write
+commits before the next dependent parse. Reuse ArgumentSemanticRefresh for the
+forced SMW update and targeted cache invalidation; no child source revisions,
+no whole-wiki cache invalidation. The new job uses MediaWiki's explicit
+JOB_NO_EXPLICIT_TRX_ROUND flag, unlike a nested save callback.
+
+Limits deliberately match the existing 250-node / 1500-edge verification budget.
+Unsupported dynamic relations, cycles or larger graphs produce a failed job
+rather than an unbounded or silently partial traversal. A changed canonical
+page identity/revision causes a bounded replan (two restarts), never replay of
+old source. This does not claim atomic isolation from ordinary concurrent
+wiki edits or redirect retargeting between batches, nor retroactive repair of
+old attachments. Verify real queue behavior and performance before deployment.
