@@ -219,7 +219,7 @@ try {
 		// before the optional follow-up (or if the editor ignores it).
 		$assertParents = static function ( array $view, array $parents, string $stage ): void {
 			$dom = document( $view['body'] );
-			ensure( $view['status'] === 200, 'Renamed argument renders: ' . $stage );
+			ensure( $view['status'] === 200, 'Renamed argument renders: ' . $stage . '; HTTP ' . $view['status'] );
 			foreach ( $parents as $name ) {
 				ensure( $dom->query( '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument")]//a[@title="' . $name . '"]' )->length > 0,
 					'Renamed argument has parent on first view: ' . $stage . ' / ' . $name );
@@ -227,7 +227,7 @@ try {
 			ensure( !str_contains( $view['body'], 'Argument orphelin' ) &&
 				!str_contains( $view['body'], 'Orphan argument' ), 'No orphan banner: ' . $stage );
 		};
-		$assertParents( request( [ 'title' => $newName ], false, $editor ), array_keys( $before ), 'native move' );
+		$assertParents( request( [ 'title' => str_replace( ' ', '_', $newName ) ], false, $editor ), array_keys( $before ), 'native move' );
 		$dom = document( $move['body'] );
 		$values = formFields( $dom, 'wk-rename-form' );
 		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
@@ -266,7 +266,7 @@ try {
 		$customMove = moveArgument( $customOld, $customNew, $editor, true );
 		ensure( document( $customMove['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 			'No follow-up proposal for a customized label' );
-		$assertParents( request( [ 'title' => $customNew, 'useskin' => 'minerva' ], true, $editor ),
+		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
 		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
 		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation and rename HTTP assertions (' . $lang . ")\n";
