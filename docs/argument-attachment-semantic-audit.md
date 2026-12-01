@@ -103,3 +103,13 @@ The HTTP lab refuses the parent MultiContentSave only inside the marked
 FormEdit POST. It checks the child's successful save, unchanged parent, private
 one-shot notice in Vector and Minerva, rejection of altered/shared URLs and
 explicit retry without a child revision, with and without real SMW in FR/EN.
+
+MediaWiki 1.43.12 PageUpdater::getAtomicSectionUpdate invokes PageSaveComplete
+inside PRESEND, ordinarily after SpecialPageAfterExecute. The initial HTTP
+failure case saved the child and correctly left the parent unchanged, but the
+special-page hook finalized the notice too early. Queue a small PRESEND
+finalizer after the child save's existing update, retaining the validated
+request target until that finalizer executes. MediaWikiEntryPoint commits the
+main transaction, executes PRESEND and saves the session before ActionEntryPoint
+outputs the redirect. Neither manual transaction management nor SMW reads are
+needed to decide whether the source link failed.

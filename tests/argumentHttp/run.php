@@ -128,7 +128,11 @@ function verifyFailedCreation( string $lang, array $editor ): void {
 			revision( $parentName, $editor ) === $parent, 'Only the child was saved on a real link failure: ' . $skin );
 		ensure( $saved['status'] === 303 && ( $destination['recover'] ?? '' ) === (string)$child['revid'] &&
 			( $destination['q'] ?? '' ) === $childName && ( $destination['parent'] ?? '' ) === (string)$parent['pageid'],
-			'Failed creation redirects to the recovery page with the actual saved identity' );
+			'Failed creation redirects to the recovery page with the actual saved identity: ' .
+			json_encode( [ 'status' => $saved['status'], 'destination' => $destination, 'revision' => $child['revid'] ],
+				JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+		ensure( ( $saved['headers']['x-location'][0] ?? '' ) === ( $saved['headers']['location'][0] ?? '' ),
+			'PageForms and MediaWiki agree on the failure redirect' );
 		$warning = '//*[@id="wk-addargument-recovery"]';
 		$unrelated = request( $destination, $mobile, $other );
 		ensure( document( $unrelated['body'] )->query( $warning )->length === 0,

@@ -4,6 +4,7 @@ namespace MediaWiki\Extension\Wikidebates;
 
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -212,15 +213,34 @@ final class ArgumentCreation {
 			return;
 		}
 		$target = self::$activeTarget;
-		$revisionId = self::$failedRevisionId;
 		self::$guards = [];
-		self::$activeTarget = null;
-		self::$failedRevisionId = 0;
 		$out = $special->getOutput();
-		// Leave preview, failed child saves and successful links entirely alone.
-		if ( $target === null || $revisionId === 0 || !$out->getRedirect() ) {
+		// No deferred notice is needed for previews or rejected child saves.
+		if ( $target === null || !$out->getRedirect() ) {
+			self::$activeTarget = null;
+			self::$failedRevisionId = 0;
 			return;
 		}
+
+		// PageUpdater queues PageSaveComplete in PRESEND, after committing
+		// the child revision. SpecialPageAfterExecute generally runs earlier.
+		// Queue behind that update instead of forcing a transaction commit
+		// or examining the eventually consistent semantic store.
+		DeferredUpdates::addCallableUpdate( static function () use ( $special, $target ): void {
+			if ( self::$activeTarget !== $target ) {
+				return;
+			}
+			$revisionId = self::$failedRevisionId;
+			self::$activeTarget = null;
+			self::$failedRevisionId = 0;
+			if ( $revisionId > 0 && $special->getOutput()->getRedirect() ) {
+				self::redirectToRecovery( $special, $target, $revisionId );
+			}
+		}, DeferredUpdates::PRESEND, MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase() );
+	}
+
+	private static function redirectToRecovery( SpecialPage $special, Title $target, int $revisionId ): void {
+		$out = $special->getOutput();
 		$request = $special->getRequest();
 		$params = [
 			'parent' => $request->getInt( self::PARENT ),
@@ -233,7 +253,9 @@ final class ArgumentCreation {
 		$recoveries = $session->get( self::RECOVERY_SESSION_KEY, [] );
 		$recoveries[$revisionId] = $params;
 		$session->set( self::RECOVERY_SESSION_KEY, array_slice( $recoveries, -self::MAX_RECOVERIES, null, true ) );
-		$session->persist();
+		if ( !$session->isPersistent() ) {
+			$session->persist();
+		}
 		$params['recover'] = $revisionId;
 		foreach ( [ 'useskin', 'uselang' ] as $key ) {
 			$value = $request->getText( $key );
