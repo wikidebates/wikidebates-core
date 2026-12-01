@@ -1,0 +1,111 @@
+diff --git a/src/AutoParentLink.php b/src/AutoParentLink.php
+--- a/src/AutoParentLink.php
++++ b/src/AutoParentLink.php
+@@ -9,6 +9,11 @@
+ use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+ use MediaWiki\MediaWikiServices;
+ use MediaWiki\Revision\SlotRecord;
++use MediaWiki\Storage\PreparedUpdate;
++use MediaWiki\Parser\ParserOutput;
++use SMW\DataModel\SemanticData;
++use SMW\Enum;
++use SMW\ParserData;
+ use MediaWiki\Title\Title;
+ use SMW\MediaWiki\Jobs\UpdateJob;
+ use SMW\Services\ServicesFactory;
+@@ -330,13 +335,16 @@
+ 
+ 			$pageUpdater->setContent( SlotRecord::MAIN, $newContent );
+ 			$pageUpdater->addTag( 'argument added' );
++			// LAB ONLY: retain the native update's prepared, revision-bound output.
++			$preparedParent = NativeSemanticApi::available() ? $pageUpdater->prepareUpdate() : null;
+ 			$pageUpdater->saveRevision(
+ 				CommentStoreComment::newUnsavedComment(
+ 					self::buildEditSummary( $type, $childPageName, $config )
+ 				)
+ 			);
+ 			if ( $pageUpdater->wasSuccessful() && $pageUpdater->wasRevisionCreated() ) {
+-				self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
++				self::refreshCreation( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config,
++					$preparedParent, (int)$pageUpdater->getNewRevision()->getId() );
+ 				return;
+ 			}
+ 			$status = $pageUpdater->getStatus();
+@@ -362,14 +370,15 @@
+ 	 * Keep normal secondary updates and jobs in place for everything else.
+ 	 */
+ 	private static function refreshCreation(
+-		Title $parent, Title $child, int $childRevisionId, string $type, array $config
++		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
++		?PreparedUpdate $preparedParent = null, int $parentRevisionId = 0
+ 	): void {
+ 		if ( !NativeSemanticApi::available() ) {
+ 			return;
+ 		}
+ 		$services = MediaWikiServices::getInstance();
+ 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config ): void {
++		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $preparedParent, $parentRevisionId ): void {
+ 			$services = MediaWikiServices::getInstance();
+ 			$lookup = $services->getRevisionLookup();
+ 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
+@@ -381,7 +390,11 @@
+ 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
+ 				return;
+ 			}
+-			self::refreshSemanticData( $parent );
++			if ( $preparedParent !== null && $parentRevision->getId() === $parentRevisionId ) {
++				self::refreshPreparedParentInStudy( $parent, $preparedParent, $parentRevisionId );
++			} else {
++				self::refreshSemanticData( $parent );
++			}
+ 			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
+ 				$services = MediaWikiServices::getInstance();
+ 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
+@@ -402,6 +415,46 @@
+ 		}, DeferredUpdates::PRESEND, $db );
+ 	}
+ 
++	/**
++	 * LAB ONLY. Model UpdateJob's store path without its ContentParser call.
++	 * ParserData::updateStore is explicitly private to SMW. Never deploy this
++	 * experiment as-is; compare it before choosing a supported integration.
++	 */
++	private static function refreshPreparedParentInStudy(
++		Title $title, PreparedUpdate $prepared, int $revisionId
++	): void {
++		$services = MediaWikiServices::getInstance();
++		if ( $prepared->getRevision()->getId() !== $revisionId ) {
++			throw new \RuntimeException( 'Prepared update does not identify the committed revision' );
++		}
++		$output = $prepared->getCanonicalParserOutput();
++		$data = $output->getExtensionData( ParserData::DATA_ID );
++		if ( !$data instanceof SemanticData || $data->isEmpty() ||
++			!$data->getSubject()->getTitle()?->equals( $title ) ) {
++			throw new \RuntimeException( 'No complete prepared semantic data for the exact parent' );
++		}
++		// Preserve extension data, options, ordered values and subobjects;
++		// the job's semanticData serializer alone does not carry all of them.
++		// Do not mutate the output still held by MediaWiki's own LinksUpdate.
++		$codec = $services->getJsonCodec();
++		$data = $codec->deserialize( $codec->serialize( $data ), SemanticData::class );
++		$factory = ServicesFactory::getInstance();
++		$factory->getStore()->clear();
++		$parserData = $factory->getParserDataFactory()->newParserData( $title, new ParserOutput() );
++		$parserData->setSemanticData( $data );
++		$parserData->setOrigin( [ 'UpdateJob', __METHOD__ ] );
++		$parserData->setOption( Enum::OPT_SUSPEND_PURGE, null );
++		$parserData->setOption( ParserData::OPT_FORCED_UPDATE, true );
++		$parserData->setOption( ParserData::OPT_CHANGE_PROP_UPDATE, null );
++		$parserData->setOption( ParserData::OPT_CREATE_UPDATE_JOB, false );
++		$data->setOption( Enum::FORCED_UPDATE, wfTimestamp( TS_UNIX ) );
++		$data->setOption( SemanticData::OPT_LAST_MODIFIED, wfTimestamp( TS_UNIX ) );
++		$data->setOption( Enum::PURGE_ASSOC_PARSERCACHE, false );
++		if ( !$parserData->updateStore() ) {
++			throw new \RuntimeException( 'Prepared parent study failed to write semantic data' );
++		}
++	}
++
+ 	private static function refreshSemanticData( Title $title ): void {
+ 		$factory = ServicesFactory::getInstance();
+ 		$factory->getStore()->clear();
