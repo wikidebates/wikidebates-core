@@ -127,6 +127,19 @@ function fsAssertNoRetiredNumberFields(array $snapshot, string $where): void {
 	}
 }
 
+/** Semantic fields removed from the pro/con web reference sections. */
+function fsRetiredSideAuthorKeys(): array {
+	return array_fill_keys(['Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'], true);
+}
+
+function fsAssertNoRetiredSideAuthors(array $snapshot, string $where): void {
+	same([], array_intersect_key($snapshot['properties'], fsRetiredSideAuthorKeys()),
+		'No retired side author fields: ' . $where);
+	foreach ($snapshot['subobjects'] as $name => $child) {
+		fsAssertNoRetiredSideAuthors($child, $where . '/' . $name);
+	}
+}
+
 function fsAssertNoRetiredMapFields(array $snapshot, string $where): void {
 	same([], array_intersect_key($snapshot['properties'], fsRetiredMapKeys()),
 		'No retired map fields: ' . $where);

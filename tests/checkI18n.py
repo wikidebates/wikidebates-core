@@ -33,7 +33,8 @@ entries = {f'{component}.{section}.{key}': entry
 for kind in ('Debate', 'Argument'):
 	retired = kind + '.categories.creation_date_missing'
 	assert retired not in entries and retired not in names['rendering'], 'Retired category: ' + retired
-for retired in ('Debate.props.debate_number', 'Argument.props.debate_number', 'Argument.props.arg_number'):
+for retired in ('Debate.props.debate_number', 'Argument.props.debate_number', 'Argument.props.arg_number',
+	'Debate.props.author_pro', 'Debate.props.author_con'):
 	assert retired not in entries and retired not in names['rendering'], 'Retired semantic property: ' + retired
 # A retired number property must not reappear in production code or catalogues.
 retired_pattern = re.compile(r"arg_number|debate_number|argument[_ -]number|debate[_ -]number|numéro[_ ](?:d['’]argument|de[_ ]débat)", re.I)

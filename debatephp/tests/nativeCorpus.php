@@ -174,6 +174,28 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
 	return;
 }
 
+// Exercise the retired annotations independently of the frozen historical corpus.
+if ($root === realpath(dirname(__DIR__, 2))) {
+	foreach (['fr', 'en'] as $lang) {
+		$case = ['title' => 'Author retirement test', 'lang' => $lang, 'args' => [
+			'lang' => $lang,
+			'pro-webliography' => 'Pro page⟬Site⟬https://example.test/pro⟬Pro Person, Other Pro⟬2026⟬⟭',
+			'con-webliography' => 'Con page⟬Site⟬https://example.test/con⟬Con Person⟬2026⟬⟭',
+			'webliography' => 'Neutral page⟬Site⟬https://example.test/neutral⟬Neutral Person, Other Neutral⟬2026⟬⟭'
+		]];
+		$result = nativeRender($case, DebateRenderer::class);
+		$properties = $result['set'][0] ?? [];
+		$retired = array_fill_keys(['Auteur pour', 'Auteur contre', 'Pro author', 'Con author'], true);
+		if (array_intersect_key($properties, $retired) !== []
+			|| ($properties[$lang === 'fr' ? 'Auteur' : 'Author'] ?? null) !== ['Neutral Person', 'Other Neutral']
+			|| !str_contains($result['text'], 'Pro Person, Other Pro')
+			|| !str_contains($result['text'], 'Con Person')
+			|| !str_contains($result['text'], 'Neutral Person, Other Neutral')) {
+			throw new LogicException('Side author retirement changed visible references or retained semantic data: ' . $lang);
+		}
+	}
+}
+
 $output = [];
 $cases = nativeCorpus();
 $retiredMapNames = array_fill_keys([

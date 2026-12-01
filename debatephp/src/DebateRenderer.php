@@ -613,20 +613,12 @@ class DebateRenderer {
 			$out[] = (', ' . $date);
 		}
 		$this->renderReferenceItemBanners($item['warnings'], $pv, $lang, $categories, $out);
-		if (($authors !== '')) {
-			$propKey = 'author';
-			if (($side === 'pro')) {
-				$propKey = 'author_pro';
-			}
-			else {
-				if (($side === 'con')) {
-					$propKey = 'author_con';
-				}
-			}
+		// Only neutral web references retain the generic semantic author property.
+		if ($authors !== '' && $side !== 'pro' && $side !== 'con') {
 			foreach (explode(',', $authors) as $a) {
 				$a = trim($a, NativeText::ASCII_WHITESPACE);
-				if (($a !== '')) {
-					SemanticProperties::add($smwPending, $this->smwProp($lang, $propKey), $a, true);
+				if ($a !== '') {
+					SemanticProperties::add($smwPending, $this->smwProp($lang, 'author'), $a, true);
 				}
 			}
 		}

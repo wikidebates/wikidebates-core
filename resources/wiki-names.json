@@ -393,14 +393,6 @@
 			"fr": "Auteur",
 			"en": "Author"
 		},
-		"Debate.props.author_pro": {
-			"fr": "Auteur pour",
-			"en": "Pro author"
-		},
-		"Debate.props.author_con": {
-			"fr": "Auteur contre",
-			"en": "Con author"
-		},
 		"Debate.props.website_name": {
 			"fr": "Nom de site Internet",
 			"en": "Website name"
