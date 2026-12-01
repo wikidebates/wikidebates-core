@@ -8,6 +8,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\EditPage\EditPage;
+use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Request\DerivativeRequest;
@@ -24,6 +25,31 @@ final class ArgumentRename {
 	private const MAX_ALIASES = 100;
 	private const MAX_PARENTS = 200;
 	private const TTL = 1800;
+
+	/** Native move hook: also covers moves with no eligible displayed titles. */
+	public static function onPageMoveCompleting( $old, $new, $user, $pageid, $redirid, $reason, $revision ): void {
+		if ( !NativeSemanticApi::available() || $old->getNamespace() !== NS_MAIN ||
+			$new->getNamespace() !== NS_MAIN ) {
+			return;
+		}
+		$config = self::config();
+		if ( $config === null ) {
+			return;
+		}
+		$content = $revision->getContent( SlotRecord::MAIN );
+		if ( !$content instanceof WikitextContent || $content->isRedirect() ) {
+			return;
+		}
+		$root = TemplateSyntax::parse( $content->getText() );
+		if ( !$root || $root['start'] !== 0 || $root['name'] !== $config['argumentTemplate'] ) {
+			return;
+		}
+		$child = Title::newFromLinkTarget( $new );
+		$sources = $redirid ? [
+			[ 'title' => Title::newFromLinkTarget( $old ), 'id' => (int)$redirid, 'revision' => null ],
+		] : [];
+		ArgumentSemanticRefresh::afterRename( $child, (int)$pageid, $sources );
+	}
 
 	public static function onSpecialMovepageAfterMove( $movePage, Title $oldTitle, Title $newTitle ): void {
 		$context = $movePage->getContext();
@@ -323,15 +349,27 @@ final class ArgumentRename {
 			return $result;
 		}
 		// Internal ApiMain calls do not run the external API exception handler.
-		// Expected refusals return false from save(). Unexpected exceptions must
+		// Expected refusals return null from save(). Unexpected exceptions must
 		// reach MediaWiki's entry point, which rolls back open transactions and
 		// logs the original exception. Returning a partial-success report here
 		// would instead attempt to commit a potentially broken transaction.
+		$sources = [];
 		foreach ( $selected as $id => $snapshot ) {
-			if ( self::save( $context, $id, $snapshot, $proposal, $config ) ) {
+			$revisionId = self::save( $context, $id, $snapshot, $proposal, $config );
+			if ( $revisionId !== null ) {
 				$result['updated']++;
 				$result['skipped']--;
+				$sources[] = [
+					'title' => Title::newFromText( $snapshot['title'] ),
+					'id' => $id,
+					'revision' => $revisionId,
+				];
 			}
+		}
+		if ( $sources ) {
+			ArgumentSemanticRefresh::afterRename(
+				ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
+			);
 		}
 		return $result;
 	}
@@ -375,10 +413,10 @@ final class ArgumentRename {
 	/** Standard edit API: no bypass of protection, filters, blocks or cache invalidation. */
 	private static function save(
 		IContextSource $context, int $id, array $snapshot, array $proposal, array $config
-	): bool {
+	): ?int {
 		$plan = self::freshPlan( $context, $id, $snapshot, $proposal, $config );
 		if ( $plan === null ) {
-			return false;
+			return null;
 		}
 		$services = MediaWikiServices::getInstance();
 		$title = $plan['title'];
@@ -417,10 +455,11 @@ final class ArgumentRename {
 			$api = new ApiMain( $editContext, true, true );
 			$api->execute();
 			$edit = $api->getResult()->getResultData( [ 'edit' ], [ 'Strip' => 'all' ] );
+			$revisionId = (int)( $edit['newrevid'] ?? 0 );
 			return ( $edit['result'] ?? '' ) === 'Success' && (int)( $edit['pageid'] ?? 0 ) === $id &&
-				(int)( $edit['newrevid'] ?? 0 ) > 0;
+				$revisionId > 0 ? $revisionId : null;
 		} catch ( ApiUsageException $e ) {
-			return false;
+			return null;
 		} finally {
 			$wgTitle = $oldTitle;
 			$wgRequest = $oldRequest;
