@@ -1,0 +1,8 @@
+.wk-move-title-enabled > .mw-widget-namespaceInputWidget,
+.wk-move-title-enabled > .wk-move-title {
+	vertical-align: top;
+}
+
+.wk-move-title > textarea.oo-ui-inputWidget-input {
+	overflow-wrap: anywhere;
+}

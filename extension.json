@@ -637,6 +637,20 @@
 				"features/addArgument.css"
 			]
 		},
+		"ext.wikidebates.moveTitle": {
+			"scripts": [
+				"features/moveTitle.js"
+			],
+			"styles": [
+				"features/moveTitle.css"
+			],
+			"dependencies": [
+				"mediawiki.misc-authed-ooui"
+			],
+			"messages": [
+				"newtitle"
+			]
+		},
 		"ext.wikidebates.argumentRename.styles": {
 			"styles": [
 				"features/argumentRename.css"

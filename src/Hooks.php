@@ -18,6 +18,10 @@ class Hooks {
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
 		) );
 		Seo\Metadata::beforePageDisplay( $out );
+		if ( $out->getTitle()?->isSpecial( 'Movepage' ) ) {
+			$out->addModules( 'ext.wikidebates.moveTitle' );
+		}
+
 		$skinName = $skin->getSkinName();
 
 		if ( in_array( $skinName, [ 'minerva', 'minervaneue', 'minervaNeue' ], true ) ) {
