@@ -44,10 +44,29 @@ class PlanLuaArchive extends Maintenance {
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$findPage = static function(int $namespace, string $dbkey) use ($db) {
 			return $db->newSelectQueryBuilder()
-				->select(['page_id', 'page_namespace', 'page_title', 'page_latest', 'page_content_model', 'rev_sha1'])
+				->select(['page_id', 'page_namespace', 'page_title', 'page_latest', 'rev_sha1'])
 				->from('page')->leftJoin('revision', null, 'rev_id = page_latest')
 				->where(['page_namespace' => $namespace, 'page_title' => $dbkey])
 				->caller(__METHOD__)->fetchRow();
+		};
+		// Use persisted slot metadata, not page_content_model (a denormalized
+		// field that may be NULL on old pages and is refreshed by a move).
+		$slotSignature = static function(int $revision) use ($db): array {
+			$slots = [];
+			$rows = $db->newSelectQueryBuilder()
+				->select(['role_name', 'slot_content_id', 'model_name', 'content_sha1'])
+				->from('slots')->join('slot_roles', null, 'role_id = slot_role_id')
+				->join('content', null, 'content_id = slot_content_id')
+				->join('content_models', null, 'model_id = content_model')
+				->where(['slot_revision_id' => $revision])->orderBy('role_name')
+				->caller(__METHOD__)->fetchResultSet();
+			foreach ($rows as $slot) {
+				$slots[] = [
+					'role' => $slot->role_name, 'content_id' => (int)$slot->slot_content_id,
+					'model' => $slot->model_name, 'sha1' => $slot->content_sha1
+				];
+			}
+			return $slots;
 		};
 		if ($this->hasOption('verify')) {
 			$raw = file_get_contents($this->getOption('verify'));
@@ -67,8 +86,9 @@ class PlanLuaArchive extends Maintenance {
 					->where(['rev_id' => $move['revision_id']])->caller(__METHOD__)->fetchField();
 				if ($source || !$destination || (int)$destination->page_id !== $move['page_id'] ||
 					(int)$revision !== $move['page_id'] ||
-					$destination->page_content_model !== $move['model'] ||
-					$destination->rev_sha1 !== $move['sha1']) {
+					($move['sha1'] !== '' && $destination->rev_sha1 !== $move['sha1']) ||
+					$slotSignature((int)$destination->page_latest) !== $move['slots'] ||
+					$slotSignature($move['revision_id']) !== $move['slots']) {
 					$this->error('Verification failed: ' . $move['source'] . ' -> ' . $move['destination']);
 					$errors++;
 				}
@@ -87,7 +107,7 @@ class PlanLuaArchive extends Maintenance {
 		}
 
 		$rows = $db->newSelectQueryBuilder()
-			->select(['page_id', 'page_namespace', 'page_title', 'page_latest', 'page_content_model', 'rev_sha1'])
+			->select(['page_id', 'page_namespace', 'page_title', 'page_latest', 'rev_sha1'])
 			->from('page')->leftJoin('revision', null, 'rev_id = page_latest')
 			->where(['page_namespace' => [828, 829]])->orderBy(['page_namespace', 'page_title'])
 			->caller(__METHOD__)->fetchResultSet();
@@ -98,7 +118,12 @@ class PlanLuaArchive extends Maintenance {
 			$destinationNamespace = $namespace === 828 ? 3200 : 3201;
 			$source = Title::makeTitleSafe($namespace, $row->page_title);
 			$destination = Title::makeTitleSafe($destinationNamespace, 'Module:' . $row->page_title);
-			if (!$source || !$destination || !$row->page_latest || $row->rev_sha1 === null ||
+			$slots = $slotSignature((int)$row->page_latest);
+			if (!$source || !$destination || $source->getNamespace() !== $namespace ||
+				$source->getDBkey() !== $row->page_title ||
+				$destination->getNamespace() !== $destinationNamespace ||
+				$destination->getDBkey() !== 'Module:' . $row->page_title ||
+				!$row->page_latest || $row->rev_sha1 === null || !in_array('main', array_column($slots, 'role'), true) ||
 				$findPage($destinationNamespace, $destination->getDBkey())) {
 				$this->error('Invalid source/destination, missing revision or collision: ' . $namespace . ':' . $row->page_title);
 				$errors++;
@@ -112,7 +137,7 @@ class PlanLuaArchive extends Maintenance {
 			}
 			$moves[] = [
 				'page_id' => (int)$row->page_id, 'revision_id' => (int)$row->page_latest,
-				'model' => $row->page_content_model, 'sha1' => $row->rev_sha1,
+				'slots' => $slots, 'sha1' => $row->rev_sha1,
 				'source_namespace' => $namespace, 'source_dbkey' => $source->getDBkey(),
 				'destination_namespace' => $destinationNamespace, 'destination_dbkey' => $destination->getDBkey(),
 				'source' => $source->getPrefixedText(), 'destination' => $destination->getPrefixedText()
