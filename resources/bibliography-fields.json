@@ -19,8 +19,7 @@
 		},
 		"fields": {
 			"authors": [
-				"auteurs",
-				"auteur"
+				"auteurs"
 			],
 			"article": [
 				"article"
@@ -64,36 +63,26 @@
 			"bibliographical reference": "bibliography",
 			"pro bibliographical reference": "bibliography",
 			"con bibliographical reference": "bibliography",
-			"bibliographical reference pro": "bibliography",
-			"bibliographical reference con": "bibliography",
-			"bibliographic reference": "bibliography",
-			"pro bibliographic reference": "bibliography",
-			"con bibliographic reference": "bibliography",
-			"quote": "quote",
-			"quotation": "quote",
-			"citation": "quote"
+			"quote": "quote"
 		},
 		"fields": {
 			"authors": [
-				"authors",
-				"author"
+				"authors"
 			],
 			"article": [
 				"article"
 			],
 			"work": [
-				"work",
-				"book"
+				"work"
 			],
 			"volume": [
 				"volume"
 			],
 			"number": [
-				"number"
+				"issue"
 			],
 			"publisher": [
-				"publisher",
-				"edition"
+				"publisher"
 			],
 			"place": [
 				"place"

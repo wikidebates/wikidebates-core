@@ -298,3 +298,58 @@ $flush();
 same( $after->getId(), $record( $parent )->getId(), 'Repeated special-page POST is idempotent' );
 
 echo "OK: real PageForms creation, concurrent title protection and unified special-page dispatch ($language)\n";
+
+// Exercise the actual fork's embedded multiple-template bibliography fields.
+// The contract below comes from Wikidebia's four canonical FR/EN structures.
+$bibliographyConfig = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor::config( $language );
+$referenceForm = 'WD bibliography form';
+$referenceRoot = $config['argumentTemplate'];
+$quoteSlot = $language === 'fr' ? 'citations' : 'quotes';
+$referenceSlot = $language === 'fr' ? 'références-bibliographiques' : 'bibliography';
+$quoteTemplate = $language === 'fr' ? 'Citation' : 'Quote';
+$referenceTemplate = $language === 'fr' ? 'Référence bibliographique' : 'Bibliographical reference';
+$quoteTextField = $language === 'fr' ? 'citation' : 'quote';
+$referenceFields = array_map( static fn ( array $names ): string => $names[0], $bibliographyConfig['fields'] );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $quoteTemplate ), '<includeonly>{{{' . $quoteTextField . '|}}}</includeonly>' );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $referenceTemplate ), '<includeonly>{{{' . $referenceFields['work'] . '|}}}</includeonly>' );
+$formDefinition = '{{{for template|' . $referenceRoot . "}}}\n" .
+	'{{{field|' . $quoteSlot . "|holds template}}}\n" .
+	'{{{field|' . $referenceSlot . "|holds template}}}\n{{{end template}}}\n";
+foreach ( [ $quoteTemplate => $quoteSlot, $referenceTemplate => $referenceSlot ] as $innerTemplate => $slot ) {
+	$formDefinition .= '{{{for template|' . $innerTemplate . '|multiple|embed in field=' . $referenceRoot . '[' . $slot . "]}}}\n";
+	foreach ( array_values( $referenceFields ) as $fieldName ) {
+		$formDefinition .= '{{{field|' . $fieldName . "|input type=text}}}\n";
+	}
+	$formDefinition .= "{{{end template}}}\n";
+}
+$formDefinition .= '{{{standard input|save}}}';
+$save( Title::makeTitleSafe( PF_NS_FORM, $referenceForm ), $formDefinition );
+$referencePage = Title::newFromText( 'WD bibliography example' );
+$workField = $referenceFields['work'];
+$save( $referencePage, '{{' . $referenceRoot . '|' . $quoteSlot . '={{' . $quoteTemplate . '|' .
+	$quoteTextField . '=Test|' . $workField . '=Existing work}}|' . $referenceSlot . '={{' .
+	$referenceTemplate . '|' . $workField . '=Existing work}}}}' );
+$flush();
+$referenceOutput = $dispatch( [ 'form' => $referenceForm, 'target' => $referencePage->getText() ] );
+$referenceDom = new \DOMDocument();
+@$referenceDom->loadHTML( '<?xml encoding="UTF-8">' . $referenceOutput['html'] );
+$referenceXPath = new \DOMXPath( $referenceDom );
+foreach ( [ $quoteTemplate, $referenceTemplate ] as $innerTemplate ) {
+	$referenceInputs = [];
+	foreach ( $referenceXPath->query( '//form[@id="pfForm"]//input[@name]' ) as $node ) {
+		$name = $node->getAttribute( 'name' );
+		if ( preg_match( '/^' . preg_quote( $innerTemplate, '/' ) . '\[([0-9]+a)\]\[([^\]]+)\]$/u', $name, $parts ) ) {
+			$referenceInputs[$parts[2]] = $node;
+		}
+	}
+	foreach ( $referenceFields as $fieldName ) {
+		check( isset( $referenceInputs[$fieldName] ), "Actual PF field name: $innerTemplate / $fieldName" );
+	}
+	same( 'Existing work', $referenceInputs[$workField]->getAttribute( 'value' ), 'Existing embedded field retained' );
+}
+$referenceSkin = new class( [ 'name' => 'vector-2022' ] ) extends \Skin {
+	public function outputPage() {}
+};
+\MediaWiki\Extension\Wikidebates\Bibliography\BibliographyHooks::onBeforePageDisplay( $context->getOutput(), $referenceSkin );
+check( in_array( 'ext.wikidebates.bibliography', $context->getOutput()->getModules(), true ), 'FormEdit loads bibliography module' );
+echo "OK: real PageForms embedded canonical bibliographic fields ($language)\n";

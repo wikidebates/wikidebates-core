@@ -43,17 +43,17 @@ $save = static function ( Title $title, string $text ) use ( $factory, $user, $l
 };
 
 $debate = $language === 'fr' ?
-	'{{Débat|bibliographie-pour={{Référence bibliographique pour|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|date=1960|page=12}}}}' :
-	'{{Debate|pro-bibliography={{Pro bibliographical reference|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|date=1960|page=12}}}}';
+	'{{Débat|bibliographie-pour={{Référence bibliographique pour|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|numéro=7|date=1960|page=12}}}}' :
+	'{{Debate|pro-bibliography={{Pro bibliographical reference|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|issue=7|date=1960|page=12}}}}';
 $quote = $language === 'fr' ?
-	'{{Argument|citations={{Citation|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|date=1960|page=40|citation=SECRET TEST}}}}' :
-	'{{Argument|quotes={{Quote|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|date=1960|page=40|quote=SECRET TEST}}}}';
+	'{{Argument|citations={{Citation|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=PUF|numéro=7|date=1960|page=40|citation=SECRET TEST}}}}' :
+	'{{Argument|quotes={{Quote|authors=Émile Durkheim|work=Le Suicide|publisher=PUF|issue=7|date=1960|page=40|quote=SECRET TEST}}}}';
 
 $firstTitle = Title::newFromText( 'WD bibliography first' );
 $secondTitle = Title::newFromText( 'WD bibliography second' );
 $first = $save( $firstTitle, $debate );
 $second = $save( $secondTitle, $quote );
-$expected = [ [ 'authors' => 'Émile Durkheim', 'work' => 'Le Suicide', 'publisher' => 'PUF', 'date' => '1960' ] ];
+$expected = [ [ 'authors' => 'Émile Durkheim', 'work' => 'Le Suicide', 'number' => '7', 'publisher' => 'PUF', 'date' => '1960' ] ];
 same( $expected, ReferenceIndex::search( 'emile suic', 'work', $user ),
 	'Automatic post-save indexing, accent-insensitive search and cross-page deduplication' );
 same( [], ReferenceIndex::search( 'SECRET TEST', 'work', $user ), 'Quote contents never searchable' );

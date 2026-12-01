@@ -5,11 +5,11 @@ const { environment } = require( './fixture.cjs' );
 
 function row( template, index, language, value = '' ) {
 	const names = language === 'fr' ?
-		[ 'ouvrage', 'auteurs', 'édition', 'date', 'page', 'citation' ] :
-		[ 'work', 'authors', 'publisher', 'date', 'page', 'quote' ];
+		[ 'ouvrage', 'auteurs', 'édition', 'date', 'page', 'citation', 'numéro', 'localisation', 'avertissements' ] :
+		[ 'work', 'authors', 'publisher', 'date', 'page', 'quote', 'issue', 'location', 'warnings' ];
 	return '<div class="multipleTemplateInstance">' + names.map( ( name, i ) =>
 		'<input type="text" name="' + template + '[' + index + '][' + name + ']" value="' +
-		( i === 4 ? '42' : i === 5 ? 'Do not change' : i === 1 ? value : '' ) + '">'
+		( i === 4 ? '42' : i === 5 ? 'Do not change' : i === 7 ? 'Chapter' : i === 8 ? 'Warning' : i === 1 ? value : '' ) + '">'
 	).join( '' ) + '</div>';
 }
 
@@ -60,7 +60,7 @@ async function setup( t, language ) {
 	return { ...env, template, rows, fields, timers, calls, type, fireTimer, reply };
 }
 
-const candidate = { work: 'Économie', authors: 'Ada', publisher: 'Press', date: '2020' };
+const candidate = { work: 'Économie', authors: 'Ada', publisher: 'Press', date: '2020', number: 'IV' };
 
 test( 'FR: stale requests cannot populate suggestions; selection updates only current instance', async ( t ) => {
 	const env = await setup( t, 'fr' );
@@ -83,7 +83,7 @@ test( 'FR: stale requests cannot populate suggestions; selection updates only cu
 	let changes = 0;
 	first[ 1 ].addEventListener( 'change', () => changes++ );
 	suggestion.click();
-	assert.deepEqual( first.map( ( node ) => node.value ), [ 'Économie', 'Ada', 'Press', '2020', '42', 'Do not change' ] );
+	assert.deepEqual( first.map( ( node ) => node.value ), [ 'Économie', 'Ada', 'Press', '2020', '42', 'Do not change', 'IV', 'Chapter', 'Warning' ] );
 	assert.equal( second[ 1 ].value, 'Existing author' );
 	assert.equal( changes, 1 );
 	assert.equal( timers.size, 0, 'No recursive request after filling fields' );
@@ -117,5 +117,8 @@ test( 'EN: keyboard selection, explicit confirmation and dynamic Page Forms inst
 	reply( 1, candidate );
 	window.document.querySelector( '.wk-bibliography-option' ).click();
 	assert.equal( third[ 1 ].value, 'Ada' );
+	assert.equal( third[ 6 ].value, 'IV', 'Canonical English issue field' );
+	assert.equal( third[ 7 ].value, 'Chapter' );
+	assert.equal( third[ 8 ].value, 'Warning' );
 	assert.equal( calls.length, 2 );
 } );

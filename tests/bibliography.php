@@ -30,7 +30,52 @@ same( [], ReferenceExtractor::extract( '{{Argument|citations={{Citation|auteurs=
 	'Untitled sources are not suggestions' );
 $en = ReferenceExtractor::extract( '{{Argument|quotes={{Quote|authors=Ada|work=Book|publisher=Press|date=2000|page=12|link=https://example.test/a#page=12|quote=secret}}}}', 'en' );
 same( [ 'authors' => 'Ada', 'work' => 'Book', 'publisher' => 'Press', 'date' => '2000' ], $en[0]['fields'],
-	'English candidate mapping and passage links not copied' );
+	'English canonical mapping and passage links not copied' );
+
+// The normative Wikidebia structures define these five lists and four
+// template names in each language. English uses issue, not number.
+foreach ( [
+	'fr' => [
+		'Débat', 'bibliographie-pour', 'bibliographie-contre', 'bibliographie-ni-pour-ni-contre',
+		'références-bibliographiques', 'citations',
+		'Référence bibliographique pour', 'Référence bibliographique contre', 'Référence bibliographique', 'Citation',
+		'auteurs=Ada|article=Article|ouvrage=Revue|volume=IV|numéro=2|édition=Press|lieu=Paris|date=2020',
+		'page=12|localisation=Chapitre I|avertissements=Ne pas copier',
+		'citation=Ne pas copier',
+	],
+	'en' => [
+		'Debate', 'pro-bibliography', 'con-bibliography', 'bibliography',
+		'bibliography', 'quotes',
+		'Pro bibliographical reference', 'Con bibliographical reference', 'Bibliographical reference', 'Quote',
+		'authors=Ada|article=Article|work=Revue|volume=IV|issue=2|publisher=Press|place=Paris|date=2020',
+		'page=12|location=Chapter I|warnings=Do not copy',
+		'quote=Do not copy',
+	],
+] as $language => $schema ) {
+	[ $root, $pro, $con, $neutral, $biblio, $quotes,
+		$proTemplate, $conTemplate, $biblioTemplate, $quoteTemplate,
+		$metadata, $locators, $excerpt ] = $schema;
+	$expected = [
+		'authors' => 'Ada', 'article' => 'Article', 'work' => 'Revue',
+		'volume' => 'IV', 'number' => '2', 'publisher' => 'Press',
+		'place' => 'Paris', 'date' => '2020',
+	];
+	foreach ( [
+		[ $root, $pro, $proTemplate ],
+		[ $root, $con, $conTemplate ],
+		[ $root, $neutral, $biblioTemplate ],
+		[ 'Argument', $biblio, $biblioTemplate ],
+		[ 'Argument', $quotes, $quoteTemplate ],
+	] as [ $outer, $slot, $inner ] ) {
+		$input = '{{' . $outer . '|' . $slot . '={{' . $inner . '|' .
+			$metadata . '|' . $locators . ( $inner === $quoteTemplate ? '|' . $excerpt : '' ) . '}}}}';
+		$found = ReferenceExtractor::extract( $input, $language );
+		same( [ $expected ], array_column( $found, 'fields' ), "$language canonical $outer/$slot" );
+	}
+}
+same( [], ReferenceExtractor::extract( '{{Argument|quotes={{Quote|Work=Not a recognized parameter}}}}', 'en' ),
+	'Parameter names are case-sensitive' );
+
 $fixture = json_decode( file_get_contents( __DIR__ . '/../debatephp/tests/fixtures/pages.json' ), true, 512, JSON_THROW_ON_ERROR );
 $real = [];
 foreach ( $fixture as $page ) {

@@ -39,7 +39,7 @@
 		if ( !match || !Object.prototype.hasOwnProperty.call( config.templates, normalizeName( match[ 1 ] ) ) ) {
 			return null;
 		}
-		const field = aliases.get( normalizeName( match[ 3 ] ) );
+		const field = aliases.get( match[ 3 ].trim() );
 		return field ? {
 			field,
 			prefix: match[ 1 ] + match[ 2 ],

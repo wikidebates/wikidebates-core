@@ -9,11 +9,13 @@ confirmation avant de remplacer des champs non vides. Les champs restent
 éditables ; un échec de recherche n'empêche jamais une saisie manuelle.
 
 Le mapping est partagé entre PHP et JavaScript dans
-`resources/bibliography-fields.json`. Les champs FR de la bibliographie sont
-issus du snapshot historique du wiki. Les listes de citations et les noms
-anglais restent à confirmer par lecture des formulaires et modèles actuels en
-production avant de fusionner la PR. Les exemples EN sont des fixtures
-synthétiques, pas une capture du wiki EN. Aucun nouveau champ ISBN/DOI n'est
+`resources/bibliography-fields.json`. Les quatre structures FR/EN sont définies dans le document normatif
+[structures_mediawiki_wikidebia.md](https://github.com/wikidebates/wikidebia-project/blob/8f73f3dbbe63ee02ab752e714d8be2ac1753fd3c/norms/normative_reference/01_normes/structures_mediawiki_wikidebia.md)
+(§ 3–6). Le champ `numéro` se mappe sur `issue` en anglais ; les noms
+exacts des sous-modèles et des champs sont partagés par les extracteurs et
+l'interface. Les tests emploient ces structures et le snapshot FR historique.
+Les définitions des formulaires en production ne sont pas incluses dans ce
+contrat de wikicode. Aucun nouveau champ ISBN/DOI n'est
 inventé. Les valeurs dynamiques, liens internes et autres syntaxes complexes
 ne sont pas réutilisées par le premier extracteur.
 
@@ -56,7 +58,7 @@ MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/bibliographyMediaWiki.php fr
 MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/bibliographyMediaWiki.php en
 ```
 
-Avant déploiement, vérifier les noms de modèles/paramètres FR et EN,
-les instances Page Forms ajoutées dynamiquement, les formulaires réels
+Avant déploiement, vérifier les instances Page Forms ajoutées dynamiquement,
+les formulaires réels
 de débats et arguments sous Vector et Minerva, puis le cycle
 édition/suppression/restauration/masquage et le temps des recherches MariaDB.

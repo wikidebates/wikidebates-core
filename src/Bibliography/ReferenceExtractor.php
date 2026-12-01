@@ -31,7 +31,7 @@ final class ReferenceExtractor {
 			if ( $equals === null ) {
 				continue;
 			}
-			$key = self::name( substr( $part, 0, $equals ) );
+			$key = trim( substr( $part, 0, $equals ) );
 			// MediaWiki uses the last occurrence of a named parameter.
 			$result[$key] = trim( substr( $part, $equals + 1 ) );
 		}
