@@ -55,3 +55,11 @@ new child revision. The test now requires the parent edge, child membership
 before redirect and after ordinary jobs. Descendant propagation remains a
 separate bounded asynchronous design problem; do not mistake the pair fix for
 a complete graph fix or restore the retired broad semantic-cache purge hook.
+
+The first pair test exposed a limitation of the single-process audit: core
+ParserOutputAccess retains its last ten ParserOutput objects by revision in a
+private request-local LRU. A purge of the persistent ParserCache does not clear
+this LRU. The revised test instantiates a fresh access object for every simulated
+view, asserts the persistent cache really was warmed, and adds real independent
+HTTP attachment/redirect/view tests in both skins. The original observation was
+not sufficient to establish a stale cache across HTTP requests.

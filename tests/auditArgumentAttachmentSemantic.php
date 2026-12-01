@@ -21,6 +21,8 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentAttachment;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Logger\LoggerFactory;
+use MediaWiki\Page\ParserOutputAccess;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Request\FauxRequest;
 use MediaWiki\Revision\SlotRecord;
@@ -49,8 +51,24 @@ $append = static function ( string $text, string $child, string $role ) use ( $c
 	return $plan['text'];
 };
 $view = static function ( string $name ) use ( $services ): array {
-	$out = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $name ) )
-		->getParserOutput( ParserOptions::newFromAnon() );
+	// MediaWiki 1.43's ParserOutputAccess has a request-local LRU keyed by
+	// revision, which intentionally survives a same-request ParserCache purge.
+	// Use a fresh access object (the core service's exact constructor) per
+	// simulated view; keep the real persistent parser cache shared.
+	$access = new ParserOutputAccess(
+		$services->getParserCacheFactory(),
+		$services->getRevisionLookup(),
+		$services->getRevisionRenderer(),
+		$services->getStatsFactory(),
+		$services->getDBLoadBalancerFactory(),
+		$services->getChronologyProtector(),
+		LoggerFactory::getProvider(),
+		$services->getWikiPageFactory(),
+		$services->getTitleFormatter()
+	);
+	$page = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $name ) );
+	$status = $access->getParserOutput( $page, ParserOptions::newFromAnon() );
+	$out = $status->isOK() ? $status->getValue() : null;
 	check( $out instanceof \MediaWiki\Parser\ParserOutput, 'Ordinary page view: ' . $name );
 	$doc = new DOMDocument();
 	@$doc->loadHTML( '<?xml encoding="UTF-8">' . $out->getText(), LIBXML_NONET );
@@ -103,7 +121,10 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 		'New root not yet inherited' );
 	check( !$has( $parentName, $key, $childName ), 'New edge not yet indexed' );
 	foreach ( [ $parentName, $childName, $descendant ] as $name ) {
-		check( $view( $name )['cacheable'], 'Warm ordinary parser-cache entry exists before attachment' );
+		check( $view( $name )['cacheable'], 'Ordinary render is cacheable before attachment' );
+		$page = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $name ) );
+		check( $services->getParserCache()->get( $page, ParserOptions::newFromAnon() ) instanceof \MediaWiki\Parser\ParserOutput,
+			'Persistent parser-cache entry is actually warm before attachment' );
 	}
 	fsFlush();
 
@@ -149,6 +170,8 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 	check( $record( $parentName )->getId() !== $parentRevision->getId(), 'Actual parent revision created' );
 	same( $childRevision->getId(), $record( $childName )->getId(), 'Child revision untouched' );
 	same( $descendantRevision->getId(), $record( $descendant )->getId(), 'Descendant revision untouched' );
+	echo 'WD_ATTACHMENT_PAIR_OBSERVATION ' . json_encode( [ 'lang' => $lang, 'role' => $key,
+		'presend' => $before, 'after_jobs' => $after ], JSON_THROW_ON_ERROR ) . "\n";
 	// The pair refresh is the acceptance gate for this first correction.
 	// Descendant observations remain diagnostic until bounded propagation
 	// is designed and tested; never perform a full subtree parse here.

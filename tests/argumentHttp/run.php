@@ -234,7 +234,58 @@ try {
 				$after['text'] === str_replace( "|$labelField=$oldName", "|$labelField=$newName", $record['text'] ),
 				'Real SMW rename updates only the exact displayed title: ' . $parent );
 		}
-		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation and rename HTTP assertions (' . $lang . ")\n";
+		// Existing children keep their revisions. Warm their anonymous parser
+		// output in separate HTTP requests, then exercise the actual attachment
+		// POST and follow the redirect with no reload or intervening purge.
+		foreach ( $roles as $index => $role ) {
+			$childName = $index === 0 ? $newName : 'WD semantic HTTP child ' . $index;
+			$parentName = $index < 2 ? $parentDebate : $parentArgument;
+			$newRoleIndex = $index ^ 1;
+			$newRole = $roles[$newRoleIndex];
+			$skinName = $index % 2 === 0 ? 'vector-2022' : 'minerva';
+			$mobile = $index % 2 === 1;
+			$parent = revision( $parentName, $editor );
+			$child = revision( $childName, $editor );
+			$selection = $child['pageid'] . ':' . $child['revid'];
+			$kind = $newRoleIndex % 2 === 0 ? 'is-pro' : 'is-against';
+			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
+				$kind . '")]//a[@title="' . $parentName . '"]';
+			$oldKind = $index % 2 === 0 ? 'is-pro' : 'is-against';
+			$oldXpath = str_replace( $kind, $oldKind, $xpath );
+			for ( $round = 0; $round < 2; $round++ ) {
+				$warm = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile );
+				$doc = document( $warm['body'] );
+				ensure( $warm['status'] === 200 && $doc->query( $oldXpath )->length > 0 &&
+					$doc->query( $xpath )->length === 0, 'Existing child view has original role only before attachment' );
+			}
+			$entry = [
+				'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
+				'parent' => $parent['pageid'], 'relation' => $newRole, 'q' => $childName,
+			];
+			$form = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor );
+			$doc = document( $form['body'] );
+			$button = $doc->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' )->item( 0 );
+			ensure( $form['status'] === 200 && $button && $button->getAttribute( 'value' ) === $selection,
+				'Exact existing argument can be attached in a second role' );
+			$post = formFields( $doc, 'wk-addargument-attach' ) + [ 'child' => $selection ];
+			$attached = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor, $post );
+			$destination = redirectParams( $attached );
+			ensure( $attached['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $parentName,
+				'Existing semantic attachment redirects to its parent' );
+			$parentView = request( $destination + [ 'useskin' => $skinName ], $mobile, $editor );
+			ensure( $parentView['status'] === 200, 'First redirected parent is readable' );
+			foreach ( [ [], $editor ] as $headers ) {
+				$view = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile, $headers );
+				$doc = document( $view['body'] );
+				ensure( $view['status'] === 200 && $doc->query( $xpath )->length > 0 &&
+					$doc->query( $oldXpath )->length > 0,
+					'First existing-child view includes both roles after attachment: ' . $role );
+			}
+			ensure( revision( $childName, $editor ) === $child &&
+				revision( $parentName, $editor )['revid'] !== $parent['revid'],
+				'Actual attachment writes only the parent, not the existing child' );
+		}
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
 	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );
