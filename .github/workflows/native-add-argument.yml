@@ -26,7 +26,8 @@
 				"tests/browser/add-argument.test.cjs",
 				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
-				"tests/argumentCreationSemanticFixtures.php"
+				"tests/argumentCreationSemanticFixtures.php",
+				"tests/auditArgumentAttachmentSemantic.php"
 			]
 		},
 		"push": {
@@ -57,7 +58,8 @@
 				"tests/browser/add-argument.test.cjs",
 				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
-				"tests/argumentCreationSemanticFixtures.php"
+				"tests/argumentCreationSemanticFixtures.php",
+				"tests/auditArgumentAttachmentSemantic.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -169,6 +171,13 @@
 						"WD_ARGUMENT_HTTP_SEMANTIC": "1"
 					},
 					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+				},
+				{
+					"name": "Audit existing-argument inheritance and failed initialization with real SMW",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/auditArgumentAttachmentSemantic.php fr\nphp tests/auditArgumentAttachmentSemantic.php en"
 				}
 			]
 		}
