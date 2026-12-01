@@ -215,6 +215,19 @@ try {
 			$before[$parent] = revision( $parent, $editor );
 		}
 		$move = moveArgument( $oldName, $newName, $editor );
+		// The native move must already have restored the relation, even
+		// before the optional follow-up (or if the editor ignores it).
+		$assertParents = static function ( array $view, array $parents, string $stage ): void {
+			$dom = document( $view['body'] );
+			ensure( $view['status'] === 200, 'Renamed argument renders: ' . $stage );
+			foreach ( $parents as $name ) {
+				ensure( $dom->query( '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument")]//a[@title="' . $name . '"]' )->length > 0,
+					'Renamed argument has parent on first view: ' . $stage . ' / ' . $name );
+			}
+			ensure( !str_contains( $view['body'], 'Argument orphelin' ) &&
+				!str_contains( $view['body'], 'Orphan argument' ), 'No orphan banner: ' . $stage );
+		};
+		$assertParents( request( [ 'title' => $newName ], false, $editor ), array_keys( $before ), 'native move' );
 		$dom = document( $move['body'] );
 		$values = formFields( $dom, 'wk-rename-form' );
 		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
@@ -228,12 +241,34 @@ try {
 		$destination = redirectParams( $saved );
 		ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $newName,
 			'Real SMW multi-parent rename confirmation commits and redirects' );
+		// Follow the actual 303, without an API read, manual purge or reload.
+		$assertParents( request( $destination, false, $editor ), array_keys( $before ), 'confirmation redirect' );
+		$assertParents( request( $destination, false, [] ), array_keys( $before ), 'anonymous cached view' );
 		foreach ( $before as $parent => $record ) {
 			$after = revision( $parent, $editor );
 			ensure( $after['revid'] !== $record['revid'] &&
 				$after['text'] === str_replace( "|$labelField=$oldName", "|$labelField=$newName", $record['text'] ),
 				'Real SMW rename updates only the exact displayed title: ' . $parent );
 		}
+		// A customized displayed title must not be changed, and the move
+		// still needs the same native semantic/cache treatment.
+		$customOld = 'WD semantic HTTP child 1';
+		$customNew = 'WD semantic HTTP child contextual';
+		$record = revision( $parentDebate, $editor );
+		$customText = str_replace( "|$labelField=$customOld", "|$labelField=Contextual label", $record['text'] );
+		ensure( $customText !== $record['text'], 'Customized label fixture changes the existing parent' );
+		$edit = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $parentDebate, 'text' => $customText,
+			'baserevid' => $record['revid'], 'token' => $token,
+		] );
+		ensure( $edit['edit']['result'] === 'Success', 'Customized label saved' );
+		$customBefore = revision( $parentDebate, $editor );
+		$customMove = moveArgument( $customOld, $customNew, $editor, true );
+		ensure( document( $customMove['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
+			'No follow-up proposal for a customized label' );
+		$assertParents( request( [ 'title' => $customNew, 'useskin' => 'minerva' ], true, $editor ),
+			[ $parentDebate ], 'customized label native move' );
+		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
 		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation and rename HTTP assertions (' . $lang . ")\n";
 		return;
 	}
