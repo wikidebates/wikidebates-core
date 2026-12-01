@@ -64,7 +64,7 @@ function wdArgumentHttpSettings( $settings ): void {
 				return true;
 			}
 			$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-			$db->beginAtomic( 'WD disposable rename failure' );
+			$db->startAtomic( 'WD disposable rename failure' );
 			throw new RuntimeException( 'WD_ORIGINAL_RENAME_TRANSACTION_FAILURE' );
 		};
 	}
