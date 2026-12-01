@@ -21,6 +21,7 @@ if (!in_array($contextMode, ['native', 'native-schema'], true)) {
 	throw new InvalidArgumentException('Unknown benchmark context');
 }
 require_once __DIR__ . '/frozenParentTrace.php';
+require_once __DIR__ . '/frozenNumberTrace.php';
 require $root . '/debatephp/tests/argument_context.php';
 set_error_handler(static function($severity, $message, $file, $line) {
 	if (!(error_reporting() & $severity)) {
@@ -125,7 +126,7 @@ function nativeCorpus(): array {
 	return $cases;
 }
 
-function nativeRender(array $case, string $class, string $contextMode = 'native'): array {
+function nativeRender(array $case, string $class, string $contextMode = 'native', ?array &$lookups = null): array {
 	$context = match ($contextMode) {
 		'native' => new NativeCorpusContext($case),
 		'native-schema' => new NativeCorpusSchemaContext($case),
@@ -141,6 +142,7 @@ function nativeRender(array $case, string $class, string $contextMode = 'native'
 		}
 		$result = ['exception' => get_class($e), 'message' => $e->getMessage()];
 	}
+	$lookups = $context->initializationLookups ?? null;
 	return $result + $context->effects;
 }
 
@@ -190,7 +192,7 @@ foreach ($cases as $case) {
 	$row = [];
 	foreach ($classes as $mode => $class) {
 		try {
-			$result = nativeRender($case, $class, $contextMode);
+			$result = nativeRender($case, $class, $contextMode, $lookups);
 			foreach ($result['set'] as &$properties) {
 				$retired = array_intersect_key($properties, $retiredMapNames);
 				if ($retirementReference) {
@@ -200,11 +202,16 @@ foreach ($cases as $case) {
 				}
 			}
 			unset($properties);
+			$actualAsk = $result['ask'];
+			if ($lookups !== null) {
+				$language = (new NativeCorpusContext($case))->language($case['args']);
+				$result = frozenNumberEffects($result, $lookups, $language);
+			}
 			$hashes = [];
 			foreach ($result as $key => $value) {
 				$hashes[$key] = hash('sha256', serialize($value));
 			}
-			$row[$mode] = ['sha256' => $hashes, 'ask_queries' => $result['ask']];
+			$row[$mode] = ['sha256' => $hashes, 'ask_queries' => $actualAsk, 'frozen_ask_queries' => $result['ask']];
 			unset($result);
 			if ($repeats) {
 				for ($i = 0; $i < $warmup; $i++) {

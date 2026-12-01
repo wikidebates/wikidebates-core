@@ -20,7 +20,7 @@ def verify_frozen(rows):
 			raise ValueError(f'{name}: unexpected renderer mode')
 		entries.append((name, {mode: {
 			'sha256': modes[mode]['sha256'],
-			'ask_queries': modes[mode]['ask_queries'],
+			'ask_queries': modes[mode].get('frozen_ask_queries', modes[mode]['ask_queries']),
 		} for mode in MODES}))
 	blocks = []
 	for index in range(0, len(entries), 10):

@@ -122,6 +122,11 @@ foreach (json_decode(file_get_contents(dirname(__DIR__) . '/debatephp/tests/fixt
 			: 'Extension absence is covered by tests/mediawiki.php; this run requires the real extensions'];
 		continue;
 	}
+	// The old synthetic ID may now resolve to an unrelated real lab page.
+	// Keep the historical missing-parent scenario independent of ID allocation.
+	if (isset($case['init_rows'])) {
+		$case['args']['initialization'] = preg_replace('/123$/D', '2147483647', $case['args']['initialization']);
+	}
 	$text = '{{#argument:render';
 	foreach ($case['args'] as $key => $value) { $text .= '|' . $key . '=' . str_replace('|', '{{!}}', $value); }
 	$cases[] = ['title' => $case['title'], 'name' => 'argument ' . $case['name'], 'text' => $text . '}}<references/>'];

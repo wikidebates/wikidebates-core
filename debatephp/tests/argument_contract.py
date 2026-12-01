@@ -55,7 +55,8 @@ def verify(php):
 		expected = dict(entry['expected'])
 		if entry['case']['name'] in changes:
 			expected['set'] = changes[entry['case']['name']]
-		got = fingerprint(row[0])
+		result = row[0]
+		got = fingerprint({'text': result['text'], 'effects': result['frozen_effects']})
 		if got != expected:
 			diffs = sorted(key for key in got if got[key] != expected.get(key))
 			raise ValueError(entry['case']['name'] + ': changed output/effects: ' + ', '.join(diffs))

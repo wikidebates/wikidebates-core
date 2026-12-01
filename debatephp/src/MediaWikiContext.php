@@ -416,7 +416,7 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			return null;
 		}
 		$page = MediaWikiServices::getInstance()->getWikiPageFactory()->newFromID($pageId);
-		$title = $page?->getTitle();
+		$title = $page ? $page->getTitle() : null;
 		return $title && $title->getNamespace() === NS_MAIN ? $title->getPrefixedText() : null;
 	}
 	public function variableSet(string $name, string $value): void {

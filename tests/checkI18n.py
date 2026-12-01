@@ -35,6 +35,12 @@ for kind in ('Debate', 'Argument'):
 	assert retired not in entries and retired not in names['rendering'], 'Retired category: ' + retired
 for retired in ('Debate.props.debate_number', 'Argument.props.debate_number', 'Argument.props.arg_number'):
 	assert retired not in entries and retired not in names['rendering'], 'Retired semantic property: ' + retired
+# A retired number property must not reappear in production code or catalogues.
+retired_pattern = re.compile(r"arg_number|debate_number|argument[_ -]number|debate[_ -]number|numéro[_ ](?:d['’]argument|de[_ ]débat)", re.I)
+for directory in ('src', 'debatephp/src', 'debatephp/resources', 'modules', 'maintenance', 'resources', 'i18n', 'lua-archive'):
+	for path in (root / directory).rglob('*'):
+		if path.is_file() and path.suffix in {'.php', '.json', '.js', '.cjs', '.wikitext', '.sh', '.lua'}:
+			assert not retired_pattern.search(path.read_text(encoding='utf-8')), 'Retired semantic page number: ' + str(path.relative_to(root))
 unresolved = {}
 for path, entry in entries.items():
 	assert ('message' in entry) != ('wiki' in entry), path

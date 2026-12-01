@@ -20,7 +20,7 @@ DRIVER = Path(__file__).with_name('nativeCorpus.php').resolve()
 
 
 def signature(row):
-	return row['sha256'], row['ask_queries']
+	return row['sha256'], row.get('frozen_ask_queries', row['ask_queries'])
 
 
 def compare(before, after, label):
