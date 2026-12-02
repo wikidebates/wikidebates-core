@@ -171,6 +171,10 @@ final class Reconciliation {
 			!is_array( $plan['corrections'] ?? null ) || !array_is_list( $plan['corrections'] ) ) {
 			throw new RuntimeException( 'Plan does not match the exported snapshot.' );
 		}
+		$keyboard = $plan['keyboard_normalization'] ?? false;
+		if ( !is_bool( $keyboard ) ) {
+			throw new RuntimeException( 'Invalid keyboard normalization option.' );
+		}
 		$sources = [];
 		$targets = [];
 		$actions = [];
@@ -253,8 +257,129 @@ final class Reconciliation {
 		if ( array_intersect_key( $sources, $targets ) ) {
 			throw new RuntimeException( 'Chained or cyclic plans are refused.' );
 		}
+		if ( $keyboard ) {
+			$actions = self::keyboardActions( $refs, $actions, $snapshot['language'] );
+		}
 		ksort( $actions, SORT_NUMERIC );
 		return $actions;
+	}
+
+	/**
+	 * Compose observed editorial corrections with deterministic character
+	 * conversion on the CURRENT snapshot. An already-applied editorial
+	 * correction is not undone; pure typographic changes may become no-ops.
+	 * Only rules derived here may create an unobserved metadata spelling.
+	 */
+	private static function keyboardActions( array $refs, array $actions, string $language ): array {
+		$result = [];
+		foreach ( $refs as $hash => $reference ) {
+			$before = $reference['fields'];
+			foreach ( $reference['pages'] as $id => $page ) {
+				$existing = $actions[$id]['rules'][$hash]['changes'] ?? [];
+				$after = array_replace( $before, $existing );
+				$ordered = [];
+				foreach ( ReferenceExtractor::config( $language )['fields'] as $key => $_ ) {
+					if ( !isset( $after[$key] ) ) {
+						continue;
+					}
+					$value = $after[$key];
+					$ordered[$key] = $key === 'link' ? $value :
+						ReferenceExtractor::keyboardValue( $value, $language );
+				}
+				$changes = [];
+				foreach ( $ordered as $key => $value ) {
+					if ( $key !== 'link' && ( $before[$key] ?? null ) !== $value ) {
+						$changes[$key] = $value;
+					}
+				}
+				if ( !$changes ) {
+					continue;
+				}
+				$result[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+				if ( $result[$id]['revision'] !== $page['revision'] ) {
+					throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+				}
+				$result[$id]['rules'][$hash] = [
+					'changes' => $changes, 'count' => $page['occurrences'],
+					'editable' => $page['editable_occurrences'],
+					'to' => hash( 'sha256', json_encode( $ordered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) ),
+				];
+			}
+		}
+		return $result;
+	}
+
+	/**
+	 * Rebind earlier reviewed proposals to fresh exact identities and
+	 * original source page IDs. Report unavailable pairs instead of
+	 * guessing. No previous preview or approval is reused.
+	 */
+	public static function rebaseKeyboardPlan(
+		array $original, string $originalDigest, array $oldPlan, array $current, string $currentDigest
+	): array {
+		self::plan( $original, $originalDigest, $oldPlan );
+		if ( $original['wiki'] !== $current['wiki'] || $original['language'] !== $current['language'] ||
+			!empty( $original['sample'] ) || !empty( $current['sample'] ) ) {
+			throw new RuntimeException( 'Use full snapshots of the same wiki.' );
+		}
+		$old = self::snapshot( $original );
+		$now = self::snapshot( $current );
+		$plan = [
+			'version' => self::VERSION, 'wiki' => $current['wiki'], 'snapshot_sha256' => $currentDigest,
+			'keyboard_normalization' => true, 'corrections' => [],
+		];
+		$skipped = [];
+		foreach ( $oldPlan['corrections'] as $correction ) {
+			$from = $correction['from'];
+			$to = $correction['to'];
+			if ( !isset( $now[$from], $now[$to] ) ) {
+				$skipped[] = [ 'from' => $from, 'to' => $to,
+					'reason' => !isset( $now[$from] ) ? 'source_absent' : 'target_absent' ];
+				continue;
+			}
+			$ids = $correction['pages'] ?? array_keys( $old[$from]['pages'] );
+			$ids = array_values( array_filter( $ids, static fn ( int $id ): bool =>
+				isset( $now[$from]['pages'][$id] )
+			) );
+			if ( !$ids ) {
+				$skipped[] = [ 'from' => $from, 'to' => $to, 'reason' => 'no_original_source_pages' ];
+				continue;
+			}
+			$correction['pages'] = $ids;
+			$plan['corrections'][] = $correction;
+		}
+		return [ 'plan' => $plan, 'skipped' => $skipped ];
+	}
+
+	/** Readable metadata differences, grouped without exposing quote text. */
+	public static function keyboardReview( array $snapshot, string $digest, array $plan ): array {
+		$refs = self::snapshot( $snapshot );
+		$actions = self::plan( $snapshot, $digest, $plan );
+		$groups = [];
+		$occurrences = $unsafePages = 0;
+		foreach ( $actions as $id => $action ) {
+			$unsafe = false;
+			foreach ( $action['rules'] as $hash => $rule ) {
+				$before = array_intersect_key( $refs[$hash]['fields'], $rule['changes'] );
+				$key = $hash . ':' . $rule['to'];
+				$groups[$key] ??= [
+					'from' => $hash, 'to' => $rule['to'],
+					'context' => array_intersect_key( $refs[$hash]['fields'],
+						array_flip( [ 'authors', 'work', 'article' ] ) ),
+					'before' => $before, 'after' => $rule['changes'],
+					'pages' => 0, 'occurrences' => 0,
+				];
+				$groups[$key]['pages']++;
+				$groups[$key]['occurrences'] += $rule['count'];
+				$occurrences += $rule['count'];
+				$unsafe = $unsafe || $rule['count'] !== $rule['editable'];
+			}
+			$unsafePages += (int)$unsafe;
+		}
+		return [
+			'pages' => count( $actions ), 'occurrences' => $occurrences,
+			'unsafe_pages' => $unsafePages, 'groups' => array_values( $groups ),
+		];
 	}
 
 	/**
