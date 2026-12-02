@@ -986,6 +986,7 @@
 			"wk-form-summary": "Summary",
 			"wk-form-citations": "Quotes",
 			"wk-form-references": "References",
+			"wk-prop-hover-content": "Content to display",
 			"wikidebates-recent-changes-parent-property": "Parent debate",
 			"wikidebates-recent-changes-breadcrumb-property": "Breadcrumb"
 		},
@@ -1012,6 +1013,7 @@
 			"wk-form-summary": "Résumé",
 			"wk-form-citations": "Citations",
 			"wk-form-references": "Références",
+			"wk-prop-hover-content": "Contenu à afficher",
 			"wikidebates-recent-changes-parent-property": "Débat parent",
 			"wikidebates-recent-changes-breadcrumb-property": "Fil d'Ariane"
 		}

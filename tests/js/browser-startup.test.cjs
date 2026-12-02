@@ -51,17 +51,17 @@ for ( const skin of [ 'vector-2022', 'minerva' ] ) {
 	} );
 }
 
-// Only the two supported native hover types justify loading this module.
-test( 'Vector ignores retired hover markup and loads native map and Wikipedia hovers', async ( t ) => {
-	for ( const kind of [ 'hover-map', 'hover-wikipedia' ] ) {
+// Only supported hover markup justifies loading this module.
+test( 'Vector loads map, Wikipedia and local link hovers on demand', async ( t ) => {
+	for ( const kind of [ 'hover-map', 'hover-wikipedia', 'hover-link' ] ) {
 		const { window, run, loads, close } = await environment(
-			'<span class="hover-link"><a href="/wiki/Legacy">Legacy</a></span>'
+			'<span><a href="/wiki/Ordinary">Ordinary link</a></span>'
 		);
 		t.after( close );
 		const module = 'ext.wikidebates.features.hover';
 		run( 'modules/boot/vector.js' );
 		await tick();
-		assert.ok( !loads.includes( module ), 'retired markup cannot trigger a module load' );
+		assert.ok( !loads.includes( module ), 'ordinary links cannot trigger a module load' );
 		const node = window.document.createElement( 'span' );
 		node.className = kind;
 		window.document.body.appendChild( node );

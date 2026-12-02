@@ -50,7 +50,7 @@
 
 	function onContent( root ) {
 		var el = root && root.nodeType ? root : D;
-		var hasHover = hasIn( el, '.hover-map, .hover-wikipedia' );
+		var hasHover = hasIn( el, '.hover-map, .hover-wikipedia, .hover-link' );
 		var hasRef = !refTooltipsLoaded && hasIn( el, '.reference' );
 
 		/*	Hover (Vector only) */
