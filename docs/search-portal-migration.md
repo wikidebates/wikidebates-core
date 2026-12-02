@@ -144,3 +144,13 @@ transclusions, replaces only the five includeonly bodies, and compares
 normalized text, ordered links, breadcrumb, result and SRF tag contracts.
 The JSON report with both HTML outputs is retained by the existing workflow.
 This comparison is distinct from a screenshot comparison on production skins.
+
+The first exact-source comparison exposed two differences: native links used
+`index.php?title=` instead of the original Page Forms short URLs, and the
+raw DOM `textContent` joined adjacent block nodes when indentation was
+removed. The PHP form links now preserve the legacy path, normalized field
+prefix, tooltip and target. Text comparisons normalize block boundaries;
+the old empty paragraph before a standalone section bar is intentionally
+not reproduced. Result markup deliberately uses the active `hover-map`
+contract rather than the retired hover-template markup. The visual cloud
+layout remains randomized by the upstream SRF JavaScript.

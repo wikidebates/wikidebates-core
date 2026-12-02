@@ -103,13 +103,31 @@ $link = static function ( DOMElement $node ) use ( $norm ): array {
 	ksort( $params );
 	$path = str_replace( ' ', '_', rawurldecode( $url['path'] ?? '' ) );
 	$path = str_replace( 'Special:', 'Spécial:', $path );
-	return [ $norm( $node->textContent ), $path, $params, $node->getAttribute( 'title' ) ];
+	return [ $norm( $node->textContent ), $path, $params, $node->getAttribute( 'title' ),
+		$node->getAttribute( 'target' ) ];
 };
-$signature = static function ( string $html ) use ( $norm, $link ): array {
+// textContent alone concatenates adjacent block nodes, although browsers
+// lay them out separately. Compare the actual sequence of text at block
+// boundaries, not source indentation and the legacy empty paragraph.
+$blockText = static function ( DOMNode $node ) use ( &$blockText ): string {
+	if ( $node instanceof DOMText ) {
+		return $node->nodeValue;
+	}
+	$text = '';
+	foreach ( $node->childNodes as $child ) {
+		$text .= $blockText( $child );
+	}
+	if ( $node instanceof DOMElement &&
+		in_array( $node->tagName, [ 'div', 'p', 'ul', 'ol', 'li', 'br', 'h2', 'h3', 'h4' ], true ) ) {
+		return ' ' . $text . ' ';
+	}
+	return $text;
+};
+$signature = static function ( string $html ) use ( $norm, $link, $blockText ): array {
 	$doc = new DOMDocument();
 	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 	$xpath = new DOMXPath( $doc );
-	$data = [ 'text' => $norm( $xpath->query( '//body' )->item( 0 )->textContent ),
+	$data = [ 'text' => $norm( $blockText( $xpath->query( '//body' )->item( 0 ) ) ),
 		'section_links' => [], 'breadcrumb' => [], 'related' => [], 'results' => [], 'clouds' => [] ];
 	foreach ( $xpath->query( '//div[@class="catlinks"]//li/a' ) as $node ) {
 		$data['section_links'][] = $link( $node );

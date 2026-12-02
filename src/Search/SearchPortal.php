@@ -113,10 +113,17 @@ final class SearchPortal {
 
 	private static function formLink( string $lang, string $form, string $type,
 		string $label, string $tooltip, array $keywords = [], array $sections = [] ): string {
-		$title = SpecialPage::getTitleFor( 'RunQuery', $form );
+		// Match the production Page Forms #queryformlink route. Passing a
+		// query array to Title::getLocalURL() instead would switch short URLs
+		// to index.php?title=..., and retain spaces in the field prefix.
+		$url = SpecialPage::getTitleFor( 'RunQuery' )->getLocalURL() . '/' .
+			str_replace( ' ', '_', $form );
+		$query = http_build_query( SearchCriteria::queryParams( $lang, $form, $type, $keywords, $sections ),
+			'', '&', PHP_QUERY_RFC3986 );
 		return Html::element( 'a', [
-			'href' => $title->getLocalURL( SearchCriteria::queryParams( $lang, $form, $type, $keywords, $sections ) ),
+			'href' => $url . ( str_contains( $url, '?' ) ? '&' : '?' ) . $query,
 			'title' => $tooltip,
+			'target' => '_self',
 		], $label );
 	}
 

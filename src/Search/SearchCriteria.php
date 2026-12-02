@@ -126,6 +126,9 @@ final class SearchCriteria {
 	public static function queryParams( string $language, string $form, string $type,
 		array $keywords = [], array $sections = [] ): array {
 		$names = self::names( $language );
+		// Page Forms obtains these keys via parse_str(), which normalizes
+		// spaces in the outer form name to underscores.
+		$form = str_replace( ' ', '_', $form );
 		$params = [ $form . '[type]' => $names[$type] ];
 		if ( $keywords ) {
 			$params[$form . '[' . $names['keywords-field'] . ']'] = implode( ',', $keywords );

@@ -46,8 +46,8 @@ sort( $expectedRelated, SORT_LOCALE_STRING );
 same( $expectedRelated, SearchCriteria::related(
 	[ 'travail', 'revenu', 'économie', 'travail', '' ], [ 'revenu' ] ), 'unique related values in legacy locale order' );
 same( [ '10', '2' ], SearchCriteria::related( [ '2', '10' ], [] ), 'Legacy locale string ordering of numeric keywords' );
-same( [ 'Recherche par mots-clés[type]' => 'Débats',
-	'Recherche par mots-clés[mots-clés]' => 'travail,droits des femmes',
+same( [ 'Recherche_par_mots-clés[type]' => 'Débats',
+	'Recherche_par_mots-clés[mots-clés]' => 'travail,droits des femmes',
 	'_run' => '' ], SearchCriteria::queryParams(
 	'fr', 'Recherche par mots-clés', 'debates', [ 'travail', 'droits des femmes' ] ), 'old RunQuery parameters' );
 same( 0, SearchCriteria::parseCount( '0' ), 'plain SMW count' );
