@@ -15,6 +15,9 @@ require __DIR__ . '/seo.php';
 require __DIR__ . '/debatePortal.php';
 require __DIR__ . '/recentDebatePortal.php';
 require __DIR__ . '/seoReferences.php';
+require __DIR__ . '/bibliography.php';
+require __DIR__ . '/bibliographyReconciliation.php';
+require __DIR__ . '/bibliographyDailyAudit.php';
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);
 // Results of embedded SMW queries are snapshots of the owning page.

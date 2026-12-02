@@ -1,0 +1,98 @@
+{
+	"fr": {
+		"roots": {
+			"débat": {
+				"bibliographie-pour": "bibliography",
+				"bibliographie-contre": "bibliography",
+				"bibliographie-ni-pour-ni-contre": "bibliography"
+			},
+			"argument": {
+				"citations": "quote",
+				"références-bibliographiques": "bibliography"
+			}
+		},
+		"templates": {
+			"référence bibliographique": "bibliography",
+			"référence bibliographique pour": "bibliography",
+			"référence bibliographique contre": "bibliography",
+			"citation": "quote"
+		},
+		"fields": {
+			"authors": [
+				"auteurs"
+			],
+			"article": [
+				"article"
+			],
+			"work": [
+				"ouvrage"
+			],
+			"volume": [
+				"volume"
+			],
+			"number": [
+				"numéro"
+			],
+			"publisher": [
+				"édition"
+			],
+			"place": [
+				"lieu"
+			],
+			"date": [
+				"date"
+			],
+			"link": [
+				"lien"
+			]
+		}
+	},
+	"en": {
+		"roots": {
+			"debate": {
+				"pro-bibliography": "bibliography",
+				"con-bibliography": "bibliography",
+				"bibliography": "bibliography"
+			},
+			"argument": {
+				"quotes": "quote",
+				"bibliography": "bibliography"
+			}
+		},
+		"templates": {
+			"bibliographical reference": "bibliography",
+			"pro bibliographical reference": "bibliography",
+			"con bibliographical reference": "bibliography",
+			"quote": "quote"
+		},
+		"fields": {
+			"authors": [
+				"authors"
+			],
+			"article": [
+				"article"
+			],
+			"work": [
+				"work"
+			],
+			"volume": [
+				"volume"
+			],
+			"number": [
+				"issue"
+			],
+			"publisher": [
+				"publisher"
+			],
+			"place": [
+				"place"
+			],
+			"date": [
+				"date"
+			],
+			"link": [
+				"link"
+			]
+		}
+	}
+}

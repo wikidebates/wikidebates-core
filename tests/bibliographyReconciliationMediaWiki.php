@@ -1,0 +1,213 @@
+<?php
+
+/** Run both maintenance scripts in the real isolated wiki, without the index table. */
+$language = $argv[1] ?? '';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new RuntimeException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\Bibliography\CorrectionWriter;
+use MediaWiki\Extension\Wikidebates\Bibliography\Reconciliation;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+(static function (): void {
+	require_once __DIR__ . '/../maintenance/ExportBibliography.php';
+	require_once __DIR__ . '/../maintenance/PreviewBibliographyCorrections.php';
+	require_once __DIR__ . '/../maintenance/ApplyBibliographyCorrections.php';
+})();
+
+$services = MediaWikiServices::getInstance();
+$db = ReferenceIndex::database();
+check( !ReferenceIndex::available( $db ), 'Export independent of autocomplete index' );
+$user = User::newSystemUser( 'WD reconciliation fixture', [ 'steal' => false ] );
+check( $user !== null, 'Test author exists' );
+$factory = $services->getWikiPageFactory();
+$lookup = $services->getRevisionLookup();
+$save = static function ( string $name, string $text ) use ( $user, $factory, $lookup, $services ): RevisionRecord {
+	$title = Title::newFromText( $name );
+	$updater = $factory->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture saved' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	DeferredUpdates::doUpdates();
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	return $lookup->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
+};
+$source = $language === 'fr' ?
+	'{{Argument|citations={{Citation|auteurs=E. Durkheim|ouvrage=Le Suicide|date=1960|page=42|citation=SECRET EXCERPT}}}}' :
+	'{{Argument|quotes={{Quote|authors=E. Durkheim|work=Le Suicide|date=1960|page=42|quote=SECRET EXCERPT}}}}';
+$target = str_replace( 'E. Durkheim', 'Émile Durkheim', $source );
+$first = $save( 'WD reconciliation first', $source );
+$second = $save( 'WD reconciliation second', $target );
+$third = $save( 'WD reconciliation third', $source );
+$fourth = $save( 'WD reconciliation fourth', $source );
+$hidden = $save( 'WD reconciliation hidden', str_replace( 'Le Suicide', 'Hidden source', $source ) );
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => $hidden->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+
+$work = sys_get_temp_dir() . '/wd-bibliography-reconciliation-' . bin2hex( random_bytes( 8 ) );
+mkdir( $work, 0700 );
+try {
+	$export = new ExportBibliography();
+	$export->setOption( 'output', $work . '/export.json' );
+	$export->execute();
+	$input = Reconciliation::readJson( $work . '/export.json' );
+	$snapshot = $input['data'];
+	$refs = Reconciliation::snapshot( $snapshot );
+	$from = ReferenceExtractor::extract( $source, $language )[0]['hash'];
+	$to = ReferenceExtractor::extract( $target, $language )[0]['hash'];
+	same( 2, count( $refs ), 'Only current visible distinct metadata exported' );
+	same( 3, count( $refs[$from]['pages'] ), 'Source used on three pages' );
+	check( !str_contains( json_encode( $snapshot ), 'SECRET EXCERPT' ), 'Excerpt not exported' );
+	check( !str_contains( json_encode( $snapshot ), 'Hidden source' ), 'Hidden revision not exported' );
+
+	$command = [ PHP_BINARY, dirname( __DIR__ ) . '/maintenance/AuditBibliography.php',
+		$work . '/export.json', $work . '/audit.json' ];
+	$process = proc_open( $command, [ STDIN, STDOUT, STDERR ], $pipes );
+	check( is_resource( $process ) && proc_close( $process ) === 0, 'Offline audit command runs without wiki settings' );
+	$audit = Reconciliation::readJson( $work . '/audit.json' )['data'];
+	same( $input['sha256'], $audit['snapshot_sha256'], 'Audit bound to export' );
+	same( 1, count( $audit['candidate_groups'] ), 'One group of two spelling variants' );
+	check( !array_key_exists( 'pages', $audit['references'][0] ), 'AI audit excludes page identities' );
+	Reconciliation::writeJson( $work . '/plan.json', [
+		'version' => 1, 'wiki' => $snapshot['wiki'], 'snapshot_sha256' => $input['sha256'],
+		'corrections' => [ [ 'from' => $from, 'to' => $to, 'reason' => 'Verified author name' ] ],
+	] );
+	$newThird = $save( 'WD reconciliation third', $source . "\nConcurrent change" );
+	$preview = new PreviewBibliographyCorrections();
+	$preview->setOption( 'snapshot', $work . '/export.json' );
+	$preview->setOption( 'plan', $work . '/plan.json' );
+	$preview->setOption( 'output', $work . '/preview.json' );
+	$preview->execute();
+	$report = Reconciliation::readJson( $work . '/preview.json' )['data'];
+	$pages = array_column( $report['pages'], null, 'id' );
+	same( 'ready', $pages[$first->getPageId()]['status'], 'Current matching source previewed' );
+	same( hash( 'sha256', $target ), $pages[$first->getPageId()]['new_sha256'], 'Preview exact new content' );
+	same( 'stale_or_unavailable', $pages[$third->getPageId()]['status'], 'Concurrent edit excluded' );
+	same( 'ready', $pages[$fourth->getPageId()]['status'], 'Fourth source initially ready' );
+	foreach ( [ $first, $second, $newThird, $fourth ] as $revision ) {
+		$current = $lookup->getRevisionById( $revision->getId(), IDBAccessObject::READ_LATEST );
+		$page = $factory->newFromID( $revision->getPageId() );
+		same( $revision->getId(), $lookup->getRevisionByTitle(
+			$page->getTitle(), 0, IDBAccessObject::READ_LATEST
+		)->getId(), 'Simulation does not create revisions' );
+	}
+	check( !ReferenceIndex::available( $db ), 'No index table created by the audit' );
+	echo "OK: $language live export and offline audit, exact preview and stale revision rejection without any writes\n";
+
+	// Everything above was read-only, even with no index table. Test the
+	// distinct, explicitly approved writer only in this disposable database.
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/bibliography.sql' );
+	foreach ( [ $first, $second, $newThird, $fourth ] as $revision ) {
+		ReferenceIndex::refresh( (int)$revision->getPageId(), $language );
+	}
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$approved = Reconciliation::readJson( $work . '/preview.json' );
+	$apply = static function ( string $name, bool $write, string $approval, int $limit = 20, int $after = 0 ) use ( $work, $user ): ApplyBibliographyCorrections {
+		$command = new ApplyBibliographyCorrections();
+		$command->setOption( 'snapshot', $work . '/export.json' );
+		$command->setOption( 'plan', $work . '/plan.json' );
+		$command->setOption( 'preview', $work . '/preview.json' );
+		$command->setOption( 'approve', $approval );
+		$command->setOption( 'actor', $user->getName() );
+		$command->setOption( 'journal', $work . '/' . $name . '.jsonl' );
+		$command->setOption( 'limit', $limit );
+		$command->setOption( 'after', $after );
+		if ( $write ) {
+			$command->setOption( 'write', true );
+		}
+		return $command;
+	};
+	rejects( static fn () => $apply( 'no-write', false, $approved['sha256'] )->execute(), 'No implicit write' );
+	rejects( static fn () => $apply( 'bad-approval', true, str_repeat( '0', 64 ) )->execute(), 'Approval digest required' );
+	check( !file_exists( $work . '/no-write.jsonl' ) && !file_exists( $work . '/bad-approval.jsonl' ),
+		'Invalid invocations never open a write journal' );
+	$planInput = Reconciliation::readJson( $work . '/plan.json' );
+	$tampered = $approved['data'];
+	$tampered['pages'][0]['rules'][$from]['changes']['authors'] = 'Injected author';
+	rejects( static fn () => Reconciliation::approvedActions(
+		$snapshot, $input['sha256'], $planInput['data'], $planInput['sha256'],
+		$tampered, $approved['sha256'], $approved['sha256']
+	), 'Rebuild rules instead of trusting approved report fields' );
+
+	// Exercise writer-level checks independently of the maintenance wrapper.
+	$actions = Reconciliation::approvedActions(
+		$snapshot, $input['sha256'], $planInput['data'], $planInput['sha256'],
+		$approved['data'], $approved['sha256'], $approved['sha256']
+	);
+	$id = (int)$first->getPageId();
+	$action = $actions[$id];
+	same( [ 'status' => 'permission_denied' ], CorrectionWriter::apply(
+		$id, $action, $language, $services->getUserFactory()->newAnonymous(), $approved['sha256']
+	), 'Anonymous account refused even with a valid approval' );
+	$wrongOld = $action;
+	$wrongOld['old_sha256'] = str_repeat( '0', 64 );
+	same( [ 'status' => 'content_mismatch' ], CorrectionWriter::apply(
+		$id, $wrongOld, $language, $user, $approved['sha256']
+	), 'Incorrect source content digest refused' );
+	$wrongNew = $action;
+	$wrongNew['new_sha256'] = str_repeat( '0', 64 );
+	same( [ 'status' => 'preview_mismatch' ], CorrectionWriter::apply(
+		$id, $wrongNew, $language, $user, $approved['sha256']
+	), 'Incorrect expected output digest refused' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	same( $first->getId(), $lookup->getRevisionByTitle(
+		Title::newFromText( 'WD reconciliation first' ), 0, IDBAccessObject::READ_LATEST
+	)->getId(), 'All refused attempts leave the original revision intact' );
+
+	$newFourth = $save( 'WD reconciliation fourth', $source . "\nLater edit, after approval" );
+	$apply( 'first-batch', true, $approved['sha256'], 1 )->execute();
+	$journal = static function ( string $name ) use ( $work ): array {
+		return array_map( static fn ( string $line ): array => json_decode( $line, true, 512, JSON_THROW_ON_ERROR ),
+			file( $work . '/' . $name . '.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) );
+	};
+	$events = $journal( 'first-batch' );
+	same( [ 'start', 'attempt', 'result', 'summary' ], array_column( $events, 'type' ), 'Durable per-page journal' );
+	same( 'saved', $events[2]['status'], 'Approved edit saved through PageUpdater' );
+	same( 1, $events[3]['saved'], 'One page in first batch' );
+	$current = $lookup->getRevisionByTitle( Title::newFromText( 'WD reconciliation first' ), 0, IDBAccessObject::READ_LATEST );
+	same( $first->getId(), $current->getParentId(), 'Normal revision with original parent' );
+	same( $user->getId(), $current->getUser()->getId(), 'Existing actor credited' );
+	same( $target, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact preview persisted, including quotation and page' );
+	same( $events[2]['new_revision'], $current->getId(), 'Journal contains saved revision' );
+	$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
+		->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $first->getPageId() ] )
+		->caller( __METHOD__ )->fetchRow();
+	same( $to, $indexed->wbr_hash, 'Normal save hook reconciles autocomplete identity' );
+	same( $current->getId(), (int)$indexed->wbr_revision, 'Index bound to new revision' );
+
+	$apply( 'second-batch', true, $approved['sha256'], 20, $events[3]['resume_after'] )->execute();
+	$events2 = $journal( 'second-batch' );
+	same( 'stale_or_unavailable', $events2[2]['status'], 'Change made after approval is not overwritten' );
+	same( 0, $events2[3]['saved'], 'Second batch edits no page' );
+	same( $newFourth->getId(), $lookup->getRevisionByTitle(
+		Title::newFromText( 'WD reconciliation fourth' ), 0, IDBAccessObject::READ_LATEST
+	)->getId(), 'Concurrent human revision preserved' );
+	$apply( 'repeat', true, $approved['sha256'] )->execute();
+	$repeat = $journal( 'repeat' );
+	same( 0, $repeat[array_key_last( $repeat )]['saved'], 'Replaying approved plan cannot create duplicate revisions' );
+	same( $current->getId(), $lookup->getRevisionByTitle(
+		Title::newFromText( 'WD reconciliation first' ), 0, IDBAccessObject::READ_LATEST
+	)->getId(), 'Already reconciled page left alone' );
+	echo "OK: $language ({$db->getType()}) explicit approval, permission and digest guards, batch journal, exact persisted revision, index refresh and post-preview conflict refusal\n";
+
+} finally {
+	foreach ( glob( $work . '/*' ) as $file ) {
+		unlink( $file );
+	}
+	rmdir( $work );
+}
