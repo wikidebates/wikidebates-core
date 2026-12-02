@@ -1,23 +1,76 @@
 {
-	"name": "One-off public bibliography API availability probe",
+	"name": "One-off read-only public bibliography audit",
 	"on": {
 		"push": {
 			"branches": [
 				"bibliography-public-audit-probe"
+			],
+			"paths": [
+				"tools/ExportPublicBibliography.php",
+				"tools/LogPublicBibliographyAudit.php",
+				".github/workflows/bibliography-public-audit-probe.yml"
 			]
 		}
 	},
 	"permissions": {
 		"contents": "read"
 	},
+	"concurrency": {
+		"group": "bibliography-public-audit-one-off",
+		"cancel-in-progress": true
+	},
 	"jobs": {
-		"probe": {
+		"audit": {
 			"runs-on": "ubuntu-latest",
-			"timeout-minutes": 3,
+			"timeout-minutes": 45,
+			"strategy": {
+				"max-parallel": 1,
+				"fail-fast": false,
+				"matrix": {
+					"wiki": [
+						"en",
+						"fr"
+					]
+				}
+			},
 			"steps": [
 				{
-					"name": "Check public MediaWiki API for each wiki",
-					"run": "set -eu\nfor wiki in fr en; do\n\techo \"=== $wiki ===\"\n\ttmp=$(mktemp)\n\tcode=$(curl --silent --show-error --max-time 25 --connect-timeout 10 --output \"$tmp\" --write-out '%{http_code}' --user-agent 'WikidebatesBibliographyAudit/1.0 (Wikidebates project maintenance)' --get \"https://$wiki.wikidebates.org/w/api.php\" --data-urlencode action=query --data-urlencode meta=siteinfo --data-urlencode siprop=general --data-urlencode format=json --data-urlencode formatversion=2 --data-urlencode maxlag=5) || code=000\n\techo \"HTTP $code\"\n\tif [ \"$code\" = 200 ]; then\n\t\tpython3 - \"$tmp\" <<'PY'\nimport json, sys\ntry:\n\twith open(sys.argv[1]) as f:\n\t\td = json.load(f)\n\tg = d.get(\"query\", {}).get(\"general\", {})\n\tprint(json.dumps({\"wikiid\": g.get(\"wikiid\"), \"lang\": g.get(\"lang\"), \"api_error\": d.get(\"error\", {}).get(\"code\")}))\nexcept (ValueError, TypeError):\n\tprint(\"Not JSON\")\nPY\n\tfi\n\trm -f \"$tmp\"\ndone\n"
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "curl, mbstring, intl",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Scan public current wikitext at a bounded request rate",
+					"env": {
+						"WIKI": "${{ matrix.wiki }}"
+					},
+					"run": "set -eu\numask 077\nmkdir -p audit\nphp tools/ExportPublicBibliography.php \"$WIKI\" \"audit/$WIKI-export.json\"\nphp maintenance/AuditBibliography.php \"audit/$WIKI-export.json\" \"audit/$WIKI-audit.json\"\n"
+				},
+				{
+					"name": "Retain complete export and audit",
+					"uses": "actions/upload-artifact@v4",
+					"with": {
+						"name": "bibliography-${{ matrix.wiki }}",
+						"path": "audit/*.json",
+						"retention-days": 7,
+						"if-no-files-found": "error"
+					}
+				},
+				{
+					"name": "Log candidate metadata for editorial review",
+					"env": {
+						"WIKI": "${{ matrix.wiki }}"
+					},
+					"run": "php tools/LogPublicBibliographyAudit.php \"audit/$WIKI-audit.json\""
 				}
 			]
 		}
