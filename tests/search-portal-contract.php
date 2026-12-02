@@ -77,3 +77,46 @@ foreach ( [ '+', '*', '~abc', '!abc', 'like:x', 'not:x', 'x]] OR [[Category:Argu
 invalid( static fn () => SearchCriteria::fromParams( [ 'type' => 'Other' ], 'fr' ), 'type' );
 invalid( static fn () => SearchCriteria::fromCloudContext( '!!!', 'fr' ), 'cloud context' );
 echo "Search portal contracts passed\n";
+
+
+require_once __DIR__ . '/../src/Search/TemplateMigration.php';
+use MediaWiki\Extension\Wikidebates\Search\TemplateMigration;
+
+$manifest = TemplateMigration::manifest();
+same( 'frwikidebates', $manifest['wiki'], 'Audited wiki identity' );
+same( 5, count( $manifest['templates'] ), 'Only five audited wrappers' );
+$before = "<noinclude>Doc\n[[Category:Templates]]\n</noinclude>\n";
+$after = "\n<noinclude>Interlanguage links</noinclude>\n";
+$legacy = $before . "<includeonly>\n{{old logic}}\n</includeonly>" . $after;
+$expected = [ 'page_id' => 123, 'revision_id' => 456,
+	'sha256' => hash( 'sha256', $legacy ), 'mode' => 'section-bar' ];
+$action = TemplateMigration::inspect( $expected, 123, 456, $legacy );
+same( 'ready', $action['status'], 'Reviewed legacy source is eligible' );
+same( $before . '<includeonly>{{#wksearch:section-bar}}</includeonly>' . $after,
+	$action['new_source'], 'No byte outside includeonly changes' );
+same( $legacy, $action['old_source'], 'Complete rollback source' );
+same( 'already_migrated', TemplateMigration::inspect(
+	$expected, 123, 457, $action['new_source']
+)['status'], 'Already migrated template is a no-op' );
+foreach ( [
+	[ 124, 456, $legacy ],
+	[ 123, 457, $legacy ],
+	[ 123, 456, $legacy . ' changed' ],
+	[ 123, 456, '<includeonly>a</includeonly><includeonly>b</includeonly>' ],
+] as [ $id, $rev, $source ] ) {
+	$refused = false;
+	try {
+		TemplateMigration::inspect( $expected, $id, $rev, $source );
+	} catch ( RuntimeException $e ) {
+		$refused = true;
+	}
+	same( true, $refused, 'Reject changed or ambiguous source before any write' );
+}
+foreach ( $manifest['templates'] as $expected ) {
+	checkMigrationAdapter( TemplateMigration::adapter( $expected['mode'] ) );
+}
+function checkMigrationAdapter( string $adapter ): void {
+	same( true, str_starts_with( $adapter, '{{#wksearch:' ), 'Only a native PHP wrapper' );
+	same( false, str_contains( $adapter, '{{#ask:' ), 'No remaining semantic query in wrapper' );
+}
+echo "Search template migration contracts passed\n";
