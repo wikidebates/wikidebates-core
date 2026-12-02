@@ -329,6 +329,70 @@ final class Reconciliation {
 		return [ 'text' => $text, 'occurrences' => count( $edits ) ];
 	}
 
+	/**
+	 * Bind an explicitly approved preview to the original plan. Reconstruct
+	 * every rule from the export, rather than trusting rules supplied by a
+	 * report or an AI. Validate the whole report before any page is saved.
+	 */
+	public static function approvedActions(
+		array $snapshot, string $snapshotDigest, array $plan, string $planDigest,
+		array $preview, string $previewDigest, string $approval
+	): array {
+		if ( !preg_match( '/^[a-f0-9]{64}$/D', $approval ) || !hash_equals( $previewDigest, $approval ) ) {
+			throw new RuntimeException( 'Explicit approval must match the preview file SHA-256.' );
+		}
+		$actions = self::plan( $snapshot, $snapshotDigest, $plan );
+		if ( ( $preview['version'] ?? null ) !== self::VERSION ||
+			( $preview['wiki'] ?? null ) !== $snapshot['wiki'] ||
+			( $preview['snapshot_sha256'] ?? null ) !== $snapshotDigest ||
+			( $preview['plan_sha256'] ?? null ) !== $planDigest ||
+			!is_array( $preview['pages'] ?? null ) || !array_is_list( $preview['pages'] ) ||
+			count( $preview['pages'] ) !== count( $actions ) ) {
+			throw new RuntimeException( 'Preview does not match the original snapshot and plan.' );
+		}
+		$approved = [];
+		$seen = [];
+		foreach ( $preview['pages'] as $row ) {
+			$id = $row['id'] ?? null;
+			$status = $row['status'] ?? null;
+			if ( !is_int( $id ) || !isset( $actions[$id] ) || isset( $seen[$id] ) ||
+				!in_array( $status, [ 'ready', 'stale_or_unavailable', 'not_wikitext', 'refused' ], true ) ) {
+				throw new RuntimeException( 'Invalid, unknown or duplicate preview page.' );
+			}
+			$seen[$id] = true;
+			if ( $status !== 'ready' ) {
+				continue;
+			}
+			$action = $actions[$id];
+			$count = 0;
+			foreach ( $action['rules'] as $rule ) {
+				if ( $rule['editable'] !== $rule['count'] ) {
+					throw new RuntimeException( 'Approved page contains unsafe occurrences.' );
+				}
+				$count += $rule['count'];
+			}
+			if ( ( $row['revision'] ?? null ) !== $action['revision'] ||
+				( $row['rules'] ?? null ) !== $action['rules'] ||
+				( $row['occurrences'] ?? null ) !== $count ) {
+				throw new RuntimeException( 'Preview rules or revision differ from the original plan.' );
+			}
+			foreach ( [ 'old_sha256', 'new_sha256' ] as $key ) {
+				if ( !is_string( $row[$key] ?? null ) || !preg_match( '/^[a-f0-9]{64}$/D', $row[$key] ) ) {
+					throw new RuntimeException( 'Invalid preview content digest.' );
+				}
+			}
+			if ( $row['old_sha256'] === $row['new_sha256'] ) {
+				throw new RuntimeException( 'No actual change in an approved page.' );
+			}
+			$approved[$id] = $action + [
+				'old_sha256' => $row['old_sha256'], 'new_sha256' => $row['new_sha256'],
+				'occurrences' => $count,
+			];
+		}
+		ksort( $approved, SORT_NUMERIC );
+		return $approved;
+	}
+
 	public static function readJson( string $path ): array {
 		$raw = file_get_contents( $path );
 		if ( $raw === false ) {
