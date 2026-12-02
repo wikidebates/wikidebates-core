@@ -487,5 +487,7 @@
 	"wikidebates-rename-title-unavailable": "The page was renamed, but the proposal to update displayed titles is unavailable.",
 	"wikidebates-rename-title-select-all": "Select all",
 	"wikidebates-rename-title-deselect-all": "Deselect all",
-	"wikidebates-rename-title-submit-count": "Update $1 {{PLURAL:$1|page|pages}}"
+	"wikidebates-rename-title-submit-count": "Update $1 {{PLURAL:$1|page|pages}}",
+	"wikidebates-bibliography-suggestions": "Previously used references",
+	"wikidebates-bibliography-replace": "Replace the existing bibliographic fields with those of the selected reference? The quotation and page numbers will not change."
 }

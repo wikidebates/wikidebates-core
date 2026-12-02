@@ -88,7 +88,7 @@
 					"uses": "shivammathur/setup-php@v2",
 					"with": {
 						"php-version": "${{ matrix.php }}",
-						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, mysqli",
 						"coverage": "none",
 						"tools": "composer"
 					}
@@ -112,7 +112,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "php tests/mediawiki.php"
+					"run": "php tests/mediawiki.php\nphp tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en"
 				},
 				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",
@@ -139,6 +139,19 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
 					"run": "php tests/queueInspector.php"
+				},
+				{
+					"name": "Disposable MariaDB via private Unix socket",
+					"run": "LAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.4 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\"",
+					"if": "${{ matrix.php == '8.4' }}"
+				},
+				{
+					"name": "Bibliography: MariaDB lifecycle, reviewed corrections and 10,000-reference search",
+					"if": "${{ matrix.php == '8.4' }}",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
+					},
+					"run": "php tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/bibliographyMariaDB.php"
 				}
 			],
 			"strategy": {
