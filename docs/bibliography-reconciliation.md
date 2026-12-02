@@ -131,3 +131,13 @@ Les hooks habituels entretiennent l'index. Le script ne fusionne pas
 des URL différentes et ne crée pas de dictionnaire d'alias. Les
 règles d'entretien quotidien seront définies après examen du corpus
 réel ; aucune tâche automatique n'est activée par ces scripts.
+
+## 5. Validation technique
+
+Le scénario d'intégration FR/EN couvre l'export, la simulation et
+l'application explicite dans une base de test isolée : refus de
+l'autorisation incorrecte, d'un acteur anonyme et des empreintes de
+contenu incohérentes, conflit après simulation, journal de reprise,
+révision sauvegardée et actualisation de l'index. Le workflow exécute
+ce scénario sur SQLite (PHP 8.3 et 8.4) et MariaDB 11.4 (PHP 8.4),
+sans connexion à la production.

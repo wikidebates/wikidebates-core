@@ -11,6 +11,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\Bibliography\CorrectionWriter;
 use MediaWiki\Extension\Wikidebates\Bibliography\Reconciliation;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
@@ -143,6 +144,31 @@ try {
 		$tampered, $approved['sha256'], $approved['sha256']
 	), 'Rebuild rules instead of trusting approved report fields' );
 
+	// Exercise writer-level checks independently of the maintenance wrapper.
+	$actions = Reconciliation::approvedActions(
+		$snapshot, $input['sha256'], $planInput['data'], $planInput['sha256'],
+		$approved['data'], $approved['sha256'], $approved['sha256']
+	);
+	$id = (int)$first->getPageId();
+	$action = $actions[$id];
+	same( [ 'status' => 'permission_denied' ], CorrectionWriter::apply(
+		$id, $action, $language, $services->getUserFactory()->newAnonymous(), $approved['sha256']
+	), 'Anonymous account refused even with a valid approval' );
+	$wrongOld = $action;
+	$wrongOld['old_sha256'] = str_repeat( '0', 64 );
+	same( [ 'status' => 'content_mismatch' ], CorrectionWriter::apply(
+		$id, $wrongOld, $language, $user, $approved['sha256']
+	), 'Incorrect source content digest refused' );
+	$wrongNew = $action;
+	$wrongNew['new_sha256'] = str_repeat( '0', 64 );
+	same( [ 'status' => 'preview_mismatch' ], CorrectionWriter::apply(
+		$id, $wrongNew, $language, $user, $approved['sha256']
+	), 'Incorrect expected output digest refused' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	same( $first->getId(), $lookup->getRevisionByTitle(
+		Title::newFromText( 'WD reconciliation first' ), 0, IDBAccessObject::READ_LATEST
+	)->getId(), 'All refused attempts leave the original revision intact' );
+
 	$newFourth = $save( 'WD reconciliation fourth', $source . "\nLater edit, after approval" );
 	$apply( 'first-batch', true, $approved['sha256'], 1 )->execute();
 	$journal = static function ( string $name ) use ( $work ): array {
@@ -177,7 +203,7 @@ try {
 	same( $current->getId(), $lookup->getRevisionByTitle(
 		Title::newFromText( 'WD reconciliation first' ), 0, IDBAccessObject::READ_LATEST
 	)->getId(), 'Already reconciled page left alone' );
-	echo "OK: $language explicit approval, batch journal, exact persisted revision, index refresh and post-preview conflict refusal\n";
+	echo "OK: $language ({$db->getType()}) explicit approval, permission and digest guards, batch journal, exact persisted revision, index refresh and post-preview conflict refusal\n";
 
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {
