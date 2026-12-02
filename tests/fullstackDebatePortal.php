@@ -107,3 +107,85 @@ check( str_contains( $none, $language === 'fr' ? 'Aucun débat trouvé.' : 'No d
 $invalid = $render( '|section=+' );
 check( str_contains( $invalid, 'class="error"' ), 'Reject SMW wildcard category syntax' );
 echo "OK: native debate portal through the real parser and SMW store ($language)\n";
+
+
+// The real parser and the configured SMW category printer exercise the new
+// search contract. These fixtures never touch a production wiki.
+$names = \MediaWiki\Extension\Wikidebates\Search\SearchCriteria::names( $language );
+foreach ( [ $names['keyword'], $names['author'] ] as $searchProperty ) {
+	fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $searchProperty,
+		$language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]' );
+}
+fsSave( 'Template:' . $names['result-template'], '<includeonly>{{#wksearch:result|{{{1|}}}}}</includeonly>' );
+fsFlush();
+$searchAnnotations = static function ( array $keywords, string $author ) use ( $names ): string {
+	return '{{#set:' . implode( '|', array_map(
+		static fn ( string $keyword ): string => $names['keyword'] . '=' . $keyword, $keywords
+	) ) . '|' . $names['author'] . '=' . $author . '}}';
+};
+$common = $searchAnnotations( [ 'income', 'work' ], 'Ada Lovelace' );
+fsSave( 'WD Search Alpha', $category( $base ) . $category( $politics ) . $common );
+fsSave( 'WD Search Beta', $category( $base ) . $category( $economy ) . $common );
+fsSave( 'WD Search Gamma', $category( $base ) . $category( $politics ) .
+	$searchAnnotations( [ 'income' ], 'Ada Lovelace' ) );
+fsSave( 'WD Search Argument', $category( $names['arguments'] ) . $category( $economy ) . $common );
+fsFlush();
+$store->clear();
+
+$searchRender = static function ( string $params ) use ( $services ): string {
+	return $services->getParserFactory()->create()->parse(
+		'{{#wksearch:' . $params . '}}', Title::newFromText( 'WD Search output' ),
+		ParserOptions::newFromAnon()
+	)->getText();
+};
+$searchDom = static function ( string $html ): DOMXPath {
+	$doc = new DOMDocument();
+	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+	return new DOMXPath( $doc );
+};
+$searchLinks = static function ( string $html ) use ( $searchDom ): array {
+	$result = [];
+	foreach ( $searchDom( $html )->query( '//span[@class="hover-map"]/a' ) as $link ) {
+		$result[] = $link->textContent;
+	}
+	return $result;
+};
+$search = $searchRender( 'advanced|type=' . $base . '|sections=' . $politics . ',' . $economy .
+	'|keywords=income,work|authors=Ada Lovelace' );
+same( [ 'WD Search Alpha', 'WD Search Beta' ], $searchLinks( $search ),
+	'Search section OR, keyword and author AND, using real SMW' );
+check( str_contains( $search, '2 pages' ), 'SMW native count is rendered' );
+$searchOne = $searchRender( 'advanced|type=' . $names['arguments'] .
+	'|keywords=income,work|authors=Ada Lovelace' );
+same( [ 'WD Search Argument' ], $searchLinks( $searchOne ), 'Search type restriction' );
+check( str_contains( $searchOne, '1 page' ), 'Search singular count' );
+$searchNone = $searchRender( 'advanced|type=' . $base . '|keywords=not-present' );
+same( [], $searchLinks( $searchNone ), 'Search empty result' );
+check( str_contains( $searchNone, $language === 'fr' ? 'Aucun résultat trouvé.' : 'No results found.' ),
+	'Search empty result message' );
+
+$bar = $searchDom( $searchRender( 'section-bar' ) );
+same( 18, $bar->query( '//div[@class="catlinks"]//li/a' )->length, 'All 18 section links' );
+$barLink = null;
+foreach ( $bar->query( '//div[@class="catlinks"]//li/a' ) as $link ) {
+	if ( $link->textContent === $economy ) {
+		$barLink = $link;
+	}
+}
+check( $barLink !== null, 'Localized economy section' );
+parse_str( parse_url( $barLink->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $barParams );
+same( $economy, $barParams[$names['advanced-form']][$names['sections-field']] ?? null,
+	'Section link preserves the exact legacy Page Forms parameter' );
+check( array_key_exists( '_run', $barParams ), 'RunQuery submit marker' );
+
+$tree = $searchDom( $searchRender( 'keyword-tree|type=' . $base . '|keywords=income,work,tax' ) );
+$prefixLinks = $tree->query( '//div[@class="barre-arborescence"]/a' );
+same( 3, $prefixLinks->length, 'Root and two previous keywords linked; last keyword plain' );
+parse_str( parse_url( $prefixLinks->item( 2 )->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $treeParams );
+same( 'income,work', $treeParams[$names['keyword-form']][$names['keywords-field']] ?? null,
+	'Breadcrumb link retains the ordered keyword prefix' );
+same( [ 'WD Search Alpha' ], $searchLinks( $searchRender( 'result|WD Search Alpha' ) ),
+	'Result adapter emits current map-hover hook and a real page link' );
+check( str_contains( $searchRender( 'advanced|type=' . $base . '|keywords=+' ), 'class="error"' ),
+	'Search rejects wildcard syntax' );
+echo "OK: PHP search navigation and advanced search through real MediaWiki and SMW ($language)\n";
