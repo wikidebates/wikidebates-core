@@ -255,9 +255,8 @@ final class SearchPortal {
 				}
 			}
 		}
-		// This direct read does not register the same dependency metadata as Ask.
-		// Bound staleness of cached portal pages until that integration is validated.
-		$parser->getOutput()->updateCacheExpiry( 300 );
+		// Like the other PHP portals, direct reads follow the existing page-local
+		// parser-cache snapshot policy; no new cache or cross-page purge is added.
 		return SearchCriteria::related( $values, $criteria->keywords );
 	}
 

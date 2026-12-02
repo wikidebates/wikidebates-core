@@ -79,7 +79,7 @@ final class SearchCriteria {
 		if ( $value === '' || strlen( $value ) > 1024 ||
 			!mb_check_encoding( $value, 'UTF-8' ) ||
 			preg_match( '/[\[\]{}|<>\p{C}]/u', $value ) ||
-			preg_match( '/&(?:#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);?/u', $value ) ||
+			preg_match( '/&(?:#[xX]?[0-9a-fA-F]+;?|[a-zA-Z][a-zA-Z0-9]+;)/u', $value ) ||
 			str_contains( $value, '::' ) ||
 			preg_match( '/^(?:[!~≤≥=]|(?:like|nlike|in|not|phrase):)/iu', $value ) ||
 			in_array( $value, [ '+', '*' ], true ) ) {

@@ -109,8 +109,8 @@ The FR sidebar still points to Special:RunQuery/Recherche avancée.
   output-cache behavior after modifying keywords/sections/authors.
 - The direct keyword read is capped by the original inline SMW query
   settings. It deliberately does not expand the historical sample or change
-  AND/OR rules. It uses a maximum five-minute parser-cache expiry until
-  dependency-trace integration is validated.
+  AND/OR rules. It follows the existing page-local parser-cache snapshot
+  policy; no additional cache expiration or cross-page purge is introduced.
 - Run php -l on both PHP sources and php tests/search-portal-contract.php.
   These tests cover the pure criteria contract, not integration.
 
