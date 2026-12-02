@@ -67,3 +67,7 @@ Le workflow `native-html` exécute aussi les tests FR/EN sur MariaDB 11.4
 isolée, puis mesure la recherche dans un index synthétique de 10 000
 références provenant de 100 pages. Les durées de ce laboratoire ne sont
 pas des mesures de production ; elles servent à repérer les régressions.
+
+Le fork Page Forms de Wikidébats utilise des `textarea` auto-extensibles
+même pour `input type=text`. Les tests reproduisent cette structure, avec
+sélection tactile à 320 et 390 px, et navigation clavier sur ordinateur.

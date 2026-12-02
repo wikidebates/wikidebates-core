@@ -3,20 +3,23 @@ const test = require( 'node:test' );
 const config = require( '../../resources/bibliography-fields.json' );
 const { environment } = require( './fixture.cjs' );
 
-function row( template, index, language, value = '' ) {
+function row( template, index, language, value = '', textarea = true ) {
 	const names = language === 'fr' ?
 		[ 'ouvrage', 'auteurs', 'édition', 'date', 'page', 'citation', 'numéro', 'localisation', 'avertissements' ] :
 		[ 'work', 'authors', 'publisher', 'date', 'page', 'quote', 'issue', 'location', 'warnings' ];
-	return '<div class="multipleTemplateInstance">' + names.map( ( name, i ) =>
-		'<input type="text" name="' + template + '[' + index + '][' + name + ']" value="' +
-		( i === 4 ? '42' : i === 5 ? 'Do not change' : i === 7 ? 'Chapter' : i === 8 ? 'Warning' : i === 1 ? value : '' ) + '">'
-	).join( '' ) + '</div>';
+	return '<div class="multipleTemplateInstance">' + names.map( ( name, i ) => {
+		const field = template + '[' + index + '][' + name + ']';
+		const text = i === 4 ? '42' : i === 5 ? 'Do not change' : i === 7 ? 'Chapter' : i === 8 ? 'Warning' : i === 1 ? value : '';
+		return textarea ?
+			'<span class="inputSpan" data-input-type="text"><textarea class="createboxInput autoGrow pf-singleline-text" rows="1" name="' + field + '">' + text + '</textarea></span>' :
+			'<input type="text" name="' + field + '" value="' + text + '">';
+	} ).join( '' ) + '</div>';
 }
 
 async function setup( t, language ) {
 	const template = language === 'fr' ? 'Citation' : 'Quote';
 	const env = await environment(
-		'<form id="pfForm">' + row( template, 0, language ) + row( template, 1, language, 'Existing author' ) +
+		'<form id="pfForm">' + row( template, '0a', language ) + row( template, '1a', language, 'Existing author' ) +
 		'<input name="Other[work]"></form>',
 		{ wgWikidebatesBibliography: config[ language ] }
 	);
@@ -56,7 +59,7 @@ async function setup( t, language ) {
 		calls[ i ].deferred.resolve( { wikidebatesbibliography: { results: [ fields ] } } );
 	}
 	const rows = () => Array.from( window.document.querySelectorAll( '.multipleTemplateInstance' ) );
-	const fields = ( i ) => Array.from( rows()[ i ].querySelectorAll( 'input' ) );
+	const fields = ( i ) => Array.from( rows()[ i ].querySelectorAll( 'input, textarea' ) );
 	return { ...env, template, rows, fields, timers, calls, type, fireTimer, reply };
 }
 
@@ -110,7 +113,7 @@ test( 'EN: keyboard selection, explicit confirmation and dynamic Page Forms inst
 	assert.equal( second[ 4 ].value, '42' );
 	assert.equal( second[ 5 ].value, 'Do not change' );
 	const form = window.document.getElementById( 'pfForm' );
-	form.insertAdjacentHTML( 'beforeend', row( template, 2, 'en' ) );
+	form.insertAdjacentHTML( 'beforeend', row( template, 2, 'en', '', false ) );
 	const third = fields( 2 );
 	type( third[ 0 ], 'Eco' );
 	fireTimer();

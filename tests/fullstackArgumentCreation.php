@@ -365,7 +365,10 @@ foreach ( [ $quoteTemplate, $referenceTemplate ] as $innerTemplate ) {
 			'; all named inputs: ' . json_encode( $referenceAllNames, JSON_UNESCAPED_UNICODE ) .
 			"\nForm fixture HTML:\n" . substr( $referenceOutput['html'], 0, 20000 ) );
 	}
-	same( 'Existing work', $referenceInputs[$workField]->getAttribute( 'value' ), 'Existing embedded field retained' );
+	// The production fork implements text fields as auto-growing textareas.
+	$workInput = $referenceInputs[$workField];
+	same( 'textarea', $workInput->tagName, 'Actual fork single-line text widget is a textarea' );
+	same( 'Existing work', $workInput->textContent, "Existing embedded field retained: $innerTemplate" );
 }
 $referenceSkin = new class( [ 'name' => 'vector-2022' ] ) extends \Skin {
 	public function outputPage() {}
