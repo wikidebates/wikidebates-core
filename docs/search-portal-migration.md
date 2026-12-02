@@ -119,3 +119,28 @@ The category and wordcloud printers are the actual configured SMW/SRF
 implementations; they preserve more-link handling and ResourceLoader.
 The integration tests render with no result or cloud template installed.
 No claim of pixel equivalence, complete EN setup, or benchmark yet.
+
+## Guarded FR migration
+
+The manifest records the five page IDs, revision IDs and SHA-256 checksums
+from the exact supplied FR export. `maintenance/MigrateSearchTemplates.php`
+produces a read-only JSON preview/backup by default (`--preview FILE`).
+It replaces only the unique includeonly body, preserving the documentation.
+After visual/functional review, use `--apply FILE --approve SHA256 --actor NAME
+--write` to save normal revisions. Any changed source, moved page, wrong wiki,
+missing permission or unreviewed content refuses the operation. Edits are
+sequential, not atomic across five pages; if interrupted, generate a fresh
+preview. The original source backup and normal revision history permit rollback.
+The script does not delete models, alter forms, or enable the EN portal.
+
+## Exact source oracle
+
+`tests/fixtures/search-template-legacy-fr.json.gz` contains only the eight
+public template sources from the user-supplied FR audit of 2026-12-02, byte for
+byte (gzip is used to keep the archived fixture small). Its decompressed
+SHA-256 and the five original source checksums are verified in
+`tests/fullstackSearchLegacy.php`. The disposable lab renders the original
+transclusions, replaces only the five includeonly bodies, and compares
+normalized text, ordered links, breadcrumb, result and SRF tag contracts.
+The JSON report with both HTML outputs is retained by the existing workflow.
+This comparison is distinct from a screenshot comparison on production skins.

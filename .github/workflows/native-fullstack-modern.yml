@@ -126,6 +126,24 @@
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",
+					"name": "Arrays (production revision)",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-Arrays",
+						"ref": "229bb9b096984552275d2f4b8af5e02ebe26e480",
+						"path": ".seo-lab/mediawiki/extensions/Arrays"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"name": "Loops (production revision)",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-Loops",
+						"ref": "e8d412a46bda50eada9178bd4a834c81712b3e4d",
+						"path": ".seo-lab/mediawiki/extensions/Loops"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
 					"name": "Pinned PageForms",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-PageForms",
@@ -168,6 +186,14 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
 					},
 					"run": "php tests/fullstackSearchCloud.php fr\nphp tests/fullstackSearchCloud.php en"
+				},
+				{
+					"name": "Compare the exact exported French search templates before and after migration",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
+						"WD_SEARCH_LEGACY_OUTPUT": "${{ github.workspace }}/.seo-lab/results/search-template-parity.json"
+					},
+					"run": "php tests/fullstackSearchLegacy.php"
 				},
 				{
 					"name": "Exercise the complete native render corpus without any Lua extensions",
