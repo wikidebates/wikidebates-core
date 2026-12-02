@@ -28,7 +28,10 @@
 				"debatephp/src/Hooks.php",
 				"tests/argumentCreationSemanticFixtures.php",
 				"tests/auditArgumentAttachmentSemantic.php",
-				"src/ArgumentDescendantRefreshJob.php"
+				"src/ArgumentDescendantRefreshJob.php",
+				"modules/features/moveTitle.js",
+				"modules/features/moveTitle.css",
+				"tests/browser/move-title.test.cjs"
 			]
 		},
 		"push": {
@@ -61,7 +64,10 @@
 				"debatephp/src/Hooks.php",
 				"tests/argumentCreationSemanticFixtures.php",
 				"tests/auditArgumentAttachmentSemantic.php",
-				"src/ArgumentDescendantRefreshJob.php"
+				"src/ArgumentDescendantRefreshJob.php",
+				"modules/features/moveTitle.js",
+				"modules/features/moveTitle.css",
+				"tests/browser/move-title.test.cjs"
 			]
 		},
 		"workflow_dispatch": {}
@@ -153,9 +159,22 @@
 					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en"
 				},
 				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					}
+				},
+				{
+					"name": "Install locked browser dependencies",
+					"run": "npm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
 					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
 					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_MOVE_TITLE_BROWSER": "1"
 					},
 					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
 				},

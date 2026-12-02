@@ -210,6 +210,11 @@ try {
 	ensure( $ready, 'Disposable server is listening' );
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
+	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+		$browser = proc_open( [ 'node', __DIR__ . '/moveTitleBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
+		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
+			'Real browser renames through the multiline field on both skins' );
+	}
 	verifyFailedCreation( $lang, $editor );
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
