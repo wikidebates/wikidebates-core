@@ -57,6 +57,11 @@ final class ReferenceExtractor {
 		return strtr( $value, self::config( $language )['keyboard'] ?? [] ) !== $value;
 	}
 
+	/** The original spelling of double quotation marks is editorial data. */
+	public static function quotationMarks( string $value ): string {
+		return preg_replace( '/[^"«»“”]/u', '', $value );
+	}
+
 	public static function keyboardValue( string $value, string $language ): string {
 		$map = self::config( $language )['keyboard'] ?? [];
 		if ( !$map || !self::literal( $value ) || str_contains( $value, "''" ) ||

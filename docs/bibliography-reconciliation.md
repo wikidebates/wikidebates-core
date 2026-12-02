@@ -213,9 +213,15 @@ ni aucune écriture du wiki n'est ajouté par ce script.
 
 ## 8. Normalisation des caractères accessibles au clavier
 
-Les apostrophes/guillemets droits, oe/Oe, ae/Ae, le tiret simple,
+Les apostrophes droites, oe/Oe, ae/Ae, le tiret simple,
 les trois points et les espaces ordinaires sont privilégiés dans les
-métadonnées bibliographiques FR/EN. Les accents restent inchangés.
+métadonnées bibliographiques FR/EN. Les accents et les guillemets doubles
+(« », “ ” et droits) restent inchangés. Les anciens rapprochements qui
+modifieraient la suite de guillemets d'un champ existant conservent ce
+champ source, tout en permettant les autres corrections et substitutions
+approuvées. Le writer refuse aussi les anciens rapports qui modifieraient
+les guillemets. Refaire l'export et la simulation ; les rapports préparés
+avec l'ancienne cartographie ne sont plus valides.
 La conversion déterministe est partagée avec Page Forms par le mapping
 keyboard de bibliography-fields.json. Elle exclut les liens, le texte
 cité, les localisateurs, les champs complexes et les séquences susceptibles

@@ -123,10 +123,12 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	// Keyboard cleanup composes with the previous plan, without requiring
 	// an already observed spelling or changing citation/link bytes.
 	foreach ( [ 'fr', 'en' ] as $lang ) {
-		same( "L'oeuvre d'Émile \"Ae\" - Oe... et ae", ReferenceExtractor::keyboardValue(
+		same( "L'oeuvre d'Émile «Ae» - Oe... et ae", ReferenceExtractor::keyboardValue(
 			"L’œuvre d’Émile «Æ» – Œ…\u{202F}et æ", $lang ), 'Keyboard normalization' );
 		same( "d'Ada - Gérardin-Laverge", ReferenceExtractor::keyboardValue(
 			'dʼAda – Gérardin‑Laverge', $lang ), 'Modifier apostrophe and nonbreaking hyphen' );
+		same( '«French» “English” "straight"', ReferenceExtractor::keyboardValue(
+			'«French» “English” "straight"', $lang ), 'All double quotation marks remain unchanged' );
 		foreach ( [ "''L’œuvre''", "L’'ouvrage", 'https://example.test/œ', '[[œ]]', 'Émile' ] as $protected ) {
 			same( $protected, ReferenceExtractor::keyboardValue( $protected, $lang ), 'Protected keyboard value' );
 		}
@@ -134,7 +136,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	$straight = "{{Argument|quotes={{Quote|authors=Ada|work=L'oeuvre|quote=Texte d’auteur…|link=https://example.test/book#page=42}}}}";
 	$curly = str_replace( "L'oeuvre", 'L’œuvre', $straight );
 	$unique = str_replace( "L'oeuvre", 'Une œuvre «unique»', $straight );
-	$uniqueExpected = str_replace( "L'oeuvre", 'Une oeuvre "unique"', $straight );
+	$uniqueExpected = str_replace( "L'oeuvre", 'Une oeuvre «unique»', $straight );
 	$makeSnapshot = static function ( array $pages ): array {
 		$refs = [];
 		foreach ( $pages as $id => $text ) {
@@ -184,6 +186,41 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	$rebasedAgain = Reconciliation::rebaseKeyboardPlan( $original, $digest, $oldPlan, $again, $newDigest );
 	same( [], Reconciliation::plan( $again, $newDigest, $rebasedAgain['plan'] ), 'Idempotent keyboard normalization' );
 	same( 'target_absent', $rebasedAgain['skipped'][0]['reason'], 'Missing old target is not guessed' );
+
+	// Old editorial plans may still prefer straight quotes. Neither a
+	// fresh keyboard plan nor a previously approved direct plan may
+	// replace existing quotation marks. Unrelated field changes survive.
+	$french = str_replace( "L'oeuvre", '«L’œuvre»', $straight );
+	$english = str_replace( "L'oeuvre", '“L’œuvre”', $straight );
+	$ascii = str_replace( [ "L'oeuvre", 'authors=Ada' ], [ '"L\'oeuvre"', 'authors=Ada Lovelace' ], $straight );
+	$quotedSnapshot = $makeSnapshot( [ 1 => $french, 2 => $english, 3 => $ascii ] );
+	$quotedPlan = [
+		'version' => 1, 'wiki' => 'en-test', 'snapshot_sha256' => $digest,
+		'corrections' => [ [
+			'from' => ReferenceExtractor::extract( $french, 'en' )[0]['hash'],
+			'to' => ReferenceExtractor::extract( $ascii, 'en' )[0]['hash'],
+			'reason' => 'Historical editorial target with different quotes',
+		] ],
+	];
+	$legacyActions = Reconciliation::plan( $quotedSnapshot, $digest, $quotedPlan );
+	$legacyReport = [ 'version' => 1, 'wiki' => 'en-test', 'snapshot_sha256' => $digest,
+		'plan_sha256' => $digest, 'pages' => [ [
+			'id' => 1, 'status' => 'ready', 'revision' => $legacyActions[1]['revision'],
+			'rules' => $legacyActions[1]['rules'], 'occurrences' => 1,
+			'old_sha256' => hash( 'sha256', $french ), 'new_sha256' => hash( 'sha256', $ascii ),
+		] ] ];
+	rejects( static fn () => Reconciliation::approvedActions(
+		$quotedSnapshot, $digest, $quotedPlan, $digest, $legacyReport, $digest, $digest
+	), 'Legacy direct quote conversion refused' );
+	$quotedPlan['keyboard_normalization'] = true;
+	$quotedActions = Reconciliation::plan( $quotedSnapshot, $digest, $quotedPlan );
+	same( [ 1, 2 ], array_keys( $quotedActions ), 'Only non-normalized references change' );
+	$frenchExpected = str_replace( [ 'L’œuvre', 'authors=Ada' ], [ "L'oeuvre", 'authors=Ada Lovelace' ], $french );
+	same( $frenchExpected, Reconciliation::rewrite( $french, 'en', $quotedActions[1]['rules'] )['text'],
+		'Preserve French quotation marks with other editorial corrections' );
+	same( str_replace( 'L’œuvre', "L'oeuvre", $english ),
+		Reconciliation::rewrite( $english, 'en', $quotedActions[2]['rules'] )['text'],
+		'Preserve English quotation marks' );
 
 	$fixture = json_decode( file_get_contents( __DIR__ . '/../debatephp/tests/fixtures/pages.json' ), true, 512, JSON_THROW_ON_ERROR );
 	foreach ( $fixture as $page ) {

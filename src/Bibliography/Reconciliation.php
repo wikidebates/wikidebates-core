@@ -283,6 +283,14 @@ final class Reconciliation {
 						continue;
 					}
 					$value = $after[$key];
+					// Keep the source field when a historical editorial target
+					// changes its quotation marks. Other field corrections and
+					// the approved keyboard substitutions can still proceed.
+					if ( $key !== 'link' && isset( $before[$key] ) &&
+						ReferenceExtractor::quotationMarks( $before[$key] ) !==
+						ReferenceExtractor::quotationMarks( $value ) ) {
+						$value = $before[$key];
+					}
 					$ordered[$key] = $key === 'link' ? $value :
 						ReferenceExtractor::keyboardValue( $value, $language );
 				}
@@ -485,6 +493,7 @@ final class Reconciliation {
 			count( $preview['pages'] ) !== count( $actions ) ) {
 			throw new RuntimeException( 'Preview does not match the original snapshot and plan.' );
 		}
+		$refs = self::snapshot( $snapshot );
 		$approved = [];
 		$seen = [];
 		foreach ( $preview['pages'] as $row ) {
@@ -500,11 +509,16 @@ final class Reconciliation {
 			}
 			$action = $actions[$id];
 			$count = 0;
-			foreach ( $action['rules'] as $rule ) {
+			foreach ( $action['rules'] as $hash => $rule ) {
 				if ( $rule['editable'] !== $rule['count'] ) {
 					throw new RuntimeException( 'Approved page contains unsafe occurrences.' );
 				}
-				foreach ( $rule['changes'] as $value ) {
+				foreach ( $rule['changes'] as $key => $value ) {
+					$before = $refs[$hash]['fields'][$key] ?? null;
+					if ( $before !== null && ReferenceExtractor::quotationMarks( $before ) !==
+						ReferenceExtractor::quotationMarks( $value ) ) {
+						throw new RuntimeException( 'Approved correction would change quotation marks; prepare a new plan.' );
+					}
 					if ( ReferenceExtractor::hasKeyboardVariants( $value, $snapshot['language'] ) ) {
 						throw new RuntimeException( 'Approved correction would write non-keyboard characters; prepare a new normalized plan.' );
 					}
