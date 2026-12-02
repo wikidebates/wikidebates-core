@@ -313,10 +313,14 @@ h2.wk-icon-before {
 #wk-reading-stack button:focus-visible,
 .wk-reading-h1 button:focus-visible,
 .wk-h1-menu a:focus-visible,
-.wk-copy-manual input:focus-visible,
-#wk-reading-content:focus-visible {
+.wk-copy-manual input:focus-visible {
 	outline: 2px solid var( --color-progressive, #36c );
 	outline-offset: -2px;
+}
+
+/* The reading region receives programmatic focus, not a control focus ring. */
+#wk-reading-content:focus {
+	outline: none;
 }
 
 .wk-h1-menu [aria-disabled="true"] {
