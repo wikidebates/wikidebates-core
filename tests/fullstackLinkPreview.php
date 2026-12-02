@@ -46,19 +46,31 @@ $fixtures = [
 	'WD Preview C++ 100%' => ['Literal title'],
 	'WD Preview empty' => []
 ];
+// Use the same typed SMW write path as the extension, so the fixture really
+// contains the literal stored wiki markup (including pipes and HTML attributes).
+// A #set invocation reconstructed from raw wiki syntax is not a literal write.
+$installFixture = static function ($parser) use ($fixtures, $property, $other): void {
+	$parser->setHook('wd-preview-fixture', static function ($input, $args, $parser, $frame) use ($fixtures, $property, $other): string {
+		$page = trim($input);
+		check(array_key_exists($page, $fixtures), 'Known preview fixture');
+		$context = new \MediaWiki\Extension\DebatePHP\MediaWikiContext($parser, $frame, []);
+		$context->smwSet([$other => 'WRONG LANGUAGE', $property => $fixtures[$page]]);
+		return '';
+	});
+};
+$services->getHookContainer()->register('ParserFirstCallInit', $installFixture);
+$installFixture($services->getParser());
 foreach ($fixtures as $page => $values) {
-	$text = '{{#set:' . $other . '=WRONG LANGUAGE}}';
-	if ($values) {
-		$text .= '{{#set:' . implode('|', array_map(static fn ($value) => $property . '=' . $value, $values)) . '}}';
-	}
-	fsSave($page, $text);
+	fsSave($page, '<wd-preview-fixture>' . $page . '</wd-preview-fixture>');
 }
 fsSave('WD Preview alias', '#REDIRECT [[WD Preview rich]]');
 fsSave('WD Preview loop A', '#REDIRECT [[WD Preview loop B]]');
 fsSave('WD Preview loop B', '#REDIRECT [[WD Preview loop A]]');
 fsFlush();
 foreach ($fixtures as $page => $values) {
-	same(count($values), count(fsValues($page, $property)), 'Actual property values: ' . $page);
+	$expectedValues = array_map(static fn ($value) => [2, $value], $values);
+	sort($expectedValues);
+	same($expectedValues, fsValues($page, $property), 'Actual literal property values: ' . $page);
 }
 
 $call = static function (array $params, bool $post = false): array {
