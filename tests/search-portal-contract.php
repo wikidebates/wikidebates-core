@@ -41,8 +41,11 @@ same( $base, SearchCriteria::fromParams( [], 'fr' )->condition( 'advanced' ), 'e
 same( '[[Category:Arguments]][[Keyword::free speech]][[Author::J. S. Mill]]',
 	SearchCriteria::fromParams( [ 'type' => 'Arguments', 'keywords' => 'free speech',
 		'authors' => 'J. S. Mill' ], 'en' )->condition( 'advanced' ), 'English names' );
-same( [ 'travail', 'économie' ], SearchCriteria::related(
-	[ 'travail', 'revenu', 'économie', 'travail', '' ], [ 'revenu' ] ), 'unique related values' );
+$expectedRelated = [ 'travail', 'économie' ];
+sort( $expectedRelated, SORT_LOCALE_STRING );
+same( $expectedRelated, SearchCriteria::related(
+	[ 'travail', 'revenu', 'économie', 'travail', '' ], [ 'revenu' ] ), 'unique related values in legacy locale order' );
+same( [ '10', '2' ], SearchCriteria::related( [ '2', '10' ], [] ), 'Legacy locale string ordering of numeric keywords' );
 same( [ 'Recherche par mots-clés[type]' => 'Débats',
 	'Recherche par mots-clés[mots-clés]' => 'travail,droits des femmes',
 	'_run' => '' ], SearchCriteria::queryParams(

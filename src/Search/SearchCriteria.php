@@ -139,7 +139,8 @@ final class SearchCriteria {
 
 	public static function related( array $values, array $selected ): array {
 		$values = array_values( array_diff( array_unique( $values ), $selected, [ '' ] ) );
-		sort( $values, SORT_REGULAR );
+		// Arrays 2.2.1's historical #arraysort:asc defaults to LC_COLLATE string ordering.
+		sort( $values, SORT_LOCALE_STRING );
 		return $values;
 	}
 

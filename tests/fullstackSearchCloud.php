@@ -157,8 +157,9 @@ foreach ( $xpath->query( '//div[@style="margin: 1em 0;"]/a' ) as $link ) {
 	$links[] = trim( $link->textContent );
 	same( 'income,' . trim( $link->textContent ), $prefixOf( $link ), 'Related link roundtrip' );
 }
-sort( $links, SORT_STRING );
-same( $expected, $links, 'Related suggestions ignore author, as in historical source' );
+$relatedExpected = $expected;
+sort( $relatedExpected, SORT_LOCALE_STRING );
+same( $relatedExpected, $links, 'Related suggestions ignore author and keep the historical locale order' );
 check( !str_contains( $related, 'WD Cloud Beta' ), 'The advanced result list still filters by author' );
 $noKeywords = $render( 'keywords|type=' . $base . '|sections=WD Cloud topics' )->getText();
 same( 0, $dom( $noKeywords )->query( '//div[@style="margin: 1em 0;"]/a' )->length,
