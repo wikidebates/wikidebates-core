@@ -5,6 +5,9 @@
 			"paths": [
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ApiArgumentMap.php",
+				"src/ApiLinkPreview.php",
+				"i18n/magic.php",
+				"tests/fullstackLinkPreview.php",
 				"debatephp/src/NativeSemanticApi.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
@@ -26,6 +29,9 @@
 			"paths": [
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ApiArgumentMap.php",
+				"src/ApiLinkPreview.php",
+				"i18n/magic.php",
+				"tests/fullstackLinkPreview.php",
 				"debatephp/src/NativeSemanticApi.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
@@ -93,6 +99,15 @@
 					}
 				},
 				{
+					"name": "Pinned ParserFunctions for the legacy preview oracle",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-ParserFunctions",
+						"ref": "f1a2626836e3b4448e5ceeb4eca20880e6357b87",
+						"path": ".mw-lab/extensions/ParserFunctions"
+					}
+				},
+				{
 					"name": "SMW 7.4.1",
 					"uses": "actions/checkout@v7.0.1",
 					"with": {
@@ -117,6 +132,13 @@
 						"WD_TEST_ARGUMENTMAP_SMW": "7.4.1"
 					},
 					"run": "php -d memory_limit=768M tests/fullstackArgumentMapModern.php"
+				},
+				{
+					"name": "Compare native link preview and legacy show with real stored FR/EN values",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
+					},
+					"run": "php -d memory_limit=768M tests/fullstackLinkPreview.php fr\nphp -d memory_limit=768M tests/fullstackLinkPreview.php en"
 				}
 			]
 		}

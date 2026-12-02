@@ -44,7 +44,8 @@ async function fixture( t, config = {} ) {
 		reply: async ( index, html ) => {
 			const call = calls[ index ];
 			call.pending.resolve( call.params.action === 'wikidebatesargumentmap' ?
-				{ wikidebatesargumentmap: { html } } : { parse: { text: html } } );
+				{ wikidebatesargumentmap: { html } } : call.params.action === 'wikidebateslinkpreview' ?
+				{ wikidebateslinkpreview: { html } } : { parse: { text: html } } );
 			await tick();
 		},
 		contents: () => $( el ).find( '.hover-wrapper' ).html() || ''
@@ -279,15 +280,17 @@ function setLinkPreview( window, href = '/wiki/Portail:Exemple' ) {
 	return link;
 }
 
-test( 'internal link previews read the fixed property and reuse the language-scoped hover cache', async ( t ) => {
+test( 'internal link previews send only the literal title and reuse the language-scoped hover cache', async ( t ) => {
 	const { window, calls, enter, leave, reply, contents, setLanguage } = await fixture( t, linkPreviewConfig() );
 	const link = setLinkPreview( window, '/wiki/Portail:C%2B%2B_et_100%25' );
 	link.title = 'Wrong title';
 	await enter();
 	assert.equal( calls.length, 1 );
-	assert.equal( calls[ 0 ].method, 'POST' );
-	assert.equal( calls[ 0 ].params.action, 'parse' );
-	assert.equal( calls[ 0 ].params.text, '{{#show: {{#urldecode: Portail%3AC%2B%2B%20et%20100%25}}|?Contenu à afficher|default=}}' );
+	assert.equal( calls[ 0 ].method, 'GET' );
+	assert.equal( calls[ 0 ].params.action, 'wikidebateslinkpreview' );
+	assert.equal( calls[ 0 ].params.page, 'Portail:C++ et 100%' );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'text' ), false );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'property' ), false );
 	await reply( 0, '<div class="mw-parser-output"><b>French content</b></div>' );
 	assert.match( contents(), /French content/ );
 	leave();
@@ -298,25 +301,27 @@ test( 'internal link previews read the fixed property and reuse the language-sco
 	setLanguage( 'en' );
 	await enter();
 	assert.equal( calls.length, 2 );
-	assert.equal( calls[ 1 ].params.text, calls[ 0 ].params.text, 'property follows content language' );
+	assert.equal( calls[ 1 ].params.page, calls[ 0 ].params.page, 'title is independent of UI language' );
 	assert.equal( calls[ 1 ].params.uselang, 'en' );
 	await reply( 1, '<b>English UI</b>' );
 	assert.match( contents(), /English UI/ );
 } );
 
-test( 'English content uses the English semantic property regardless of UI language', async ( t ) => {
-	const { window, calls, enter, reply } = await fixture( t, linkPreviewConfig( 'Content to display' ) );
-	setLinkPreview( window );
+test( 'the API does not depend on browser property configuration or SMW query syntax', async ( t ) => {
+	const { window, calls, enter, reply } = await fixture( t );
+	setLinkPreview( window, '/wiki/Name%3A%3AExample' );
 	await enter();
 	assert.equal( calls.length, 1 );
-	assert.equal( calls[ 0 ].params.text, '{{#show: {{#urldecode: Portail%3AExemple}}|?Content to display|default=}}' );
-	await reply( 0, '<p>English wiki</p>' );
+	assert.equal( calls[ 0 ].params.action, 'wikidebateslinkpreview' );
+	assert.equal( calls[ 0 ].params.page, 'Name::Example' );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'property' ), false );
+	await reply( 0, '<p>Local wiki</p>' );
 } );
 
 test( 'local preview ignores external, red, non-view and malformed links', async ( t ) => {
 	const { window, calls, enter, leave } = await fixture( t, linkPreviewConfig() );
 	const link = setLinkPreview( window );
-	for ( const href of [ 'https://other.test/wiki/Example', '/wiki/A%7CB', '/wiki/A%3A%3AB',
+	for ( const href of [ 'https://other.test/wiki/Example', '/wiki/A%7CB',
 		'/w/index.php?title=Example&action=edit', '/w/index.php?title=Example&oldid=3',
 		'/w/index.php?title=Example&redlink=1' ] ) {
 		link.setAttribute( 'href', href );
@@ -370,4 +375,20 @@ test( 'Wikipedia still uses the original template instead of the internal semant
 	assert.equal( calls[ 0 ].params.text, '{{Survol de lien Wikipédia|Exemple||}}' );
 	await reply( 0, '<b>Wikipedia</b>' );
 	assert.match( contents(), /Wikipedia/ );
+} );
+
+test( 'native link preview failure never falls back to action=parse', async ( t ) => {
+	const { window, calls, enter, leave, contents } = await fixture( t );
+	setLinkPreview( window );
+	await enter();
+	assert.equal( calls[ 0 ].params.action, 'wikidebateslinkpreview' );
+	calls[ 0 ].pending.reject( 'unknown_action' );
+	await tick();
+	assert.equal( calls.length, 1 );
+	assert.equal( contents(), '' );
+	leave();
+	setLinkPreview( window, '/wiki/Other' );
+	await enter();
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 1 ].params.action, 'wikidebateslinkpreview' );
 } );
