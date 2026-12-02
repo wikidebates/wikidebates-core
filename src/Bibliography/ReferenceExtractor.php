@@ -105,27 +105,105 @@ final class ReferenceExtractor {
 		];
 	}
 
-	/** @return array Distinct references found in literal Debate/Argument list parameters. */
-	public static function extract( string $text, string $language ): array {
+	/**
+	 * Scan the canonical lists without expanding wikitext. Offsets refer to
+	 * bytes in the original page; the same metadata identity is used by the
+	 * autocomplete index and by the maintenance tools.
+	 *
+	 * The ordinary extractor keeps its last-parameter semantics. The audit
+	 * additionally flags ambiguous layouts as ineligible for automatic edits.
+	 */
+	public static function scan( string $text, string $language ): array {
 		$config = self::config( $language );
+		$result = [
+			'occurrences' => [],
+			'skipped' => [ 'unparsed_page' => 0, 'nonliteral_list' => 0,
+				'other_template' => 0, 'unsupported_metadata' => 0, 'unsafe_layout' => 0 ],
+		];
 		if ( $config === null ) {
-			return [];
+			return $result;
 		}
-		$results = [];
-		foreach ( TemplateSyntax::templates( $text ) as $root ) {
-			$slots = $config['roots'][self::name( $root['name'] )] ?? [];
-			foreach ( array_intersect_key( self::parameters( $root ), $slots ) as $slot => $value ) {
-				// Fail closed for dynamic or malformed list sources.
-				foreach ( TemplateSyntax::literalTemplates( $value ) ?? [] as $template ) {
+		$roots = TemplateSyntax::templates( $text );
+		if ( !$roots && str_contains( $text, '{{' ) ) {
+			$result['skipped']['unparsed_page']++;
+		}
+		$canonical = array_filter( $roots, static fn ( array $root ): bool =>
+			isset( $config['roots'][self::name( $root['name'] )] )
+		);
+		foreach ( $canonical as $root ) {
+			$slots = $config['roots'][self::name( $root['name'] )];
+			$last = [];
+			$duplicates = [];
+			$offset = $root['start'] + strlen( $root['parts'][0] ) + 1;
+			foreach ( array_slice( $root['parts'], 1 ) as $part ) {
+				$equals = TemplateSyntax::equalsOffset( $part );
+				if ( $equals !== null ) {
+					$key = trim( substr( $part, 0, $equals ) );
+					if ( isset( $last[$key] ) ) {
+						$duplicates[$key] = true;
+					}
+					$last[$key] = [
+						'value' => substr( $part, $equals + 1 ),
+						'offset' => $offset + $equals + 1,
+					];
+				}
+				$offset += strlen( $part ) + 1;
+			}
+			foreach ( array_intersect_key( $last, $slots ) as $slot => $parameter ) {
+				$templates = TemplateSyntax::literalTemplates( $parameter['value'] );
+				if ( $templates === null ) {
+					$result['skipped']['nonliteral_list']++;
+					continue;
+				}
+				foreach ( $templates as $template ) {
 					if ( ( $config['templates'][self::name( $template['name'] )] ?? null ) !== $slots[$slot] ) {
+						$result['skipped']['other_template']++;
 						continue;
 					}
 					$record = self::reference( $template, $config );
-					if ( $record !== null ) {
-						$results[$record['hash']] = $record;
+					if ( $record === null ) {
+						$result['skipped']['unsupported_metadata']++;
+						continue;
 					}
+					// Only the primary canonical root of a page may be rewritten.
+					// In particular do not edit examples inside arbitrary HTML.
+					$editable = count( $canonical ) === 1 &&
+						trim( substr( $text, 0, $root['start'] ) ) === '' &&
+						!isset( $duplicates[$slot] );
+					$seen = [];
+					foreach ( array_slice( $template['parts'], 1 ) as $part ) {
+						$equals = TemplateSyntax::equalsOffset( $part );
+						if ( $equals === null ) {
+							$editable = false;
+							continue;
+						}
+						$key = trim( substr( $part, 0, $equals ) );
+						if ( isset( $seen[$key] ) ) {
+							$editable = false;
+						}
+						$seen[$key] = true;
+					}
+					if ( !$editable ) {
+						$result['skipped']['unsafe_layout']++;
+					}
+					$result['occurrences'][] = $record + [
+						'start' => $parameter['offset'] + $template['start'],
+						'end' => $parameter['offset'] + $template['end'],
+						'slot' => $slot,
+						'template' => $template,
+						'editable' => $editable,
+					];
 				}
 			}
+		}
+		return $result;
+	}
+
+	/** @return array Distinct references found in literal Debate/Argument list parameters. */
+	public static function extract( string $text, string $language ): array {
+		$results = [];
+		foreach ( self::scan( $text, $language )['occurrences'] as $record ) {
+			$results[$record['hash']] = array_intersect_key( $record, array_flip( [ 'hash', 'fields', 'search' ] ) );
 		}
 		return array_values( $results );
 	}

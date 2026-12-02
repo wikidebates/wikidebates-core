@@ -1,0 +1,361 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\Bibliography;
+
+use MediaWiki\Extension\Wikidebates\TemplateSyntax;
+use RuntimeException;
+
+/**
+ * Offline reconciliation. A candidate is not an equivalence decision.
+ * The current wiki content is still authoritative.
+ */
+final class Reconciliation {
+	public const VERSION = 1;
+
+	/** The export contains metadata and revision identities, never quote text. */
+	public static function addPage( array &$references, array $scan, int $id, int $revision ): void {
+		foreach ( $scan['occurrences'] as $record ) {
+			$hash = $record['hash'];
+			$references[$hash] ??= [
+				'hash' => $hash, 'fields' => $record['fields'],
+				'pages' => [], 'occurrences' => 0,
+			];
+			$entry = &$references[$hash];
+			$entry['pages'][$id] ??= [
+				'id' => $id, 'revision' => $revision,
+				'occurrences' => 0, 'editable_occurrences' => 0,
+			];
+			$entry['pages'][$id]['occurrences']++;
+			$entry['pages'][$id]['editable_occurrences'] += (int)$record['editable'];
+			$entry['occurrences']++;
+			unset( $entry );
+		}
+	}
+
+	public static function finish( array $references ): array {
+		ksort( $references, SORT_STRING );
+		foreach ( $references as &$reference ) {
+			ksort( $reference['pages'], SORT_NUMERIC );
+			$reference['pages'] = array_values( $reference['pages'] );
+		}
+		unset( $reference );
+		return array_values( $references );
+	}
+
+	/**
+	 * Linear-ish candidate blocking, not an all-pairs comparison. Exact title
+	 * groups preserve edition conflicts; author+title-token groups catch
+	 * some title variants. Overlapping groups MUST NOT be transitively merged.
+	 */
+	public static function candidates( array $references ): array {
+		$blocks = [];
+		foreach ( $references as $record ) {
+			$fields = $record['fields'];
+			$kind = isset( $fields['article'] ) ? 'article' : 'work';
+			$title = ReferenceExtractor::normalize( $fields[$kind] ?? '' );
+			if ( $title === '' ) {
+				continue;
+			}
+			$hash = $record['hash'];
+			$blocks['title:' . $kind . ':' . $title][$hash] = $hash;
+			$authors = array_values( array_unique( explode( ' ',
+				ReferenceExtractor::normalize( $fields['authors'] ?? '' )
+			) ) );
+			$words = array_values( array_unique( explode( ' ', $title ) ) );
+			// Limit pathological inputs; exact-title blocking still works.
+			foreach ( array_slice( $authors, 0, 12 ) as $author ) {
+				if ( mb_strlen( $author ) < 4 ) {
+					continue;
+				}
+				foreach ( array_slice( $words, 0, 12 ) as $word ) {
+					if ( mb_strlen( $word ) < 4 ) {
+						continue;
+					}
+					$blocks['author-title:' . $kind . ':' . $author . ':' . $word][$hash] = $hash;
+				}
+			}
+		}
+		ksort( $blocks, SORT_STRING );
+		$groups = [];
+		$seen = [];
+		foreach ( $blocks as $key => $hashes ) {
+			if ( count( $hashes ) < 2 ) {
+				continue;
+			}
+			sort( $hashes, SORT_STRING );
+			$signature = hash( 'sha256', implode( ',', $hashes ) );
+			// Do not output the same set of candidates for every shared word.
+			if ( isset( $seen[$signature] ) ) {
+				$groups[$seen[$signature]]['keys'][] = $key;
+				continue;
+			}
+			$seen[$signature] = count( $groups );
+			$groups[] = [ 'keys' => [ $key ], 'hashes' => $hashes ];
+		}
+		usort( $groups, static fn ( array $a, array $b ): int =>
+			[ count( $b['hashes'] ), $a['keys'][0] ] <=> [ count( $a['hashes'] ), $b['keys'][0] ]
+		);
+		return $groups;
+	}
+
+	/** Validate the snapshot before accepting any plan. */
+	public static function snapshot( array $data ): array {
+		if ( ( $data['version'] ?? null ) !== self::VERSION ||
+			!is_string( $data['wiki'] ?? null ) || $data['wiki'] === '' ||
+			!is_string( $data['language'] ?? null ) ||
+			!ReferenceExtractor::config( $data['language'] ) ||
+			!is_array( $data['references'] ?? null ) || !array_is_list( $data['references'] ) ) {
+			throw new RuntimeException( 'Invalid bibliography snapshot.' );
+		}
+		$refs = [];
+		$fields = ReferenceExtractor::config( $data['language'] )['fields'];
+		foreach ( $data['references'] as $record ) {
+			$hash = $record['hash'] ?? '';
+			$metadata = $record['fields'] ?? null;
+			if ( !is_string( $hash ) || !preg_match( '/^[a-f0-9]{64}$/D', $hash ) ||
+				isset( $refs[$hash] ) || !is_array( $metadata ) ||
+				array_diff_key( $metadata, $fields ) ||
+				!is_array( $record['pages'] ?? null ) || !array_is_list( $record['pages'] ) ||
+				!$record['pages'] ) {
+				throw new RuntimeException( 'Invalid reference identity or pages.' );
+			}
+			// Hash the canonical field order, independently of JSON key order.
+			$ordered = [];
+			foreach ( $fields as $key => $_ ) {
+				if ( !array_key_exists( $key, $metadata ) ) {
+					continue;
+				}
+				$value = $metadata[$key];
+				if ( !is_string( $value ) || $value === '' || $value !== trim( $value ) ||
+					mb_strlen( $value ) > 1000 || preg_match( '/[{}<>|\[\]\x00-\x1f\x7f]/u', $value ) ) {
+					throw new RuntimeException( 'Invalid literal reference field.' );
+				}
+				$ordered[$key] = $value;
+			}
+			if ( hash( 'sha256', json_encode( $ordered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) ) !== $hash ||
+				( ReferenceExtractor::normalize( $ordered['work'] ?? '' ) === '' &&
+					ReferenceExtractor::normalize( $ordered['article'] ?? '' ) === '' ) ) {
+				throw new RuntimeException( 'Snapshot field hash mismatch.' );
+			}
+			$pages = [];
+			foreach ( $record['pages'] as $page ) {
+				$id = $page['id'] ?? null;
+				$revision = $page['revision'] ?? null;
+				$count = $page['occurrences'] ?? null;
+				$editable = $page['editable_occurrences'] ?? null;
+				if ( !is_int( $id ) || $id <= 0 || isset( $pages[$id] ) ||
+					!is_int( $revision ) || $revision <= 0 ||
+					!is_int( $count ) || $count <= 0 ||
+					!is_int( $editable ) || $editable < 0 || $editable > $count ) {
+					throw new RuntimeException( 'Invalid page/revision identity.' );
+				}
+				$pages[$id] = $page;
+			}
+			$refs[$hash] = [ 'fields' => $ordered, 'pages' => $pages ];
+		}
+		return $refs;
+	}
+
+	/**
+	 * Each explicit plan maps one observed reference to another observed
+	 * reference. No new facts or free-form wikitext can be generated by an AI.
+	 * An incomplete source must not silently acquire a different edition.
+	 *
+	 * @return array Per-page actions with frozen revision IDs.
+	 */
+	public static function plan( array $snapshot, string $digest, array $plan ): array {
+		$refs = self::snapshot( $snapshot );
+		if ( ( $plan['version'] ?? null ) !== self::VERSION ||
+			( $plan['wiki'] ?? null ) !== $snapshot['wiki'] ||
+			( $plan['snapshot_sha256'] ?? null ) !== $digest ||
+			!is_array( $plan['corrections'] ?? null ) || !array_is_list( $plan['corrections'] ) ) {
+			throw new RuntimeException( 'Plan does not match the exported snapshot.' );
+		}
+		$sources = [];
+		$targets = [];
+		$actions = [];
+		foreach ( $plan['corrections'] as $correction ) {
+			$from = $correction['from'] ?? null;
+			$to = $correction['to'] ?? null;
+			$reason = $correction['reason'] ?? null;
+			if ( !is_string( $from ) || !is_string( $to ) ||
+				!isset( $refs[$from], $refs[$to] ) || $from === $to ||
+				isset( $sources[$from] ) || !is_string( $reason ) || trim( $reason ) === '' ) {
+				throw new RuntimeException( 'Invalid, unknown or repeated correction.' );
+			}
+			$sources[$from] = true;
+			$targets[$to] = true;
+			$before = $refs[$from]['fields'];
+			$after = $refs[$to]['fields'];
+			if ( isset( $before['article'] ) !== isset( $after['article'] ) ) {
+				throw new RuntimeException( 'Cannot reconcile a book with an article.' );
+			}
+			foreach ( [ 'date', 'volume', 'number' ] as $key ) {
+				if ( isset( $before[$key], $after[$key] ) && $before[$key] !== $after[$key] ) {
+					throw new RuntimeException( 'Conflicting edition field: ' . $key );
+				}
+			}
+			$changes = [];
+			foreach ( $after as $key => $value ) {
+				if ( $key !== 'link' && ( $before[$key] ?? null ) !== $value ) {
+					$changes[$key] = $value;
+				}
+			}
+			foreach ( $before as $key => $value ) {
+				if ( $key !== 'link' && !isset( $after[$key] ) ) {
+					throw new RuntimeException( 'Target omits an existing bibliographic field: ' . $key );
+				}
+			}
+			if ( !$changes ) {
+				throw new RuntimeException( 'No metadata change (links are always preserved).' );
+			}
+			// Human approval is always required. Explicit evidence is also
+			// required when supplying missing edition-specific information.
+			$editionFields = [ 'date', 'volume', 'number', 'publisher', 'place' ];
+			$editionChanges = array_intersect_key( $changes, array_flip( $editionFields ) );
+			if ( $editionChanges && ( !is_string( $correction['edition_evidence'] ?? null ) ||
+				trim( $correction['edition_evidence'] ) === '' ) ) {
+				throw new RuntimeException( 'Edition-specific changes require explicit evidence.' );
+			}
+			$pages = $refs[$from]['pages'];
+			if ( array_key_exists( 'pages', $correction ) ) {
+				$ids = $correction['pages'];
+				if ( !is_array( $ids ) || !array_is_list( $ids ) || !$ids ) {
+					throw new RuntimeException( 'Invalid selected page list.' );
+				}
+				$selected = [];
+				foreach ( $ids as $id ) {
+					if ( !is_int( $id ) || !isset( $pages[$id] ) || isset( $selected[$id] ) ) {
+						throw new RuntimeException( 'Unknown or duplicate selected page.' );
+					}
+					$selected[$id] = $pages[$id];
+				}
+				$pages = $selected;
+			}
+			foreach ( $pages as $id => $page ) {
+				$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+				if ( $actions[$id]['revision'] !== $page['revision'] ) {
+					throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+				}
+				$actions[$id]['rules'][$from] = [
+					'changes' => $changes, 'count' => $page['occurrences'],
+					'editable' => $page['editable_occurrences'], 'to' => $to,
+				];
+			}
+		}
+		if ( array_intersect_key( $sources, $targets ) ) {
+			throw new RuntimeException( 'Chained or cyclic plans are refused.' );
+		}
+		ksort( $actions, SORT_NUMERIC );
+		return $actions;
+	}
+
+	/**
+	 * Byte-preserving preview. Refuse an entire page if even one selected
+	 * occurrence is missing or unsafe. Do not modify the source link,
+	 * passage, quotation, warnings, unrelated parameters or other templates.
+	 */
+	public static function rewrite( string $text, string $language, array $rules ): array {
+		$config = ReferenceExtractor::config( $language );
+		$scan = ReferenceExtractor::scan( $text, $language );
+		$edits = [];
+		$counts = [];
+		foreach ( $scan['occurrences'] as $record ) {
+			$hash = $record['hash'];
+			if ( !isset( $rules[$hash] ) ) {
+				continue;
+			}
+			$rule = $rules[$hash];
+			if ( !$record['editable'] || $rule['editable'] !== $rule['count'] ) {
+				throw new RuntimeException( 'Unsafe reference layout.' );
+			}
+			$counts[$hash] = ( $counts[$hash] ?? 0 ) + 1;
+			$parts = $record['template']['parts'];
+			$changes = [];
+			foreach ( $rule['changes'] as $key => $value ) {
+				if ( $key === 'link' || !isset( $config['fields'][$key] ) ) {
+					throw new RuntimeException( 'Forbidden field.' );
+				}
+				$changes[$config['fields'][$key][0]] = $value;
+			}
+			foreach ( $parts as $index => $part ) {
+				if ( $index === 0 ) {
+					continue;
+				}
+				$eq = TemplateSyntax::equalsOffset( $part );
+				if ( $eq === null ) {
+					throw new RuntimeException( 'Ambiguous unnamed parameter.' );
+				}
+				$key = trim( substr( $part, 0, $eq ) );
+				if ( !array_key_exists( $key, $changes ) ) {
+					continue;
+				}
+				$raw = substr( $part, $eq + 1 );
+				preg_match( '/^(\s*)(.*?)(\s*)$/sD', $raw, $spacing );
+				$parts[$index] = substr( $part, 0, $eq + 1 ) .
+					$spacing[1] . $changes[$key] . $spacing[3];
+				unset( $changes[$key] );
+			}
+			// Insert missing fields with the same line-oriented style as
+			// existing fields; do not strip any trailing whitespace.
+			$multiline = str_contains( implode( '|', $parts ), "\n" );
+			foreach ( $changes as $name => $value ) {
+				$last = array_key_last( $parts );
+				if ( $multiline && !str_ends_with( $parts[$last], "\n" ) ) {
+					$parts[$last] .= "\n";
+				}
+				$parts[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
+			}
+			$replacement = implode( '|', $parts ) . '}}';
+			$original = substr( $text, $record['start'], $record['end'] - $record['start'] );
+			if ( $original !== implode( '|', $record['template']['parts'] ) . '}}' ) {
+				throw new RuntimeException( 'Unexpected source offsets.' );
+			}
+			$edits[] = [ 'start' => $record['start'], 'length' => strlen( $original ), 'text' => $replacement ];
+		}
+		foreach ( $rules as $hash => $rule ) {
+			if ( ( $counts[$hash] ?? 0 ) !== $rule['count'] ) {
+				throw new RuntimeException( 'Occurrence count differs from the reviewed snapshot.' );
+			}
+		}
+		usort( $edits, static fn ( array $a, array $b ): int => $b['start'] <=> $a['start'] );
+		$end = strlen( $text );
+		foreach ( $edits as $edit ) {
+			if ( $edit['start'] + $edit['length'] > $end ) {
+				throw new RuntimeException( 'Overlapping edits.' );
+			}
+			$text = substr_replace( $text, $edit['text'], $edit['start'], $edit['length'] );
+			$end = $edit['start'];
+		}
+		return [ 'text' => $text, 'occurrences' => count( $edits ) ];
+	}
+
+	public static function readJson( string $path ): array {
+		$raw = file_get_contents( $path );
+		if ( $raw === false ) {
+			throw new RuntimeException( 'Cannot read JSON input.' );
+		}
+		$data = json_decode( $raw, true, 512, JSON_THROW_ON_ERROR );
+		if ( !is_array( $data ) ) {
+			throw new RuntimeException( 'Expected a JSON object.' );
+		}
+		return [ 'data' => $data, 'sha256' => hash( 'sha256', $raw ) ];
+	}
+
+	/** Never overwrite a previous snapshot or plan. */
+	public static function writeJson( string $path, array $data ): void {
+		$json = json_encode( $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE |
+			JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n";
+		$handle = fopen( $path, 'xb' );
+		if ( $handle === false ) {
+			throw new RuntimeException( 'Cannot create output (file must not exist).' );
+		}
+		try {
+			if ( fwrite( $handle, $json ) !== strlen( $json ) ) {
+				throw new RuntimeException( 'Incomplete JSON output.' );
+			}
+		} finally {
+			fclose( $handle );
+		}
+	}
+}
