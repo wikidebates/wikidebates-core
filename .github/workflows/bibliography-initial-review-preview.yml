@@ -1,0 +1,84 @@
+{
+	"name": "One-off initial bibliography review preview (FR and EN)",
+	"on": {
+		"push": {
+			"branches": [
+				"bibliography-public-audit-probe"
+			],
+			"paths": [
+				"audit-plans/fr-initial-review.json",
+				"audit-plans/en-initial-review.json",
+				".github/workflows/bibliography-initial-review-preview.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read",
+		"actions": "read"
+	},
+	"jobs": {
+		"preview": {
+			"runs-on": "ubuntu-latest",
+			"timeout-minutes": 10,
+			"strategy": {
+				"max-parallel": 1,
+				"fail-fast": false,
+				"matrix": {
+					"wiki": [
+						"fr",
+						"en"
+					]
+				}
+			},
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "curl, mbstring, intl",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Retrieve exact original public export",
+					"uses": "actions/download-artifact@v4",
+					"with": {
+						"name": "bibliography-${{ matrix.wiki }}",
+						"path": "audit",
+						"run-id": 46860010144,
+						"github-token": "${{ github.token }}"
+					}
+				},
+				{
+					"name": "Preview proposed changes against current revision identities",
+					"env": {
+						"WIKI": "${{ matrix.wiki }}"
+					},
+					"run": "set -eu\nphp tools/PreviewPublicBibliographyPlan.php \"audit/$WIKI-export.json\" \"audit-plans/$WIKI-initial-review.json\" \"audit/$WIKI-initial-review-preview.json\""
+				},
+				{
+					"name": "Retain original export, plan and review report together",
+					"env": {
+						"WIKI": "${{ matrix.wiki }}"
+					},
+					"run": "cp \"audit-plans/$WIKI-initial-review.json\" \"audit/$WIKI-initial-review.json\""
+				},
+				{
+					"uses": "actions/upload-artifact@v4",
+					"with": {
+						"name": "${{ matrix.wiki }}-initial-review",
+						"path": "audit/*.json",
+						"retention-days": 7,
+						"if-no-files-found": "error"
+					}
+				}
+			]
+		}
+	}
+}

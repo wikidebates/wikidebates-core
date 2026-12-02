@@ -1,0 +1,432 @@
+{
+	"version": 1,
+	"wiki": "frwikidebates",
+	"snapshot_sha256": "83b54be2507e987d1c7f304679784482bcb77e24d5ac43513a57678ad988899e",
+	"corrections": [
+		{
+			"from": "00f6d38bdac8e399e902296a4ab9dd5ca54dfe9ed53c67246f2e9120375da0a0",
+			"to": "8ec77fc1ac247d75ebd6b4e07f9aec03eee3d0f8bd86ef18704d4948ed049745",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "032c8fb4c2550785dba97d40f91e2f712671afe9249d00a3f3701291fd19847c",
+			"to": "e69644d40ccafa76cc6537faf32f36b5bb5ea8101ce582e8e66ab5b3465fe6a7",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "b7b96b79f9e5f72ae3b0b7f3dee39149804c822c39145422ef4fd9324efe63a7",
+			"to": "086b039364ac9fb162bece40bba19830b2582ef6ec7f8cfe2ca5c1da3b7b6643",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "09d26d9b41218d2bbdeb328ae5af426882083432223fbaa029c80401ff88810f",
+			"to": "30087e8cc0fc130f07e4fc8d8c5f44b01a830ad322dd26c090893a18942df04b",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "b1011786ef1d8071a2e38c5f4307001fb27abb1b923213d4a432d60b09e1d110",
+			"to": "0a594e08a1ec6bb95252f03992f0682424420db9c3f489fecbb4819a7de109fe",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "0b0bc5c2f3bacee0ca6c7dc8ff2fc6bf324bd98fe754b8dda4e061d23eb7bc05",
+			"to": "15d44a23eb82b4a35d3821dc4d003f2edfdcc9f673751267dd341e8515e562c8",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "0e2457cb123ba389749db8f33e5273b9726ea555ba1e47d262dc5fde5dd96fb0",
+			"to": "6b55ad741ab956e628d7a026cffa3ce171eba04c4e7137b7b5529d27aeff4bfe",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "a545b7f4cf825cf1cf2076829ea3a0bf57cba30ca7bd8a673797f54a0983d65f",
+			"to": "10da6068e7081ba6a69a189533a1ebbd666d77a916ccab987c9f17b3f1fe41d2",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "9227162f110c551c39c8a66c312637d4f1ca2de30e3d7578bdde3c1ec9154e87",
+			"to": "110e9d430fbec8dfd8e4a2963324897d77a24073013619723ffa8695e3fff67a",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "a86adb8307517f43359bfeb1cfe7da6dce362ea4a17ff8979b510bf2f69ba391",
+			"to": "136625494307d05912b8bf892c175315a0d6628a40354e609d22f45db6e9b401",
+			"reason": "Harmonisation typographique des champs authors, article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "144f0b5f38e4e1f964570594c8f599a4ff9cbaa3d4555c406bf92579597b6e1d",
+			"to": "1bc4060d7839af198a657908614b00bdfeb66d88fd602d45de7a26420983a29b",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "15817b28513cde2c239cfeb19ec474fe4ebcee76774515471d7924a6cea590c1",
+			"to": "3e3b26955dc8013b8d154869b11a4d52af82870bfad1fb2129151004b77a8ad5",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "5c3e4680e70005e99fe75c5a54111233aa95a94b92c300da3290447070a387c0",
+			"to": "3e3b26955dc8013b8d154869b11a4d52af82870bfad1fb2129151004b77a8ad5",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "188c2ce8b985c77a81ddcf266d0788e429319aa96ad3408d5c1f55beb956d829",
+			"to": "2162634f02c833d5beec9dad63cf40e3107d3590dad7cd7fbeac8df113dbc74e",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "18e5cbc1345a1920e4024231c169aa63e64d55b482e8e796cbbf9f921ba30998",
+			"to": "dd155f0d60d2faa70174d7e9aad133bbdef10ea88294151e8837d39ca70d7b49",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "1b948d940fcb8d7c0eda97db0bd14fd862abe84b1ac5a55a6117c004f097478a",
+			"to": "6df146d335d75dadb902f3c39866a4a8439632758ec2689cd3ac9876b600ce11",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "6416f711fcabe49ec29cd06b187443037f63d491885b5599bb1d7735cb77a79e",
+			"to": "226d5758fe97ead44500a9b64226203a75ab6ca0f11f8fe1cc462b423d62329a",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "2332fe21a66f909515d3e7ee4bce57434ca2580a9b298cf5f2d99fe1814d4ea2",
+			"to": "64eb053a84be26414c5bdeca803cdfa25dd6c6c2318f8da41e0e16edfc109661",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "a5cb6251301f03f5dc58193a3d8b5e87082ad232e8ae0cb94cfd11062f5a676d",
+			"to": "25f263dd593ba99d6445a0f671e4ce96c88e3c02edb933a45dad0cbb213b5594",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "27f3748020248e6c0221f4da1856ff4bfd8f1c0b2cca5b8cd008779217e35dda",
+			"to": "753d98dfdc681fc27a2554ac6c347f7b403b0b40824d4cbcc2033f314d35d43f",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "efb055df31dc7599fc27daca2c8b312370a27d33abffc89cea0aaec015051a76",
+			"to": "753d98dfdc681fc27a2554ac6c347f7b403b0b40824d4cbcc2033f314d35d43f",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "2d04a7dd5caa68c6696453a45c7bd829c6513daa956d3be77dcabcc4fe644b06",
+			"to": "8ea0afe7069d68d192491ab395a4bb87f8c19d12a596c8b9ae081ec4beefc13f",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "323bea758d9e45434fa3ab5ad7fe08ed81fafa40bf1cedb941573c49186ea91e",
+			"to": "eb41e3e8a93e299e87f127c94f0d67096c60c38572e0954b21d442d7de012f77",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "34df3f68e61868f91cef904fc1007f0386847f343dc25d14291ae2c47a00d80b",
+			"to": "5259ff543fbd7a9d784f21ebac58b4afaf7add53acb1598e9a29089266a7c337",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "d0a116c8fb260ab1a1634a44da0ddfce5b246a37dc47fe2e43a49d2267747237",
+			"to": "35c5cc534d89a429e20d7e7d32b448e54f23938ba1cd9eeff76c7c4fab0f513c",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "395371c213adfb2859e6ca1b8ef980be871dfe78b445a221a991ef802fa195a8",
+			"to": "f9d9b59a32c20b6d8401e4c2e94dd509f99a7aabef56501377926635a24fb094",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "c333ee1b3844a38b575a506dedc5a924ffb956ecefed1ada5c6ebf5b2cff5fac",
+			"to": "3b46af68ae98827010c515b2667b4a7b567c154915a98f0342662b66646184e5",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "3d260399c9bb9eae78735b27f7f9e44b6cf88ec92a44fbc58bede8b72beb5996",
+			"to": "5c6eb29dff6c03faec20532957bdf912fe2d63effa8d3b2e0eb2ecb38ed52184",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "a181503c293ff753d48cf0ad6c45d3843a1f4cfc1c4d6815851293b19556de3b",
+			"to": "3fd74baca66788f1f4230310ce6c6be9fd9e63b2a196c7ee8326294c9e921ca5",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "8e856afa7a68de830449502cb4a9584a7a6ca8e3de413183e098a24f37e5208e",
+			"to": "47f26e03cbd6416e43e0137ddb7deeff9fdafced8d7759acbacff289be0f66a9",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "78fce89e00beade7000ae86ba4b5669a9db3c2aec6af3542ca71acf2bc831e95",
+			"to": "491c2daa28f102f903a1b50fae6d356cf4c2b69fbcf415aed63a4a7914fc16da",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "4abb128827070baf18185f4a6b2e9e05d8d8570f7155134ee17f912901f51c9d",
+			"to": "773c577f53ae31008b28b5d31364ae8c73d163825ac0138c827dfc7a6808ab50",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "4b14ba7918c5396acbf4bcb10682ec609d064518c1c54d3cfc9bb9a3c582f8a6",
+			"to": "f582680e480adc36256c8761b7b475ccbf4766bd2ad71b2ef398ca3b110eca9b",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "5456383bed32b3840afcbf81f2121a94254a44b548e477fbd9a260c6defd3597",
+			"to": "6741ea3fc8a0a01ca2860c8bcedaa5390c1bad6f741a6368b20f2456d5b73077",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "e0a1418f75e62c72555dab2f713a928b36fae8cb4b75c7bf6c95f6ec0cd7dfef",
+			"to": "567e64c3cbd39d86938130dd63d7e03c4b01623cce0f3d1a62b5ce0904dfa5ff",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "75dd5aba4e903d38b42faaf60d346397a8ed8f22b3c38cdbcb55a6795d7020ff",
+			"to": "582eea335bef00397c78427c6f313b84960bd8e1221c5139c77b388bd242c93a",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "5ceec958a0e584d76cb160a531796e2ee964409a05fce2daeb9d7011c8ac12dc",
+			"to": "5bcc3d8c8c664f9157bb903af65f91b7f5a2c6a1f61f807c3d2b395e7a0ac400",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "60c39e9b0c3768e7683896c012b336935c87611d6ea506442d3eeb09fc6175af",
+			"to": "d7f940fcfd75f1e15967ee9467f597f4690140d2e1f14224845a22826f5efd1d",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "64ac49aef9b79a29992d76fc999e7724a96e5f7585d022bd8a74425268b925a8",
+			"to": "713e1a732534a0374e0802d4f31c235511fdffb2a0a2627f785eb4ca3f631229",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "9c8879ee83f81411bae3f4380e4797d1264e783cd491259f5c48f2762f8b811d",
+			"to": "68ecd03a886b2b960a40eb14b6e4b2ee3986a44487efe663aa3e9e21c7bcd338",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "925d565baa753c1313d6f047ad3793ed6f5998ccfc2724268514bf8253c09126",
+			"to": "6971f9587311cd49a8a490cd115707d9d9156e6701ed0cc5afb3e57820e0ba77",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "98206258f4d88b6de894abecd7dee5b220d737e096f820f9df69ba8fb3d6a9e5",
+			"to": "6a16343a37d75bc35a82230c7e7dacdfb68bfb0a9a564ea7d9727d788460e648",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "6a5b0f3dc950b3e00b9dfcb5dede029919688b5f10d9cd880e829fa96a8bac4a",
+			"to": "8ef4e9a3d2012f43ff90dbb7415d605bad31e0be85ec0a3b1292f9c85a49cc09",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "f60c8e1a27e7da8f24f105a0e7debd928efa26b5599645c6ee9f82786a50c5e7",
+			"to": "6e63caf218a23257831fa7312cc6c3a8ffe625c77dd859e4a4ada15a24684c91",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "6f56dfe58cd3cf538040f621f55a9b406f68c8487633ecc237d4615a37a9d2c8",
+			"to": "95584883ffbb4dad16d6aa4a76fbe7c678c9e1e53e02f0eba0f9665d3d5679ab",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "c3297cb9b6412c15be64fbfb1863d201bc763898463ae3fef4db108276d87708",
+			"to": "7434028ec2aa8de53b8ec6ff9b19f371e6eb449aeab12a9a0f61621898725930",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "81b4bd7035ec9f97aa9f191915a45642c8a33d25f3b6b5076de6b0f374493b06",
+			"to": "f7a2336b82fba099be230a67a4275bb7a484a7378e6a4ba5f798ee04dba85ea7",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "8669240e271bf9ec310ef0161dea6b246500f7cea9e8228f84501429b454d54d",
+			"to": "c694fd1db415a97f535449356e8695d659081370b846276b29c716cfe6b00889",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "8d316c876759ba932e4471d5cfa84b9aea7ba1e55b90b7aed3ee556a3b7df970",
+			"to": "cd604e45ca98536b6f88bc6e218ccc28c23d36889f0d1394a4580dd253ff63df",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "90c6d1ceb6d27d6e5b6607c5754ccdabd43e9ac60e9e9b969d05d3d31dc6609a",
+			"to": "f743198557caffb3ee51a973204a8d809a24a44b5be54879393a1ad889b09d0c",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "9304377a4d0b053b5703911355d324e1b7200ac21cec5f9059d83439a77b573b",
+			"to": "c39debe34126fc6e9534c4724adc5ca221194b5f74fa00038dd5d1a7d0928ab5",
+			"reason": "Harmonisation typographique des champs authors ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "b3d9c69d176928b70f852257aad8a0e96ba68edfb7809f76d8ba015c2bf76b58",
+			"to": "9c70054c8cc2a0dc1dfee7498e4ad05a8957b0d2174fe2378f6f33b4ab353084",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "e54dedb7285c17f3729db2caf20147e2c97562e27982974a5aa2133d252b5ce5",
+			"to": "a9bf75736e87557b2a11831845fcdc69e47283131b7a09e89c743293c6f8fe51",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "f113ab2e874a1442d3370ef2a15b7fbb1e6684be5d6c8c9dec7e69c7da088de1",
+			"to": "cf0ea0df6b52c5c6a0b2fe9f26683e9d5aeca4f53ece97f4da394e83ba099e0a",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "d4d30a534bb56a0231b8c0ca44f6e09cdc36d18701e1426b7d6e195e5add2857",
+			"to": "ee08091d1886c4e6b20dcc3e70f7f198800c31e4d2411736946ef7835cfb6027",
+			"reason": "Harmonisation typographique des champs work ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "f91ffa5b9ab0520f23a13c10a877308f0c197c140bcefc863081afe78df09ab5",
+			"to": "d8c337f1806fee3b774410332cbf4478666cac43e25a01dc94d9fd09c89aee98",
+			"reason": "Harmonisation typographique des champs article ; référence observée équivalente, métadonnées d'édition et URL inchangées."
+		},
+		{
+			"from": "08bbf68196775ba2528cb43c1f511599acecdd57ff2e63b4f283e4fe691824d5",
+			"to": "9a2e26daccb056d68619a007ad7fb3c37bd695d905ad53739084c17473cfa1e9",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "eff0fb148669950e69cca4a758899ed35e91a5d1a5296bf66e35ef811799cf51",
+			"to": "0aa1ee3b16282152b2d668b1d2f8ab70542dccfc5dfa9a29e43b34a8078d6092",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "58c86501a6e965abea3a9e6c2577c0b99f4342f3cec77bd835fdeb01192050e5",
+			"to": "0b8b640cba1c080942f249a966b8d52bd1b99497729cfe1c77f119c06d3997e9",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "60e7b105bf4d0063bfbe59e862caa7b590f506df7ed2a78b77e9a5b8e223778f",
+			"to": "0cedded5f26990df07d72f4be39ca04f0411bb48d099eefc859cdb0dd1751467",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "cb5b8fbe7ca9d548abdf48be7bb01f9aed2ded2f0b236001cd3b8a1b46a70365",
+			"to": "813696acd3867528bf20ba4f930dd2e399f48ebbc16f11ec974b4cdd2aeaf88e",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "8a946b7ee1ee680639db68a92692899e490bde976731496589b4f4aab390ab77",
+			"to": "15df4975c13cd59f76be9b22095bf2d874098b226d44e96cbe3a09a0b7363925",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "2c78dcb5754b0f171476ee52d71bf7c34a933043a559feedb072c2f01c1ff616",
+			"to": "dc616a0f02d721331df8083b41ecba0eb19d17125fd09d07a21406ea4f93125d",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "325fef4029b7717686f2b1240c5052e0942a0e2d2b8575f01cf7dbef95bc95cd",
+			"to": "fe9b8b18fcb312e641d54a058ba957377d7c54d6e15316c98d511f3106cdf1c3",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "5b7b938f245faa515d82ca094814a5e61bc8ad7160cd95954b8075320438d5e3",
+			"to": "3aaad7de971c75ad177479d39f659abda057a7f119e2dc11a8012c6e616089aa",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "3c99e902961e428254f62638e7520e24a0f4e06f73bb68f010811c2636be8781",
+			"to": "fffcfc095b6bb39e45d7c93a572aa881995e4a6eeeba555dd628db8190a42eb9",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "a196c134f30fe8c0b6ef298924ace2c2949ae3cd839c6d10f695753efcc642d3",
+			"to": "4047c90aa53e1cf8c6bfdb171d4f1487b449e819286915279a080f4e11e034ac",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "42ecd243a944b2dc04cd9a2abcb5154b6a5cbea0e9965212bf62c4295b4b17a5",
+			"to": "b94244214fbb5049fa0a15728b913e6976e3901bcca91d89f37e129c63f86504",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "4c705390fe155c725f45c138eb736e2a35fabf1c1770a26900521b460fb55557",
+			"to": "5c7d293816e0f2215a5e51e8982aedff7226c22bddc5cf3c094a39b8bd70b932",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "4ee02a3090157c0f66e0e6ea9aa1ef734ba28546e89831ea2c339286876b5638",
+			"to": "d3fed4a1640e1c3b33dc4356343a74fe93443e45a1e9ecd699670b7b718eea32",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "a88d0292f5437e1fde89fe9b633761393d73c9a8283819faff128fabfc9c8650",
+			"to": "532223823c52726ad160b8df171288ad1439e2629f39da55803e902e9baa20f2",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "55a2dba40e73a07092405bacd6885bcb51941e07181169434bb426e638dfb169",
+			"to": "855b1879c2c0bbae92ca384ada69d91c150cd89b8a816387a30fcbae6f955fd0",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "bbf16588de64002733c08bb008ad6420a5e661fa8b6fb6dcc94a3705bf3722c2",
+			"to": "5ac40054fff8051aa0f7ad8428282d0adccf50a693573852a51e4909ba0fd433",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "83feb37eaad1e7145c1843793599497dafa3f3582948bb37f82d1ae9037033c0",
+			"to": "a1552c69008d2cd8199c9d0194a1fbe0dfee043cec694400e78a7624e2f09102",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "7f969cc4f33fbbcfbde8cc74e2cd91bf935040d22e44bf9d69b8c7e2c495b866",
+			"to": "8b4907370be84b364a7bc5a2c7c4ce35d10bc7df8fce6442332b324c187e809f",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "770c2f6428b5b5c3eb23e729497fbfc12392081af6ffd21aa68c74c5c4830e38",
+			"to": "897301df0a9c010be96739c4fd71eab1b447a9f75a9556a95714c505e7d67417",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "a2c0bc8e64a8d00443c611dc40619acf5af54aa8827cf86835798f6d873a1dbb",
+			"to": "79cbd723e559edc78649a1a9f0b8a4c641c888274de9ecae1c1e5cb276816b75",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "8fe981689ac8d5f615025ec02636da989683b1c5067862247dbbc573b14cdc00",
+			"to": "85463ac9f1587830c558af40dedfdfe1f61dfc11fc57ea2c6a60232386af7a63",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "93982cf2c81e2d8c59bbc514f82b1066dc9134da2bbed56b824f987961ad9de2",
+			"to": "b28aa19ffcceb600b7418031df3c2a152b0908f99be83592c6a983999dedddcf",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "c29d005df07d105231ddd894f41ca98c4d6f3ace4b32ccb9046253ea889f9d42",
+			"to": "9c70054c8cc2a0dc1dfee7498e4ad05a8957b0d2174fe2378f6f33b4ab353084",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "a30f5b62dfb0ba05525c0862b39340e9a9c8fda0b6bc7a0f634ba876d869dc32",
+			"to": "9fc964494d3edf4795740af9b9f6fe6dff7420b75c1dfce75cb8523db4dce89d",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "b2d19d1cce413c8d96b8e871327e357393f3bc2abb6e2d4406c1e91408bd65a2",
+			"to": "ad6aa9ac6afb4274ffcf36748963b6a28b6b03b3f0e4f0724fdc4bf43c0403f6",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "3ed4e23878da77aa5e98153c2db7cf61c5e55ebee2e75f6b95f8ff886f92b5e2",
+			"to": "0adcc2b9876f141697dc62dc158d84e0e3e98f125886209ae0522eb877da2c01",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "72fcb3eb292b45c1537a8b7e752a711766b4ad862f68717faf89202d79e4c4b1",
+			"to": "28ad156c4dc67763d730ac2c9f745b645fc8671b44affdbaba1434dd87f31775",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "e8990e96880369f19c9a868f0bd8f8d4074fbef6a926d9d33f4315d6866f9c8b",
+			"to": "c99b0e472ec44123ea583200a9310a6260055ef09cfbb82d88041f72a2cb5c28",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		}
+	]
+}
