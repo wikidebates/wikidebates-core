@@ -9,9 +9,16 @@ use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
-require_once dirname( __DIR__ ) . '/src/TemplateSyntax.php';
-require_once dirname( __DIR__ ) . '/src/Bibliography/ReferenceExtractor.php';
-require_once dirname( __DIR__ ) . '/src/Bibliography/Reconciliation.php';
+// Support a separate read-only worktree without deploying the new extension.
+foreach ( [
+	\MediaWiki\Extension\Wikidebates\TemplateSyntax::class => '/src/TemplateSyntax.php',
+	\MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor::class => '/src/Bibliography/ReferenceExtractor.php',
+	Reconciliation::class => '/src/Bibliography/Reconciliation.php',
+] as $class => $file ) {
+	if ( !class_exists( $class, false ) ) {
+		require_once dirname( __DIR__ ) . $file;
+	}
+}
 
 class PreviewBibliographyCorrections extends Maintenance {
 	public function __construct() {
