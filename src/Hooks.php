@@ -40,6 +40,7 @@ class Hooks {
 		RecentDebateChanges::register( $parser );
 		DebatePortal::register( $parser );
 		RecentDebatePortal::register( $parser );
+		Search\SearchPortal::register( $parser );
 		\MediaWiki\Extension\DebatePHP\Hooks::onParserFirstCallInit( $parser );
 	}
 
