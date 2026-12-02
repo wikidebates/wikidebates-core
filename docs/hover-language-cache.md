@@ -70,3 +70,9 @@ sémantique n'est nécessaire. Cette lecture ne rétablit pas les anciennes
 propriétés de prévisualisation des portails : les portails restent natifs.
 La propriété Contenu à afficher reste nécessaire aux pages qui choisissent
 d'alimenter ces infobulles. Le comportement Minerva reste inchangé.
+
+Sous Vector, le démarrage retire aussi l'attribut `title` des liens placés
+dans `hover-link`, comme pour les cartes, afin d'éviter l'infobulle native
+du navigateur par-dessus l'aperçu. Les liens ordinaires et Minerva ne
+sont pas modifiés. Le traitement s'applique également aux fragments
+signalés par `wikipage.content`.

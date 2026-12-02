@@ -33,7 +33,7 @@
 		var nodes, i;
 
 		try {
-			nodes = el.querySelectorAll( '.hover-map a[title]' );
+			nodes = el.querySelectorAll( '.hover-map a[title], .hover-link a[title]' );
 		} catch ( e ) {
 			return;
 		}
