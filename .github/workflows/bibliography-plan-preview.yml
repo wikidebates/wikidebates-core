@@ -1,0 +1,65 @@
+{
+	"name": "One-off read-only English typography pilot preview",
+	"on": {
+		"push": {
+			"branches": [
+				"bibliography-public-audit-probe"
+			],
+			"paths": [
+				"audit-plans/en-typography-pilot.json",
+				"tools/PreviewPublicBibliographyPlan.php",
+				".github/workflows/bibliography-plan-preview.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read",
+		"actions": "read"
+	},
+	"jobs": {
+		"preview": {
+			"runs-on": "ubuntu-latest",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "curl, mbstring, intl",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Retrieve exact English export from previous run",
+					"uses": "actions/download-artifact@v4",
+					"with": {
+						"name": "bibliography-en",
+						"path": "audit",
+						"run-id": 46860010144,
+						"github-token": "${{ github.token }}"
+					}
+				},
+				{
+					"name": "Simulate approved-format proposals against public current revisions",
+					"run": "set -eu\nphp tools/PreviewPublicBibliographyPlan.php audit/en-export.json audit-plans/en-typography-pilot.json audit/en-typography-pilot-preview.json"
+				},
+				{
+					"name": "Retain preview report (not approval)",
+					"uses": "actions/upload-artifact@v4",
+					"with": {
+						"name": "en-typography-pilot-preview",
+						"path": "audit/en-typography-pilot-preview.json",
+						"retention-days": 7,
+						"if-no-files-found": "error"
+					}
+				}
+			]
+		}
+	}
+}
