@@ -1,0 +1,62 @@
+{
+	"version": 1,
+	"wiki": "enwikidebates",
+	"snapshot_sha256": "3ce9f56fb8ac736b5fd8a20f1824e57bf384fab7c8c8f4b71115f8b0911e9db6",
+	"corrections": [
+		{
+			"from": "032c8fb4c2550785dba97d40f91e2f712671afe9249d00a3f3701291fd19847c",
+			"to": "e69644d40ccafa76cc6537faf32f36b5bb5ea8101ce582e8e66ab5b3465fe6a7",
+			"reason": "Capitalisation française du titre après les deux-points ; tous les autres champs et le lien sont identiques."
+		},
+		{
+			"from": "03ccbfc25512c5e5a3c156a8f33e4608b460943b810df807d54c690c5c7ec6ca",
+			"to": "ec82196e4d55de9611f37395014064dcb87e468b71e1f422c9289c304e87c277",
+			"reason": "Apostrophe typographique dans le titre ; autres champs et lien identiques."
+		},
+		{
+			"from": "a93d079ea6ed294a9d0e93f015094e3427ae4652d7f97e931d136004518dae04",
+			"to": "070967285d0138256d7d0222a0474ac4ed30a6f5d481dc57f65b777c496eba7c",
+			"reason": "Accent dans le nom Simon Verdière ; article, date, publication et lien identiques."
+		},
+		{
+			"from": "65412783a573a40906168edb162e49c92352c6be32a004b9427be04a3dd7e1c1",
+			"to": "921e2acdca926c0d2577fb9f58a58259c8b5bd918b1d17e07974d2456e896e9f",
+			"reason": "Accent dans le nom français Élections Canada ; article, date et lien identiques."
+		},
+		{
+			"from": "2b0a319a708181469b0f013e01345c2ccd26eefc26a0835b2cb7cddb15d0b1fa",
+			"to": "7788346f2cc2a99824606ee832c1bf266996c7c0b8075c4f6b041cebb85949fa",
+			"reason": "Apostrophe typographique dans le nom de la CNIL ; autres champs et lien identiques."
+		},
+		{
+			"from": "ca928a4bea53aeb50621ae5e25cc04eb01b60f62a78cee951a7419fe3d924946",
+			"to": "36cddf5f8ead1f49d25ddd5cab5d000a84eaa9aeeb6d4f0abf8c28270d159c07",
+			"reason": "Apostrophe typographique dans le titre ; autres champs et lien identiques."
+		},
+		{
+			"from": "f60c8e1a27e7da8f24f105a0e7debd928efa26b5599645c6ee9f82786a50c5e7",
+			"to": "6e63caf218a23257831fa7312cc6c3a8ffe625c77dd859e4a4ada15a24684c91",
+			"reason": "Capitalisation de Critique de la raison pure ; aucun champ d'édition ni lien modifié ou ajouté."
+		},
+		{
+			"from": "c3297cb9b6412c15be64fbfb1863d201bc763898463ae3fef4db108276d87708",
+			"to": "7434028ec2aa8de53b8ec6ff9b19f371e6eb449aeab12a9a0f61621898725930",
+			"reason": "Apostrophes typographiques dans le titre français ; auteur, éditeur et date identiques."
+		},
+		{
+			"from": "6c3f58d5f7a42311ac250648c925eed8616bbf0ca8d44bb0725d5dbe8519b2ba",
+			"to": "fa1592292eeab155fbaf194eab71ae1ab110930ff6cc40ea8068e3adc91810f8",
+			"reason": "Accent dans le nom Simon Verdière ; article, date, publication et lien identiques."
+		},
+		{
+			"from": "7c8fe93d8aad71adf835d005e730abbf707076792fa80ee6373dc844d42bb1cb",
+			"to": "b5eb0c14ee75f276dbcb884eb58dae0eb346c2608e90c45c2b721d5f9dbfc68c",
+			"reason": "Espace insécable avant le point d'interrogation ; autres champs et lien identiques."
+		},
+		{
+			"from": "f91ffa5b9ab0520f23a13c10a877308f0c197c140bcefc863081afe78df09ab5",
+			"to": "d8c337f1806fee3b774410332cbf4478666cac43e25a01dc94d9fd09c89aee98",
+			"reason": "Majuscule initiale du titre ; autres champs et lien identiques."
+		}
+	]
+}
