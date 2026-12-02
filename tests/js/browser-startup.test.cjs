@@ -70,3 +70,31 @@ test( 'Vector loads map, Wikipedia and local link hovers on demand', async ( t )
 		assert.equal( loads.filter( ( name ) => name === module ).length, 1, kind );
 	}
 } );
+
+for ( const skin of [ 'vector', 'vector-2022', 'minerva' ] ) {
+	test( skin + ' only suppresses native titles on the intended hover links', async ( t ) => {
+		const markup = '<span class="hover-link"><a href="/wiki/Preview" title="Preview">Link</a></span>' +
+			'<span class="hover-map"><a href="/wiki/Argument" title="Argument">Map</a></span>' +
+			'<a class="ordinary" href="/wiki/Ordinary" title="Ordinary">Ordinary</a>';
+		const { window, run, close } = await environment( markup, { skin } );
+		t.after( close );
+		const D = window.document;
+		run( 'modules/boot/' + ( skin === 'minerva' ? 'minerva' : 'vector' ) + '.js' );
+		await tick();
+		function check( root ) {
+			const vector = skin !== 'minerva';
+			const link = root.querySelector( '.hover-link a' );
+			assert.equal( link.getAttribute( 'title' ), vector ? null : 'Preview' );
+			assert.equal( link.getAttribute( 'href' ), '/wiki/Preview', 'navigation is unchanged' );
+			assert.equal( root.querySelector( '.hover-map a' ).getAttribute( 'title' ), vector ? null : 'Argument' );
+			assert.equal( root.querySelector( '.ordinary' ).getAttribute( 'title' ), 'Ordinary' );
+		}
+		check( D );
+		const inserted = D.createElement( 'section' );
+		inserted.innerHTML = markup;
+		D.body.appendChild( inserted );
+		window.mw.hook( 'wikipage.content' ).fire( inserted );
+		await tick();
+		check( inserted );
+	} );
+}
