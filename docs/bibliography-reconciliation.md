@@ -141,3 +141,21 @@ contenu incohérentes, conflit après simulation, journal de reprise,
 révision sauvegardée et actualisation de l'index. Le workflow exécute
 ce scénario sur SQLite (PHP 8.3 et 8.4) et MariaDB 11.4 (PHP 8.4),
 sans connexion à la production.
+
+## 6. Dates équivalentes et liens de consultation
+
+Une date complète peut être remplacée par une graphie déjà observée du
+même jour (par exemple `04 mar 2022` et `4 mars 2022`). Le contrôle
+utilise des formats explicites FR/EN et une validation du calendrier,
+pas une interprétation approximative. Les dates numériques ambiguës en
+anglais, années à deux chiffres, dates partielles, intervalles et dates
+invalides ne sont pas assimilés. Les conflits réels restent interdits,
+et un changement de date nécessite toujours un justificatif dans le plan.
+
+L'autocomplétion regroupe les métadonnées exactement identiques hors URL.
+La fréquence est calculée par page source, pas par URL. Un lien est
+proposé seulement s'il est unique parmi les candidats visibles et si
+le plafond de recherche n'est pas atteint. Sans lien proposé, le champ
+lien du formulaire n'est pas effacé. Les empreintes de l'index et des
+exports restent exactes, liens compris ; aucune modification des pages,
+du schéma ou réindexation n'est nécessaire pour ce regroupement.

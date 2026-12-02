@@ -80,3 +80,32 @@ same( $expected, ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Visible
 $save( $secondTitle, '{{Argument}}' );
 same( [], ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'Final deleted reference disappears after save' );
 echo "OK: $language live database index, automatic updates, deduplication, edition identity and visibility\n";
+
+
+// The exact index keeps every URL variant, but suggestions group them.
+// Two variants on one page count as one source page, and other editions
+// remain separate. A missing link must not make an otherwise unique link
+// unusable; different links must never be chosen arbitrarily.
+$linkParam = $language === 'fr' ? 'lien' : 'link';
+$withLink = static fn ( string $url ): string => str_replace(
+	'|date=1960', '|' . $linkParam . '=' . $url . '|date=1960', $quote
+);
+$urlA = 'https://example.test/edition-a';
+$urlB = 'https://example.test/edition-b';
+$save( $firstTitle, $withLink( $urlA ) );
+$save( $secondTitle, $withLink( $urlB ) );
+$baseFields = [ 'authors' => 'Émile Durkheim', 'work' => 'Le Suicide',
+	'number' => '7', 'publisher' => 'PUF', 'date' => '1960' ];
+same( [ $baseFields ], ReferenceIndex::search( 'Le Suicide', 'work', $user ),
+	'One suggestion for identical metadata with different links, no arbitrary link' );
+$save( $secondTitle, $quote );
+same( [ $baseFields + [ 'link' => $urlA ] ], ReferenceIndex::search( 'Le Suicide', 'work', $user ),
+	'The sole observed link can still be reused' );
+$other = str_replace( '1960', '1990', $withLink( $urlB ) );
+$save( $secondTitle, $other );
+$found = ReferenceIndex::search( 'Le Suicide', 'work', $user );
+$byDate = array_column( $found, null, 'date' );
+same( $urlA, $byDate['1960']['link'] ?? null, 'First edition link' );
+same( $urlB, $byDate['1990']['link'] ?? null, 'Second edition link' );
+same( 2, count( $found ), 'Distinct editions not combined by link grouping' );
+echo "OK: $language link-independent suggestion identity and preservation of distinct editions\n";

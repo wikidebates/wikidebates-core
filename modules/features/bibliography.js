@@ -96,6 +96,10 @@
 			if ( !target || target.prefix !== info.prefix || target.root !== info.root ) {
 				return;
 			}
+			// No reusable URL was selected: keep the contributor's current link.
+			if ( target.field === 'link' && ( typeof record.link !== 'string' || record.link === '' ) ) {
+				return;
+			}
 			const value = typeof record[ target.field ] === 'string' ? record[ target.field ] : '';
 			if ( field.value !== value ) {
 				updates.push( { field, value } );

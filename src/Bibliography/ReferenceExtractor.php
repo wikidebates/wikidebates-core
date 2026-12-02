@@ -48,6 +48,65 @@ final class ReferenceExtractor {
 		return trim( preg_replace( '/[^\p{L}\p{N}]+/u', ' ', $value ) );
 	}
 
+	/**
+	 * Recognize only unambiguous complete calendar dates. Do not equate
+	 * different precision (a year/month versus a day), ranges, two-digit
+	 * years or ambiguous English slash dates with a particular day.
+	 * This key never replaces the literal identity stored in the index.
+	 */
+	public static function dateKey( string $value, string $language ): ?string {
+		if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+			return null;
+		}
+		$value = \Normalizer::normalize( $value, \Normalizer::FORM_D );
+		if ( $value === false ) {
+			return null;
+		}
+		$value = trim( preg_replace( '/\s+/u', ' ', preg_replace( '/\p{M}+/u', '', mb_strtolower( $value ) ) ) );
+		$months = [
+			'janvier' => 1, 'janv' => 1, 'january' => 1, 'jan' => 1,
+			'fevrier' => 2, 'fevr' => 2, 'fev' => 2, 'february' => 2, 'feb' => 2,
+			'mars' => 3, 'march' => 3, 'mar' => 3,
+			'avril' => 4, 'avr' => 4, 'april' => 4, 'apr' => 4,
+			'mai' => 5, 'may' => 5,
+			'juin' => 6, 'june' => 6, 'jun' => 6,
+			'juillet' => 7, 'juil' => 7, 'july' => 7, 'jul' => 7,
+			'aout' => 8, 'august' => 8, 'aug' => 8,
+			'septembre' => 9, 'september' => 9, 'sept' => 9, 'sep' => 9,
+			'octobre' => 10, 'october' => 10, 'oct' => 10,
+			'novembre' => 11, 'november' => 11, 'nov' => 11,
+			'decembre' => 12, 'december' => 12, 'dec' => 12,
+		];
+		if ( preg_match( '/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $value, $m ) ) {
+			[ , $year, $month, $day ] = array_map( 'intval', $m );
+		} elseif ( preg_match( '/^([0-9]{1,2}) ([a-z]+)\.? ([0-9]{4})$/D', $value, $m ) ) {
+			$day = (int)$m[1];
+			$month = $months[$m[2]] ?? 0;
+			$year = (int)$m[3];
+		} elseif ( preg_match( '/^([a-z]+)\.? ([0-9]{1,2}),? ([0-9]{4})$/D', $value, $m ) ) {
+			$day = (int)$m[2];
+			$month = $months[$m[1]] ?? 0;
+			$year = (int)$m[3];
+		} elseif ( preg_match( '~^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})$~D', $value, $m ) ) {
+			$first = (int)$m[1];
+			$second = (int)$m[2];
+			$year = (int)$m[3];
+			if ( $language === 'fr' || $first > 12 || $first === $second ) {
+				$day = $first;
+				$month = $second;
+			} elseif ( $second > 12 ) {
+				$month = $first;
+				$day = $second;
+			} else {
+				return null;
+			}
+		} else {
+			return null;
+		}
+		return $year >= 1000 && checkdate( $month, $day, $year ) ?
+			sprintf( '%04d-%02d-%02d', $year, $month, $day ) : null;
+	}
+
 	public static function terms( string $query ): array {
 		if ( mb_strlen( $query ) > 200 ) {
 			return [];

@@ -134,7 +134,9 @@ final class ReferenceIndex {
 		$readable = [];
 		$results = [];
 		$normalized = ReferenceExtractor::normalize( $query );
+		$scanned = 0;
 		foreach ( $rows as $row ) {
+			$scanned++;
 			$pageId = (int)$row->page_id;
 			if ( !array_key_exists( $pageId, $readable ) ) {
 				$title = Title::makeTitle( NS_MAIN, $row->page_title );
@@ -148,17 +150,38 @@ final class ReferenceIndex {
 			if ( empty( $fields[$field] ) ) {
 				continue;
 			}
-			$hash = $row->wbr_hash;
+			// A URL may point to a particular copy or passage. Group only
+			// identical metadata apart from the URL; keep exact source hashes
+			// in the stored index and in reconciliation snapshots.
+			$link = $fields['link'] ?? null;
+			unset( $fields['link'] );
+			$identity = $fields;
+			ksort( $identity, SORT_STRING );
+			$hash = hash( 'sha256', json_encode( $identity, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
 			if ( !isset( $results[$hash] ) ) {
 				$title = ReferenceExtractor::normalize( $fields[$field] );
 				$results[$hash] = [
 					'fields' => $fields,
-					'uses' => 0,
+					'pages' => [],
+					'links' => [],
 					'rank' => $title === $normalized ? 0 : ( str_starts_with( $title, $normalized ) ? 1 : 2 ),
 				];
 			}
-			$results[$hash]['uses']++;
+			$results[$hash]['pages'][$pageId] = true;
+			if ( $link !== null && $link !== '' ) {
+				$results[$hash]['links'][$link] = true;
+			}
 		}
+		foreach ( $results as &$result ) {
+			$result['uses'] = count( $result['pages'] );
+			// Do not propose an arbitrary URL. When the SQL candidate
+			// cap is reached we cannot establish uniqueness either.
+			if ( $scanned < 500 && count( $result['links'] ) === 1 ) {
+				$result['fields']['link'] = array_key_first( $result['links'] );
+			}
+			unset( $result['pages'], $result['links'] );
+		}
+		unset( $result );
 		usort( $results, static fn ( array $a, array $b ): int =>
 			[ $a['rank'], -$a['uses'], $a['fields'][$field] ] <=>
 			[ $b['rank'], -$b['uses'], $b['fields'][$field] ]

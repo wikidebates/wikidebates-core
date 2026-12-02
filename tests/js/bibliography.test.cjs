@@ -5,8 +5,8 @@ const { environment } = require( './fixture.cjs' );
 
 function row( template, index, language, value = '', textarea = true ) {
 	const names = language === 'fr' ?
-		[ 'ouvrage', 'auteurs', 'édition', 'date', 'page', 'citation', 'numéro', 'localisation', 'avertissements' ] :
-		[ 'work', 'authors', 'publisher', 'date', 'page', 'quote', 'issue', 'location', 'warnings' ];
+		[ 'ouvrage', 'auteurs', 'édition', 'date', 'page', 'citation', 'numéro', 'localisation', 'avertissements', 'lien' ] :
+		[ 'work', 'authors', 'publisher', 'date', 'page', 'quote', 'issue', 'location', 'warnings', 'link' ];
 	return '<div class="multipleTemplateInstance">' + names.map( ( name, i ) => {
 		const field = template + '[' + index + '][' + name + ']';
 		const text = i === 4 ? '42' : i === 5 ? 'Do not change' : i === 7 ? 'Chapter' : i === 8 ? 'Warning' : i === 1 ? value : '';
@@ -86,7 +86,7 @@ test( 'FR: stale requests cannot populate suggestions; selection updates only cu
 	let changes = 0;
 	first[ 1 ].addEventListener( 'change', () => changes++ );
 	suggestion.click();
-	assert.deepEqual( first.map( ( node ) => node.value ), [ 'Économie', 'Ada', 'Press', '2020', '42', 'Do not change', 'IV', 'Chapter', 'Warning' ] );
+	assert.deepEqual( first.map( ( node ) => node.value ), [ 'Économie', 'Ada', 'Press', '2020', '42', 'Do not change', 'IV', 'Chapter', 'Warning', '' ] );
 	assert.equal( second[ 1 ].value, 'Existing author' );
 	assert.equal( changes, 1 );
 	assert.equal( timers.size, 0, 'No recursive request after filling fields' );
@@ -124,4 +124,31 @@ test( 'EN: keyboard selection, explicit confirmation and dynamic Page Forms inst
 	assert.equal( third[ 7 ].value, 'Chapter' );
 	assert.equal( third[ 8 ].value, 'Warning' );
 	assert.equal( calls.length, 2 );
+} );
+
+
+test( 'Grouped suggestions without a unique URL preserve the existing link', async ( t ) => {
+	const env = await setup( t, 'fr' );
+	const { window, fields, type, fireTimer, reply } = env;
+	const first = fields( 0 );
+	first[ 9 ].value = 'https://example.test/quoted-passage#page=42';
+	window.confirm = () => { throw new Error( 'No unrelated nonempty field should be overwritten' ); };
+	type( first[ 0 ], 'Eco' );
+	fireTimer();
+	reply( 0, candidate );
+	window.document.querySelector( '.wk-bibliography-option' ).click();
+	assert.equal( first[ 9 ].value, 'https://example.test/quoted-passage#page=42' );
+	assert.equal( first[ 4 ].value, '42' );
+	assert.equal( first[ 1 ].value, 'Ada' );
+} );
+
+test( 'A unique reusable URL fills an empty link field', async ( t ) => {
+	const env = await setup( t, 'en' );
+	const { window, fields, type, fireTimer, reply } = env;
+	const first = fields( 0 );
+	type( first[ 0 ], 'Eco' );
+	fireTimer();
+	reply( 0, { ...candidate, link: 'https://example.test/edition' } );
+	window.document.querySelector( '.wk-bibliography-option' ).click();
+	assert.equal( first[ 9 ].value, 'https://example.test/edition' );
 } );

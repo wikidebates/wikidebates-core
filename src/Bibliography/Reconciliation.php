@@ -191,9 +191,16 @@ final class Reconciliation {
 				throw new RuntimeException( 'Cannot reconcile a book with an article.' );
 			}
 			foreach ( [ 'date', 'volume', 'number' ] as $key ) {
-				if ( isset( $before[$key], $after[$key] ) && $before[$key] !== $after[$key] ) {
-					throw new RuntimeException( 'Conflicting edition field: ' . $key );
+				if ( !isset( $before[$key], $after[$key] ) || $before[$key] === $after[$key] ) {
+					continue;
 				}
+				if ( $key === 'date' ) {
+					$day = ReferenceExtractor::dateKey( $before[$key], $snapshot['language'] );
+					if ( $day !== null && $day === ReferenceExtractor::dateKey( $after[$key], $snapshot['language'] ) ) {
+						continue;
+					}
+				}
+				throw new RuntimeException( 'Conflicting or ambiguous edition field: ' . $key );
 			}
 			$changes = [];
 			foreach ( $after as $key => $value ) {

@@ -69,6 +69,57 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	same( '{{Argument|quotes={{Quote|publisher=Press|authors=Ada Lovelace|work=Book|issue=4|quote={{Other|x=y}}|page=7|date=2000}}}}',
 		Reconciliation::rewrite( $en, 'en', $er )['text'], 'EN preserves issue, page and nested excerpt' );
 
+	// Date equivalence is deliberately narrow; no inference of precision.
+	foreach ( [
+		[ '04 mar 2022', 'fr', '2022-03-04' ],
+		[ '4 mars 2022', 'fr', '2022-03-04' ],
+		[ '04 mars 2022', 'fr', '2022-03-04' ],
+		[ '05/05/2021', 'fr', '2021-05-05' ],
+		[ '1 février 1935', 'fr', '1935-02-01' ],
+		[ 'March 29, 2025', 'en', '2025-03-29' ],
+		[ '29 March 2025', 'en', '2025-03-29' ],
+		[ '28/12/2021', 'en', '2021-12-28' ],
+		[ '12/28/2021', 'en', '2021-12-28' ],
+		[ '03/04/2022', 'fr', '2022-04-03' ],
+		[ '03/04/2022', 'en', null ],
+		[ '03/03/2022', 'en', '2022-03-03' ],
+		[ '2024-02-29', 'en', '2024-02-29' ],
+		[ '2023-02-29', 'en', null ],
+		[ '31 avril 2022', 'fr', null ],
+		[ '1900-02-29', 'fr', null ],
+		[ '4 mars 22', 'fr', null ],
+		[ 'mars 2022', 'fr', null ],
+		[ '2022', 'fr', null ],
+		[ 'vers 4 mars 2022', 'fr', null ],
+		[ '2021-2022', 'en', null ],
+	] as [ $value, $lang, $expectedDay ] ) {
+		same( $expectedDay, ReferenceExtractor::dateKey( $value, $lang ), 'Date key: ' . $value . ' / ' . $lang );
+	}
+	$dated = str_replace( '1960', '04 mar 2022', $source );
+	$datedTarget = str_replace( '1960', '4 mars 2022', $source );
+	$datedOther = str_replace( '1960', '5 mars 2022', $source );
+	$datedRecords = [];
+	foreach ( [ $dated, $datedTarget, $datedOther ] as $i => $text ) {
+		Reconciliation::addPage( $datedRecords, ReferenceExtractor::scan( $text, 'fr' ), $i + 1, 200 + $i );
+	}
+	$datedSnapshot = $snapshot;
+	$datedSnapshot['references'] = Reconciliation::finish( $datedRecords );
+	$datedPlan = [
+		'version' => 1, 'wiki' => 'fr-test', 'snapshot_sha256' => $digest,
+		'corrections' => [ [
+			'from' => ReferenceExtractor::extract( $dated, 'fr' )[0]['hash'],
+			'to' => ReferenceExtractor::extract( $datedTarget, 'fr' )[0]['hash'],
+			'reason' => 'Same date, two representations',
+			'edition_evidence' => 'Same complete calendar date (2022-03-04)',
+		] ],
+	];
+	$datedActions = Reconciliation::plan( $datedSnapshot, $digest, $datedPlan );
+	same( $datedTarget, Reconciliation::rewrite( $dated, 'fr', $datedActions[1]['rules'] )['text'],
+		'Only equivalent date text changed, with all source-specific bytes preserved' );
+	$datedPlan['corrections'][0]['to'] = ReferenceExtractor::extract( $datedOther, 'fr' )[0]['hash'];
+	rejects( static fn () => Reconciliation::plan( $datedSnapshot, $digest, $datedPlan ),
+		'Actual one-day difference still refused' );
+
 	$fixture = json_decode( file_get_contents( __DIR__ . '/../debatephp/tests/fixtures/pages.json' ), true, 512, JSON_THROW_ON_ERROR );
 	foreach ( $fixture as $page ) {
 		$actual = [];
