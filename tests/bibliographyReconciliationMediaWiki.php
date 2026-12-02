@@ -212,7 +212,7 @@ try {
 		[ 'L’œuvre d’Émile «unique»…', 'SECRET EXCERPT d’auteur…' ], $target );
 	$linkName = $language === 'fr' ? 'lien' : 'link';
 	$keyboardSource = str_replace( '}}}}', '|' . $linkName . '=https://example.test/edition#page=42}}}}', $keyboardSource );
-	$keyboardExpected = str_replace( 'L’œuvre d’Émile «unique»…', "L'oeuvre d'Émile \"unique\"...", $keyboardSource );
+	$keyboardExpected = str_replace( 'L’œuvre d’Émile «unique»…', "L'oeuvre d'Émile «unique»...", $keyboardSource );
 	$keyboardRevision = $save( 'WD reconciliation keyboard', $keyboardSource );
 	$keyboardId = (int)$keyboardRevision->getPageId();
 	$freshExport = new ExportBibliography();

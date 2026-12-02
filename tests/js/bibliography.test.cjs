@@ -166,9 +166,9 @@ test( 'Keyboard variants normalize on explicit selection and manual change only'
 	fireTimer();
 	reply( 0, { work: 'L’œuvre d’Émile «Æ» – Œ…', authors: 'Émile' } );
 	const option = window.document.querySelector( '.wk-bibliography-option' );
-	assert.equal( option.querySelector( '.wk-bibliography-option-title' ).textContent, "L'oeuvre d'Émile \"Ae\" - Oe..." );
+	assert.equal( option.querySelector( '.wk-bibliography-option-title' ).textContent, "L'oeuvre d'Émile «Ae» - Oe..." );
 	option.click();
-	assert.equal( first[ 0 ].value, "L'oeuvre d'Émile \"Ae\" - Oe..." );
+	assert.equal( first[ 0 ].value, "L'oeuvre d'Émile «Ae» - Oe..." );
 	assert.equal( first[ 5 ].value, 'Texte d’auteur…' );
 	assert.equal( first[ 9 ].value, 'https://example.test/œ' );
 	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
@@ -181,8 +181,8 @@ test( 'Keyboard variants normalize on explicit selection and manual change only'
 	type( first[ 5 ], 'Autre citation…' );
 	first[ 5 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
 	assert.equal( first[ 5 ].value, 'Autre citation…' );
-	type( first[ 1 ], 'Auteur – Émile' );
+	type( first[ 1 ], '«Auteur» “Émile” "Ada" – L’œuvre' );
 	window.document.getElementById( 'pfForm' ).dispatchEvent( new window.Event( 'submit', { bubbles: true, cancelable: true } ) );
-	assert.equal( first[ 1 ].value, 'Auteur - Émile' );
+	assert.equal( first[ 1 ].value, "«Auteur» “Émile” \"Ada\" - L'oeuvre" );
 	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
 } );
