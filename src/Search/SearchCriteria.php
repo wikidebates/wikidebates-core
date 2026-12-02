@@ -145,6 +145,18 @@ final class SearchCriteria {
 		return $values;
 	}
 
+	/** Embedded SMW StringResult may return [value, noparse, isHTML]. */
+	public static function parseCount( mixed $output ): int {
+		$value = is_array( $output ) ? ( $output[0] ?? null ) : $output;
+		if ( is_int( $value ) && $value >= 0 ) {
+			return $value;
+		}
+		if ( is_string( $value ) && preg_match( '/^[0-9]+$/D', trim( $value ) ) ) {
+			return (int)trim( $value );
+		}
+		throw new \RuntimeException( 'Non-numeric SMW search count' );
+	}
+
 	public static function cloudDimensions( int $count ): array {
 		return $count < 15 ? [ 120, 300, 150, 200 ] :
 			( $count < 50 ? [ 300, 600, 110, 200 ] : [ 300, 1000, 110, 200 ] );

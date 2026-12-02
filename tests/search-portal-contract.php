@@ -47,6 +47,18 @@ same( [ 'Recherche par mots-clés[type]' => 'Débats',
 	'Recherche par mots-clés[mots-clés]' => 'travail,droits des femmes',
 	'_run' => '' ], SearchCriteria::queryParams(
 	'fr', 'Recherche par mots-clés', 'debates', [ 'travail', 'droits des femmes' ] ), 'old RunQuery parameters' );
+same( 0, SearchCriteria::parseCount( '0' ), 'plain SMW count' );
+same( 1, SearchCriteria::parseCount( [ 1, 'noparse' => true, 'isHTML' => true ] ), 'embedded integer count' );
+same( 250, SearchCriteria::parseCount( [ '250', 'noparse' => true, 'isHTML' => true ] ), 'embedded string count' );
+foreach ( [ '', 'error', [ 'error', 'isHTML' => true ], null ] as $output ) {
+	$failed = false;
+	try {
+		SearchCriteria::parseCount( $output );
+	} catch ( RuntimeException $e ) {
+		$failed = true;
+	}
+	same( true, $failed, 'reject non-numeric count' );
+}
 same( [ 120, 300, 150, 200 ], SearchCriteria::cloudDimensions( 14 ), 'small cloud' );
 same( [ 300, 600, 110, 200 ], SearchCriteria::cloudDimensions( 15 ), 'medium cloud start' );
 same( [ 300, 600, 110, 200 ], SearchCriteria::cloudDimensions( 49 ), 'medium cloud end' );

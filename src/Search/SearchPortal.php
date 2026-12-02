@@ -174,13 +174,17 @@ final class SearchPortal {
 
 	/** Call the supported SMW hook definition in PHP, retaining query profiling,
 	 * dependencies, parser context, limits, and native result-printer output. */
-	private static function ask( Parser $parser, array $raw ): string {
+	private static function askRaw( Parser $parser, array $raw ): mixed {
 		if ( !class_exists( ServicesFactory::class ) ) {
 			throw new \RuntimeException( 'SMW unavailable' );
 		}
 		$factory = ServicesFactory::getInstance()->newParserFunctionFactory();
 		[ , $callback ] = $factory->getAskParserFunctionDefinition();
-		$output = $callback( $parser, ...$raw );
+		return $callback( $parser, ...$raw );
+	}
+
+	private static function ask( Parser $parser, array $raw ): string {
+		$output = self::askRaw( $parser, $raw );
 		if ( is_string( $output ) ) {
 			return $output;
 		}
@@ -193,11 +197,9 @@ final class SearchPortal {
 	private static function advanced( Parser $parser, SearchCriteria $criteria ): string {
 		$names = SearchCriteria::names( $criteria->language );
 		$condition = $criteria->condition( 'advanced' );
-		$count = trim( self::ask( $parser, [ $condition, '?' . $names['keyword'], 'format=count' ] ) );
-		if ( !preg_match( '/^[0-9]+$/D', $count ) ) {
-			throw new \RuntimeException( 'Non-numeric SMW search count' );
-		}
-		$count = (int)$count;
+		$count = SearchCriteria::parseCount( self::askRaw( $parser, [
+			$condition, '?' . $names['keyword'], 'format=count',
+		] ) );
 		$prefix = $count === 0 ? '' : ( $count === 1 ? '1 page' :
 			Html::element( 'p', [], $count . ' pages' ) );
 		$result = self::ask( $parser, [
