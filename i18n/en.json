@@ -413,6 +413,8 @@
 	"wk-expand-load-error": "Unable to load this content. Select the button again to retry.",
 	"wk-expand-loading": "Loading...",
 	"wk-interlanguage-label": "Interlanguage links",
+	"apihelp-wikidebateslinkpreview-summary": "Return the HTML preview of the configured display-content property of a local page.",
+	"apihelp-wikidebateslinkpreview-param-page": "Title of the local page to preview.",
 	"apihelp-wikidebatesreading-summary": "Return the prepared HTML fragment used by Wikidebates reading mode.",
 	"apihelp-wikidebatesreading-param-page": "Title of the argument page.",
 	"apihelp-wikidebatesreading-param-useskin": "Skin used to render the fragment.",

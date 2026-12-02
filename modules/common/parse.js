@@ -308,7 +308,8 @@
 		var job = {
 			inFlightKey: inFlightKey, keyLocal: keyLocal, cacheKey: cacheKey,
 			bucket: bucket, language: language, finished: false,
-			isMap: wkIsMapQuery( bucket, keyLocal ), map: options && options.map
+			isMap: wkIsMapQuery( bucket, keyLocal ), map: options && options.map,
+			linkPreview: options && options.linkPreview
 		};
 		job.promise = new Promise( function ( resolve, reject ) {
 			job.resolve = resolve;
@@ -394,6 +395,13 @@
 					mode: job.map.mode, uselang: job.language, formatversion: 2
 				} ).then( function ( data ) {
 					return { parse: { text: data && data.wikidebatesargumentmap && data.wikidebatesargumentmap.html } };
+				} );
+			} else if ( job.linkPreview ) {
+				request = wkGetApi().get( {
+					action: 'wikidebateslinkpreview', page: job.linkPreview,
+					uselang: job.language, formatversion: 2
+				} ).then( function ( data ) {
+					return { parse: { text: data && data.wikidebateslinkpreview && data.wikidebateslinkpreview.html } };
 				} );
 			} else {
 				request = wkGetApi().post( params );

@@ -754,6 +754,7 @@
 	},
 	"APIModules": {
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
+		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",
 		"wikidebatesbibliography": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\ApiReferenceSearch"

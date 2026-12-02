@@ -77,9 +77,9 @@
 					url.searchParams.has( 'diff' ) || url.searchParams.has( 'redlink' ) ) return '';
 			} catch ( e ) { return ''; }
 			var title = WK.hrefToPageTitle( href );
-			// #show accepts SMW query syntax. Reject delimiters and query operators,
-			// then URI-encode the literal title before constructing wikitext.
-			if ( !title || /[\[\]{}|<>#\x00-\x1f\x7f]|::|^\s*[+!~=-]/.test( title ) ) return '';
+			// Reject invalid MediaWiki title characters. The API accepts a literal
+			// title, not a query; legal titles resembling SMW operators are safe.
+			if ( !title || /[\[\]{}|<>#\x00-\x1f\x7f]/.test( title ) ) return '';
 			return title;
 		}
 
@@ -106,13 +106,12 @@
 
 			if ( info.type === 'link' ) {
 				var title = wkGetLocalPreviewTitle( $a );
-				var property = WK.wkWikiName( 'wk-prop-hover-content', '' );
-				if ( !title || !property || /[\[\]{}|<>#?=\x00-\x1f\x7f]/.test( property ) ) return null;
+				if ( !title ) return null;
 				return {
-					query: WK_OPEN + '#show: ' + WK_OPEN + '#urldecode: ' + encodeURIComponent( title ) +
-						WK_CLOSE + WK_SEP + '?' + property + WK_SEP + 'default=' + WK_CLOSE,
+					// A namespaced cache key, never sent as wikitext.
+					query: 'link-preview:' + JSON.stringify( title ),
 					key: 'link|' + title,
-					linkPreview: true
+					linkPreview: title
 				};
 			}
 
@@ -192,7 +191,7 @@
 
 				if ( !wkHoverVisible( el, $wrap ) ) return;
 
-				if ( !$wrap.hasClass( 'hover-map' ) ) WK.wkWarmI18nCaches();
+				if ( $wrap.hasClass( 'hover-wikipedia' ) ) WK.wkWarmI18nCaches();
 
 				if ( !built ) {
 					var info = wkGetHoverTypeAndTpl( $wrap );
@@ -216,7 +215,7 @@
 
 				$local.hide().empty();
 
-				( pending || WK.wkParseWikitext( built.query, 'hover', { map: built.map } ) ).then( function ( html ) {
+				( pending || WK.wkParseWikitext( built.query, 'hover', { map: built.map, linkPreview: built.linkPreview } ) ).then( function ( html ) {
 					if ( myToken !== wkHoverToken ) return;
 					if ( !wkHoverCurrent || wkHoverCurrent[ 0 ] !== el ) return;
 					// An in-flight response belongs to the language and query at

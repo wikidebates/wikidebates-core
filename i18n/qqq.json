@@ -413,6 +413,8 @@
 	"wk-expand-load-error": "Displayed after an AJAX error while loading extra content or recent debate changes. The original button stays visible and can be used to retry.",
 	"wk-expand-loading": "Visible status while an extra-content or recent-debate-changes request is pending.",
 	"wk-interlanguage-label": "Label of the Minerva link for editing interlanguage links.",
+	"apihelp-wikidebateslinkpreview-summary": "API module summary for semantic local link previews.",
+	"apihelp-wikidebateslinkpreview-param-page": "API parameter: local page title for a link preview.",
 	"apihelp-wikidebatesreading-summary": "API module summary for Wikidebates reading fragments.",
 	"apihelp-wikidebatesreading-param-page": "API parameter: title of the argument page.",
 	"apihelp-wikidebatesreading-param-useskin": "API parameter: rendering skin, Vector or Minerva.",

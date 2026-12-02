@@ -76,3 +76,26 @@ dans `hover-link`, comme pour les cartes, afin d'éviter l'infobulle native
 du navigateur par-dessus l'aperçu. Les liens ordinaires et Minerva ne
 sont pas modifiés. Le traitement s'applique également aux fragments
 signalés par `wikipage.content`.
+
+## Lecture directe du contenu à afficher
+
+Le client appelle maintenant `action=wikidebateslinkpreview&page=...`,
+sans requête wikitexte, sans `#show` et sans modèle. Le serveur choisit la
+propriété selon la langue du wiki (et non celle de l'interface) et utilise
+`Store::getPropertyValues`. Le résultat est formaté avec les DataValues de
+SMW et le séparateur de la liste simple, puis rendu par un parseur MediaWiki
+isolé. Une propriété absente ne déclenche pas de parsing. Le rappel privé
+du parseur restitue le wikicode au stade de l'expansion, sans réinterpréter
+les appels de modèles littéraux éventuellement stockés dans les valeurs.
+
+L'API n'accepte qu'un titre local, contrôle les permissions et la visibilité
+de la révision actuelle, ainsi que les redirections. Aucun cache serveur
+supplémentaire, aucune écriture SMW ni schéma SQL. Le cache navigateur,
+la file d'attente et le délai de survol sont inchangés. Aucun repli vers
+`action=parse` en cas d'erreur.
+
+Les tests isolés MediaWiki 1.43.12 / SMW 7.4.1 sous PHP 8.4 comparent les
+réponses de l'ancien et du nouveau transport, avec des propriétés réellement
+enregistrées dans SQLite et MariaDB, dans les deux langues. Ils mesurent
+aussi les durées et tailles JSON. Les fixtures sont synthétiques : les
+mesures ne représentent ni la latence réseau ni les données de production.
