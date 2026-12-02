@@ -139,7 +139,7 @@ function wikidebatesTestConfig($settings): void {
 		}
 	}
 	foreach (array_filter(explode(',', getenv('WD_TEST_EXTENSIONS') ?: '')) as $extension) {
-		if (!in_array($extension, ['Scribunto', 'ParserFunctions', 'Cite', 'PageForms', 'PageFormsWikidebates', 'ShortDescription', 'Variables', 'VariablesLua', 'WikiSEO', 'HTMLTags', 'SemanticMediaWiki', 'SemanticScribunto'], true)) {
+		if (!in_array($extension, ['Scribunto', 'ParserFunctions', 'Cite', 'PageForms', 'PageFormsWikidebates', 'ShortDescription', 'Variables', 'VariablesLua', 'WikiSEO', 'HTMLTags', 'SemanticMediaWiki', 'SemanticResultFormats', 'SemanticScribunto'], true)) {
 			throw new RuntimeException('Unsupported test extension: ' . $extension);
 		}
 		wfLoadExtension($extension);

@@ -113,6 +113,10 @@ The FR sidebar still points to Special:RunQuery/Recherche avancée.
   policy; no additional cache expiration or cross-page purge is introduced.
 - Run php -l on both PHP sources and php tests/search-portal-contract.php.
   These tests cover the pure criteria contract, not integration.
+- The full-stack workflow exercises advanced navigation with SMW 7.4.1 and
+  cloud output with the production revision of SRF 6.0.2. Run
+  `php tests/fullstackSearchCloud.php fr` and `php tests/fullstackSearchCloud.php en`
+  with the isolated MediaWiki stack and the corresponding installed extensions.
 
 The category and wordcloud printers are the actual configured SMW/SRF
 implementations; they preserve more-link handling and ResourceLoader.
