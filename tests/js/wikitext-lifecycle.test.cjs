@@ -219,7 +219,7 @@ test( 'queued explicit clicks outrank hover work without preempting active work 
 	const pending = [ WK.wkParseWikitext( 'Active A' ), WK.wkParseWikitext( 'Active B' ),
 		WK.wkParseWikitext( 'Hover first', 'hover' ), WK.wkParseWikitext( 'Hover second', 'hover' ),
 		WK.wkParseWikitext( 'Default' ), WK.wkParseWikitext( 'Breadcrumb', 'bc' ),
-		WK.wkParseWikitext( 'Click more', 'more' ), WK.wkParseWikitext( 'Click latest', 'latest' ) ];
+		WK.wkParseWikitext( 'Click more', 'latest' ), WK.wkParseWikitext( 'Click latest', 'latest' ) ];
 	assert.equal( calls.length, 2, 'only two requests may run simultaneously' );
 	for ( let i = 0; i < pending.length; i++ ) reply( i );
 	assert.deepEqual( calls.map( ( c ) => c.params.text ), [ 'Active A', 'Active B',
@@ -232,7 +232,7 @@ test( 'already-active hover work completes, while a queued click starts first', 
 	const first = WK.wkParseWikitext( 'Running hover 1', 'hover' );
 	const second = WK.wkParseWikitext( 'Running hover 2', 'hover' );
 	const laterHover = WK.wkParseWikitext( 'Queued hover', 'hover' );
-	const clicked = WK.wkParseWikitext( 'Clicked content', 'more' );
+	const clicked = WK.wkParseWikitext( 'Clicked content', 'latest' );
 	assert.equal( calls.length, 2 );
 	reply( 0 );
 	assert.equal( calls[ 2 ].params.text, 'Clicked content' );
@@ -245,15 +245,15 @@ test( 'already-active hover work completes, while a queued click starts first', 
 
 test( 'explicit retry bypasses a hot failure only for its own request key', async ( t ) => {
 	const { WK, calls, reply } = await fixture( t );
-	const failed = assert.rejects( WK.wkParseWikitext( 'More request', 'more' ), ( error ) => error === 'http' );
+	const failed = assert.rejects( WK.wkParseWikitext( 'Cached request', 'bc' ), ( error ) => error === 'http' );
 	calls[ 0 ].result.reject( 'http' );
 	await failed;
-	await assert.rejects( WK.wkParseWikitext( 'More request', 'more' ), /wkParse:fail-cached/ );
-	const retry = WK.wkParseWikitext( 'More request', 'more', { retry: true } );
+	await assert.rejects( WK.wkParseWikitext( 'Cached request', 'bc' ), /wkParse:fail-cached/ );
+	const retry = WK.wkParseWikitext( 'Cached request', 'bc', { retry: true } );
 	assert.equal( calls.length, 2 );
 	reply( 1, 'Recovered' );
 	assert.equal( await retry, 'Recovered' );
-	assert.equal( await WK.wkParseWikitext( 'More request', 'more' ), 'Recovered' );
+	assert.equal( await WK.wkParseWikitext( 'Cached request', 'bc' ), 'Recovered' );
 	const unrelated = assert.rejects( WK.wkParseWikitext( 'Other request', 'hover' ), ( error ) => error === 'http' );
 	calls[ 2 ].result.reject( 'http' );
 	await unrelated;

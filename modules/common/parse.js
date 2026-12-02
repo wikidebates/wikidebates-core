@@ -14,14 +14,12 @@
 		bc: 80,
 		arg: 160,
 		hover: 120,
-		more: 10,
 		def: 80
 	};
 
 	var wkParseCacheBC = new Map();
 	var wkParseCacheArg = new Map();
 	var wkParseCacheHover = new Map();
-	var wkParseCacheMore = new Map();
 	var wkParseCacheDef = new Map();
 
 	var wkParseInFlight = new Map();
@@ -48,7 +46,6 @@
 	// Running requests are never aborted; FIFO is retained within a priority.
 	var WK_PARSE_PRIORITY = {
 		latest: 0,
-		more: 0,
 		bc: 1,
 		arg: 2,
 		def: 3,
@@ -65,7 +62,6 @@
 		if ( bucket === 'bc' ) return wkParseCacheBC;
 		if ( bucket === 'arg' ) return wkParseCacheArg;
 		if ( bucket === 'hover' ) return wkParseCacheHover;
-		if ( bucket === 'more' ) return wkParseCacheMore;
 		return wkParseCacheDef;
 	}
 
