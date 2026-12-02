@@ -1,0 +1,124 @@
+{
+	"version": 1,
+	"wiki": "enwikidebates",
+	"snapshot_sha256": "3ce9f56fb8ac736b5fd8a20f1824e57bf384fab7c8c8f4b71115f8b0911e9db6",
+	"corrections": [
+		{
+			"from": "032c8fb4c2550785dba97d40f91e2f712671afe9249d00a3f3701291fd19847c",
+			"to": "e69644d40ccafa76cc6537faf32f36b5bb5ea8101ce582e8e66ab5b3465fe6a7",
+			"reason": "Capitalisation française du titre après les deux-points ; tous les autres champs et le lien sont identiques."
+		},
+		{
+			"from": "03ccbfc25512c5e5a3c156a8f33e4608b460943b810df807d54c690c5c7ec6ca",
+			"to": "ec82196e4d55de9611f37395014064dcb87e468b71e1f422c9289c304e87c277",
+			"reason": "Apostrophe typographique dans le titre ; autres champs et lien identiques."
+		},
+		{
+			"from": "a93d079ea6ed294a9d0e93f015094e3427ae4652d7f97e931d136004518dae04",
+			"to": "070967285d0138256d7d0222a0474ac4ed30a6f5d481dc57f65b777c496eba7c",
+			"reason": "Accent dans le nom Simon Verdière ; article, date, publication et lien identiques."
+		},
+		{
+			"from": "65412783a573a40906168edb162e49c92352c6be32a004b9427be04a3dd7e1c1",
+			"to": "921e2acdca926c0d2577fb9f58a58259c8b5bd918b1d17e07974d2456e896e9f",
+			"reason": "Accent dans le nom français Élections Canada ; article, date et lien identiques."
+		},
+		{
+			"from": "2b0a319a708181469b0f013e01345c2ccd26eefc26a0835b2cb7cddb15d0b1fa",
+			"to": "7788346f2cc2a99824606ee832c1bf266996c7c0b8075c4f6b041cebb85949fa",
+			"reason": "Apostrophe typographique dans le nom de la CNIL ; autres champs et lien identiques."
+		},
+		{
+			"from": "ca928a4bea53aeb50621ae5e25cc04eb01b60f62a78cee951a7419fe3d924946",
+			"to": "36cddf5f8ead1f49d25ddd5cab5d000a84eaa9aeeb6d4f0abf8c28270d159c07",
+			"reason": "Apostrophe typographique dans le titre ; autres champs et lien identiques."
+		},
+		{
+			"from": "f60c8e1a27e7da8f24f105a0e7debd928efa26b5599645c6ee9f82786a50c5e7",
+			"to": "6e63caf218a23257831fa7312cc6c3a8ffe625c77dd859e4a4ada15a24684c91",
+			"reason": "Capitalisation de Critique de la raison pure ; aucun champ d'édition ni lien modifié ou ajouté."
+		},
+		{
+			"from": "c3297cb9b6412c15be64fbfb1863d201bc763898463ae3fef4db108276d87708",
+			"to": "7434028ec2aa8de53b8ec6ff9b19f371e6eb449aeab12a9a0f61621898725930",
+			"reason": "Apostrophes typographiques dans le titre français ; auteur, éditeur et date identiques."
+		},
+		{
+			"from": "6c3f58d5f7a42311ac250648c925eed8616bbf0ca8d44bb0725d5dbe8519b2ba",
+			"to": "fa1592292eeab155fbaf194eab71ae1ab110930ff6cc40ea8068e3adc91810f8",
+			"reason": "Accent dans le nom Simon Verdière ; article, date, publication et lien identiques."
+		},
+		{
+			"from": "7c8fe93d8aad71adf835d005e730abbf707076792fa80ee6373dc844d42bb1cb",
+			"to": "b5eb0c14ee75f276dbcb884eb58dae0eb346c2608e90c45c2b721d5f9dbfc68c",
+			"reason": "Espace insécable avant le point d'interrogation ; autres champs et lien identiques."
+		},
+		{
+			"from": "f91ffa5b9ab0520f23a13c10a877308f0c197c140bcefc863081afe78df09ab5",
+			"to": "d8c337f1806fee3b774410332cbf4478666cac43e25a01dc94d9fd09c89aee98",
+			"reason": "Majuscule initiale du titre ; autres champs et lien identiques."
+		},
+		{
+			"from": "04f4f50d3a6f9dddfad373ccdbf074d2bebcc1692203af78f5c0aaa453624944",
+			"to": "54f03dbe3a43720d75616fc791039ac66486fb0e8c25934c4064860c52d8b03c",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "38bce54698eb824418d35d181a514bf44701793582e711f96dcf5977d4e0a673",
+			"to": "4f1222d3c188960acdbdb82feb8868b936e55896966062fadcc5cb3e892c21e1",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "3ed4e23878da77aa5e98153c2db7cf61c5e55ebee2e75f6b95f8ff886f92b5e2",
+			"to": "0adcc2b9876f141697dc62dc158d84e0e3e98f125886209ae0522eb877da2c01",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "e9bce0d1d5a7025c200a9fefaf34edb33666c0c9326be705b2ccb8dc0f57b6ac",
+			"to": "b5723e47b4bf189c1fa9870e7f3c36036ab48eba2c61881ceba8d016fc15d646",
+			"reason": "Compléter uniquement le titre de la publication à partir d'une autre occurrence du même article : URL, titre, date et autres métadonnées strictement identiques ; domaine cohérent avec la publication indiquée."
+		},
+		{
+			"from": "03c1b13e2e74522a379c6d54725ba7af1a3973b75785465def59b2749b65a852",
+			"to": "dc8af2799818c576895a281be556fde3e21158b70b4ed0f27b4d534e77e377c1",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2025-03-29 (March 29, 2025 / 29 March 2025). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "7fba9020e393791900129db9ddb7f702a1525a2522527f2a32999859726f43d7",
+			"to": "056afcf18570ad1353b456308bccb6064042afd8b7b6bd24146d7163156d1dad",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2021-12-28 (28/12/2021 / 28 December 2021). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "d362165898a229d86f0446cbbb4478c0e6d15b48626913bf8f01bfbe3f496cca",
+			"to": "255d87d56bde6bc93d28361c255fe7069670ce34931a965faddb3c7a177cd23f",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2022-04-06 (06 April 2022 / 6 April 2022). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "25d3c045d98a9861f0335c9445d45553518a1c94f7b6d56f5e900880380841d2",
+			"to": "bed2e5b7a5fc46f3b93a7ed123a24c8091dd27b7d10034c4311581ebe423e134",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2022-05-20 (20/05/2022 / 20 May 2022). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "2a8fa2889de5267744a6503ef6256f8e176b4f71d6da299e0e3d142d8212d60b",
+			"to": "f7ef04b6ea933583df5b5351bce2101ced5592d70dd76bc7dd73b2a4f84d7c80",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2024-02-02 (February 2, 2024 / 2 February 2024). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "ac61eb39c4c32a7a939ae9dd972286e4ebf2b4865febdd30716d4e4255afc704",
+			"to": "7f5fbe5a72654f55461554b96dc187416baea839a35e1abde316cd03cc1f42a5",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2022-01-05 (05 January 2022 / 5 January 2022). La simulation PHP doit confirmer cette équivalence."
+		},
+		{
+			"from": "8227b4b63e636dd995a9b110500e32ef55a770f495d94d1257768ef585046eaa",
+			"to": "a9d266eefb16ca76db7fdb90b215a055395862bbb4cf3ea6ca6372b4bc0aa393",
+			"reason": "Uniformiser deux représentations observées de la même date, tous les autres champs et le lien étant strictement identiques.",
+			"edition_evidence": "Même jour calendaire complet : 2022-03-08 (08 March 2022 / 8 March 2022). La simulation PHP doit confirmer cette équivalence."
+		}
+	]
+}

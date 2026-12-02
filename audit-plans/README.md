@@ -24,3 +24,24 @@ Statistiques avant simulation :
 ```
 
 pageUses compte les usages par référence source et peut compter une page plusieurs fois. La simulation revalide les révisions courantes ; aucun script d'écriture n'est exécuté par cette branche.
+
+## Extension du premier lot aux dates
+
+Plans cumulatifs `*-review-with-dates.json`, à utiliser à la place du premier lot, jamais en complément après son application sans réexport. La branche de normalisation (39b87143f6ddc5eba9579c30abb742f3d5c0b6e1) vérifie les dates complètes. Chaque nouvelle proposition change uniquement une date dont les deux graphies désignent le même jour. Le format retenu existe déjà dans le corpus ; préférence au mois explicite dans la langue du wiki, sauf variante numérique largement majoritaire (afin de limiter les écritures). Pas de normalisation systématique vers un nouveau format. Quatre rapprochements FR qui se recoupent avec le premier lot restent réservés à une révision ultérieure pour éviter les chaînes et les conflits de décisions.
+
+```json
+{
+	"fr": {
+		"added": 16,
+		"added_occurrences": 20,
+		"total": 101,
+		"total_occurrences": 157
+	},
+	"en": {
+		"added": 7,
+		"added_occurrences": 8,
+		"total": 22,
+		"total_occurrences": 47
+	}
+}
+```

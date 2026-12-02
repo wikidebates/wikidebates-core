@@ -1,0 +1,85 @@
+{
+	"name": "One-off cumulative bibliography review with equivalent dates",
+	"on": {
+		"push": {
+			"branches": [
+				"bibliography-public-audit-probe"
+			],
+			"paths": [
+				"audit-plans/fr-review-with-dates.json",
+				"audit-plans/en-review-with-dates.json",
+				".github/workflows/bibliography-review-dates-preview.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read",
+		"actions": "read"
+	},
+	"jobs": {
+		"preview": {
+			"runs-on": "ubuntu-latest",
+			"timeout-minutes": 10,
+			"strategy": {
+				"max-parallel": 1,
+				"fail-fast": false,
+				"matrix": {
+					"wiki": [
+						"fr",
+						"en"
+					]
+				}
+			},
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"ref": "39b87143f6ddc5eba9579c30abb742f3d5c0b6e1",
+						"path": "normalization",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "curl, mbstring, intl",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Retrieve original public export",
+					"uses": "actions/download-artifact@v4",
+					"with": {
+						"name": "bibliography-${{ matrix.wiki }}",
+						"path": "audit",
+						"run-id": 46860010144,
+						"github-token": "${{ github.token }}"
+					}
+				},
+				{
+					"name": "Run the read-only preview using the new date guard",
+					"env": {
+						"WIKI": "${{ matrix.wiki }}"
+					},
+					"run": "set -eu\nmkdir -p normalization/tools\ncp tools/PreviewPublicBibliographyPlan.php normalization/tools/\nphp normalization/tools/PreviewPublicBibliographyPlan.php \"audit/$WIKI-export.json\" \"audit-plans/$WIKI-review-with-dates.json\" \"audit/$WIKI-review-with-dates-preview.json\"\ncp \"audit-plans/$WIKI-review-with-dates.json\" \"audit/$WIKI-review-with-dates.json\""
+				},
+				{
+					"uses": "actions/upload-artifact@v4",
+					"with": {
+						"name": "${{ matrix.wiki }}-review-with-dates",
+						"path": "audit/*.json",
+						"retention-days": 7,
+						"if-no-files-found": "error"
+					}
+				}
+			]
+		}
+	}
+}
