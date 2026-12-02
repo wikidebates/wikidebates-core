@@ -53,6 +53,10 @@ final class ReferenceExtractor {
 	 * Preserve accents, links, wiki markup and ambiguous apostrophe runs.
 	 * Do not change the stored exact hash or the extractor's input.
 	 */
+	public static function hasKeyboardVariants( string $value, string $language ): bool {
+		return strtr( $value, self::config( $language )['keyboard'] ?? [] ) !== $value;
+	}
+
 	public static function keyboardValue( string $value, string $language ): string {
 		$map = self::config( $language )['keyboard'] ?? [];
 		if ( !$map || !self::literal( $value ) || str_contains( $value, "''" ) ||

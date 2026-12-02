@@ -76,7 +76,10 @@
 		if ( value === node.value ) {
 			return;
 		}
-		if ( node === active ) {
+		// A touch/click on an already rendered option can blur the field
+		// before activating the option. Keep that panel until selection or
+		// focus actually leaves it.
+		if ( node === active && !panel ) {
 			close();
 		}
 		applying = true;

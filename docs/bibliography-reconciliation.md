@@ -247,3 +247,7 @@ approuver explicitement son empreinte avant toute écriture. Les pages
 dangereuses ou modifiées depuis l'export restent refusées. Ne pas reprendre
 les anciens curseurs ; les nouvelles corrections couvrent aussi les pages
 déjà traitées et les références sans doublon connu.
+
+Le writer refuse également les anciens plans approuvés qui tentent encore
+d'introduire une variante de clavier. Les plans historiques restent lisibles
+par le préparateur, afin de les rebaser sans perdre les choix éditoriaux.

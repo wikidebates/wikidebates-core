@@ -149,6 +149,21 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 			'reason' => 'Previously proposed typographic change',
 		] ],
 	];
+	// An approved legacy report is no longer allowed to reintroduce
+	// typography even if the snapshot and approval match exactly.
+	$oldActions = Reconciliation::plan( $original, $digest, $oldPlan );
+	$oldReport = [ 'version' => 1, 'wiki' => 'en-test', 'snapshot_sha256' => $digest,
+		'plan_sha256' => $digest, 'pages' => [] ];
+	foreach ( $oldActions as $id => $action ) {
+		$oldReport['pages'][] = [
+			'id' => $id, 'status' => 'ready', 'revision' => $action['revision'],
+			'rules' => $action['rules'], 'occurrences' => 1,
+			'old_sha256' => hash( 'sha256', $straight ), 'new_sha256' => hash( 'sha256', $curly ),
+		];
+	}
+	rejects( static fn () => Reconciliation::approvedActions(
+		$original, $digest, $oldPlan, $digest, $oldReport, $digest, $digest
+	), 'Legacy typographic writes are rejected' );
 	// Page 1 was already changed; page 3 has not yet been changed.
 	$current = $makeSnapshot( [ 1 => $curly, 2 => $curly, 3 => $straight, 4 => $unique ] );
 	$newDigest = str_repeat( 'b', 64 );

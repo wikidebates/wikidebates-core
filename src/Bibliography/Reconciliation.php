@@ -289,6 +289,9 @@ final class Reconciliation {
 				$changes = [];
 				foreach ( $ordered as $key => $value ) {
 					if ( $key !== 'link' && ( $before[$key] ?? null ) !== $value ) {
+						if ( ReferenceExtractor::hasKeyboardVariants( $value, $language ) ) {
+							throw new RuntimeException( 'Protected keyboard variant in an editorial target; review that proposal.' );
+						}
 						$changes[$key] = $value;
 					}
 				}
@@ -500,6 +503,11 @@ final class Reconciliation {
 			foreach ( $action['rules'] as $rule ) {
 				if ( $rule['editable'] !== $rule['count'] ) {
 					throw new RuntimeException( 'Approved page contains unsafe occurrences.' );
+				}
+				foreach ( $rule['changes'] as $value ) {
+					if ( ReferenceExtractor::hasKeyboardVariants( $value, $snapshot['language'] ) ) {
+						throw new RuntimeException( 'Approved correction would write non-keyboard characters; prepare a new normalized plan.' );
+					}
 				}
 				$count += $rule['count'];
 			}
