@@ -232,6 +232,25 @@ try {
 			$childName = 'WD semantic HTTP child ' . $index;
 			$mobile = $index % 2 === 1;
 			$skinName = $mobile ? 'minerva' : 'vector-2022';
+			$start = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor );
+			$startDoc = document( $start['body'] );
+			$prefixes = $lang === 'fr' ? [
+				"Cet argument sera un argument « pour » dans le débat\u{00a0}: ",
+				"Cet argument sera un argument « contre » dans le débat\u{00a0}: ",
+				"Cet argument sera une justification de\u{00a0}: ",
+				"Cet argument sera une objection à\u{00a0}: ",
+			] : [
+				'This argument will be a “pro” argument in the debate: ',
+				'This argument will be a “con” argument in the debate: ',
+				'This argument will be a justification of: ',
+				'This argument will be an objection to: ',
+			];
+			$banner = $startDoc->query( '//div[contains(@class,"wk-addargument__parent-banner") and contains(@class,"' .
+				( $index % 2 === 0 ? 'is-pro' : 'is-against' ) . '")]' )->item( 0 );
+			ensure( $start['status'] === 200 && $banner !== null &&
+				$banner->textContent === $prefixes[$index] . $parentName . '.' &&
+				$startDoc->query( './/a[@title="' . $parentName . '"]', $banner )->length === 1,
+				'Correct localized prospective parent banner for ' . $role . ' in ' . $skinName );
 			// reviewed represents the explicit choice to create after searching.
 			$handoff = redirectParams( request( $entry + [
 				'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
@@ -446,21 +465,22 @@ try {
 			$xpath->query( './/ol/li', $guidance->item( 0 ) )->length === 3 &&
 			$xpath->query( './/ol/li/b | .//ol/li/strong', $guidance->item( 0 ) )->length === 3,
 			'All three localized editorial recommendations retain their list and emphasis: ' . $skinName );
-		$note = $xpath->query( '//*[@class="wk-addargument__title-note"]' )->item( 0 );
-		ensure( $note !== null && $note->textContent === ( $lang === 'fr' ?
-			'Ce titre sera celui affiché dans le débat.' : 'This title will be displayed in the debate.' ),
-			'The displayed-title note is localized: ' . $skinName );
-		ensure( $xpath->query( '//*[@class="wk-addargument__title-note"]/following-sibling::*[1][@class="wk-addargument__context"]' )->length === 1 &&
-			$xpath->query( '//*[@class="wk-addargument__context"]/following-sibling::*[1][@class="wk-addargument__recommendations-heading"]' )->length === 1,
-			'Parent context follows the title note and precedes recommendations: ' . $skinName );
+		$banner = $xpath->query( '//div[contains(@class,"wk-addargument__parent-banner") and contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"is-pro")]' )->item( 0 );
+		ensure( $banner !== null && $banner->textContent === ( $lang === 'fr' ?
+			"Cet argument sera un argument « pour » dans le débat\u{00a0}: " : 'This argument will be a “pro” argument in the debate: ' ) . $parentTitle . '.' &&
+			$xpath->query( './/a[@href and @title]', $banner )->length === 1,
+			'The localized future-tense parent banner uses native relation classes and a link: ' . $skinName );
+		ensure( $xpath->query( '//*[@class="wk-addargument"]/div[contains(@class,"wk-addargument__parent-banner") and not(preceding-sibling::*)]' )->length === 1 &&
+			$xpath->query( '//*[@class="wk-addargument__title-note" or @class="wk-addargument__context"]' )->length === 0,
+			'The single banner appears before the form; no duplicate note or context: ' . $skinName );
+		$back = $xpath->query( '//a[@class="wk-addargument__cancel"]' )->item( 0 );
+		ensure( $back !== null && $back->textContent === ( $lang === 'fr' ? 'Retour' : 'Back' ) &&
+			$back->getAttribute( 'href' ) === $xpath->query( './/a', $banner )->item( 0 )->getAttribute( 'href' ),
+			'Back returns to the parent: ' . $skinName );
 		$help = $xpath->query( '//*[@id="wk-addargument-help"]' );
 		ensure( $help->length === 1 && $help->item( 0 )->textContent === ( $lang === 'fr' ?
 			'Des arguments similaires vous seront proposés pendant la saisie.' : 'Similar arguments will be suggested as you type.' ),
 			'One concise localized help message: ' . $skinName );
-		$relation = $xpath->query( '//*[@class="wk-addargument__relation"]' )->item( 0 );
-		ensure( $relation !== null && $relation->textContent === ( $lang === 'fr' ?
-			"Argument pour le débat\u{00a0}:" : 'Pro argument for the debate:' ),
-			'The parent relation is phrased as editorial context: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-title"]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-detail"]' )->length === 0,
 			'Server-side search status has no redundant second paragraph: ' . $skinName );

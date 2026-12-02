@@ -105,11 +105,15 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			'Justification' => 'justification',
 			'Objection' => 'objection',
 		};
-		$context = Html::rawElement( 'div', [ 'class' => 'wk-addargument__context' ],
-			Html::element( 'div', [ 'class' => 'wk-addargument__relation' ],
-				$this->msg( 'wikidebates-addargument-relation-' . $relation )->text() )
-			. Html::element( 'a', [ 'class' => 'wk-addargument__parent', 'href' => $parent['title']->getLocalURL() ],
-				$parent['title']->getPrefixedText() ) );
+		$parentTitle = $parent['title'];
+		$parentLink = Html::element( 'a', [
+			'href' => $parentTitle->getLocalURL(), 'title' => $parentTitle->getPrefixedText(),
+		], $parentTitle->getPrefixedText() );
+		$iconClass = in_array( $relation, [ 'pro', 'justification' ], true ) ? 'is-pro' : 'is-against';
+		// Use the same banner and relation icons as ArgumentRenderer.
+		$banner = Html::rawElement( 'div', [
+			'class' => 'wk-addargument__parent-banner bandeau-en-tete searchaux wk-icon-before wk-icon-argument ' . $iconClass,
+		], $this->msg( 'wikidebates-addargument-relation-' . $relation )->rawParams( $parentLink )->escaped() );
 		if ( !$this->getUser()->isRegistered() ) {
 			$notice .= Html::element( 'p', [ 'class' => 'wk-addargument__notice' ],
 				$this->msg( 'wikidebates-addargument-login' )->text() );
@@ -118,10 +122,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
 			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__guidance' ],
-				Html::element( 'div', [ 'class' => 'wk-addargument__title-note' ],
-					$this->msg( 'wikidebates-addargument-title-note' )->text() )
-				. $context
-				. Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
+				Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
 					$this->msg( 'wikidebates-addargument-recommendations-heading' )->text() )
 				. $this->msg( 'wikidebates-addargument-recommendations' )->parseAsBlock() )
 			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__sr-only' ],
@@ -148,7 +149,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 					'flags' => $state === 'similar' ? [] : [ 'primary', 'progressive' ],
 					'disabled' => $result !== null && $result['status'] !== 'missing',
 				] ) );
-		$body = $notice . Html::rawElement( 'form', [
+		$body = $banner . $notice . Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'class' => 'wk-addargument__form', 'data-state' => $state,
 			'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
 		], $fields );
