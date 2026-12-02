@@ -116,7 +116,6 @@ foreach ( [ $names['keyword'], $names['author'] ] as $searchProperty ) {
 	fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $searchProperty,
 		$language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]' );
 }
-fsSave( 'Template:' . $names['result-template'], '<includeonly>{{#wksearch:result|{{{1|}}}}}</includeonly>' );
 fsFlush();
 $searchAnnotations = static function ( array $keywords, string $author ) use ( $names ): string {
 	return implode( '', array_map(
@@ -124,6 +123,8 @@ $searchAnnotations = static function ( array $keywords, string $author ) use ( $
 	) ) . '{{#set:' . $names['author'] . '=' . $author . '}}';
 };
 $common = $searchAnnotations( [ 'income', 'work' ], 'Ada Lovelace' );
+fsSave( 'WD Search A=1', $category( $base ) . $category( $politics ) .
+	$searchAnnotations( [ 'equal-title' ], 'Ada Lovelace' ) );
 fsSave( 'WD Search Alpha', $category( $base ) . $category( $politics ) . $common );
 fsSave( 'WD Search Beta', $category( $base ) . $category( $economy ) . $common );
 fsSave( 'WD Search Gamma', $category( $base ) . $category( $politics ) .
@@ -186,6 +187,8 @@ same( 'income,work', $treeParams[str_replace( ' ', '_', $names['keyword-form'] )
 	'Breadcrumb link retains the ordered keyword prefix' );
 same( [ 'WD Search Alpha' ], $searchLinks( $searchRender( 'result|WD Search Alpha' ) ),
 	'Result adapter emits current map-hover hook and a real page link' );
+same( [ 'WD Search A=1' ], $searchLinks( $searchRender( 'advanced|type=' . $base . '|keywords=equal-title' ) ),
+	'Numbered SMW argument preserves equals signs in titles' );
 check( str_contains( $searchRender( 'advanced|type=' . $base . '|keywords=+' ), 'class="error"' ),
 	'Search rejects wildcard syntax' );
 echo "OK: PHP search navigation and advanced search through real MediaWiki and SMW ($language)\n";

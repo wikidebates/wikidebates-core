@@ -33,13 +33,30 @@ final class SearchPortal {
 		try {
 			$mode = isset( $args[0] ) ? trim( $frame->expand( $args[0] ) ) : '';
 			if ( $mode === 'result' ) {
-				return self::result( $parser, isset( $args[1] ) ? $frame->expand( $args[1] ) : '' );
+				// SMW's category renderer emits a numbered field |1=title.
+				$page = isset( $args[1] ) ? trim( $frame->expand( $args[1] ) ) : '';
+				if ( str_starts_with( $page, '1=' ) ) {
+					$page = substr( $page, 2 );
+				}
+				return self::result( $parser, $page );
 			}
 			if ( $mode === 'cloud-keyword' ) {
-				$keyword = isset( $args[1] ) ? trim( $frame->expand( $args[1] ) ) : '';
-				$context = isset( $args[2] ) ? $frame->expand( $args[2] ) : '';
-				$criteria = SearchCriteria::fromCloudContext( $context, $lang );
-				return $parser->insertStripItem( self::keywordLink( $criteria, $keyword ) );
+				// SRF emits |userparam=context|keyword|#=row. Reading the
+				// expanded keyword as a positional parser-function argument
+				// also preserves an equals sign inside the keyword.
+				$context = isset( $args[1] ) ? trim( $frame->expand( $args[1] ) ) : '';
+				if ( !str_starts_with( $context, 'userparam=' ) ) {
+					throw new \InvalidArgumentException( 'Missing SRF cloud context' );
+				}
+				$keyword = isset( $args[2] ) ? trim( $frame->expand( $args[2] ) ) : '';
+				$criteria = SearchCriteria::fromCloudContext( substr( $context, 10 ), $lang );
+				try {
+					$html = self::keywordLink( $criteria, $keyword );
+				} catch ( \InvalidArgumentException $e ) {
+					// Keep an unsearchable stored value visible as plain text.
+					$html = htmlspecialchars( $keyword, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+				}
+				return $parser->insertStripItem( $html );
 			}
 			if ( $mode === 'section-bar' ) {
 				return $parser->insertStripItem( self::sectionBar( $parser, $lang ) );
@@ -204,7 +221,7 @@ final class SearchPortal {
 			Html::element( 'p', [], $count . ' pages' ) );
 		$result = self::ask( $parser, [
 			$condition, 'link=none', 'format=category', 'columns=1',
-			'template=' . $names['result-template'], 'limit=250',
+			'template=#wksearch:result', 'limit=250',
 			"default=''" . self::message( 'none', $criteria->language ) . "''",
 		] );
 		return ( $prefix === '' ? '' : $parser->insertStripItem( $prefix ) ) . $result;
@@ -294,7 +311,7 @@ final class SearchPortal {
 			$cloud = self::ask( $parser, [
 				$criteria->condition( 'cloud' ), '?' . $names['keyword'],
 				'format=tagcloud', 'mincount=1', 'excludetags=' . implode( ';', $criteria->keywords ),
-				'link=all', 'widget=wordcloud', 'template=' . $names['cloud-template'],
+				'link=all', 'widget=wordcloud', 'template=#wksearch:cloud-keyword',
 				'userparam=' . $criteria->cloudContext(), 'tagorder=alphabetical', 'increase=log',
 				'height=' . $height, 'width=' . $width, 'minsize=' . $min, 'maxsize=' . $max,
 			] );

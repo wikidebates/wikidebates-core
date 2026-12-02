@@ -44,8 +44,6 @@ foreach ( [ $keywordProperty, $authorProperty ] as $property ) {
 	fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $property,
 		$language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]' );
 }
-fsSave( 'Template:' . $names['result-template'], '<includeonly>{{#wksearch:result|{{{1|}}}}}</includeonly>' );
-fsSave( 'Template:' . $names['cloud-template'], '<includeonly>{{#wksearch:cloud-keyword|{{{1|}}}|{{{userparam|}}}}}</includeonly>' );
 // Reference printer with a plain label. Its output is sufficient to compare
 // the actual SRF set of tags and log-weighted sizes, independently of our links.
 fsSave( 'Template:WD Search reference tag', '<includeonly>{{{1|}}}</includeonly>' );
@@ -59,7 +57,7 @@ foreach ( [ 0, 1, 14, 15, 49, 50 ] as $count ) {
 	fsSave( 'WD Cloud ' . $count, $category( $base ) . $category( 'WD Cloud section ' . $count ) .
 		$annotations( $tags ) );
 }
-$common = [ 'income', 'work', "liberté d'expression", 'C++', 'R & D' ];
+$common = [ 'income', 'work', "liberté d'expression", 'C++', 'R & D', 'E=mc²' ];
 fsSave( 'WD Cloud Alpha', $category( $base ) . $category( 'WD Cloud topics' ) .
 	$annotations( $common ) );
 fsSave( 'WD Cloud Beta', $category( $base ) . $category( 'WD Cloud topics' ) .
@@ -135,7 +133,7 @@ $xpath = $dom( $out->getText() );
 $cloud = $cloudNodes( $xpath )->item( 0 );
 check( $cloud instanceof DOMElement, 'Filtered cloud exists: ' . $out->getText() );
 $tags = $tagSizes( $xpath, $cloud );
-$expected = [ 'C++', 'R & D', 'health', "liberté d'expression", 'tax', 'work' ];
+$expected = [ 'C++', 'E=mc²', 'R & D', 'health', "liberté d'expression", 'tax', 'work' ];
 sort( $expected, SORT_STRING );
 same( $expected, array_keys( $tags ), 'Selected keyword excluded, unrelated category/type absent' );
 check( $tags['work'] !== $tags['tax'], 'More frequent tag has a different font size' );
@@ -147,8 +145,10 @@ $reference = $parse( '{{#ask:[[Category:' . $base . ']][[Category:WD Cloud topic
 	'|format=tagcloud|mincount=1|excludetags=income|link=all|widget=wordcloud|template=WD Search reference tag' .
 	'|tagorder=alphabetical|increase=log|height=120|width=300|minsize=150|maxsize=200}}' )->getText();
 $refDom = $dom( $reference );
-same( $tagSizes( $refDom, $cloudNodes( $refDom )->item( 0 ) ), $tags,
-	'Native SRF weighting retained with repeated tags' );
+$refTags = $tagSizes( $refDom, $cloudNodes( $refDom )->item( 0 ) );
+$ordinaryTags = $tags;
+unset( $ordinaryTags['E=mc²'], $refTags[''] );
+same( $refTags, $ordinaryTags, 'Native SRF weighting retained with repeated ordinary tags' );
 
 $related = $render( 'keywords|type=' . $base . '|sections=WD Cloud topics|keywords=income|authors=Ada Lovelace' )->getText();
 $xpath = $dom( $related );

@@ -29,8 +29,6 @@ final class SearchCriteria {
 			'sections-field' => $lang === 'fr' ? 'rubriques' : 'sections',
 			'keywords-field' => $lang === 'fr' ? 'mots-clés' : 'keywords',
 			'authors-field' => $lang === 'fr' ? 'auteurs' : 'authors',
-			'result-template' => $lang === 'fr' ? 'Résultat de recherche' : 'Search result',
-			'cloud-template' => $lang === 'fr' ? 'Mot-clé de nuage' : 'Cloud keyword',
 		];
 	}
 

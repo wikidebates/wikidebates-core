@@ -13,9 +13,11 @@ existing Common.css / Vector-2022.css styling. This is a migration of the model
 logic, not a replacement of the form UI.
 
 On a test wiki only, preserve each template's noinclude documentation and
-replace its includeonly body as follows. The SMW category printer and SRF
-tagcloud printer still need thin template adapters, which contain no query
-or business logic.
+replace its includeonly body as follows. The native category and tagcloud
+printers expand the PHP parser functions directly, using their template
+parameter. No on-wiki per-result or per-tag adapter is required by the PHP
+search modes. This relies on the template expansion behavior tested against
+SMW 7.4.1 and SRF 6.0.2; keep that regression test on dependency upgrades.
 
 | FR template | includeonly body |
 | --- | --- |
@@ -24,8 +26,7 @@ or business logic.
 | Recherche avancée | {{#wksearch:advanced&#124;type={{{type&#124;Débats}}}&#124;sections={{{rubriques&#124;}}}&#124;keywords={{{mots-clés&#124;}}}&#124;authors={{{auteurs&#124;}}}}} |
 | Recherche par mots-clés | {{#wksearch:keywords&#124;type={{{type&#124;Débats}}}&#124;sections={{{rubriques&#124;}}}&#124;keywords={{{mots-clés&#124;}}}&#124;authors={{{auteurs&#124;}}}&#124;section-bar={{{barre-rubriques&#124;}}}}} |
 | Nuage de recherche | {{#wksearch:cloud&#124;type={{{type&#124;Débats}}}&#124;sections={{{rubriques&#124;}}}&#124;keywords={{{mots-clés&#124;}}}&#124;authors={{{auteurs&#124;}}}&#124;section-bar={{{barre-rubriques&#124;}}}}} |
-| Résultat de recherche | {{#wksearch:result&#124;{{{1&#124;}}}}} |
-| Mot-clé de nuage | {{#wksearch:cloud-keyword&#124;{{{1&#124;}}}&#124;{{{userparam&#124;}}}}} |
+| Résultat de recherche (compatibility only) | {{#wksearch:result&#124;1={{{1&#124;}}}}} |
 
 Copy the actual wikitext with literal pipes, not the table's HTML entity
 escapes, from the fenced blocks below.
@@ -71,23 +72,19 @@ escapes, from the fenced blocks below.
 ~~~
 
 ~~~wikitext
-<includeonly>{{#wksearch:result|{{{1|}}}}}</includeonly>
+<includeonly>{{#wksearch:result|1={{{1|}}}}}</includeonly>
 ~~~
 
-~~~wikitext
-<includeonly>{{#wksearch:cloud-keyword|{{{1|}}}|{{{userparam|}}}}}</includeonly>
-~~~
-
-Do not replace Mot-clé de nuage while the old Nuage de recherche still
-uses Variables without userparam: change those two adapters together on a
-test wiki. Do not delete Nombre de résultats d'une propriété until its
-other usages are checked (the uploaded audit did not enumerate its
-transclusions). Retain Nuage de mots-clés and Formulaire:Rechercher redirects.
+Do not edit Mot-clé de nuage or Nombre de résultats d'une propriété during
+cutover. The migrated cloud no longer calls them, so they can be retired
+separately after auditing all remaining transclusions (the uploaded audit
+did not enumerate their direct uses). The old cloud continues to work
+until its own wrapper is migrated; no coordinated pair of edits is needed. Retain Nuage de mots-clés and Formulaire:Rechercher redirects.
 The standalone Modèle:Rechercher is absent in the FR export.
 
 English parser functions accept sections/keywords/authors and localized
 property names, but do not activate or add links to the EN search portal
-until the corresponding Page Forms forms and result/cloud adapters exist.
+until the corresponding Page Forms forms exist.
 The FR sidebar still points to Special:RunQuery/Recherche avancée.
 
 ## Comparison gates before cutover
@@ -120,5 +117,5 @@ The FR sidebar still points to Special:RunQuery/Recherche avancée.
 
 The category and wordcloud printers are the actual configured SMW/SRF
 implementations; they preserve more-link handling and ResourceLoader.
-Their adapters still require a test on the real MW/SMW/SRF stack.
+The integration tests render with no result or cloud template installed.
 No claim of pixel equivalence, complete EN setup, or benchmark yet.
