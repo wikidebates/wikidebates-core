@@ -32,7 +32,7 @@ async function main() {
 				const loginToken = ( await api( { action: 'query', meta: 'tokens', type: 'login' } ) ).query.tokens.logintoken;
 				const login = await api( {}, {
 					action: 'login',
-					lgname: 'ArgumentHttpEditor',
+					lgname: 'ArgumentHttpBrowserEditor',
 					lgpassword: 'Disposable-argument-http-2026!',
 					lgtoken: loginToken
 				} );

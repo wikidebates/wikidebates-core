@@ -29,7 +29,12 @@ $services = MediaWikiServices::getInstance();
 $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
-foreach ( [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ] as $name ) {
+$userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	// Keep the real browser moves separate from the HTTP rename rate limit.
+	$userNames[] = 'ArgumentHttpBrowserEditor';
+}
+foreach ( $userNames as $name ) {
 	$user = $services->getUserFactory()->newFromName( $name );
 	check( !$user->isRegistered(), 'Fresh test user required' );
 	$user->addToDatabase();
