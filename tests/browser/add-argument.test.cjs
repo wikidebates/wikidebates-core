@@ -19,10 +19,9 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<div class="vector-page-toolbar">Outils</div><div class="vector-column-end">' +
 				'<nav class="vector-page-tools-landmark">Outils épinglés</nav><nav class="vector-appearance-landmark">Apparence</nav></div>' +
 				'<div id="bodyContent"><div class="wk-addargument">' +
+				'<div class="wk-addargument__parent-banner bandeau-en-tete searchaux wk-icon-before wk-icon-argument is-pro">Cet argument sera un argument « pour » dans le débat : ' +
+				'<a href="#">Un revenu de base doit-il être instauré ?</a>.</div>' +
 				'<form class="wk-addargument__form" data-state="exact"><div class="wk-addargument__guidance">' +
-				'<div class="wk-addargument__title-note">Ce titre sera celui affiché dans le débat.</div>' +
-				'<div class="wk-addargument__context"><div class="wk-addargument__relation">Argument pour</div>' +
-				'<a class="wk-addargument__parent" href="#">Un revenu de base doit-il être instauré ?</a></div>' +
 				'<h2 class="wk-addargument__recommendations-heading">Recommandations</h2><ol>' +
 				'<li>Ce titre doit rendre <b>la lecture la plus fluide possible</b>.</li>' +
 				'<li>Il doit présenter l’argument dans <b>sa version la plus forte et convaincante</b>.</li>' +
@@ -35,7 +34,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
 				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul></div>' +
-				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Annuler</a><span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
+				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Retour</a><span class="oo-ui-buttonInputWidget wk-addargument__button oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create" class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
 			// Reproduce the production symptom: the outer header and body share
 			// skin padding, and the header has its own full-width background.
 			// Do not inject a visually-hidden rule: the extension must supply it.
@@ -46,6 +45,8 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'.vector-page-titlebar::after { content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 1px; background: #a2a9b1; }',
 				'.vector-page-titlebar .firstHeading { flex-grow: 1; padding: 0; border: 0; margin: 0; }',
 				'.heading-holder .page-heading { margin-block-end: 12px; }',
+				'button { background-color: #f8f9fa; color: #202122; }',
+				'button:disabled { background-color: #c8ccd1; }',
 				'@media ( max-width: 600px ) { .mw-body-header, #bodyContent, .heading-holder { padding-inline: 1rem; } }'
 			].join( '\n' ) } );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/addArgument.css' ) } );
@@ -54,8 +55,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				return {
 					overflow: document.documentElement.scrollWidth > window.innerWidth,
 					input: rect( '.wk-addargument__input input' ).toJSON(),
-					note: rect( '.wk-addargument__title-note' ).toJSON(),
-					context: rect( '.wk-addargument__context' ).toJSON(),
+					banner: rect( '.wk-addargument__parent-banner' ).toJSON(),
 					recommendations: rect( '.wk-addargument__recommendations-heading' ).toJSON(),
 					search: rect( '.wk-addargument__search-row button' ).toJSON(),
 					candidate: rect( '.wk-addargument__candidate button' ).toJSON(),
@@ -68,7 +68,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
 			const minHeight = width <= 600 ? 44 : 32;
 			assert.ok( metrics.input.width > 0 && metrics.search.height >= minHeight && metrics.candidate.height >= minHeight );
-			assert.ok( metrics.note.bottom <= metrics.context.top && metrics.context.bottom <= metrics.recommendations.top );
+			assert.ok( metrics.heading.bottom <= metrics.banner.top && metrics.banner.bottom <= metrics.recommendations.top );
 			assert.ok( metrics.panel.width <= 736 );
 			assert.ok( Math.abs( metrics.heading.left - metrics.panel.left ) < 1, 'The actual H1 aligns with the form despite skin padding' );
 			assert.ok( Math.abs( metrics.heading.width - metrics.panel.width ) < 1, 'The title and editor share the same width' );
@@ -90,10 +90,9 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await page.locator( '.vector-page-tools-landmark' ).isVisible(), false );
 			assert.equal( await page.locator( '.vector-appearance-landmark' ).isVisible(), true );
 			assert.equal( await page.locator( '.wk-addargument__guidance b' ).first().evaluate( el => getComputedStyle( el ).fontWeight ), '700' );
-			for ( const selector of [ '.wk-addargument__input input', '.wk-addargument__button button', '.wk-addargument__context', '.wk-addargument__candidate' ] ) {
+			for ( const selector of [ '.wk-addargument__input input', '.wk-addargument__button button', '.wk-addargument__parent-banner', '.wk-addargument__candidate' ] ) {
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
-			assert.equal( await page.locator( '.wk-addargument__title-note' ).evaluate( el => getComputedStyle( el ).fontStyle ), 'italic' );
 			if ( width <= 600 ) {
 				assert.ok( metrics.search.top >= metrics.input.bottom, 'Search stacks below input on mobile' );
 				assert.ok( Math.abs( metrics.input.width - metrics.search.width ) < 2 );
@@ -102,7 +101,19 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			}
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
-			assert.equal( await page.locator( '.wk-addargument__context' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(39, 41, 45)' );
+			const primary = page.locator( '#wk-addargument-create' );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled creation stays neutral' );
+			await page.addStyleTag( { content: ':root { --background-color-progressive: #36c; --border-color-progressive: #36c; --color-inverted-fixed: #fff; }' } );
+			await primary.evaluate( el => { el.disabled = false; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Enabled Vector Continue is blue' );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).color ), 'rgb(255, 255, 255)' );
+			assert.equal( await page.locator( '.wk-addargument__search-row button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)' );
+			if ( width > 600 ) {
+				assert.ok( ( await primary.boundingBox() ).height >= 40, 'Desktop primary action has a larger target' );
+			}
+			await primary.evaluate( el => el.parentElement.classList.remove( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Secondary creation after similar results is neutral' );
+			await primary.evaluate( el => el.parentElement.classList.add( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
 			// Exercise Minerva's native title/actions wrappers with the same layout.
 			await page.evaluate( () => {
 				document.body.classList.replace( 'skin-vector-2022', 'skin-minerva' );
@@ -113,6 +124,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
 			const minervaHeading = await page.locator( '#firstHeading' ).boundingBox();
 			assert.ok( Math.abs( minervaHeading.x - metrics.panel.left ) < 1 );
 			assert.ok( Math.abs( minervaHeading.width - metrics.panel.width ) < 1 );

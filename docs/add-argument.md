@@ -152,7 +152,11 @@ The focused editorial layout opts in through an OutputPage body class and
 page-local CSS targeting the native Vector/Minerva title and action wrappers.
 It preserves the real H1, the appearance and site menus, native required-field
 validation and an accessible input label; no skin fork or global JS is needed.
-The original title note and three recommendations remain unchanged. The UI
+The title note and separate context box are replaced by one future-tense parent
+banner using the ArgumentRenderer header classes and relation icons. The three
+recommendations remain unchanged. Back returns to the parent. On Vector, the
+normal enabled Continue uses the WikimediaUI primary progressive color and a
+larger desktop target; similar results keep creation secondary. The UI
 shows a single search message only when useful, starts loading feedback when
 the request begins, and labels the normal form handoff Continue (Create a new
 argument when similar candidates are displayed). Short titles can still be
