@@ -174,6 +174,12 @@ same('', $extract($native('WD Preview plain', $language), true), 'Removed proper
 
 $hidden = Title::newFromText('WD Preview rich');
 $revId = $hidden->getLatestRevID();
+// Warm the API and revision lookup first; changing only rev_deleted must
+// immediately prevent exposure even if request-local caches retain metadata.
+check($revId > 0, 'Existing current revision to hide');
+check($extract($native('WD Preview rich', $language), true) !== '', 'Visible target before hiding');
+check($extract($native('WD Preview alias', $language), true) !== '', 'Visible alias before hiding');
+$services->getRevisionLookup()->getRevisionByTitle($hidden);
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
 $db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => RevisionRecord::DELETED_TEXT])
 	->where(['rev_id' => $revId])->caller(__METHOD__)->execute();
@@ -183,6 +189,18 @@ try {
 } finally {
 	$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => 0])
 		->where(['rev_id' => $revId])->caller(__METHOD__)->execute();
+}
+// Also hide the alias itself, without changing its target or latest ID.
+$aliasId = Title::newFromText('WD Preview alias')->getLatestRevID();
+check($aliasId > 0, 'Existing alias revision to hide');
+$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => RevisionRecord::DELETED_TEXT])
+	->where(['rev_id' => $aliasId])->caller(__METHOD__)->execute();
+try {
+	same('', $extract($native('WD Preview alias', $language), true), 'Do not reveal hidden redirect source');
+	check($extract($native('WD Preview rich', $language), true) !== '', 'Public destination still visible directly');
+} finally {
+	$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => 0])
+		->where(['rev_id' => $aliasId])->caller(__METHOD__)->execute();
 }
 foreach (['[Invalid]', 'Special:Version', 'WD Preview rich#Section'] as $title) {
 	$rejected = false;

@@ -15,7 +15,6 @@ use SMW\DataValueFactory;
 use SMW\Localizer\Message;
 use SMW\Services\ServicesFactory;
 use Wikimedia\ParamValidator\ParamValidator;
-use Wikimedia\Rdbms\IDBAccessObject;
 
 /** One readable local page and one configured property; never accept arbitrary queries. */
 final class ApiLinkPreview extends ApiBase {
@@ -102,28 +101,42 @@ final class ApiLinkPreview extends ApiBase {
 
 	/** Check the live revision and read permission of every actual redirect target. */
 	private function readableTarget(Title $title, MediaWikiServices $services): ?Title {
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$seen = [];
 		for ($hop = 0; $hop < 10; $hop++) {
 			$key = $title->getPrefixedDBkey();
-			if ($title->isExternal() || $title->getNamespace() < 0 || isset($seen[$key])) {
+			if ($title->isExternal() || !$title->canExist() || $title->getNamespace() < 0 || isset($seen[$key])) {
 				return null;
 			}
 			$seen[$key] = true;
 			if (!$this->getContext()->getAuthority()->authorizeRead('read', $title)) {
 				$this->dieWithError('apierror-permissiondenied', 'permissiondenied');
 			}
-			$revision = $services->getRevisionLookup()->getRevisionByTitle($title, 0, IDBAccessObject::READ_LATEST);
-			if (!$revision || $revision->isDeleted(RevisionRecord::DELETED_TEXT)) {
+			// READ_LATEST on a revision object can still reuse request-local
+			// metadata. RevDel changes rev_deleted without changing page_latest.
+			// Read one authoritative snapshot, not cached revision/redirect objects.
+			$row = $db->newSelectQueryBuilder()
+				->select(['page_is_redirect', 'rev_deleted', 'rd_namespace', 'rd_title', 'rd_interwiki'])
+				->from('page')
+				->join('revision', null, 'rev_id = page_latest AND rev_page = page_id')
+				->leftJoin('redirect', null, 'rd_from = page_id')
+				->where([
+					'page_namespace' => $title->getNamespace(),
+					'page_title' => $title->getDBkey()
+				])
+				->caller(__METHOD__)->fetchRow();
+			if (!$row || ((int)$row->rev_deleted & RevisionRecord::DELETED_TEXT) !== 0) {
 				return null;
 			}
-			if (!$title->isRedirect(IDBAccessObject::READ_LATEST)) {
+			if (!(int)$row->page_is_redirect) {
 				return $title;
 			}
-			$target = $services->getRedirectLookup()->getRedirectTarget($title);
-			if (!$target || $target->isExternal() || $target->getNamespace() < 0) {
+			// Missing, external or inconsistent redirect metadata fails closed.
+			if ($row->rd_namespace === null || $row->rd_title === null ||
+				(string)$row->rd_interwiki !== '' || (int)$row->rd_namespace < 0) {
 				return null;
 			}
-			$title = Title::makeTitleSafe($target->getNamespace(), $target->getDBkey());
+			$title = Title::makeTitleSafe((int)$row->rd_namespace, $row->rd_title);
 			if (!$title) {
 				return null;
 			}

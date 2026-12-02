@@ -99,3 +99,5 @@ réponses de l'ancien et du nouveau transport, avec des propriétés réellement
 enregistrées dans SQLite et MariaDB, dans les deux langues. Ils mesurent
 aussi les durées et tailles JSON. Les fixtures sont synthétiques : les
 mesures ne représentent ni la latence réseau ni les données de production.
+
+La vérification de visibilité de chaque page ou redirection lit les tables `page`, `revision` et `redirect` sur la base primaire, en une requête jointe par étape. Elle ne dépend pas d'un objet RevisionRecord déjà mis en cache : masquer le texte de la révision actuelle ne change pas nécessairement `page_latest`. Une redirection sans cible locale cohérente ne renvoie aucun aperçu.
