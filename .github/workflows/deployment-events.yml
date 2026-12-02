@@ -1,32 +1,26 @@
 {
 	"name": "Notify Farm deployment coordinator",
 	"on": {
-		"pull_request_target": {
-			"branches": [
-				"main"
-			],
-			"types": [
-				"opened",
-				"synchronize",
-				"reopened",
-				"closed",
-				"ready_for_review",
-				"converted_to_draft",
-				"labeled",
-				"unlabeled"
-			]
-		},
 		"push": {
 			"branches": [
 				"main"
 			]
 		},
-		"workflow_dispatch": {}
+		"workflow_dispatch": {},
+		"workflow_run": {
+			"workflows": [
+				"Wikidebates 1.43 regression checks"
+			],
+			"types": [
+				"requested",
+				"completed"
+			]
+		}
 	},
 	"permissions": {},
 	"jobs": {
 		"notify": {
-			"if": "github.repository == 'wikidebates/wikidebates-core' && github.ref == 'refs/heads/main' && (vars.DEPLOYMENT_MODE == 'pilot' || vars.DEPLOYMENT_MODE == 'active') && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)",
+			"if": "github.repository == 'wikidebates/wikidebates-core' && github.ref == 'refs/heads/main' && (vars.DEPLOYMENT_MODE == 'pilot' || vars.DEPLOYMENT_MODE == 'active') && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository))",
 			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": 5,
 			"environment": "deployment-coordinator",
