@@ -205,6 +205,53 @@ try {
 	)->getId(), 'Already reconciled page left alone' );
 	echo "OK: $language ({$db->getType()}) explicit approval, permission and digest guards, batch journal, exact persisted revision, index refresh and post-preview conflict refusal\n";
 
+	// Fresh export after a partial earlier application. A unique keyboard
+	// spelling need not exist in the source corpus; real writer guards and
+	// index hooks must work on that deterministic new identity as well.
+	$keyboardSource = str_replace( [ 'Le Suicide', 'SECRET EXCERPT' ],
+		[ 'L’œuvre d’Émile «unique»…', 'SECRET EXCERPT d’auteur…' ], $target );
+	$linkName = $language === 'fr' ? 'lien' : 'link';
+	$keyboardSource = str_replace( '}}}}', '|' . $linkName . '=https://example.test/edition#page=42}}}}', $keyboardSource );
+	$keyboardExpected = str_replace( 'L’œuvre d’Émile «unique»…', "L'oeuvre d'Émile \"unique\"...", $keyboardSource );
+	$keyboardRevision = $save( 'WD reconciliation keyboard', $keyboardSource );
+	$keyboardId = (int)$keyboardRevision->getPageId();
+	$freshExport = new ExportBibliography();
+	$freshExport->setOption( 'output', $work . '/keyboard-export.json' );
+	$freshExport->execute();
+	$prepare = [ PHP_BINARY, dirname( __DIR__ ) . '/maintenance/PrepareKeyboardBibliographyPlan.php',
+		$work . '/export.json', $work . '/plan.json', $work . '/keyboard-export.json',
+		$work . '/keyboard-plan.json', $work . '/keyboard-review.json' ];
+	$process = proc_open( $prepare, [ STDIN, STDOUT, STDERR ], $pipes );
+	check( is_resource( $process ) && proc_close( $process ) === 0, 'Offline keyboard rebase succeeds' );
+	$keyboardReview = Reconciliation::readJson( $work . '/keyboard-review.json' )['data'];
+	check( $keyboardReview['statistics']['pages'] >= 1, 'New review includes the keyboard fixture' );
+	$keyboardPreview = new PreviewBibliographyCorrections();
+	$keyboardPreview->setOption( 'snapshot', $work . '/keyboard-export.json' );
+	$keyboardPreview->setOption( 'plan', $work . '/keyboard-plan.json' );
+	$keyboardPreview->setOption( 'output', $work . '/keyboard-preview.json' );
+	$keyboardPreview->execute();
+	$keyboardApproval = Reconciliation::readJson( $work . '/keyboard-preview.json' );
+	$keyboardPages = array_column( $keyboardApproval['data']['pages'], null, 'id' );
+	same( 'ready', $keyboardPages[$keyboardId]['status'], 'New unobserved keyboard spelling previewed' );
+	same( hash( 'sha256', $keyboardExpected ), $keyboardPages[$keyboardId]['new_sha256'], 'Exact normalized content' );
+	$writer = $apply( 'keyboard', true, $keyboardApproval['sha256'], 1, $keyboardId - 1 );
+	$writer->setOption( 'snapshot', $work . '/keyboard-export.json' );
+	$writer->setOption( 'plan', $work . '/keyboard-plan.json' );
+	$writer->setOption( 'preview', $work . '/keyboard-preview.json' );
+	$writer->execute();
+	$keyboardEvents = $journal( 'keyboard' );
+	same( 'saved', $keyboardEvents[2]['status'], 'Keyboard plan saved a normal revision' );
+	$savedKeyboard = $lookup->getRevisionByTitle(
+		Title::newFromText( 'WD reconciliation keyboard' ), 0, IDBAccessObject::READ_LATEST
+	);
+	same( $keyboardExpected, $savedKeyboard->getContent( SlotRecord::MAIN )->getText(),
+		'Only metadata changed, citation and passage link untouched' );
+	same( ReferenceExtractor::extract( $keyboardExpected, $language )[0]['hash'],
+		$db->newSelectQueryBuilder()->select( 'wbr_hash' )->from( ReferenceIndex::TABLE )
+			->where( [ 'wbr_page' => $keyboardId ] )->caller( __METHOD__ )->fetchField(),
+		'Normalized identity refreshed by ordinary save hook' );
+	echo "OK: $language ({$db->getType()}) fresh keyboard plan, exact preview, revision and refreshed index\n";
+
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {
 		unlink( $file );

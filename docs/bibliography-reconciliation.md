@@ -210,3 +210,47 @@ un export des sources actuelles et utiliser la chaîne plan,
 simulation et approbation explicite. Aucun dictionnaire
 d'équivalences non validées, aucun appel d'IA, aucune tâche cron,
 ni aucune écriture du wiki n'est ajouté par ce script.
+
+## 8. Normalisation des caractères accessibles au clavier
+
+Les apostrophes/guillemets droits, oe/Oe, ae/Ae, le tiret simple,
+les trois points et les espaces ordinaires sont privilégiés dans les
+métadonnées bibliographiques FR/EN. Les accents restent inchangés.
+La conversion déterministe est partagée avec Page Forms par le mapping
+keyboard de bibliography-fields.json. Elle exclut les liens, le texte
+cité, les localisateurs, les champs complexes et les séquences susceptibles
+de créer du balisage d'apostrophes. Les formulaires normalisent uniquement
+les champs saisis/modifiés ou remplis par une suggestion, pas les champs
+historiques simplement ouverts. Les éditions directes du wikicode ne sont
+pas automatiquement réécrites.
+
+Après un lot partiel, conserver l'export, le plan, la simulation et les
+journaux précédents. Faire un export actuel complet dans un nouveau fichier.
+Préparer le plan avec :
+
+```sh
+php extensions/Wikidebates/maintenance/PrepareKeyboardBibliographyPlan.php \\
+	"$work/fr-export.json" "$work/fr-plan-actualise.json" \\
+	"$work/fr-export-keyboard.json" "$work/fr-plan-keyboard.json" "$work/fr-review-keyboard.json"
+```
+
+Le plan conserve les rapprochements antérieurs encore observables sur les
+pages d'origine, puis normalise les valeurs finales (même si leur graphie
+au clavier n'existe pas encore). Les propositions manquantes sont listées
+sans rapprochement approximatif. Une ancienne correction purement
+typographique peut devenir une non-opération. Les corrections déjà
+sauvegardées ne sont pas annulées : la normalisation repart de la révision
+courante, sans écraser d'autres modifications. Aucun ancien rapport ni
+ancienne approbation ne peut être réutilisé. Examiner le rapport JSON,
+relancer PreviewBibliographyCorrections avec les nouveaux fichiers et
+approuver explicitement son empreinte avant toute écriture. Les pages
+dangereuses ou modifiées depuis l'export restent refusées. Ne pas reprendre
+les anciens curseurs ; les nouvelles corrections couvrent aussi les pages
+déjà traitées et les références sans doublon connu.
+
+Le writer refuse également les anciens plans approuvés qui tentent encore
+d'introduire une variante de clavier. Les plans historiques restent lisibles
+par le préparateur, afin de les rebaser sans perdre les choix éditoriaux.
+
+La cartographie couvre aussi l'apostrophe modificative U+02BC et le tiret
+insécable U+2011, effectivement observés dans les exports FR/EN.

@@ -49,6 +49,32 @@ final class ReferenceExtractor {
 	}
 
 	/**
+	 * Convert only the project-approved keyboard variants in literal metadata.
+	 * Preserve accents, links, wiki markup and ambiguous apostrophe runs.
+	 * Do not change the stored exact hash or the extractor's input.
+	 */
+	public static function hasKeyboardVariants( string $value, string $language ): bool {
+		return strtr( $value, self::config( $language )['keyboard'] ?? [] ) !== $value;
+	}
+
+	public static function keyboardValue( string $value, string $language ): string {
+		$map = self::config( $language )['keyboard'] ?? [];
+		if ( !$map || !self::literal( $value ) || str_contains( $value, "''" ) ||
+			preg_match( '~(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|//)~i', $value ) ) {
+			return $value;
+		}
+		$converted = strtr( $value, $map );
+		if ( $converted === $value ) {
+			return $value;
+		}
+		$converted = trim( $converted, ' ' );
+		if ( $converted === '' || !self::literal( $converted ) || str_contains( $converted, "''" ) ) {
+			return $value;
+		}
+		return $converted;
+	}
+
+	/**
 	 * Recognize only unambiguous complete calendar dates. Do not equate
 	 * different precision (a year/month versus a day), ranges, two-digit
 	 * years or ambiguous English slash dates with a particular day.
