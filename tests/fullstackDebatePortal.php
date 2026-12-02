@@ -119,9 +119,9 @@ foreach ( [ $names['keyword'], $names['author'] ] as $searchProperty ) {
 fsSave( 'Template:' . $names['result-template'], '<includeonly>{{#wksearch:result|{{{1|}}}}}</includeonly>' );
 fsFlush();
 $searchAnnotations = static function ( array $keywords, string $author ) use ( $names ): string {
-	return '{{#set:' . implode( '|', array_map(
-		static fn ( string $keyword ): string => $names['keyword'] . '=' . $keyword, $keywords
-	) ) . '|' . $names['author'] . '=' . $author . '}}';
+	return implode( '', array_map(
+		static fn ( string $keyword ): string => '{{#set:' . $names['keyword'] . '=' . $keyword . '}}', $keywords
+	) ) . '{{#set:' . $names['author'] . '=' . $author . '}}';
 };
 $common = $searchAnnotations( [ 'income', 'work' ], 'Ada Lovelace' );
 fsSave( 'WD Search Alpha', $category( $base ) . $category( $politics ) . $common );
@@ -174,7 +174,7 @@ foreach ( $bar->query( '//div[@class="catlinks"]//li/a' ) as $link ) {
 }
 check( $barLink !== null, 'Localized economy section' );
 parse_str( parse_url( $barLink->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $barParams );
-same( $economy, $barParams[$names['advanced-form']][$names['sections-field']] ?? null,
+same( $economy, $barParams[str_replace( ' ', '_', $names['advanced-form'] )][$names['sections-field']] ?? null,
 	'Section link preserves the exact legacy Page Forms parameter' );
 check( array_key_exists( '_run', $barParams ), 'RunQuery submit marker' );
 
@@ -182,7 +182,7 @@ $tree = $searchDom( $searchRender( 'keyword-tree|type=' . $base . '|keywords=inc
 $prefixLinks = $tree->query( '//div[@class="barre-arborescence"]/a' );
 same( 3, $prefixLinks->length, 'Root and two previous keywords linked; last keyword plain' );
 parse_str( parse_url( $prefixLinks->item( 2 )->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $treeParams );
-same( 'income,work', $treeParams[$names['keyword-form']][$names['keywords-field']] ?? null,
+same( 'income,work', $treeParams[str_replace( ' ', '_', $names['keyword-form'] )][$names['keywords-field']] ?? null,
 	'Breadcrumb link retains the ordered keyword prefix' );
 same( [ 'WD Search Alpha' ], $searchLinks( $searchRender( 'result|WD Search Alpha' ) ),
 	'Result adapter emits current map-hover hook and a real page link' );
