@@ -144,6 +144,9 @@ function wikidebatesTestConfig($settings): void {
 		}
 		wfLoadExtension($extension);
 	}
+	if (defined('WD_TEST_LINK_PREVIEW')) {
+		$GLOBALS['wgPFEnableStringFunctions'] = true;
+	}
 	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW')) {
 		wfLoadSkin('Vector');
 	}

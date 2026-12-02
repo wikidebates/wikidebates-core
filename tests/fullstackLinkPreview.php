@@ -8,7 +8,7 @@ if (!in_array($language, ['fr', 'en'], true)) {
 define('WD_FULLSTACK_TEST', true);
 define('WD_TEST_LINK_PREVIEW', true);
 putenv('WD_TEST_LANGUAGE=' . $language);
-putenv('WD_TEST_EXTENSIONS=SemanticMediaWiki');
+putenv('WD_TEST_EXTENSIONS=SemanticMediaWiki,ParserFunctions');
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
 
@@ -30,12 +30,24 @@ $fsUser = User::newSystemUser('WD link preview writer', ['steal' => false]);
 check($fsUser !== null, 'Synthetic writer');
 $property = $language === 'fr' ? 'Contenu à afficher' : 'Content to display';
 $other = $language === 'fr' ? 'Content to display' : 'Contenu à afficher';
-$prefix = $language === 'fr' ? 'Propriété:' : 'Property:';
-$type = $language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]';
+// Use the registered namespace and localized labels of this SMW installation,
+// not guessed translations of the property namespace or the built-in type.
+$typeProperty = new \SMW\DataItems\Property('_TYPE');
+$typeLabel = \SMW\DataTypeRegistry::getInstance()->findTypeLabel('_txt');
+check($typeProperty->getLabel() !== '' && $typeLabel !== '', 'Registered SMW type labels');
+$type = '[[' . $typeProperty->getLabel() . '::' . $typeLabel . ']]';
 foreach ([$property, $other] as $name) {
-	fsSave($prefix . $name, $type);
+	$title = Title::makeTitle(SMW_NS_PROPERTY, $name);
+	fsSave($title->getPrefixedText(), $type);
 }
 fsFlush();
+$store->clear();
+foreach ([$property, $other] as $name) {
+	same('_txt', \SMW\DataItems\Property::newFromUserLabel($name)->findPropertyValueType(),
+		'Text datatype declared for ' . $name . ' using ' . $type);
+}
+check(in_array('urldecode', $services->getParser()->getFunctionHooks(), true),
+	'Legacy parser function urldecode really available');
 
 $fixtures = [
 	'WD Preview plain' => ['Café & 100% = été'],

@@ -99,6 +99,15 @@
 					}
 				},
 				{
+					"name": "Pinned ParserFunctions for the legacy preview oracle",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-ParserFunctions",
+						"ref": "f1a2626836e3b4448e5ceeb4eca20880e6357b87",
+						"path": ".mw-lab/extensions/ParserFunctions"
+					}
+				},
+				{
 					"name": "SMW 7.4.1",
 					"uses": "actions/checkout@v7.0.1",
 					"with": {
