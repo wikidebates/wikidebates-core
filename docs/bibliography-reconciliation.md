@@ -159,3 +159,54 @@ le plafond de recherche n'est pas atteint. Sans lien proposé, le champ
 lien du formulaire n'est pas effacé. Les empreintes de l'index et des
 exports restent exactes, liens compris ; aucune modification des pages,
 du schéma ou réindexation n'est nécessaire pour ce regroupement.
+
+
+## 7. Entretien quotidien en lecture seule
+
+Après le déploiement et le premier remplissage de l'index, le script
+DailyBibliographyAudit lit uniquement les lignes de métadonnées
+actuelles et publiques, en joignant les révisions courantes. Il ne
+relit pas le wikicode des 30 618 pages. L'index continue à être
+actualisé par les hooks habituels.
+
+Il distingue les variantes de liens (information, déjà dédupliquées
+dans l'autocomplétion), les variantes typographiques ou d'accents,
+les formats de date équivalents, les articles partageant exactement
+le titre, la date et l'URL, et les rapprochements plus larges de
+titre/auteur. Ces groupes sont des signaux à examiner : pas des
+équivalences approuvées, pas des plans d'écriture. Les accents, la
+casse ou une URL identique ne sont pas à eux seuls des preuves
+suffisantes pour une correction automatique.
+
+```sh
+work="$HOME/wd-bibliography-daily"
+umask 077
+mkdir -p "$work"
+php maintenance/run.php Wikidebates:DailyBibliographyAudit --wiki=fr \
+	--output="$work/fr-$(date +%F).json"
+```
+
+Le jour suivant, passer le fichier de la veille avec --previous et
+un nouveau chemin --output. Chaque rapport conserve les identités
+courantes et la liste des groupes détectés pour servir de référence
+au suivant ; il ne détaille que les références nouvellement apparues
+et les groupes nouveaux ou dont les membres ont changé. Une hausse
+de fréquence ne rouvre pas à elle seule une ancienne alerte. Si une
+variante disparaît puis revient, elle est à nouveau signalée.
+Le rapport ne reprend aucune métadonnée ancienne qui n'est plus
+visible dans l'index. Il ne contient pas les IDs de pages, les
+révisions, ni le texte des citations.
+
+Les fréquences sont des nombres de pages par référence, non des
+nombres de citations. L'index étant dérivé, le rapport ne prouve
+pas son exhaustivité : une initialisation incomplète ou un hook
+de sauvegarde interrompu peuvent faire manquer une référence.
+Un index vide produit un avertissement, et au-delà de 100 000
+lignes courantes le script refuse de produire un rapport tronqué.
+Les fichiers sont créés exclusivement, jamais écrasés.
+
+Pour transformer un nouveau rapprochement en correction, refaire
+un export des sources actuelles et utiliser la chaîne plan,
+simulation et approbation explicite. Aucun dictionnaire
+d'équivalences non validées, aucun appel d'IA, aucune tâche cron,
+ni aucune écriture du wiki n'est ajouté par ce script.

@@ -12,6 +12,8 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
+use MediaWiki\WikiMap\WikiMap;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -109,3 +111,49 @@ same( $urlA, $byDate['1960']['link'] ?? null, 'First edition link' );
 same( $urlB, $byDate['1990']['link'] ?? null, 'Second edition link' );
 same( 2, count( $found ), 'Distinct editions not combined by link grouping' );
 echo "OK: $language link-independent suggestion identity and preservation of distinct editions\n";
+
+
+// The daily report reads the current index, without saving any wiki page.
+$second = $save( $secondTitle, $withLink( $urlB ) );
+$work = sys_get_temp_dir() . '/wd-daily-bibliography-' . bin2hex( random_bytes( 8 ) );
+mkdir( $work, 0700 );
+try {
+	( static function (): void {
+		require_once __DIR__ . '/../maintenance/DailyBibliographyAudit.php';
+	} )();
+	$command = new DailyBibliographyAudit();
+	$command->setOption( 'output', $work . '/first.json' );
+	$command->execute();
+	$firstReport = json_decode( file_get_contents( $work . '/first.json' ), true, 512, JSON_THROW_ON_ERROR );
+	same( 2, $firstReport['statistics']['distinct_references'], 'Exact URL variants remain in index' );
+	same( 1, $firstReport['statistics']['by_kind']['link_only']['current'], 'Daily report finds same metadata with two links' );
+	same( 2, $firstReport['statistics']['pages_with_indexed_references'], 'Daily report counts pages, not occurrences' );
+	$command = new DailyBibliographyAudit();
+	$command->setOption( 'previous', $work . '/first.json' );
+	$command->setOption( 'output', $work . '/second.json' );
+	$command->execute();
+	$secondReport = json_decode( file_get_contents( $work . '/second.json' ), true, 512, JSON_THROW_ON_ERROR );
+	same( 0, $secondReport['statistics']['new_or_changed_findings'], 'Identical day not reported twice' );
+	same( [], $secondReport['references'], 'No unchanged metadata copied into delta' );
+	same( $second->getId(), $lookup->getRevisionByTitle( $secondTitle, 0, IDBAccessObject::READ_LATEST )->getId(),
+		'Daily maintenance creates no page revisions' );
+
+	// Hide a revision but leave its derived row deliberately stale.
+	$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+		[ 'rev_id' => $second->getId() ], __METHOD__ );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$hiddenAudit = ReferenceIndex::auditRecords();
+	$hiddenReport = DailyAudit::report( $hiddenAudit['references'], WikiMap::getCurrentWikiId(), $language, $secondReport );
+	same( 1, $hiddenReport['statistics']['distinct_references'], 'Current visibility join excludes stale hidden record' );
+	same( 1, $hiddenReport['statistics']['removed_references'], 'No longer public identity removed from daily inventory' );
+	check( !str_contains( json_encode( $hiddenReport, JSON_UNESCAPED_SLASHES ), $urlB ),
+		'Hidden metadata not copied from baseline' );
+	$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $second->getId() ], __METHOD__ );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	echo "OK: $language live daily bibliography audit, no writes, baseline delta and hidden row exclusion\n";
+} finally {
+	foreach ( glob( $work . '/*.json' ) as $file ) {
+		unlink( $file );
+	}
+	rmdir( $work );
+}

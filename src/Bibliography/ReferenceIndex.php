@@ -96,6 +96,62 @@ final class ReferenceIndex {
 	}
 
 	/**
+	 * One bounded read of the small derived index for daily monitoring.
+	 * No revisions are parsed. Never silently truncate a report.
+	 * A row is one exact reference per source page, NOT an occurrence count.
+	 */
+	public static function auditRecords(): array {
+		$db = self::database();
+		if ( !self::available( $db ) ) {
+			throw new \RuntimeException( 'Bibliography index not installed. Run the schema update and rebuild first.' );
+		}
+		$rows = $db->newSelectQueryBuilder()
+			->select( [ 'b.wbr_hash', 'b.wbr_fields', 'p.page_id', 'p.page_title' ] )
+			->from( self::TABLE, 'b' )
+			->join( 'page', 'p', 'p.page_id = b.wbr_page AND p.page_latest = b.wbr_revision' )
+			->join( 'revision', 'r', 'r.rev_id = b.wbr_revision AND r.rev_page = p.page_id' )
+			->where( [ 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0 ] )
+			->orderBy( [ 'b.wbr_page', 'b.wbr_hash' ] )->limit( 100001 )
+			->caller( __METHOD__ )->fetchResultSet();
+		$services = MediaWikiServices::getInstance();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		$permissions = $services->getPermissionManager();
+		$records = [];
+		$lastPage = 0;
+		$readable = false;
+		$scanned = $public = $pages = 0;
+		foreach ( $rows as $row ) {
+			if ( ++$scanned > 100000 ) {
+				throw new \RuntimeException( 'Daily audit row cap exceeded; no incomplete report produced.' );
+			}
+			$page = (int)$row->page_id;
+			if ( $page !== $lastPage ) {
+				$lastPage = $page;
+				$title = Title::makeTitle( NS_MAIN, $row->page_title );
+				$readable = $permissions->userCan( 'read', $anonymous, $title );
+				$pages += (int)$readable;
+			}
+			if ( !$readable ) {
+				continue;
+			}
+			$public++;
+			$hash = $row->wbr_hash;
+			$fields = json_decode( $row->wbr_fields, true, 512, JSON_THROW_ON_ERROR );
+			if ( !is_array( $fields ) ||
+				hash( 'sha256', json_encode( $fields, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) ) !== $hash ) {
+				throw new \RuntimeException( 'Inconsistent index metadata hash; rebuild before auditing.' );
+			}
+			$records[$hash] ??= [ 'hash' => $hash, 'fields' => $fields, 'page_count' => 0 ];
+			$records[$hash]['page_count']++;
+		}
+		return [
+			'statistics' => [ 'index_rows_scanned' => $scanned, 'public_index_rows' => $public,
+				'pages_with_indexed_references' => $pages ],
+			'references' => array_values( $records ),
+		];
+	}
+
+	/**
 	 * Only read currently visible, publicly readable source revisions.
 	 * Use primary rather than replica: stale replica visibility is unsafe.
 	 * The LIKE scan touches only the small bibliography index, never wikitext.
