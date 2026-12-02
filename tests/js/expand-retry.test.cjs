@@ -10,9 +10,9 @@ const catalogs = {
 	en: JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) )
 };
 
-const html = '<section id="first"><div class="more-content-button" data-page="Alpha">More A</div>' +
+const html = '<section id="first"><div class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">More A</div>' +
 	'<div class="more-content-wrapper"></div></section>' +
-	'<section id="second"><div class="more-content-button" data-page="Beta">More B</div>' +
+	'<section id="second"><div class="more-content-button" data-recent-debates="created" data-recent-debates-ids="19,21">More B</div>' +
 	'<div class="more-content-wrapper"></div></section>' +
 	'<section id="latest-a"><h2 class="latest-changes-button">Recent contributions</h2>' +
 	'<div class="latest-changes-button mw-ui-button" data-page="Debate A">Show A</div>' +
@@ -24,7 +24,7 @@ const html = '<section id="first"><div class="more-content-button" data-page="Al
 async function fixture( t, language = 'fr' ) {
 	const env = await environment( html, {
 		wgUserLanguage: language,
-		wgWikidebatesWikiNames: { 'wk-param-page': 'page', 'wk-tpl-more-content': 'More_content' }
+		wgWikidebatesWikiNames: { 'wk-param-page': 'page' }
 	} );
 	t.after( env.close );
 	const { window, $, run } = env;
@@ -55,7 +55,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 1, 'simultaneous clicks never send duplicate requests' );
-	assert.equal( calls[ 0 ].params.text, '{{More_content|page = Alpha}}' );
+	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.notEqual( $( '#first .more-content-button' ).css( 'display' ), 'none' );
 	assert.equal( $( '#first .wk-expand-status' ).text(), catalog[ 'wk-expand-loading' ] );
@@ -69,7 +69,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	await tick();
 	assert.equal( calls.length, 2, 'an explicit retry bypasses the fifteen-second failure throttle' );
 	assert.equal( calls[ 1 ].params.text, calls[ 0 ].params.text );
-	resolve( 1, '<p id="loaded-more">Available</p>' );
+	resolve( 1, '<div class="wk-recent-debates-extra"><p id="loaded-more">Available</p></div>' );
 	await tick();
 	assert.equal( $( '#loaded-more' ).text(), 'Available' );
 	assert.equal( $( '#first .more-content-button' ).css( 'display' ), 'none' );
@@ -108,11 +108,13 @@ test( 'two independent more-content buttons never share their busy state', async
 	assert.equal( calls.length, 2 );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.equal( $( '#second .more-content-button' ).attr( 'aria-busy' ), 'true' );
-	resolve( 1, 'Second' );
+	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	assert.equal( calls[ 1 ].params.text, '{{#recentdebates:created|view=extra|ids=19,21}}' );
+	resolve( 1, '<div class="wk-recent-debates-extra">Second</div>' );
 	await tick();
 	assert.equal( $( '#second .more-content-button' ).css( 'display' ), 'none' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
-	resolve( 0, 'First' );
+	resolve( 0, '<div class="wk-recent-debates-extra">First</div>' );
 	await tick();
 	assert.equal( $( '#first .more-content-button' ).css( 'display' ), 'none' );
 } );
@@ -133,7 +135,7 @@ test( 'removed content does not receive a delayed response', async ( t ) => {
 	click( '#first .more-content-button' );
 	await tick();
 	$( '#first' ).remove();
-	resolve( 0, '<p id="should-not-insert">Late</p>' );
+	resolve( 0, '<div class="wk-recent-debates-extra"><p id="should-not-insert">Late</p></div>' );
 	await tick();
 	assert.equal( $( '#should-not-insert' ).length, 0 );
 } );
@@ -143,7 +145,7 @@ test( 'unexpected successful markup insertion errors leave the original button r
 	window.Wikidebates.wkReplaceHtml = () => { throw new Error( 'insert failed' ); };
 	click( '#first .more-content-button' );
 	await tick();
-	resolve( 0, '<p>Content</p>' );
+	resolve( 0, '<div class="wk-recent-debates-extra"><p>Content</p></div>' );
 	await tick();
 	assert.equal( $( '#first .wk-expand-status' ).attr( 'role' ), 'alert' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-disabled' ), undefined );
@@ -151,7 +153,7 @@ test( 'unexpected successful markup insertion errors leave the original button r
 
 test( 'native recent portal expands exact IDs, rejects parser errors and keeps a working retry', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
-	$( '#first .more-content-button' ).removeAttr( 'data-page' ).attr( {
+	$( '#first .more-content-button' ).attr( {
 		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
 	} );
 	click( '#first .more-content-button' );
@@ -170,7 +172,7 @@ test( 'native recent portal expands exact IDs, rejects parser errors and keeps a
 	assert.equal( $( '#native-extra' ).text(), 'Available' );
 	assert.equal( $( '#first .more-content-button' ).css( 'display' ), 'none' );
 	// A second independent widget must revalidate the public result on the server.
-	$( '#second .more-content-button' ).removeAttr( 'data-page' ).attr( {
+	$( '#second .more-content-button' ).attr( {
 		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
 	} );
 	click( '#second .more-content-button' );
@@ -194,4 +196,14 @@ test( 'native recent portal never parses arbitrary data attributes as wikitext',
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 0 );
+} );
+
+test( 'retired generic more-content buttons do not send parse requests', async ( t ) => {
+	const { $, calls, click } = await fixture( t );
+	$( '#first .more-content-button' ).removeAttr( 'data-recent-debates data-recent-debates-ids' )
+		.attr( 'data-page', 'Legacy portal' );
+	click( '#first .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 0 );
+	assert.equal( $( '#first .wk-expand-status' ).length, 0 );
 } );

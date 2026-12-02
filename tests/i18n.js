@@ -47,7 +47,9 @@ async function test( userLanguage, contentLanguage ) {
 	assert.equal( api.wkParamFast( 'wk-param-display-title' ), names[ contentLanguage ][ 'wk-param-display-title' ] );
 	assert.equal( api.wkWikiName( 'wk-prop-hover-content' ), contentLanguage === 'fr' ? 'Contenu à afficher' : 'Content to display' );
 	api.wkWarmI18nCaches();
-	assert.equal( api.WK_T.more, names[ contentLanguage ][ 'wk-tpl-more-content' ] );
+	assert.equal( api.WK_T.hoverWP, names[ contentLanguage ][ 'wk-tpl-hover-wikipedia' ] );
+	assert.equal( Object.hasOwn( api.WK_T, 'more' ), false );
+	assert.equal( Object.hasOwn( names[ contentLanguage ], 'wk-tpl-more-content' ), false );
 	assert.equal( api.wkMsgD( 'missing-key', 'fallback' ), 'fallback' );
 	assert.ok( api.wkMsg( 'wk-summary-add-generic', '$2 & title' ).includes( '$2 & title' ) );
 	assert.equal( context.window.wkMsg, api.wkMsg );

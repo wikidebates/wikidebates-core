@@ -25,10 +25,12 @@ FR Portail:Contributions still has created and active previews to migrate.
 
 These preview calls already exist in the preceding release. Switch the homepage
 and any transcluded homepage templates first, then deploy this release and
-purge the homepage so its new expansion buttons are generated. Do not remove
-the generic Additional content / Contenu supplémentaire template globally:
-other wiki pages may still consume it. Inspect the live FR/EN wikitext and
-transclusions before deleting any old property definitions or templates.
+purge the homepage so its new expansion buttons are generated. The generic
+Additional content / Contenu supplémentaire button is retired: the French
+model only reads the retired semantic property through #show. Old data-page
+buttons no longer submit parse requests. Migrate any remaining wiki pages
+using those buttons and inspect FR/EN transclusions before deleting the
+legacy templates or property definitions.
 The extension no longer stores either retired field. Normal semantic refresh
 of the three portal pages removes their former values; no blanket database
 deletion is required. The actual live wiki edits are outside this repository.
@@ -90,15 +92,17 @@ writes the retired properties.
 The page-owned parser/HTML cache policy continues to apply. Purge the
 homepage after deployment; its snapshot remains until its own cache
 refreshes. The direct expansion uses the existing API parse queue, with no
-persistent browser success cache. Generic more-content buttons remain
-unchanged for nonportal callers. No new JS module, database table, cache
-layer, Variables, Arrays, Loops or nested #ask is required.
+persistent browser success cache. Only native more-content buttons carrying
+recent debate IDs are handled; the old template name and its dedicated parse
+cache have been removed. No new JS module, database table, cache layer,
+Variables, Arrays, Loops or nested #ask is required.
 
 The integration workflow exercises the real FR/EN MediaWiki 1.43 / SMW 7.4.1
 parser, human-only ranking, creation timestamps, direct preview and
 nonoverlapping snapshot expansion, removal of old semantic values, and
-homepage category isolation. The browser regression suite tests native and
-generic expansion, malformed inputs and retry behavior. Compare the live
+homepage category isolation. The browser regression suite tests native
+expansion, malformed inputs and retry behavior; the Node suite also verifies
+that retired generic buttons issue no requests. Compare the live
 homepage output and cold/cache-hit timings after migration; direct reads
 avoid semantic HTML intermediates but also move ranking work to homepage
 cache misses.

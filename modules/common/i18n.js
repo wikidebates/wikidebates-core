@@ -52,11 +52,10 @@
 	}
 
 	var WK_P = { page: null };
-	var WK_T = { more: null, latest: null, hoverWP: null };
+	var WK_T = { latest: null, hoverWP: null };
 	function wkWarmI18nCaches() {
 		if ( WK_P.page !== null || wkWikiName( 'wk-param-page' ) === 'wk-param-page' ) return;
 		WK_P.page = cachedName( 'wk-param-page' );
-		WK_T.more = cachedName( 'wk-tpl-more-content' );
 		WK_T.hoverWP = cachedName( 'wk-tpl-hover-wikipedia' );
 		WK_T.latest = cachedName( 'wk-tpl-latest-changes' );
 	}

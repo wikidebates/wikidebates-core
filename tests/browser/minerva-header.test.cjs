@@ -1019,7 +1019,7 @@ test( 'a failed extra-content request stays retryable in Chromium without waitin
 	await page.evaluate( () => {
 		const originalGet = mw.config.get;
 		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
-			? { 'wk-param-page': 'page', 'wk-tpl-more-content': 'More_content' } : originalGet( key );
+			? {} : originalGet( key );
 		mw.message = () => ( { exists: () => true } );
 		mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
 			'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
@@ -1032,20 +1032,22 @@ test( 'a failed extra-content request stays retryable in Chromium without waitin
 			};
 		};
 		document.getElementById( 'bodyContent' ).innerHTML =
-			'<section><div id="browser-more" class="more-content-button" data-page="Example">Show more</div>' +
+			'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
 			'<div class="more-content-wrapper"></div></section>';
 	} );
 	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
 	await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
 	await page.click( '#browser-more' );
 	await page.waitForFunction( () => window.expandCalls.length === 1 );
+	assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
+		'{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
 	assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
 	await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
 	await page.waitForSelector( '.wk-expand-status[role="alert"]' );
 	assert.equal( await page.isVisible( '#browser-more' ), true );
 	await page.click( '#browser-more' );
 	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { parse: { text: '<p id="recovered-more">Recovered</p>' } } ); } );
+	await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { parse: { text: '<div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div>' } } ); } );
 	await page.waitForSelector( '#recovered-more' );
 	assert.equal( await page.isVisible( '#browser-more' ), false );
 	assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
