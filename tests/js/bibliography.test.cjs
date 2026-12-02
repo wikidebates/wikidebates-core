@@ -152,3 +152,37 @@ test( 'A unique reusable URL fills an empty link field', async ( t ) => {
 	window.document.querySelector( '.wk-bibliography-option' ).click();
 	assert.equal( first[ 9 ].value, 'https://example.test/edition' );
 } );
+
+
+test( 'Keyboard variants normalize on explicit selection and manual change only', async ( t ) => {
+	const env = await setup( t, 'fr' );
+	const { window, fields, type, fireTimer, reply } = env;
+	const first = fields( 0 );
+	const second = fields( 1 );
+	first[ 5 ].value = 'Texte d’auteur…';
+	first[ 9 ].value = 'https://example.test/œ';
+	second[ 0 ].value = 'Œuvre ancienne';
+	type( first[ 0 ], 'Oeu' );
+	fireTimer();
+	reply( 0, { work: 'L’œuvre d’Émile «Æ» – Œ…', authors: 'Émile' } );
+	const option = window.document.querySelector( '.wk-bibliography-option' );
+	assert.equal( option.querySelector( '.wk-bibliography-option-title' ).textContent, "L'oeuvre d'Émile \"Ae\" - Oe..." );
+	option.click();
+	assert.equal( first[ 0 ].value, "L'oeuvre d'Émile \"Ae\" - Oe..." );
+	assert.equal( first[ 5 ].value, 'Texte d’auteur…' );
+	assert.equal( first[ 9 ].value, 'https://example.test/œ' );
+	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
+	type( first[ 1 ], 'Lʼauteur\u202f— Émile Gérardin‑Laverge' );
+	first[ 1 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
+	assert.equal( first[ 1 ].value, "L'auteur - Émile Gérardin-Laverge" );
+	type( first[ 1 ], "L’'auteur" );
+	first[ 1 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
+	assert.equal( first[ 1 ].value, "L’'auteur" );
+	type( first[ 5 ], 'Autre citation…' );
+	first[ 5 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
+	assert.equal( first[ 5 ].value, 'Autre citation…' );
+	type( first[ 1 ], 'Auteur – Émile' );
+	window.document.getElementById( 'pfForm' ).dispatchEvent( new window.Event( 'submit', { bubbles: true, cancelable: true } ) );
+	assert.equal( first[ 1 ].value, 'Auteur - Émile' );
+	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
+} );

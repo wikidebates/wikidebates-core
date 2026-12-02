@@ -120,6 +120,71 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	rejects( static fn () => Reconciliation::plan( $datedSnapshot, $digest, $datedPlan ),
 		'Actual one-day difference still refused' );
 
+	// Keyboard cleanup composes with the previous plan, without requiring
+	// an already observed spelling or changing citation/link bytes.
+	foreach ( [ 'fr', 'en' ] as $lang ) {
+		same( "L'oeuvre d'Émile \"Ae\" - Oe... et ae", ReferenceExtractor::keyboardValue(
+			"L’œuvre d’Émile «Æ» – Œ…\u{202F}et æ", $lang ), 'Keyboard normalization' );
+		same( "d'Ada - Gérardin-Laverge", ReferenceExtractor::keyboardValue(
+			'dʼAda – Gérardin‑Laverge', $lang ), 'Modifier apostrophe and nonbreaking hyphen' );
+		foreach ( [ "''L’œuvre''", "L’'ouvrage", 'https://example.test/œ', '[[œ]]', 'Émile' ] as $protected ) {
+			same( $protected, ReferenceExtractor::keyboardValue( $protected, $lang ), 'Protected keyboard value' );
+		}
+	}
+	$straight = "{{Argument|quotes={{Quote|authors=Ada|work=L'oeuvre|quote=Texte d’auteur…|link=https://example.test/book#page=42}}}}";
+	$curly = str_replace( "L'oeuvre", 'L’œuvre', $straight );
+	$unique = str_replace( "L'oeuvre", 'Une œuvre «unique»', $straight );
+	$uniqueExpected = str_replace( "L'oeuvre", 'Une oeuvre "unique"', $straight );
+	$makeSnapshot = static function ( array $pages ): array {
+		$refs = [];
+		foreach ( $pages as $id => $text ) {
+			Reconciliation::addPage( $refs, ReferenceExtractor::scan( $text, 'en' ), $id, 100 + $id );
+		}
+		return [ 'version' => 1, 'wiki' => 'en-test', 'language' => 'en', 'references' => Reconciliation::finish( $refs ) ];
+	};
+	$original = $makeSnapshot( [ 1 => $straight, 2 => $curly, 3 => $straight, 4 => $unique ] );
+	$oldPlan = [
+		'version' => 1, 'wiki' => 'en-test', 'snapshot_sha256' => $digest,
+		'corrections' => [ [
+			'from' => ReferenceExtractor::extract( $straight, 'en' )[0]['hash'],
+			'to' => ReferenceExtractor::extract( $curly, 'en' )[0]['hash'],
+			'reason' => 'Previously proposed typographic change',
+		] ],
+	];
+	// An approved legacy report is no longer allowed to reintroduce
+	// typography even if the snapshot and approval match exactly.
+	$oldActions = Reconciliation::plan( $original, $digest, $oldPlan );
+	$oldReport = [ 'version' => 1, 'wiki' => 'en-test', 'snapshot_sha256' => $digest,
+		'plan_sha256' => $digest, 'pages' => [] ];
+	foreach ( $oldActions as $id => $action ) {
+		$oldReport['pages'][] = [
+			'id' => $id, 'status' => 'ready', 'revision' => $action['revision'],
+			'rules' => $action['rules'], 'occurrences' => 1,
+			'old_sha256' => hash( 'sha256', $straight ), 'new_sha256' => hash( 'sha256', $curly ),
+		];
+	}
+	rejects( static fn () => Reconciliation::approvedActions(
+		$original, $digest, $oldPlan, $digest, $oldReport, $digest, $digest
+	), 'Legacy typographic writes are rejected' );
+	// Page 1 was already changed; page 3 has not yet been changed.
+	$current = $makeSnapshot( [ 1 => $curly, 2 => $curly, 3 => $straight, 4 => $unique ] );
+	$newDigest = str_repeat( 'b', 64 );
+	$rebased = Reconciliation::rebaseKeyboardPlan( $original, $digest, $oldPlan, $current, $newDigest );
+	$keyboardPlan = $rebased['plan'];
+	$keyboardActions = Reconciliation::plan( $current, $newDigest, $keyboardPlan );
+	same( [ 1, 2, 4 ], array_keys( $keyboardActions ), 'Undo introduced typography, avoid unnecessary edits' );
+	same( $straight, Reconciliation::rewrite( $curly, 'en', $keyboardActions[1]['rules'] )['text'],
+		'Previously saved typography corrected; passage and quote preserved' );
+	same( $uniqueExpected, Reconciliation::rewrite( $unique, 'en', $keyboardActions[4]['rules'] )['text'],
+		'New deterministic spelling does not require an observed target' );
+	$review = Reconciliation::keyboardReview( $current, $newDigest, $keyboardPlan );
+	same( 3, $review['pages'], 'Keyboard plan review page count' );
+	same( 3, $review['occurrences'], 'Keyboard plan review occurrence count' );
+	$again = $makeSnapshot( [ 1 => $straight, 2 => $straight, 3 => $straight, 4 => $uniqueExpected ] );
+	$rebasedAgain = Reconciliation::rebaseKeyboardPlan( $original, $digest, $oldPlan, $again, $newDigest );
+	same( [], Reconciliation::plan( $again, $newDigest, $rebasedAgain['plan'] ), 'Idempotent keyboard normalization' );
+	same( 'target_absent', $rebasedAgain['skipped'][0]['reason'], 'Missing old target is not guessed' );
+
 	$fixture = json_decode( file_get_contents( __DIR__ . '/../debatephp/tests/fixtures/pages.json' ), true, 512, JSON_THROW_ON_ERROR );
 	foreach ( $fixture as $page ) {
 		$actual = [];

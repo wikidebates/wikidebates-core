@@ -33,7 +33,7 @@ test( 'Bibliography suggestions fit desktop and touch screens and fill only the 
 				'textarea { box-sizing: border-box; width: 100%; max-width: 100%; } .inputSpan { display: block; }' } );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/bibliography.css' ) } );
 			const candidate = {
-				work: 'Économie ' + 'ouvrageexceptionnellementlong'.repeat( 10 ),
+				work: 'L’économie ' + 'ouvrageexceptionnellementlong'.repeat( 10 ),
 				authors: 'Ada', publisher: 'Press'
 			};
 			await page.evaluate( ( { schema, candidate } ) => {
@@ -53,7 +53,7 @@ test( 'Bibliography suggestions fit desktop and touch screens and fill only the 
 			}, { schema: config.fr, candidate } );
 			await page.addScriptTag( { path: path.resolve( __dirname, '../../modules/features/bibliography.js' ) } );
 			const work = page.locator( 'textarea[name="Citation[0a][ouvrage]"]' );
-			await work.fill( 'Éco' );
+			await work.fill( 'L’éco' );
 			const option = page.locator( '.wk-bibliography-option' );
 			await option.waitFor( { state: 'visible' } );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false,
@@ -65,7 +65,7 @@ test( 'Bibliography suggestions fit desktop and touch screens and fill only the 
 				await work.press( 'ArrowDown' );
 				await work.press( 'Enter' );
 			}
-			assert.equal( await work.inputValue(), candidate.work );
+			assert.equal( await work.inputValue(), candidate.work.replace( '’', "'" ) );
 			assert.equal( await page.locator( 'textarea[name="Citation[0a][auteurs]"]' ).inputValue(), 'Ada' );
 			assert.equal( await page.locator( 'textarea[name="Citation[0a][édition]"]' ).inputValue(), 'Press' );
 			assert.equal( await page.locator( 'textarea[name="Citation[0a][page]"]' ).inputValue(), '42' );

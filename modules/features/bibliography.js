@@ -22,6 +22,7 @@
 	let options = [];
 	let selected = -1;
 	let originalAttributes = null;
+	const dirty = new WeakSet();
 
 	function normalizeName( value ) {
 		return value.replace( /_/g, ' ' ).trim().toLowerCase()
@@ -45,6 +46,52 @@
 			prefix: match[ 1 ] + match[ 2 ],
 			root: node.closest( '.multipleTemplateInstance' ) || node.form
 		} : null;
+	}
+
+	// Use the same literal mapping as the server. Never normalize a
+	// citation, a passage locator, a link or arbitrary wikitext.
+	function keyboardValue( value, field ) {
+		if ( field === 'link' || !config.keyboard || /[{}<>|\[\]\x00-\x1f\x7f]/u.test( value ) ||
+			value.includes( "''" ) || /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|\/\/)/i.test( value ) ||
+			Array.from( value ).length > 1000 ) {
+			return value;
+		}
+		const converted = Array.from( value, ( char ) =>
+			Object.prototype.hasOwnProperty.call( config.keyboard, char ) ? config.keyboard[ char ] : char
+		).join( '' );
+		if ( converted === value ) {
+			return value;
+		}
+		const trimmed = converted.replace( /^ +| +$/g, '' );
+		return !trimmed || trimmed.includes( "''" ) || Array.from( trimmed ).length > 1000 ? value : trimmed;
+	}
+
+	function normalizeEditedField( node, notifyChange ) {
+		const info = fieldInfo( node );
+		if ( !info || !dirty.has( node ) ) {
+			return;
+		}
+		dirty.delete( node );
+		const value = keyboardValue( node.value, info.field );
+		if ( value === node.value ) {
+			return;
+		}
+		// A touch/click on an already rendered option can blur the field
+		// before activating the option. Keep that panel until selection or
+		// focus actually leaves it.
+		if ( node === active && !panel ) {
+			close();
+		}
+		applying = true;
+		try {
+			node.value = value;
+			node.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+			if ( notifyChange ) {
+				node.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+			}
+		} finally {
+			applying = false;
+		}
 	}
 
 	function stopRequest() {
@@ -100,7 +147,8 @@
 			if ( target.field === 'link' && ( typeof record.link !== 'string' || record.link === '' ) ) {
 				return;
 			}
-			const value = typeof record[ target.field ] === 'string' ? record[ target.field ] : '';
+			const value = typeof record[ target.field ] === 'string' ?
+				keyboardValue( record[ target.field ], target.field ) : '';
 			if ( field.value !== value ) {
 				updates.push( { field, value } );
 			}
@@ -115,6 +163,7 @@
 		applying = true;
 		try {
 			updates.forEach( ( item ) => {
+				dirty.delete( item.field );
 				item.field.value = item.value;
 				// Let Page Forms summaries, conditional fields and draft recovery
 				// observe the same events as an ordinary edit.
@@ -165,13 +214,13 @@
 			option.setAttribute( 'aria-selected', 'false' );
 			const title = doc.createElement( 'span' );
 			title.className = 'wk-bibliography-option-title';
-			title.textContent = record[ field ];
+			title.textContent = keyboardValue( record[ field ], field );
 			option.appendChild( title );
 			const details = [
-				record[ field === 'work' ? 'article' : 'work' ],
-				record.authors, record.publisher, record.place, record.date,
-				record.volume, record.number
-			].filter( ( value ) => typeof value === 'string' && value !== '' );
+				field === 'work' ? 'article' : 'work', 'authors', 'publisher', 'place',
+				'date', 'volume', 'number'
+			].filter( ( key ) => typeof record[ key ] === 'string' && record[ key ] !== '' )
+				.map( ( key ) => keyboardValue( record[ key ], key ) );
 			if ( details.length ) {
 				const description = doc.createElement( 'span' );
 				description.className = 'wk-bibliography-option-details';
@@ -208,6 +257,9 @@
 		}
 		const input = event.target;
 		const info = fieldInfo( input );
+		if ( info && info.field !== 'link' ) {
+			dirty.add( input );
+		}
 		if ( !info || ![ 'work', 'article' ].includes( info.field ) ) {
 			return;
 		}
@@ -282,5 +334,15 @@
 			close();
 		}
 	} );
-	doc.addEventListener( 'submit', close, true );
+	doc.addEventListener( 'change', ( event ) => {
+		if ( !applying ) {
+			normalizeEditedField( event.target, false );
+		}
+	}, true );
+	doc.addEventListener( 'submit', ( event ) => {
+		close();
+		if ( event.target.id === 'pfForm' ) {
+			Array.from( event.target.elements ).forEach( ( node ) => normalizeEditedField( node, true ) );
+		}
+	}, true );
 }() );
