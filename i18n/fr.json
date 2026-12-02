@@ -491,5 +491,18 @@
 	"wikidebates-rename-title-deselect-all": "Tout désélectionner",
 	"wikidebates-rename-title-submit-count": "Mettre à jour $1 {{PLURAL:$1|page|pages}}",
 	"wikidebates-bibliography-suggestions": "Références déjà utilisées",
-	"wikidebates-bibliography-replace": "Remplacer les informations bibliographiques déjà saisies par celles de la référence sélectionnée ? Le texte de la citation et les numéros de page ne seront pas modifiés."
+	"wikidebates-bibliography-replace": "Remplacer les informations bibliographiques déjà saisies par celles de la référence sélectionnée ? Le texte de la citation et les numéros de page ne seront pas modifiés.",
+	"wikidebates-search-invalid": "Paramètres de recherche non valides.",
+	"wikidebates-search-unavailable": "La recherche est temporairement indisponible.",
+	"wikidebates-search-none": "Aucun résultat trouvé.",
+	"wikidebates-search-sections": "Rubriques",
+	"wikidebates-search-section-tooltip": "Rechercher les débats de cette rubrique",
+	"wikidebates-search-all-debates": "Tous les débats",
+	"wikidebates-search-all-arguments": "Tous les arguments",
+	"wikidebates-search-debates-portal": "Portail:Débats",
+	"wikidebates-search-arguments-portal-tooltip": "Retourner au portail des arguments",
+	"wikidebates-search-debates-theme-tooltip": "Voir les débats sur ce thème",
+	"wikidebates-search-arguments-theme-tooltip": "Voir les arguments sur ce thème",
+	"wikidebates-search-keyword-tooltip": "Rechercher les pages sur ce thème",
+	"wikidebates-search-related": "Mots-clés connexes"
 }

@@ -491,5 +491,18 @@
 	"wikidebates-rename-title-deselect-all": "Button deselecting every offered parent page.",
 	"wikidebates-rename-title-submit-count": "Button to confirm the proposal. $1 is the number of selected pages.",
 	"wikidebates-bibliography-suggestions": "Accessible label of the suggestions for previously used bibliographic references in Page Forms.",
-	"wikidebates-bibliography-replace": "Confirmation shown before replacing non-empty bibliographic fields. The quoted text and cited page numbers are never filled by the suggestion."
+	"wikidebates-bibliography-replace": "Confirmation shown before replacing non-empty bibliographic fields. The quoted text and cited page numbers are never filled by the suggestion.",
+	"wikidebates-search-invalid": "Error shown when a Wikidebates search contains an invalid literal value or page type.",
+	"wikidebates-search-unavailable": "Error shown when the Wikidebates search cannot be executed.",
+	"wikidebates-search-none": "Empty-result message in the advanced search list.",
+	"wikidebates-search-sections": "Label and local name of the section category in the section bar.",
+	"wikidebates-search-section-tooltip": "Tooltip for a section bar link.",
+	"wikidebates-search-all-debates": "Root label in the debate keyword breadcrumb.",
+	"wikidebates-search-all-arguments": "Root label in the argument keyword breadcrumb.",
+	"wikidebates-search-debates-portal": "Local page title of the root debate portal. Do not translate independently of the actual wiki page.",
+	"wikidebates-search-arguments-portal-tooltip": "Tooltip for the root argument search link.",
+	"wikidebates-search-debates-theme-tooltip": "Tooltip for a prefix in the debate keyword breadcrumb.",
+	"wikidebates-search-arguments-theme-tooltip": "Tooltip for a prefix in the argument keyword breadcrumb.",
+	"wikidebates-search-keyword-tooltip": "Tooltip for a related keyword or wordcloud tag link.",
+	"wikidebates-search-related": "Heading for the related keyword links."
 }

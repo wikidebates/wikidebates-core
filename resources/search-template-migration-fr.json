@@ -1,0 +1,37 @@
+{
+	"wiki": "frwikidebates",
+	"language": "fr",
+	"exported_at": "2026-12-02T12:18:42.718Z",
+	"templates": {
+		"Barre des rubriques": {
+			"page_id": 10619,
+			"revision_id": 91724,
+			"sha256": "7f492b80f4ae068405e1317ce042d416ae6b45a3531d4581acacce2b3929b04b",
+			"mode": "section-bar"
+		},
+		"Barre d'arborescence des mots-clés": {
+			"page_id": 3700,
+			"revision_id": 135040,
+			"sha256": "e22e7b5225adde68ed9ff3f5d4c4454557487f1f8c3f3f0ea81005e6f65c86cc",
+			"mode": "keyword-tree"
+		},
+		"Recherche avancée": {
+			"page_id": 2959,
+			"revision_id": 115210,
+			"sha256": "41933fae4c1dad315553afbf73126fadbd4ec623827af2fe3aa272cb1ebeb718",
+			"mode": "advanced"
+		},
+		"Recherche par mots-clés": {
+			"page_id": 16715,
+			"revision_id": 135041,
+			"sha256": "4c5620fb706279f1a3a565d052bc548e8d1e3ab4d5bd981ed2de9bf658487fcb",
+			"mode": "keywords"
+		},
+		"Nuage de recherche": {
+			"page_id": 3693,
+			"revision_id": 177572,
+			"sha256": "00de8b6f77249cc61878ffb38bdca161fea7f30e866bdd8c5ab82547b23baf6a",
+			"mode": "cloud"
+		}
+	}
+}
