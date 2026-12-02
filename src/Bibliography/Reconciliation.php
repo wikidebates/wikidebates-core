@@ -293,19 +293,18 @@ final class Reconciliation {
 				$raw = substr( $part, $eq + 1 );
 				preg_match( '/^(\s*)(.*?)(\s*)$/sD', $raw, $spacing );
 				$parts[$index] = substr( $part, 0, $eq + 1 ) .
-					$spacing[1] . $changes[$key] . $spacing[3];
+					( trim( $raw ) === '' ? $changes[$key] . $raw :
+						$spacing[1] . $changes[$key] . $spacing[3] );
 				unset( $changes[$key] );
 			}
-			// Insert missing fields with the same line-oriented style as
-			// existing fields; do not strip any trailing whitespace.
-			$multiline = str_contains( implode( '|', $parts ), "\n" );
+			// Insert missing fields before the first existing parameter.
+			// Never change an unrelated parameter's leading/trailing bytes.
+			$insert = [];
+			$multiline = str_ends_with( $parts[0], "\n" );
 			foreach ( $changes as $name => $value ) {
-				$last = array_key_last( $parts );
-				if ( $multiline && !str_ends_with( $parts[$last], "\n" ) ) {
-					$parts[$last] .= "\n";
-				}
-				$parts[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
+				$insert[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
 			}
+			array_splice( $parts, 1, 0, $insert );
 			$replacement = implode( '|', $parts ) . '}}';
 			$original = substr( $text, $record['start'], $record['end'] - $record['start'] );
 			if ( $original !== implode( '|', $record['template']['parts'] ) . '}}' ) {

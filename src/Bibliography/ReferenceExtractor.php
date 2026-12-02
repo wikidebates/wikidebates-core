@@ -201,9 +201,25 @@ final class ReferenceExtractor {
 
 	/** @return array Distinct references found in literal Debate/Argument list parameters. */
 	public static function extract( string $text, string $language ): array {
+		$config = self::config( $language );
+		if ( $config === null ) {
+			return [];
+		}
 		$results = [];
-		foreach ( self::scan( $text, $language )['occurrences'] as $record ) {
-			$results[$record['hash']] = array_intersect_key( $record, array_flip( [ 'hash', 'fields', 'search' ] ) );
+		foreach ( TemplateSyntax::templates( $text ) as $root ) {
+			$slots = $config['roots'][self::name( $root['name'] )] ?? [];
+			foreach ( array_intersect_key( self::parameters( $root ), $slots ) as $slot => $value ) {
+				// Fail closed for dynamic or malformed list sources.
+				foreach ( TemplateSyntax::literalTemplates( $value ) ?? [] as $template ) {
+					if ( ( $config['templates'][self::name( $template['name'] )] ?? null ) !== $slots[$slot] ) {
+						continue;
+					}
+					$record = self::reference( $template, $config );
+					if ( $record !== null ) {
+						$results[$record['hash']] = $record;
+					}
+				}
+			}
 		}
 		return array_values( $results );
 	}

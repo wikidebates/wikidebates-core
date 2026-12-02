@@ -5,9 +5,13 @@ use MediaWiki\Extension\Wikidebates\Bibliography\Reconciliation;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
+use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
+require_once dirname( __DIR__ ) . '/src/TemplateSyntax.php';
+require_once dirname( __DIR__ ) . '/src/Bibliography/ReferenceExtractor.php';
+require_once dirname( __DIR__ ) . '/src/Bibliography/Reconciliation.php';
 
 class PreviewBibliographyCorrections extends Maintenance {
 	public function __construct() {
@@ -26,7 +30,7 @@ class PreviewBibliographyCorrections extends Maintenance {
 		$snapshot = $input['data'];
 		$language = $services->getContentLanguage()->getCode();
 		$output = $this->getOption( 'output' );
-		if ( ( $snapshot['wiki'] ?? null ) !== wfWikiID() ||
+		if ( ( $snapshot['wiki'] ?? null ) !== WikiMap::getCurrentWikiId() ||
 			( $snapshot['language'] ?? null ) !== $language || file_exists( $output ) ) {
 			$this->fatalError( 'Wrong wiki/language or output already exists.' );
 		}
@@ -65,7 +69,7 @@ class PreviewBibliographyCorrections extends Maintenance {
 			}
 		}
 		Reconciliation::writeJson( $output, [
-			'version' => Reconciliation::VERSION, 'wiki' => wfWikiID(),
+			'version' => Reconciliation::VERSION, 'wiki' => WikiMap::getCurrentWikiId(),
 			'snapshot_sha256' => $input['sha256'], 'plan_sha256' => $plan['sha256'],
 			'pages' => $report,
 		] );

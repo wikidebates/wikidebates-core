@@ -1,0 +1,84 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Bibliography\Reconciliation;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
+
+(static function (): void {
+	$source = "{{Argument\n|citations={{Citation\n|auteurs= E. Durkheim \n|ouvrage=Le Suicide\n|édition=PUF\n|date=1960\n|page=42\n|citation=Texte avec {{Lien|page=Exemple}} et [[test|label]]\n|lien=https://example.test/book#page=42\n|localisation=Partie II\n|avertissements=Avertissement\n}}\n|résumé=Un texte inchangé\n}}";
+	$target = "{{Débat|bibliographie-pour={{Référence bibliographique pour|auteurs=Émile Durkheim|ouvrage=Le Suicide|édition=Presses universitaires de France|lieu=Paris|date=1960}}}}";
+	$otherEdition = str_replace( '1960', '1990', $target );
+	$scan = ReferenceExtractor::scan( $source, 'fr' );
+	same( 1, count( $scan['occurrences'] ), 'One eligible occurrence' );
+	check( $scan['occurrences'][0]['editable'], 'Canonical citation can be rewritten' );
+	same( ReferenceExtractor::extract( $source, 'fr' )[0]['fields'], $scan['occurrences'][0]['fields'],
+		'Audit and existing autocomplete agree' );
+	$records = [];
+	foreach ( [ $source, $target, $otherEdition, $source ] as $i => $text ) {
+		Reconciliation::addPage( $records, ReferenceExtractor::scan( $text, 'fr' ), $i + 1, 100 + $i );
+	}
+	$snapshot = [
+		'version' => 1, 'wiki' => 'fr-test', 'language' => 'fr',
+		'references' => Reconciliation::finish( $records ),
+	];
+	$from = ReferenceExtractor::extract( $source, 'fr' )[0]['hash'];
+	$to = ReferenceExtractor::extract( $target, 'fr' )[0]['hash'];
+	$edition = ReferenceExtractor::extract( $otherEdition, 'fr' )[0]['hash'];
+	$groups = Reconciliation::candidates( $snapshot['references'] );
+	check( in_array( 3, array_map( static fn ( array $g ): int => count( $g['hashes'] ), $groups ), true ),
+		'Candidates include conflicting editions without merging them' );
+	$digest = str_repeat( 'a', 64 );
+	$plan = [
+		'version' => 1, 'wiki' => 'fr-test', 'snapshot_sha256' => $digest,
+		'corrections' => [ [
+			'from' => $from, 'to' => $to, 'reason' => 'Spelling and publisher variants',
+			'edition_evidence' => 'Same edition verified in fixture', 'pages' => [ 1 ],
+		] ],
+	];
+	$actions = Reconciliation::plan( $snapshot, $digest, $plan );
+	same( [ 1 ], array_keys( $actions ), 'Optional explicit source page selection' );
+	same( 100, $actions[1]['revision'], 'Frozen source revision' );
+	$preview = Reconciliation::rewrite( $source, 'fr', $actions[1]['rules'] );
+	$expected = str_replace(
+		[ "{{Citation\n|", '|auteurs= E. Durkheim ', '|édition=PUF' ],
+		[ "{{Citation\n|lieu=Paris\n|", '|auteurs= Émile Durkheim ', '|édition=Presses universitaires de France' ],
+		$source
+	);
+	same( $expected, $preview['text'], 'Only exact metadata and one missing field changed byte-for-byte' );
+	same( 1, $preview['occurrences'], 'One rewritten occurrence' );
+	same( $to, ReferenceExtractor::extract( $preview['text'], 'fr' )[0]['hash'], 'New metadata matches chosen observed source' );
+	check( !str_contains( json_encode( $snapshot ), 'Texte avec' ), 'Export excludes quoted text' );
+	check( !str_contains( json_encode( $snapshot ), '#page=42' ), 'Passage link never exported' );
+	$bad = $plan;
+	$bad['corrections'][0]['to'] = $edition;
+	rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ), 'Conflicting dates rejected' );
+	$bad = $plan;
+	unset( $bad['corrections'][0]['edition_evidence'] );
+	rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ), 'No edition changes without explicit evidence' );
+	rejects( static fn () => Reconciliation::plan( $snapshot, str_repeat( 'b', 64 ), $plan ), 'Snapshot digest mismatch' );
+	$bad = $plan;
+	$bad['corrections'][0]['to'] = str_repeat( 'b', 64 );
+	rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ), 'No invented target' );
+	$unsafe = str_replace( '|date=1960', '|date=1960|date=1960', $source );
+	rejects( static fn () => Reconciliation::rewrite( $unsafe, 'fr', $actions[1]['rules'] ), 'Duplicate parameters refused' );
+	rejects( static fn () => Reconciliation::rewrite( '<pre>' . $source . '</pre>', 'fr', $actions[1]['rules'] ), 'Examples outside primary root refused' );
+	rejects( static fn () => Reconciliation::rewrite( $target, 'fr', $actions[1]['rules'] ), 'Missing source occurrence refused' );
+	$en = '{{Argument|quotes={{Quote|authors=Ada|work=Book|issue=4|quote={{Other|x=y}}|page=7|date=2000}}}}';
+	$es = ReferenceExtractor::scan( $en, 'en' )['occurrences'][0];
+	$er = [ $es['hash'] => [ 'changes' => [ 'authors' => 'Ada Lovelace', 'publisher' => 'Press' ],
+		'count' => 1, 'editable' => 1 ] ];
+	same( '{{Argument|quotes={{Quote|publisher=Press|authors=Ada Lovelace|work=Book|issue=4|quote={{Other|x=y}}|page=7|date=2000}}}}',
+		Reconciliation::rewrite( $en, 'en', $er )['text'], 'EN preserves issue, page and nested excerpt' );
+
+	$fixture = json_decode( file_get_contents( __DIR__ . '/../debatephp/tests/fixtures/pages.json' ), true, 512, JSON_THROW_ON_ERROR );
+	foreach ( $fixture as $page ) {
+		$actual = [];
+		foreach ( ReferenceExtractor::scan( $page['text'], 'fr' )['occurrences'] as $record ) {
+			$actual[$record['hash']] = $record['fields'];
+			$raw = substr( $page['text'], $record['start'], $record['end'] - $record['start'] );
+			same( implode( '|', $record['template']['parts'] ) . '}}', $raw, 'Production snapshot byte offsets' );
+		}
+		same( array_column( ReferenceExtractor::extract( $page['text'], 'fr' ), 'fields', 'hash' ),
+			$actual, 'Read-only audit matches current extractor on historical snapshot' );
+	}
+	echo "OK: bibliography export, candidate groups, snapshot-bound plans and byte-preserving preview\n";
+})();

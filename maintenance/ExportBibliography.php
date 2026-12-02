@@ -7,9 +7,13 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
+require_once dirname( __DIR__ ) . '/src/TemplateSyntax.php';
+require_once dirname( __DIR__ ) . '/src/Bibliography/ReferenceExtractor.php';
+require_once dirname( __DIR__ ) . '/src/Bibliography/Reconciliation.php';
 
 class ExportBibliography extends Maintenance {
 	public function __construct() {
@@ -85,7 +89,7 @@ class ExportBibliography extends Maintenance {
 		}
 		$stats['distinct_references'] = count( $references );
 		Reconciliation::writeJson( $output, [
-			'version' => Reconciliation::VERSION, 'wiki' => wfWikiID(), 'language' => $language,
+			'version' => Reconciliation::VERSION, 'wiki' => WikiMap::getCurrentWikiId(), 'language' => $language,
 			'exported_at' => gmdate( 'c' ), 'sample' => $this->hasOption( 'limit' ),
 			'statistics' => $stats, 'references' => Reconciliation::finish( $references ),
 		] );

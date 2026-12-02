@@ -24,13 +24,11 @@ try {
 	}
 	$references = [];
 	foreach ( $snapshot['references'] as $record ) {
-		if ( isset( $covered[$record['hash']] ) ) {
-			$references[] = [
-				'hash' => $record['hash'], 'fields' => $record['fields'],
-				'page_count' => count( $record['pages'] ),
-				'occurrences' => $record['occurrences'],
-			];
-		}
+		$references[] = [
+			'hash' => $record['hash'], 'fields' => $record['fields'],
+			'page_count' => count( $record['pages'] ),
+			'occurrences' => $record['occurrences'],
+		];
 	}
 	// The AI needs only metadata and frequency, not page IDs or revision IDs.
 	Reconciliation::writeJson( $argv[2], [
@@ -38,9 +36,9 @@ try {
 		'language' => $snapshot['language'], 'snapshot_sha256' => $input['sha256'],
 		'statistics' => $snapshot['statistics'] ?? [],
 		'candidate_groups' => $groups, 'references' => $references,
-		'ungrouped_count' => count( $snapshot['references'] ) - count( $references ),
+		'ungrouped_count' => count( $snapshot['references'] ) - count( $covered ),
 	] );
-	echo count( $groups ) . ' candidate groups, ' . count( $references ) . " distinct candidate references.\n";
+	echo count( $groups ) . ' candidate groups, ' . count( $covered ) . " grouped distinct references.\n";
 } catch ( Throwable $e ) {
 	fwrite( STDERR, $e->getMessage() . "\n" );
 	exit( 1 );
