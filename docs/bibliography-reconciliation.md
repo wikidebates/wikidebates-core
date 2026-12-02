@@ -79,7 +79,55 @@ et empreintes avant/après sont inscrits dans le rapport, sans sauver
 de page. Une page avec une occurrence ambiguë ou manquante est refusée
 en entier. Il faudra revalider une page devenue obsolète.
 
-L'étape d'écriture (PageUpdater avec comparaison de révision, droits,
-journalisation et tests de concurrence) et le dictionnaire d'alias
-quotidien seront ajoutés après l'analyse réelle du corpus et validation
-du plan. Ce premier lot ne peut pas déclencher d'édition massive.
+## 4. Application explicite (après déploiement et validation humaine)
+
+Cette étape est distincte de l'export et de la simulation. Ne jamais
+lancer le script d'écriture depuis le worktree temporaire. Il nécessite
+l'extension complète installée et sa table d'autocomplétion.
+
+Après avoir examiné le plan, les variantes et la simulation, noter
+l'empreinte SHA-256 exacte du rapport approuvé. Le paramètre --approve
+lie l'autorisation à ce fichier : il ne constitue pas une preuve
+d'équivalence bibliographique ni une signature cryptographique.
+
+```sh
+sha256sum "$work/fr-preview.json"
+
+# Remplacer APPROVAL_SHA256 et EXISTING_ACCOUNT par les valeurs validées.
+php maintenance/run.php Wikidebates:ApplyBibliographyCorrections --wiki=fr \
+	--snapshot="$work/fr-export.json" --plan="$work/fr-plan.json" \
+	--preview="$work/fr-preview.json" --approve=APPROVAL_SHA256 \
+	--actor=EXISTING_ACCOUNT --journal="$work/fr-apply-01.jsonl" \
+	--limit=20 --write
+```
+
+Le compte doit déjà exister et avoir les droits de lecture/édition.
+Les modifications créent des révisions normales ; aucune écriture SQL
+directe des pages et aucun masquage des modifications récentes.
+Le script reconstruit toutes les règles à partir de l'export et du
+plan, vérifie les empreintes des fichiers, la révision actuelle et
+les empreintes avant/après de chaque page. Si la transformation native
+avant sauvegarde change d'autres octets, il refuse l'édition.
+PageUpdater protège contre les écritures concurrentes par comparaison
+de la révision parente. Le titre, la visibilité et les droits sont
+également revérifiés immédiatement avant l'enregistrement.
+
+Le journal JSONL est créé exclusivement et synchronisé sur disque
+avant chaque tentative puis après validation de la transaction.
+Il indique l'ancienne et la nouvelle révision, le résultat et le
+curseur. Les pages refusées ne sont pas modifiées. Si une interruption
+laisse une tentative sans résultat, vérifier son historique avant
+de reprendre. Ne jamais écraser le journal précédent.
+
+Chaque exécution traite au plus 20 pages par défaut (maximum 500).
+Pour le lot suivant utiliser --after avec le curseur resume_after
+du journal et un nouveau nom de fichier journal. Une page déjà
+modifiée ou devenue obsolète est ignorée ; il faut l'exporter et
+la valider à nouveau pour la corriger. Une opération n'est pas une
+transaction unique sur tout le corpus : les révisions antérieures
+restent enregistrées si une erreur interrompt un lot.
+
+Les hooks habituels entretiennent l'index. Le script ne fusionne pas
+des URL différentes et ne crée pas de dictionnaire d'alias. Les
+règles d'entretien quotidien seront définies après examen du corpus
+réel ; aucune tâche automatique n'est activée par ces scripts.
