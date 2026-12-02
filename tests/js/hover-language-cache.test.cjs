@@ -5,8 +5,8 @@ const { environment, tick } = require( './fixture.cjs' );
 const markup = '<div id="hover" class="hover-map" data-argument="Context A">' +
 	'<a href="/wiki/Argument_A">Argument A</a></div>';
 
-async function fixture( t ) {
-	const env = await environment( markup );
+async function fixture( t, config = {} ) {
+	const env = await environment( markup, config );
 	t.after( env.close );
 	const { window, $, run } = env;
 	const el = window.document.getElementById( 'hover' );
@@ -261,4 +261,113 @@ test( 'leaving the reentered map before its response still prevents insertion', 
 	assert.equal( calls.length, 1 );
 	await reply( 0, '<b>Late shared response</b>' );
 	assert.doesNotMatch( contents(), /Late shared response/ );
+} );
+
+function linkPreviewConfig( property = 'Contenu à afficher' ) {
+	return { wgWikidebatesWikiNames: {
+		'wk-param-page': 'page',
+		'wk-tpl-hover-wikipedia': 'Survol de lien Wikipédia',
+		'wk-prop-hover-content': property
+	} };
+}
+
+function setLinkPreview( window, href = '/wiki/Portail:Exemple' ) {
+	const wrap = window.document.getElementById( 'hover' );
+	wrap.className = 'hover-link';
+	const link = wrap.querySelector( 'a' );
+	link.setAttribute( 'href', href );
+	return link;
+}
+
+test( 'internal link previews read the fixed property and reuse the language-scoped hover cache', async ( t ) => {
+	const { window, calls, enter, leave, reply, contents, setLanguage } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, '/wiki/Portail:C%2B%2B_et_100%25' );
+	link.title = 'Wrong title';
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].method, 'POST' );
+	assert.equal( calls[ 0 ].params.action, 'parse' );
+	assert.equal( calls[ 0 ].params.text, '{{#show: {{#urldecode: Portail%3AC%2B%2B%20et%20100%25}}|?Contenu à afficher|default=}}' );
+	await reply( 0, '<div class="mw-parser-output"><b>French content</b></div>' );
+	assert.match( contents(), /French content/ );
+	leave();
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.match( contents(), /French content/ );
+	leave();
+	setLanguage( 'en' );
+	await enter();
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 1 ].params.text, calls[ 0 ].params.text, 'property follows content language' );
+	assert.equal( calls[ 1 ].params.uselang, 'en' );
+	await reply( 1, '<b>English UI</b>' );
+	assert.match( contents(), /English UI/ );
+} );
+
+test( 'English content uses the English semantic property regardless of UI language', async ( t ) => {
+	const { window, calls, enter, reply } = await fixture( t, linkPreviewConfig( 'Content to display' ) );
+	setLinkPreview( window );
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].params.text, '{{#show: {{#urldecode: Portail%3AExemple}}|?Content to display|default=}}' );
+	await reply( 0, '<p>English wiki</p>' );
+} );
+
+test( 'local preview ignores external, red, non-view and malformed links', async ( t ) => {
+	const { window, calls, enter, leave } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window );
+	for ( const href of [ 'https://other.test/wiki/Example', '/wiki/A%7CB', '/wiki/A%3A%3AB',
+		'/w/index.php?title=Example&action=edit', '/w/index.php?title=Example&oldid=3',
+		'/w/index.php?title=Example&redlink=1' ] ) {
+		link.setAttribute( 'href', href );
+		await enter();
+		leave();
+	}
+	link.setAttribute( 'href', '/wiki/Example' );
+	link.className = 'new';
+	await enter();
+	leave();
+	assert.equal( calls.length, 0 );
+} );
+
+test( 'empty or erroneous internal previews leave the hover hidden', async ( t ) => {
+	const { window, $, calls, enter, leave, reply, contents } = await fixture( t, linkPreviewConfig() );
+	setLinkPreview( window );
+	await enter();
+	await reply( 0, '<div class="mw-parser-output"><p> </p></div>' );
+	assert.equal( $( '#hover .hover-wrapper' ).attr( 'aria-hidden' ), 'true' );
+	assert.equal( contents(), '' );
+	leave();
+	setLinkPreview( window, '/wiki/Other' );
+	await enter();
+	await reply( 1, '<div class="error">Query failed</div>' );
+	assert.equal( $( '#hover .hover-wrapper' ).attr( 'aria-hidden' ), 'true' );
+	assert.equal( contents(), '' );
+	assert.equal( calls.length, 2 );
+} );
+
+test( 'an internal preview does not display a response after the link changes or mouse leaves', async ( t ) => {
+	const { window, calls, enter, leave, reply, contents } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window );
+	await enter();
+	link.setAttribute( 'href', '/wiki/Other' );
+	await reply( 0, '<b>Old title</b>' );
+	assert.doesNotMatch( contents(), /Old title/ );
+	leave();
+	await enter();
+	assert.equal( calls.length, 2 );
+	leave();
+	await reply( 1, '<b>Late reply</b>' );
+	assert.doesNotMatch( contents(), /Late reply/ );
+} );
+
+test( 'Wikipedia still uses the original template instead of the internal semantic property', async ( t ) => {
+	const { window, calls, enter, reply, contents } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, 'https://fr.wikipedia.org/wiki/Exemple' );
+	link.parentElement.className = 'hover-wikipedia';
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].params.text, '{{Survol de lien Wikipédia|Exemple||}}' );
+	await reply( 0, '<b>Wikipedia</b>' );
+	assert.match( contents(), /Wikipedia/ );
 } );

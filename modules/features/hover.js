@@ -11,6 +11,7 @@
 	var WK_OPEN = '{{';
 	var WK_CLOSE = '}}';
 	var WK_SEP = '|';
+	var WK_HOVER_SELECTOR = '.hover-map, .hover-wikipedia, .hover-link';
 
 	var wkHoverCurrent = null;
 	var wkHoverTimer = 0;
@@ -26,6 +27,9 @@
 			}
 			if ( $wrap.hasClass( 'hover-wikipedia' ) ) {
 				return { type: 'wikipedia', template: WK.WK_T.hoverWP };
+			}
+			if ( $wrap.hasClass( 'hover-link' ) ) {
+				return { type: 'link' };
 			}
 			return null;
 		}
@@ -62,6 +66,29 @@
 			return ( $a.text() || '' ).replace( /\s+/g, ' ' ).trim();
 		}
 
+		// Read one local page, never a title or a property query supplied by data attributes.
+		function wkGetLocalPreviewTitle( $a ) {
+			var href = $a.attr( 'href' ) || '';
+			if ( !href || $a.hasClass( 'new' ) ) return '';
+			try {
+				var url = new URL( href, W.location.href );
+				var action = url.searchParams.get( 'action' );
+				if ( ( action && action !== 'view' ) || url.searchParams.has( 'oldid' ) ||
+					url.searchParams.has( 'diff' ) || url.searchParams.has( 'redlink' ) ) return '';
+			} catch ( e ) { return ''; }
+			var title = WK.hrefToPageTitle( href );
+			// #show accepts SMW query syntax. Reject delimiters and query operators,
+			// then URI-encode the literal title before constructing wikitext.
+			if ( !title || /[\[\]{}|<>#\x00-\x1f\x7f]|::|^\s*[+!~=-]/.test( title ) ) return '';
+			return title;
+		}
+
+		function wkHasLinkPreview( html ) {
+			var body = new W.DOMParser().parseFromString( html, 'text/html' ).body;
+			if ( body.querySelector( '.error, .smw-query-error' ) ) return false;
+			return !!( body.textContent.trim() || body.querySelector( 'img, svg, video, audio, iframe, object, hr' ) );
+		}
+
 		function wkBuildHoverQuery( info, el, $a ) {
 			if ( !info ) return null;
 
@@ -74,6 +101,18 @@
 				return {
 					query: WK_OPEN + info.template + WK_SEP + p1 + WK_SEP + WK_SEP + WK_CLOSE,
 					key: 'wikipedia|' + p1
+				};
+			}
+
+			if ( info.type === 'link' ) {
+				var title = wkGetLocalPreviewTitle( $a );
+				var property = WK.wkWikiName( 'wk-prop-hover-content', '' );
+				if ( !title || !property || /[\[\]{}|<>#?=\x00-\x1f\x7f]/.test( property ) ) return null;
+				return {
+					query: WK_OPEN + '#show: ' + WK_OPEN + '#urldecode: ' + encodeURIComponent( title ) +
+						WK_CLOSE + WK_SEP + '?' + property + WK_SEP + 'default=' + WK_CLOSE,
+					key: 'link|' + title,
+					linkPreview: true
 				};
 			}
 
@@ -120,7 +159,7 @@
 			return true;
 		}
 
-		$D.on( 'mouseenter.wkHover', '.hover-map, .hover-wikipedia', function () {
+		$D.on( 'mouseenter.wkHover', WK_HOVER_SELECTOR, function () {
 			var el = this;
 			var $wrap = jQuery( el );
 
@@ -188,6 +227,10 @@
 					var currentQuery = currentLink && wkBuildHoverQuery( currentInfo, el, currentLink );
 					if ( !currentQuery || currentQuery.query !== built.query ) return;
 
+					if ( built.linkPreview && !wkHasLinkPreview( html ) ) {
+						$local.attr( 'aria-hidden', 'true' ).hide().empty();
+						return;
+					}
 					if ( !built.map && wkHoverStore ) {
 						wkHoverStore.set( el, { key: cacheKey, html: html } );
 					}
@@ -202,7 +245,7 @@
 			}, 140 );
 		} );
 
-		$D.on( 'mouseleave.wkHover', '.hover-map, .hover-wikipedia', function () {
+		$D.on( 'mouseleave.wkHover', WK_HOVER_SELECTOR, function () {
 			var el = this;
 			var $wrap = jQuery( el );
 

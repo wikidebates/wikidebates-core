@@ -12,7 +12,7 @@
 	}
 
 	function isWikiName( key ) {
-		return /^wk-(tpl|param|form)-/.test( key ) || key === 'wk-reading-form-name' ||
+		return /^wk-(tpl|param|form|prop)-/.test( key ) || key === 'wk-reading-form-name' ||
 			/^wk-menu-.*-(url|page|category)$/.test( key );
 	}
 

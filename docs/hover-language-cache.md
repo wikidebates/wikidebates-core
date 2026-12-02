@@ -46,3 +46,27 @@ synchrone, les réponses périmées restent filtrées par le jeton du survol.
 Les tests jsdom immobilisent volontairement le minuteur pour vérifier la
 réutilisation immédiate, la sortie rapide et l'isolation des langues. Ce
 sont des tests fonctionnels, pas des mesures de latence sur navigateur réel.
+
+## Survol des liens internes
+
+Le marquage historique `hover-link` est à nouveau pris en charge sous Vector :
+
+```wikitext
+<span class="hover-link">[[Nom de la page]]</span>
+```
+
+La page cible fournit la propriété sémantique Contenu à afficher (Content
+to display sur le wiki anglais). Le nom technique suit la langue du wiki,
+pas celle de l'interface. Au survol, le JavaScript utilise directement
+`#show` et le pool de parsing commun, avec le même délai de 140 ms, cache
+par langue et requête, et protection contre les réponses tardives que pour
+Wikipédia. Les liens externes, rouges et les actions autres que la lecture
+sont ignorés. Le titre vient du lien local, pas de son libellé, et les
+délimiteurs SMW sont rejetés avant son encodage. Une réponse vide ou en
+erreur ne fait pas apparaître d'infobulle.
+
+Aucun modèle intermédiaire, nouveau service PHP, ni nouvelle écriture
+sémantique n'est nécessaire. Cette lecture ne rétablit pas les anciennes
+propriétés de prévisualisation des portails : les portails restent natifs.
+La propriété Contenu à afficher reste nécessaire aux pages qui choisissent
+d'alimenter ces infobulles. Le comportement Minerva reste inchangé.
