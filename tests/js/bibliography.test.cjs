@@ -172,9 +172,9 @@ test( 'Keyboard variants normalize on explicit selection and manual change only'
 	assert.equal( first[ 5 ].value, 'Texte d’auteur…' );
 	assert.equal( first[ 9 ].value, 'https://example.test/œ' );
 	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
-	type( first[ 1 ], 'L’auteur\u202f— Émile' );
+	type( first[ 1 ], 'Lʼauteur\u202f— Émile Gérardin‑Laverge' );
 	first[ 1 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
-	assert.equal( first[ 1 ].value, "L'auteur - Émile" );
+	assert.equal( first[ 1 ].value, "L'auteur - Émile Gérardin-Laverge" );
 	type( first[ 1 ], "L’'auteur" );
 	first[ 1 ].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
 	assert.equal( first[ 1 ].value, "L’'auteur" );

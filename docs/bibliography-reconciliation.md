@@ -251,3 +251,6 @@ déjà traitées et les références sans doublon connu.
 Le writer refuse également les anciens plans approuvés qui tentent encore
 d'introduire une variante de clavier. Les plans historiques restent lisibles
 par le préparateur, afin de les rebaser sans perdre les choix éditoriaux.
+
+La cartographie couvre aussi l'apostrophe modificative U+02BC et le tiret
+insécable U+2011, effectivement observés dans les exports FR/EN.

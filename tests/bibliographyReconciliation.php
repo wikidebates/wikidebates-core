@@ -125,6 +125,8 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	foreach ( [ 'fr', 'en' ] as $lang ) {
 		same( "L'oeuvre d'Émile \"Ae\" - Oe... et ae", ReferenceExtractor::keyboardValue(
 			"L’œuvre d’Émile «Æ» – Œ…\u{202F}et æ", $lang ), 'Keyboard normalization' );
+		same( "d'Ada - Gérardin-Laverge", ReferenceExtractor::keyboardValue(
+			'dʼAda – Gérardin‑Laverge', $lang ), 'Modifier apostrophe and nonbreaking hyphen' );
 		foreach ( [ "''L’œuvre''", "L’'ouvrage", 'https://example.test/œ', '[[œ]]', 'Émile' ] as $protected ) {
 			same( $protected, ReferenceExtractor::keyboardValue( $protected, $lang ), 'Protected keyboard value' );
 		}
