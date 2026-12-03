@@ -23,6 +23,7 @@
 	let selected = -1;
 	let originalAttributes = null;
 	const dirty = new WeakSet();
+	const select2Searches = new WeakMap();
 
 	function normalizeName( value ) {
 		return value.replace( /_/g, ' ' ).trim().toLowerCase()
@@ -30,13 +31,22 @@
 	}
 
 	function fieldInfo( node ) {
-		if ( !node || !node.matches( 'input[type="text"], input:not([type]), input[type="url"], textarea' ) ||
+		if ( !node || !node.matches( 'input[type="text"], input:not([type]), input[type="url"], textarea, select.pfTokens[multiple], select.pfComboBox:not([multiple])' ) ||
 			node.disabled || node.readOnly || !node.name ||
 			!node.form || node.form.id !== 'pfForm' ||
-			node.closest( '.multipleTemplateStarter' ) ) {
+			node.closest( '.multipleTemplateStarter, .pf-removed-instance' ) ) {
 			return null;
 		}
-		const match = /^(.*?)((?:\[[^\]]+\])*)\[([^\]]+)\]$/.exec( node.name );
+		const select = node.matches( 'select' );
+		// Respect existing-only choices, mappings and dependent fields.
+		if ( select && ( node.getAttribute( 'existingvaluesonly' ) === 'true' ||
+			node.hasAttribute( 'mappingproperty' ) || node.hasAttribute( 'mappingtemplate' ) ||
+			( mw.config.get( 'wgPageFormsDependentFields' ) || [] ).some( ( pair ) =>
+				pair[ 1 ] === ( node.getAttribute( 'origname' ) || node.name ) ) ) ) {
+			return null;
+		}
+		const name = select && node.multiple ? node.name.replace( /\[\]$/, '' ) : node.name;
+		const match = /^(.*?)((?:\[[^\]]+\])*)\[([^\]]+)\]$/.exec( name );
 		if ( !match || !Object.prototype.hasOwnProperty.call( config.templates, normalizeName( match[ 1 ] ) ) ) {
 			return null;
 		}
@@ -46,6 +56,53 @@
 			prefix: match[ 1 ] + match[ 2 ],
 			root: node.closest( '.multipleTemplateInstance' ) || node.form
 		} : null;
+	}
+
+	function delimiter( node ) {
+		return ( node.getAttribute( 'autocompletesettings' ) || '' ).split( ',' )[ 2 ] || ',';
+	}
+
+	function fieldValue( node ) {
+		return node.matches( 'select[multiple]' ) ?
+			Array.from( node.selectedOptions, ( option ) => option.value ).join( delimiter( node ) + ' ' ) : node.value;
+	}
+
+	function ensureOption( node, value ) {
+		let option = Array.from( node.options ).find( ( item ) => item.value === value );
+		if ( !option ) {
+			option = new Option( value, value, false, false );
+			node.appendChild( option );
+		}
+		return option;
+	}
+
+	function setFieldValue( node, value, field ) {
+		if ( !node.matches( 'select' ) ) {
+			node.value = value;
+			return;
+		}
+		let values = value ? [ value ] : [];
+		if ( node.multiple && field === 'authors' && value ) {
+			const parts = value.split( delimiter( node ) ).map( ( part ) => part.trim() );
+			const max = Number( node.getAttribute( 'maxvalues' ) ) || 0;
+			// Separate author tokens only when the exact serialized value survives.
+			if ( parts.every( Boolean ) && new Set( parts ).size === parts.length &&
+				( !max || parts.length <= max ) && parts.join( delimiter( node ) + ' ' ) === value ) {
+				values = parts;
+			}
+		}
+		Array.from( node.options ).forEach( ( option ) => { option.selected = false; } );
+		values.forEach( ( item ) => {
+			const option = ensureOption( node, item );
+			node.appendChild( option );
+			option.selected = true;
+		} );
+		if ( !node.multiple ) {
+			node.value = value;
+			// Lazy Page Forms combobox initialization reads these attributes.
+			node.setAttribute( 'data-value', value );
+			node.setAttribute( 'data-label', value );
+		}
 	}
 
 	// Use the same literal mapping as the server. Never normalize a
@@ -130,12 +187,10 @@
 		active = null;
 	}
 
-	function choose( record ) {
-		const input = active;
+	function applyReference( input, record ) {
 		const info = fieldInfo( input );
 		if ( !info ) {
-			close();
-			return;
+			return false;
 		}
 		const updates = [];
 		Array.from( input.form.elements ).forEach( ( field ) => {
@@ -149,22 +204,22 @@
 			}
 			const value = typeof record[ target.field ] === 'string' ?
 				keyboardValue( record[ target.field ], target.field ) : '';
-			if ( field.value !== value ) {
-				updates.push( { field, value } );
+			if ( fieldValue( field ) !== value ) {
+				updates.push( { field, value, key: target.field } );
 			}
 		} );
 		// Choosing a suggestion is explicit; never silently discard existing
 		// metadata for another edition. The search field itself is expected to change.
-		if ( updates.some( ( item ) => item.field !== input && item.field.value.trim() !== '' ) &&
+		if ( updates.some( ( item ) => item.field !== input && fieldValue( item.field ).trim() !== '' ) &&
 			!window.confirm( mw.msg( 'wikidebates-bibliography-replace' ) ) ) {
-			return;
+			return false;
 		}
 		close();
 		applying = true;
 		try {
 			updates.forEach( ( item ) => {
 				dirty.delete( item.field );
-				item.field.value = item.value;
+				setFieldValue( item.field, item.value, item.key );
 				// Let Page Forms summaries, conditional fields and draft recovery
 				// observe the same events as an ordinary edit.
 				item.field.dispatchEvent( new Event( 'input', { bubbles: true } ) );
@@ -173,7 +228,14 @@
 		} finally {
 			applying = false;
 		}
-		input.focus();
+		return true;
+	}
+
+	function choose( record ) {
+		const input = active;
+		if ( applyReference( input, record ) ) {
+			input.focus();
+		}
 	}
 
 	function selectOption( index ) {
@@ -187,6 +249,24 @@
 		active.setAttribute( 'aria-activedescendant', options[ selected ].id );
 		if ( typeof options[ selected ].scrollIntoView === 'function' ) {
 			options[ selected ].scrollIntoView( { block: 'nearest' } );
+		}
+	}
+
+	function appendDescription( container, record, field ) {
+		const title = doc.createElement( 'span' );
+		title.className = 'wk-bibliography-option-title';
+		title.textContent = keyboardValue( record[ field ], field );
+		container.appendChild( title );
+		const details = [
+			field === 'work' ? 'article' : 'work', 'authors', 'publisher', 'place',
+			'date', 'volume', 'number'
+		].filter( ( key ) => typeof record[ key ] === 'string' && record[ key ] !== '' )
+			.map( ( key ) => keyboardValue( record[ key ], key ) );
+		if ( details.length ) {
+			const description = doc.createElement( 'span' );
+			description.className = 'wk-bibliography-option-details';
+			description.textContent = details.join( ' · ' );
+			container.appendChild( description );
 		}
 	}
 
@@ -212,21 +292,7 @@
 			option.className = 'wk-bibliography-option';
 			option.setAttribute( 'role', 'option' );
 			option.setAttribute( 'aria-selected', 'false' );
-			const title = doc.createElement( 'span' );
-			title.className = 'wk-bibliography-option-title';
-			title.textContent = keyboardValue( record[ field ], field );
-			option.appendChild( title );
-			const details = [
-				field === 'work' ? 'article' : 'work', 'authors', 'publisher', 'place',
-				'date', 'volume', 'number'
-			].filter( ( key ) => typeof record[ key ] === 'string' && record[ key ] !== '' )
-				.map( ( key ) => keyboardValue( record[ key ], key ) );
-			if ( details.length ) {
-				const description = doc.createElement( 'span' );
-				description.className = 'wk-bibliography-option-details';
-				description.textContent = details.join( ' · ' );
-				option.appendChild( description );
-			}
+			appendDescription( option, record, field );
 			// Keep focus in the combobox on mouse selection. Touch/click still
 			// uses native button activation; nothing submits the form.
 			option.addEventListener( 'mousedown', ( event ) => event.preventDefault() );
@@ -251,11 +317,200 @@
 		active.setAttribute( 'aria-controls', panel.id );
 	}
 
+	// Page Forms uses Select2 for token fields and comboboxes. Its visible
+	// search input is nameless; the named select is the submitted control.
+	// Use the existing widget, not a second autocomplete menu. Select2 4
+	// dispatches opening before calling the data adapter's query method.
+	function installSelect2Search( node, $ ) {
+		const info = fieldInfo( node );
+		const widget = $( node ).data( 'select2' );
+		if ( !info || ![ 'work', 'article' ].includes( info.field ) || !widget ||
+			select2Searches.has( widget ) || !widget.dataAdapter ||
+			typeof widget.dataAdapter._normalizeItem !== 'function' ) {
+			return;
+		}
+		const adapter = widget.dataAdapter;
+		const nativeQuery = adapter.query.bind( adapter );
+		const nativeTemplate = widget.options.get( 'templateResult' );
+		const state = {
+			serial: 0,
+			timer: null,
+			request: null,
+			reset() {
+				this.serial++;
+				clearTimeout( this.timer );
+				this.timer = null;
+				const request = this.request;
+				this.request = null;
+				if ( request && typeof request.abort === 'function' ) {
+					request.abort();
+				}
+			}
+		};
+		select2Searches.set( widget, state );
+		widget.options.set( 'templateResult', ( item, container ) => {
+			if ( !item.wkReference ) {
+				return nativeTemplate( item, container );
+			}
+			const label = doc.createElement( 'span' );
+			label.className = 'wk-bibliography-select2-result';
+			appendDescription( label, item.wkReference, info.field );
+			return label;
+		} );
+
+		adapter.query = ( params, callback ) => {
+			state.reset();
+			const serial = state.serial;
+			const term = ( params.term || '' ).trim();
+			const current = () => state.serial === serial && node.isConnected &&
+				$( node ).data( 'select2' ) === widget && widget.isOpen() && !!fieldInfo( node );
+			const max = Number( widget.options.get( 'maximumSelectionLength' ) ) || 0;
+			const separators = widget.options.get( 'tokenSeparators' ) || [];
+			// Preserve the native token separator and maximum-value behavior.
+			if ( ( max && node.selectedOptions.length >= max ) ||
+				separators.some( ( separator ) => term.includes( separator ) ) ) {
+				nativeQuery( params, ( result ) => {
+					if ( current() ) {
+						callback( result );
+					}
+				} );
+				return;
+			}
+			// Cancel any old native AJAX transport left by a separator query.
+			clearTimeout( adapter._queryTimeout );
+			if ( adapter._request && typeof adapter._request.abort === 'function' ) {
+				adapter._request.abort();
+				adapter._request = null;
+			}
+			const publish = ( records ) => {
+				if ( !current() ) {
+					return;
+				}
+				const results = [];
+				// Keep free entry available even for a short query or API error.
+				if ( term ) {
+					results.push( { id: term, text: term, wkManual: true, wkSerial: serial } );
+				}
+				( Array.isArray( records ) ? records : [] ).forEach( ( record, index ) => {
+					if ( !record || typeof record[ info.field ] !== 'string' || !record[ info.field ] ) {
+						return;
+					}
+					// Distinct editions can have identical titles. These IDs
+					// exist only in the result list and are never submitted.
+					let id = 'wk-bibliography-' + serial + '-' + index;
+					while ( id === term || Array.from( node.options ).some( ( option ) => option.value === id ) ) {
+						id += '-';
+					}
+					results.push( {
+						id, text: keyboardValue( record[ info.field ], info.field ),
+						wkReference: record, wkSerial: serial
+					} );
+				} );
+				callback( { results: results.map( ( item ) => adapter._normalizeItem( item ) ) } );
+			};
+			// Render free entry immediately; a delayed response must not be
+			// able to select a stale recommendation or commit the form.
+			publish( [] );
+			if ( Array.from( term ).length < 3 || Array.from( term ).length > 200 ) {
+				return;
+			}
+			state.timer = setTimeout( () => {
+				state.timer = null;
+				if ( !current() ) {
+					return;
+				}
+				const request = api.get( {
+					action: 'wikidebatesbibliography', q: term, field: info.field, formatversion: 2
+				} );
+				state.request = request;
+				request.done( ( data ) => {
+					if ( state.request === request ) {
+						state.request = null;
+						publish( data.wikidebatesbibliography && data.wikidebatesbibliography.results );
+					}
+				} );
+			}, 250 );
+		};
+	}
+
+	function bindSelect2( $ ) {
+		const selector = 'select.pfTokens, select.pfComboBox';
+		$( doc ).on( 'select2:opening.wkBibliography', selector, function () {
+			installSelect2Search( this, $ );
+		} );
+		$( doc ).on( 'select2:close.wkBibliography', selector, function () {
+			const state = select2Searches.get( $( this ).data( 'select2' ) );
+			if ( state ) {
+				state.reset();
+			}
+		} );
+		$( doc ).on( 'select2:selecting.wkBibliography', selector, function ( event ) {
+			const info = fieldInfo( this );
+			const data = event.params && event.params.args && event.params.args.data;
+			if ( !info || !data || applying ) {
+				return;
+			}
+			if ( data.wkReference || data.wkManual ) {
+				const state = select2Searches.get( $( this ).data( 'select2' ) );
+				if ( !state || state.serial !== data.wkSerial ) {
+					event.preventDefault();
+					return;
+				}
+			}
+			if ( data.wkReference ) {
+				// The native widget must never store a synthetic result ID.
+				event.preventDefault();
+				if ( applyReference( this, data.wkReference ) ) {
+					$( this ).select2( 'close' );
+				}
+				return;
+			}
+			// Ordinary manual values remain ordinary Select2 selections.
+			// Normalize only the explicitly selected value, not old tokens.
+			if ( typeof data.id === 'string' ) {
+				const value = keyboardValue( data.id, info.field );
+				if ( data.wkManual || value !== data.id ) {
+					data.id = value;
+					data.text = value;
+					data.element = ensureOption( this, value );
+				}
+			}
+		} );
+		// The pinned PF fork has a legacy keyup handler that copies the
+		// highlighted row's textContent on Tab. Bibliographic rows contain
+		// metadata as well as a title: only Enter/click may select them.
+		function tokenTab( event ) {
+			if ( event.key !== 'Tab' || event.isComposing || !event.target.matches( '.select2-search__field' ) ) {
+				return;
+			}
+			const span = event.target.closest( '.inputSpan' );
+			const select = span && span.querySelector( 'select.pfTokens' );
+			const widget = select && $( select ).data( 'select2' );
+			if ( !widget || !select2Searches.has( widget ) ) {
+				return;
+			}
+			if ( event.type === 'keydown' && widget.isOpen() ) {
+				$( select ).select2( 'close' );
+			} else if ( event.type === 'keyup' ) {
+				event.stopPropagation();
+			}
+		}
+		doc.addEventListener( 'keydown', tokenTab, true );
+		doc.addEventListener( 'keyup', tokenTab, true );
+	}
+
+	if ( window.jQuery ) {
+		bindSelect2( window.jQuery );
+	}
+
 	doc.addEventListener( 'input', ( event ) => {
 		if ( applying || event.isComposing ) {
 			return;
 		}
 		const input = event.target;
+		if ( input.matches( 'select' ) ) {
+			return;
+		}
 		const info = fieldInfo( input );
 		if ( info && info.field !== 'link' ) {
 			dirty.add( input );
