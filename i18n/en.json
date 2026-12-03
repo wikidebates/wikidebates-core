@@ -439,7 +439,6 @@
 	"wikidebates-addargument-recommendations": "# The title should make '''reading as smooth as possible'''.\n# It should present the argument '''in its strongest and most convincing form'''.\n# Prefer '''short wording that everyone can understand'''.",
 	"wikidebates-addargument-consult-label": "Read \"$1\" (new tab)",
 	"wikidebates-addargument-continue": "Continue",
-	"wikidebates-addargument-suggestions-help": "Similar arguments will be suggested as you type.",
 	"wikidebates-addargument-relation-pro": "This argument will be a “pro” argument in the debate: $1.",
 	"wikidebates-addargument-relation-con": "This argument will be a “con” argument in the debate: $1.",
 	"wikidebates-addargument-relation-justification": "This argument will be a justification of: $1.",

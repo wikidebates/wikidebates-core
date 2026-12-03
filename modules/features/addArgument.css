@@ -45,7 +45,6 @@
 
 .wk-addargument {
 	--wk-add-border: var( --border-color-subtle, #c8ccd1 );
-	--wk-add-muted: var( --color-subtle, #54595d );
 	--wk-add-surface: var( --background-color-base, #fff );
 	--wk-add-neutral: var( --background-color-neutral-subtle, #f8f9fa );
 	--wk-add-accent: var( --color-progressive, #36c );
@@ -153,24 +152,6 @@
 
 .wk-addargument__search-row .wk-addargument__button > button {
 	height: 100%;
-}
-
-.wk-addargument .wk-addargument__help {
-	margin: 0.5rem 0 0;
-	color: var( --wk-add-muted );
-	font-size: 0.875rem;
-}
-
-/* Once a search has returned an outcome, its status replaces the initial
- * guidance. The existing server and live form state drive the same rule.
- * Keep the guidance while typing, searching or after a failed request. */
-.wk-addargument__form[data-state="similar"] .wk-addargument__help,
-.wk-addargument__form[data-state="exact"] .wk-addargument__help,
-.wk-addargument__form[data-state="no-results"] .wk-addargument__help,
-.wk-addargument__form[data-state="self"] .wk-addargument__help,
-.wk-addargument__form[data-state="occupied"] .wk-addargument__help,
-.wk-addargument__form[data-state="invalid-title"] .wk-addargument__help {
-	display: none;
 }
 
 .wk-addargument a:focus-visible {
@@ -370,15 +351,16 @@
 	margin: 0 0 1rem;
 }
 
-.wk-addargument__actions {
+/* Whitespace alone separates the navigation actions from the search. */
+.wk-addargument .wk-addargument__actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem 1rem;
-	margin-top: 0.875rem;
-	padding-top: 0.625rem;
-	border-top: 1px solid var( --wk-add-border );
+	margin-top: 1rem;
+	padding-top: 0;
+	border-top: 0;
 }
 
 /* Match the large WikimediaUI interaction size (44px). Text button
@@ -391,11 +373,6 @@
 }
 
 @media ( min-width: 601px ) {
-	.skin-vector-2022 .wk-addargument .wk-addargument__actions {
-		margin-top: 0.5rem;
-		padding-top: 0.5rem;
-	}
-
 	.wk-addargument .wk-addargument__search-row > .wk-addargument__button,
 	.wk-addargument .wk-addargument__actions > .wk-addargument__button {
 		flex: 0 0 8rem;
@@ -452,7 +429,7 @@
 		flex-basis: auto;
 	}
 
-	.wk-addargument__actions {
+	.wk-addargument .wk-addargument__actions {
 		flex-direction: column-reverse;
 		align-items: stretch;
 		text-align: center;

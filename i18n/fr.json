@@ -439,7 +439,6 @@
 	"wikidebates-addargument-recommendations": "# Ce titre doit rendre '''la lecture la plus fluide possible'''.\n# Il doit présenter l'argument dans '''sa version la plus forte et convaincante'''.\n# Préférez les '''formulations courtes et compréhensibles de tous'''.",
 	"wikidebates-addargument-consult-label": "Consulter « $1 » (nouvel onglet)",
 	"wikidebates-addargument-continue": "Continuer",
-	"wikidebates-addargument-suggestions-help": "Des arguments similaires vous seront proposés pendant la saisie.",
 	"wikidebates-addargument-relation-pro": "Cet argument sera un argument « pour » dans le débat : $1.",
 	"wikidebates-addargument-relation-con": "Cet argument sera un argument « contre » dans le débat : $1.",
 	"wikidebates-addargument-relation-justification": "Cet argument sera une justification de : $1.",

@@ -154,8 +154,11 @@ It preserves the real H1, the appearance and site menus, native required-field
 validation and an accessible input label; no skin fork or global JS is needed.
 The title note and separate context box are replaced by one future-tense parent
 banner using the ArgumentRenderer header classes and relation icons. The three
-recommendations remain unchanged. Back returns to the parent. On Vector, the
-enabled Continue and Search align at 8rem wide on desktop in both skins;
+recommendations remain unchanged. Back returns to the parent. Navigation
+actions have a 1rem margin above them, without a dividing line. The automatic
+suggestion help paragraph is removed entirely; the accessible input label
+and live search status remain. Continue and Search align at 8rem wide on
+desktop in both skins;
 both use the 44px large WikimediaUI interaction size, and span the available
 width on mobile. Text buttons have no universal standard width, so reuse the
 existing generous 8rem Continue width. The handoff always uses the localized
@@ -217,15 +220,14 @@ The disclosure is styled as a full-width neutral control, aligned with the
 candidate rows. Keep the Search button flush with the input on desktop and
 mobile, with a 0.75rem gap only above the secondary group. Its chevron reflects
 the native open state; use skin-aware colors and at least 44px touch height
-on mobile. The form's existing data-state hides initial guidance once a
-search outcome is displayed and restores it while editing, searching or
-after a failed search. Secondary candidates use regular-weight titles and
+on mobile. Secondary candidates use regular-weight titles and
 more compact rows, without reducing link contrast, text size or touch targets.
 Reduce vertical padding of both candidate groups by two pixels per side on
 desktop only; use a subtle skin-aware neutral background on pointer hover or
 keyboard focus within a row. Do not turn the row into a separate action.
 No extra script, message or network request is needed. Browser tests assert
-actual spacing and alignment, light/dark colors, state-dependent guidance,
-secondary emphasis, the chevron state and keyboard/pointer interaction. A stale
+actual spacing and alignment, the borderless navigation gap in idle and
+result states, light/dark colors, secondary emphasis, the chevron state and
+keyboard/pointer interaction. A stale
 unversioned ResourceLoader stylesheet can still show the old native summary;
 check a fresh browser session after updating before changing global CSS.
