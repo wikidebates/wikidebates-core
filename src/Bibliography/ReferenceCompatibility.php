@@ -11,17 +11,24 @@ use RuntimeException;
 final class ReferenceCompatibility {
 	private const MAX_TITLE_BLOCK = 256;
 
-	private static function key( array $fields ): string {
+	public static function key( array $fields ): string {
 		ksort( $fields, SORT_STRING );
 		return hash( 'sha256', json_encode( $fields, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
 	}
 
-	private static function comparisonFields( array $fields, string $language ): array {
+	public static function comparisonFields( array $fields, string $language ): array {
 		unset( $fields['link'] );
+		$primary = isset( $fields['article'] ) ? 'article' : 'work';
 		foreach ( $fields as $field => $value ) {
-			$fields[$field] = $field === 'date' ?
+			$converted = $field === 'date' ?
 				( ReferenceExtractor::dateKey( $value, $language ) ?? ReferenceExtractor::keyboardValue( $value, $language ) ) :
 				ReferenceExtractor::keyboardValue( $value, $language );
+			// A complete title block must be retrievable using the existing
+			// search column. Keep rare keyboard variants that change its
+			// normalized primary title separate until the source is corrected.
+			if ( $field !== $primary || ReferenceExtractor::normalize( $value ) === ReferenceExtractor::normalize( $converted ) ) {
+				$fields[$field] = $converted;
+			}
 		}
 		ksort( $fields, SORT_STRING );
 		return $fields;
@@ -58,23 +65,148 @@ final class ReferenceCompatibility {
 		return true;
 	}
 
+	/** Primary title and kind use the normalization already stored in wbr_search. */
+	public static function blockKey( array $fields ): string {
+		$kind = isset( $fields['article'] ) ? 'article' : 'work';
+		return $kind . ':' . ReferenceExtractor::normalize( $fields[$kind] ?? '' );
+	}
+
+	/** Group exact public identities without inventing a representative's values. */
+	public static function groupRecords( array $references, string $language, bool $equivalent = true ): array {
+		$groups = [];
+		foreach ( $references as $hash => $record ) {
+			$fields = $record['fields'];
+			$comparison = $equivalent ? self::comparisonFields( $fields, $language ) :
+				array_diff_key( $fields, [ 'link' => true ] );
+			$id = self::key( $comparison );
+			$groups[$id] ??= [
+				'fields' => $comparison, 'block' => self::blockKey( $fields ),
+				'hashes' => [], 'links' => [],
+			];
+			$groups[$id]['hashes'][] = $hash;
+			if ( isset( $fields['link'] ) ) {
+				$groups[$id]['links'][$fields['link']] = true;
+			}
+		}
+		ksort( $groups, SORT_STRING );
+		foreach ( $groups as &$group ) {
+			sort( $group['hashes'], SORT_STRING );
+			$representative = $group['hashes'][0];
+			foreach ( $group['hashes'] as $hash ) {
+				if ( $references[$hash]['page_count'] > $references[$representative]['page_count'] ) {
+					$representative = $hash;
+				}
+			}
+			$group['representative_hash'] = $representative;
+		}
+		unset( $group );
+		return $groups;
+	}
+
+	private static function sharedDocumentUrl( array $source, array $target ): bool {
+		if ( count( $source['links'] ) !== 1 || count( $target['links'] ) !== 1 ||
+			array_key_first( $source['links'] ) !== array_key_first( $target['links'] ) ) {
+			return false;
+		}
+		$url = array_key_first( $source['links'] );
+		$parts = parse_url( $url );
+		$path = trim( $parts['path'] ?? '', '/' );
+		if ( !in_array( strtolower( $parts['scheme'] ?? '' ), [ 'http', 'https' ], true ) ||
+			$path === '' || in_array( strtolower( basename( $path ) ),
+				[ 'index', 'index.html', 'index.htm', 'index.php', 'home', 'accueil' ], true ) ) {
+			return false;
+		}
+		return true;
+	}
+
 	/** Both source and target share these anchors because source is contained in target. */
 	private static function evidence( array $source, array $target, string $language ): ?string {
 		$fields = $source['fields'];
 		$date = $fields['date'] ?? '';
-		if ( !isset( $fields['authors'] ) ||
-			( !preg_match( '/^[1-9][0-9]{3}$/D', $date ) && ReferenceExtractor::dateKey( $date, $language ) === null ) ) {
-			return null;
-		}
 		$container = isset( $fields['article'] ) ? 'work' : 'publisher';
-		if ( isset( $fields[$container] ) ) {
+		if ( isset( $fields['authors'], $fields[$container] ) &&
+			( preg_match( '/^[1-9][0-9]{3}$/D', $date ) || ReferenceExtractor::dateKey( $date, $language ) !== null ) ) {
 			return 'shared_author_date_and_' . $container;
 		}
-		if ( count( $source['links'] ) === 1 && count( $target['links'] ) === 1 &&
-			array_key_first( $source['links'] ) === array_key_first( $target['links'] ) ) {
-			return 'shared_author_date_and_unique_observed_url';
+		// A missing author/date may be precisely the redundant variant.
+		// Require the same literal document title, at least one additional
+		// shared metadata field, and a single non-homepage URL on both sides.
+		// This is evidence for prioritizing suggestions, NOT a proof of
+		// edition identity or permission to rewrite historical citations.
+		if ( count( $fields ) >= 2 && self::sharedDocumentUrl( $source, $target ) ) {
+			return 'shared_title_metadata_and_unique_document_url';
 		}
 		return null;
+	}
+
+	/**
+	 * Classify one complete normalized primary-title block, never a partial
+	 * top-ten result list. Null indicates a deliberately unassessed block.
+	 * Callers using a preliminary subset may use the result only to decide
+	 * whether a complete lookup is worthwhile, not to hide suggestions.
+	 */
+	public static function classifyBlock( array $groups, string $language ): ?array {
+		if ( count( $groups ) > self::MAX_TITLE_BLOCK ) {
+			return null;
+		}
+		$ids = array_keys( $groups );
+		$loose = [];
+		foreach ( $groups as $id => $group ) {
+			$loose[$id] = array_map( [ ReferenceExtractor::class, 'normalize' ], $group['fields'] );
+		}
+		$pairs = 0;
+		$findings = [];
+		$supersets = [];
+		foreach ( $ids as $i => $left ) {
+			for ( $j = $i + 1; $j < count( $ids ); $j++ ) {
+				$right = $ids[$j];
+				$pairs++;
+				$a = $groups[$left]['fields'];
+				$b = $groups[$right]['fields'];
+				if ( count( $a ) < count( $b ) && self::contained( $a, $b ) ) {
+					$supersets[$left][] = $right;
+				} elseif ( count( $b ) < count( $a ) && self::contained( $b, $a ) ) {
+					$supersets[$right][] = $left;
+				}
+			}
+		}
+		foreach ( $supersets as $source => $targets ) {
+			$maximal = array_values( array_filter( $targets, static fn ( string $id ): bool => !isset( $supersets[$id] ) ) );
+			sort( $maximal, SORT_STRING );
+			$target = count( $maximal ) === 1 ? $maximal[0] : null;
+			$competitors = [];
+			$evidence = null;
+			if ( $target !== null ) {
+				foreach ( $ids as $peer ) {
+					if ( $peer !== $source && $peer !== $target &&
+						self::possiblyCompatible( $loose[$source], $loose[$peer] ) &&
+						!self::contained( $groups[$peer]['fields'], $groups[$target]['fields'] ) ) {
+						$competitors[] = $peer;
+					}
+				}
+				$evidence = self::evidence( $groups[$source], $groups[$target], $language );
+			}
+			$status = $target === null || $competitors ? 'ambiguous' :
+				( $evidence !== null ? 'strong_unique' : 'weak_unique' );
+			$findings[$source] = [
+				'source' => $source, 'status' => $status,
+				'maximal_targets' => $maximal, 'competing_groups' => $competitors,
+				'added_fields' => $target === null ? [] :
+					array_diff_key( $groups[$target]['fields'], $groups[$source]['fields'] ),
+				'evidence' => $evidence,
+			];
+		}
+		ksort( $findings, SORT_STRING );
+		return [ 'findings' => $findings, 'compared_pairs' => $pairs ];
+	}
+
+	public static function blocks( array $groups ): array {
+		$blocks = [];
+		foreach ( $groups as $id => $group ) {
+			$blocks[$group['block']][$id] = $group;
+		}
+		ksort( $blocks, SORT_STRING );
+		return $blocks;
 	}
 
 	/**
@@ -93,7 +225,6 @@ final class ReferenceCompatibility {
 			throw new RuntimeException( 'Expected a full DailyBibliographyAudit report without --previous.' );
 		}
 		$refs = [];
-		$groups = [];
 		$exactWithoutLink = [];
 		foreach ( $daily['references'] as $record ) {
 			$hash = $record['hash'] ?? null;
@@ -113,20 +244,8 @@ final class ReferenceCompatibility {
 			}
 			$refs[$hash] = [ 'hash' => $hash, 'fields' => $fields, 'page_count' => $record['page_count'] ];
 			$exactWithoutLink[self::key( array_diff_key( $fields, [ 'link' => true ] ) )] = true;
-			$comparison = self::comparisonFields( $fields, $language );
-			$kind = isset( $comparison['article'] ) ? 'article' : 'work';
-			$title = ReferenceExtractor::normalize( $comparison[$kind] ?? '' );
-			if ( $title === '' ) {
+			if ( str_ends_with( self::blockKey( $fields ), ':' ) ) {
 				throw new RuntimeException( 'Missing primary reference title.' );
-			}
-			$id = self::key( $comparison );
-			$groups[$id] ??= [
-				'fields' => $comparison, 'block' => $kind . ':' . $title,
-				'hashes' => [], 'links' => [],
-			];
-			$groups[$id]['hashes'][] = $hash;
-			if ( isset( $fields['link'] ) ) {
-				$groups[$id]['links'][$fields['link']] = true;
 			}
 		}
 		$inventory = $daily['current_hashes'];
@@ -140,86 +259,33 @@ final class ReferenceCompatibility {
 			throw new RuntimeException( 'Incomplete or inconsistent daily inventory.' );
 		}
 
-		ksort( $groups, SORT_STRING );
-		$blocks = [];
-		$loose = [];
+		$groups = self::groupRecords( $refs, $language );
+		$blocks = self::blocks( $groups );
 		$included = [];
-		foreach ( $groups as $id => &$group ) {
-			sort( $group['hashes'], SORT_STRING );
-			// Choose an observed representative; frequencies are per source
-			// identity, not additive across variants on the same page.
-			$representative = $group['hashes'][0];
-			foreach ( $group['hashes'] as $hash ) {
-				if ( $refs[$hash]['page_count'] > $refs[$representative]['page_count'] ) {
-					$representative = $hash;
-				}
-			}
-			$group['representative_hash'] = $representative;
-			$blocks[$group['block']][] = $id;
-			$loose[$id] = array_map( [ ReferenceExtractor::class, 'normalize' ], $group['fields'] );
+		foreach ( $groups as $id => $group ) {
 			if ( count( $group['hashes'] ) > 1 ) {
 				$included[$id] = true;
 			}
 		}
-		unset( $group );
 
 		$findings = [];
 		$oversized = [];
 		$counts = [ 'strong_unique' => 0, 'weak_unique' => 0, 'ambiguous' => 0 ];
 		$pairs = 0;
-		foreach ( $blocks as $block => $ids ) {
-			if ( count( $ids ) < 2 ) {
+		foreach ( $blocks as $block => $members ) {
+			if ( count( $members ) < 2 ) {
 				continue;
 			}
-			if ( count( $ids ) > self::MAX_TITLE_BLOCK ) {
-				$oversized[] = [ 'block' => $block, 'groups' => count( $ids ) ];
+			$classification = self::classifyBlock( $members, $language );
+			if ( $classification === null ) {
+				$oversized[] = [ 'block' => $block, 'groups' => count( $members ) ];
 				continue;
 			}
-			$supersets = [];
-			foreach ( $ids as $i => $left ) {
-				for ( $j = $i + 1; $j < count( $ids ); $j++ ) {
-					$right = $ids[$j];
-					$pairs++;
-					$a = $groups[$left]['fields'];
-					$b = $groups[$right]['fields'];
-					if ( count( $a ) < count( $b ) && self::contained( $a, $b ) ) {
-						$supersets[$left][] = $right;
-					} elseif ( count( $b ) < count( $a ) && self::contained( $b, $a ) ) {
-						$supersets[$right][] = $left;
-					}
-				}
-			}
-			foreach ( $supersets as $source => $targets ) {
-				$maximal = array_values( array_filter( $targets, static fn ( string $id ): bool => !isset( $supersets[$id] ) ) );
-				sort( $maximal, SORT_STRING );
-				$target = count( $maximal ) === 1 ? $maximal[0] : null;
-				$competitors = [];
-				$evidence = null;
-				if ( $target !== null ) {
-					// Even a single strict superset can be misleading: a
-					// compatible peer may omit a different field and point
-					// to another edition. Do not merge complementary peers
-					// by chaining through the incomplete source.
-					foreach ( $ids as $peer ) {
-						if ( $peer !== $source && $peer !== $target &&
-							self::possiblyCompatible( $loose[$source], $loose[$peer] ) &&
-							!self::contained( $groups[$peer]['fields'], $groups[$target]['fields'] ) ) {
-							$competitors[] = $peer;
-						}
-					}
-					$evidence = self::evidence( $groups[$source], $groups[$target], $language );
-				}
-				$status = $target === null || $competitors ? 'ambiguous' :
-					( $evidence !== null ? 'strong_unique' : 'weak_unique' );
-				$counts[$status]++;
-				$findings[$source] = [
-					'source' => $source, 'status' => $status,
-					'maximal_targets' => $maximal, 'competing_groups' => $competitors,
-					'added_fields' => $target === null ? [] :
-						array_diff_key( $groups[$target]['fields'], $groups[$source]['fields'] ),
-					'evidence' => $evidence,
-				];
-				foreach ( array_merge( [ $source ], $maximal, $competitors ) as $id ) {
+			$pairs += $classification['compared_pairs'];
+			foreach ( $classification['findings'] as $source => $finding ) {
+				$counts[$finding['status']]++;
+				$findings[$source] = $finding;
+				foreach ( array_merge( [ $source ], $finding['maximal_targets'], $finding['competing_groups'] ) as $id ) {
 					$included[$id] = true;
 				}
 			}
