@@ -66,7 +66,8 @@ def evaluate(cases, report):
 		for mode in MODES:
 			items = first[mode]['items']
 			entry[mode] = {'rank': rank(items, target), 'suggestions': len(items),
-				'candidate_ids': [v['page_id'] for v in items]}
+				'candidate_ids': [v['page_id'] for v in items],
+				'candidate_titles': [v.get('title') for v in items]}
 		details.append(entry)
 	metrics = {}
 	for mode in MODES:
@@ -89,10 +90,26 @@ def evaluate(cases, report):
 	}, details
 
 
+def review_lines(summary, details):
+	"""Show every candidate for manual review; non-target does not mean incorrect."""
+	yield f"=== {summary['wiki']} / seuil {summary['threshold']} ==="
+	for row in details:
+		yield f"\n{row['case_id']} : {row['query']}"
+		yield f"  Cible : {row['title']}"
+		hybrid = row['hybrid']
+		if not hybrid['candidate_ids']:
+			yield '  Aucune suggestion'
+		for i, (page_id, title) in enumerate(zip(hybrid['candidate_ids'], hybrid['candidate_titles'], strict=True), 1):
+			marker = ' [CIBLE]' if page_id == row['target'] else ''
+			yield f"  {i}. [{page_id}] {title if title is not None else '(titre indisponible)'}{marker}"
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument('--queries', type=Path, required=True)
-	parser.add_argument('--details', action='store_true', help='Print each evaluated paraphrase and its ranks.')
+	view = parser.add_mutually_exclusive_group()
+	view.add_argument('--details', action='store_true', help='Print each evaluated paraphrase and its ranks.')
+	view.add_argument('--review', action='store_true', help='Print suggestions and target titles for manual review.')
 	parser.add_argument('reports', type=Path, nargs='+')
 	args = parser.parse_args()
 	cases = json.loads(args.queries.read_text(encoding='utf-8'))
@@ -100,6 +117,9 @@ def main():
 		cases = cases['queries']
 	for path in args.reports:
 		summary, details = evaluate(cases, json.loads(path.read_text(encoding='utf-8')))
+		if args.review:
+			print('\n'.join(review_lines(summary, details)))
+			continue
 		print(json.dumps(summary, ensure_ascii=False))
 		if args.details:
 			for row in details:
