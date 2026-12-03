@@ -35,7 +35,7 @@ class PHPClientTest(unittest.TestCase):
 		self.assertEqual(proc.stderr, '')
 		return json.loads(proc.stdout)
 
-	def with_server(self, action, **kwargs):
+	def with_server(self, respond, **kwargs):
 		received, errors = [], []
 		with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
 			listener.bind(str(self.path))
@@ -48,7 +48,7 @@ class PHPClientTest(unittest.TestCase):
 						conn.settimeout(1)
 						with conn.makefile('rb') as stream:
 							received.append(json.loads(stream.readline()))
-						action(conn)
+						respond(conn)
 				except Exception as exc:
 					errors.append(exc)
 			thread = threading.Thread(target=serve)
