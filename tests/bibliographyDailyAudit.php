@@ -48,6 +48,14 @@ use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
 	check( $reappeared['statistics']['new_or_changed_findings'] > 0, 'Reintroduced findings reported again' );
 	rejects( static fn () => DailyAudit::report( $records, 'en-test', 'en', $first ),
 		'Baseline cannot cross wiki boundary' );
+	$partial = $ref( [ 'article' => 'Article complet', 'work' => 'Journal', 'date' => '2023-08-10',
+		'link' => 'https://example.test/article' ] );
+	$complete = $ref( $partial['fields'] + [ 'authors' => 'Ada Test' ] );
+	$next = DailyAudit::report( array_merge( $records, [ $partial, $complete ] ), 'fr-test', 'fr', $first );
+	same( 1, $next['statistics']['by_kind']['complementary_strong_unique']['new_or_changed'] ?? 0,
+		'New incomplete reference with strong document evidence is tracked daily' );
+	same( 0, DailyAudit::report( array_merge( $records, [ $partial, $complete ] ), 'fr-test', 'fr', $next )
+		['statistics']['new_or_changed_findings'], 'Complementary alerts follow existing daily delta semantics' );
 	$bad = $first;
 	$bad['current_hashes'][] = $bad['current_hashes'][0];
 	rejects( static fn () => DailyAudit::report( $records, 'fr-test', 'fr', $bad ),
