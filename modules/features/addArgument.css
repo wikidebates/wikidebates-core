@@ -429,7 +429,7 @@
 		flex-basis: auto;
 	}
 
-	.wk-addargument__actions {
+	.wk-addargument .wk-addargument__actions {
 		flex-direction: column-reverse;
 		align-items: stretch;
 		text-align: center;
