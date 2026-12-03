@@ -677,9 +677,6 @@
 				"wikidebates-rename-title-select-all",
 				"wikidebates-rename-title-deselect-all",
 				"wikidebates-rename-title-submit-count"
-			],
-			"dependencies": [
-				"mediawiki.message"
 			]
 		},
 		"ext.wikidebates.bibliography": {
@@ -690,8 +687,7 @@
 				"features/bibliography.css"
 			],
 			"dependencies": [
-				"mediawiki.api",
-				"mediawiki.message"
+				"mediawiki.api"
 			],
 			"messages": [
 				"wikidebates-bibliography-suggestions",
