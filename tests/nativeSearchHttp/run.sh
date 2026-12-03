@@ -1,0 +1,99 @@
+#!/bin/bash
+# Real HTTP and browser checks, only on a fresh disposable MediaWiki checkout.
+set -euo pipefail
+umask 077
+
+lang=${1:-}
+skin=${2:-}
+case "$lang" in fr|en) ;; *) exit 2 ;; esac
+case "$skin" in vector-2022|minerva) ;; *) exit 2 ;; esac
+source_root=$(cd "$(dirname "$0")/../.." && pwd)
+mw=$(realpath "${MW_INSTALL_PATH:?Set MW_INSTALL_PATH}")
+if [[ ${WD_NATIVE_SEARCH_DISPOSABLE:-} != 1 || -e "$mw/LocalSettings.php" ||
+	-L "$mw/LocalSettings.php" || ! -f "$mw/vendor/autoload.php" ||
+	! -f "$mw/maintenance/run.php" || -n ${MW_CONFIG_FILE:-} ]]; then
+	echo 'A disposable MediaWiki checkout without existing settings is required.' >&2
+	exit 2
+fi
+if php -r '$s = @fsockopen("127.0.0.1", 8767, $e, $m, 0.1); exit($s ? 0 : 1);'; then
+	echo 'Disposable HTTP port is occupied.' >&2
+	exit 2
+fi
+lab=$(mktemp -d "${TMPDIR:-/tmp}/wd-native-search-http.XXXXXX")
+server_pid=''
+cleanup() {
+	if [[ -n "$server_pid" ]]; then
+		kill "$server_pid" 2>/dev/null || true
+		wait "$server_pid" 2>/dev/null || true
+	fi
+	rm -rf -- "$lab"
+}
+trap cleanup EXIT
+printf '%s' native-search-http > "$lab/.disposable"
+export WD_NATIVE_SEARCH_LAB="$lab" WD_NATIVE_SEARCH_SKIN="$skin" WD_NATIVE_SEARCH_LANGUAGE="$lang"
+export WD_NATIVE_SEARCH_MANIFEST="$source_root/extension.json"
+cd "$mw"
+php maintenance/run.php install --confpath "$lab" --dbtype sqlite --dbpath "$lab" \
+	--dbname wd_native_search_lab --server http://127.0.0.1:8767 --scriptpath '' --lang "$lang" \
+	--pass 'Disposable-search-lab-only-2026!' 'Disposable native search lab' Admin
+export MW_CONFIG_FILE="$lab/LocalSettings.php"
+cat >> "$MW_CONFIG_FILE" <<'PHP'
+$wgArticlePath = '/index.php?title=$1';
+$wgMainCacheType = CACHE_NONE;
+$wgMessageCacheType = CACHE_NONE;
+$wgParserCacheType = CACHE_NONE;
+$wgJobRunRate = 0;
+$wgUseFileCache = false;
+$wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
+if ( $wgDefaultSkin === 'minerva' ) {
+	wfLoadExtension( 'MobileFrontend' );
+	wfLoadSkin( 'MinervaNeue' );
+} else {
+	wfLoadSkin( 'Vector' );
+}
+wfLoadExtension( 'Wikidebates', getenv( 'WD_NATIVE_SEARCH_MANIFEST' ) );
+$wgWikidebatesReadingFragments = false;
+$wgWikidebatesReadingCacheDirectory = false;
+$wgWikidebatesCachePreparationDirectory = false;
+$wgWikidebatesNativeSearchEnabled = is_file( getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/enabled' );
+$wgWikidebatesNativeSearchResultsEnabled = $wgWikidebatesNativeSearchEnabled;
+$wgWikidebatesNativeSearchArgumentRankingV2Enabled = $wgWikidebatesNativeSearchEnabled;
+$wgShowExceptionDetails = true;
+PHP
+php maintenance/run.php update --quick
+if [[ "$lang" == fr ]]; then
+	debate='D\303\251bat'
+	category='D\303\251bats'
+	debate=$(printf '%b' "$debate")
+	category=$(printf '%b' "$category")
+else
+	debate=Debate
+	category=Debates
+fi
+save() {
+	printf '%s\n' "$2" | php maintenance/run.php edit --createonly "$1"
+}
+save "Template:$debate" "<includeonly>[[Category:$category]]</includeonly>"
+save 'Template:Argument' '<includeonly>[[Category:Arguments]]</includeonly>'
+save 'Zebralab topic debate' "{{$debate}}"
+save 'Zebralab topic argument' '{{Argument}}'
+save 'Zebralab topic ordinary' 'An ordinary page, not an argument or debate.'
+save 'Zebralab alias' '#REDIRECT [[Zebralab topic debate]]'
+save 'Zebralab fallback page' 'Native search fallback fixture.'
+save 'Zebralab home' 'Disposable browser fixture.'
+php maintenance/run.php runJobs --maxjobs 1000
+php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
+server_pid=$!
+ready=0
+for attempt in {1..60}; do
+	if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+	if curl --silent --fail --max-time 2 'http://127.0.0.1:8767/index.php?title=Zebralab_home' >/dev/null; then
+		ready=1
+		break
+	fi
+	sleep 0.25
+done
+if [[ $ready != 1 ]] || ! node "$source_root/tests/nativeSearchHttp/browser.cjs"; then
+	tail -n 100 "$lab/http.log" >&2
+	exit 1
+fi
