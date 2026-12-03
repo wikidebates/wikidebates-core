@@ -507,6 +507,8 @@
 	"wikidebates-native-search-debates": "Heading of the debate result group.",
 	"wikidebates-native-search-arguments": "Heading of the argument result group.",
 	"wikidebates-native-search-selection-note": "Explanation that the native results remain on the same page during the pilot.",
+	"wikidebates-native-search-debate-item": "Short type label displayed under a debate autocomplete suggestion.",
+	"wikidebates-native-search-argument-item": "Short type label displayed under an argument autocomplete suggestion.",
 	"wikidebates-native-search-disabled": "Error returned by the grouped autocomplete API when the optional native-search pilot is disabled.",
 	"wikidebates-search-related": "Heading for the related keyword links."
 }

@@ -507,6 +507,8 @@
 	"wikidebates-native-search-debates": "Debates",
 	"wikidebates-native-search-arguments": "Arguments",
 	"wikidebates-native-search-selection-note": "This selection supplements the usual MediaWiki results, which remain on this page.",
+	"wikidebates-native-search-debate-item": "Debate",
+	"wikidebates-native-search-argument-item": "Argument",
 	"wikidebates-native-search-disabled": "Native Wikidebates search suggestions are disabled.",
 	"wikidebates-search-related": "Related keywords"
 }

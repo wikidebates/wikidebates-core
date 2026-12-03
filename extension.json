@@ -73,6 +73,18 @@
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.nativeSearch.client": {
+			"packageFiles": [
+				"search/client.js"
+			],
+			"dependencies": [
+				"mediawiki.api"
+			],
+			"messages": [
+				"wikidebates-native-search-debate-item",
+				"wikidebates-native-search-argument-item"
+			]
+		},
 		"ext.wikidebates.nativeSearch.results": {
 			"scripts": [
 				"search/results.js"
