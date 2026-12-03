@@ -142,10 +142,19 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				const search = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
 				const input = await page.locator( '.wk-addargument__input input' ).boundingBox();
 				const next = await page.locator( '#wk-addargument-create' ).boundingBox();
-				assert.ok( Math.abs( search.width - next.width ) < 1, 'Search and Continue have matching widths' );
-				assert.ok( search.height >= 44 && next.height >= 44 && input.height >= 44, 'Main controls use the large interaction size' );
-				assert.ok( Math.abs( search.width - ( width <= 600 ? input.width : 128 ) ) < 1,
-					'Generous desktop width and full-width mobile controls' );
+				assert.ok( next.height >= 44, 'Continue retains its large interaction size' );
+				if ( width <= 600 ) {
+					assert.ok( search.height >= 44 && input.height >= 44, 'Mobile search retains its touch targets' );
+					assert.ok( Math.abs( search.width - input.width ) < 1 && Math.abs( next.width - input.width ) < 1,
+						'Search, input and Continue remain full width on mobile' );
+				} else {
+					assert.ok( Math.abs( next.width - 128 ) < 1, 'Continue retains its current desktop width' );
+					assert.ok( search.width < next.width, 'Search is no longer forced to the large Continue width' );
+					assert.ok( search.height >= 32 && input.height >= 32 && search.height < 44 && input.height < 44,
+						'Search and its input return to their compact desktop size' );
+					assert.equal( await page.locator( '.wk-addargument__search-row > .wk-addargument__button' ).evaluate(
+						el => getComputedStyle( el ).flexBasis ), 'auto', 'Search uses its intrinsic width' );
+				}
 				assert.ok( Math.abs( width <= 600 ?
 					search.y - ( input.y + input.height ) :
 					search.x - ( input.x + input.width ) ) < 1, 'Search touches the input' );
