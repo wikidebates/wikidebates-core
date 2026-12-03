@@ -9,6 +9,7 @@ import numpy as np
 
 from index import DIMENSION, Index
 from server import Server
+from debate_index import Entry, Snapshot, MODES
 
 
 def unit(axis):
@@ -100,6 +101,31 @@ class SocketTest(unittest.TestCase):
 			self.release.set()
 			worker.join()
 		self.assertEqual(result[0]['candidates'][0]['page_id'], 1)
+
+	def test_debates_opt_in_and_shared_inference(self):
+		payload = {'version': 1, 'action': 'debate-search', 'wiki': 'fr', 'title': 'test', 'limit': 5}
+		query = lambda: self.request(json.dumps(payload).encode() + b'\n')
+		health = lambda: self.request(b'{"version":1,"action":"debate-health"}\n')
+		self.assertFalse(health()['enabled'])
+		self.assertEqual(query()['error'], 'unavailable')
+		self.server.debates_enabled = True
+		self.assertEqual(health()['pages'], {'fr': None, 'en': None})
+		self.assertEqual(query()['error'], 'unavailable')
+		self.server.debate_indexes = {'fr': Snapshot({4: Entry(9, 'Debate', 'Debate', (unit(0), unit(1), unit(0)))})}
+		self.assertEqual(health()['pages'], {'fr': 1, 'en': None})
+		result = query()
+		self.assertEqual(tuple(result['results']), MODES)
+		for items in result['results'].values():
+			self.assertEqual(items[0]['page_id'], 4)
+			self.assertEqual(items[0]['revision_id'], 9)
+		self.assertEqual(self.search()['candidates'][0]['page_id'], 1)
+		self.assertEqual(self.request(b'{"version":1,"action":"health"}\n')['pages'], {'fr': 1, 'en': 1})
+		with self.server.inference:
+			self.assertEqual(query()['error'], 'busy')
+		payload['wiki'] = 'en'
+		self.assertEqual(query()['error'], 'unavailable')
+		payload['limit'] = 11
+		self.assertEqual(query()['error'], 'invalid_request')
 
 	def test_expired_inference(self):
 		self.assertIsNone(self.search('slow'))

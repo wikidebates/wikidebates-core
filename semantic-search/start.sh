@@ -11,6 +11,13 @@ if [ ! -d "$BASE/run" ] || [ ! -f "$BASE/state/index.sqlite3" ]; then
 	exit 1
 fi
 
+# Explicit opt-in; the existing duplicate service keeps its normal behavior.
+case "${WD_SEMANTIC_DEBATES:-0}" in
+	0) set -- ;;
+	1) set -- --debates ;;
+	*) printf '%s\n' 'WD_SEMANTIC_DEBATES must be 0 or 1.' >&2; exit 2 ;;
+esac
+
 # Keep the outer lock while the daemon runs. Status 0 for an existing launcher.
 exec flock -n -E 0 "$BASE/run/launch.lock" \
-	"$PYTHON" -u "$SOURCE/service.py" --base "$BASE" serve
+	"$PYTHON" -u "$SOURCE/service.py" --base "$BASE" serve "$@"

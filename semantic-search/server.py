@@ -81,10 +81,12 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 	request_queue_size = 8
 	timeout = 0.2
 
-	def __init__(self, path, indexes, encode):
+	def __init__(self, path, indexes, encode, debates_enabled=False):
 		if set(indexes) != set(WIKIS):
 			raise ValueError('both wiki indexes required')
 		self.indexes = dict(indexes)
+		self.debates_enabled = debates_enabled
+		self.debate_indexes = {}
 		self.encode = encode
 		self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 		self.inference = threading.Lock()
@@ -124,7 +126,14 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			return {'ok': True, 'version': VERSION, 'pages': {
 				wiki: len(index.ids) for wiki, index in self.indexes.items()
 			}, 'inference_busy': self.inference.locked()}
-		if action != 'search' or set(request) != {'version', 'action', 'wiki', 'title', 'limit'}:
+		if action == 'debate-health':
+			if set(request) != {'version', 'action'}:
+				raise ProtocolError
+			indexes = self.debate_indexes
+			return {'ok': True, 'version': VERSION, 'enabled': self.debates_enabled,
+				'pages': {wiki: len(indexes[wiki].entries) if wiki in indexes else None for wiki in WIKIS},
+				'inference_busy': self.inference.locked()}
+		if action not in ('search', 'debate-search') or set(request) != {'version', 'action', 'wiki', 'title', 'limit'}:
 			raise ProtocolError
 		wiki, title, limit = request['wiki'], request['title'], request['limit']
 		if not isinstance(wiki, str) or wiki not in self.indexes or not isinstance(title, str):
@@ -133,8 +142,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			valid_title = bool(title.strip()) and len(title.encode('utf-8')) <= 255 and '\x00' not in title
 		except UnicodeError:
 			raise ProtocolError from None
-		if not valid_title or type(limit) is not int or not 1 <= limit <= 30:
+		if not valid_title or type(limit) is not int or not 1 <= limit <= (10 if action == 'debate-search' else 30):
 			raise ProtocolError
+		snapshot = None
+		if action == 'debate-search':
+			snapshot = self.debate_indexes.get(wiki) if self.debates_enabled else None
+			if snapshot is None:
+				return response('unavailable')
 		if time.monotonic() >= deadline:
 			return response('timeout')
 		if not self.inference.acquire(blocking=False):
@@ -143,12 +157,14 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			vector = self.encode(title)
 			if time.monotonic() >= deadline:
 				return response('timeout')
+			if snapshot is not None:
+				return {'ok': True, 'results': snapshot.search(vector, limit)}
 			return {'ok': True, 'candidates': self.indexes[wiki].search(vector, limit)}
 		finally:
 			self.inference.release()
 
 
-def run(runtime, load, reconcile=None):
+def run(runtime, load, reconcile=None, debates_enabled=False):
 	"""Run in foreground, with a lifetime lock; load() returns (indexes, encode)."""
 	runtime = Path(runtime)
 	runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -177,7 +193,7 @@ def run(runtime, load, reconcile=None):
 			previous[sig] = signal.signal(sig, lambda *_: stopping.set())
 		old_umask = os.umask(0o077)
 		try:
-			with Server(path, indexes, encode) as server:
+			with Server(path, indexes, encode, debates_enabled) as server:
 				path.chmod(0o600)
 				worker = None
 				if reconcile is not None:
