@@ -20,13 +20,18 @@
 	let requestValue = '';
 	let generation = 0;
 	let composing = false;
+	// A Continue click may adopt a running search. Any changed title,
+	// attachment or composition cancels the queued handoff.
+	let continuePending = false;
 	// Avoid repeating requests and DOM writes for edits that do not change
 	// the trimmed query (for example a trailing space).
 	let lastValue = input.value.trim();
 
 	function stop() {
 		generation++;
+		continuePending = false;
 		clearTimeout( timer );
+		timer = null;
 		if ( request ) {
 			request.abort();
 			request = null;
@@ -142,21 +147,37 @@
 		return list;
 	}
 
-	function search( manual = false ) {
+	function finishSearch( value, data ) {
+		const proceed = continuePending;
+		continuePending = false;
+		if ( data ) {
+			render( data, value );
+		} else {
+			status( 'search-failed' );
+		}
+		// Newly discovered suggestions must be reviewed before a second
+		// click. On an API failure, let the native GET retry the search;
+		// its fresh exact-title and creation checks are always authoritative.
+		if ( proceed && create && !composing && input.value.trim() === value &&
+			( !data || ( data.status === 'missing' && !data.similar.length &&
+				!( data.additionalSimilar || [] ).length ) ) ) {
+			form.requestSubmit( create );
+		}
+	}
+
+	function search( immediate = false ) {
 		const value = input.value.trim();
-		if ( !manual && value === lastValue ) {
+		if ( !immediate && value === lastValue ) {
 			return;
 		}
 		lastValue = value;
-		// An explicit search can skip the debounce or refresh a completed result,
-		// but must not duplicate a request already running for the same title.
-		if ( manual && request && requestValue === value ) {
+		// Adopt the current request instead of issuing a competing inference.
+		if ( immediate && request && requestValue === value ) {
+			continuePending = true;
 			return;
 		}
 		stop();
-		if ( manual ) {
-			cache.delete( value );
-		}
+		continuePending = immediate;
 		if ( reviewed ) {
 			reviewed.value = '';
 		}
@@ -166,18 +187,19 @@
 		}
 		// Never leave actionable candidates from the previous title visible.
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
-		if ( composing || !value || ( !manual && ( value.length < 15 || words.length < 3 ) ) ) {
+		if ( composing || !value || ( !immediate && ( value.length < 15 || words.length < 3 ) ) ) {
 			status( 'idle' );
 			return;
 		}
 		const cached = cache.get( value );
 		if ( cached && cached.expires > Date.now() ) {
-			render( cached.data, value );
+			finishSearch( value, cached.data );
 			return;
 		}
 		cache.delete( value );
 		const current = generation;
 		const run = () => {
+			timer = null;
 			status( 'searching' );
 			requestValue = value;
 			request = api.get( {
@@ -192,9 +214,14 @@
 					return;
 				}
 				request = null;
-				const data = response.wikidebatesargumentcandidates;
-				if ( !data || !Array.isArray( data.similar ) ) {
-					status( 'search-failed' );
+				if ( input.value.trim() !== value ) {
+					search();
+					return;
+				}
+				const data = response && response.wikidebatesargumentcandidates;
+				if ( !data || !Array.isArray( data.similar ) ||
+					![ 'missing', 'exact', 'occupied', 'invalid-title' ].includes( data.status ) ) {
+					finishSearch( value, null );
 					return;
 				}
 				if ( data.searchAvailable && data.cacheable !== false ) {
@@ -204,15 +231,19 @@
 					// Limit stale suggestions after a change to the live argument index.
 					cache.set( value, { data: data, expires: Date.now() + 60000 } );
 				}
-				render( data, value );
+				finishSearch( value, data );
 			} ).fail( () => {
 				if ( current === generation ) {
 					request = null;
-					status( 'search-failed' );
+					if ( input.value.trim() !== value ) {
+						search();
+						return;
+					}
+					finishSearch( value, null );
 				}
 			} );
 		};
-		if ( manual ) {
+		if ( immediate ) {
 			run();
 		} else {
 			// Remove stale actions immediately, but show loading only during
@@ -221,9 +252,8 @@
 			timer = setTimeout( run, 700 );
 		}
 	}
-	if ( !input.value.trim() ) {
-		setCreateDisabled( true );
-	}
+	setCreateDisabled( !lastValue ||
+		[ 'exact', 'self', 'occupied', 'invalid-title' ].includes( form.dataset.state ) );
 	input.addEventListener( 'compositionstart', () => {
 		composing = true;
 		stop();
@@ -239,14 +269,16 @@
 		search();
 	} );
 	input.addEventListener( 'input', () => search() );
-	// Keep the native GET creation handoff and POST attachment untouched.
-	// Without JS the search button still performs the original GET request.
+	// Continue and Enter share the same intent. A reviewed result uses
+	// the native GET handoff; an unreviewed title starts or adopts a search.
 	form.addEventListener( 'submit', ( event ) => {
-		if ( composing ) {
+		const value = input.value.trim();
+		if ( composing || !value || ( value === lastValue && create && create.disabled ) ) {
 			event.preventDefault();
 			return;
 		}
-		if ( create && event.submitter === create ) {
+		if ( value === lastValue && ( ( reviewed && reviewed.value === value ) ||
+			form.dataset.state === 'search-failed' ) ) {
 			stop();
 			return;
 		}

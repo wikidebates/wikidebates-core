@@ -445,7 +445,6 @@
 	"wikidebates-addargument-relation-objection": "This argument will be an objection to: $1.",
 	"wikidebates-addargument-title": "Argument title",
 	"wikidebates-addargument-invalid-context": "The creation context is missing, invalid or not editable.",
-	"wikidebates-addargument-search": "Search",
 	"wikidebates-addargument-searching": "Searching…",
 	"wikidebates-addargument-no-results": "No similar arguments found.",
 	"wikidebates-addargument-search-failed": "Search is temporarily unavailable.",

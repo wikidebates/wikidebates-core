@@ -145,8 +145,10 @@ function verifyFailedCreation( string $lang, array $editor ): void {
 		$xpath = document( $recovery['body'] );
 		ensure( $recovery['status'] === 200 && $xpath->query( $warning )->length === 1 &&
 			$xpath->query( $warning . '//a' )->length === 1, 'Actual editor sees the warning and saved argument link: ' . $skin );
-		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-			'Recovery cannot recreate the saved page' );
+		$recoveryFields = formFields( $xpath, 'wk-addargument-form' );
+		$blocked = request( $recoveryFields + [ 'useskin' => $skin ], $mobile, $editor );
+		ensure( $blocked['status'] === 200 && document( $blocked['body'] )->query( '//form[@id="pfForm"]' )->length === 0,
+			'Recovery cannot recreate the saved page, even without JavaScript' );
 		$selection = $child['pageid'] . ':' . $child['revid'];
 		$button = $xpath->query( '//button[@form="wk-addargument-attach" and @value="' . $selection . '"]' );
 		ensure( $button->length === 1, 'Recovery offers the actual saved child for native attachment' );
@@ -496,7 +498,7 @@ try {
 		ensure( $continue !== null && $continue->textContent === ( $lang === 'fr' ? 'Continuer' : 'Continue' ),
 			'The normal handoff button is labeled Continue: ' . $skinName );
 		ensure( $xpath->query( '//button[@id="wk-addargument-create"]/parent::*[contains(@class,"oo-ui-flaggedElement-primary") and contains(@class,"oo-ui-flaggedElement-progressive")]' )->length === 1,
-			'Continue has the native primary progressive OOUI flags even while disabled: ' . $skinName );
+			'Continue has the native primary progressive OOUI flags: ' . $skinName );
 		$expectedHeading = $lang === 'fr' ? 'Entrez le titre de votre argument' : 'Enter the title of your argument';
 		ensure( str_contains( $xpath->query( '//h1' )->item( 0 )->textContent, $expectedHeading ),
 			'Visible special-page heading is localized independently of its route: ' . $skinName );
@@ -536,8 +538,20 @@ try {
 		$buttons = $xpath->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );
-		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-			'Creation is disabled for an exact match: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1 &&
+			$idleXpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1,
+			'Continue is the only submit action in the title form: ' . $skinName );
+		$fields = formFields( $xpath, 'wk-addargument-form' );
+		ensure( ( $fields['intent'] ?? '' ) === 'create' &&
+			!$xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+			'Without JS Continue stays usable when a blocked title is edited: ' . $skinName );
+		$blocked = request( $fields + [ 'useskin' => $skinName ], $mobile, $editor );
+		ensure( $blocked['status'] === 200 &&
+			document( $blocked['body'] )->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
+			'The same exact title cannot hand off even with a reviewed marker: ' . $skinName );
+		$fields['q'] = 'Zygomorphic quetzal ' . $skinName;
+		$changed = redirectParams( request( $fields + [ 'useskin' => $skinName ], $mobile, $editor ) );
+		ensure( ( $changed['target'] ?? '' ) === $fields['q'], 'Editing a blocked title allows a fresh native handoff: ' . $skinName );
 	}
 	$post = formFields( $xpath, 'wk-addargument-attach' ) + [ 'child' => $selection ];
 	$invalid = $post;
