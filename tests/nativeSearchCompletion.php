@@ -483,6 +483,14 @@ namespace {
 	$services->nativeFailure = false;
 	echo "OK: experimental argument ranking, strict completion, conditional semantic floors and fallbacks\n";
 
+	// New ranking remains explicitly opt-in for web requests.
+	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
+	foreach ( [ 'WikidebatesNativeSearchArgumentRankingV2Enabled', 'WikidebatesNativeSearchResultsEnabled',
+		'WikidebatesNativeSearchSemanticArgumentsEnabled', 'WikidebatesNativeSearchSemanticDebatesEnabled',
+		'WikidebatesNativeSearchEnabled' ] as $flag ) {
+		same( false, $manifest['config'][$flag]['value'], 'Search feature must remain opt-in: ' . $flag );
+	}
+
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
 		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>
 		NativeSearchResults::eligible( $method, $profile, $ns, $prefix, $params, $query );

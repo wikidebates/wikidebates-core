@@ -46,7 +46,9 @@ final class NativeSearchResults {
 					$client = new SemanticSearchClient( $socket, $timeout );
 				}
 			}
-			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client, $argumentsEnabled, $debatesEnabled );
+			$rankingV2 = (bool)$config->get( 'WikidebatesNativeSearchArgumentRankingV2Enabled' );
+			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client,
+				$argumentsEnabled, $debatesEnabled, null, $rankingV2 );
 			if ( $result['status'] !== 'ok' || ( !$result['debates'] && !$result['arguments'] ) ) {
 				return;
 			}

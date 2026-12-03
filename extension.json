@@ -756,6 +756,10 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
+			"value": false,
+			"description": "Select the evaluated V2 argument ranking for the optional grouped first-page search panel, including bounded verified completion and without the V1 parent bonus. Independent of semantic service availability; disabled by default."
+		},
 		"WikidebatesNativeSearchSemanticArgumentsEnabled": {
 			"value": false,
 			"description": "Enrich the optional grouped full-search arguments using the existing title-vector index and bounded direct-debate context. Does not change duplicate detection."
