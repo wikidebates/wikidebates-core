@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from evaluate_hybrid import evaluate
+from evaluate_hybrid import evaluate, review_lines
 
 
 def fixture():
@@ -58,6 +58,18 @@ class EvaluateTest(unittest.TestCase):
 			mutate(changed)
 			with self.assertRaises(ValueError):
 				evaluate(cases, changed)
+
+	def test_review_distinguishes_target_from_unjudged_candidates(self):
+		cases, report = fixture()
+		for row in report['rows']:
+			for item in row['hybrid']['items']:
+				item['title'] = 'Original' if item['page_id'] == 42 else 'Another argument'
+		summary, details = evaluate(cases, report)
+		review = '\n'.join(review_lines(summary, details))
+		self.assertIn('Cible : Original', review)
+		self.assertIn('[7] Another argument', review)
+		self.assertIn('[42] Original [CIBLE]', review)
+		self.assertEqual(review.count('[CIBLE]'), 1)
 
 	def test_no_guessing_labels(self):
 		cases, report = fixture()
