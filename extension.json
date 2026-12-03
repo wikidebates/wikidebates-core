@@ -738,6 +738,18 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesSemanticSearchSocket": {
+			"value": false,
+			"description": "Private absolute Unix socket of the optional local E5 candidate service. False disables semantic search."
+		},
+		"WikidebatesSemanticSearchTimeoutMs": {
+			"value": 150,
+			"description": "Total PHP transport deadline in milliseconds for the supplementary search."
+		},
+		"WikidebatesSemanticSearchMinScore": {
+			"value": 0.9,
+			"description": "Experimental minimum E5 cosine similarity for suggestions, not a probability of equivalence."
+		},
 		"WikidebatesReadingArgumentCategory": {
 			"value": null,
 			"description": "Optional site-specific argument category name (without namespace). When unset, use the content-language wikidebates-reading-argument-category message."
