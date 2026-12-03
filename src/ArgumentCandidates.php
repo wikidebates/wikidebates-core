@@ -228,7 +228,13 @@ final class ArgumentCandidates {
 		return $score >= self::MIN_TITLE_SCORE ? $score : 0.0;
 	}
 
-	public static function find( IContextSource $context, string $query, array $parent ): array {
+	/**
+	 * Explicit settings are only for internal callers such as the CLI comparison.
+	 * The web API and special page always use the site's configuration.
+	 */
+	public static function find(
+		IContextSource $context, string $query, array $parent, ?array $settings = null
+	): array {
 		$result = self::exact( $context, $query, $parent );
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
@@ -236,12 +242,17 @@ final class ArgumentCandidates {
 		$result = self::findLexical( $context, $query, $parent, $result );
 		$services = MediaWikiServices::getInstance();
 		$config = $services->getMainConfig();
-		$socket = $config->get( 'WikidebatesSemanticSearchSocket' );
+		$socket = $settings === null
+			? $config->get( 'WikidebatesSemanticSearchSocket' ) : $settings['socket'];
 		if ( $socket === false || $socket === '' ) {
 			return $result;
 		}
 		try {
-			$semantic = self::findSemantic( $context, $query, $parent, $socket );
+			$timeout = $settings === null
+				? $config->get( 'WikidebatesSemanticSearchTimeoutMs' ) : $settings['timeout'];
+			$minimum = $settings === null
+				? $config->get( 'WikidebatesSemanticSearchMinScore' ) : $settings['minimum'];
+			$semantic = self::findSemantic( $context, $query, $parent, $socket, $timeout, $minimum );
 		} catch ( \Throwable ) {
 			// A supplementary, local service must never prevent lexical search.
 			$semantic = null;
@@ -265,13 +276,10 @@ final class ArgumentCandidates {
 
 	/** Null means the supplementary search was unavailable; [] means no validated hits. */
 	private static function findSemantic(
-		IContextSource $context, string $query, array $parent, mixed $socket
+		IContextSource $context, string $query, array $parent, mixed $socket, mixed $timeout, mixed $minimum
 	): ?array {
 		$services = MediaWikiServices::getInstance();
-		$config = $services->getMainConfig();
 		$language = $services->getContentLanguage()->getCode();
-		$timeout = $config->get( 'WikidebatesSemanticSearchTimeoutMs' );
-		$minimum = $config->get( 'WikidebatesSemanticSearchMinScore' );
 		if ( !is_string( $socket ) || !is_int( $timeout ) ||
 			( !is_int( $minimum ) && !is_float( $minimum ) ) ||
 			!is_finite( (float)$minimum ) || $minimum < -1 || $minimum > 1 ) {
