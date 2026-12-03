@@ -80,7 +80,11 @@ def workers(php, path, concurrency, count, interval, timeout):
 		for p in procs:
 			if p.poll() is None:
 				p.kill()
-			p.communicate()
+				p.communicate()
+			else:
+				for stream in (p.stdin, p.stdout, p.stderr):
+					if stream is not None and not stream.closed:
+						stream.close()
 
 
 def report(rows, seconds):
