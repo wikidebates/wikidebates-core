@@ -43,6 +43,7 @@ class Metrics:
 	def __init__(self, shadow=False, clock=time.monotonic):
 		self.clock = clock
 		self.started = clock()
+		self.instance_id = os.urandom(16).hex()
 		self.lock = threading.Lock()
 		self.secret = os.urandom(32) if shadow else None
 		self.transport = dict.fromkeys(TRANSPORT, 0)
@@ -113,6 +114,7 @@ class Metrics:
 					'shadow': data['shadow'].copy() | {'entries': len(data['keys'])},
 				}
 			return {
+				'instance_id': self.instance_id,
 				'uptime_s': round(now - self.started, 3),
 				'bucket_upper_ms': list(BOUNDS_MS),
 				'transport': self.transport.copy(), 'wikis': wikis,
