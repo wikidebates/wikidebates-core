@@ -8,6 +8,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 require __DIR__ . '/mediawikiEnvironment.php';
 
+use MediaWiki\Api\ApiMain;
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
@@ -15,6 +16,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
 use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
 use MediaWiki\WikiMap\WikiMap;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Request\FauxRequest;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -60,6 +62,36 @@ same( $expected, ReferenceIndex::search( 'emile suic', 'work', $user ),
 	'Automatic post-save indexing, accent-insensitive search and cross-page deduplication' );
 same( [], ReferenceIndex::search( 'SECRET TEST', 'work', $user ), 'Quote contents never searchable' );
 same( [], ReferenceIndex::search( 'Le Suicide', 'article', $user ), 'Work-only result is not an article' );
+
+// Exercise the real registered API module, not only its underlying index.
+$apiSearch = static function ( array $params ): array {
+	$api = new ApiMain( new FauxRequest( $params + [
+		'action' => 'wikidebatesbibliography', 'format' => 'json', 'formatversion' => 2,
+	] ) );
+	$api->execute();
+	return $api->getResult()->getResultData(
+		[ 'wikidebatesbibliography', 'results' ], [ 'Strip' => 'all' ]
+	);
+};
+same( $expected, $apiSearch( [ 'q' => 'Le Suicide', 'field' => 'work' ] ),
+	'Registered bibliography API returns suggestions' );
+same( $expected, $apiSearch( [ 'q' => 'Le Suicide' ] ),
+	'Registered bibliography API defaults to work' );
+same( [], $apiSearch( [ 'q' => 'Le Suicide', 'field' => 'article' ] ),
+	'Registered bibliography API returns an empty article list' );
+
+// Check real ResourceLoader registrations so an unknown dependency cannot
+// silently prevent the JavaScript from ever reaching the browser.
+$loader = $services->getResourceLoader();
+foreach ( [ 'ext.wikidebates.bibliography', 'ext.wikidebates.argumentRename' ] as $name ) {
+	$module = $loader->getModule( $name );
+	check( $module !== null, 'Registered ResourceLoader module: ' . $name );
+	foreach ( $module->getDependencies() as $dependency ) {
+		check( $loader->isModuleRegistered( $dependency ), 'Registered dependency: ' . $name . ' -> ' . $dependency );
+	}
+}
+echo "OK: $language registered bibliography API and ResourceLoader dependencies\n";
+
 
 $second = $save( $secondTitle, str_replace( '1960', '1990', $quote ) );
 $editions = array_column( ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'date' );
