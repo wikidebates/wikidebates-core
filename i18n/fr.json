@@ -503,5 +503,6 @@
 	"wikidebates-search-debates-theme-tooltip": "Voir les débats sur ce thème",
 	"wikidebates-search-arguments-theme-tooltip": "Voir les arguments sur ce thème",
 	"wikidebates-search-keyword-tooltip": "Rechercher les pages sur ce thème",
+	"wikidebates-native-search-disabled": "Les suggestions de recherche Wikidébats sont désactivées.",
 	"wikidebates-search-related": "Mots-clés connexes"
 }

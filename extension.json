@@ -738,6 +738,10 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchEnabled": {
+			"value": false,
+			"description": "Enable the optional grouped autocomplete API. Native search and duplicate detection are unchanged."
+		},
 		"WikidebatesSemanticSearchSocket": {
 			"value": false,
 			"description": "Private absolute Unix socket of the optional local E5 candidate service. False disables semantic search."
@@ -768,6 +772,7 @@
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
+		"wikidebatesgroupedcompletion": "MediaWiki\\Extension\\Wikidebates\\Search\\ApiGroupedCompletion",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",
 		"wikidebatesbibliography": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\ApiReferenceSearch"
 	},
