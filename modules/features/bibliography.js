@@ -350,7 +350,7 @@
 		select2Searches.set( widget, state );
 		widget.options.set( 'templateResult', ( item, container ) => {
 			if ( !item.wkReference ) {
-				return nativeTemplate( item, container );
+				return typeof nativeTemplate === 'function' ? nativeTemplate( item, container ) : item.text;
 			}
 			const label = doc.createElement( 'span' );
 			label.className = 'wk-bibliography-select2-result';
@@ -365,7 +365,7 @@
 			const current = () => state.serial === serial && node.isConnected &&
 				$( node ).data( 'select2' ) === widget && widget.isOpen() && !!fieldInfo( node );
 			const max = Number( widget.options.get( 'maximumSelectionLength' ) ) || 0;
-			const separators = widget.options.get( 'tokenSeparators' ) || [];
+			const separators = Array.from( widget.options.get( 'tokenSeparators' ) || [] );
 			// Preserve the native token separator and maximum-value behavior.
 			if ( ( max && node.selectedOptions.length >= max ) ||
 				separators.some( ( separator ) => term.includes( separator ) ) ) {
@@ -447,7 +447,13 @@
 		$( doc ).on( 'select2:selecting.wkBibliography', selector, function ( event ) {
 			const info = fieldInfo( this );
 			const data = event.params && event.params.args && event.params.args.data;
-			if ( !info || !data || applying ) {
+			if ( !data ) {
+				return;
+			}
+			if ( data.wkReference ) {
+				event.preventDefault();
+			}
+			if ( !info || applying ) {
 				return;
 			}
 			if ( data.wkReference || data.wkManual ) {
