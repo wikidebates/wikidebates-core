@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from index import WIKIS
+from observability import Metrics
 
 VERSION = 1
 MAX_REQUEST = 4096
@@ -31,9 +32,10 @@ def response(error):
 def send(sock, value, deadline):
 	remaining = deadline - time.monotonic()
 	if remaining <= 0:
-		return
+		return False
 	sock.settimeout(remaining)
 	sock.sendall(json.dumps(value, ensure_ascii=False, allow_nan=False).encode('utf-8') + b'\n')
+	return True
 
 
 def receive(sock, deadline):
@@ -65,37 +67,44 @@ class Handler(socketserver.BaseRequestHandler):
 			try:
 				value = self.server.dispatch(receive(self.request, deadline), deadline)
 			except ProtocolError:
+				self.server.metrics.transport_event('invalid_request')
 				value = response('invalid_request')
 			except TimeoutError:
+				self.server.metrics.transport_event('read_timeout')
 				value = response('timeout')
 			except Exception as exc:
+				self.server.metrics.transport_event('handler_error')
 				# No title, request body, exception message or traceback in logs.
 				logging.error('request failed: %s', type(exc).__name__)
 				value = response('internal_error')
-			send(self.request, value, deadline)
+			if not send(self.request, value, deadline):
+				self.server.metrics.transport_event('send_deadline')
 		except OSError:
-			pass
+			self.server.metrics.transport_event('send_error')
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 	request_queue_size = 8
 	timeout = 0.2
 
-	def __init__(self, path, indexes, encode):
+	def __init__(self, path, indexes, encode, *, shadow=False):
 		if set(indexes) != set(WIKIS):
 			raise ValueError('both wiki indexes required')
 		self.indexes = dict(indexes)
 		self.encode = encode
 		self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 		self.inference = threading.Lock()
+		self.metrics = Metrics(shadow=shadow)
 		super().__init__(str(path), Handler)
 
 	def process_request(self, request, address):
 		if not self.slots.acquire(blocking=False):
+			self.metrics.transport_event('connection_busy')
 			try:
-				send(request, response('busy'), time.monotonic() + 0.02)
+				if not send(request, response('busy'), time.monotonic() + 0.02):
+					self.metrics.transport_event('send_deadline')
 			except OSError:
-				pass
+				self.metrics.transport_event('send_error')
 			finally:
 				self.shutdown_request(request)
 			return
@@ -124,6 +133,10 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			return {'ok': True, 'version': VERSION, 'pages': {
 				wiki: len(index.ids) for wiki, index in self.indexes.items()
 			}, 'inference_busy': self.inference.locked()}
+		if action == 'metrics':
+			if set(request) != {'version', 'action'}:
+				raise ProtocolError
+			return {'ok': True, 'version': VERSION, 'metrics': self.metrics.snapshot()}
 		if action != 'search' or set(request) != {'version', 'action', 'wiki', 'title', 'limit'}:
 			raise ProtocolError
 		wiki, title, limit = request['wiki'], request['title'], request['limit']
@@ -135,20 +148,37 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			raise ProtocolError from None
 		if not valid_title or type(limit) is not int or not 1 <= limit <= 30:
 			raise ProtocolError
-		if time.monotonic() >= deadline:
-			return response('timeout')
-		if not self.inference.acquire(blocking=False):
-			return response('busy')
+		started = time.monotonic()
+		probe = self.metrics.begin(wiki, title)
+		status = 'internal_error'
+		encode_seconds = scan_seconds = None
 		try:
-			vector = self.encode(title)
 			if time.monotonic() >= deadline:
-				return response('timeout')
-			return {'ok': True, 'candidates': self.indexes[wiki].search(vector, limit)}
+				status = 'timeout'
+				return response(status)
+			if not self.inference.acquire(blocking=False):
+				status = 'busy'
+				return response(status)
+			try:
+				start_encode = time.monotonic()
+				vector = self.encode(title)
+				encode_seconds = time.monotonic() - start_encode
+				if time.monotonic() >= deadline:
+					status = 'timeout'
+					return response(status)
+				start_scan = time.monotonic()
+				candidates = self.indexes[wiki].search(vector, limit)
+				scan_seconds = time.monotonic() - start_scan
+				status = 'ok'
+				return {'ok': True, 'candidates': candidates}
+			finally:
+				self.inference.release()
 		finally:
-			self.inference.release()
+			self.metrics.finish(wiki, probe, status, time.monotonic() - started,
+				encode_seconds, scan_seconds)
 
 
-def run(runtime, load, reconcile=None):
+def run(runtime, load, reconcile=None, *, shadow=False):
 	"""Run in foreground, with a lifetime lock; load() returns (indexes, encode)."""
 	runtime = Path(runtime)
 	runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -177,7 +207,7 @@ def run(runtime, load, reconcile=None):
 			previous[sig] = signal.signal(sig, lambda *_: stopping.set())
 		old_umask = os.umask(0o077)
 		try:
-			with Server(path, indexes, encode) as server:
+			with Server(path, indexes, encode, shadow=shadow) as server:
 				path.chmod(0o600)
 				worker = None
 				if reconcile is not None:
