@@ -503,6 +503,10 @@
 	"wikidebates-search-debates-theme-tooltip": "See debates on this topic",
 	"wikidebates-search-arguments-theme-tooltip": "See arguments on this topic",
 	"wikidebates-search-keyword-tooltip": "Find pages on this topic",
+	"wikidebates-native-search-selection": "Selected Wikidebates results",
+	"wikidebates-native-search-debates": "Debates",
+	"wikidebates-native-search-arguments": "Arguments",
+	"wikidebates-native-search-selection-note": "This selection supplements the usual MediaWiki results, which remain on this page.",
 	"wikidebates-native-search-disabled": "Native Wikidebates search suggestions are disabled.",
 	"wikidebates-search-related": "Related keywords"
 }

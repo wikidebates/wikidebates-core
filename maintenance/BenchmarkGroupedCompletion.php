@@ -2,13 +2,14 @@
 
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Search\GroupedCompletion;
+use MediaWiki\Extension\Wikidebates\Search\GroupedSearch;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\WikiMap\WikiMap;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
 
 // Exercise the exact candidate from a private checkout before deployment.
-foreach ( [ 'DebateCompletion', 'GroupedCompletion' ] as $name ) {
+foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'GroupedCompletion', 'NativeSearchRanking', 'GroupedSearch' ] as $name ) {
 	$class = 'MediaWiki\\Extension\\Wikidebates\\Search\\' . $name;
 	$file = dirname( __DIR__ ) . '/src/Search/' . $name . '.php';
 	if ( !class_exists( $class, false ) ) {
@@ -23,9 +24,10 @@ class BenchmarkGroupedCompletion extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
-		$this->addDescription( 'Read-only CLI replay of the grouped autocomplete pilot.' );
+		$this->addDescription( 'Read-only CLI replay of grouped autocomplete or full search.' );
 		$this->addOption( 'input', 'Complete previous lexical report for this wiki.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
+		$this->addOption( 'mode', 'completion (default) or search.', false, true );
 	}
 
 	public function execute() {
@@ -33,8 +35,9 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$lang = $services->getContentLanguage()->getCode();
 		$output = (string)$this->getOption( 'output' );
+		$mode = $this->getOption( 'mode', 'completion' );
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) || WikiMap::getCurrentWikiId() !== $lang . 'wikidebates' ||
-			file_exists( $output ) || is_link( $output ) ) {
+			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search' ], true ) ) {
 			$this->fatalError( 'Unexpected wiki or output path.' );
 		}
 		$report = json_decode( file_get_contents( $this->getOption( 'input' ) ), true, 64, JSON_THROW_ON_ERROR );
@@ -44,7 +47,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		}
 		$cases = [];
 		foreach ( $report['rows'] as $row ) {
-			if ( ( $row['mode'] ?? null ) !== 'completion' ) {
+			if ( ( $row['mode'] ?? null ) !== ( $mode === 'completion' ? 'completion' : 'native' ) ) {
 				continue;
 			}
 			$id = $row['id'] ?? null;
@@ -56,7 +59,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 			$cases[$id] = $row;
 		}
 		if ( count( $cases ) !== 32 ) {
-			$this->fatalError( 'Expected 32 completion cases.' );
+			$this->fatalError( 'Expected 32 cases.' );
 		}
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
@@ -66,7 +69,8 @@ class BenchmarkGroupedCompletion extends Maintenance {
 			'queries_with_debates' => 0, 'queries_with_arguments' => 0, 'negative_nonempty' => 0 ];
 		foreach ( $cases as $case ) {
 			$start = hrtime( true );
-			$result = GroupedCompletion::find( $context, $case['query'] );
+			$result = $mode === 'completion' ? GroupedCompletion::find( $context, $case['query'] ) :
+				GroupedSearch::find( $context, $case['query'] );
 			$ms = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 			$rows[] = [ 'id' => $case['id'], 'query' => $case['query'], 'kind' => $case['kind'],
 				'previous' => $case['items'], 'ms' => $ms ] + $result;
@@ -83,7 +87,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 			usleep( 250000 );
 		}
 		sort( $times, SORT_NUMERIC );
-		$summary = [ 'wiki' => $lang, 'cases' => count( $rows ) ] + $counts + [
+		$summary = [ 'wiki' => $lang, 'mode' => $mode, 'cases' => count( $rows ) ] + $counts + [
 			'first_ms' => $rows[0]['ms'],
 			'median_ms' => $times ? $times[(int)ceil( count( $times ) * 0.5 ) - 1] : null,
 			'p95_ms' => $times ? $times[(int)ceil( count( $times ) * 0.95 ) - 1] : null,

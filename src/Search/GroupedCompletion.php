@@ -2,15 +2,10 @@
 
 namespace MediaWiki\Extension\Wikidebates\Search;
 
-use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
-use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Revision\RevisionRecord;
-use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
-use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Opt-in supplementary autocomplete. The normal search engine is never replaced. */
 final class GroupedCompletion {
@@ -64,47 +59,6 @@ final class GroupedCompletion {
 		);
 	}
 
-	/** Cache only within this request; never serve stale/private catalogue data. */
-	private static function read( MediaWikiServices $services, IContextSource $context, $anonymous,
-		Title $title, array &$checked ): ?array {
-		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() || $title->getFragment() !== '' ) {
-			return null;
-		}
-		$key = $title->getDBkey();
-		if ( array_key_exists( $key, $checked ) ) {
-			return $checked[$key];
-		}
-		$checked[$key] = null;
-		if ( !$services->getPermissionManager()->userCan( 'read', $anonymous, $title ) ||
-			!$context->getAuthority()->authorizeRead( 'read', $title ) ) {
-			return null;
-		}
-		$rev = $services->getRevisionLookup()->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
-		if ( !$rev || $rev->getVisibility() !== 0 || $rev->getPageId() <= 0 ) {
-			return null;
-		}
-		$content = $rev->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
-		if ( !$content instanceof WikitextContent ) {
-			return null;
-		}
-		return $checked[$key] = [ 'id' => (int)$rev->getPageId(), 'title' => $title, 'content' => $content ];
-	}
-
-	private static function classify( array $record, array $config ): ?string {
-		if ( $record['content']->getRedirectTarget() !== null ) {
-			return null;
-		}
-		$parsed = TemplateSyntax::parse( $record['content']->getText() );
-		if ( !$parsed || $parsed['start'] !== 0 ) {
-			return null;
-		}
-		return match ( $parsed['name'] ) {
-			$config['debateTemplate'] => 'debates',
-			$config['argumentTemplate'] => 'arguments',
-			default => null,
-		};
-	}
-
 	private static function add( array &$groups, string $group, array $record, int $limit ): void {
 		if ( count( $groups[$group] ) < $limit ) {
 			$groups[$group][$record['id']] = [ 'page_id' => $record['id'],
@@ -130,14 +84,14 @@ final class GroupedCompletion {
 					break;
 				}
 				$title = Title::newFromText( $candidate['title'], NS_MAIN );
-				$record = $title ? self::read( $services, $context, $anonymous, $title, $checked ) : null;
+				$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
 				if ( !$record || $record['id'] !== $candidate['page_id'] ||
-					isset( $groups['debates'][$record['id']] ) || self::classify( $record, $config ) !== 'debates' ) {
+					isset( $groups['debates'][$record['id']] ) || PublicSearchPage::classify( $record, $config ) !== 'debates' ) {
 					continue;
 				}
 				if ( isset( $candidate['alias'] ) ) {
 					$alias = Title::newFromText( $candidate['alias'], NS_MAIN );
-					$source = $alias ? self::read( $services, $context, $anonymous, $alias, $checked ) : null;
+					$source = $alias ? PublicSearchPage::read( $services, $context, $anonymous, $alias, $checked ) : null;
 					$target = $source ? $source['content']->getRedirectTarget() : null;
 					if ( !$source || $source['id'] !== $candidate['alias_id'] || !$target ||
 						$target->isExternal() || $target->getFragment() !== '' || !$target->equals( $title ) ) {
@@ -159,12 +113,12 @@ final class GroupedCompletion {
 				if ( count( $groups['debates'] ) >= $limit && count( $groups['arguments'] ) >= $limit ) {
 					break;
 				}
-				$record = $title instanceof Title ? self::read( $services, $context, $anonymous, $title, $checked ) : null;
+				$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
 				$target = $record ? $record['content']->getRedirectTarget() : null;
 				if ( $target ) {
-					$record = self::read( $services, $context, $anonymous, $target, $checked );
+					$record = PublicSearchPage::read( $services, $context, $anonymous, $target, $checked );
 				}
-				$group = $record ? self::classify( $record, $config ) : null;
+				$group = $record ? PublicSearchPage::classify( $record, $config ) : null;
 				if ( $group !== null ) {
 					self::add( $groups, $group, $record, $limit );
 				}

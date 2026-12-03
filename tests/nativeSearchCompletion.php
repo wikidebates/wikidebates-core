@@ -43,7 +43,15 @@ namespace MediaWiki\Content {
 	}
 }
 
+namespace CirrusSearch {
+	class CirrusSearch {}
+}
+
 namespace MediaWiki\Extension\Wikidebates {
+	class ArgumentCandidates {
+		public static function resultSet( $result ) { return $result; }
+	}
+
 	class AutoParentLink {
 		public static function supportedConfig( string $lang ): ?array {
 			return $lang === 'fr' ? [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ] : null;
@@ -54,9 +62,11 @@ namespace MediaWiki\Extension\Wikidebates {
 namespace MediaWiki {
 	use MediaWiki\Title\Title;
 
-	class MediaWikiServices {
+	class MediaWikiServices extends \CirrusSearch\CirrusSearch {
 		public array $pages = [];
 		public array $native = [];
+		public array $textResults = [];
+		public array $textCalls = [];
 		public array $catalogRows = [];
 		public array $aliasRows = [];
 		public bool $catalogFailure = false;
@@ -109,6 +119,17 @@ namespace MediaWiki {
 			return $this->native;
 		}
 		public function extractTitles( array $suggestions ): array { return $suggestions; }
+		public function setFeatureData( $key, $value ): void {}
+		public function searchText( string $term ) {
+			$this->textCalls[] = $term;
+			if ( !array_key_exists( $term, $this->textResults ) ) {
+				return null;
+			}
+			return new class( $this->textResults[$term] ) {
+				public function __construct( private array $titles ) {}
+				public function extractTitles(): array { return $this->titles; }
+			};
+		}
 	}
 }
 
@@ -117,6 +138,9 @@ namespace {
 	use MediaWiki\Context\IContextSource;
 	use MediaWiki\Extension\Wikidebates\Search\DebateCompletion;
 	use MediaWiki\Extension\Wikidebates\Search\GroupedCompletion;
+	use MediaWiki\Extension\Wikidebates\Search\GroupedSearch;
+	use MediaWiki\Extension\Wikidebates\Search\NativeSearchRanking;
+	use MediaWiki\Extension\Wikidebates\Search\NativeSearchResults;
 	use MediaWiki\MediaWikiServices;
 	use MediaWiki\Title\Title;
 
@@ -196,4 +220,57 @@ namespace {
 	same( 'partial', $r['status'], 'Catalogue failure reported' );
 	same( [ 2 ], array_column( $r['arguments'], 'page_id' ), 'Native survives catalogue failure' );
 	echo "OK: native search completion ranking, cache, aliases, permissions, bounds and fallbacks\n";
+	// Full search must not let an OR fallback manufacture unrelated results.
+	$hit = static fn ( int $id, string $title ) => [ 'page_id' => $id, 'title' => $title ];
+	$exact = $hit( 21, 'Énergie nucléaire' );
+	$phrase = $hit( 22, 'Faut-il utiliser l’énergie nucléaire ?' );
+	$content = $hit( 23, 'La transition énergétique' );
+	$loose = $hit( 24, 'Les armes nucléaires' );
+	same( [ $exact, $phrase, $content ], NativeSearchRanking::rank( 'energie nucleaire', 'fr',
+		[ $content, $phrase ], [ $exact, $loose, $phrase ], 5 ), 'Title evidence, native content retained, loose OR discarded' );
+	same( [], NativeSearchRanking::rank( 'qzxvbn introuvable', 'fr', [], [ $loose ], 5 ), 'No manufactured group' );
+	same( '("energie" OR "nucleaire")', NativeSearchRanking::relaxedTerm( 'L’énergie nucléaire', 'fr' ), 'Literal bounded relaxation' );
+	same( null, NativeSearchRanking::relaxedTerm( 'nucléaire', 'fr' ), 'No pointless single-word OR search' );
+	foreach ( [ 'incategory:Débats', 'a OR b', 'énergie -nucléaire', '"énergie nucléaire"' ] as $q ) {
+		same( false, NativeSearchRanking::supports( $q ), 'Advanced query remains native' );
+	}
+
+	$term = 'énergie nucléaire';
+	$relax = '("energie" OR "nucleaire")';
+	$services->textResults = [
+		$term . ' incategory:"Débats"' => [ $private, $wrong, $arg ],
+		$relax . ' incategory:"Débats"' => [ $debate, $private, $wrong ],
+		$term . ' incategory:"Arguments"' => [ $arg, $hidden, $debate, $arg ],
+		$relax . ' incategory:"Arguments"' => [ $denied, $arg ],
+	];
+	$result = GroupedSearch::find( $context, $term );
+	same( 'ok', $result['status'], 'Both filtered paths completed' );
+	same( [ 1 ], array_column( $result['debates'], 'page_id' ), 'Filtered debates verified independently' );
+	same( [ 2 ], array_column( $result['arguments'], 'page_id' ), 'Filtered arguments verified independently' );
+	same( 4, count( $services->textCalls ), 'Maximum four bounded searches' );
+	$services->textCalls = [];
+	$result = GroupedSearch::find( $context, $term, 1 );
+	same( 3, count( $services->textCalls ), 'Do not relax a full native group' );
+	unset( $services->textResults[$term . ' incategory:"Arguments"'] );
+	$result = GroupedSearch::find( $context, $term );
+	same( 'partial', $result['status'], 'Unavailable native path reported' );
+	same( [ 1 ], array_column( $result['debates'], 'page_id' ), 'Other group survives failure' );
+	$before = count( $services->textCalls );
+	same( 'unsupported', GroupedSearch::find( $context, 'intitle:nucléaire' )['status'], 'No interception of advanced query' );
+	same( $before, count( $services->textCalls ), 'No calls for unsupported query' );
+
+	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
+		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>
+		NativeSearchResults::eligible( $method, $profile, $ns, $prefix, $params, $query );
+	same( true, $eligible( [ 'search' => 'nucléaire', 'fulltext' => '1', 'wprov' => 'abc', 'offset' => '0' ] ), 'Normal first page' );
+	same( false, $eligible( [ 'offset' => 20 ] ), 'Pagination remains native' );
+	same( false, $eligible( [], 'advanced' ), 'Advanced profile remains native' );
+	same( false, $eligible( [], 'default', [ 4 ] ), 'No main namespace requested' );
+	same( false, $eligible( [], 'default', [ 0 ], 'Prefix' ), 'Explicit prefix remains native' );
+	same( false, $eligible( [ 'sort' => 'relevance' ] ), 'Explicit sort remains native' );
+	same( false, $eligible( [ 'advancedSearch-current' => '{}' ] ), 'AdvancedSearch parameters remain native' );
+	same( false, $eligible( [], 'default', [ 0 ], '', 'POST' ), 'POST untouched' );
+	same( false, $eligible( [], 'default', [ 0 ], '', 'GET', 'incategory:Débats' ), 'Operator query remains native' );
+	echo "OK: grouped full search ranking, filtered retrieval, permissions, limits, fallbacks and eligibility\n";
+
 }
