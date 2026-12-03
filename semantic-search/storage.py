@@ -114,3 +114,19 @@ def persist_changes(path, wiki, previous, removed, updates):
 			(wiki, i, title, vector.astype('<f4', copy=False).tobytes())
 			for i, (title, vector) in updates.items()
 		))
+
+
+def load_titles(path, wiki):
+	"""Read the current persistent titles without loading vectors for a preview."""
+	if wiki not in WIKIS:
+		raise ValueError('unsupported wiki')
+	path = Path(path).absolute()
+	info = path.lstat()
+	if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+		raise ValueError('database must be a private regular file owned by the service user')
+	with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+		db.execute('BEGIN')
+		metadata = dict(db.execute('SELECT key, value FROM metadata'))
+		if metadata.get('schema') != str(SCHEMA) or metadata.get('model_revision') != MODEL_REVISION:
+			raise ValueError('incompatible index metadata')
+		return dict(db.execute('SELECT page_id, title FROM embeddings WHERE wiki=?', (wiki,)))
