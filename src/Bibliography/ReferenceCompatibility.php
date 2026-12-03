@@ -40,9 +40,20 @@ final class ReferenceCompatibility {
 	/** A looser comparison can prevent a recommendation, never establish one. */
 	private static function possiblyCompatible( array $left, array $right ): bool {
 		foreach ( $left as $key => $value ) {
-			if ( isset( $right[$key] ) && $right[$key] !== $value ) {
-				return false;
+			if ( !isset( $right[$key] ) || $right[$key] === $value ) {
+				continue;
 			}
+			if ( $key === 'date' ) {
+				// A year may refer to a more precise date within that year.
+				// An unrecognized date format is not evidence of conflict.
+				$leftYear = preg_match( '/^([1-9][0-9]{3})(?: [0-9]{2} [0-9]{2})?$/D', $value, $a );
+				$rightYear = preg_match( '/^([1-9][0-9]{3})(?: [0-9]{2} [0-9]{2})?$/D', $right[$key], $b );
+				if ( !$leftYear || !$rightYear ||
+					( $a[1] === $b[1] && ( strlen( $value ) === 4 || strlen( $right[$key] ) === 4 ) ) ) {
+					continue;
+				}
+			}
+			return false;
 		}
 		return true;
 	}
