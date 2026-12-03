@@ -68,7 +68,7 @@ final class ReferenceSuggestions {
 			$complete = !$capped && isset( $completeBlocks[$block] ) &&
 				!array_diff_key( $matched, $completeBlocks[$block] );
 			$records = $complete ? $completeBlocks[$block] : $matched;
-			$groups = ReferenceCompatibility::groupRecords( $records, $language, $complete );
+			$groups = ReferenceCompatibility::groupRecords( $records, $language, $complete && count( $records ) > 1 );
 			foreach ( $groups as &$group ) {
 				$group['display'] = array_diff_key(
 					$records[$group['representative_hash']]['fields'], [ 'link' => true ]
@@ -83,7 +83,7 @@ final class ReferenceSuggestions {
 				}
 			}
 			unset( $group );
-			if ( $complete ) {
+			if ( $complete && count( $groups ) > 1 ) {
 				$classification = ReferenceCompatibility::classifyBlock( $groups, $language );
 				foreach ( $classification['findings'] ?? [] as $source => $finding ) {
 					if ( $finding['status'] !== 'strong_unique' ) {
