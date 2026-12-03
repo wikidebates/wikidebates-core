@@ -127,13 +127,68 @@ async function main() {
 					};
 					const removeToken = async field => {
 						const remove = field.locator( '..' ).locator( '.select2-selection__choice__remove' );
-						// Use a genuine touch gesture on Minerva. A mouse click
-						// in a touch context can be consumed by the sortable
-						// token list instead of the native Select2 remove event.
-						mobile ? await remove.tap() : await remove.click();
-						await remove.waitFor( { state: 'detached' } );
-						assert.deepEqual( await currentValues( field ), [],
-							'The native removal must clear the submitted token before searching again' );
+						await remove.scrollIntoViewIfNeeded();
+						// Trace the actual gesture and native widget, rather than
+						// simulate a change on the hidden select or mask a failure.
+						const before = await field.evaluate( el => {
+							const $ = window.jQuery;
+							const widget = $( el ).data( 'select2' );
+							const pf = $( el ).data( 'pfTokensInstance' );
+							const target = el.parentElement.querySelector( '.select2-selection__choice__remove' );
+							const trace = [];
+							const values = () => Array.from( el.selectedOptions, option => option.value );
+							const describe = node => node && ( node.tagName + '.' + node.className );
+							const details = () => {
+								const r = target.getBoundingClientRect();
+								return {
+									connected: target.isConnected, rect: [ r.x, r.y, r.width, r.height ],
+									hit: describe( document.elementFromPoint( r.x + r.width / 2, r.y + r.height / 2 ) ),
+									values: values(), filter: pf && pf.sortable && pf.sortable.option( 'filter' ),
+									preventOnFilter: pf && pf.sortable && pf.sortable.option( 'preventOnFilter' ),
+									open: widget.isOpen(), focus: describe( document.activeElement ),
+									viewport: [ window.innerWidth, window.innerHeight ]
+								};
+							};
+							const types = [ 'pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend',
+								'mouseup', 'click', 'pointercancel', 'touchcancel', 'focusin', 'input', 'change' ];
+							const record = phase => event => {
+								if ( trace.length < 80 ) {
+									trace.push( { type: event.type, phase, target: describe( event.target ),
+										defaultPrevented: event.defaultPrevented, connected: target.isConnected,
+										filter: pf && pf.sortable && pf.sortable.option( 'filter' ),
+										values: values(), trusted: event.isTrusted } );
+								}
+							};
+							const capture = record( 'capture' );
+							const bubble = record( 'widget' );
+							types.forEach( type => {
+								document.addEventListener( type, capture, true );
+								widget.$container[ 0 ].addEventListener( type, bubble );
+							} );
+							$( el ).on( 'select2:unselecting.wdTrace select2:unselect.wdTrace select2:opening.wdTrace select2:close.wdTrace change.wdTrace',
+								event => trace.push( { type: event.type, prevented: event.isDefaultPrevented(), values: values() } ) );
+							window.wdTokenTrace = () => {
+								types.forEach( type => {
+									document.removeEventListener( type, capture, true );
+									widget.$container[ 0 ].removeEventListener( type, bubble );
+								} );
+								$( el ).off( '.wdTrace' );
+								return { after: details(), trace };
+							};
+							return details();
+						} );
+						try {
+							mobile ? await remove.tap() : await remove.click();
+							await remove.waitFor( { state: 'detached', timeout: 5000 } );
+							assert.deepEqual( await currentValues( field ), [],
+								'The native removal must clear the submitted token before searching again' );
+						} catch ( error ) {
+							console.error( 'Token removal trace:', JSON.stringify( {
+								before, ...( await page.evaluate( () => window.wdTokenTrace() ) )
+							} ) );
+							throw error;
+						}
+						await page.evaluate( () => window.wdTokenTrace() );
 					};
 					await removeToken( publication );
 					await selectPublication( publication );
