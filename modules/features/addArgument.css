@@ -363,17 +363,14 @@
 	border-top: 0;
 }
 
-/* Match the large WikimediaUI interaction size (44px). Text button
- * width is normally intrinsic; align these two actions at the existing
- * generous 8rem width on desktop and full width on narrow screens. */
-.wk-addargument .wk-addargument__search-row .wk-addargument__input > input,
-.wk-addargument .wk-addargument__search-row .wk-addargument__button > button,
+/* Keep Search and its field compact with the native intrinsic button
+ * width on desktop. Continue retains the larger primary action size.
+ * The mobile rules below preserve full-width, 44px touch targets. */
 .wk-addargument .wk-addargument__actions .wk-addargument__button > button {
 	min-height: 2.75rem;
 }
 
 @media ( min-width: 601px ) {
-	.wk-addargument .wk-addargument__search-row > .wk-addargument__button,
 	.wk-addargument .wk-addargument__actions > .wk-addargument__button {
 		flex: 0 0 8rem;
 		width: 8rem;

@@ -157,13 +157,13 @@ banner using the ArgumentRenderer header classes and relation icons. The three
 recommendations remain unchanged. Back returns to the parent. Navigation
 actions have a 1rem margin above them, without a dividing line. The automatic
 suggestion help paragraph is removed entirely; the accessible input label
-and live search status remain. Continue and Search align at 8rem wide on
-desktop in both skins;
-both use the 44px large WikimediaUI interaction size, and span the available
-width on mobile. Text buttons have no universal standard width, so reuse the
-existing generous 8rem Continue width. The handoff always uses the localized
-Continue label and native primary progressive OOUI flags, even with similar
-candidates; exact matches still disable it.
+and live search status remain. Search and its input use their original
+compact desktop dimensions (32px minimum height and intrinsic button width).
+Continue retains its generous 8rem desktop width and 44px minimum height.
+On narrow screens all three controls span the available width with at least
+44px touch height. The handoff always uses the localized Continue label and
+native primary progressive OOUI flags, even with similar candidates; exact
+matches still disable it.
 The UI shows a single search message only when useful and starts loading
 feedback when the request begins. Short titles can still be
 searched manually, and the server-side exact and creation checks are unchanged.
