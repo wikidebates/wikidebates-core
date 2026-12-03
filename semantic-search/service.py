@@ -12,6 +12,7 @@ import argparse
 import json
 import logging
 import socket
+import signal
 import time
 from pathlib import Path
 
@@ -61,6 +62,22 @@ def load(database, snapshot):
 	return indexes, encoder
 
 
+def guarded(seconds, callback, *args):
+	# Only the standalone Unix daemon uses this process-wide alarm. A single
+	# inference is allowed at a time; the kernel terminates a stuck process
+	# even when native code cannot return to Python. No writes in this daemon.
+	signal.alarm(seconds)
+	try:
+		return callback(*args)
+	finally:
+		signal.alarm(0)
+
+
+def load_daemon(database, snapshot):
+	indexes, encoder = guarded(180, load, database, snapshot)
+	return indexes, lambda title: guarded(15, encoder, title)
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument('--base', type=Path, default=Path.home() / 'wikidebates-semantic')
@@ -80,7 +97,8 @@ def main():
 	runtime = args.base / 'run'
 	try:
 		if args.command == 'serve':
-			started = run(runtime, lambda: load(database, args.snapshot))
+			signal.signal(signal.SIGALRM, signal.SIG_DFL)
+			started = run(runtime, lambda: load_daemon(database, args.snapshot))
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
