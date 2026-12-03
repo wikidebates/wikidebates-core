@@ -130,7 +130,13 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__sr-only' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
-				$this->titleInput( $query ) )
+				$this->titleInput( $query )
+				. $this->button( 'continue', [
+					'inputId' => 'wk-addargument-create',
+					'flags' => [ 'primary', 'progressive' ],
+					// JS disables blocked titles. Without JS this remains usable
+					// after editing the title; the server rejects an exact match.
+				] ) )
 			. Html::element( 'div', [
 				'id' => 'wk-addargument-announcement', 'class' => 'wk-addargument__sr-only',
 				'role' => 'status', 'aria-atomic' => 'true',
@@ -142,13 +148,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__actions' ],
 				Html::element( 'a', [
 					'href' => $parent['title']->getLocalURL(), 'class' => 'wk-addargument__cancel',
-				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
-				. $this->button( 'continue', [
-					'inputId' => 'wk-addargument-create',
-					'flags' => [ 'primary', 'progressive' ],
-					// JS disables blocked titles. Without JS this remains usable
-					// after editing the title; the server rejects an exact match.
-				] ) );
+				], $this->msg( 'wikidebates-addargument-cancel' )->text() ) );
 		$body = $banner . $notice . Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'class' => 'wk-addargument__form', 'data-state' => $state,
 			'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),

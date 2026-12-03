@@ -541,6 +541,14 @@ try {
 		ensure( $xpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1 &&
 			$idleXpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1,
 			'Continue is the only submit action in the title form: ' . $skinName );
+		foreach ( [ $xpath, $idleXpath ] as $doc ) {
+			ensure( $doc->query( '//*[@class="wk-addargument__search-row"]//input[@id="wk-addargument-query"]' )->length === 1 &&
+				$doc->query( '//*[@class="wk-addargument__search-row"]//button[@id="wk-addargument-create"]' )->length === 1 &&
+				$doc->query( '//*[@class="wk-addargument__search-row"]/following-sibling::*[@id="wk-addargument-results"]' )->length === 1 &&
+				$doc->query( '//*[@class="wk-addargument__actions"]/a[@class="wk-addargument__cancel"]' )->length === 1 &&
+				$doc->query( '//*[@class="wk-addargument__actions"]//button' )->length === 0,
+				'Continue follows the title field above results; Back is alone below them: ' . $skinName );
+		}
 		$fields = formFields( $xpath, 'wk-addargument-form' );
 		ensure( ( $fields['intent'] ?? '' ) === 'create' &&
 			!$xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),

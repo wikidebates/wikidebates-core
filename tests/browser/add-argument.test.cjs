@@ -28,7 +28,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
 				'<label class="wk-addargument__sr-only" for="query">Titre de l’argument</label>' +
 				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
-				'</div>' +
+				'<span class="oo-ui-buttonInputWidget wk-addargument__button oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create" class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div>' +
 				'<div id="wk-addargument-announcement" class="wk-addargument__sr-only" role="status" aria-atomic="true">Un argument porte déjà ce titre.</div>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
@@ -38,7 +38,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un autre titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
 				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button type="button">Réutiliser</button></span></li></ul></details></div>' +
-				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Retour</a><span class="oo-ui-buttonInputWidget wk-addargument__button oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create" class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
+				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Retour</a></div></form></div></div></main></body>' );
 			// Reproduce the production symptom: the outer header and body share
 			// skin padding, and the header has its own full-width background.
 			// Do not inject a visually-hidden rule: the extension must supply it.
@@ -83,6 +83,9 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				const [ end, navigation ] = await Promise.all( [ previous.boundingBox(), actions.boundingBox() ] );
 				assert.ok( Math.abs( navigation.y - ( end.y + end.height ) - 16 ) < 1,
 					'Only a 16px gap separates the navigation actions from the search/results' );
+				const back = await actions.locator( 'a' ).boundingBox();
+				assert.ok( Math.abs( back.x - navigation.x ) < 1, 'Back is aligned at the left of the editor' );
+				assert.equal( await actions.locator( 'button' ).count(), 0, 'Back is the only bottom navigation action' );
 				assert.deepEqual( await actions.evaluate( el => {
 					const css = getComputedStyle( el );
 					return [ css.borderTopWidth, css.paddingTop ];
@@ -141,22 +144,58 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			const checkActionSize = async () => {
 				const input = await page.locator( '.wk-addargument__input input' ).boundingBox();
 				const next = await page.locator( '#wk-addargument-create' ).boundingBox();
+				const bar = await page.locator( '.wk-addargument__search-row' ).boundingBox();
 				const panel = await form.boundingBox();
-				assert.equal( await page.locator( '.wk-addargument__search-row button' ).count(), 0, 'No separate Search action' );
-				assert.ok( Math.abs( input.width - panel.width ) < 1, 'Title field uses the entire editor width' );
+				const banner = await page.locator( '.wk-addargument__parent-banner' ).boundingBox();
+				const near = ( actual, expected, message ) => assert.ok( Math.abs( actual - expected ) < 1, message );
+				assert.equal( await page.locator( '.wk-addargument__search-row button' ).count(), 1, 'Continue is the single action beside the title' );
+				near( bar.x, panel.x, 'Bar starts at the editor edge' );
+				near( bar.width, panel.width, 'Bar occupies the full editor width' );
+				near( banner.x, bar.x, 'Parent banner aligns with the bar' );
+				near( banner.width, bar.width, 'Parent banner and bar have the same width' );
+				if ( await results.isVisible() ) {
+					for ( const locator of [ firstCandidate, summary, secondary ] ) {
+						if ( await locator.isVisible() ) {
+							const row = await locator.boundingBox();
+							near( row.x, bar.x, 'Result starts at the bar edge' );
+							near( row.width, bar.width, 'Result spans the combined input and Continue width' );
+						}
+					}
+				}
+				near( input.x, bar.x, 'Input starts at the editor edge' );
 				if ( width <= 600 ) {
 					assert.ok( next.height >= 44 && input.height >= 44, 'Mobile controls retain their touch targets' );
-					assert.ok( Math.abs( next.width - input.width ) < 1, 'Continue remains full width on mobile' );
+					near( input.width, bar.width, 'Mobile input is full width' );
+					near( next.width, bar.width, 'Mobile Continue is full width' );
+					near( next.x, bar.x, 'Mobile Continue aligns with input' );
+					near( next.y, input.y + input.height, 'Mobile Continue touches the field below' );
 				} else {
-					assert.ok( next.height >= 40 && next.height < 44, 'Compact 40px desktop Continue' );
-					assert.ok( input.height >= 32 && input.height < 44, 'Compact desktop title field' );
-					assert.ok( next.width < 128, 'Continue is no longer forced to a large width' );
-					assert.equal( await page.locator( '.wk-addargument__actions > .wk-addargument__button' ).evaluate(
+					near( next.height, 36, 'Compact 36px desktop Continue' );
+					near( input.height, next.height, 'Field and button have the same height' );
+					near( next.y, input.y, 'Field and button share a row' );
+					near( next.x, input.x + input.width, 'Continue touches the field on the right' );
+					near( next.x + next.width, bar.x + bar.width, 'Continue ends at the editor edge' );
+					assert.ok( next.width < 128, 'Continue retains a compact width' );
+					assert.equal( await page.locator( '.wk-addargument__search-row > .wk-addargument__button' ).evaluate(
 						el => getComputedStyle( el ).flexBasis ), 'auto', 'Continue uses its intrinsic width' );
 				}
 			};
+			const checkStableContinue = async () => {
+				const button = page.locator( '#wk-addargument-create' );
+				const before = await button.boundingBox();
+				const html = await results.evaluate( el => {
+					const saved = el.innerHTML;
+					el.replaceChildren();
+					return saved;
+				} );
+				await checkActionSize();
+				assert.deepEqual( await button.boundingBox(), before, 'Hiding results does not move Continue' );
+				await results.evaluate( ( el, saved ) => { el.innerHTML = saved; }, html );
+				assert.deepEqual( await button.boundingBox(), before, 'Restoring results does not move Continue' );
+			};
 			await checkRowHighlight();
 			await checkActionSize();
+			await checkStableContinue();
 			const closedChevron = await checkDisclosure();
 			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
 			assert.equal( await summary.isVisible(), true );
@@ -164,6 +203,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
 			await checkSecondary();
+			await checkActionSize();
 			await checkActionSpacing();
 			assert.notEqual( await summary.evaluate( el => getComputedStyle( el, '::before' ).transform ),
 				closedChevron, 'Chevron indicates the expanded state' );
@@ -244,9 +284,11 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await primary.evaluate( el => { el.disabled = false; } );
 			await checkDisclosure( true );
 			await checkActionSize();
+			await checkStableContinue();
 			await checkRowHighlight( true );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
+			await checkActionSize();
 			await checkSecondary();
 			await checkActionSpacing();
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
