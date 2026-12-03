@@ -84,6 +84,22 @@ final class DailyAudit {
 				$add( $kind, $hashes );
 			}
 		}
+		// Track complementary fields with the same conservative rules as
+		// the autocomplete. The report remains a read-only review signal.
+		$groups = ReferenceCompatibility::groupRecords( array_column( $references, null, 'hash' ), $language );
+		foreach ( ReferenceCompatibility::blocks( $groups ) as $block => $members ) {
+			if ( count( $members ) < 2 || str_ends_with( $block, ':' ) ) {
+				continue;
+			}
+			$classification = ReferenceCompatibility::classifyBlock( $members, $language );
+			foreach ( $classification['findings'] ?? [] as $finding ) {
+				$hashes = [];
+				foreach ( array_merge( [ $finding['source'] ], $finding['maximal_targets'], $finding['competing_groups'] ) as $id ) {
+					$hashes = array_merge( $hashes, $members[$id]['hashes'] );
+				}
+				$add( 'complementary_' . $finding['status'], $hashes );
+			}
+		}
 		foreach ( Reconciliation::candidates( $references ) as $group ) {
 			$add( 'similar_title_or_author', $group['hashes'] );
 		}
