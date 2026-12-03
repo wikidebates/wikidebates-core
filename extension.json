@@ -747,8 +747,8 @@
 			"description": "Total PHP transport deadline in milliseconds for the supplementary search."
 		},
 		"WikidebatesSemanticSearchMinScore": {
-			"value": 0.9,
-			"description": "Experimental minimum E5 cosine similarity for suggestions, not a probability of equivalence."
+			"value": null,
+			"description": "Optional numeric override of the minimum E5 cosine similarity. Null uses calibrated pilot defaults by content language (fr: 0.90, en: 0.88). Not a probability of equivalence."
 		},
 		"WikidebatesReadingArgumentCategory": {
 			"value": null,
