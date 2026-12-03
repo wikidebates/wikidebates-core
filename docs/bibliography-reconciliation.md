@@ -326,3 +326,26 @@ même page. Il ne choisit pas de nouvelle URL. Les pages, le schéma,
 l'API d'autocomplétion et la tâche quotidienne existante restent
 inchangés à ce stade. Une modification de l'affichage ou un plan
 éditorial sera évalué séparément après examen du corpus.
+
+### Critères ajustés après le premier audit FR/EN
+
+Une URL de document identique et unique dans les deux groupes peut
+aussi corroborer une correspondance forte lorsque l'auteur ou la date
+est précisément le champ absent. Le titre principal et au moins un
+autre champ doivent correspondre ; les URL racines et pages d'accueil
+usuelles sont exclues. Une URL non racine peut néanmoins désigner une
+collection plutôt qu'un document : ce critère reste un indice pour
+la présentation, pas une validation éditoriale. Les titres dont la
+normalisation de clavier changerait le bloc de recherche restent
+distincts jusqu'à correction du wikicode.
+
+Le regroupement de l'autocomplétion utilise les mêmes relations dans
+les blocs de titre vérifiés. DailyBibliographyAudit ajoute les
+catégories complementary_strong_unique, complementary_weak_unique et
+complementary_ambiguous (les groupes identiques peuvent se recouper).
+Le rapport quotidien précédent reste compatible ; les nouvelles
+catégories sont signalées au premier passage, puis suivent la logique
+de delta habituelle. La tâche cron existante n'a pas à être modifiée.
+Les changements sont uniquement des suggestions et des alertes en
+lecture seule. Le plan, la simulation et l'approbation explicite restent
+obligatoires pour toute correction de pages.
