@@ -131,6 +131,7 @@ async function main() {
 						// in a touch context can be consumed by the sortable
 						// token list instead of the native Select2 remove event.
 						mobile ? await remove.tap() : await remove.click();
+						await remove.waitFor( { state: 'detached' } );
 						assert.deepEqual( await currentValues( field ), [],
 							'The native removal must clear the submitted token before searching again' );
 					};

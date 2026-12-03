@@ -225,3 +225,39 @@ test( 'Work-name suggestions only change the selected field, including when othe
 		assert.equal( unrelatedChanges, 0 );
 	}
 } );
+
+
+test( 'Bibliographic token removal preserves native click by excluding the control from dragging', async ( t ) => {
+	const env = await setup( t, 'en' );
+	const { window, $, rows } = env;
+	const span = window.document.createElement( 'span' );
+	span.className = 'inputSpan';
+	span.innerHTML = '<select multiple class="pfTokens" name="Quote[0a][article][]"></select>' +
+		'<ul><li><span class="select2-selection__choice__remove">×</span></li></ul>';
+	rows()[ 0 ].appendChild( span );
+	const token = span.querySelector( 'select' );
+	const remove = span.querySelector( '.select2-selection__choice__remove' );
+	const options = { filter: null, preventOnFilter: true };
+	$( token ).data( 'pfTokensInstance', {
+		sortable: { option( name, value ) {
+			if ( arguments.length === 2 ) {
+				options[ name ] = value;
+			}
+			return options[ name ];
+		} }
+	} );
+	let nativeReached = false;
+	span.querySelector( 'ul' ).addEventListener( 'touchstart', event => {
+		nativeReached = true;
+		assert.equal( options.filter, '.select2-selection__choice__remove' );
+		assert.equal( options.preventOnFilter, false );
+		assert.equal( event.defaultPrevented, false );
+	} );
+	remove.dispatchEvent( new window.Event( 'touchstart', { bubbles: true, cancelable: true } ) );
+	assert.equal( nativeReached, true, 'Do not swallow the native event' );
+	// Existing/custom filters are not overwritten.
+	options.filter = '.custom-filter';
+	options.preventOnFilter = true;
+	remove.dispatchEvent( new window.Event( 'pointerdown', { bubbles: true, cancelable: true } ) );
+	assert.deepEqual( options, { filter: '.custom-filter', preventOnFilter: true } );
+} );

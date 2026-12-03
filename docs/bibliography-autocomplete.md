@@ -157,3 +157,11 @@ pas deux choix identiques. La saisie libre reste disponible.
 Les autres sélections bibliographiques conservent les confirmations
 existantes. Aucun changement de l'index, du schéma, du wikicode,
 des formulaires ou de l'audit éditorial n'est requis.
+
+Sur les champs bibliographiques de type tokens, le contrôle de
+suppression est exclu du glisser-déposer natif de SortableJS. Le fork
+Page Forms utilisait la liste entière comme cible de glissement, ce
+qui pouvait empêcher la suppression tactile. Le clic de Select2
+reste responsable de la suppression, sans simulation d'un clic ni
+modification directe de la sélection. Les filtres personnalisés
+existants et les champs non bibliographiques ne sont pas modifiés.

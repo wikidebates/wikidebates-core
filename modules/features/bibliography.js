@@ -455,8 +455,36 @@
 		};
 	}
 
+	/**
+	 * Page Forms' sortable token list also sees presses on the remove
+	 * control. On touch screens a drag gesture can swallow the native
+	 * Select2 click, leaving the old value selected. Exclude only the
+	 * removal control from dragging, without replacing native unselect.
+	 * Configure the current instance at pointer-down, including widgets
+	 * initialized lazily after another bibliographic field filled them.
+	 */
+	function protectTokenRemoval( event, $ ) {
+		const remove = event.target.closest && event.target.closest( '.select2-selection__choice__remove' );
+		const span = remove && remove.closest( '.inputSpan' );
+		const node = span && span.querySelector( 'select.pfTokens[multiple]' );
+		if ( !node || !fieldInfo( node ) ) {
+			return;
+		}
+		const instance = $( node ).data( 'pfTokensInstance' );
+		const sortable = instance && instance.sortable;
+		// Respect newer/custom Page Forms implementations that already
+		// configure a filter. Do not change any unrelated token widgets.
+		if ( sortable && typeof sortable.option === 'function' && !sortable.option( 'filter' ) ) {
+			sortable.option( 'filter', '.select2-selection__choice__remove' );
+			sortable.option( 'preventOnFilter', false );
+		}
+	}
+
 	function bindSelect2( $ ) {
 		const selector = 'select.pfTokens, select.pfComboBox';
+		[ 'pointerdown', 'touchstart', 'mousedown' ].forEach( ( type ) => {
+			doc.addEventListener( type, ( event ) => protectTokenRemoval( event, $ ), true );
+		} );
 		$( doc ).on( 'select2:opening.wkBibliography', selector, function () {
 			installSelect2Search( this, $ );
 		} );
