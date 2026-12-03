@@ -159,7 +159,7 @@ final class ReferenceIndex {
 	 * same current, public, requester-readable revision boundary.
 	 */
 	private static function searchRecords(
-		IDatabase $db, array $clauses, User $user, array &$readable
+		IDatabase $db, array $clauses, User $user
 	): array {
 		$conditions = [
 			'p.page_namespace' => NS_MAIN,
@@ -181,6 +181,7 @@ final class ReferenceIndex {
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$records = [];
+		$readable = [];
 		$scanned = 0;
 		foreach ( $rows as $row ) {
 			$scanned++;
@@ -227,10 +228,9 @@ final class ReferenceIndex {
 			return [];
 		}
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
-		$readable = [];
 		$initial = self::searchRecords( $db, array_map(
 			static fn ( string $term ): string => self::titleLike( $db, $term ), $terms
-		), $user, $readable );
+		), $user );
 		$matched = ReferenceSuggestions::recordsByBlock( $initial['records'] );
 		$complete = [];
 		$extra = [];
@@ -251,7 +251,7 @@ final class ReferenceIndex {
 			// other fields or titles; only exact title blocks are used.
 			$titles = array_unique( array_map( [ ReferenceSuggestions::class, 'blockTitle' ], array_keys( $extra ) ) );
 			$alternatives = array_map( static fn ( string $title ): string => self::titleLike( $db, $title ), $titles );
-			$verified = self::searchRecords( $db, [ '(' . implode( ' OR ', $alternatives ) . ')' ], $user, $readable );
+			$verified = self::searchRecords( $db, [ '(' . implode( ' OR ', $alternatives ) . ')' ], $user );
 			if ( !$verified['capped'] ) {
 				$complete += array_intersect_key( ReferenceSuggestions::recordsByBlock( $verified['records'] ), $extra );
 			}
