@@ -349,3 +349,45 @@ de delta habituelle. La tâche cron existante n'a pas à être modifiée.
 Les changements sont uniquement des suggestions et des alertes en
 lecture seule. Le plan, la simulation et l'approbation explicite restent
 obligatoires pour toute correction de pages.
+
+## 10. Audit de structure Article / Ouvrage
+
+Lancer un nouvel export complet (sans --limit), puis l'audit hors ligne :
+
+```sh
+umask 077
+work=$(mktemp -d "$HOME/wd-bibliography-structure.XXXXXX")
+for wiki in fr en; do
+	php maintenance/run.php Wikidebates:ExportBibliography --wiki="$wiki" \
+		--output="$work/$wiki-export.json" || exit 1
+	php extensions/Wikidebates/maintenance/AuditBibliographyStructure.php \
+		"$work/$wiki-export.json" "$work/$wiki-structure.json" || exit 1
+done
+printf '%s\n' "$work"
+```
+
+Le rapport valide les empreintes des références, l'absence d'échantillonnage
+et les totaux d'identités et d'occurrences. Il conserve les références sans
+article, celles dont l'article n'a pas d'ouvrage, et les candidats de type
+opposé associés par titre principal normalisé ou URL strictement identique.
+Il présente aussi les noms de publications déjà observés dans des références
+d'articles, et les domaines communs (seul le préfixe www est ignoré).
+
+Les groupes croisés conservent **tous** les candidats, même contradictoires.
+Les indicateurs se recoupent : les totaux ne doivent pas être additionnés.
+Les rapprochements par titre peuvent concerner un chapitre et son livre,
+ou un ouvrage mal enregistré en article. Un site peut proposer à la fois
+des livres, des articles, des vidéos et des rapports. Même une URL identique
+peut désigner une collection, une édition ou un numéro entier. Le rapport
+ne décide donc jamais du sens d'une correction et ne propose pas de plan
+exécutable. Les références sans signal sont conservées dans l'inventaire
+pour permettre une recherche éditoriale manuelle.
+
+Transmettre uniquement les deux fichiers structure.json pour l'examen :
+ils ne contiennent ni texte cité, ni IDs de pages, ni IDs de révisions.
+Conserver les exports complets sur le serveur. Les compteurs de contenu
+non pris en charge restent visibles dans source_statistics. L'audit ne
+contacte aucun site et ne modifie ni les pages ni l'index. Le writer
+bibliographique ordinaire continue à refuser les changements de type ;
+un mécanisme distinct de reclassement nécessitera une validation explicite
+et des tests de conservation des métadonnées et localisateurs.
