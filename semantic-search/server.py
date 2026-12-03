@@ -148,7 +148,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			self.inference.release()
 
 
-def run(runtime, load):
+def run(runtime, load, reconcile=None):
 	"""Run in foreground, with a lifetime lock; load() returns (indexes, encode)."""
 	runtime = Path(runtime)
 	runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -179,9 +179,18 @@ def run(runtime, load):
 		try:
 			with Server(path, indexes, encode) as server:
 				path.chmod(0o600)
+				worker = None
+				if reconcile is not None:
+					worker = threading.Thread(target=reconcile, args=(server, stopping), name='reconcile')
+					worker.start()
 				logging.info('semantic search ready')
-				while not stopping.is_set():
-					server.handle_request()
+				try:
+					while not stopping.is_set():
+						server.handle_request()
+				finally:
+					stopping.set()
+					if worker is not None:
+						worker.join()
 		finally:
 			os.umask(old_umask)
 			for sig, handler in previous.items():
