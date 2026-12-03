@@ -50,5 +50,49 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceSuggestions;
 	);
 	same( [ $dated ], ReferenceSuggestions::results( $dateBlocks, $dateBlocks, 'fr', 'work', 'date fixture', false ),
 		'Equivalent dates retain a frequently observed spelling, without an arbitrary link' );
-	echo "OK: complete bibliography suggestion blocks, observed metadata, conflicting links, ambiguity and page-union ranking\n";
+	// Article metadata belongs to the article field, never to its
+	// containing work. A standalone book with the same name remains distinct.
+	$articleA = [ 'authors' => 'Ada Article', 'article' => 'First article', 'work' => 'Le Figaro',
+		'publisher' => 'Press A', 'date' => '2020', 'link' => 'https://example.test/a' ];
+	$articleB = [ 'authors' => 'Bob Article', 'article' => 'Second article', 'work' => 'Le Figaro',
+		'publisher' => 'Press B', 'date' => '2021', 'link' => 'https://example.test/b' ];
+	$bare = $ref( [ 'work' => 'Le Figaro' ], [ 4 ] );
+	$articles = ReferenceSuggestions::recordsByBlock( $ref( $articleA, [ 1, 2 ] ) +
+		$ref( $articleB, [ 2, 3 ] ) + $bare );
+	foreach ( [ false, true ] as $capped ) {
+		same( [ [ 'work' => 'Le Figaro' ] ],
+			ReferenceSuggestions::results( $articles, $articles, 'fr', 'work', 'Le Figaro', $capped ),
+			'Containing work is a single name-only suggestion, even for capped results' );
+	}
+	same( [ [ 'work' => 'Le Figaro' ] ],
+		ReferenceSuggestions::results( $articles, $articles, 'fr', 'work', 'FIGARO', false ),
+		'Publication-name matching is case-insensitive' );
+	// Matched blocks model the SQL candidate set: only the first article
+	// matches its author or date, not the standalone bare work.
+	$articleMatch = ReferenceSuggestions::recordsByBlock( $ref( $articleA, [ 1, 2 ] ) );
+	same( [], ReferenceSuggestions::results( $articleMatch, $articles, 'fr', 'work', 'Ada Article', false ),
+		'An article author does not match the publication name' );
+	same( [], ReferenceSuggestions::results( $articleMatch, $articles, 'fr', 'work', 'Figaro 2020', false ),
+		'Article date does not match a publication-name query' );
+	same( [ $articleA, $articleB ],
+		ReferenceSuggestions::results( $articles, $articles, 'fr', 'article', 'Le Figaro', false ),
+		'Article search returns complete article references only' );
+	$book = [ 'authors' => 'Book Author', 'work' => 'Le Figaro', 'publisher' => 'Book Press', 'date' => '1990' ];
+	$combined = ReferenceSuggestions::recordsByBlock( $ref( $articleA, [ 1 ] ) + $ref( $articleB, [ 2 ] ) +
+		$ref( $book, [ 3, 4, 5 ] ) );
+	same( [ $book, [ 'work' => 'Le Figaro' ] ],
+		ReferenceSuggestions::results( $combined, $combined, 'fr', 'work', 'Le Figaro', false ),
+		'A standalone work with the same name retains its edition metadata' );
+
+	// More than ten unrelated articles must not crowd out other publications.
+	$many = [];
+	for ( $i = 1; $i <= 20; $i++ ) {
+		$many += $ref( [ 'article' => "Story $i", 'work' => 'Fixture Journal A' ], [ 1 ] );
+	}
+	$many += $ref( [ 'article' => 'Other story', 'work' => 'Fixture Journal B' ], [ 2, 3 ] );
+	$journals = ReferenceSuggestions::recordsByBlock( $many );
+	same( [ [ 'work' => 'Fixture Journal B' ], [ 'work' => 'Fixture Journal A' ] ],
+		ReferenceSuggestions::results( $journals, $journals, 'en', 'work', 'Fixture Journal', false ),
+		'Publication names group before the result limit; rank uses unique source pages' );
+	echo "OK: complete bibliography suggestion blocks, observed metadata, conflicting links, ambiguity, publication names and page-union ranking\n";
 })();

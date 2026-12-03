@@ -186,3 +186,92 @@ test( 'Keyboard variants normalize on explicit selection and manual change only'
 	assert.equal( first[ 1 ].value, "«Auteur» “Émile” \"Ada\" - L'oeuvre" );
 	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
 } );
+
+
+test( 'Work-name suggestions only change the selected field, including when other metadata exists', async ( t ) => {
+	for ( const language of [ 'fr', 'en' ] ) {
+		const env = await setup( t, language );
+		const { window, fields, type, fireTimer, reply, template, rows } = env;
+		const first = fields( 0 );
+		const article = window.document.createElement( 'textarea' );
+		article.name = template + '[0a][article]';
+		article.value = 'Existing article';
+		rows()[ 0 ].appendChild( article );
+		first[ 1 ].value = 'Existing author';
+		first[ 2 ].value = 'Existing press';
+		first[ 3 ].value = '1999';
+		first[ 6 ].value = '8';
+		first[ 9 ].value = 'https://example.test/existing';
+		const before = fields( 0 ).slice( 1 ).map( node => node.value );
+		window.confirm = () => { throw new Error( 'Selecting a publication must not replace unrelated fields' ); };
+		let unrelatedChanges = 0;
+		fields( 0 ).slice( 1 ).forEach( node => node.addEventListener( 'change', () => unrelatedChanges++ ) );
+		for ( const [ index, record ] of [
+			[ 0, { work: 'Le Figaro' } ],
+			[ 1, { work: 'Le Monde', article: 'Other article', authors: 'Other author', date: '2021',
+				link: 'https://example.test/other' } ]
+		] ) {
+			type( first[ 0 ], record.work );
+			fireTimer();
+			reply( index, record );
+			const choice = window.document.querySelector( '.wk-bibliography-option' );
+			assert.equal( choice.textContent, record.work );
+			assert.equal( choice.querySelector( '.wk-bibliography-option-details' ), null );
+			choice.click();
+			assert.equal( first[ 0 ].value, record.work );
+			assert.deepEqual( fields( 0 ).slice( 1 ).map( node => node.value ), before );
+			assert.equal( fields( 1 )[ 1 ].value, 'Existing author' );
+		}
+		assert.equal( unrelatedChanges, 0 );
+	}
+} );
+
+
+test( 'Bibliographic token removal preserves native click by excluding the control from dragging', async ( t ) => {
+	const env = await setup( t, 'en' );
+	const { window, $, rows } = env;
+	const span = window.document.createElement( 'span' );
+	span.className = 'inputSpan';
+	span.innerHTML = '<select multiple class="pfTokens" name="Quote[0a][article][]"></select>' +
+		'<ul><li><span class="select2-selection__choice__remove">×</span></li></ul>';
+	rows()[ 0 ].appendChild( span );
+	const token = span.querySelector( 'select' );
+	const remove = span.querySelector( '.select2-selection__choice__remove' );
+	const options = { filter: null, preventOnFilter: true };
+	$( token ).data( 'pfTokensInstance', {
+		sortable: { option( name, value ) {
+			if ( arguments.length === 2 ) {
+				options[ name ] = value;
+			}
+			return options[ name ];
+		} }
+	} );
+	let nativeReached = false;
+	span.querySelector( 'ul' ).addEventListener( 'touchstart', event => {
+		nativeReached = true;
+		assert.equal( options.filter, '.select2-selection__choice__remove' );
+		assert.equal( options.preventOnFilter, false );
+		assert.equal( event.defaultPrevented, false );
+	} );
+	remove.dispatchEvent( new window.Event( 'touchstart', { bubbles: true, cancelable: true } ) );
+	assert.equal( nativeReached, true, 'Do not swallow the native event' );
+	// Existing/custom filters are not overwritten.
+	options.filter = '.custom-filter';
+	options.preventOnFilter = true;
+	remove.dispatchEvent( new window.Event( 'pointerdown', { bubbles: true, cancelable: true } ) );
+	assert.deepEqual( options, { filter: '.custom-filter', preventOnFilter: true } );
+	// Cancel focus/scroll on the remove control, not the eventual click,
+	// other mouse buttons, or the rest of the token.
+	const primary = new window.MouseEvent( 'mousedown', { button: 0, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( primary );
+	assert.equal( primary.defaultPrevented, true );
+	const click = new window.MouseEvent( 'click', { button: 0, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( click );
+	assert.equal( click.defaultPrevented, false );
+	const secondary = new window.MouseEvent( 'mousedown', { button: 2, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( secondary );
+	assert.equal( secondary.defaultPrevented, false );
+	const other = new window.MouseEvent( 'mousedown', { button: 0, bubbles: true, cancelable: true } );
+	span.querySelector( 'li' ).dispatchEvent( other );
+	assert.equal( other.defaultPrevented, false );
+} );

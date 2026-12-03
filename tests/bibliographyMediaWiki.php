@@ -281,3 +281,46 @@ $save( Title::newFromText( 'WD bibliography compatibility cap rows' ), $prefix .
 same( 2, count( ReferenceIndex::search( 'Ada Cap', 'work', $user ) ),
 	'Cap on the auxiliary title lookup leaves original suggestions separate' );
 echo "OK: $language live complete-title suggestion grouping, hidden competitors, document URL evidence and bounded lookups\n";
+
+
+// The real API keeps article identity separate from its publication name.
+$journal = 'WD Publication fixture';
+$articleA = [
+	'authors' => 'Ada Journal Author', 'article' => 'WD First journal article',
+	'work' => $journal, 'publisher' => 'Press A', 'date' => '2020',
+	'number' => '4', 'volume' => '7', 'link' => 'https://example.test/story-a',
+];
+$articleB = [
+	'authors' => 'Bob Journal Author', 'article' => 'WD Second journal article',
+	'work' => $journal, 'publisher' => 'Press B', 'date' => '2021',
+	'number' => '9', 'link' => 'https://example.test/story-b',
+];
+$firstArticle = $fixture( 'publication story a', $articleA );
+$secondArticle = $fixture( 'publication story b', $articleB );
+same( [ [ 'work' => $journal ] ], $apiSearch( [ 'q' => $journal, 'field' => 'work' ] ),
+	'One publication name in the work field regardless of article editions or links' );
+same( [], $apiSearch( [ 'q' => 'Ada Journal Author', 'field' => 'work' ] ),
+	'Article author does not produce a publication-name match' );
+same( [], $apiSearch( [ 'q' => 'WD First journal article', 'field' => 'work' ] ),
+	'Article title does not produce a publication-name match' );
+$found = $apiSearch( [ 'q' => 'WD First journal article', 'field' => 'article' ] );
+same( 1, count( $found ), 'Article field returns the original full reference' );
+$actual = $found[0];
+ksort( $articleA );
+ksort( $actual );
+same( $articleA, $actual, 'Full article metadata including number, volume and link' );
+
+// Existing visibility protection must also cover the name-only projection.
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => [ $firstArticle->getId(), $secondArticle->getId() ] ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [], ReferenceIndex::search( $journal, 'work', $user ), 'Hidden articles cannot expose their publication name' );
+$db->update( 'revision', [ 'rev_deleted' => 0 ],
+	[ 'rev_id' => [ $firstArticle->getId(), $secondArticle->getId() ] ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+
+$book = [ 'authors' => 'Book Author', 'work' => $journal, 'publisher' => 'Independent Press', 'date' => '1995' ];
+$fixture( 'publication homonym book', $book );
+$found = $apiSearch( [ 'q' => $journal, 'field' => 'work' ] );
+same( [ [ 'work' => $journal ], $book ], $found, 'Independent book sharing the name remains a full reference' );
+echo "OK: $language real bibliography API separates article references, publication names and standalone editions\n";

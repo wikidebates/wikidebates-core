@@ -130,3 +130,41 @@ L'audit complet et l'audit quotidien utilisent la même classification.
 Aucun nouveau schéma, index SQL, cache, accès au wikicode ni appel IA
 n'est nécessaire. Les benchmarks MariaDB existants continuent à mesurer
 les requêtes courtes, fréquentes, rares et par auteur.
+
+## Titre principal : article ou ouvrage
+
+Le champ renseigné `article` désigne la référence principale. Dans
+le champ Article, les suggestions restituent donc les métadonnées
+de cet article, y compris le nom de sa publication. Dans le champ
+Ouvrage, ces mêmes références ne fournissent que le nom de leur
+publication, par exemple `{ "work": "Le Figaro" }`, sans titre d'article,
+auteur, date, éditeur ou URL. Le nom doit lui-même correspondre aux
+termes recherchés. Les noms littéralement identiques sont dédupliqués
+avant la limite de dix résultats et classés selon les pages sources
+distinctes. Cette projection ne nécessite pas de comparaison des
+éditions d'articles, même lorsque le plafond de lignes est atteint.
+Les graphies différentes restent distinctes ; le plafond de 500 lignes
+peut toujours limiter la couverture des recherches très fréquentes.
+
+Un ouvrage autonome (sans article) conserve ses métadonnées et ses
+éditions. S'il partage son titre avec une publication, les références
+complètes restent distinctes ; une suggestion composée du seul titre
+n'apparaît qu'une fois. Le choix d'un nom seul ne modifie que le champ
+Ouvrage : tous les autres champs, y compris un article, ses auteurs,
+sa date et son lien déjà saisis, sont préservés sans confirmation.
+Lorsque le nom est identique à la saisie manuelle, Select2 n'affiche
+pas deux choix identiques. La saisie libre reste disponible.
+Les autres sélections bibliographiques conservent les confirmations
+existantes. Aucun changement de l'index, du schéma, du wikicode,
+des formulaires ou de l'audit éditorial n'est requis.
+
+Sur les champs bibliographiques de type tokens, le contrôle de
+suppression est exclu du glisser-déposer natif de SortableJS. Le
+diagnostic Minerva a aussi montré qu'un mousedown consécutif au
+geste tactile déplaçait le focus vers la saisie et faisait défiler
+la page avant le mouseup : le clic atteignait alors la liste plutôt
+que la croix. Seul le comportement par défaut du mousedown primaire
+sur cette croix est annulé. Le geste tactile et le clic natif de
+Select2 restent responsables de la suppression, sans simulation d'un
+clic ni modification directe de la sélection. Les filtres personnalisés
+existants et les champs non bibliographiques ne sont pas modifiés.
