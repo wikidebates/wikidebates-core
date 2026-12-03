@@ -75,7 +75,10 @@ def verify_encoder(indexes, encode, samples_per_wiki=5):
 			expected = index.vectors[i]
 			if actual.shape != (DIMENSION,) or actual.dtype != np.float32 or not np.isfinite(actual).all():
 				raise ValueError('invalid witness vector')
-			score = float(np.dot(actual, expected) / (np.linalg.norm(actual) * np.linalg.norm(expected)))
+			norm = float(np.linalg.norm(actual))
+			if not np.isclose(norm, 1.0, rtol=0, atol=0.002):
+				raise ValueError('invalid witness norm')
+			score = float(np.dot(actual, expected) / (norm * np.linalg.norm(expected)))
 			difference = float(np.max(np.abs(actual - expected)))
 			if not np.isfinite(score) or score < 0.9999 or difference > 0.002:
 				raise ValueError(f'{wiki}: encoder does not match stored witness (page ID {index.ids[i]})')
