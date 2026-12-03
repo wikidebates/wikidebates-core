@@ -276,8 +276,12 @@ $buttons = $xpath->query( '//button[@name="child"]' );
 same( 1, $buttons->length, 'Exact title offers one existing-argument action' );
 same( $selection, $buttons->item( 0 )->getAttribute( 'value' ), 'Form binds the child identity and revision' );
 same( 'wk-addargument-attach', $buttons->item( 0 )->getAttribute( 'form' ), 'The button targets the POST attachment form' );
-check( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-	'Exact match disables creation even without JavaScript' );
+same( 1, $xpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length,
+	'The title form has only one native submit button' );
+check( !$xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+	'Without JavaScript the contributor can still correct the title and continue' );
+$reviewed = $dispatch( $searchParams + [ 'intent' => 'create', 'reviewed' => $existing->getText() ], false, 'AddArgument' );
+same( '', $reviewed['redirect'], 'A reviewed marker cannot bypass the fresh exact-title check' );
 $token = $xpath->query( '//form[@id="wk-addargument-attach"]//input[@name="wpEditToken"]' )->item( 0 )->getAttribute( 'value' );
 same( $parentBefore, $record( $parent )->getId(), 'Viewing search results cannot edit the parent' );
 $posted = $searchParams + [ 'intent' => 'attach', 'child' => $selection, 'wpEditToken' => $token ];
