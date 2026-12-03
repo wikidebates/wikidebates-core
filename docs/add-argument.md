@@ -162,13 +162,16 @@ It preserves the real H1, the appearance and site menus, native required-field
 validation and an accessible input label; no skin fork or global JS is needed.
 The title note and separate context box are replaced by one future-tense parent
 banner using the ArgumentRenderer header classes and relation icons. The three
-recommendations remain unchanged. Back returns to the parent. Navigation
-actions have a 1rem margin above them, without a dividing line. The automatic
-suggestion help paragraph is removed entirely; the accessible input label
-and live search status remain. The title field spans the editor width
-(32px minimum height on desktop). Continue uses an intrinsic desktop width
-and a 40px minimum height; both controls are full width with at least 44px
-touch height on narrow screens. The handoff always uses the localized
+recommendations remain unchanged. Back is the only bottom navigation link,
+aligned to the start of the editor, with a 1rem margin above it and no
+dividing line. The automatic suggestion help paragraph is removed entirely;
+the accessible input label and live search status remain. On desktop the
+title field and Continue share a contiguous row, with equal 36px minimum
+heights and an intrinsic button width. Their combined width matches the
+46rem maximum-width editor, parent banner and all result rows. On narrow
+screens the controls stack without a gap, each at full width and with at
+least 44px touch height. The primary action stays in the same position
+when suggestions appear or disappear. The handoff always uses the localized
 Continue label and native primary progressive OOUI flags, even with similar
 candidates. JavaScript disables it for exact, occupied or invalid titles;
 native submissions without JavaScript are checked on the server.

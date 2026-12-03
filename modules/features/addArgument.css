@@ -348,23 +348,23 @@
 	margin: 0 0 1rem;
 }
 
-/* Whitespace alone separates the navigation actions from the search. */
+/* Back remains at the start of the row in both desktop and mobile layouts. */
 .wk-addargument .wk-addargument__actions {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem 1rem;
+	justify-content: flex-start;
 	margin-top: 1rem;
 	padding-top: 0;
 	border-top: 0;
 }
 
-/* The only navigation button has an intrinsic desktop width. Keep
- * a 40px minimum height on desktop and a 44px touch target on mobile. */
+/* Match the adjacent field and primary action at the compact desktop
+ * size. The action retains its intrinsic width; the field takes the rest. */
 @media ( min-width: 601px ) {
-	.wk-addargument .wk-addargument__actions .wk-addargument__button > button {
-		min-height: 2.5rem;
+	.wk-addargument .wk-addargument__search-row .wk-addargument__input > input,
+	.wk-addargument .wk-addargument__search-row .wk-addargument__button > button {
+		min-height: 2.25rem;
+		height: 100%;
 	}
 
 	/* Save four pixels per row while preserving native button size and
@@ -381,18 +381,18 @@
 /* Preserve the native WikimediaUI primary appearance in both skins even
  * when site button rules also apply. Disabled buttons retain their OOUI
  * appearance and keyboard focus treatment is unchanged. */
-.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
+.wk-addargument .wk-addargument__search-row .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
 	background-color: var( --background-color-progressive, #36c );
 	border-color: var( --border-color-progressive, #36c );
 	color: var( --color-inverted-fixed, #fff );
 }
 
-.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
+.wk-addargument .wk-addargument__search-row .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
 	background-color: var( --background-color-progressive--hover, #447ff5 );
 	border-color: var( --border-color-progressive--hover, #447ff5 );
 }
 
-.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
+.wk-addargument .wk-addargument__search-row .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
 	background-color: var( --background-color-progressive--active, #2a4b8d );
 	border-color: var( --border-color-progressive--active, #2a4b8d );
 }
@@ -406,19 +406,15 @@
 		min-height: 2.75rem;
 	}
 
+	.wk-addargument .wk-addargument__search-row,
 	.wk-addargument .wk-addargument__candidate {
 		flex-direction: column;
 		align-items: stretch;
 	}
 
+	.wk-addargument .wk-addargument__search-row > .wk-addargument__input,
 	.wk-addargument__candidate-title {
 		flex-basis: auto;
-	}
-
-	.wk-addargument .wk-addargument__actions {
-		flex-direction: column-reverse;
-		align-items: stretch;
-		text-align: center;
 	}
 
 	.wk-addargument .wk-addargument__input > input,
