@@ -186,3 +186,42 @@ test( 'Keyboard variants normalize on explicit selection and manual change only'
 	assert.equal( first[ 1 ].value, "«Auteur» “Émile” \"Ada\" - L'oeuvre" );
 	assert.equal( second[ 0 ].value, 'Œuvre ancienne' );
 } );
+
+
+test( 'Work-name suggestions only change the selected field, including when other metadata exists', async ( t ) => {
+	for ( const language of [ 'fr', 'en' ] ) {
+		const env = await setup( t, language );
+		const { window, fields, type, fireTimer, reply, template, rows } = env;
+		const first = fields( 0 );
+		const article = window.document.createElement( 'textarea' );
+		article.name = template + '[0a][article]';
+		article.value = 'Existing article';
+		rows()[ 0 ].appendChild( article );
+		first[ 1 ].value = 'Existing author';
+		first[ 2 ].value = 'Existing press';
+		first[ 3 ].value = '1999';
+		first[ 6 ].value = '8';
+		first[ 9 ].value = 'https://example.test/existing';
+		const before = fields( 0 ).slice( 1 ).map( node => node.value );
+		window.confirm = () => { throw new Error( 'Selecting a publication must not replace unrelated fields' ); };
+		let unrelatedChanges = 0;
+		fields( 0 ).slice( 1 ).forEach( node => node.addEventListener( 'change', () => unrelatedChanges++ ) );
+		for ( const [ index, record ] of [
+			[ 0, { work: 'Le Figaro' } ],
+			[ 1, { work: 'Le Monde', article: 'Other article', authors: 'Other author', date: '2021',
+				link: 'https://example.test/other' } ]
+		] ) {
+			type( first[ 0 ], record.work );
+			fireTimer();
+			reply( index, record );
+			const choice = window.document.querySelector( '.wk-bibliography-option' );
+			assert.equal( choice.textContent, record.work );
+			assert.equal( choice.querySelector( '.wk-bibliography-option-details' ), null );
+			choice.click();
+			assert.equal( first[ 0 ].value, record.work );
+			assert.deepEqual( fields( 0 ).slice( 1 ).map( node => node.value ), before );
+			assert.equal( fields( 1 )[ 1 ].value, 'Existing author' );
+		}
+		assert.equal( unrelatedChanges, 0 );
+	}
+} );

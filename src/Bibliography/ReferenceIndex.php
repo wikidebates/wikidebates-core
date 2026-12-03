@@ -236,6 +236,11 @@ final class ReferenceIndex {
 		$extra = [];
 		if ( !$initial['capped'] ) {
 			foreach ( $matched as $block => $records ) {
+				// The publication-name projection requires no verification
+				// of article editions; only the primary reference type does.
+				if ( !str_starts_with( $block, $field . ':' ) ) {
+					continue;
+				}
 				if ( ReferenceSuggestions::coveredByTerms( $block, $terms ) ) {
 					$complete[$block] = $records;
 				} elseif ( count( $extra ) < self::SEARCH_EXTRA_BLOCK_CAP &&

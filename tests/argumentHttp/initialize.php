@@ -169,10 +169,17 @@ if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' ) {
 	$rootField = $lang === 'fr' ? 'citations' : 'quotes';
 	foreach ( [ 2001, 2002 ] as $year ) {
 		$source = '{{' . $template . '|' . $rootField . '={{' . $quote .
-			"|$authors=Ada Test, Bob Test|article=Bibliography Fixture article|$work=Bibliography Fixture work" .
+			"|$authors=Ada Test, Bob Test|article=Bibliography Fixture article|$work=Bibliography Fixture journal" .
 			"|$publisher=Fixture Press|date=$year|$link=https://example.test/edition-$year" . '}}}}';
 		$save( Title::newFromText( "WD HTTP bibliography source $year" ), $source );
+		$book = '{{' . $template . '|' . $rootField . '={{' . $quote .
+			"|$authors=Ada Test, Bob Test|$work=Bibliography Fixture work" .
+			"|$publisher=Fixture Press|date=$year|$link=https://example.test/book-$year" . '}}}}';
+		$save( Title::newFromText( "WD HTTP bibliography book $year" ), $book );
 	}
+	$save( Title::newFromText( 'WD HTTP bibliography additional article' ), '{{' . $template . '|' .
+		$rootField . '={{' . $quote . "|$authors=Other Author|article=Independent story|$work=Bibliography Fixture journal" .
+		"|$publisher=Other Press|date=2003|$link=https://example.test/story" . '}}}}' );
 	$formText = '';
 	foreach ( [ $quote, $reference ] as $kind ) {
 		$fields = [ $authors, 'article', $work, $publisher, 'date', $link, 'page', $passage ];

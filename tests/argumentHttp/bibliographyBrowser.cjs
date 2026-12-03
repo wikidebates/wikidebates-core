@@ -17,6 +17,7 @@ async function main() {
 	const work = lang === 'fr' ? 'ouvrage' : 'work';
 	const authors = lang === 'fr' ? 'auteurs' : 'authors';
 	const publisher = lang === 'fr' ? 'édition' : 'publisher';
+	const link = lang === 'fr' ? 'lien' : 'link';
 	const passage = lang === 'fr' ? 'citation' : 'quote';
 	try {
 		for ( const skin of [ 'vector-2022', 'minerva' ] ) {
@@ -42,6 +43,11 @@ async function main() {
 				assert.equal( login.login.result, 'Success' );
 				const results = ( await api( { action: 'wikidebatesbibliography', q: 'Bibliography Fixture work', field: 'work' } ) ).wikidebatesbibliography.results;
 				assert.deepEqual( results.map( item => item.date ).sort(), [ '2001', '2002' ] );
+				assert.ok( results.every( item => !item.article ) );
+				const names = ( await api( {
+					action: 'wikidebatesbibliography', q: 'Bibliography Fixture journal', field: 'work'
+				} ) ).wikidebatesbibliography.results;
+				assert.deepEqual( names, [ { work: 'Bibliography Fixture journal' } ] );
 				const page = await context.newPage();
 				const errors = [];
 				page.on( 'pageerror', error => errors.push( String( error ) ) );
@@ -88,7 +94,7 @@ async function main() {
 					await selectEdition( first, 'Bibliography Fixture work', '2002' );
 					assert.deepEqual( await currentValues( first ), [ 'Bibliography Fixture work' ] );
 					assert.deepEqual( await currentValues( fields( quote, authors ).first() ), [ 'Ada Test', 'Bob Test' ] );
-					assert.deepEqual( await currentValues( fields( quote, 'article' ).first() ), [ 'Bibliography Fixture article' ] );
+					assert.deepEqual( await currentValues( fields( quote, 'article' ).first() ), [] );
 					assert.equal( await valueIn( first, publisher ), 'Fixture Press' );
 					assert.equal( await valueIn( first, 'date' ), '2002' );
 					assert.equal( await valueIn( first, 'page' ), '42' );
@@ -99,12 +105,47 @@ async function main() {
 					const article = fields( reference, 'article' ).first();
 					await selectEdition( article, 'Bibliography Fixture article', '2001' );
 					assert.deepEqual( await currentValues( article ), [ 'Bibliography Fixture article' ] );
-					assert.deepEqual( await currentValues( fields( reference, work ).first() ), [ 'Bibliography Fixture work' ] );
+					const publication = fields( reference, work ).first();
+					assert.deepEqual( await currentValues( publication ), [ 'Bibliography Fixture journal' ] );
 					assert.equal( await valueIn( article, 'date' ), '2001' );
 					assert.equal( await valueIn( article, 'page' ), '17' );
+
+					// Clear only the selected journal token and choose the
+					// name-only suggestion in an already populated reference.
+					// Other article fields must survive without confirmation.
+					const selectPublication = async field => {
+						const search = await searchIn( field );
+						await search.fill( 'Bibliography Fixture journal' );
+						const choice = page.locator( '.wk-bibliography-select2-result' );
+						await choice.waitFor( { state: 'visible' } );
+						assert.equal( await choice.count(), 1 );
+						assert.equal( await choice.textContent(), 'Bibliography Fixture journal' );
+						assert.equal( await choice.locator( '.wk-bibliography-option-details' ).count(), 0 );
+						assert.equal( await page.locator( '.select2-results__option[aria-selected]' ).count(), 1,
+							'The same typed value must not be duplicated as a manual choice' );
+						mobile ? await choice.tap() : await choice.click();
+					};
+					await publication.locator( '..' ).locator( '.select2-selection__choice__remove' ).click();
+					await selectPublication( publication );
+					assert.deepEqual( await currentValues( publication ), [ 'Bibliography Fixture journal' ] );
+					assert.deepEqual( await currentValues( article ), [ 'Bibliography Fixture article' ] );
+					assert.deepEqual( await currentValues( fields( reference, authors ).first() ), [ 'Ada Test', 'Bob Test' ] );
+					assert.equal( await valueIn( article, publisher ), 'Fixture Press' );
+					assert.equal( await valueIn( article, 'date' ), '2001' );
+					assert.equal( await valueIn( article, link ), 'https://example.test/edition-2001' );
+					assert.equal( await valueIn( article, 'page' ), '17' );
+
 					// Actual Page Forms cloning, rather than a synthetic test row.
 					await page.locator( '.multipleTemplateAdder' ).first().click();
 					const added = fields( quote, work ).nth( 2 );
+					await selectPublication( added );
+					assert.deepEqual( await currentValues( added ), [ 'Bibliography Fixture journal' ] );
+					assert.deepEqual( await currentValues( fields( quote, 'article' ).nth( 2 ) ), [] );
+					assert.deepEqual( await currentValues( fields( quote, authors ).nth( 2 ) ), [] );
+					assert.equal( await valueIn( added, publisher ), '' );
+					assert.equal( await valueIn( added, 'date' ), '' );
+					assert.equal( await valueIn( added, link ), '' );
+					await added.locator( '..' ).locator( '.select2-selection__choice__remove' ).click();
 					const search = await searchIn( added );
 					await search.fill( 'L’œuvre inédite' );
 					await search.press( 'Enter' );

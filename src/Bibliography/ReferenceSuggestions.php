@@ -51,7 +51,20 @@ final class ReferenceSuggestions {
 		return !empty( $classification['findings'] );
 	}
 
+	/** A publication name is a scalar choice, not a reference to any of its articles. */
+	private static function addWorkName( array &$names, string $work, array $pages ): void {
+		$id = ReferenceCompatibility::key( [ 'work' => $work ] );
+		$names[$id] ??= [ 'fields' => [ 'work' => $work ], 'pages' => [] ];
+		$names[$id]['pages'] += $pages;
+	}
+
+	private static function rank( string $title, string $normalized ): int {
+		$title = ReferenceExtractor::normalize( $title );
+		return $title === $normalized ? 0 : ( str_starts_with( $title, $normalized ) ? 1 : 2 );
+	}
+
 	/**
+	 * Article-backed references are projected to names only for work searches.
 	 * Only complete blocks permit metadata normalization or subset collapse.
 	 * Unverified/capped blocks retain exact metadata grouping apart from URLs.
 	 * Every returned representative is an observed reference, not a union of
@@ -63,8 +76,27 @@ final class ReferenceSuggestions {
 		string $field, string $query, bool $capped
 	): array {
 		$results = [];
+		$workNames = [];
 		$normalized = ReferenceExtractor::normalize( $query );
+		$terms = ReferenceExtractor::terms( $query );
 		foreach ( $matchedBlocks as $block => $matched ) {
+			if ( $field === 'work' && str_starts_with( $block, 'article:' ) ) {
+				// An article is the primary reference. Its containing work
+				// can be reused only as a name, without any of its metadata.
+				// Match the name itself, not the article's author or title.
+				foreach ( $matched as $record ) {
+					$work = $record['fields']['work'] ?? '';
+					if ( $work !== '' && self::coveredByTerms(
+						'work:' . ReferenceExtractor::normalize( $work ), $terms
+					) ) {
+						self::addWorkName( $workNames, $work, $record['pages'] );
+					}
+				}
+				continue;
+			}
+			if ( !str_starts_with( $block, $field . ':' ) ) {
+				continue;
+			}
 			$complete = !$capped && isset( $completeBlocks[$block] ) &&
 				!array_diff_key( $matched, $completeBlocks[$block] );
 			$records = $complete ? $completeBlocks[$block] : $matched;
@@ -109,14 +141,29 @@ final class ReferenceSuggestions {
 				if ( !$capped && count( $group['links'] ) === 1 && count( $group['own_links'] ) === 1 ) {
 					$fields['link'] = array_key_first( $group['own_links'] );
 				}
-				$title = ReferenceExtractor::normalize( $fields[$field] );
+				// A bare work also observed as a publication name needs only
+				// one scalar choice. Real standalone editions stay distinct.
+				if ( $field === 'work' && count( $fields ) === 1 ) {
+					self::addWorkName( $workNames, $fields['work'], $group['pages'] );
+					continue;
+				}
 				$results[] = [
 					'id' => $id,
 					'fields' => $fields,
 					'uses' => count( $group['pages'] ),
-					'rank' => $title === $normalized ? 0 : ( str_starts_with( $title, $normalized ) ? 1 : 2 ),
+					'rank' => self::rank( $fields[$field], $normalized ),
 				];
 			}
+		}
+		// Deduplicate names across all articles before ranking and the
+		// ten-result limit, including when the candidate row cap is reached.
+		foreach ( $workNames as $id => $name ) {
+			$results[] = [
+				'id' => $id,
+				'fields' => $name['fields'],
+				'uses' => count( $name['pages'] ),
+				'rank' => self::rank( $name['fields']['work'], $normalized ),
+			];
 		}
 		usort( $results, static fn ( array $a, array $b ): int =>
 			[ $a['rank'], -$a['uses'], $a['fields'][$field], $a['id'] ] <=>
