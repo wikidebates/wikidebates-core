@@ -67,9 +67,12 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceSuggestions;
 	same( [ [ 'work' => 'Le Figaro' ] ],
 		ReferenceSuggestions::results( $articles, $articles, 'fr', 'work', 'FIGARO', false ),
 		'Publication-name matching is case-insensitive' );
-	same( [], ReferenceSuggestions::results( $articles, $articles, 'fr', 'work', 'Ada Article', false ),
+	// Matched blocks model the SQL candidate set: only the first article
+	// matches its author or date, not the standalone bare work.
+	$articleMatch = ReferenceSuggestions::recordsByBlock( $ref( $articleA, [ 1, 2 ] ) );
+	same( [], ReferenceSuggestions::results( $articleMatch, $articles, 'fr', 'work', 'Ada Article', false ),
 		'An article author does not match the publication name' );
-	same( [], ReferenceSuggestions::results( $articles, $articles, 'fr', 'work', 'Figaro 2020', false ),
+	same( [], ReferenceSuggestions::results( $articleMatch, $articles, 'fr', 'work', 'Figaro 2020', false ),
 		'Article date does not match a publication-name query' );
 	same( [ $articleA, $articleB ],
 		ReferenceSuggestions::results( $articles, $articles, 'fr', 'article', 'Le Figaro', false ),
