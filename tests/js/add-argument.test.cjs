@@ -4,7 +4,7 @@ const { environment } = require( './fixture.cjs' );
 
 test( 'debounced search displays explicit identity-bound POST buttons and drops stale results', async ( t ) => {
 	const env = await environment(
-		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
+		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument"><input name="intent" value="create">' +
 		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create"><span class="oo-ui-labelElement-label">Continue</span></button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
 		'<div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div>' +
 		'<template id="wk-addargument-candidate-button"><span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-progressive">' +
@@ -94,7 +94,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	assert.equal( results.querySelector( 'button' ), null );
 	assert.equal( timers.size, 0 );
-	assert.equal( results.textContent, '', 'Short titles remain silent without losing manual search' );
+	assert.equal( results.textContent, '', 'Short titles remain silent until Continue' );
 	assert.equal( input.form.dataset.state, 'idle' );
 	type( 'A third possible argument' );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact', 'Cached results render without another debounce' );
@@ -141,6 +141,10 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), true, 'Continue remains primary' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-progressive' ), true, 'Continue remains progressive' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
+	assert.equal( submit( window.document.getElementById( 'wk-addargument-create' ) ), false,
+		'A reviewed similar result can proceed without another API request' );
+	assert.equal( requests.length, 4 );
+
 	type( 'An entirely different argument' );
 	assert.equal( results.querySelector( 'details' ), null, 'New input removes the entire old list immediately' );
 	fireTimer();
@@ -162,24 +166,93 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 		input.form.dispatchEvent( event );
 		return event.defaultPrevented;
 	}
+	const create = window.document.getElementById( 'wk-addargument-create' );
+	const handoffs = [];
+	input.form.requestSubmit = ( button ) => {
+		assert.equal( button, create );
+		assert.equal( submit( button ), false, 'Automatic handoff reuses the native form' );
+		handoffs.push( { value: input.value.trim(), reviewed: input.form.elements.reviewed.value } );
+	};
+	assert.equal( submit( create ), false, 'Failed automatic search falls back to native GET' );
+
+	function resolve( index, similar = [], extra = {} ) {
+		requests[ index ].deferred.resolve( {
+			wikidebatesargumentcandidates: { status: 'missing', similar, searchAvailable: true, ...extra }
+		} );
+	}
 	type( 'Short' );
-	assert.equal( submit(), true, 'Manual search stays on the page even for short titles' );
+	assert.equal( submit( create ), true, 'Continue searches even a short title before handoff' );
 	assert.equal( requests.length, 7 );
 	assert.equal( requests[ 6 ].params.q, 'Short' );
 	assert.equal( timers.size, 0 );
 	assert.equal( submit(), true );
-	assert.equal( requests.length, 7, 'Do not duplicate an active manual request' );
+	assert.equal( requests.length, 7, 'Enter adopts the same pending search' );
 	reply( 6, 'Short', '22:32' );
-	assert.equal( submit(), true );
-	assert.equal( requests.length, 8, 'Manual search refreshes even a cached title' );
-	type( 'A new title for creation' );
-	assert.equal( requests[ 7 ].request.aborted, true );
-	assert.equal( submit( window.document.getElementById( 'wk-addargument-create' ) ), false, 'Creation retains native submission' );
-	assert.equal( timers.size, 0 );
+	assert.equal( handoffs.length, 0, 'Exact title found by Continue cannot hand off' );
+	assert.equal( create.disabled, true );
+	assert.equal( submit( create ), true, 'Blocked title remains blocked' );
 
+	type( 'A new title for creation' );
+	assert.equal( timers.size, 1 );
+	assert.equal( submit( create ), true, 'Continue skips a pending debounce' );
+	assert.equal( timers.size, 0 );
+	assert.equal( requests.length, 8 );
+	resolve( 7, [ { title: 'A new title', selection: '25:35' } ] );
+	assert.equal( handoffs.length, 0, 'New suggestions must be shown before handoff' );
+	assert.equal( input.form.dataset.state, 'similar' );
+	assert.equal( submit( create ), false, 'A second Continue accepts the reviewed suggestions' );
+	assert.equal( requests.length, 8 );
+
+	type( 'An unmatched title for creation' );
+	fireTimer();
+	assert.equal( submit( create ), true, 'Continue waits for the ongoing automatic search' );
+	assert.equal( requests.length, 9 );
+	assert.equal( requests[ 8 ].request.aborted, undefined );
+	resolve( 8 );
+	assert.deepEqual( handoffs, [ { value: 'An unmatched title for creation', reviewed: 'An unmatched title for creation' } ] );
+	assert.equal( requests.length, 9, 'No repeat search when no candidates are found' );
+
+	type( 'A title changed before completion' );
+	fireTimer();
+	assert.equal( submit( create ), true );
+	type( 'A newer title after submission' );
+	assert.equal( requests[ 9 ].request.aborted, true );
+	resolve( 9 );
+	assert.equal( handoffs.length, 1, 'An obsolete pending search cannot navigate' );
+	fireTimer();
+	resolve( 10 );
+	assert.equal( handoffs.length, 1, 'Editing cancels the queued handoff' );
+	assert.equal( submit(), false, 'Enter on a reviewed title uses the same native intent' );
+
+	type( 'Another failed search query' );
+	assert.equal( submit( create ), true );
+	requests[ 11 ].deferred.reject();
+	assert.deepEqual( handoffs[ 1 ], { value: 'Another failed search query', reviewed: '' },
+		'An API error retries through the authoritative server GET' );
+
+	type( 'A malformed search response' );
+	assert.equal( submit( create ), true );
+	requests[ 12 ].deferred.resolve( {} );
+	assert.deepEqual( handoffs[ 2 ], { value: 'A malformed search response', reviewed: '' } );
+
+	type( 'An unavailable similarity service' );
+	assert.equal( submit( create ), true );
+	resolve( 13, [], { searchAvailable: false } );
+	assert.deepEqual( handoffs[ 3 ], { value: 'An unavailable similarity service', reviewed: '' },
+		'Unavailable search is not treated as an authoritative negative' );
+
+	type( 'A pending title during composition' );
+	assert.equal( submit( create ), true );
 	input.dispatchEvent( new window.Event( 'compositionstart' ) );
-	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, true );
+	assert.equal( create.disabled, true );
+	assert.equal( requests[ 14 ].request.aborted, true );
+	resolve( 14 );
+	assert.equal( handoffs.length, 4 );
 	assert.equal( submit(), true, 'Do not submit an unfinished IME composition' );
 	input.dispatchEvent( new window.Event( 'compositionend' ) );
 	assert.equal( timers.size, 1, 'Composition end schedules the completed title' );
+
+	type( '' );
+	assert.equal( create.disabled, true );
+	assert.equal( submit(), true, 'Whitespace/empty titles cannot submit' );
 } );

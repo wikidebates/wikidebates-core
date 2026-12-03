@@ -14,8 +14,9 @@ of page. FR and EN relation schemas:
 - Special:AddArgument?parent=PAGE_ID&relation=Argument%20pour (FR)
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
 
-It has manual GET search and progressively enhanced title search (700 ms debounce,
-15 characters, 3 words, cancellation, maximum 5 immediately visible results). Exact matches are
+It has a single Continue action and progressively enhanced title search
+(700 ms debounce, 15 characters, 3 words, cancellation, maximum 5 immediately
+visible results), with a native GET fallback. Exact matches are
 checked independently of the search index, including bounded redirects. Lexical
 candidates are restricted to the argument category and literal Argument template.
 Production FR/EN reports confirmed CirrusSearch. REL1_43 does not implement
@@ -75,9 +76,14 @@ transaction helper. No new database tables.
 
 ## Creation handoff
 
-The Create button checks the final title on the primary; an unreviewed title
-also gets its first lexical search before opening a form. If similar arguments
+The Continue button checks the final title on the primary; an unreviewed title
+also gets its first duplicate search before opening a form. If similar arguments
 are found, the contributor can select one or explicitly continue creating.
+The form includes a fixed creation intent so Enter and Continue behave alike.
+Without JavaScript, the first native GET searches and shows newly found
+suggestions, or redirects to FormEdit when none are found. The button must
+remain usable without JavaScript after an exact match or invalid title so
+the contributor can edit the input; the server still refuses blocked titles.
 The known content-language wk-reading-form-name identifier (Nouvel_argument /
 New_argument) is reused instead of guessing the historical RunQuery field name.
 FormEdit receives its documented form and target parameters. The old RunQuery
@@ -138,15 +144,17 @@ The localized visible heading is separate from the special-page alias.
 The editorial title note, parent context and numbered recommendations
 appear in that order. The inert server-rendered candidate-button template
 is cloned for live results, keeping the native markup in one place. Candidate links open a new tab
-with an accessible label. Manual search submits through the same API as
-automatic search when JavaScript is available, bypassing the minimum length
-and debounce, refreshing cached results without duplicating an active
-request for the same title. Without JavaScript, the original GET search
-remains available. Creation and attachment still use their original forms.
-Trim-equivalent input events do not repeat searches or replace current
-candidate controls. A previously cached title renders immediately rather
-than waiting for the debounce. Explicit searches still refresh the cache;
-IME composition must finish before searching or submitting.
+with an accessible label. There is no separate Search button. With JavaScript,
+Continue on an unreviewed title bypasses the minimum length and debounce,
+reuses a matching in-flight request or a fresh cached result, and automatically
+hands off only when no candidates are found. Newly found suggestions stay on
+the page until an explicit second Continue. A failed API search falls back
+to the server GET, not a bypass of the exact-title checks. A changed title,
+attachment or IME composition cancels a queued handoff; old responses cannot
+navigate. A reviewed result uses the native GET immediately. Creation and
+attachment still use separate GET and POST forms. Trim-equivalent input
+events preserve the existing result and controls. A previously cached title
+renders without another debounce.
 
 The focused editorial layout opts in through an OutputPage body class and
 page-local CSS targeting the native Vector/Minerva title and action wrappers.
@@ -157,16 +165,16 @@ banner using the ArgumentRenderer header classes and relation icons. The three
 recommendations remain unchanged. Back returns to the parent. Navigation
 actions have a 1rem margin above them, without a dividing line. The automatic
 suggestion help paragraph is removed entirely; the accessible input label
-and live search status remain. Search and its input use their original
-compact desktop dimensions (32px minimum height and intrinsic button width).
-Continue retains its generous 8rem desktop width and 44px minimum height.
-On narrow screens all three controls span the available width with at least
-44px touch height. The handoff always uses the localized Continue label and
-native primary progressive OOUI flags, even with similar candidates; exact
-matches still disable it.
+and live search status remain. The title field spans the editor width
+(32px minimum height on desktop). Continue uses an intrinsic desktop width
+and a 40px minimum height; both controls are full width with at least 44px
+touch height on narrow screens. The handoff always uses the localized
+Continue label and native primary progressive OOUI flags, even with similar
+candidates. JavaScript disables it for exact, occupied or invalid titles;
+native submissions without JavaScript are checked on the server.
 The UI shows a single search message only when useful and starts loading
-feedback when the request begins. Short titles can still be
-searched manually, and the server-side exact and creation checks are unchanged.
+feedback when the request begins. Short titles are searched on Continue;
+the server-side exact and creation checks are retained.
 
 The production Vector skin adds horizontal padding and a background to the
 native titlebar. Keep that wrapper full width and constrain the actual H1
@@ -217,8 +225,7 @@ validation of this implementation. Do not equate accessibility with visibility.
 NLI is not part of this phase.
 
 The disclosure is styled as a full-width neutral control, aligned with the
-candidate rows. Keep the Search button flush with the input on desktop and
-mobile, with a 0.75rem gap only above the secondary group. Its chevron reflects
+candidate rows. Keep a 0.75rem gap above the secondary group. Its chevron reflects
 the native open state; use skin-aware colors and at least 44px touch height
 on mobile. Secondary candidates use regular-weight titles and
 more compact rows, without reducing link contrast, text size or touch targets.

@@ -124,6 +124,7 @@
 
 .wk-addargument .wk-addargument__input {
 	flex: 1 1 0;
+	width: 100%;
 	min-width: 0;
 	max-width: none;
 	margin: 0;
@@ -148,10 +149,6 @@
 .wk-addargument .wk-addargument__button > button {
 	white-space: normal;
 	overflow-wrap: anywhere;
-}
-
-.wk-addargument__search-row .wk-addargument__button > button {
-	height: 100%;
 }
 
 .wk-addargument a:focus-visible {
@@ -363,17 +360,11 @@
 	border-top: 0;
 }
 
-/* Keep Search and its field compact with the native intrinsic button
- * width on desktop. Continue retains the larger primary action size.
- * The mobile rules below preserve full-width, 44px touch targets. */
-.wk-addargument .wk-addargument__actions .wk-addargument__button > button {
-	min-height: 2.75rem;
-}
-
+/* The only navigation button has an intrinsic desktop width. Keep
+ * a 40px minimum height on desktop and a 44px touch target on mobile. */
 @media ( min-width: 601px ) {
-	.wk-addargument .wk-addargument__actions > .wk-addargument__button {
-		flex: 0 0 8rem;
-		width: 8rem;
+	.wk-addargument .wk-addargument__actions .wk-addargument__button > button {
+		min-height: 2.5rem;
 	}
 
 	/* Save four pixels per row while preserving native button size and
@@ -415,13 +406,11 @@
 		min-height: 2.75rem;
 	}
 
-	.wk-addargument__search-row,
 	.wk-addargument .wk-addargument__candidate {
 		flex-direction: column;
 		align-items: stretch;
 	}
 
-	.wk-addargument__search-row .wk-addargument__input,
 	.wk-addargument__candidate-title {
 		flex-basis: auto;
 	}

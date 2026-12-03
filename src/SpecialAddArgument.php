@@ -75,13 +75,14 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		}
 		$result = null;
 		if ( $query !== '' && !$request->wasPosted() && $request->getText( 'intent' ) === 'create' ) {
-			// A quick click must not skip the first lexical check. A reviewed
-			// result can reuse the browser's similarity search; the exact check
-			// in handoff is always fresh and independent of the search index.
+			// An unreviewed title must receive its first duplicate search, also
+			// without JavaScript. Handoff always checks the exact title again
+			// on the primary, independently of the similarity index.
 			if ( $request->getText( 'reviewed' ) !== $query ) {
 				$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
 			}
-			if ( $result === null || !$result['similar'] ) {
+			if ( $result === null || ( $result['status'] === 'missing' &&
+				!$result['similar'] && empty( $result['additionalSimilar'] ) ) ) {
 				$handoff = ArgumentCreation::handoff( $this->getContext(), $parentId, $type, $query );
 				if ( $handoff['status'] === 'form' ) {
 					$out->redirect( $handoff['url'] );
@@ -120,6 +121,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		}
 		$fields = Html::hidden( 'title', $this->getPageTitle()->getPrefixedText() )
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
+			. Html::hidden( 'intent', 'create' )
 			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__guidance' ],
 				Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
@@ -128,8 +130,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::element( 'label', [ 'for' => 'wk-addargument-query', 'class' => 'wk-addargument__sr-only' ],
 				$this->msg( 'wikidebates-addargument-title' )->text() )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
-				$this->titleInput( $query )
-				. $this->button( 'search' ) )
+				$this->titleInput( $query ) )
 			. Html::element( 'div', [
 				'id' => 'wk-addargument-announcement', 'class' => 'wk-addargument__sr-only',
 				'role' => 'status', 'aria-atomic' => 'true',
@@ -143,9 +144,10 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 					'href' => $parent['title']->getLocalURL(), 'class' => 'wk-addargument__cancel',
 				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
 				. $this->button( 'continue', [
-					'inputId' => 'wk-addargument-create', 'name' => 'intent', 'value' => 'create',
+					'inputId' => 'wk-addargument-create',
 					'flags' => [ 'primary', 'progressive' ],
-					'disabled' => $result !== null && $result['status'] !== 'missing',
+					// JS disables blocked titles. Without JS this remains usable
+					// after editing the title; the server rejects an exact match.
 				] ) );
 		$body = $banner . $notice . Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'class' => 'wk-addargument__form', 'data-state' => $state,

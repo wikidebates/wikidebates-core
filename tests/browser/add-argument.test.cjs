@@ -28,7 +28,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
 				'<label class="wk-addargument__sr-only" for="query">Titre de l’argument</label>' +
 				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
-				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div>' +
+				'</div>' +
 				'<div id="wk-addargument-announcement" class="wk-addargument__sr-only" role="status" aria-atomic="true">Un argument porte déjà ce titre.</div>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
@@ -139,25 +139,21 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					width <= 600 ? '10px' : '8px', 'Only desktop rows are compacted' );
 			};
 			const checkActionSize = async () => {
-				const search = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
 				const input = await page.locator( '.wk-addargument__input input' ).boundingBox();
 				const next = await page.locator( '#wk-addargument-create' ).boundingBox();
-				assert.ok( next.height >= 44, 'Continue retains its large interaction size' );
+				const panel = await form.boundingBox();
+				assert.equal( await page.locator( '.wk-addargument__search-row button' ).count(), 0, 'No separate Search action' );
+				assert.ok( Math.abs( input.width - panel.width ) < 1, 'Title field uses the entire editor width' );
 				if ( width <= 600 ) {
-					assert.ok( search.height >= 44 && input.height >= 44, 'Mobile search retains its touch targets' );
-					assert.ok( Math.abs( search.width - input.width ) < 1 && Math.abs( next.width - input.width ) < 1,
-						'Search, input and Continue remain full width on mobile' );
+					assert.ok( next.height >= 44 && input.height >= 44, 'Mobile controls retain their touch targets' );
+					assert.ok( Math.abs( next.width - input.width ) < 1, 'Continue remains full width on mobile' );
 				} else {
-					assert.ok( Math.abs( next.width - 128 ) < 1, 'Continue retains its current desktop width' );
-					assert.ok( search.width < next.width, 'Search is no longer forced to the large Continue width' );
-					assert.ok( search.height >= 32 && input.height >= 32 && search.height < 44 && input.height < 44,
-						'Search and its input return to their compact desktop size' );
-					assert.equal( await page.locator( '.wk-addargument__search-row > .wk-addargument__button' ).evaluate(
-						el => getComputedStyle( el ).flexBasis ), 'auto', 'Search uses its intrinsic width' );
+					assert.ok( next.height >= 40 && next.height < 44, 'Compact 40px desktop Continue' );
+					assert.ok( input.height >= 32 && input.height < 44, 'Compact desktop title field' );
+					assert.ok( next.width < 128, 'Continue is no longer forced to a large width' );
+					assert.equal( await page.locator( '.wk-addargument__actions > .wk-addargument__button' ).evaluate(
+						el => getComputedStyle( el ).flexBasis ), 'auto', 'Continue uses its intrinsic width' );
 				}
-				assert.ok( Math.abs( width <= 600 ?
-					search.y - ( input.y + input.height ) :
-					search.x - ( input.x + input.width ) ) < 1, 'Search touches the input' );
 			};
 			await checkRowHighlight();
 			await checkActionSize();
@@ -182,7 +178,6 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					input: rect( '.wk-addargument__input input' ).toJSON(),
 					banner: rect( '.wk-addargument__parent-banner' ).toJSON(),
 					recommendations: rect( '.wk-addargument__recommendations-heading' ).toJSON(),
-					search: rect( '.wk-addargument__search-row button' ).toJSON(),
 					candidate: rect( '.wk-addargument__candidate button' ).toJSON(),
 					panel: rect( '.wk-addargument__form' ).toJSON(),
 					heading: rect( '#firstHeading' ).toJSON(),
@@ -192,7 +187,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
 			const minHeight = width <= 600 ? 44 : 32;
-			assert.ok( metrics.input.width > 0 && metrics.search.height >= minHeight && metrics.candidate.height >= minHeight );
+			assert.ok( metrics.input.width > 0 && metrics.input.height >= minHeight && metrics.candidate.height >= minHeight );
 			assert.ok( metrics.heading.bottom <= metrics.banner.top && metrics.banner.bottom <= metrics.recommendations.top );
 			assert.ok( metrics.panel.width <= 736 );
 			assert.ok( Math.abs( metrics.heading.left - metrics.panel.left ) < 1, 'The actual H1 aligns with the form despite skin padding' );
@@ -218,12 +213,6 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			for ( const selector of [ '.wk-addargument__input input', '.wk-addargument__button button', '.wk-addargument__parent-banner', '.wk-addargument__candidate' ] ) {
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
-			if ( width <= 600 ) {
-				assert.ok( Math.abs( metrics.search.top - metrics.input.bottom ) < 1, 'Search touches the input below it on mobile' );
-				assert.ok( Math.abs( metrics.input.width - metrics.search.width ) < 2 );
-			} else {
-				assert.ok( Math.abs( metrics.search.left - metrics.input.right ) < 1, 'Desktop search touches the input without a gap' );
-			}
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
 			await checkDisclosure( true );
@@ -234,7 +223,6 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await primary.evaluate( el => { el.disabled = false; } );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Enabled Vector Continue is blue' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).color ), 'rgb(255, 255, 255)' );
-			assert.equal( await page.locator( '.wk-addargument__search-row button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)' );
 			await checkActionSize();
 			await form.evaluate( el => { el.dataset.state = 'similar'; } );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary with similar results' );
@@ -261,12 +249,6 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
 			await checkSecondary();
 			await checkActionSpacing();
-			const minervaSearch = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
-			const minervaInput = await page.locator( '.wk-addargument__input input' ).boundingBox();
-			assert.ok( Math.abs( width <= 600 ?
-				minervaSearch.y - ( minervaInput.y + minervaInput.height ) :
-				minervaSearch.x - ( minervaInput.x + minervaInput.width ) ) < 1,
-				'Search touches the input on Minerva too' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), false );
