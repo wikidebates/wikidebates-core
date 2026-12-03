@@ -70,7 +70,7 @@ class Handler(socketserver.BaseRequestHandler):
 				self.server.metrics.transport_event('invalid_request')
 				value = response('invalid_request')
 			except TimeoutError:
-				self.server.metrics.transport_event('read_timeout')
+				self.server.metrics.transport_event('handler_timeout')
 				value = response('timeout')
 			except Exception as exc:
 				self.server.metrics.transport_event('handler_error')
