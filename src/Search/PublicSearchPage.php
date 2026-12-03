@@ -36,7 +36,8 @@ final class PublicSearchPage {
 		if ( !$content instanceof WikitextContent ) {
 			return null;
 		}
-		return $checked[$key] = [ 'id' => (int)$rev->getPageId(), 'title' => $title, 'content' => $content ];
+		return $checked[$key] = [ 'id' => (int)$rev->getPageId(), 'revision' => (int)$rev->getId(),
+			'title' => $title, 'content' => $content ];
 	}
 
 	public static function classify( array $record, array $config ): ?string {

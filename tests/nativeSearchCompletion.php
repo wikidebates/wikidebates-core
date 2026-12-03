@@ -48,6 +48,15 @@ namespace CirrusSearch {
 }
 
 namespace MediaWiki\Extension\Wikidebates {
+	class SemanticSearchClient {
+		public array $response = [ 'status' => 'busy', 'results' => [] ];
+		public array $calls = [];
+		public function searchDebates( string $wiki, string $query, int $limit ): array {
+			$this->calls[] = [ $wiki, $query, $limit ];
+			return $this->response;
+		}
+	}
+
 	class ArgumentCandidates {
 		public static function resultSet( $result ) { return $result; }
 	}
@@ -136,6 +145,7 @@ namespace MediaWiki {
 namespace {
 	use MediaWiki\Content\WikitextContent;
 	use MediaWiki\Context\IContextSource;
+	use MediaWiki\Extension\Wikidebates\SemanticSearchClient;
 	use MediaWiki\Extension\Wikidebates\Search\DebateCompletion;
 	use MediaWiki\Extension\Wikidebates\Search\GroupedCompletion;
 	use MediaWiki\Extension\Wikidebates\Search\GroupedSearch;
@@ -150,6 +160,7 @@ namespace {
 	class CompletionPage {
 		public function __construct( private int $id, private WikitextContent $content, private int $visibility = 0 ) {}
 		public function getPageId(): int { return $this->id; }
+		public function getId(): int { return $this->id + 100; }
 		public function getVisibility(): int { return $this->visibility; }
 		public function getContent( $slot, $audience ): WikitextContent {
 			same( 1, $audience, 'Public revision content only' );
@@ -258,6 +269,72 @@ namespace {
 	$before = count( $services->textCalls );
 	same( 'unsupported', GroupedSearch::find( $context, 'intitle:nucléaire' )['status'], 'No interception of advanced query' );
 	same( $before, count( $services->textCalls ), 'No calls for unsupported query' );
+
+	// Hybrid debate ranking: exact titles, corroboration, original ranks, lexical fallback.
+	$entry = static fn ( int $id, string $title ) => [ 'page_id' => $id, 'title' => $title, 'url' => '/wiki/' . $id ];
+	$semanticEntry = static fn ( array $item, float $score, int $rank ) => $item + [ 'score' => $score, 'rank' => $rank ];
+	$modes = NativeSearchRanking::DEBATE_MODES;
+	$target = $entry( 31, 'L’intelligence artificielle va-t-elle révolutionner la société ?' );
+	$nativeContent = $entry( 32, 'Le travail est-il nécessaire ?' );
+	$sem = array_fill_keys( $modes, [ $semanticEntry( $target, 0.90, 1 ) ] );
+	same( [ $target, $nativeContent ], NativeSearchRanking::rankDebates( 'Les robots vont-ils supprimer des emplois ?', 'fr',
+		[ $nativeContent ], [], $sem, 5 ), 'Corroborated reformulation plus native content' );
+	$sem['passage-metadata'] = [];
+	same( [ $nativeContent ], NativeSearchRanking::rankDebates( 'Les robots vont-ils supprimer des emplois ?', 'fr',
+		[ $nativeContent ], [], $sem, 5 ), 'Two title representations alone insufficient' );
+	$sem = array_fill_keys( $modes, [ $semanticEntry( $target, 0.80, 1 ) ] );
+	same( [], NativeSearchRanking::rankDebates( 'qzxvbn introuvable', 'fr', [], [], $sem, 5 ), 'Low semantic scores do not force results' );
+	$sem = array_fill_keys( $modes, [ $semanticEntry( $target, 0.96, 6 ) ] );
+	same( [], NativeSearchRanking::rankDebates( 'Les robots vont-ils supprimer des emplois ?', 'fr', [], [], $sem, 5 ), 'Rejected candidates must not promote semantic ranks' );
+	$sem = array_fill_keys( $modes, [ $semanticEntry( $target, 0.86, 1 ) ] );
+	$strongTitle = $entry( 33, 'Des robots vont-ils supprimer des emplois ?' );
+	same( [ $strongTitle, $target ], NativeSearchRanking::rankDebates( 'robots supprimer emplois', 'fr',
+		[ $strongTitle ], [], $sem, 5 ), 'Complete title evidence beats semantic consensus' );
+	$typo = $entry( 34, 'Immigration et frontières' );
+	same( [ $typo ], NativeSearchRanking::rankDebates( 'immigraton', 'fr', [], [],
+		[ 'query-title' => [ $semanticEntry( $typo, 0.80, 8 ) ] ], 5 ), 'Bounded single-edit title evidence' );
+	foreach ( [ 'ONU', '2026', 'le', 'intitle:nucléaire' ] as $q ) {
+		same( false, NativeSearchRanking::shouldUseSemantic( $q, 'fr', [], [] ), 'Short or unsupported queries skip inference' );
+	}
+	same( false, NativeSearchRanking::shouldUseSemantic( $target['title'], 'fr', [ $target ], [] ), 'Exact title skips inference' );
+	$client = new SemanticSearchClient();
+	$q = 'Les robots remplacent les salariés';
+	$rterm = NativeSearchRanking::relaxedTerm( $q, 'fr' );
+	$semanticPage = $add( 11, 'L’intelligence artificielle va-t-elle révolutionner la société ?', '{{Débat}}' );
+	$services->textResults = [
+		$q . ' incategory:"Débats"' => [],
+		$rterm . ' incategory:"Débats"' => [],
+		$q . ' incategory:"Arguments"' => [ $arg ],
+		$rterm . ' incategory:"Arguments"' => [],
+	];
+	$base = GroupedSearch::find( $context, $q );
+	$r = GroupedSearch::find( $context, $q, 5, $client );
+	same( 'busy', $r['semantic_status'], 'Busy service is a lexical fallback, not partial search' );
+	same( $base['debates'], $r['debates'], 'Lexical debates unchanged on busy' );
+	same( $base['arguments'], $r['arguments'], 'Arguments unchanged on busy' );
+	same( 'ok', $r['status'], 'Successful lexical search remains successful' );
+	$raw = static fn ( int $id, Title $title, int $revision ) => [ 'page_id' => $id, 'title' => $title->getText(),
+		'revision_id' => $revision, 'score' => 0.94 ];
+	// Wrong type, hidden/private page, stale revision, wrong ID, and a valid new debate.
+	$rows = [ $raw( 11, $semanticPage, 111 ), $raw( 2, $arg, 102 ), $raw( 4, $private, 104 ),
+		$raw( 3, $hidden, 103 ), $raw( 1, $debate, 999 ), $raw( 99, $staleTarget, 109 ),
+		$raw( 7, $alias, 107 ), $raw( 5, $denied, 105 ) ];
+	$client->response = [ 'status' => 'ok', 'results' => array_fill_keys( $modes, $rows ) ];
+	$r = GroupedSearch::find( $context, $q, 5, $client );
+	same( [ 11 ], array_column( $r['debates'], 'page_id' ), 'Only current verified debate can be added' );
+	same( [ 'page_id', 'title', 'url' ], array_keys( $r['debates'][0] ), 'No internal scores or revisions leak to presentation' );
+	same( $base['arguments'], $r['arguments'], 'Semantic debates cannot change argument ranking' );
+	same( [ [ 'fr', $q, 10 ], [ 'fr', $q, 10 ] ], $client->calls, 'One bounded daemon request per eligible search' );
+	$exactQuery = $semanticPage->getText();
+	$services->textResults[ $exactQuery . ' incategory:"Débats"' ] = [ $semanticPage ];
+	$services->textResults[ $exactQuery . ' incategory:"Arguments"' ] = [];
+	$exactRelax = NativeSearchRanking::relaxedTerm( $exactQuery, 'fr' );
+	$services->textResults[ $exactRelax . ' incategory:"Débats"' ] = [];
+	$services->textResults[ $exactRelax . ' incategory:"Arguments"' ] = [];
+	$r = GroupedSearch::find( $context, $exactQuery, 5, $client );
+	same( 'skipped', $r['semantic_status'], 'Known exact debate bypasses daemon' );
+	same( 2, count( $client->calls ), 'No semantic call for exact title' );
+	echo "OK: hybrid debate fusion, revision verification, lexical fallback and exact-title bypass\n";
 
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
 		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>

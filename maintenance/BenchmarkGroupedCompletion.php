@@ -3,12 +3,20 @@
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Search\GroupedCompletion;
 use MediaWiki\Extension\Wikidebates\Search\GroupedSearch;
+use MediaWiki\Extension\Wikidebates\SemanticSearchClient;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\WikiMap\WikiMap;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
 
 // Exercise the exact candidate from a private checkout before deployment.
+$clientFile = dirname( __DIR__ ) . '/src/SemanticSearchClient.php';
+if ( !class_exists( SemanticSearchClient::class, false ) ) {
+	require_once $clientFile;
+}
+if ( realpath( ( new ReflectionClass( SemanticSearchClient::class ) )->getFileName() ) !== realpath( $clientFile ) ) {
+	throw new RuntimeException( 'Unexpected semantic client path.' );
+}
 foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'GroupedCompletion', 'NativeSearchRanking', 'GroupedSearch' ] as $name ) {
 	$class = 'MediaWiki\\Extension\\Wikidebates\\Search\\' . $name;
 	$file = dirname( __DIR__ ) . '/src/Search/' . $name . '.php';
@@ -27,7 +35,8 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$this->addDescription( 'Read-only CLI replay of grouped autocomplete or full search.' );
 		$this->addOption( 'input', 'Complete previous lexical report for this wiki.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
-		$this->addOption( 'mode', 'completion (default) or search.', false, true );
+		$this->addOption( 'mode', 'completion (default), search or hybrid.', false, true );
+		$this->addOption( 'socket', 'Private Unix socket; required only in hybrid mode.', false, true );
 	}
 
 	public function execute() {
@@ -36,8 +45,10 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$lang = $services->getContentLanguage()->getCode();
 		$output = (string)$this->getOption( 'output' );
 		$mode = $this->getOption( 'mode', 'completion' );
+		$socket = $this->getOption( 'socket', '' );
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) || WikiMap::getCurrentWikiId() !== $lang . 'wikidebates' ||
-			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search' ], true ) ) {
+			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search', 'hybrid' ], true ) ||
+			( $mode === 'hybrid' ? !str_starts_with( $socket, '/' ) || str_contains( $socket, "\0" ) : $socket !== '' ) ) {
 			$this->fatalError( 'Unexpected wiki or output path.' );
 		}
 		$report = json_decode( file_get_contents( $this->getOption( 'input' ) ), true, 64, JSON_THROW_ON_ERROR );
@@ -63,18 +74,24 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		}
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
+		$client = $mode === 'hybrid' ? new SemanticSearchClient( $socket, 150 ) : null;
 		$rows = [];
 		$times = [];
+		$semanticStatuses = [];
 		$counts = [ 'ok' => 0, 'partial' => 0, 'unsupported' => 0, 'debates' => 0, 'arguments' => 0,
 			'queries_with_debates' => 0, 'queries_with_arguments' => 0, 'negative_nonempty' => 0 ];
 		foreach ( $cases as $case ) {
 			$start = hrtime( true );
 			$result = $mode === 'completion' ? GroupedCompletion::find( $context, $case['query'] ) :
-				GroupedSearch::find( $context, $case['query'] );
+				GroupedSearch::find( $context, $case['query'], 5, $client );
 			$ms = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 			$rows[] = [ 'id' => $case['id'], 'query' => $case['query'], 'kind' => $case['kind'],
 				'previous' => $case['items'], 'ms' => $ms ] + $result;
 			$counts[$result['status']]++;
+			if ( isset( $result['semantic_status'] ) ) {
+				$status = $result['semantic_status'];
+				$semanticStatuses[$status] = ( $semanticStatuses[$status] ?? 0 ) + 1;
+			}
 			if ( $result['status'] === 'ok' ) {
 				$times[] = $ms;
 			}
@@ -88,6 +105,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		}
 		sort( $times, SORT_NUMERIC );
 		$summary = [ 'wiki' => $lang, 'mode' => $mode, 'cases' => count( $rows ) ] + $counts + [
+			'semantic_statuses' => $semanticStatuses,
 			'first_ms' => $rows[0]['ms'],
 			'median_ms' => $times ? $times[(int)ceil( count( $times ) * 0.5 ) - 1] : null,
 			'p95_ms' => $times ? $times[(int)ceil( count( $times ) * 0.95 ) - 1] : null,

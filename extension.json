@@ -756,6 +756,10 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchSemanticDebatesEnabled": {
+			"value": false,
+			"description": "Enrich the optional grouped full-search debate selection through the existing private semantic socket. Off by default; no effect on completion or duplicate suggestions."
+		},
 		"WikidebatesNativeSearchResultsEnabled": {
 			"value": false,
 			"description": "Show an optional grouped selection on the first ordinary Special:Search page. Native results, pagination and duplicate detection remain unchanged."

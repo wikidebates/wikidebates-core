@@ -2,6 +2,7 @@
 
 namespace MediaWiki\Extension\Wikidebates\Search;
 
+use MediaWiki\Extension\Wikidebates\SemanticSearchClient;
 use MediaWiki\Html\Html;
 use MediaWiki\Output\OutputPage;
 use MediaWiki\Specials\SpecialSearch;
@@ -34,7 +35,16 @@ final class NativeSearchResults {
 			return;
 		}
 		try {
-			$result = GroupedSearch::find( $special->getContext(), $term );
+			$config = $special->getConfig();
+			$client = null;
+			if ( $config->get( 'WikidebatesNativeSearchSemanticDebatesEnabled' ) ) {
+				$socket = $config->get( 'WikidebatesSemanticSearchSocket' );
+				$timeout = $config->get( 'WikidebatesSemanticSearchTimeoutMs' );
+				if ( is_string( $socket ) && $socket !== '' && is_int( $timeout ) ) {
+					$client = new SemanticSearchClient( $socket, $timeout );
+				}
+			}
+			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client );
 			if ( $result['status'] !== 'ok' || ( !$result['debates'] && !$result['arguments'] ) ) {
 				return;
 			}
