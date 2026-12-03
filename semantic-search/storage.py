@@ -83,3 +83,34 @@ def load_indexes(path):
 				vectors[i] = np.frombuffer(blob, dtype='<f4')
 			indexes[wiki] = Index(ids, titles, vectors)
 	return indexes
+
+
+def persist_changes(path, wiki, previous, removed, updates):
+	"""Commit only changed rows, with a stale-snapshot check. Daemon is sole writer."""
+	if wiki not in WIKIS or set(removed) & updates.keys():
+		raise ValueError('invalid changes')
+	old = {int(i): t for i, t in zip(previous.ids, previous.titles, strict=True)}
+	if not set(removed) <= old.keys() or len(set(removed)) != len(removed):
+		raise ValueError('invalid removals')
+	if updates:
+		# Validate even when this API is called independently of build_index().
+		Index(list(updates), [t for t, _ in updates.values()],
+			np.stack([v for _, v in updates.values()]))
+	with closing(sqlite3.connect(path, timeout=1)) as db, db:
+		db.execute('PRAGMA synchronous=FULL')
+		db.execute('PRAGMA secure_delete=ON')
+		db.execute('BEGIN IMMEDIATE')
+		metadata = dict(db.execute('SELECT key, value FROM metadata'))
+		if metadata.get('schema') != str(SCHEMA) or metadata.get('model_revision') != MODEL_REVISION:
+			raise ValueError('incompatible index metadata')
+		if db.execute('SELECT count(*) FROM embeddings WHERE wiki=?', (wiki,)).fetchone()[0] != len(old):
+			raise ValueError('stale database snapshot')
+		for page_id in sorted(set(removed) | (updates.keys() & old.keys())):
+			cursor = db.execute('DELETE FROM embeddings WHERE wiki=? AND page_id=? AND title=?',
+				(wiki, page_id, old[page_id]))
+			if cursor.rowcount != 1:
+				raise ValueError('stale database row')
+		db.executemany('INSERT INTO embeddings VALUES (?, ?, ?, ?)', (
+			(wiki, i, title, vector.astype('<f4', copy=False).tobytes())
+			for i, (title, vector) in updates.items()
+		))
