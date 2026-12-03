@@ -71,3 +71,22 @@ pas des mesures de production ; elles servent à repérer les régressions.
 Le fork Page Forms de Wikidébats utilise des `textarea` auto-extensibles
 même pour `input type=text`. Les tests reproduisent cette structure, avec
 sélection tactile à 320 et 390 px, et navigation clavier sur ordinateur.
+
+Les champs `tokens` et les comboboxes du fork Page Forms utilisent Select2 :
+le champ de saisie visible n'a pas de nom, et le contrôle soumis est un
+`select` nommé (suffixe `[]` pour les listes). Les recommandations de
+titres sont intégrées au menu Select2 existant, par widget lors de son
+ouverture, sans modifier globalement le fork. Les éditions portant le
+même titre restent distinctes ; leurs identifiants temporaires ne sont
+jamais soumis. La saisie libre reste disponible, y compris si l'API
+échoue. Les limites de sélection et les séparateurs natifs sont conservés.
+Les champs limités aux valeurs existantes, dépendants ou utilisant un
+mapping de valeurs ne sont pas remplacés par cet adaptateur.
+
+Le workflow `native-add-argument` teste aussi des formulaires Page Forms
+réellement rendus par MediaWiki, avec l'index et l'API réels, la sélection
+des éditions dans des citations et des références, le clonage de
+répétitions, les valeurs réellement soumises et la saisie manuelle, en FR
+et EN sous Vector et Minerva. Les tests isolés ne modifient pas les wikis
+de production. Aucune reconstruction d'index n'est requise pour un
+changement d'interface seul.
