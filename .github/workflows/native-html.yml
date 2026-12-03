@@ -47,6 +47,10 @@
 					"run": "php debatephp/tools/nativeInventory.php --assert-native && php tests/run.php"
 				},
 				{
+					"name": "Bibliography author evidence collector (no network)",
+					"run": "python3 tests/test_bibliography_author_evidence.py"
+				},
+				{
 					"name": "Frozen native PHP render contract",
 					"run": "python3 debatephp/tests/checkNativeCorpus.py\npython3 debatephp/tests/argument_contract.py\nfor script in buildArgument.py buildReference.py applyArgumentNative.py applyDebateNative.py closureCaptures.py phpConditions.py nativeFurtherPass.py nativeMeasuredPass.py nativeOptimizations.py nativePhpPass.py nativeReadPass.py nativeSchemaPass.py retirePublicationDate.py simplifyNative.py exhaustiveCitations.py; do\n\ttest ! -e \"debatephp/tools/$script\" || { echo \"Retired generator restored: $script\"; exit 1; }\ndone\n"
 				},

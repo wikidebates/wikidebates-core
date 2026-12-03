@@ -12,6 +12,7 @@ use RuntimeException;
 final class Reconciliation {
 	public const VERSION = 1;
 	public const STRUCTURE_PLAN = 'bibliography-structure-plan';
+	public const ENRICHMENT_PLAN = 'bibliography-enrichment-plan';
 
 	/** The export contains metadata and revision identities, never quote text. */
 	public static function addPage( array &$references, array $scan, int $id, int $revision ): void {
@@ -25,7 +26,11 @@ final class Reconciliation {
 			$entry['pages'][$id] ??= [
 				'id' => $id, 'revision' => $revision,
 				'occurrences' => 0, 'editable_occurrences' => 0,
+				'empty_metadata_occurrences' => 0, 'empty_metadata_parameters' => 0,
 			];
+			$empty = count( $record['empty_metadata'] ?? [] );
+			$entry['pages'][$id]['empty_metadata_occurrences'] += (int)( $empty > 0 );
+			$entry['pages'][$id]['empty_metadata_parameters'] += $empty;
 			$entry['pages'][$id]['occurrences']++;
 			$entry['pages'][$id]['editable_occurrences'] += (int)$record['editable'];
 			$entry['occurrences']++;
@@ -150,6 +155,18 @@ final class Reconciliation {
 					!is_int( $editable ) || $editable < 0 || $editable > $count ) {
 					throw new RuntimeException( 'Invalid page/revision identity.' );
 				}
+				// Old exports remain valid for ordinary plans. Cleanup needs
+				// fresh per-page counts; never guess them from identity hashes.
+				if ( array_key_exists( 'empty_metadata_occurrences', $page ) ||
+					array_key_exists( 'empty_metadata_parameters', $page ) ) {
+					$empty = $page['empty_metadata_occurrences'] ?? null;
+					$parameters = $page['empty_metadata_parameters'] ?? null;
+					if ( !is_int( $empty ) || $empty < 0 || $empty > $count ||
+						!is_int( $parameters ) || $parameters < $empty ||
+						$parameters > $empty * count( $fields ) ) {
+						throw new RuntimeException( 'Invalid empty metadata counts.' );
+					}
+				}
 				$pages[$id] = $page;
 			}
 			$refs[$hash] = [ 'fields' => $ordered, 'pages' => $pages ];
@@ -175,6 +192,12 @@ final class Reconciliation {
 		$keyboard = $plan['keyboard_normalization'] ?? false;
 		if ( !is_bool( $keyboard ) ) {
 			throw new RuntimeException( 'Invalid keyboard normalization option.' );
+		}
+		if ( ( $plan['type'] ?? null ) === self::ENRICHMENT_PLAN ) {
+			if ( $keyboard || ( $snapshot['sample'] ?? null ) !== false ) {
+				throw new RuntimeException( 'Enrichment requires a separate plan and a full export.' );
+			}
+			return self::enrichmentPlan( $refs, $plan, $snapshot['language'] );
 		}
 		if ( ( $plan['type'] ?? null ) === self::STRUCTURE_PLAN ) {
 			if ( $keyboard || ( $snapshot['sample'] ?? null ) !== false ) {
@@ -273,6 +296,114 @@ final class Reconciliation {
 			$selected[$id] = $pages[$id];
 		}
 		return $selected;
+	}
+
+	/**
+	 * Missing authors and optional empty metadata cleanup only. A cleanup
+	 * rule can retain the same exact identity but change the source bytes.
+	 * Evidence is reviewed outside the writer; no network access here.
+	 */
+	private static function enrichmentPlan( array $refs, array $plan, string $language ): array {
+		$cleanup = $plan['remove_empty_metadata'] ?? false;
+		if ( !is_bool( $cleanup ) ) {
+			throw new RuntimeException( 'Invalid empty metadata cleanup option.' );
+		}
+		$actions = $sources = $targets = [];
+		$allowed = array_flip( [ 'from', 'authors', 'reason', 'evidence', 'pages' ] );
+		foreach ( $plan['corrections'] as $correction ) {
+			if ( !is_array( $correction ) || array_diff_key( $correction, $allowed ) ) {
+				throw new RuntimeException( 'Enrichment accepts only reviewed missing authors.' );
+			}
+			$from = $correction['from'] ?? null;
+			$evidence = $correction['evidence'] ?? null;
+			if ( !is_string( $from ) || !isset( $refs[$from] ) || isset( $sources[$from] ) ||
+				isset( $refs[$from]['fields']['authors'] ) ||
+				!is_string( $correction['reason'] ?? null ) || trim( $correction['reason'] ) === '' ||
+				!is_array( $evidence ) ) {
+				throw new RuntimeException( 'Unknown, repeated or already attributed source.' );
+			}
+			$authors = self::structureValue( $correction['authors'] ?? null, $language );
+			if ( !ReferenceAuthorAudit::usableAuthors( $authors, $language ) ) {
+				throw new RuntimeException( 'Missing, generic or unsafe author attribution.' );
+			}
+			if ( ( $evidence['kind'] ?? null ) === 'corpus' ) {
+				$donors = $evidence['donors'] ?? null;
+				if ( !is_array( $donors ) || !array_is_list( $donors ) || !$donors || count( $donors ) > 256 ) {
+					throw new RuntimeException( 'Missing exact corpus attribution evidence.' );
+				}
+				foreach ( $donors as $donor ) {
+					if ( !is_array( $donor ) || !is_string( $donor['wiki'] ?? null ) || $donor['wiki'] === '' ||
+						!is_string( $donor['hash'] ?? null ) || !preg_match( '/^[a-f0-9]{64}$/D', $donor['hash'] ) ) {
+						throw new RuntimeException( 'Invalid corpus donor identity.' );
+					}
+				}
+			} elseif ( ( $evidence['kind'] ?? null ) === 'external' ) {
+				$url = $evidence['url'] ?? null;
+				if ( !is_string( $url ) || strlen( $url ) > 4096 ||
+					!filter_var( $url, FILTER_VALIDATE_URL ) || !preg_match( '~^https?://~i', $url ) ||
+					parse_url( $url, PHP_URL_USER ) !== null || parse_url( $url, PHP_URL_PASS ) !== null ||
+					!is_string( $evidence['note'] ?? null ) || trim( $evidence['note'] ) === '' ) {
+					throw new RuntimeException( 'External attribution requires an explicit source and justification.' );
+				}
+			} else {
+				throw new RuntimeException( 'Unknown attribution evidence kind.' );
+			}
+			$after = $refs[$from]['fields'] + [ 'authors' => $authors ];
+			$ordered = [];
+			foreach ( ReferenceExtractor::config( $language )['fields'] as $key => $_ ) {
+				if ( isset( $after[$key] ) ) {
+					$ordered[$key] = $after[$key];
+				}
+			}
+			$to = hash( 'sha256', json_encode( $ordered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+			$sources[$from] = $targets[$to] = true;
+			foreach ( self::selectedPages( $refs[$from]['pages'], $correction ) as $id => $page ) {
+				$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+				if ( $actions[$id]['revision'] !== $page['revision'] ) {
+					throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+				}
+				$actions[$id]['rules'][$from] = [
+					'changes' => [ 'authors' => $authors ], 'count' => $page['occurrences'],
+					'editable' => $page['editable_occurrences'], 'to' => $to,
+					'structure' => 'complete_authors',
+				];
+			}
+		}
+		if ( array_intersect_key( $sources, $targets ) ) {
+			throw new RuntimeException( 'Chained or cyclic plans are refused.' );
+		}
+		if ( $cleanup ) {
+			foreach ( $refs as $hash => $ref ) {
+				foreach ( $ref['pages'] as $id => $page ) {
+					if ( !isset( $page['empty_metadata_occurrences'], $page['empty_metadata_parameters'] ) ) {
+						throw new RuntimeException( 'Empty metadata cleanup requires a fresh export with counts.' );
+					}
+					if ( $page['editable_occurrences'] !== $page['occurrences'] ) {
+						continue;
+					}
+					if ( !$page['empty_metadata_occurrences'] ) {
+						continue;
+					}
+					$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+					if ( $actions[$id]['revision'] !== $page['revision'] ) {
+						throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+					}
+					$actions[$id]['rules'][$hash] ??= [
+						'changes' => [], 'count' => $page['occurrences'],
+						'editable' => $page['editable_occurrences'], 'to' => $hash,
+						'structure' => 'remove_empty_metadata',
+						'changed_count' => $page['empty_metadata_occurrences'],
+					];
+					$actions[$id]['rules'][$hash]['clean_empty_metadata'] = true;
+				}
+			}
+		}
+		ksort( $actions, SORT_NUMERIC );
+		foreach ( $actions as &$action ) {
+			ksort( $action['rules'], SORT_STRING );
+		}
+		unset( $action );
+		return $actions;
 	}
 
 	/** New structural metadata must be literal and already keyboard-normalized. */
@@ -394,7 +525,7 @@ final class Reconciliation {
 				$actions[$id]['rules'][$from] = [
 					'changes' => $changes, 'count' => $page['occurrences'],
 					'editable' => $page['editable_occurrences'], 'to' => $to,
-					'structure' => $operation,
+					'structure' => $operation, 'clean_empty_metadata' => true,
 				];
 			}
 		}
@@ -469,8 +600,8 @@ final class Reconciliation {
 	public static function rebaseKeyboardPlan(
 		array $original, string $originalDigest, array $oldPlan, array $current, string $currentDigest
 	): array {
-		if ( ( $oldPlan['type'] ?? null ) === self::STRUCTURE_PLAN ) {
-			throw new RuntimeException( 'Structure plans must be reviewed again against the new export.' );
+		if ( in_array( $oldPlan['type'] ?? null, [ self::STRUCTURE_PLAN, self::ENRICHMENT_PLAN ], true ) ) {
+			throw new RuntimeException( 'Structure and enrichment plans must be reviewed again against the new export.' );
 		}
 		self::plan( $original, $originalDigest, $oldPlan );
 		if ( $original['wiki'] !== $current['wiki'] || $original['language'] !== $current['language'] ||
@@ -544,9 +675,10 @@ final class Reconciliation {
 	 */
 	public static function rewrite( string $text, string $language, array $rules ): array {
 		$config = ReferenceExtractor::config( $language );
+		$metadataNames = array_flip( array_merge( ...array_values( $config['fields'] ) ) );
 		$scan = ReferenceExtractor::scan( $text, $language );
 		$edits = [];
-		$counts = [];
+		$counts = $changedCounts = [];
 		$structural = false;
 		$expectedHashes = [];
 		foreach ( $scan['occurrences'] as $record ) {
@@ -579,10 +711,20 @@ final class Reconciliation {
 					throw new RuntimeException( 'Ambiguous unnamed parameter.' );
 				}
 				$key = trim( substr( $part, 0, $eq ) );
+				$raw = substr( $part, $eq + 1 );
 				if ( !array_key_exists( $key, $changes ) ) {
+					if ( !empty( $rule['clean_empty_metadata'] ) && isset( $metadataNames[$key] ) &&
+						trim( $raw ) === '' ) {
+						unset( $parts[$index] );
+					}
 					continue;
 				}
-				$raw = substr( $part, $eq + 1 );
+				// Clearing a structural field means removing the parameter,
+				// never writing an explicit empty article or other value.
+				if ( $changes[$key] === '' ) {
+					unset( $parts[$index], $changes[$key] );
+					continue;
+				}
 				preg_match( '/^(\s*)(.*?)(\s*)$/sD', $raw, $spacing );
 				$parts[$index] = substr( $part, 0, $eq + 1 ) .
 					( trim( $raw ) === '' ? $changes[$key] . $raw :
@@ -594,7 +736,9 @@ final class Reconciliation {
 			$insert = [];
 			$multiline = str_ends_with( $parts[0], "\n" );
 			foreach ( $changes as $name => $value ) {
-				$insert[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
+				if ( $value !== '' ) {
+					$insert[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
+				}
 			}
 			array_splice( $parts, 1, 0, $insert );
 			$replacement = implode( '|', $parts ) . '}}';
@@ -602,10 +746,14 @@ final class Reconciliation {
 			if ( $original !== implode( '|', $record['template']['parts'] ) . '}}' ) {
 				throw new RuntimeException( 'Unexpected source offsets.' );
 			}
-			$edits[] = [ 'start' => $record['start'], 'length' => strlen( $original ), 'text' => $replacement ];
+			if ( $replacement !== $original ) {
+				$changedCounts[$hash] = ( $changedCounts[$hash] ?? 0 ) + 1;
+				$edits[] = [ 'start' => $record['start'], 'length' => strlen( $original ), 'text' => $replacement ];
+			}
 		}
 		foreach ( $rules as $hash => $rule ) {
-			if ( ( $counts[$hash] ?? 0 ) !== $rule['count'] ) {
+			if ( ( $counts[$hash] ?? 0 ) !== $rule['count'] ||
+				( $changedCounts[$hash] ?? 0 ) !== ( $rule['changed_count'] ?? $rule['count'] ) ) {
 				throw new RuntimeException( 'Occurrence count differs from the reviewed snapshot.' );
 			}
 		}
@@ -688,7 +836,7 @@ final class Reconciliation {
 						throw new RuntimeException( 'Approved correction would write non-keyboard characters; prepare a new normalized plan.' );
 					}
 				}
-				$count += $rule['count'];
+				$count += $rule['changed_count'] ?? $rule['count'];
 			}
 			if ( ( $row['revision'] ?? null ) !== $action['revision'] ||
 				( $row['rules'] ?? null ) !== $action['rules'] ||
