@@ -49,3 +49,43 @@ Les tests utilisent de petits vecteurs synthétiques et un vrai socket Unix.
 Ils ne mesurent pas la latence du modèle et n'accèdent à aucune base du wiki.
 L'import du corpus réel, la persistance, le lanceur ONNX et le client PHP
 feront l'objet des étapes suivantes.
+
+## Import et démarrage expérimental
+
+Les fichiers import_benchmark.py et storage.py importent les fichiers originaux
+de la phase 2 et contrôlent la correspondance avec les exports de la phase 5.
+La base SQLite privée est créée sans réencoder ni écraser un index existant.
+Le chemin par défaut est ~/wikidebates-semantic/state/index.sqlite3.
+
+Avec l'environnement virtuel des benchmarks, après l'import :
+
+    python service.py verify
+    python service.py serve
+
+Dans un autre terminal :
+
+    python service.py health
+    python service.py search fr "Le revenu de base améliore les conditions de travail"
+
+Le modèle est chargé exclusivement depuis le snapshot local E5 Base FP32,
+sans téléchargement. Même préfixe "query: " pour le corpus et les recherches,
+troncature à 128, padding 1, moyenne masquée, normalisation L2, ONNX 2 threads.
+Au démarrage, cinq témoins par wiki vérifient la compatibilité avec les vecteurs
+stockés (cosinus >= 0.9999, écart absolu maximal <= 0.002). Ces tolérances de
+contrôle technique ne constituent pas des seuils de détection de doublons.
+
+Le lancement est possible avec start.sh, depuis le compte webmaster, sans
+root. Le verrou extérieur évite de lancer Python inutilement si une instance
+est déjà en cours. Le verrou interne protège aussi les lancements manuels.
+Un SIGALRM par défaut termine le processus si le chargement dépasse 180 s
+ou une inférence dépasse 15 s, indépendamment du délai de réponse de 350 ms.
+Les requêtes expirées ne sont pas mises en file d'attente. Après une terminaison
+brutale, le prochain lancement retire le socket obsolète sous verrou. Le
+service est en lecture seule à ce stade. Cette protection ne supervise pas
+un blocage hors de ces deux opérations. Cron peut relancer start.sh, mais
+aucun cron n'est installé par le code. Ne pas activer avant les tests réels.
+
+L'actualisation incrémentale, les mesures en PHP et l'intégration MediaWiki
+restent à réaliser. Les tests de l'encodeur utilisent un faux modèle pour
+contrôler le prétraitement et le pooling ; le modèle réel doit être vérifié
+sur le serveur via la commande verify ou serve.
