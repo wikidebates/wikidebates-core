@@ -79,6 +79,29 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceCompatibility;
 	array_pop( $incomplete['references'] );
 	rejects( static fn () => ReferenceCompatibility::fromDaily( $incomplete ), 'Incomplete inventory rejected' );
 
+	// Corpus-derived case: the URL, article title, journal and date match
+	// exactly, and the complete variant supplies the missing author.
+	$articleBase = [ 'article' => 'An article about migration', 'work' => 'Journal', 'date' => '2023-08-10' ];
+	$url = 'https://example.test/article/migration';
+	$missing = $ref( $articleBase + [ 'link' => $url ] );
+	$full = $ref( $articleBase + [ 'authors' => 'Ada Test', 'link' => $url ] );
+	$home = $ref( [ 'article' => 'Other article', 'work' => 'Journal', 'link' => 'https://example.test/' ] );
+	$homeFull = $ref( $home['fields'] + [ 'authors' => 'Ada Test' ] );
+	$titleOnly = $ref( [ 'article' => 'Generic title', 'link' => $url ] );
+	$titleOnlyFull = $ref( $titleOnly['fields'] + [ 'authors' => 'Ada Test' ] );
+	$enhanced = ReferenceCompatibility::fromDaily( DailyAudit::report(
+		[ $missing, $full, $home, $homeFull, $titleOnly, $titleOnlyFull ], 'en-test', 'en'
+	) );
+	same( 1, $enhanced['statistics']['strong_unique_sources'], 'A document URL with corroborating metadata can fill a missing author' );
+	same( 2, $enhanced['statistics']['weak_unique_sources'], 'Neither a homepage nor the title alone proves sufficient identity' );
+
+	// The modifier apostrophe is a Unicode letter, unlike an ASCII
+	// apostrophe. Do not equate titles across unretrievable search blocks.
+	$modifier = [ 'work' => 'Lʼoeuvre' ];
+	$keyboard = [ 'work' => "L'oeuvre" ];
+	check( ReferenceCompatibility::comparisonFields( $modifier, 'fr' ) !==
+		ReferenceCompatibility::comparisonFields( $keyboard, 'fr' ), 'Primary title block invariant' );
+
 	$large = [];
 	for ( $i = 1; $i <= 257; $i++ ) {
 		$large[] = $ref( [ 'work' => 'Popular title', 'volume' => (string)$i ] );
