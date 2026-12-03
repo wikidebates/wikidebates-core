@@ -20,6 +20,7 @@ require __DIR__ . '/bibliographyReconciliation.php';
 require __DIR__ . '/bibliographyDailyAudit.php';
 require __DIR__ . '/bibliographyCompatibility.php';
 require __DIR__ . '/bibliographyStructure.php';
+require __DIR__ . '/bibliographyStructurePlan.php';
 require __DIR__ . '/bibliographySuggestions.php';
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);

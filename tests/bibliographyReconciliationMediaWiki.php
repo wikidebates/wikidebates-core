@@ -252,6 +252,75 @@ try {
 		'Normalized identity refreshed by ordinary save hook' );
 	echo "OK: $language ({$db->getType()}) fresh keyboard plan, exact preview, revision and refreshed index\n";
 
+	// Exercise the separate structure plan through the actual preview and
+	// writer in both languages and storage engines, not only the pure rules.
+	$workName = $language === 'fr' ? 'ouvrage' : 'work';
+	$publisherName = $language === 'fr' ? 'édition' : 'publisher';
+	$articleSource = str_replace( 'Le Suicide', 'Fixture Journal', $source );
+	$articleSource = str_replace( '}}}}', '|' . $linkName . '=https://example.test/news#section}}}}', $articleSource );
+	$bookSource = str_replace( $workName . '=Le Suicide', 'article=«Fixture book»|' . $workName . '=Fixture Press', $source );
+	$articleExpected = str_replace( '|auteurs=', '|article=Fixture story|auteurs=', $articleSource );
+	if ( $language === 'en' ) {
+		$articleExpected = str_replace( '|authors=', '|article=Fixture story|authors=', $articleSource );
+	}
+	$bookExpected = str_replace( [
+		'|' . ( $language === 'fr' ? 'auteurs' : 'authors' ) . '=',
+		'article=«Fixture book»|' . $workName . '=Fixture Press',
+	], [
+		'|' . $publisherName . '=Fixture Press|' . ( $language === 'fr' ? 'auteurs' : 'authors' ) . '=',
+		'article=|' . $workName . '=«Fixture book»',
+	], $bookSource );
+	$structureArticle = $save( 'WD reconciliation structure article', $articleSource );
+	$structureBook = $save( 'WD reconciliation structure book', $bookSource );
+	$structureExport = new ExportBibliography();
+	$structureExport->setOption( 'output', $work . '/structure-export.json' );
+	$structureExport->execute();
+	$structureInput = Reconciliation::readJson( $work . '/structure-export.json' );
+	$evidence = [ 'reason' => 'Verified structure', 'evidence' => 'Original fixture publication',
+		'source_url' => 'https://example.test/source' ];
+	Reconciliation::writeJson( $work . '/structure-plan.json', [
+		'version' => 1, 'type' => Reconciliation::STRUCTURE_PLAN,
+		'wiki' => $structureInput['data']['wiki'], 'snapshot_sha256' => $structureInput['sha256'],
+		'corrections' => [
+			[ 'from' => ReferenceExtractor::extract( $articleSource, $language )[0]['hash'],
+				'operation' => 'complete_article', 'article' => 'Fixture story',
+				'pages' => [ (int)$structureArticle->getPageId() ] ] + $evidence,
+			[ 'from' => ReferenceExtractor::extract( $bookSource, $language )[0]['hash'],
+				'operation' => 'article_to_work_and_publisher',
+				'pages' => [ (int)$structureBook->getPageId() ] ] + $evidence,
+		],
+	] );
+	$structurePreview = new PreviewBibliographyCorrections();
+	$structurePreview->setOption( 'snapshot', $work . '/structure-export.json' );
+	$structurePreview->setOption( 'plan', $work . '/structure-plan.json' );
+	$structurePreview->setOption( 'output', $work . '/structure-preview.json' );
+	$structurePreview->execute();
+	$structureApproval = Reconciliation::readJson( $work . '/structure-preview.json' );
+	$structurePages = array_column( $structureApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $structureArticle, $articleExpected ], [ $structureBook, $bookExpected ] ] as [ $rev, $expected ] ) {
+		$row = $structurePages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Structural preview is ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact structural preview content' );
+	}
+	$writer = $apply( 'structure', true, $structureApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/structure-export.json' );
+	$writer->setOption( 'plan', $work . '/structure-plan.json' );
+	$writer->setOption( 'preview', $work . '/structure-preview.json' );
+	$writer->execute();
+	$structureEvents = $journal( 'structure' );
+	same( 2, $structureEvents[array_key_last( $structureEvents )]['saved'], 'Both structural edits saved' );
+	foreach ( [ [ $structureArticle, $articleExpected ], [ $structureBook, $bookExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact structure edit saved' );
+		same( ReferenceExtractor::extract( $expected, $language )[0]['hash'],
+			$db->newSelectQueryBuilder()->select( 'wbr_hash' )->from( ReferenceIndex::TABLE )
+				->where( [ 'wbr_page' => $rev->getPageId() ] )->caller( __METHOD__ )->fetchField(),
+			'Structural identity refreshed in autocomplete index' );
+	}
+	echo "OK: $language ({$db->getType()}) explicit structure plan, exact preview and native save with refreshed index\n";
+
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {
 		unlink( $file );
