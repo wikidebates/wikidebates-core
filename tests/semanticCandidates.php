@@ -65,6 +65,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading {
 namespace MediaWiki\Extension\Wikidebates {
 	class SemanticSearchClient {
 		public static int $calls = 0;
+		public static string $expectedWiki = 'en';
 		public static array $response = [ 'status' => 'ok', 'candidates' => [] ];
 		public function __construct( string $socket, int $timeout ) {
 			\same( '/private/test.sock', $socket, 'Configured socket' );
@@ -72,7 +73,7 @@ namespace MediaWiki\Extension\Wikidebates {
 		}
 		public function search( string $wiki, string $query, int $limit ): array {
 			self::$calls++;
-			\same( 'en', $wiki, 'Use content language' );
+			\same( self::$expectedWiki, $wiki, 'Use content language' );
 			\same( 10, $limit, 'Bounded transport request' );
 			return self::$response;
 		}
@@ -86,6 +87,7 @@ namespace MediaWiki {
 		public array $pages = [];
 		public array $lexical = [];
 		public bool $lexicalFailure = false;
+		public string $language = 'en';
 		public int $searches = 0;
 		public array $config = [
 			'WikidebatesSemanticSearchSocket' => false,
@@ -100,7 +102,7 @@ namespace MediaWiki {
 		public function getMainConfig(): self { return $this; }
 		public function get( string $key ): mixed { return $this->config[$key]; }
 		public function getContentLanguage(): self { return $this; }
-		public function getCode(): string { return 'en'; }
+		public function getCode(): string { return $this->language; }
 		public function getSearchEngineFactory(): self { return $this; }
 		public function create(): self { return $this; }
 		public function setNamespaces( array $namespaces ): void {}
@@ -278,6 +280,29 @@ namespace {
 	$strict = ArgumentCandidates::find( $context, $query, $parent,
 		[ 'socket' => '/private/test.sock', 'timeout' => 150, 'minimum' => 0.95 ] );
 	same( $off, $strict, 'CLI threshold is honored' );
+
+	// The default follows the wiki content language, not the UI language.
+	$services->config['WikidebatesSemanticSearchSocket'] = '/private/test.sock';
+	$services->config['WikidebatesSemanticSearchMinScore'] = null;
+	SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [
+		$hit( 4, $semanticA->getText(), 0.89 ),
+	] ];
+	same( [ '4:104', '2:102', '3:103' ], $ids( $find() ), 'EN default accepts 0.89' );
+	$services->language = 'fr';
+	SemanticSearchClient::$expectedWiki = 'fr';
+	same( $off, $find(), 'FR default rejects 0.89' );
+	SemanticSearchClient::$response['candidates'][0]['score'] = 0.90;
+	same( [ '4:104', '2:102', '3:103' ], $ids( $find() ), 'FR default accepts 0.90' );
+	SemanticSearchClient::$response['candidates'][0]['score'] = 0.89;
+	$services->config['WikidebatesSemanticSearchMinScore'] = 0.88;
+	same( [ '4:104', '2:102', '3:103' ], $ids( $find() ), 'Numeric site override supersedes language default' );
+	$services->language = 'en';
+	SemanticSearchClient::$expectedWiki = 'en';
+	$services->config['WikidebatesSemanticSearchMinScore'] = null;
+	SemanticSearchClient::$response['candidates'][0]['score'] = 0.88;
+	same( [ '4:104', '2:102', '3:103' ], $ids( $find() ), 'EN default accepts 0.88 boundary' );
+	SemanticSearchClient::$response['candidates'][0]['score'] = 0.8799;
+	same( $off, $find(), 'EN default rejects lower score' );
 
 	$oldItem = [ 'selection' => '8:80', 'title' => 'Old', 'url' => '/old' ];
 	$newItem = [ 'selection' => '8:81', 'title' => 'New', 'url' => '/new' ];
