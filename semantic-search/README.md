@@ -88,3 +88,42 @@ L'actualisation incrémentale, les mesures en PHP et l'intégration MediaWiki
 restent à réaliser. Les tests de l'encodeur utilisent un faux modèle pour
 contrôler le prétraitement et le pooling ; le modèle réel doit être vérifié
 sur le serveur via la commande verify ou serve.
+
+## Benchmark du transport PHP réel
+
+Le service doit déjà répondre sur son socket. Le client
+src/SemanticSearchClient.php est indépendant de MediaWiki : il ne fait
+aucune requête au wiki et n'est pas encore appelé par ArgumentCandidates.
+Le délai par défaut est provisoirement de 150 ms (connexion, écriture et
+lecture cumulées). Aucune relance automatique d'une requête.
+
+    php -l ../src/SemanticSearchClient.php
+    php -l bench.php
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v
+    python benchmark.py --php php --waves 40 --timeout-ms 150
+
+Le benchmark prend cinq secondes de mesure au repos, dix requêtes
+d'échauffement exclues des mesures, 120 requêtes séquentielles, puis
+40 vagues espacées de 100 ms avec 2, 4 et 8 clients PHP concurrents.
+Les huit titres publics d'exemple alternent FR et EN. Il mesure le
+transport et l'inférence, pas la pertinence ni le temps de rendu MediaWiki.
+Les latences des réponses réussies sont séparées des refus et échecs ;
+ne pas interpréter une réponse busy rapide comme une recherche réussie.
+Le CPU est exprimé en pourcentage d'un coeur logique et RSS en Mio.
+Les tests de panne (socket absent et socket qui ne répond pas) utilisent
+un socket temporaire distinct et n'arrêtent pas le service.
+Le benchmark nécessite Linux (/proc et SO_PEERCRED) et PHP CLI.
+
+## Supervision cron
+
+Pour le compte webmaster, sans linger, une entrée cron par minute
+peut lancer le service, sans ajouter de dépendance :
+
+    * * * * * /bin/sh /home/users/webmaster/wikidebates-semantic/source/semantic-search/start.sh >> /home/users/webmaster/wikidebates-semantic/service.log 2>&1
+
+Préserver les autres entrées du crontab. Le verrou flock évite toute
+seconde instance. SIGALRM termine un chargement ou une inférence bloquée ;
+le prochain passage de cron relance le service. Retirer cette entrée avant
+un arrêt de maintenance. Cron ne garantit pas la récupération d'un blocage
+hors des opérations protégées ; aucun arrêt de production ne fait partie
+du benchmark.
