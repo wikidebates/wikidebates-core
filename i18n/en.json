@@ -453,6 +453,7 @@
 	"wikidebates-addargument-exact": "An argument already has this title.",
 	"wikidebates-addargument-occupied": "This title is already in use or cannot be verified.",
 	"wikidebates-addargument-similar": "Do these arguments already express your idea?",
+	"wikidebates-addargument-additional": "Other similar arguments ($1)",
 	"wikidebates-addargument-invalid-title": "This title cannot be used for an argument.",
 	"wikidebates-addargument-attach": "Reuse",
 	"wikidebates-addargument-attach-label": "Add the argument \"$1\" to the parent page",

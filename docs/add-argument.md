@@ -15,7 +15,7 @@ of page. FR and EN relation schemas:
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
 
 It has manual GET search and progressively enhanced title search (700 ms debounce,
-15 characters, 3 words, cancellation, maximum 5 results). Exact matches are
+15 characters, 3 words, cancellation, maximum 5 immediately visible results). Exact matches are
 checked independently of the search index, including bounded redirects. Lexical
 candidates are restricted to the argument category and literal Argument template.
 Production FR/EN reports confirmed CirrusSearch. REL1_43 does not implement
@@ -173,3 +173,39 @@ shared skin padding and assert actual H1 coordinates and visually clipped,
 still accessible text, rather than assuming a bare header or injecting a
 fake utility class. A hard refresh may be needed after deployment because
 public ResourceLoader styles are served through unversioned batch URLs.
+
+## Expanded hybrid retrieval and progressive disclosure
+
+The existing E5 socket request still asks for ten hits, with the same FR 0.90
+and EN 0.88 defaults, timeout, model and index. Validate up to ten semantic hits
+on the primary using current page/revision identity and permissions. Keep up
+to five lexical hits. Merge with the existing semantic/lexical interleaving
+for the first five slots, then consume the remaining candidates; deduplicate by
+page ID and prefer the primary-validated item on overlap. No new query, model,
+process or storage is needed.
+
+The first successive E5 score drop of at least 0.02 ends the priority prefix
+of validated semantic hits. Union this prefix with the lexical hits, then take
+up to five eligible items in the original hybrid order. Other validated hits
+remain accessible, not discarded. No score is invented for lexical-only hits.
+The API keeps the existing similar array (at most five priority candidates)
+and adds additionalSimilar only when there are secondary candidates (total at
+most 15). Both lists expose only validated title, URL and revision-bound
+selection. Exact/occupied/invalid lookups, lexical-only or unavailable-service
+fallback, cacheability and creation/attachment checks are unchanged.
+
+Server GET and live API rendering use the same list markup and native closed
+HTML details/summary disclosure, including localized counts, keyboard focus,
+mobile layout and the same POST attachment controls. Opening the disclosure
+is local, does not search or alter the selected revision, and needs no JS.
+The existing debounce, cancellation and cache apply to both lists. A changed
+query clears both lists; whitespace-only edits preserve the existing controls.
+
+The maintenance benchmark retains items as the visible list (compatible with
+the historical five-result evaluator) and records additional_items separately
+so accessible recall is not confused with visible recall. The earlier expanded
+100-query experiment measured 48/50 known targets accessible versus 46/50, with
+no observed hybrid latency degradation. Its score-gap simulation was based on
+recomputed scores (including lexical-only titles) and is not an independent
+validation of this implementation. Do not equate accessibility with visibility.
+NLI is not part of this phase.

@@ -31,7 +31,11 @@
 				"src/ArgumentDescendantRefreshJob.php",
 				"modules/features/moveTitle.js",
 				"modules/features/moveTitle.css",
-				"tests/browser/move-title.test.cjs"
+				"tests/browser/move-title.test.cjs",
+				"src/SemanticCandidateRanking.php",
+				"src/ApiArgumentCandidates.php",
+				"tests/semanticCandidates.php",
+				"maintenance/BenchmarkSemanticArguments.php"
 			]
 		},
 		"push": {
@@ -67,7 +71,11 @@
 				"src/ArgumentDescendantRefreshJob.php",
 				"modules/features/moveTitle.js",
 				"modules/features/moveTitle.css",
-				"tests/browser/move-title.test.cjs"
+				"tests/browser/move-title.test.cjs",
+				"src/SemanticCandidateRanking.php",
+				"src/ApiArgumentCandidates.php",
+				"tests/semanticCandidates.php",
+				"maintenance/BenchmarkSemanticArguments.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -91,6 +99,10 @@
 						"coverage": "none",
 						"tools": "composer"
 					}
+				},
+				{
+					"name": "Test bounded candidate partition, validation and fallback on PHP 8.4",
+					"run": "php -l src/SpecialAddArgument.php\nphp -l src/ApiArgumentCandidates.php\nphp -l maintenance/BenchmarkSemanticArguments.php\nphp tests/semanticCandidates.php"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",
@@ -169,6 +181,10 @@
 				{
 					"name": "Install locked browser dependencies",
 					"run": "npm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
+					"name": "Exercise live suggestion disclosure and both skin layouts",
+					"run": "node --test tests/js/add-argument.test.cjs\nCHROMIUM_PATH=\"$(node -p \"require('./tests/node_modules/playwright-core').chromium.executablePath()\")\" node --test tests/browser/add-argument.test.cjs"
 				},
 				{
 					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",

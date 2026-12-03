@@ -14,6 +14,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** Bounded, read-only duplicate candidates. Only existing literal argument pages are suggested. */
 final class ArgumentCandidates {
 	private const LIMIT = 5;
+	private const SEMANTIC_LIMIT = 10;
 	private const SEARCH_LIMIT = 30;
 	private const MAX_SEARCH_WORDS = 8;
 	private const MIN_TITLE_SCORE = 0.35;
@@ -262,7 +263,7 @@ final class ArgumentCandidates {
 			$result['cacheable'] = false;
 			return $result;
 		}
-		$result['similar'] = SemanticCandidateRanking::merge( $result['similar'], $semantic );
+		$result = array_replace( $result, SemanticCandidateRanking::partition( $result['similar'], $semantic ) );
 		if ( !$result['searchAvailable'] ) {
 			$result['cacheable'] = false;
 			// Partial positive results remain actionable. Do not turn an incomplete
@@ -293,7 +294,7 @@ final class ArgumentCandidates {
 			return null;
 		}
 		$client = new SemanticSearchClient( $socket, $timeout );
-		$response = $client->search( $language, trim( $query ), 10 );
+		$response = $client->search( $language, trim( $query ), self::SEMANTIC_LIMIT );
 		if ( $response['status'] !== 'ok' ) {
 			return null;
 		}
@@ -321,8 +322,9 @@ final class ArgumentCandidates {
 				$argument['revision']->getVisibility() !== 0 ) {
 				continue;
 			}
-			$items[] = self::item( $argument );
-			if ( count( $items ) >= self::LIMIT ) {
+			// The score is internal to the partitioner, never part of a public item.
+			$items[] = self::item( $argument ) + [ 'score' => $candidate['score'] ];
+			if ( count( $items ) >= self::SEMANTIC_LIMIT ) {
 				break;
 			}
 		}
