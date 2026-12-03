@@ -159,9 +159,12 @@ existantes. Aucun changement de l'index, du schéma, du wikicode,
 des formulaires ou de l'audit éditorial n'est requis.
 
 Sur les champs bibliographiques de type tokens, le contrôle de
-suppression est exclu du glisser-déposer natif de SortableJS. Le fork
-Page Forms utilisait la liste entière comme cible de glissement, ce
-qui pouvait empêcher la suppression tactile. Le clic de Select2
-reste responsable de la suppression, sans simulation d'un clic ni
-modification directe de la sélection. Les filtres personnalisés
+suppression est exclu du glisser-déposer natif de SortableJS. Le
+diagnostic Minerva a aussi montré qu'un mousedown consécutif au
+geste tactile déplaçait le focus vers la saisie et faisait défiler
+la page avant le mouseup : le clic atteignait alors la liste plutôt
+que la croix. Seul le comportement par défaut du mousedown primaire
+sur cette croix est annulé. Le geste tactile et le clic natif de
+Select2 restent responsables de la suppression, sans simulation d'un
+clic ni modification directe de la sélection. Les filtres personnalisés
 existants et les champs non bibliographiques ne sont pas modifiés.

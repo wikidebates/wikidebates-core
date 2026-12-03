@@ -456,12 +456,12 @@
 	}
 
 	/**
-	 * Page Forms' sortable token list also sees presses on the remove
-	 * control. On touch screens a drag gesture can swallow the native
-	 * Select2 click, leaving the old value selected. Exclude only the
-	 * removal control from dragging, without replacing native unselect.
-	 * Configure the current instance at pointer-down, including widgets
-	 * initialized lazily after another bibliographic field filled them.
+	 * Keep the remove control stationary until its native Select2 click.
+	 * The mobile browser trace showed that mousedown moved focus to the
+	 * inline search field and scrolled the page before mouseup, changing
+	 * the click target to the token list instead of the removal control.
+	 * Suppress that focus default and exclude the control from sorting.
+	 * Never synthesize a click or replace Select2's unselect operation.
 	 */
 	function protectTokenRemoval( event, $ ) {
 		const remove = event.target.closest && event.target.closest( '.select2-selection__choice__remove' );
@@ -469,6 +469,12 @@
 		const node = span && span.querySelector( 'select.pfTokens[multiple]' );
 		if ( !node || !fieldInfo( node ) ) {
 			return;
+		}
+		// In a touch context Chromium also sends compatibility mouse
+		// events. Cancel only the primary mousedown default, not the
+		// touch gesture or click, so the control receives its usual click.
+		if ( event.type === 'mousedown' && event.button === 0 && event.cancelable ) {
+			event.preventDefault();
 		}
 		const instance = $( node ).data( 'pfTokensInstance' );
 		const sortable = instance && instance.sortable;

@@ -260,4 +260,18 @@ test( 'Bibliographic token removal preserves native click by excluding the contr
 	options.preventOnFilter = true;
 	remove.dispatchEvent( new window.Event( 'pointerdown', { bubbles: true, cancelable: true } ) );
 	assert.deepEqual( options, { filter: '.custom-filter', preventOnFilter: true } );
+	// Cancel focus/scroll on the remove control, not the eventual click,
+	// other mouse buttons, or the rest of the token.
+	const primary = new window.MouseEvent( 'mousedown', { button: 0, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( primary );
+	assert.equal( primary.defaultPrevented, true );
+	const click = new window.MouseEvent( 'click', { button: 0, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( click );
+	assert.equal( click.defaultPrevented, false );
+	const secondary = new window.MouseEvent( 'mousedown', { button: 2, bubbles: true, cancelable: true } );
+	remove.dispatchEvent( secondary );
+	assert.equal( secondary.defaultPrevented, false );
+	const other = new window.MouseEvent( 'mousedown', { button: 0, bubbles: true, cancelable: true } );
+	span.querySelector( 'li' ).dispatchEvent( other );
+	assert.equal( other.defaultPrevented, false );
 } );
