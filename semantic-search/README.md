@@ -238,11 +238,13 @@ pilote :
 
     $wgWikidebatesSemanticSearchSocket = '/home/users/webmaster/wikidebates-semantic/run/search.sock';
     $wgWikidebatesSemanticSearchTimeoutMs = 150;
-    $wgWikidebatesSemanticSearchMinScore = 0.90;
+    $wgWikidebatesSemanticSearchMinScore = null;
 
 La valeur false du socket désactive immédiatement les appels au service.
-Les paramètres de seuil et de délai sont provisoires. Ne pas modifier
-ArgumentCreation : ses contrôles exacts et la validation de la sélection
+Le seuil null sélectionne automatiquement 0.90 en français et 0.88 en anglais,
+selon la langue du contenu du wiki. Une valeur numérique remplace ce défaut.
+Ces seuils de pilote sont calibrés sur un petit jeu de reformulations.
+Ne pas modifier ArgumentCreation : ses contrôles exacts et la validation de la sélection
 demeurent inchangés.
 
 Une correspondance exacte, une redirection exacte, un titre occupé ou invalide
@@ -264,9 +266,8 @@ MediaWiki) :
 
 Les tests emploient des doubles MediaWiki et du client ; ils ne sollicitent
 ni le service réel ni une base du wiki. Le classement a également été vérifié
-sur 10 000 combinaisons pseudo-aléatoires en PHP 8.4.24. Le seuil, la pertinence
-du classement et la latence du moteur hybride réel restent à évaluer sur
-le corpus de reformulations de benchmark avant activation.
+sur 10 000 combinaisons pseudo-aléatoires en PHP 8.4.24. La latence et le rappel des cibles ont été mesurés sur le corpus de
+reformulations ; la pertinence des autres suggestions reste à annoter.
 
 ## Validation du moteur hybride réel avant déploiement
 
@@ -335,5 +336,49 @@ et des cas négatifs/ambigus. Les seuils 0.85 et 0.88 sont des variantes à
 L'option --details affiche les rangs et identifiants retournés pour chaque
 reformulation. Les quatre tests synthétiques du nouvel évaluateur ont
 réussi sous Python 3.13.5 ; ils contrôlent les doublons de passage, les rangs,
-les divergences et les rapports invalides. Le rappel réel n'est pas encore
-calculé : les listes ordonnées des résultats résident sur le serveur.
+les divergences et les rapports invalides. Les résultats de l'évaluation et de la calibration figurent ci-dessous.
+
+## Calibration des seuils (3 décembre 2026)
+
+Évaluation sur les 22 reformulations distinctes de phase 3, dont 10 FR et
+12 EN. Les 37 cas de redirection sont exclus du rappel de la recherche
+approximative. Aucun cas incomplet, instable ou discordant dans les
+rapports aux trois seuils testés.
+
+| Wiki | Seuil | Hit@1 | Hit@5 | MRR@5 | Suggestions moyennes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FR | 0.85 | 9/10 | 10/10 | 0.9333 | 5.000 |
+| FR | 0.88 | 9/10 | 10/10 | 0.9333 | 5.000 |
+| FR | 0.90 | 9/10 | 10/10 | 0.9333 | 3.500 |
+| EN | 0.85 | 12/12 | 12/12 | 1.0000 | 5.000 |
+| EN | 0.88 | 12/12 | 12/12 | 1.0000 | 2.917 |
+| EN | 0.90 | 11/12 | 11/12 | 0.9167 | 0.917 |
+
+Le moteur lexical seul ne retrouve aucune des 22 cibles. Le pilote
+retient FR 0.90 et EN 0.88, qui obtiennent ensemble 21/22 en première
+position et 22/22 parmi les cinq suggestions (MRR@5 = 0.9697).
+Ces seuils minimisent le nombre de suggestions parmi les variantes
+testées qui retrouvent toutes les cibles de chaque langue. Ne pas
+généraliser ces résultats de calibration à des requêtes indépendantes.
+
+Sur ces deux seuils, 70 suggestions sont retournées : 22 cibles
+annotées et 48 autres candidats non jugés. Il ne faut pas assimiler
+ces derniers à des faux positifs. Le nouvel affichage --review de
+evaluate_hybrid.py permet de les examiner sans relancer d'inférence :
+
+    python evaluate_hybrid.py --review --queries /path/to/queries.json /path/to/fr-090.json /path/to/en-088.json
+
+Les exemples contradictoires, les idées proches mais distinctes et les
+requêtes sans doublon connu doivent faire partie du contrôle de qualité.
+Le NLI n'est pas activé et aucun rapprochement ne crée ou fusionne
+automatiquement une page.
+
+Supervision et synchronisation : les deux entrées cron (une minute et
+dix minutes) sont confirmées installées. Le dernier état communiqué
+est FR 24 085, EN 6 282, service disponible. Ce nombre FR est compatible
+avec un corpus ayant évolué ; vérifier les journaux de réconciliation
+pour établir les opérations effectivement effectuées et la relance.
+
+Les seuils par langue sont intégrés dans le code, mais le socket reste
+désactivé par défaut. Les nouveaux tests de seuil et de revue doivent
+être exécutés avant fusion. Aucun déploiement web n'est effectué ici.
