@@ -41,6 +41,28 @@ final class GroupedSearch {
 		return array_values( $items );
 	}
 
+	/** A single bounded native completion call, no extra catalogue or daemon lookup. */
+	private static function retrieveArgumentCompletion( MediaWikiServices $services, IContextSource $context,
+		$anonymous, array $config, string $query, array &$checked ): array {
+		$engine = $services->getSearchEngineFactory()->create();
+		if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
+			return [];
+		}
+		$engine->setNamespaces( [ NS_MAIN ] );
+		$engine->setLimitOffset( self::CANDIDATE_LIMIT );
+		$titles = $engine->extractTitles( $engine->completionSearchWithVariants( $query ) );
+		$items = [];
+		foreach ( array_slice( $titles, 0, self::CANDIDATE_LIMIT ) as $title ) {
+			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
+			if ( !$record || PublicSearchPage::classify( $record, $config ) !== 'arguments' ) {
+				continue;
+			}
+			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
+				'url' => $record['title']->getLocalURL() ];
+		}
+		return array_values( $items );
+	}
+
 	/** At most 30 candidates, with shared per-request verification and original source ranks. */
 	private static function verifyDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
 		array $config, array $results, array &$checked ): array {
@@ -139,7 +161,10 @@ final class GroupedSearch {
 	 */
 	public static function find( IContextSource $context, string $query, int $limit = 5,
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
-		?callable $argumentAudit = null ): array {
+		?callable $argumentAudit = null, bool $experimentalArguments = false ): array {
+		if ( $experimentalArguments && $argumentAudit !== null ) {
+			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
+		}
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
 		$argumentStatus = $semanticClient === null || !$semanticArguments ? 'disabled' : 'skipped';
@@ -155,6 +180,7 @@ final class GroupedSearch {
 		$complete = true;
 		$lexical = [];
 		$audit = null;
+		$verifiedArguments = [];
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
 			$native = $relaxed = [];
@@ -215,26 +241,46 @@ final class GroupedSearch {
 			if ( $use['arguments'] && $argumentStatus === 'ok' ) {
 				try {
 					$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked );
-					$native = $lexical['arguments']['native'];
-					$relaxed = $lexical['arguments']['relaxed'];
-					$parents = [];
-					$parentStatus = 'ok';
-					try {
-						$parents = self::parentEvidence( $query, $lang, $groups['debates'],
-							[ ...$native, ...$relaxed, ...$verified ], $config, $checked );
-					} catch ( \Throwable ) {
-						// Context is optional even if the literal graph is unavailable.
-						$parentStatus = 'unavailable';
-					}
-					$groups['arguments'] = NativeSearchRanking::rankArguments( $query, $lang, $native, $relaxed,
-						$verified, $parents, $limit );
-					if ( $argumentAudit !== null ) {
-						$audit = [ 'semantic' => $verified, 'semantic_received' => count( $arguments ),
-							'parent_ids' => array_keys( $parents ), 'parent_status' => $parentStatus ];
+					$verifiedArguments = $verified;
+					if ( !$experimentalArguments ) {
+						$native = $lexical['arguments']['native'];
+						$relaxed = $lexical['arguments']['relaxed'];
+						$parents = [];
+						$parentStatus = 'ok';
+						try {
+							$parents = self::parentEvidence( $query, $lang, $groups['debates'],
+								[ ...$native, ...$relaxed, ...$verified ], $config, $checked );
+						} catch ( \Throwable ) {
+							// Context is optional even if the literal graph is unavailable.
+							$parentStatus = 'unavailable';
+						}
+						$groups['arguments'] = NativeSearchRanking::rankArguments( $query, $lang, $native, $relaxed,
+							$verified, $parents, $limit );
+						if ( $argumentAudit !== null ) {
+							$audit = [ 'semantic' => $verified, 'semantic_received' => count( $arguments ),
+								'parent_ids' => array_keys( $parents ), 'parent_status' => $parentStatus ];
+						}
 					}
 				} catch ( \Throwable ) {
 					$argumentStatus = 'unavailable';
 				}
+			}
+		}
+		if ( $experimentalArguments && $lexical['arguments']['complete'] ) {
+			$completion = [];
+			if ( NativeSearchRanking::supportsArgumentCompletion( $query ) ) {
+				try {
+					$completion = self::retrieveArgumentCompletion( $services, $context, $anonymous, $config, $query, $checked );
+				} catch ( \Throwable ) {
+					// Completion is optional, even when the lexical and semantic paths work.
+				}
+			}
+			try {
+				$groups['arguments'] = NativeSearchRanking::rankArgumentsV2( $query, $lang,
+					$lexical['arguments']['native'], $lexical['arguments']['relaxed'],
+					$verifiedArguments, $completion, $limit );
+			} catch ( \Throwable ) {
+				// Retain the original lexical group if the experiment fails.
 			}
 		}
 		if ( $argumentAudit !== null ) {

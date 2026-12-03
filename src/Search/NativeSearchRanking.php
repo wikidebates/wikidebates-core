@@ -286,4 +286,132 @@ final class NativeSearchRanking {
 		}
 		return $result;
 	}
+
+	/** Restrict the additional native completion call to short literal queries. */
+	public static function supportsArgumentCompletion( string $query ): bool {
+		if ( !self::supports( $query ) || str_ends_with( trim( $query ), '?' ) ) {
+			return false;
+		}
+		$q = DebateCompletion::tokens( $query );
+		if ( count( $q ) > 3 ) {
+			return false;
+		}
+		foreach ( $q as $word ) {
+			if ( !preg_match( '/^\p{L}{2,48}$/uD', $word ) ) {
+				return false;
+			}
+		}
+		return count( $q ) > 1 || mb_strlen( $q[0], 'UTF-8' ) >= 4;
+	}
+
+	/** One typo over all significant words, or a contiguous final-word prefix. */
+	private static function argumentCompletionEvidence( array $q, array $words, string $title ): int {
+		$tier = self::evidence( $q, $words, $title );
+		if ( $tier ) {
+			return $tier;
+		}
+		$t = DebateCompletion::tokens( $title );
+		$missing = array_values( array_diff( $words, $t ) );
+		if ( count( $missing ) === 1 && self::hasNearWord( $missing[0], $t ) ) {
+			return 1;
+		}
+		$n = count( $q );
+		$last = $q[$n - 1];
+		if ( $n > 3 || !preg_match( '/^\p{L}+$/uD', $last ) ||
+			mb_strlen( $last, 'UTF-8' ) < ( $n === 1 ? 4 : 2 ) ) {
+			return 0;
+		}
+		foreach ( $q as $word ) {
+			if ( mb_strlen( $word, 'UTF-8' ) < 2 ) {
+				return 0;
+			}
+		}
+		for ( $i = 0; $i <= count( $t ) - $n; $i++ ) {
+			if ( array_slice( $t, $i, $n - 1 ) === array_slice( $q, 0, -1 ) &&
+				str_starts_with( $t[$i + $n - 1], $last ) ) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+
+	/**
+	 * Experimental variant C from the phase-9 replay. All inputs must have
+	 * been verified against current public pages. Unlike V1, strong semantic
+	 * evidence precedes unsupported native content hits; those hits are not
+	 * removed. Completion candidates need their own strict title evidence.
+	 * The duplicate detector and the debate ranking are not affected.
+	 */
+	public static function rankArgumentsV2( string $query, string $language, array $native, array $relaxed,
+		array $semantic, array $completion, int $limit ): array {
+		if ( !self::supports( $query ) || !isset( self::FLOORS[$language] ) || $limit < 1 || $limit > 10 ) {
+			return [];
+		}
+		if ( !$semantic && !$completion ) {
+			return self::rank( $query, $language, $native, $relaxed, $limit );
+		}
+		$q = DebateCompletion::tokens( $query );
+		$words = self::words( $q, $language );
+		$allowCompletion = !str_ends_with( trim( $query ), '?' );
+		$byId = $ranks = $scores = [];
+		foreach ( [ 'native' => $native, 'relaxed' => $relaxed, 'semantic' => $semantic,
+			'completion' => $completion ] as $source => $items ) {
+			foreach ( $items as $offset => $item ) {
+				$id = $item['page_id'];
+				if ( isset( $ranks[$id][$source] ) ||
+					( isset( $byId[$id] ) && $byId[$id]['title'] !== $item['title'] ) ) {
+					continue;
+				}
+				$byId[$id] = [ 'page_id' => $id, 'title' => $item['title'], 'url' => $item['url'] ];
+				$ranks[$id][$source] = $source === 'semantic' ? $item['rank'] : $offset + 1;
+				if ( $source === 'semantic' ) {
+					$scores[$id] = $item['score'];
+				}
+			}
+		}
+		$ranked = [];
+		foreach ( $byId as $id => $item ) {
+			$r = $ranks[$id];
+			$tier = self::evidence( $q, $words, $item['title'] );
+			$strict = $allowCompletion ? self::argumentCompletionEvidence( $q, $words, $item['title'] ) : $tier;
+			$score = $scores[$id] ?? -1.0;
+			$semRank = $r['semantic'] ?? 99;
+			$corroborated = $score >= ( $language === 'fr' ? 0.86 : 0.84 ) && $semRank <= 15 &&
+				( $tier || isset( $r['native'] ) || isset( $r['relaxed'] ) );
+			$strong = $score >= ( $language === 'fr' ? 0.89 : 0.88 ) && $semRank <= 5 && count( $words ) >= 2;
+			if ( !isset( $r['native'] ) && !( isset( $r['relaxed'] ) && $tier ) &&
+				!$corroborated && !$strong && !( $strict && ( isset( $r['completion'] ) || isset( $r['semantic'] ) ) ) ) {
+				continue;
+			}
+			$weight = $strict ? 0.015 : 0.0;
+			foreach ( [ 'native' => 0.55, 'relaxed' => 0.25 ] as $source => $w ) {
+				if ( isset( $r[$source] ) ) {
+					$weight += $w / ( 10 + $r[$source] );
+				}
+			}
+			if ( $corroborated || $strong ) {
+				$weight += 1.1 / ( 10 + $semRank );
+			}
+			if ( $strict && isset( $r['completion'] ) ) {
+				$weight += 0.65 / ( 10 + $r['completion'] );
+			}
+			$priority = $tier === 3 ? 4 : ( $tier === 2 ? 3 : ( $strict || $corroborated || $strong ? 2 : 0 ) );
+			$semanticOnly = !$strict && !isset( $r['native'] ) && !isset( $r['relaxed'] );
+			$ranked[] = [ -$priority, -$weight, $r['native'] ?? 99, $id, $semanticOnly, $item ];
+		}
+		usort( $ranked, static fn ( $a, $b ) => array_slice( $a, 0, 4 ) <=> array_slice( $b, 0, 4 ) );
+		$result = [];
+		$unconfirmed = 0;
+		foreach ( $ranked as $row ) {
+			if ( $row[4] && $unconfirmed >= 2 ) {
+				continue;
+			}
+			$unconfirmed += (int)$row[4];
+			$result[] = $row[5];
+			if ( count( $result ) >= $limit ) {
+				break;
+			}
+		}
+		return $result;
+	}
 }

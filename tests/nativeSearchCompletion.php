@@ -437,6 +437,52 @@ namespace {
 	same( 2, count( $client->calls ), 'No retry on combined failure' );
 	echo "OK: hybrid argument ranking, direct parents, bounded combined inference and isolation\n";
 
+	// V2 is a CLI experiment. Preserve V1/default behaviour and bounded sources.
+	$auto = $entry( 61, 'Automation is causing unemployment to surge' );
+	$unrelated = $entry( 62, 'An unrelated native content hit' );
+	$q2 = 'Will robots take our jobs?';
+	same( [ 61, 62 ], array_column( NativeSearchRanking::rankArgumentsV2( $q2, 'en', [ $unrelated ], [ $auto ],
+		[ $semanticEntry( $auto, 0.844, 2 ) ], [], 5 ), 'page_id' ), 'Moderate EN similarity corroborated by relaxed retrieval' );
+	same( [], NativeSearchRanking::rankArgumentsV2( 'qzxvbn nonexistent', 'en', [], [],
+		[ $semanticEntry( $auto, 0.855, 1 ) ], [], 5 ), 'No lower standalone semantic floor' );
+	same( [ 61 ], array_column( NativeSearchRanking::rankArgumentsV2( 'automatio', 'en', [], [],
+		[], [ $auto, $unrelated ], 5 ), 'page_id' ), 'Strict prefix rescue without daemon' );
+	$typoHit = $entry( 63, 'Immigration et frontières' );
+	same( [ 63 ], array_column( NativeSearchRanking::rankArgumentsV2( 'immigraton', 'fr', [], [],
+		[], [ $typoHit, $unrelated ], 5 ), 'page_id' ), 'Single completed-word typo rescue' );
+	same( [], NativeSearchRanking::rankArgumentsV2( 'x immigration', 'fr', [], [], [], [ $unrelated ], 5 ),
+		'Unrelated completion candidate never admitted' );
+	same( [], NativeSearchRanking::rankArgumentsV2( 'immigraton frontieres', 'fr', [], [],
+		[], [ $entry( 64, 'Immigration et frontierez' ) ], 5 ), 'Two typos do not create title evidence' );
+	same( [ 51, 52, 32 ], array_column( NativeSearchRanking::rankArgumentsV2( 'Les robots remplacent les salariés', 'fr',
+		[ $nativeContent ], [], $semanticArgs, [], 5 ), 'page_id' ), 'Strong semantic before weak native, two standalone additions' );
+	same( [ $nativeContent ], NativeSearchRanking::rankArgumentsV2( 'Les robots remplacent les salariés', 'fr',
+		[ $nativeContent ], [], [], [], 5 ), 'No extra evidence leaves original lexical ranking' );
+	foreach ( [ 'ONU', '2026', 'Will robots take our jobs?', 'intitle:nucléaire' ] as $term ) {
+		same( false, NativeSearchRanking::supportsArgumentCompletion( $term ), 'Bounded simple completion queries only' );
+	}
+	same( true, NativeSearchRanking::supportsArgumentCompletion( 'libre ar' ), 'Multiword final prefix eligible' );
+	$completionArg = $add( 15, 'Le nucléaire est une énergie d’avenir', '{{Argument}}' );
+	$services->native = [ $hidden, $private, $denied, $debate, $completionArg, $completionArg, $unlinked ];
+	$services->textResults = [ 'nucl incategory:"Débats"' => [], 'nucl incategory:"Arguments"' => [] ];
+	$before = $services->searches;
+	$client->calls = [];
+	$client->argumentResponse = [ 'status' => 'busy', 'candidates' => [] ];
+	$original = GroupedSearch::find( $context, 'nucl', 5, $client, true, false );
+	same( [], $original['arguments'], 'Default ranking unchanged' );
+	same( $before, $services->searches, 'No additional completion in V1' );
+	$experimental = GroupedSearch::find( $context, 'nucl', 5, $client, true, false, null, true );
+	same( [ 15 ], array_column( $experimental['arguments'], 'page_id' ), 'Only verified strict argument completion; works on busy socket' );
+	same( 'busy', $experimental['argument_semantic_status'], 'Original service status retained' );
+	same( $original['debates'], $experimental['debates'], 'Experiment does not change debate group' );
+	same( $before + 1, $services->searches, 'Exactly one extra native completion call' );
+	same( 2, count( $client->calls ), 'No extra model inference' );
+	$services->nativeFailure = true;
+	$experimental = GroupedSearch::find( $context, 'nucl', 5, $client, true, false, null, true );
+	same( $original, $experimental, 'Optional completion failure preserves lexical fallback' );
+	$services->nativeFailure = false;
+	echo "OK: experimental argument ranking, strict completion, conditional semantic floors and fallbacks\n";
+
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
 		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>
 		NativeSearchResults::eligible( $method, $profile, $ns, $prefix, $params, $query );
