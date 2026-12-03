@@ -57,11 +57,32 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			const disclosure = page.locator( 'details.wk-addargument__additional' );
 			const summary = disclosure.locator( 'summary' );
 			const secondary = disclosure.locator( '.wk-addargument__candidate' );
+			const firstCandidate = page.locator( '.wk-addargument__results > .wk-addargument__list > li' );
+			const checkDisclosure = async ( dark = false ) => {
+				const [ header, first ] = await Promise.all( [ summary.boundingBox(), firstCandidate.boundingBox() ] );
+				assert.ok( header.y - ( first.y + first.height ) >= 11.5, 'Disclosure has a distinct 12px gap above it' );
+				assert.ok( Math.abs( header.x - first.x ) < 1 && Math.abs( header.width - first.width ) < 1,
+					'Disclosure aligns with the full result width' );
+				assert.ok( header.height >= ( width <= 600 ? 44 : 40 ), 'Disclosure is a comfortable click/touch target' );
+				const style = await summary.evaluate( el => {
+					const css = getComputedStyle( el );
+					return [ css.color, css.backgroundColor, css.borderTopWidth, css.fontWeight,
+						getComputedStyle( el, '::before' ).transform ];
+				} );
+				assert.deepEqual( style.slice( 0, 4 ), dark ?
+					[ 'rgb(136, 163, 232)', 'rgb(39, 41, 45)', '1px', '600' ] :
+					[ 'rgb(51, 102, 204)', 'rgb(248, 249, 250)', '1px', '600' ],
+					'Disclosure uses skin tokens for a distinct, readable control' );
+				return style[4];
+			};
+			const closedChevron = await checkDisclosure();
 			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
 			assert.equal( await summary.isVisible(), true );
 			await summary.focus();
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
+			assert.notEqual( await summary.evaluate( el => getComputedStyle( el, '::before' ).transform ),
+				closedChevron, 'Chevron indicates the expanded state' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), false, 'Native summary closes by keyboard' );
@@ -109,13 +130,14 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
 			if ( width <= 600 ) {
-				assert.ok( metrics.search.top >= metrics.input.bottom, 'Search stacks below input on mobile' );
+				assert.ok( Math.abs( metrics.search.top - metrics.input.bottom - 12 ) < 1, 'Search stacks below input with a 12px gap on mobile' );
 				assert.ok( Math.abs( metrics.input.width - metrics.search.width ) < 2 );
 			} else {
-				assert.ok( metrics.search.left >= metrics.input.right, 'Desktop search is beside input' );
+				assert.ok( Math.abs( metrics.search.left - metrics.input.right - 12 ) < 1, 'Desktop search is separated from input by 12px' );
 			}
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
+			await checkDisclosure( true );
 			const primary = page.locator( '#wk-addargument-create' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled creation stays neutral' );
 			await page.addStyleTag( { content: ':root { --background-color-progressive: #36c; --border-color-progressive: #36c; --color-inverted-fixed: #fff; }' } );
@@ -140,6 +162,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
+			await checkDisclosure( true );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );

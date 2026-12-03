@@ -117,10 +117,10 @@
 	font-weight: 700;
 }
 
-.wk-addargument__search-row {
+.wk-addargument .wk-addargument__search-row {
 	display: flex;
 	align-items: stretch;
-	gap: 0.5rem;
+	gap: 0.75rem;
 }
 
 .wk-addargument .wk-addargument__input {
@@ -247,19 +247,61 @@
 	list-style: none;
 }
 
-.wk-addargument .wk-addargument__additional {
-	margin-block-start: 0.5rem;
+/* Native details/summary remains a keyboard-accessible disclosure without JS.
+ * Give the secondary group its own breathing room and a full-width control,
+ * rather than an unstyled browser marker immediately below the last result. */
+.wk-addargument .wk-addargument__results > details.wk-addargument__additional {
+	margin: 0.75rem 0 0;
 	min-width: 0;
 }
 
-.wk-addargument .wk-addargument__additional-summary {
-	padding-block: 0.5rem;
+.wk-addargument .wk-addargument__additional > summary.wk-addargument__additional-summary {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	min-height: 2.5rem;
+	margin: 0;
+	padding: 0.5rem 0.875rem;
+	border: 1px solid var( --wk-add-border );
+	background-color: var( --wk-add-neutral );
 	color: var( --wk-add-accent );
+	font-weight: 600;
+	list-style: none;
 	cursor: pointer;
 	overflow-wrap: anywhere;
 }
 
-.wk-addargument .wk-addargument__additional-summary:focus-visible {
+.wk-addargument .wk-addargument__additional > summary::-webkit-details-marker {
+	display: none;
+}
+
+.wk-addargument .wk-addargument__additional > summary::before {
+	content: "";
+	flex: 0 0 0.45rem;
+	height: 0.45rem;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate( -45deg );
+}
+
+.wk-addargument .wk-addargument__additional[open] > summary::before {
+	transform: rotate( 45deg );
+}
+
+.wk-addargument .wk-addargument__additional > summary:dir(rtl)::before {
+	transform: rotate( 135deg );
+}
+
+.wk-addargument .wk-addargument__additional[open] > summary:dir(rtl)::before {
+	transform: rotate( 45deg );
+}
+
+.wk-addargument .wk-addargument__additional > summary.wk-addargument__additional-summary:hover {
+	background-color: var( --background-color-neutral, var( --wk-add-neutral ) );
+	border-color: var( --wk-add-accent );
+}
+
+.wk-addargument .wk-addargument__additional > summary.wk-addargument__additional-summary:focus-visible {
 	outline: 2px solid var( --wk-add-accent );
 	outline-offset: 3px;
 }
@@ -340,7 +382,7 @@
 		margin-top: 0.75rem;
 	}
 
-	.wk-addargument .wk-addargument__additional-summary {
+	.wk-addargument .wk-addargument__additional > summary.wk-addargument__additional-summary {
 		min-height: 2.75rem;
 	}
 

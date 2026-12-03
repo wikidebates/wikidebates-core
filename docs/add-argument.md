@@ -209,3 +209,12 @@ no observed hybrid latency degradation. Its score-gap simulation was based on
 recomputed scores (including lexical-only titles) and is not an independent
 validation of this implementation. Do not equate accessibility with visibility.
 NLI is not part of this phase.
+
+The disclosure is styled as a full-width neutral control, aligned with the
+candidate rows. Use a 0.75rem gap both before the Search button and above the
+secondary group, a chevron that reflects the native open state, skin-aware
+colors and at least 44px touch height on mobile. No extra script, message or
+network request is needed. Browser tests assert actual spacing and alignment,
+light/dark colors, the chevron state and keyboard/pointer interaction. A stale
+unversioned ResourceLoader stylesheet can still show the old native summary;
+check a fresh browser session after updating before changing global CSS.
