@@ -260,6 +260,25 @@ namespace {
 	SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [] ];
 	same( false, $find()['searchAvailable'], 'Incomplete negative is not reported as full search' );
 
+	// The benchmark uses precisely the production candidate path with process-local settings.
+	$services->lexicalFailure = false;
+	$before = SemanticSearchClient::$calls;
+	$baseline = ArgumentCandidates::find( $context, $query, $parent,
+		[ 'socket' => false, 'timeout' => 150, 'minimum' => 0.9 ] );
+	same( $off, $baseline, 'CLI baseline overrides enabled site without changing its configuration' );
+	same( $before, SemanticSearchClient::$calls, 'Explicit lexical baseline has no socket call' );
+	$services->config['WikidebatesSemanticSearchSocket'] = false;
+	SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [
+		$hit( 4, $semanticA->getText(), 0.94 ),
+	] ];
+	$experimental = ArgumentCandidates::find( $context, $query, $parent,
+		[ 'socket' => '/private/test.sock', 'timeout' => 150, 'minimum' => 0.90 ] );
+	same( [ '4:104', '2:102', '3:103' ], $ids( $experimental ), 'CLI can exercise hybrid with site disabled' );
+	same( false, $services->config['WikidebatesSemanticSearchSocket'], 'Site config remains disabled' );
+	$strict = ArgumentCandidates::find( $context, $query, $parent,
+		[ 'socket' => '/private/test.sock', 'timeout' => 150, 'minimum' => 0.95 ] );
+	same( $off, $strict, 'CLI threshold is honored' );
+
 	$oldItem = [ 'selection' => '8:80', 'title' => 'Old', 'url' => '/old' ];
 	$newItem = [ 'selection' => '8:81', 'title' => 'New', 'url' => '/new' ];
 	same( [ $newItem ], SemanticCandidateRanking::merge( [ $oldItem ], [ $newItem ] ), 'Deduplicate revisions by page identity' );
