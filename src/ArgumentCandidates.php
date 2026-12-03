@@ -280,6 +280,13 @@ final class ArgumentCandidates {
 	): ?array {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
+		// Calibrated pilot defaults for the two content languages. A numeric
+		// site-specific or CLI override remains available.
+		$minimum ??= match ( $language ) {
+			'fr' => 0.90,
+			'en' => 0.88,
+			default => null,
+		};
 		if ( !is_string( $socket ) || !is_int( $timeout ) ||
 			( !is_int( $minimum ) && !is_float( $minimum ) ) ||
 			!is_finite( (float)$minimum ) || $minimum < -1 || $minimum > 1 ) {
