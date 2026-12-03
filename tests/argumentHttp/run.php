@@ -145,8 +145,10 @@ function verifyFailedCreation( string $lang, array $editor ): void {
 		$xpath = document( $recovery['body'] );
 		ensure( $recovery['status'] === 200 && $xpath->query( $warning )->length === 1 &&
 			$xpath->query( $warning . '//a' )->length === 1, 'Actual editor sees the warning and saved argument link: ' . $skin );
-		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-			'Recovery cannot recreate the saved page' );
+		$recoveryFields = formFields( $xpath, 'wk-addargument-form' );
+		$blocked = request( $recoveryFields + [ 'useskin' => $skin ], $mobile, $editor );
+		ensure( $blocked['status'] === 200 && document( $blocked['body'] )->query( '//form[@id="pfForm"]' )->length === 0,
+			'Recovery cannot recreate the saved page, even without JavaScript' );
 		$selection = $child['pageid'] . ':' . $child['revid'];
 		$button = $xpath->query( '//button[@form="wk-addargument-attach" and @value="' . $selection . '"]' );
 		ensure( $button->length === 1, 'Recovery offers the actual saved child for native attachment' );
@@ -214,6 +216,9 @@ try {
 		$browser = proc_open( [ 'node', __DIR__ . '/moveTitleBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
 		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
 			'Real browser renames through the multiline field on both skins' );
+		$browser = proc_open( [ 'node', __DIR__ . '/bibliographyBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
+		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
+			'Real Page Forms bibliography tokens on both skins' );
 	}
 	verifyFailedCreation( $lang, $editor );
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
@@ -455,7 +460,7 @@ try {
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
 			'Server-side exact status is visible without JavaScript: ' . $skinName );
 		ensure( $xpath->query( '//label[@for="wk-addargument-query"][contains(@class,"wk-addargument__sr-only")]' )->length === 1 &&
-			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"][@required]' )->length === 1 &&
+			$xpath->query( '//input[@id="wk-addargument-query"][@required][not(@aria-describedby="wk-addargument-help")]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-form"]//*[contains(@class,"oo-ui-indicator-required")]' )->length === 0,
 			'Required search input keeps its accessible name without a visible duplicate label or asterisk: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-announcement"][@role="status"][contains(@class,"wk-addargument__sr-only")]' )->length === 1,
@@ -477,16 +482,23 @@ try {
 		ensure( $back !== null && $back->textContent === ( $lang === 'fr' ? 'Retour' : 'Back' ) &&
 			$back->getAttribute( 'href' ) === $xpath->query( './/a', $banner )->item( 0 )->getAttribute( 'href' ),
 			'Back returns to the parent: ' . $skinName );
-		$help = $xpath->query( '//*[@id="wk-addargument-help"]' );
-		ensure( $help->length === 1 && $help->item( 0 )->textContent === ( $lang === 'fr' ?
-			'Des arguments similaires vous seront proposés pendant la saisie.' : 'Similar arguments will be suggested as you type.' ),
-			'One concise localized help message: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-help" or @class="wk-addargument__help"]' )->length === 0,
+			'Redundant help is absent from the result page: ' . $skinName );
+		$idlePage = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor );
+		$idleXpath = document( $idlePage['body'] );
+		ensure( $idlePage['status'] === 200 &&
+			$idleXpath->query( '//*[@id="wk-addargument-form"][@data-state="idle"]' )->length === 1 &&
+			$idleXpath->query( '//*[@id="wk-addargument-help" or @class="wk-addargument__help"]' )->length === 0 &&
+			$idleXpath->query( '//input[@id="wk-addargument-query"][@required][not(@aria-describedby="wk-addargument-help")]' )->length === 1,
+			'Initial form also omits redundant help without leaving an invalid accessible description: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-title"]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-detail"]' )->length === 0,
 			'Server-side search status has no redundant second paragraph: ' . $skinName );
 		$continue = $xpath->query( '//button[@id="wk-addargument-create"]//*[contains(@class,"oo-ui-labelElement-label")]' )->item( 0 );
 		ensure( $continue !== null && $continue->textContent === ( $lang === 'fr' ? 'Continuer' : 'Continue' ),
 			'The normal handoff button is labeled Continue: ' . $skinName );
+		ensure( $xpath->query( '//button[@id="wk-addargument-create"]/parent::*[contains(@class,"oo-ui-flaggedElement-primary") and contains(@class,"oo-ui-flaggedElement-progressive")]' )->length === 1,
+			'Continue has the native primary progressive OOUI flags: ' . $skinName );
 		$expectedHeading = $lang === 'fr' ? 'Entrez le titre de votre argument' : 'Enter the title of your argument';
 		ensure( str_contains( $xpath->query( '//h1' )->item( 0 )->textContent, $expectedHeading ),
 			'Visible special-page heading is localized independently of its route: ' . $skinName );
@@ -526,8 +538,20 @@ try {
 		$buttons = $xpath->query( '//*[@id="wk-addargument-results"]//button[@name="child"]' );
 		ensure( $buttons->length === 1 && $buttons->item( 0 )->getAttribute( 'value' ) === $selection,
 			'The displayed candidate uses its actual revision identity: ' . $skinName );
-		ensure( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-			'Creation is disabled for an exact match: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1 &&
+			$idleXpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length === 1,
+			'Continue is the only submit action in the title form: ' . $skinName );
+		$fields = formFields( $xpath, 'wk-addargument-form' );
+		ensure( ( $fields['intent'] ?? '' ) === 'create' &&
+			!$xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+			'Without JS Continue stays usable when a blocked title is edited: ' . $skinName );
+		$blocked = request( $fields + [ 'useskin' => $skinName ], $mobile, $editor );
+		ensure( $blocked['status'] === 200 &&
+			document( $blocked['body'] )->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
+			'The same exact title cannot hand off even with a reviewed marker: ' . $skinName );
+		$fields['q'] = 'Zygomorphic quetzal ' . $skinName;
+		$changed = redirectParams( request( $fields + [ 'useskin' => $skinName ], $mobile, $editor ) );
+		ensure( ( $changed['target'] ?? '' ) === $fields['q'], 'Editing a blocked title allows a fresh native handoff: ' . $skinName );
 	}
 	$post = formFields( $xpath, 'wk-addargument-attach' ) + [ 'child' => $selection ];
 	$invalid = $post;

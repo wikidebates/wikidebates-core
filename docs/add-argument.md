@@ -14,8 +14,9 @@ of page. FR and EN relation schemas:
 - Special:AddArgument?parent=PAGE_ID&relation=Argument%20pour (FR)
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
 
-It has manual GET search and progressively enhanced title search (700 ms debounce,
-15 characters, 3 words, cancellation, maximum 5 results). Exact matches are
+It has a single Continue action and progressively enhanced title search
+(700 ms debounce, 15 characters, 3 words, cancellation, maximum 5 immediately
+visible results), with a native GET fallback. Exact matches are
 checked independently of the search index, including bounded redirects. Lexical
 candidates are restricted to the argument category and literal Argument template.
 Production FR/EN reports confirmed CirrusSearch. REL1_43 does not implement
@@ -75,9 +76,14 @@ transaction helper. No new database tables.
 
 ## Creation handoff
 
-The Create button checks the final title on the primary; an unreviewed title
-also gets its first lexical search before opening a form. If similar arguments
+The Continue button checks the final title on the primary; an unreviewed title
+also gets its first duplicate search before opening a form. If similar arguments
 are found, the contributor can select one or explicitly continue creating.
+The form includes a fixed creation intent so Enter and Continue behave alike.
+Without JavaScript, the first native GET searches and shows newly found
+suggestions, or redirects to FormEdit when none are found. The button must
+remain usable without JavaScript after an exact match or invalid title so
+the contributor can edit the input; the server still refuses blocked titles.
 The known content-language wk-reading-form-name identifier (Nouvel_argument /
 New_argument) is reused instead of guessing the historical RunQuery field name.
 FormEdit receives its documented form and target parameters. The old RunQuery
@@ -138,15 +144,17 @@ The localized visible heading is separate from the special-page alias.
 The editorial title note, parent context and numbered recommendations
 appear in that order. The inert server-rendered candidate-button template
 is cloned for live results, keeping the native markup in one place. Candidate links open a new tab
-with an accessible label. Manual search submits through the same API as
-automatic search when JavaScript is available, bypassing the minimum length
-and debounce, refreshing cached results without duplicating an active
-request for the same title. Without JavaScript, the original GET search
-remains available. Creation and attachment still use their original forms.
-Trim-equivalent input events do not repeat searches or replace current
-candidate controls. A previously cached title renders immediately rather
-than waiting for the debounce. Explicit searches still refresh the cache;
-IME composition must finish before searching or submitting.
+with an accessible label. There is no separate Search button. With JavaScript,
+Continue on an unreviewed title bypasses the minimum length and debounce,
+reuses a matching in-flight request or a fresh cached result, and automatically
+hands off only when no candidates are found. Newly found suggestions stay on
+the page until an explicit second Continue. A failed API search falls back
+to the server GET, not a bypass of the exact-title checks. A changed title,
+attachment or IME composition cancels a queued handoff; old responses cannot
+navigate. A reviewed result uses the native GET immediately. Creation and
+attachment still use separate GET and POST forms. Trim-equivalent input
+events preserve the existing result and controls. A previously cached title
+renders without another debounce.
 
 The focused editorial layout opts in through an OutputPage body class and
 page-local CSS targeting the native Vector/Minerva title and action wrappers.
@@ -154,13 +162,19 @@ It preserves the real H1, the appearance and site menus, native required-field
 validation and an accessible input label; no skin fork or global JS is needed.
 The title note and separate context box are replaced by one future-tense parent
 banner using the ArgumentRenderer header classes and relation icons. The three
-recommendations remain unchanged. Back returns to the parent. On Vector, the
-normal enabled Continue uses the WikimediaUI primary progressive color and a
-larger desktop target; similar results keep creation secondary. The UI
-shows a single search message only when useful, starts loading feedback when
-the request begins, and labels the normal form handoff Continue (Create a new
-argument when similar candidates are displayed). Short titles can still be
-searched manually, and the server-side exact and creation checks are unchanged.
+recommendations remain unchanged. Back returns to the parent. Navigation
+actions have a 1rem margin above them, without a dividing line. The automatic
+suggestion help paragraph is removed entirely; the accessible input label
+and live search status remain. The title field spans the editor width
+(32px minimum height on desktop). Continue uses an intrinsic desktop width
+and a 40px minimum height; both controls are full width with at least 44px
+touch height on narrow screens. The handoff always uses the localized
+Continue label and native primary progressive OOUI flags, even with similar
+candidates. JavaScript disables it for exact, occupied or invalid titles;
+native submissions without JavaScript are checked on the server.
+The UI shows a single search message only when useful and starts loading
+feedback when the request begins. Short titles are searched on Continue;
+the server-side exact and creation checks are retained.
 
 The production Vector skin adds horizontal padding and a background to the
 native titlebar. Keep that wrapper full width and constrain the actual H1
@@ -173,3 +187,54 @@ shared skin padding and assert actual H1 coordinates and visually clipped,
 still accessible text, rather than assuming a bare header or injecting a
 fake utility class. A hard refresh may be needed after deployment because
 public ResourceLoader styles are served through unversioned batch URLs.
+
+## Expanded hybrid retrieval and progressive disclosure
+
+The existing E5 socket request still asks for ten hits, with the same FR 0.90
+and EN 0.88 defaults, timeout, model and index. Validate up to ten semantic hits
+on the primary using current page/revision identity and permissions. Keep up
+to five lexical hits. Merge with the existing semantic/lexical interleaving
+for the first five slots, then consume the remaining candidates; deduplicate by
+page ID and prefer the primary-validated item on overlap. No new query, model,
+process or storage is needed.
+
+The first successive E5 score drop of at least 0.02 ends the priority prefix
+of validated semantic hits. Union this prefix with the lexical hits, then take
+up to five eligible items in the original hybrid order. Other validated hits
+remain accessible, not discarded. No score is invented for lexical-only hits.
+The API keeps the existing similar array (at most five priority candidates)
+and adds additionalSimilar only when there are secondary candidates (total at
+most 15). Both lists expose only validated title, URL and revision-bound
+selection. Exact/occupied/invalid lookups, lexical-only or unavailable-service
+fallback, cacheability and creation/attachment checks are unchanged.
+
+Server GET and live API rendering use the same list markup and native closed
+HTML details/summary disclosure, including localized counts, keyboard focus,
+mobile layout and the same POST attachment controls. Opening the disclosure
+is local, does not search or alter the selected revision, and needs no JS.
+The existing debounce, cancellation and cache apply to both lists. A changed
+query clears both lists; whitespace-only edits preserve the existing controls.
+
+The maintenance benchmark retains items as the visible list (compatible with
+the historical five-result evaluator) and records additional_items separately
+so accessible recall is not confused with visible recall. The earlier expanded
+100-query experiment measured 48/50 known targets accessible versus 46/50, with
+no observed hybrid latency degradation. Its score-gap simulation was based on
+recomputed scores (including lexical-only titles) and is not an independent
+validation of this implementation. Do not equate accessibility with visibility.
+NLI is not part of this phase.
+
+The disclosure is styled as a full-width neutral control, aligned with the
+candidate rows. Keep a 0.75rem gap above the secondary group. Its chevron reflects
+the native open state; use skin-aware colors and at least 44px touch height
+on mobile. Secondary candidates use regular-weight titles and
+more compact rows, without reducing link contrast, text size or touch targets.
+Reduce vertical padding of both candidate groups by two pixels per side on
+desktop only; use a subtle skin-aware neutral background on pointer hover or
+keyboard focus within a row. Do not turn the row into a separate action.
+No extra script, message or network request is needed. Browser tests assert
+actual spacing and alignment, the borderless navigation gap in idle and
+result states, light/dark colors, secondary emphasis, the chevron state and
+keyboard/pointer interaction. A stale
+unversioned ResourceLoader stylesheet can still show the old native summary;
+check a fresh browser session after updating before changing global CSS.

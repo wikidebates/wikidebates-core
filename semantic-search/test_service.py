@@ -155,6 +155,31 @@ class SocketTest(unittest.TestCase):
 		self.assertEqual(len(calls), 3)
 		self.assertEqual(set(self.search()), {'ok', 'candidates'})
 
+	def test_hybrid_metrics_and_duplicate_protocol(self):
+		calls = []
+		self.server.encode = lambda title: calls.append(title) or unit(0)
+		self.server.debates_enabled = True
+		self.server.debate_indexes = {'fr': Snapshot({4: Entry(9, 'Debate', 'Debate', (unit(0), unit(1), unit(0)))})}
+		def request(action, **extra):
+			return self.request(json.dumps({'version': 1, 'action': action, **extra}).encode() + b'\n')
+		query = {'wiki': 'fr', 'title': 'Topic', 'limit': 5}
+		self.assertEqual(set(request('search', **query)), {'ok', 'candidates'})
+		self.assertEqual(set(request('debate-search', **query)), {'ok', 'results'})
+		self.assertEqual(set(request('native-search', **query)), {'ok', 'candidates', 'results'})
+		with self.server.inference:
+			self.assertEqual(request('native-search', **query)['error'], 'busy')
+		self.assertEqual(request('debate-search', **dict(query, wiki='en'))['error'], 'unavailable')
+		self.assertTrue(request('debate-health')['enabled'])
+		self.assertTrue(request('health')['ok'])
+		metrics = request('metrics')['metrics']
+		self.assertEqual(calls, ['Topic'] * 3)
+		self.assertEqual(metrics['wikis']['fr']['statuses']['ok'], 3)
+		self.assertEqual(metrics['wikis']['fr']['statuses']['busy'], 1)
+		self.assertEqual(metrics['wikis']['fr']['encode']['n'], 3)
+		self.assertEqual(metrics['wikis']['fr']['scan']['n'], 3)
+		self.assertEqual(sum(metrics['wikis']['en']['statuses'].values()), 0)
+		self.assertNotIn('Topic', json.dumps(metrics))
+
 	def test_expired_inference(self):
 		self.assertIsNone(self.search('slow'))
 		self.release.set()

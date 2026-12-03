@@ -155,6 +155,52 @@ foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) 
 	$save( Title::newFromText( 'WD HTTP rename retry ' . $suffix ),
 		$parentText( $roles[0], $block( $roles[0], $retryName, $retryName ) ) );
 }
+if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' ) {
+	$index = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex::class;
+	$db = $index::database();
+	$db->sourceFile( dirname( __DIR__, 2 ) . '/sql/sqlite/bibliography.sql' );
+	$quote = $lang === 'fr' ? 'Citation' : 'Quote';
+	$reference = $lang === 'fr' ? 'Référence bibliographique' : 'Bibliographical reference';
+	$authors = $lang === 'fr' ? 'auteurs' : 'authors';
+	$work = $lang === 'fr' ? 'ouvrage' : 'work';
+	$publisher = $lang === 'fr' ? 'édition' : 'publisher';
+	$link = $lang === 'fr' ? 'lien' : 'link';
+	$passage = $lang === 'fr' ? 'citation' : 'quote';
+	$rootField = $lang === 'fr' ? 'citations' : 'quotes';
+	foreach ( [ 2001, 2002 ] as $year ) {
+		$source = '{{' . $template . '|' . $rootField . '={{' . $quote .
+			"|$authors=Ada Test, Bob Test|article=Bibliography Fixture article|$work=Bibliography Fixture journal" .
+			"|$publisher=Fixture Press|date=$year|$link=https://example.test/edition-$year" . '}}}}';
+		$save( Title::newFromText( "WD HTTP bibliography source $year" ), $source );
+		$book = '{{' . $template . '|' . $rootField . '={{' . $quote .
+			"|$authors=Ada Test, Bob Test|$work=Bibliography Fixture work" .
+			"|$publisher=Fixture Press|date=$year|$link=https://example.test/book-$year" . '}}}}';
+		$save( Title::newFromText( "WD HTTP bibliography book $year" ), $book );
+	}
+	$save( Title::newFromText( 'WD HTTP bibliography additional article' ), '{{' . $template . '|' .
+		$rootField . '={{' . $quote . "|$authors=Other Author|article=Independent story|$work=Bibliography Fixture journal" .
+		"|$publisher=Other Press|date=2003|$link=https://example.test/story" . '}}}}' );
+	$formText = '';
+	foreach ( [ $quote, $reference ] as $kind ) {
+		$fields = [ $authors, 'article', $work, $publisher, 'date', $link, 'page', $passage ];
+		$save( Title::makeTitleSafe( NS_TEMPLATE, $kind ), '<includeonly>' .
+			implode( '', array_map( static fn ( $field ) => '{{{' . $field . '|}}}', $fields ) ) . '</includeonly>' );
+		$formText .= '{{{for template|' . $kind . '|multiple|add button text=Add bibliographic item}}}' . "\n";
+		foreach ( $fields as $field ) {
+			$type = in_array( $field, [ $authors, 'article', $work ], true ) ? 'tokens' : 'text';
+			$extra = $field === $work || $field === 'article' ? '|delimiter=;|max values=1' : '';
+			$formText .= $field . ': {{{field|' . $field . '|input type=' . $type . $extra . '}}}' . "\n\n";
+		}
+		$formText .= "{{{end template}}}\n";
+	}
+	$save( Title::makeTitleSafe( PF_NS_FORM, 'WD bibliography tokens' ), $formText . '{{{standard input|save}}}' );
+	foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+		$target = '{{' . $quote . "|page=42|$passage=Keep passage}}" . "\n" .
+			'{{' . $quote . "|$authors=Existing author|$work=Existing work|$passage=Keep sibling}}" . "\n" .
+			'{{' . $reference . '|page=17}}';
+		$save( Title::newFromText( "WD HTTP bibliography editor $skin" ), $target );
+	}
+}
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "Initialized disposable AddArgument HTTP database: $lang\n";

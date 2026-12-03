@@ -650,13 +650,12 @@
 			],
 			"messages": [
 				"wikidebates-addargument-searching",
-				"wikidebates-addargument-continue",
-				"wikidebates-addargument-create",
 				"wikidebates-addargument-no-results",
 				"wikidebates-addargument-search-failed",
 				"wikidebates-addargument-exact",
 				"wikidebates-addargument-occupied",
 				"wikidebates-addargument-similar",
+				"wikidebates-addargument-additional",
 				"wikidebates-addargument-attach-label",
 				"wikidebates-addargument-consult-label",
 				"wikidebates-addargument-invalid-title",
@@ -695,9 +694,6 @@
 				"wikidebates-rename-title-select-all",
 				"wikidebates-rename-title-deselect-all",
 				"wikidebates-rename-title-submit-count"
-			],
-			"dependencies": [
-				"mediawiki.message"
 			]
 		},
 		"ext.wikidebates.bibliography": {
@@ -708,8 +704,7 @@
 				"features/bibliography.css"
 			],
 			"dependencies": [
-				"mediawiki.api",
-				"mediawiki.message"
+				"mediawiki.api"
 			],
 			"messages": [
 				"wikidebates-bibliography-suggestions",

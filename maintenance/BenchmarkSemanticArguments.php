@@ -140,12 +140,15 @@ class BenchmarkSemanticArguments extends Maintenance {
 			$result = ArgumentCandidates::find( $context, $query, $parent, $settings[$mode] );
 			$ms = ( hrtime( true ) - $t ) / 1e6;
 			$items = $result['exact'] ? [ $result['exact'] ] : $result['similar'];
+			$publicItem = static fn ( array $item ): array => [
+				'page_id' => (int)explode( ':', $item['selection'], 2 )[0], 'title' => $item['title'],
+			];
 			return [
 				'ms' => round( $ms, 3 ), 'status' => $result['status'],
 				'complete' => $result['searchAvailable'] && ( $result['cacheable'] ?? true ),
-				'items' => array_map( static fn ( array $item ): array => [
-					'page_id' => (int)explode( ':', $item['selection'], 2 )[0], 'title' => $item['title'],
-				], $items ),
+				// Historical evaluators keep interpreting items as visible results (max 5).
+				'items' => array_map( $publicItem, $items ),
+				'additional_items' => array_map( $publicItem, $result['additionalSimilar'] ?? [] ),
 			];
 		};
 		$rows = [];

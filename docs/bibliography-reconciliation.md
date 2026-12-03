@@ -260,3 +260,92 @@ par le préparateur, afin de les rebaser sans perdre les choix éditoriaux.
 
 La cartographie couvre aussi l'apostrophe modificative U+02BC et le tiret
 insécable U+2011, effectivement observés dans les exports FR/EN.
+
+## 9. Audit des références complémentaires
+
+Avant de modifier le classement de l'autocomplétion, mesurer les
+variantes sur l'ensemble de l'index courant. Utiliser un répertoire
+distinct de l'audit quotidien, sans modifier son lien latest :
+
+```sh
+umask 077
+work=$(mktemp -d "$HOME/wd-bibliography-compatibility.XXXXXX")
+for wiki in fr en; do
+	php maintenance/run.php Wikidebates:DailyBibliographyAudit --wiki="$wiki" \
+		--output="$work/$wiki-full.json" || exit 1
+	php extensions/Wikidebates/maintenance/AuditBibliographyCompatibility.php \
+		"$work/$wiki-full.json" "$work/$wiki-compatibility.json" || exit 1
+done
+printf '%s\n' "$work"
+```
+
+Le second script est hors ligne (PHP avec intl et mbstring). Il exige
+un rapport quotidien complet, sans --previous, et vérifie l'inventaire
+et les empreintes exactes. Il ne consulte pas MediaWiki, ne modifie
+ni l'index ni le wikicode, et ne génère pas de plan d'écriture. Il
+fonctionne aussi depuis un checkout séparé de Core, avec un rapport
+complet exporté par la version actuelle de DailyBibliographyAudit.
+Les deux rapports compatibility.json suffisent pour examiner les
+cas détectés. Un index vide ou incomplet doit être vérifié avant
+d'interpréter les résultats.
+
+Le rapport distingue les références exactes, le regroupement existant
+hors URL, et les métadonnées équivalentes selon les substitutions de
+clavier approuvées et les dates complètes non ambiguës. Les accents,
+la casse et les guillemets doubles ne sont pas assimilés pour établir
+une identité. Aucun champ non vide contradictoire n'est remplacé.
+Les groupes sont bloqués par type (article ou ouvrage) et titre
+principal normalisé. La relation stricte exige que chaque champ non
+vide de la source soit également présent et équivalent dans la cible,
+qui comporte au moins un champ supplémentaire.
+
+- strong_unique : une seule cible maximale, aucun autre groupe
+  compatible non contenu dans cette cible dans le bloc, et auteur/date
+  communs avec éditeur (ouvrage), publication (article) ou URL unique
+  observée en commun.
+- weak_unique : même unicité dans le bloc, mais informations
+  bibliographiques insuffisantes pour privilégier la cible.
+- ambiguous : plusieurs cibles maximales ou un autre groupe
+  potentiellement compatible, même s'il n'est pas lui-même un
+  sur-ensemble strict. Deux éditions ne sont jamais rapprochées par
+  chaînage via une référence incomplète. Les dates de précision
+  différente peuvent empêcher un regroupement, mais ne sont pas
+  assimilées.
+
+Ces catégories sont des propositions à examiner, pas des preuves
+d'identité. Le nombre de sources strong_unique mesure une réduction
+potentielle des groupes de métadonnées dans l'inventaire, pas le
+nombre de suggestions supprimées pour toutes les requêtes. Les
+variantes dont les titres normalisés diffèrent et les abréviations
+d'auteurs peuvent encore nécessiter un examen éditorial. Les blocs
+de plus de 256 groupes sont signalés et laissés sans décision.
+Le rapport conserve les empreintes observées, les champs comparés,
+la cible représentative, les compléments et les concurrents. Il
+n'additionne pas les fréquences de variantes pouvant être sur la
+même page. Il ne choisit pas de nouvelle URL. Les pages, le schéma,
+l'API d'autocomplétion et la tâche quotidienne existante restent
+inchangés à ce stade. Une modification de l'affichage ou un plan
+éditorial sera évalué séparément après examen du corpus.
+
+### Critères ajustés après le premier audit FR/EN
+
+Une URL de document identique et unique dans les deux groupes peut
+aussi corroborer une correspondance forte lorsque l'auteur ou la date
+est précisément le champ absent. Le titre principal et au moins un
+autre champ doivent correspondre ; les URL racines et pages d'accueil
+usuelles sont exclues. Une URL non racine peut néanmoins désigner une
+collection plutôt qu'un document : ce critère reste un indice pour
+la présentation, pas une validation éditoriale. Les titres dont la
+normalisation de clavier changerait le bloc de recherche restent
+distincts jusqu'à correction du wikicode.
+
+Le regroupement de l'autocomplétion utilise les mêmes relations dans
+les blocs de titre vérifiés. DailyBibliographyAudit ajoute les
+catégories complementary_strong_unique, complementary_weak_unique et
+complementary_ambiguous (les groupes identiques peuvent se recouper).
+Le rapport quotidien précédent reste compatible ; les nouvelles
+catégories sont signalées au premier passage, puis suivent la logique
+de delta habituelle. La tâche cron existante n'a pas à être modifiée.
+Les changements sont uniquement des suggestions et des alertes en
+lecture seule. Le plan, la simulation et l'approbation explicite restent
+obligatoires pour toute correction de pages.

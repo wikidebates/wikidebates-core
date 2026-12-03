@@ -79,3 +79,14 @@ les scores avec le classement hybride expérimenté, et conserver le
 repli lexical. Mesurer aussi la contention réelle du modèle partagé
 durant une reconstruction ; les tests synthétiques ne démontrent pas
 une absence de régression de latence en production.
+
+## Compteurs du service partagé
+
+Les actions search, debate-search et native-search alimentent les mêmes
+compteurs agrégés par wiki. Une recherche combinée compte pour un seul
+encodage et un seul scan (arguments et débats ensemble). Une action
+debate-search sans instantané est refusée avant l'inférence et n'entre
+pas dans ces compteurs. Les commandes health, debate-health et metrics
+ne comptent pas comme recherches. La simulation HMAC facultative reste
+inchangée et estime la réutilisation de l'encodage du titre, pas celle
+des réponses. Aucun titre ou vecteur n'est exporté par les métriques.

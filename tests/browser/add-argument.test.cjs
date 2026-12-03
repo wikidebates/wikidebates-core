@@ -28,12 +28,16 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
 				'<label class="wk-addargument__sr-only" for="query">Titre de l’argument</label>' +
 				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
-				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div><p class="wk-addargument__help">Suggestions automatiques.</p>' +
+				'</div>' +
 				'<div id="wk-addargument-announcement" class="wk-addargument__sr-only" role="status" aria-atomic="true">Un argument porte déjà ce titre.</div>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
-				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul></div>' +
+				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul>' +
+				'<details class="wk-addargument__additional"><summary class="wk-addargument__additional-summary">Autres arguments similaires (1)</summary>' +
+				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
+				'Un autre titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
+				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button type="button">Réutiliser</button></span></li></ul></details></div>' +
 				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Retour</a><span class="oo-ui-buttonInputWidget wk-addargument__button oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create" class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
 			// Reproduce the production symptom: the outer header and body share
 			// skin padding, and the header has its own full-width background.
@@ -50,6 +54,123 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'@media ( max-width: 600px ) { .mw-body-header, #bodyContent, .heading-holder { padding-inline: 1rem; } }'
 			].join( '\n' ) } );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/addArgument.css' ) } );
+			const disclosure = page.locator( 'details.wk-addargument__additional' );
+			const summary = disclosure.locator( 'summary' );
+			const secondary = disclosure.locator( '.wk-addargument__candidate' );
+			const firstCandidate = page.locator( '.wk-addargument__results > .wk-addargument__list > li' );
+			const checkDisclosure = async ( dark = false ) => {
+				const [ header, first ] = await Promise.all( [ summary.boundingBox(), firstCandidate.boundingBox() ] );
+				assert.ok( header.y - ( first.y + first.height ) >= 11.5, 'Disclosure has a distinct 12px gap above it' );
+				assert.ok( Math.abs( header.x - first.x ) < 1 && Math.abs( header.width - first.width ) < 1,
+					'Disclosure aligns with the full result width' );
+				assert.ok( header.height >= ( width <= 600 ? 44 : 40 ), 'Disclosure is a comfortable click/touch target' );
+				const style = await summary.evaluate( el => {
+					const css = getComputedStyle( el );
+					return [ css.color, css.backgroundColor, css.borderTopWidth, css.fontWeight,
+						getComputedStyle( el, '::before' ).transform ];
+				} );
+				assert.deepEqual( style.slice( 0, 4 ), dark ?
+					[ 'rgb(136, 163, 232)', 'rgb(39, 41, 45)', '1px', '600' ] :
+					[ 'rgb(51, 102, 204)', 'rgb(248, 249, 250)', '1px', '600' ],
+					'Disclosure uses skin tokens for a distinct, readable control' );
+				return style[4];
+			};
+			const form = page.locator( '.wk-addargument__form' );
+			const results = page.locator( '.wk-addargument__results' );
+			const actions = page.locator( '.wk-addargument__actions' );
+			const checkActionSpacing = async () => {
+				const previous = await results.isVisible() ? results : page.locator( '.wk-addargument__search-row' );
+				const [ end, navigation ] = await Promise.all( [ previous.boundingBox(), actions.boundingBox() ] );
+				assert.ok( Math.abs( navigation.y - ( end.y + end.height ) - 16 ) < 1,
+					'Only a 16px gap separates the navigation actions from the search/results' );
+				assert.deepEqual( await actions.evaluate( el => {
+					const css = getComputedStyle( el );
+					return [ css.borderTopWidth, css.paddingTop ];
+				} ), [ '0px', '0px' ], 'No separator or extra padding above navigation' );
+			};
+			const checkIdleSpacing = async () => {
+				const html = await results.evaluate( el => {
+					const saved = el.innerHTML;
+					el.replaceChildren();
+					return saved;
+				} );
+				const state = await form.getAttribute( 'data-state' );
+				await form.evaluate( el => { el.dataset.state = 'idle'; } );
+				assert.equal( await results.isVisible(), false, 'Empty results do not reserve space' );
+				await checkActionSpacing();
+				await results.evaluate( ( el, saved ) => { el.innerHTML = saved; }, html );
+				await form.evaluate( ( el, value ) => { el.dataset.state = value; }, state );
+			};
+			const checkSecondary = async () => {
+				const primaryTitle = firstCandidate.locator( '.wk-addargument__candidate-title' );
+				const secondaryTitle = secondary.locator( '.wk-addargument__candidate-title' );
+				const styles = await Promise.all( [ primaryTitle, secondaryTitle ].map( title =>
+					title.evaluate( el => {
+						const css = getComputedStyle( el );
+						const row = getComputedStyle( el.closest( 'li' ) );
+						return [ css.fontWeight, css.color, css.fontSize, row.paddingBlockStart, css.opacity, row.opacity ];
+					} )
+				) );
+				assert.equal( styles[ 0 ][ 0 ], '600', 'Primary titles remain prominent' );
+				assert.equal( styles[ 1 ][ 0 ], '400', 'Secondary titles use regular weight' );
+				assert.deepEqual( styles[ 1 ].slice( 1, 3 ), styles[ 0 ].slice( 1, 3 ), 'Same link contrast and text size' );
+				assert.ok( parseFloat( styles[ 1 ][ 3 ] ) < parseFloat( styles[ 0 ][ 3 ] ), 'Secondary rows are more compact' );
+				assert.equal( styles[ 1 ][ 3 ], width <= 600 ? '8px' : '6px', 'Only desktop secondary rows are compacted' );
+				assert.deepEqual( styles[ 1 ].slice( 4 ), [ '1', '1' ], 'No opacity reduction' );
+				assert.ok( ( await secondary.locator( 'button' ).boundingBox() ).height >= ( width <= 600 ? 44 : 32 ),
+					'Secondary reuse remains a full-size target' );
+			};
+			await checkActionSpacing();
+			await checkIdleSpacing();
+			const checkRowHighlight = async ( dark = false ) => {
+				await page.mouse.move( 0, 0 );
+				await firstCandidate.locator( 'a' ).focus();
+				const highlight = dark ? 'rgb(39, 41, 45)' : 'rgb(248, 249, 250)';
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), highlight,
+					'Keyboard focus softly highlights the active row' );
+				await firstCandidate.locator( 'a' ).evaluate( el => el.blur() );
+				await firstCandidate.hover();
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), highlight,
+					'Pointer hover uses the same skin-aware neutral background' );
+				await page.mouse.move( 0, 0 );
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgba(0, 0, 0, 0)',
+					'Unfocused and unhovered rows keep their original transparent background' );
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).paddingBlockStart ),
+					width <= 600 ? '10px' : '8px', 'Only desktop rows are compacted' );
+			};
+			const checkActionSize = async () => {
+				const input = await page.locator( '.wk-addargument__input input' ).boundingBox();
+				const next = await page.locator( '#wk-addargument-create' ).boundingBox();
+				const panel = await form.boundingBox();
+				assert.equal( await page.locator( '.wk-addargument__search-row button' ).count(), 0, 'No separate Search action' );
+				assert.ok( Math.abs( input.width - panel.width ) < 1, 'Title field uses the entire editor width' );
+				if ( width <= 600 ) {
+					assert.ok( next.height >= 44 && input.height >= 44, 'Mobile controls retain their touch targets' );
+					assert.ok( Math.abs( next.width - input.width ) < 1, 'Continue remains full width on mobile' );
+				} else {
+					assert.ok( next.height >= 40 && next.height < 44, 'Compact 40px desktop Continue' );
+					assert.ok( input.height >= 32 && input.height < 44, 'Compact desktop title field' );
+					assert.ok( next.width < 128, 'Continue is no longer forced to a large width' );
+					assert.equal( await page.locator( '.wk-addargument__actions > .wk-addargument__button' ).evaluate(
+						el => getComputedStyle( el ).flexBasis ), 'auto', 'Continue uses its intrinsic width' );
+				}
+			};
+			await checkRowHighlight();
+			await checkActionSize();
+			const closedChevron = await checkDisclosure();
+			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
+			assert.equal( await summary.isVisible(), true );
+			await summary.focus();
+			await page.keyboard.press( 'Enter' );
+			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
+			await checkSecondary();
+			await checkActionSpacing();
+			assert.notEqual( await summary.evaluate( el => getComputedStyle( el, '::before' ).transform ),
+				closedChevron, 'Chevron indicates the expanded state' );
+			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
+			await page.keyboard.press( 'Enter' );
+			assert.equal( await secondary.isVisible(), false, 'Native summary closes by keyboard' );
+			await checkActionSpacing();
 			const metrics = await page.evaluate( () => {
 				const rect = selector => document.querySelector( selector ).getBoundingClientRect();
 				return {
@@ -57,7 +178,6 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					input: rect( '.wk-addargument__input input' ).toJSON(),
 					banner: rect( '.wk-addargument__parent-banner' ).toJSON(),
 					recommendations: rect( '.wk-addargument__recommendations-heading' ).toJSON(),
-					search: rect( '.wk-addargument__search-row button' ).toJSON(),
 					candidate: rect( '.wk-addargument__candidate button' ).toJSON(),
 					panel: rect( '.wk-addargument__form' ).toJSON(),
 					heading: rect( '#firstHeading' ).toJSON(),
@@ -67,7 +187,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( metrics.overflow, false, 'No horizontal overflow at ' + width );
 			const minHeight = width <= 600 ? 44 : 32;
-			assert.ok( metrics.input.width > 0 && metrics.search.height >= minHeight && metrics.candidate.height >= minHeight );
+			assert.ok( metrics.input.width > 0 && metrics.input.height >= minHeight && metrics.candidate.height >= minHeight );
 			assert.ok( metrics.heading.bottom <= metrics.banner.top && metrics.banner.bottom <= metrics.recommendations.top );
 			assert.ok( metrics.panel.width <= 736 );
 			assert.ok( Math.abs( metrics.heading.left - metrics.panel.left ) < 1, 'The actual H1 aligns with the form despite skin padding' );
@@ -93,27 +213,21 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			for ( const selector of [ '.wk-addargument__input input', '.wk-addargument__button button', '.wk-addargument__parent-banner', '.wk-addargument__candidate' ] ) {
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
-			if ( width <= 600 ) {
-				assert.ok( metrics.search.top >= metrics.input.bottom, 'Search stacks below input on mobile' );
-				assert.ok( Math.abs( metrics.input.width - metrics.search.width ) < 2 );
-			} else {
-				assert.ok( metrics.search.left >= metrics.input.right, 'Desktop search is beside input' );
-			}
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
+			await checkDisclosure( true );
+			await checkRowHighlight( true );
 			const primary = page.locator( '#wk-addargument-create' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled creation stays neutral' );
 			await page.addStyleTag( { content: ':root { --background-color-progressive: #36c; --border-color-progressive: #36c; --color-inverted-fixed: #fff; }' } );
 			await primary.evaluate( el => { el.disabled = false; } );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Enabled Vector Continue is blue' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).color ), 'rgb(255, 255, 255)' );
-			assert.equal( await page.locator( '.wk-addargument__search-row button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)' );
-			if ( width > 600 ) {
-				assert.ok( ( await primary.boundingBox() ).height >= 40, 'Desktop primary action has a larger target' );
-			}
-			await primary.evaluate( el => el.parentElement.classList.remove( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Secondary creation after similar results is neutral' );
-			await primary.evaluate( el => el.parentElement.classList.add( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
+			await checkActionSize();
+			await form.evaluate( el => { el.dataset.state = 'similar'; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary with similar results' );
+			assert.equal( await primary.textContent(), 'Continuer' );
+			assert.equal( await firstCandidate.locator( 'button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Reuse remains a secondary control' );
 			// Exercise Minerva's native title/actions wrappers with the same layout.
 			await page.evaluate( () => {
 				document.body.classList.replace( 'skin-vector-2022', 'skin-minerva' );
@@ -124,7 +238,22 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary on Minerva with similar results' );
+			await primary.evaluate( el => { el.disabled = true; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled Continue remains neutral on Minerva' );
+			await primary.evaluate( el => { el.disabled = false; } );
+			await checkDisclosure( true );
+			await checkActionSize();
+			await checkRowHighlight( true );
+			await summary.click();
+			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
+			await checkSecondary();
+			await checkActionSpacing();
+			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
+			await summary.click();
+			assert.equal( await secondary.isVisible(), false );
+			await checkActionSpacing();
+			await checkIdleSpacing();
 			const minervaHeading = await page.locator( '#firstHeading' ).boundingBox();
 			assert.ok( Math.abs( minervaHeading.x - metrics.panel.left ) < 1 );
 			assert.ok( Math.abs( minervaHeading.width - metrics.panel.width ) < 1 );

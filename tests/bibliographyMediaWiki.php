@@ -8,13 +8,16 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 require __DIR__ . '/mediawikiEnvironment.php';
 
+use MediaWiki\Api\ApiMain;
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
 use MediaWiki\WikiMap\WikiMap;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Request\FauxRequest;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -60,6 +63,36 @@ same( $expected, ReferenceIndex::search( 'emile suic', 'work', $user ),
 	'Automatic post-save indexing, accent-insensitive search and cross-page deduplication' );
 same( [], ReferenceIndex::search( 'SECRET TEST', 'work', $user ), 'Quote contents never searchable' );
 same( [], ReferenceIndex::search( 'Le Suicide', 'article', $user ), 'Work-only result is not an article' );
+
+// Exercise the real registered API module, not only its underlying index.
+$apiSearch = static function ( array $params ): array {
+	$api = new ApiMain( new FauxRequest( $params + [
+		'action' => 'wikidebatesbibliography', 'format' => 'json', 'formatversion' => 2,
+	] ) );
+	$api->execute();
+	return $api->getResult()->getResultData(
+		[ 'wikidebatesbibliography', 'results' ], [ 'Strip' => 'all' ]
+	);
+};
+same( $expected, $apiSearch( [ 'q' => 'Le Suicide', 'field' => 'work' ] ),
+	'Registered bibliography API returns suggestions' );
+same( $expected, $apiSearch( [ 'q' => 'Le Suicide' ] ),
+	'Registered bibliography API defaults to work' );
+same( [], $apiSearch( [ 'q' => 'Le Suicide', 'field' => 'article' ] ),
+	'Registered bibliography API returns an empty article list' );
+
+// Check real ResourceLoader registrations so an unknown dependency cannot
+// silently prevent the JavaScript from ever reaching the browser.
+$loader = $services->getResourceLoader();
+foreach ( [ 'ext.wikidebates.bibliography', 'ext.wikidebates.argumentRename' ] as $name ) {
+	$module = $loader->getModule( $name );
+	check( $module !== null, 'Registered ResourceLoader module: ' . $name );
+	foreach ( $module->getDependencies() as $dependency ) {
+		check( $loader->isModuleRegistered( $dependency ), 'Registered dependency: ' . $name . ' -> ' . $dependency );
+	}
+}
+echo "OK: $language registered bibliography API and ResourceLoader dependencies\n";
+
 
 $second = $save( $secondTitle, str_replace( '1960', '1990', $quote ) );
 $editions = array_column( ReferenceIndex::search( 'Le Suicide', 'work', $user ), 'date' );
@@ -157,3 +190,137 @@ try {
 	}
 	rmdir( $work );
 }
+
+
+// Actual index searches use a complete primary-title block, even if a
+// query containing an author omits a compatible competing edition.
+$literalQuote = static function ( array $fields ) use ( $language ): string {
+	$mapping = ReferenceExtractor::config( $language )['fields'];
+	$params = [];
+	foreach ( $fields as $key => $value ) {
+		$params[] = $mapping[$key][0] . '=' . $value;
+	}
+	return ( $language === 'fr' ? '{{Argument|citations={{Citation|' : '{{Argument|quotes={{Quote|' ) .
+		implode( '|', $params ) . '}}}}';
+};
+$fixture = static function ( string $name, array $fields ) use ( $save, $literalQuote ): RevisionRecord {
+	return $save( Title::newFromText( 'WD bibliography compatibility ' . $name ), $literalQuote( $fields ) );
+};
+$base = [ 'authors' => 'Ada Compatibility', 'work' => 'WD Compatible book',
+	'publisher' => 'Fixture Press', 'date' => '2000' ];
+$full = $base + [ 'place' => 'Paris' ];
+$fixture( 'incomplete', $base + [ 'link' => $urlA ] );
+$fixture( 'complete', $full + [ 'link' => $urlB ] );
+$expected = [ 'authors' => 'Ada Compatibility', 'work' => 'WD Compatible book',
+	'publisher' => 'Fixture Press', 'place' => 'Paris', 'date' => '2000' ];
+same( [ $expected ], ReferenceIndex::search( 'WD Compatible book', 'work', $user ),
+	'Full title query prefers the richer observed reference without a conflicting URL' );
+same( [ $expected ], $apiSearch( [ 'q' => 'Ada Compatibility', 'field' => 'work' ] ),
+	'Non-title API query verifies the complete title block' );
+
+$peer = $fixture( 'competing', array_diff_key( $base, [ 'authors' => true ] ) + [ 'place' => 'Rome' ] );
+same( 2, count( ReferenceIndex::search( 'Ada Compatibility', 'work', $user ) ),
+	'Competing peer outside the author query prevents an ambiguous grouping' );
+same( 3, count( ReferenceIndex::search( 'WD Compatible book', 'work', $user ) ),
+	'Full-title search also keeps all competing observed references' );
+
+// The second lookup must not disclose a hidden competing peer, even if
+// its exact index row has not yet been removed.
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => $peer->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [ $expected ], ReferenceIndex::search( 'Ada Compatibility', 'work', $user ),
+	'Hidden competing peer does not influence public suggestions' );
+$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $peer->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+
+$article = [ 'article' => 'WD Article compatibility', 'work' => 'Fixture journal',
+	'date' => '2023-08-10', 'link' => 'https://example.test/article/compatibility' ];
+$fixture( 'article partial', $article );
+$fixture( 'article full', $article + [ 'authors' => 'Ada Article' ] );
+$found = $apiSearch( [ 'q' => 'WD Article compatibility', 'field' => 'article' ] );
+same( 1, count( $found ), 'Shared document URL and other matching metadata identify a missing author' );
+same( 'Ada Article', $found[0]['authors'] ?? null, 'Richer observed article suggested' );
+same( $article['link'], $found[0]['link'] ?? null, 'Shared unique observed document URL retained' );
+
+$generic = array_replace( $article, [ 'article' => 'WD Generic URL fixture', 'link' => 'https://example.test/' ] );
+$fixture( 'generic partial', $generic );
+$fixture( 'generic full', $generic + [ 'authors' => 'Ada Generic' ] );
+same( 2, count( ReferenceIndex::search( 'WD Generic URL fixture', 'article', $user ) ),
+	'A homepage is not sufficient evidence for subset absorption' );
+
+$edition = [ 'authors' => 'Ada Editions', 'work' => 'WD Edition fixture', 'publisher' => 'Fixture Press' ];
+$fixture( 'edition undated', $edition );
+$fixture( 'edition old', $edition + [ 'date' => '2000' ] );
+$fixture( 'edition new', $edition + [ 'date' => '2005' ] );
+same( 3, count( ReferenceIndex::search( 'WD Edition fixture', 'work', $user ) ),
+	'Missing date cannot bridge two editions' );
+
+$date = [ 'authors' => 'Ada Dates', 'work' => 'WD Equivalent date fixture',
+	'date' => $language === 'fr' ? '4 mars 2000' : 'March 4, 2000' ];
+$fixture( 'date literal', $date + [ 'link' => $urlA ] );
+$fixture( 'date ISO', array_replace( $date, [ 'date' => '2000-03-04', 'link' => $urlB ] ) );
+$found = ReferenceIndex::search( 'WD Equivalent date fixture', 'work', $user );
+same( 1, count( $found ), 'Unambiguous complete dates group on the real database' );
+check( in_array( $found[0]['date'], [ $date['date'], '2000-03-04' ], true ) &&
+	!isset( $found[0]['link'] ), 'Observed date spelling and no arbitrary URL' );
+
+// Verify a secondary lookup that exceeds its row cap cannot certify
+// completeness. The initial author query still returns only two rows.
+$cappedBase = [ 'authors' => 'Ada Cap', 'work' => 'WD Capped title', 'publisher' => 'Fixture Press', 'date' => '2000' ];
+$fixture( 'cap partial', $cappedBase );
+$fixture( 'cap full', $cappedBase + [ 'place' => 'Paris' ] );
+$many = [];
+for ( $i = 1; $i <= 500; $i++ ) {
+	$many[] = $literalQuote( [ 'work' => 'WD Capped title unrelated ' . $i ] );
+}
+// Construct one canonical Argument containing 500 literal quote templates.
+$prefix = $language === 'fr' ? '{{Argument|citations=' : '{{Argument|quotes=';
+$nested = array_map( static fn ( string $text ): string => substr( $text, strlen( $prefix ), -2 ), $many );
+$save( Title::newFromText( 'WD bibliography compatibility cap rows' ), $prefix . implode( "\n", $nested ) . '}}' );
+same( 2, count( ReferenceIndex::search( 'Ada Cap', 'work', $user ) ),
+	'Cap on the auxiliary title lookup leaves original suggestions separate' );
+echo "OK: $language live complete-title suggestion grouping, hidden competitors, document URL evidence and bounded lookups\n";
+
+
+// The real API keeps article identity separate from its publication name.
+$journal = 'WD Publication fixture';
+$articleA = [
+	'authors' => 'Ada Journal Author', 'article' => 'WD First journal article',
+	'work' => $journal, 'publisher' => 'Press A', 'date' => '2020',
+	'number' => '4', 'volume' => '7', 'link' => 'https://example.test/story-a',
+];
+$articleB = [
+	'authors' => 'Bob Journal Author', 'article' => 'WD Second journal article',
+	'work' => $journal, 'publisher' => 'Press B', 'date' => '2021',
+	'number' => '9', 'link' => 'https://example.test/story-b',
+];
+$firstArticle = $fixture( 'publication story a', $articleA );
+$secondArticle = $fixture( 'publication story b', $articleB );
+same( [ [ 'work' => $journal ] ], $apiSearch( [ 'q' => $journal, 'field' => 'work' ] ),
+	'One publication name in the work field regardless of article editions or links' );
+same( [], $apiSearch( [ 'q' => 'Ada Journal Author', 'field' => 'work' ] ),
+	'Article author does not produce a publication-name match' );
+same( [], $apiSearch( [ 'q' => 'WD First journal article', 'field' => 'work' ] ),
+	'Article title does not produce a publication-name match' );
+$found = $apiSearch( [ 'q' => 'WD First journal article', 'field' => 'article' ] );
+same( 1, count( $found ), 'Article field returns the original full reference' );
+$actual = $found[0];
+ksort( $articleA );
+ksort( $actual );
+same( $articleA, $actual, 'Full article metadata including number, volume and link' );
+
+// Existing visibility protection must also cover the name-only projection.
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => [ $firstArticle->getId(), $secondArticle->getId() ] ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [], ReferenceIndex::search( $journal, 'work', $user ), 'Hidden articles cannot expose their publication name' );
+$db->update( 'revision', [ 'rev_deleted' => 0 ],
+	[ 'rev_id' => [ $firstArticle->getId(), $secondArticle->getId() ] ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+
+$book = [ 'authors' => 'Book Author', 'work' => $journal, 'publisher' => 'Independent Press', 'date' => '1995' ];
+$fixture( 'publication homonym book', $book );
+$found = $apiSearch( [ 'q' => $journal, 'field' => 'work' ] );
+same( [ [ 'work' => $journal ], $book ], $found, 'Independent book sharing the name remains a full reference' );
+echo "OK: $language real bibliography API separates article references, publication names and standalone editions\n";

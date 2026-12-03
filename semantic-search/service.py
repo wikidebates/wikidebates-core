@@ -91,6 +91,7 @@ def main():
 	serve.add_argument('--debates', action='store_true', help='Enable the separate experimental debate indexes')
 	sub.add_parser('verify')
 	sub.add_parser('health')
+	sub.add_parser('metrics')
 	sub.add_parser('debate-health')
 	debate = sub.add_parser('debate-search')
 	debate.add_argument('wiki', choices=['fr', 'en'])
@@ -114,7 +115,8 @@ def main():
 				from debate_index import DebateReconciler
 				debates = DebateReconciler(args.base / 'state/debates')
 				worker = lambda server, stop: reconciler.run(server, stop, debates.step)
-			started = run(runtime, lambda: load_daemon(database, args.snapshot), worker, args.debates)
+			started = run(runtime, lambda: load_daemon(database, args.snapshot), worker,
+					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1', debates_enabled=args.debates)
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
