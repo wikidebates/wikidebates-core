@@ -48,6 +48,7 @@ class ExportBibliography extends Maintenance {
 			'pages_scanned' => 0, 'public_wikitext_pages' => 0, 'pages_with_references' => 0,
 			'occurrences' => 0, 'distinct_references' => 0,
 			'skipped_pages' => 0, 'skipped' => [],
+			'empty_metadata_occurrences' => 0, 'empty_metadata_parameters' => 0,
 		];
 		$cursor = 0;
 		$max = (int)$db->newSelectQueryBuilder()->select( 'MAX(page_id)' )->from( 'page' )
@@ -84,6 +85,11 @@ class ExportBibliography extends Maintenance {
 				if ( $scan['occurrences'] ) {
 					$stats['pages_with_references']++;
 					$stats['occurrences'] += count( $scan['occurrences'] );
+					foreach ( $scan['occurrences'] as $record ) {
+						$empty = count( $record['empty_metadata'] );
+						$stats['empty_metadata_occurrences'] += (int)( $empty > 0 );
+						$stats['empty_metadata_parameters'] += $empty;
+					}
 					Reconciliation::addPage( $references, $scan, $cursor, (int)$rev->getId() );
 				}
 			}

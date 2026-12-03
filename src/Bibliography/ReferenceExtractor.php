@@ -213,6 +213,7 @@ final class ReferenceExtractor {
 		if ( $config === null ) {
 			return $result;
 		}
+		$metadataNames = array_flip( array_merge( ...array_values( $config['fields'] ) ) );
 		$roots = TemplateSyntax::templates( $text );
 		if ( !$roots && str_contains( $text, '{{' ) ) {
 			$result['skipped']['unparsed_page']++;
@@ -261,6 +262,7 @@ final class ReferenceExtractor {
 						trim( substr( $text, 0, $root['start'] ) ) === '' &&
 						!isset( $duplicates[$slot] );
 					$seen = [];
+					$emptyMetadata = [];
 					foreach ( array_slice( $template['parts'], 1 ) as $part ) {
 						$equals = TemplateSyntax::equalsOffset( $part );
 						if ( $equals === null ) {
@@ -272,6 +274,9 @@ final class ReferenceExtractor {
 							$editable = false;
 						}
 						$seen[$key] = true;
+						if ( isset( $metadataNames[$key] ) && trim( substr( $part, $equals + 1 ) ) === '' ) {
+							$emptyMetadata[$key] = true;
+						}
 					}
 					if ( !$editable ) {
 						$result['skipped']['unsafe_layout']++;
@@ -282,6 +287,7 @@ final class ReferenceExtractor {
 						'slot' => $slot,
 						'template' => $template,
 						'editable' => $editable,
+						'empty_metadata' => array_keys( $emptyMetadata ),
 					];
 				}
 			}

@@ -268,7 +268,7 @@ try {
 		'article=«Fixture book»|' . $workName . '=Fixture Press',
 	], [
 		'|' . $publisherName . '=Fixture Press|' . ( $language === 'fr' ? 'auteurs' : 'authors' ) . '=',
-		'article=|' . $workName . '=«Fixture book»',
+		$workName . '=«Fixture book»',
 	], $bookSource );
 	$structureArticle = $save( 'WD reconciliation structure article', $articleSource );
 	$structureBook = $save( 'WD reconciliation structure book', $bookSource );

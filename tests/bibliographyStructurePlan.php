@@ -63,6 +63,9 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 		];
 		foreach ( $actions as $id => $action ) {
 			$rewritten = Reconciliation::rewrite( $texts[$id], $language, $action['rules'] );
+			if ( in_array( $id, [ 3, 4, 7 ], true ) ) {
+				check( !str_contains( $rewritten['text'], '|article=' ), 'Moved article parameter is removed entirely' );
+			}
 			$record = ReferenceExtractor::extract( $rewritten['text'], $language )[0];
 			same( [ 'authors' => 'Ada Test' ] + $afterFields[$id] + [ 'date' => '2000' ],
 				$record['fields'], 'Expected title movements with all other fields preserved' );
