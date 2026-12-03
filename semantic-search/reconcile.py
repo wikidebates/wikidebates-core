@@ -176,6 +176,9 @@ class Reconciler:
 		persist_changes(self.database, wiki, index, removed, updates)
 		# Single writer; existing readers retain their immutable old snapshot.
 		server.indexes = dict(server.indexes, **{wiki: replacement})
+		# An older completed digest no longer describes the live index after a partial batch.
+		self.complete.pop(wiki, None)
+		self.stamps.pop(wiki, None)
 		if len(changed) <= BATCH_SIZE:
 			self.complete[wiki] = digest
 			self.stamps[wiki] = stamp
