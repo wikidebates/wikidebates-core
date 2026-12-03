@@ -44,9 +44,10 @@ class BenchmarkArgumentHoldout extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
-		$this->addDescription( 'Compare lexical search, argument ranking V1 and V2 on fresh queries.' );
+		$this->addDescription( 'Compare argument rankings or paired V2 and combined search on the frozen queries.' );
 		$this->addOption( 'socket', 'Private Unix socket.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
+		$this->addOption( 'compare-combined', 'Compare argument V2 against V2 with hybrid debates; requires both indexes ready.' );
 	}
 
 	private static function cases( string $language ): array {
@@ -77,10 +78,10 @@ class BenchmarkArgumentHoldout extends Maintenance {
 		return $cases;
 	}
 
-	private static function reviewPool( array $case, array $results ): array {
+	private static function reviewPool( array $case, array $results, string $group = 'arguments' ): array {
 		$pool = [];
-		foreach ( self::MODES as $mode ) {
-			foreach ( $results[$mode]['arguments'] as $item ) {
+		foreach ( $results as $result ) {
+			foreach ( $result[$group] as $item ) {
 				$id = $item['page_id'];
 				if ( isset( $pool[$id] ) && $pool[$id]['title'] !== $item['title'] ) {
 					throw new RuntimeException( 'Page title changed during paired comparison.' );
@@ -126,6 +127,48 @@ class BenchmarkArgumentHoldout extends Maintenance {
 		];
 	}
 
+	/** Compare only pairs where both lexical groups and the necessary semantic calls succeeded. */
+	private static function combinedComparison( array $rows ): array {
+		$summary = [
+			'pairs' => count( $rows ), 'healthy_pairs' => 0, 'degraded_pairs' => 0,
+			'debate_semantic_statuses' => [], 'debates_changed' => 0, 'arguments_changed' => 0,
+			'debates_recovered' => 0, 'debates_lost' => 0, 'negative_debates_nonempty' => 0,
+			'negative_arguments_nonempty' => 0, 'paired_median_delta_ms' => null, 'paired_p95_delta_ms' => null,
+		];
+		$deltas = [];
+		foreach ( $rows as $row ) {
+			$a = $row['results']['v2'];
+			$b = $row['results']['combined'];
+			$status = $b['semantic_status'];
+			$summary['debate_semantic_statuses'][$status] = ( $summary['debate_semantic_statuses'][$status] ?? 0 ) + 1;
+			if ( $row['kind'] === 'negative' ) {
+				$summary['negative_debates_nonempty'] += (int)(bool)$b['debates'];
+				$summary['negative_arguments_nonempty'] += (int)(bool)$b['arguments'];
+			}
+			if ( $a['status'] !== 'ok' || $b['status'] !== 'ok' ||
+				!in_array( $a['argument_semantic_status'], [ 'ok', 'skipped' ], true ) ||
+				$a['argument_semantic_status'] !== $b['argument_semantic_status'] ||
+				!in_array( $status, [ 'ok', 'skipped' ], true ) ) {
+				$summary['degraded_pairs']++;
+				continue;
+			}
+			$summary['healthy_pairs']++;
+			foreach ( [ 'debates', 'arguments' ] as $group ) {
+				$summary[$group . '_changed'] += (int)( array_column( $a[$group], 'page_id' ) !==
+					array_column( $b[$group], 'page_id' ) );
+			}
+			$summary['debates_recovered'] += (int)( !$a['debates'] && (bool)$b['debates'] );
+			$summary['debates_lost'] += (int)( (bool)$a['debates'] && !$b['debates'] );
+			$deltas[] = $b['ms'] - $a['ms'];
+		}
+		sort( $deltas, SORT_NUMERIC );
+		if ( $deltas ) {
+			$summary['paired_median_delta_ms'] = round( $deltas[(int)ceil( count( $deltas ) * 0.5 ) - 1], 3 );
+			$summary['paired_p95_delta_ms'] = round( $deltas[(int)ceil( count( $deltas ) * 0.95 ) - 1], 3 );
+		}
+		return $summary;
+	}
+
 	public function execute() {
 		umask( 0077 );
 		$services = MediaWikiServices::getInstance();
@@ -141,15 +184,28 @@ class BenchmarkArgumentHoldout extends Maintenance {
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
 		$client = new SemanticSearchClient( $socket, 150 );
+		$combined = $this->hasOption( 'compare-combined' );
+		$modes = $combined ? [ 'v2', 'combined' ] : self::MODES;
+		$orders = $combined ? [ [ 'v2', 'combined' ], [ 'combined', 'v2' ] ] : self::ORDERS;
+		if ( $combined ) {
+			// Use the actual PHP transport and deadline, not just a socket existence check.
+			$probe = $client->searchNative( $lang, $cases[0]['query'], 20 );
+			if ( $probe['status'] !== 'ok' || $probe['debate_status'] !== 'ok' || !$probe['candidates'] ||
+				count( $probe['results'] ) !== 3 || in_array( [], $probe['results'], true ) ) {
+				$this->fatalError( 'Combined search not ready: arguments=' . $probe['status'] . ', debates=' . $probe['debate_status'] );
+			}
+			usleep( 250000 );
+		}
 		$rows = [];
 		$failures = 0;
 		foreach ( $cases as $i => $case ) {
-			$order = self::ORDERS[$i % count( self::ORDERS )];
+			$order = $orders[$i % count( $orders )];
 			$results = [];
 			foreach ( $order as $mode ) {
 				$start = hrtime( true );
 				$result = GroupedSearch::find( $context, $case['query'], 5,
-					$mode === 'lexical' ? null : $client, $mode !== 'lexical', false, null, $mode === 'v2' );
+					$mode === 'lexical' ? null : $client, $mode !== 'lexical', $mode === 'combined', null,
+					in_array( $mode, [ 'v2', 'combined' ], true ) );
 				$result['ms'] = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 				$results[$mode] = $result;
 				$failures = $result['status'] === 'ok' ? 0 : $failures + 1;
@@ -160,10 +216,16 @@ class BenchmarkArgumentHoldout extends Maintenance {
 			}
 			$rows[] = $case + [ 'order' => $order, 'review_pool' => self::reviewPool( $case, $results ),
 				'results' => $results ];
+			if ( $combined ) {
+				$rows[array_key_last( $rows )]['debate_review_pool'] = self::reviewPool( $case, $results, 'debates' );
+			}
 		}
 		$summary = [ 'wiki' => $lang, 'fixture_version' => 1, 'cases' => count( $rows ), 'modes' => [] ];
-		foreach ( self::MODES as $mode ) {
+		foreach ( $modes as $mode ) {
 			$summary['modes'][$mode] = self::summarize( $rows, $mode );
+		}
+		if ( $combined ) {
+			$summary['combined_comparison'] = self::combinedComparison( $rows );
 		}
 		$json = json_encode( [ 'summary' => $summary, 'rows' => $rows ],
 			JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );

@@ -11,6 +11,7 @@ use RuntimeException;
  */
 final class Reconciliation {
 	public const VERSION = 1;
+	public const STRUCTURE_PLAN = 'bibliography-structure-plan';
 
 	/** The export contains metadata and revision identities, never quote text. */
 	public static function addPage( array &$references, array $scan, int $id, int $revision ): void {
@@ -175,6 +176,12 @@ final class Reconciliation {
 		if ( !is_bool( $keyboard ) ) {
 			throw new RuntimeException( 'Invalid keyboard normalization option.' );
 		}
+		if ( ( $plan['type'] ?? null ) === self::STRUCTURE_PLAN ) {
+			if ( $keyboard || ( $snapshot['sample'] ?? null ) !== false ) {
+				throw new RuntimeException( 'Structure corrections require a full export and a separate plan.' );
+			}
+			return self::structurePlan( $refs, $plan, $snapshot['language'] );
+		}
 		$sources = [];
 		$targets = [];
 		$actions = [];
@@ -228,21 +235,7 @@ final class Reconciliation {
 				trim( $correction['edition_evidence'] ) === '' ) ) {
 				throw new RuntimeException( 'Edition-specific changes require explicit evidence.' );
 			}
-			$pages = $refs[$from]['pages'];
-			if ( array_key_exists( 'pages', $correction ) ) {
-				$ids = $correction['pages'];
-				if ( !is_array( $ids ) || !array_is_list( $ids ) || !$ids ) {
-					throw new RuntimeException( 'Invalid selected page list.' );
-				}
-				$selected = [];
-				foreach ( $ids as $id ) {
-					if ( !is_int( $id ) || !isset( $pages[$id] ) || isset( $selected[$id] ) ) {
-						throw new RuntimeException( 'Unknown or duplicate selected page.' );
-					}
-					$selected[$id] = $pages[$id];
-				}
-				$pages = $selected;
-			}
+			$pages = self::selectedPages( $refs[$from]['pages'], $correction );
 			foreach ( $pages as $id => $page ) {
 				$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
 				if ( $actions[$id]['revision'] !== $page['revision'] ) {
@@ -259,6 +252,154 @@ final class Reconciliation {
 		}
 		if ( $keyboard ) {
 			$actions = self::keyboardActions( $refs, $actions, $snapshot['language'] );
+		}
+		ksort( $actions, SORT_NUMERIC );
+		return $actions;
+	}
+
+	private static function selectedPages( array $pages, array $correction ): array {
+		if ( !array_key_exists( 'pages', $correction ) ) {
+			return $pages;
+		}
+		$ids = $correction['pages'];
+		if ( !is_array( $ids ) || !array_is_list( $ids ) || !$ids ) {
+			throw new RuntimeException( 'Invalid selected page list.' );
+		}
+		$selected = [];
+		foreach ( $ids as $id ) {
+			if ( !is_int( $id ) || !isset( $pages[$id] ) || isset( $selected[$id] ) ) {
+				throw new RuntimeException( 'Unknown or duplicate selected page.' );
+			}
+			$selected[$id] = $pages[$id];
+		}
+		return $selected;
+	}
+
+	/** New structural metadata must be literal and already keyboard-normalized. */
+	private static function structureValue( $value, string $language ): string {
+		if ( !is_string( $value ) || $value === '' || $value !== trim( $value ) ||
+			!preg_match( '//u', $value ) || mb_strlen( $value ) > 1000 ||
+			preg_match( '/[{}<>|\[\]\x00-\x1f\x7f]/u', $value ) ||
+			str_contains( $value, "''" ) || str_contains( $value, '~~~' ) ||
+			preg_match( '~(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|//)~i', $value ) ||
+			ReferenceExtractor::hasKeyboardVariants( $value, $language ) ||
+			ReferenceExtractor::normalize( $value ) === '' ) {
+			throw new RuntimeException( 'Invalid literal structural metadata.' );
+		}
+		return $value;
+	}
+
+	/**
+	 * Explicitly reviewed structural corrections are a different plan type.
+	 * Derive a small set of title movements or missing fields, never accept
+	 * arbitrary field patches. All unrelated metadata, including the link,
+	 * stays byte-for-byte identical. The cited evidence is an editorial
+	 * assertion to review, not a document fetched or verified by this code.
+	 */
+	private static function structurePlan( array $refs, array $plan, string $language ): array {
+		$sources = $targets = $actions = [];
+		$allowed = [
+			'complete_article' => [ 'article' ],
+			'complete_work' => [ 'publication' ],
+			'work_to_article' => [ 'publication' ],
+			'article_to_work' => [],
+			'article_to_work_and_publisher' => [],
+		];
+		$common = array_flip( [ 'from', 'operation', 'reason', 'evidence', 'source_url', 'pages' ] );
+		foreach ( $plan['corrections'] as $correction ) {
+			if ( !is_array( $correction ) ) {
+				throw new RuntimeException( 'Invalid structural correction.' );
+			}
+			$from = $correction['from'] ?? null;
+			$operation = $correction['operation'] ?? null;
+			$url = $correction['source_url'] ?? null;
+			if ( !is_string( $from ) || !isset( $refs[$from] ) || isset( $sources[$from] ) ||
+				!is_string( $operation ) || !isset( $allowed[$operation] ) ||
+				array_diff_key( $correction, $common + array_flip( $allowed[$operation] ) ) ||
+				!is_string( $correction['reason'] ?? null ) || trim( $correction['reason'] ) === '' ||
+				!is_string( $correction['evidence'] ?? null ) || trim( $correction['evidence'] ) === '' ||
+				!is_string( $url ) || strlen( $url ) > 2048 || !filter_var( $url, FILTER_VALIDATE_URL ) ||
+				!preg_match( '~^https?://~i', $url ) ||
+				parse_url( $url, PHP_URL_USER ) !== null || parse_url( $url, PHP_URL_PASS ) !== null ) {
+				throw new RuntimeException( 'Invalid, unknown or repeated structural correction or missing evidence.' );
+			}
+			$before = $refs[$from]['fields'];
+			$article = $before['article'] ?? null;
+			$work = $before['work'] ?? null;
+			$after = $before;
+			switch ( $operation ) {
+				case 'complete_article':
+					if ( $article !== null || $work === null ) {
+						throw new RuntimeException( 'Expected a publication without an article title.' );
+					}
+					$after['article'] = self::structureValue( $correction['article'] ?? null, $language );
+					break;
+				case 'complete_work':
+					if ( $article === null || $work !== null ) {
+						throw new RuntimeException( 'Expected an article without a publication.' );
+					}
+					$after['work'] = self::structureValue( $correction['publication'] ?? null, $language );
+					break;
+				case 'work_to_article':
+					if ( $article !== null || $work === null ) {
+						throw new RuntimeException( 'Expected an article title misplaced in work.' );
+					}
+					$after['article'] = self::structureValue( $work, $language );
+					$after['work'] = self::structureValue( $correction['publication'] ?? null, $language );
+					break;
+				case 'article_to_work':
+					// Only an empty or redundant work value can disappear.
+					if ( $article === null || ( $work !== null && $work !== $article &&
+						$work !== ( $before['publisher'] ?? null ) ) ) {
+						throw new RuntimeException( 'Reclassification would discard a distinct work value.' );
+					}
+					$after['work'] = self::structureValue( $article, $language );
+					unset( $after['article'] );
+					break;
+				case 'article_to_work_and_publisher':
+					if ( $article === null || $work === null || $work === $article ||
+						isset( $before['publisher'] ) ) {
+						throw new RuntimeException( 'Expected a misplaced publisher and an empty publisher field.' );
+					}
+					$after['work'] = self::structureValue( $article, $language );
+					$after['publisher'] = self::structureValue( $work, $language );
+					unset( $after['article'] );
+					break;
+			}
+			if ( isset( $after['article'], $after['work'] ) &&
+				ReferenceExtractor::normalize( $after['article'] ) === ReferenceExtractor::normalize( $after['work'] ) ) {
+				throw new RuntimeException( 'Article and publication must remain distinct in this plan.' );
+			}
+			$ordered = $changes = [];
+			foreach ( ReferenceExtractor::config( $language )['fields'] as $key => $_ ) {
+				if ( isset( $after[$key] ) ) {
+					$ordered[$key] = $after[$key];
+				}
+				if ( ( $before[$key] ?? null ) !== ( $after[$key] ?? null ) ) {
+					// Only the title of a reclassified autonomous work
+					// is cleared; the original title survives in work.
+					$changes[$key] = $after[$key] ?? '';
+				}
+			}
+			$to = hash( 'sha256', json_encode( $ordered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+			if ( !$changes || $to === $from ) {
+				throw new RuntimeException( 'No structural change.' );
+			}
+			$sources[$from] = $targets[$to] = true;
+			foreach ( self::selectedPages( $refs[$from]['pages'], $correction ) as $id => $page ) {
+				$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+				if ( $actions[$id]['revision'] !== $page['revision'] ) {
+					throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+				}
+				$actions[$id]['rules'][$from] = [
+					'changes' => $changes, 'count' => $page['occurrences'],
+					'editable' => $page['editable_occurrences'], 'to' => $to,
+					'structure' => $operation,
+				];
+			}
+		}
+		if ( array_intersect_key( $sources, $targets ) ) {
+			throw new RuntimeException( 'Chained or cyclic plans are refused.' );
 		}
 		ksort( $actions, SORT_NUMERIC );
 		return $actions;
@@ -328,6 +469,9 @@ final class Reconciliation {
 	public static function rebaseKeyboardPlan(
 		array $original, string $originalDigest, array $oldPlan, array $current, string $currentDigest
 	): array {
+		if ( ( $oldPlan['type'] ?? null ) === self::STRUCTURE_PLAN ) {
+			throw new RuntimeException( 'Structure plans must be reviewed again against the new export.' );
+		}
 		self::plan( $original, $originalDigest, $oldPlan );
 		if ( $original['wiki'] !== $current['wiki'] || $original['language'] !== $current['language'] ||
 			!empty( $original['sample'] ) || !empty( $current['sample'] ) ) {
@@ -403,7 +547,12 @@ final class Reconciliation {
 		$scan = ReferenceExtractor::scan( $text, $language );
 		$edits = [];
 		$counts = [];
+		$structural = false;
+		$expectedHashes = [];
 		foreach ( $scan['occurrences'] as $record ) {
+			$expected = $rules[$record['hash']] ?? null;
+			$structural = $structural || isset( $expected['structure'] );
+			$expectedHashes[] = $expected['to'] ?? $record['hash'];
 			$hash = $record['hash'];
 			if ( !isset( $rules[$hash] ) ) {
 				continue;
@@ -469,6 +618,19 @@ final class Reconciliation {
 			$text = substr_replace( $text, $edit['text'], $edit['start'], $edit['length'] );
 			$end = $edit['start'];
 		}
+		if ( $structural ) {
+			// Unlike ordinary observed-target plans, structural plans
+			// compute the exact new identity with the original link.
+			// Reparse the whole page to catch even a single misplaced or
+			// lost metadata field or a changed extraction layout.
+			$after = ReferenceExtractor::scan( $text, $language );
+			$actualHashes = array_column( $after['occurrences'], 'hash' );
+			sort( $expectedHashes, SORT_STRING );
+			sort( $actualHashes, SORT_STRING );
+			if ( $expectedHashes !== $actualHashes || $after['skipped'] !== $scan['skipped'] ) {
+				throw new RuntimeException( 'Reclassified metadata differs from the reviewed identity.' );
+			}
+		}
 		return [ 'text' => $text, 'occurrences' => count( $edits ) ];
 	}
 
@@ -515,8 +677,11 @@ final class Reconciliation {
 				}
 				foreach ( $rule['changes'] as $key => $value ) {
 					$before = $refs[$hash]['fields'][$key] ?? null;
-					if ( $before !== null && ReferenceExtractor::quotationMarks( $before ) !==
-						ReferenceExtractor::quotationMarks( $value ) ) {
+					// Structural rules are reconstructed above from explicit
+					// operations that preserve the literal moved title.
+					// Ordinary same-field quote protection stays unchanged.
+					if ( !isset( $rule['structure'] ) && $before !== null &&
+						ReferenceExtractor::quotationMarks( $before ) !== ReferenceExtractor::quotationMarks( $value ) ) {
 						throw new RuntimeException( 'Approved correction would change quotation marks; prepare a new plan.' );
 					}
 					if ( ReferenceExtractor::hasKeyboardVariants( $value, $snapshot['language'] ) ) {
