@@ -233,6 +233,90 @@ final class ArgumentCandidates {
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
 		}
+		$result = self::findLexical( $context, $query, $parent, $result );
+		$services = MediaWikiServices::getInstance();
+		$config = $services->getMainConfig();
+		$socket = $config->get( 'WikidebatesSemanticSearchSocket' );
+		if ( $socket === false || $socket === '' ) {
+			return $result;
+		}
+		try {
+			$semantic = self::findSemantic( $context, $query, $parent, $socket );
+		} catch ( \Throwable ) {
+			// A supplementary, local service must never prevent lexical search.
+			$semantic = null;
+		}
+		if ( $semantic === null ) {
+			// Do not keep a degraded response in the browser's similarity cache.
+			$result['cacheable'] = false;
+			return $result;
+		}
+		$result['similar'] = SemanticCandidateRanking::merge( $result['similar'], $semantic );
+		if ( !$result['searchAvailable'] ) {
+			$result['cacheable'] = false;
+			// Partial positive results remain actionable. Do not turn an incomplete
+			// negative search into an assertion that no similar arguments exist.
+			if ( $result['similar'] ) {
+				$result['searchAvailable'] = true;
+			}
+		}
+		return $result;
+	}
+
+	/** Null means the supplementary search was unavailable; [] means no validated hits. */
+	private static function findSemantic(
+		IContextSource $context, string $query, array $parent, mixed $socket
+	): ?array {
+		$services = MediaWikiServices::getInstance();
+		$config = $services->getMainConfig();
+		$language = $services->getContentLanguage()->getCode();
+		$timeout = $config->get( 'WikidebatesSemanticSearchTimeoutMs' );
+		$minimum = $config->get( 'WikidebatesSemanticSearchMinScore' );
+		if ( !is_string( $socket ) || !is_int( $timeout ) ||
+			( !is_int( $minimum ) && !is_float( $minimum ) ) ||
+			!is_finite( (float)$minimum ) || $minimum < -1 || $minimum > 1 ) {
+			return null;
+		}
+		$client = new SemanticSearchClient( $socket, $timeout );
+		$response = $client->search( $language, trim( $query ), 10 );
+		if ( $response['status'] !== 'ok' ) {
+			return null;
+		}
+		$items = [];
+		foreach ( $response['candidates'] as $candidate ) {
+			if ( $candidate['score'] < $minimum ) {
+				continue;
+			}
+			// Resolve by current page identity on the primary, not by an indexed title.
+			// A deleted, moved, hidden or repurposed page must not be suggested.
+			$page = $services->getWikiPageFactory()->newFromID(
+				$candidate['page_id'], IDBAccessObject::READ_LATEST
+			);
+			if ( !$page ) {
+				continue;
+			}
+			$title = $page->getTitle();
+			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ) {
+				continue;
+			}
+			$argument = self::resolveArgument( $context, $title, $parent['config'], IDBAccessObject::READ_LATEST );
+			if ( $argument['status'] !== 'argument' || !$argument['title']->equals( $title ) ||
+				$argument['revision']->getPageId() !== $candidate['page_id'] ||
+				$argument['revision']->getVisibility() !== 0 ) {
+				continue;
+			}
+			$items[] = self::item( $argument );
+			if ( count( $items ) >= self::LIMIT ) {
+				break;
+			}
+		}
+		return $items;
+	}
+
+	private static function findLexical(
+		IContextSource $context, string $query, array $parent, array $result
+	): array {
 		$config = $parent['config'];
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
