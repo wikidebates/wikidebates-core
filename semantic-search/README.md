@@ -1,8 +1,7 @@
-# Recherche sémantique locale — étape 1
+# Recherche sémantique locale — service expérimental
 
-Ce noyau isolé n'est pas encore relié à MediaWiki et ne démarre aucun service
-automatiquement. Il attend un chargeur de matrices et un encodeur conformes
-aux benchmarks E5 Base FP32 (révision d128750597153bb5987e10b1c3493a34e5a4502a).
+Ce service isolé n'est pas encore appelé par la recherche MediaWiki. Il utilise
+les matrices et l'encodeur conformes aux benchmarks E5 Base FP32 (révision d128750597153bb5987e10b1c3493a34e5a4502a).
 Ne pas recalculer la matrice existante ni supposer son ordre sans vérifier le
 corpus et le code d'origine. Le NLI est absent de cette première étape.
 
@@ -47,7 +46,7 @@ Avec Python 3.13 et NumPy déjà installé :
 Les tests utilisent de petits vecteurs synthétiques et un vrai socket Unix.
 Ils ne mesurent pas la latence du modèle et n'accèdent à aucune base du wiki.
 L'import, la persistance et le lanceur ONNX sont décrits ci-dessous.
-Le client PHP reste à développer.
+Le client PHP et ses tests de transport sont décrits ci-dessous.
 
 ## Import et démarrage expérimental
 
@@ -80,14 +79,14 @@ Un SIGALRM par défaut termine le processus si le chargement dépasse 180 s
 ou une inférence dépasse 15 s, indépendamment du délai de réponse de 350 ms.
 Les requêtes expirées ne sont pas mises en file d'attente. Après une terminaison
 brutale, le prochain lancement retire le socket obsolète sous verrou. Le
-service est en lecture seule à ce stade. Cette protection ne supervise pas
+service écrit uniquement son index SQLite privé lors de la réconciliation ;
+il n'écrit pas dans MediaWiki. Cette protection ne supervise pas
 un blocage hors de ces deux opérations. Cron peut relancer start.sh, mais
 aucun cron n'est installé par le code. Ne pas activer avant les tests réels.
 
-L'actualisation incrémentale, les mesures en PHP et l'intégration MediaWiki
-restent à réaliser. Les tests de l'encodeur utilisent un faux modèle pour
-contrôler le prétraitement et le pooling ; le modèle réel doit être vérifié
-sur le serveur via la commande verify ou serve.
+Les tests isolés de l'encodeur utilisent un faux modèle ; la commande verify
+ou serve vérifie en plus les témoins issus du modèle réel. Le client de
+recherche MediaWiki n'est pas encore raccordé à ArgumentCandidates.
 
 ## Benchmark du transport PHP réel
 
@@ -127,3 +126,86 @@ le prochain passage de cron relance le service. Retirer cette entrée avant
 un arrêt de maintenance. Cron ne garantit pas la récupération d'un blocage
 hors des opérations protégées ; aucun arrêt de production ne fait partie
 du benchmark.
+
+## Résultats sur le serveur webmaster (3 décembre 2026)
+
+Python 3.13.5, PHP 8.4.28, 30 366 vecteurs existants importés sans inférence
+(24 084 FR, 6 282 EN). Les dix témoins ont un écart maximal nul. Chargement
+du modèle et des index : 1,903 s. Base SQLite : 136 Mio (affichage ls -lh).
+
+Transport PHP/Python, délai client de 150 ms, version antérieure à la
+réconciliation, sans exécuter la recherche MediaWiki :
+
+| Scénario | Réussies / total | Médiane des réussies | P95 des réussies | P99 des réussies |
+| --- | ---: | ---: | ---: | ---: |
+| Séquentiel | 120/120 | 24,994 ms | 27,559 ms | 31,688 ms |
+| 2 clients synchronisés | 40/80 | 25,087 ms | 27,270 ms | 32,022 ms |
+| 4 clients synchronisés | 40/160 | 23,415 ms | 27,058 ms | 30,161 ms |
+| 8 clients synchronisés | 40/320 | 23,225 ms | 27,125 ms | 27,544 ms |
+
+Débit séquentiel : 41,35/s, CPU 171,23 % d'un coeur logique. Au repos,
+CPU 0,2 %, RSS 1538,12 Mio ; RSS maximale en fin de scénario 1539,02 Mio.
+Socket absent : médiane 0,014 ms ; socket silencieux : 150,175 ms.
+Les rafales provoquent des refus busy attendus, pas des succès. La limite
+d'une inférence et le délai PHP de 150 ms sont conservés pour le pilote.
+La relance cron par minute est installée, mais la récupération après arrêt
+reste à vérifier. Ces résultats ne prouvent pas encore l'absence d'impact
+sur les requêtes MediaWiki ni les performances pendant une réconciliation.
+
+## Réconciliation incrémentale
+
+La commande maintenance/ExportSemanticArguments.php inventorie les pages
+principales non redirigées depuis la base primaire, sans dépendre de
+categorylinks ou CirrusSearch. Elle reprend la classification littérale
+du moteur de doublons (modèle Argument à l'octet zéro), exclut les révisions
+non publiques et vérifie le droit de lecture anonyme. Un cache privé de
+classification (page_id, rev_id, booléen) évite de relire le wikicode
+inchangé. Il ne contient pas de texte de page. Les permissions, les titres
+et l'inventaire sont revérifiés à chaque export. La première classification
+peut être coûteuse ; mesurer la durée à froid et à chaud avant d'installer
+une fréquence cron. L'inventaire SQL est ponctuel, mais les lectures de
+révision suivantes ne constituent pas une transaction globale ; une édition
+concurrente peut donc nécessiter le prochain export.
+
+Depuis le clone privé, sans déployer l'extension sur le wiki :
+
+    sh export.sh --preview
+    sh export.sh --preview
+
+Le mode preview écrit uniquement les fichiers d'export et de classification
+dans state/exports, et lit les titres stockés en SQLite. Il ne lance aucune
+inférence, n'écrit ni vecteur ni manifeste actif, et ne modifie pas le wiki.
+Comparer les nombres current, target, added, renamed, removed et unchanged
+avant toute publication. La commande accepte aussi un wiki seul : fr ou en.
+
+Après validation des écarts et redémarrage du service avec cette version :
+
+    sh export.sh --publish
+
+Le manifeste complet est validé, puis publié atomiquement dans
+state/manifests/{wiki}.json. Le daemon vérifie les changements toutes les
+cinq secondes. Seuls les titres nouveaux ou renommés nécessitent une
+inférence. Un changement de révision qui conserve le type et le titre ne
+recalcule rien. Une restauration après retrait nécessite un nouveau vecteur.
+Les suppressions d'un index entier ou dépassant max(100, 10 % des anciennes
+entrées) sont refusées sans autorisation explicite. Pour un cas exceptionnel,
+inspecter le rapport et utiliser reconcile.py --allow-large-removal avec
+un fichier exporté et le wiki explicitement choisi.
+
+Les mises à jour sont traitées par lots de 64 titres, avec une pause de
+100 ms entre deux inférences. Elles utilisent le même verrou que les
+recherches. SQLite conserve les changements dans une transaction ; l'index
+immuable de NumPy est remplacé seulement après le commit. Les recherches
+peuvent continuer sur l'ancien instantané. Le processus reprend depuis
+SQLite après redémarrage et ignore les titres déjà à jour. Aucun titre
+saisi par un contributeur n'est journalisé. Un manifeste plus récent peut
+interrompre un lot avant sa publication ; l'export suivant corrige aussi
+les courses résiduelles. Ne pas modifier SQLite manuellement pendant que
+le daemon fonctionne.
+
+La fréquence d'export automatique sera choisie après les mesures. Les hooks
+d'actualisation immédiate, la validation MediaWiki des résultats sémantiques
+et le classement hybride restent à développer. Le filtre MediaWiki en temps
+réel reste indispensable pour exclure une page supprimée, renommée ou
+masquée depuis le dernier export. Une reconstruction complète ou migration
+de modèle avec bascule sans interruption reste à traiter.
