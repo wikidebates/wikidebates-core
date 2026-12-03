@@ -90,3 +90,43 @@ répétitions, les valeurs réellement soumises et la saisie manuelle, en FR
 et EN sous Vector et Minerva. Les tests isolés ne modifient pas les wikis
 de production. Aucune reconstruction d'index n'est requise pour un
 changement d'interface seul.
+
+## Regroupement des références complémentaires
+
+Les métadonnées exactes hors URL sont toujours dédupliquées. Dans un
+bloc de titre principal complet (article ou ouvrage), les graphies
+de clavier approuvées et dates complètes équivalentes peuvent aussi
+être regroupées. Le résultat conserve une graphie observée, choisie
+par fréquence puis empreinte, et les guillemets doubles restent
+distincts. Les titres dont la conversion de clavier changerait le
+titre normalisé de recherche restent distincts.
+
+Une référence moins complète est absorbée seulement si une unique
+cible maximale observée contient tous ses champs, sans autre variante
+potentiellement compatible et avec des indices suffisants :
+auteur/date et publication ou éditeur communs, ou même titre,
+au moins un autre champ commun et même URL unique de document
+(non une page d'accueil). Il ne s'agit pas d'une preuve éditoriale.
+Les éditions contradictoires, les cas ambigus et les correspondances
+faibles restent proposés séparément. Aucune union artificielle de
+métadonnées ni correction du wikicode n'est produite.
+
+Les blocs sont vérifiés avant le classement et la limite de dix
+suggestions. Lorsque tous les termes recherchés figurent dans le
+titre principal, le résultat initial non tronqué couvre tout le bloc.
+Sinon, un second SELECT borné à 500 lignes vérifie au plus 16 blocs
+potentiellement redondants, y compris les variantes ne correspondant
+pas à l'auteur ou à la date recherchés. Les deux lectures filtrent
+les mêmes révisions courantes, les droits anonymes et ceux de
+l'utilisateur. Un bloc incomplet, plafonné ou non vérifié conserve
+l'ancien regroupement exact ; au-delà de 256 groupes d'un bloc,
+aucune absorption complémentaire n'est effectuée. Les fréquences
+sont des unions d'IDs de pages, jamais une somme de variantes.
+Un lien est proposé seulement s'il appartient au groupe cible
+et reste unique parmi les variantes absorbées ; aucune URL d'une
+référence incomplète seule n'est transférée à une cible enrichie.
+
+L'audit complet et l'audit quotidien utilisent la même classification.
+Aucun nouveau schéma, index SQL, cache, accès au wikicode ni appel IA
+n'est nécessaire. Les benchmarks MariaDB existants continuent à mesurer
+les requêtes courtes, fréquentes, rares et par auteur.
