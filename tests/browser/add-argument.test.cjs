@@ -75,12 +75,42 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					'Disclosure uses skin tokens for a distinct, readable control' );
 				return style[4];
 			};
+			const help = page.locator( '.wk-addargument__help' );
+			const form = page.locator( '.wk-addargument__form' );
+			const checkHelp = async () => {
+				for ( const state of [ 'idle', 'searching', 'search-failed', 'similar', 'exact', 'no-results', 'self', 'occupied', 'invalid-title', 'idle' ] ) {
+					await form.evaluate( ( el, value ) => { el.dataset.state = value; }, state );
+					assert.equal( await help.isVisible(), [ 'idle', 'searching', 'search-failed' ].includes( state ),
+						'Initial guidance visibility follows form state: ' + state );
+				}
+				await form.evaluate( el => { el.dataset.state = 'exact'; } );
+			};
+			const checkSecondary = async () => {
+				const primaryTitle = firstCandidate.locator( '.wk-addargument__candidate-title' );
+				const secondaryTitle = secondary.locator( '.wk-addargument__candidate-title' );
+				const styles = await Promise.all( [ primaryTitle, secondaryTitle ].map( title =>
+					title.evaluate( el => {
+						const css = getComputedStyle( el );
+						const row = getComputedStyle( el.closest( 'li' ) );
+						return [ css.fontWeight, css.color, css.fontSize, row.paddingBlockStart, css.opacity, row.opacity ];
+					} )
+				) );
+				assert.equal( styles[ 0 ][ 0 ], '600', 'Primary titles remain prominent' );
+				assert.equal( styles[ 1 ][ 0 ], '400', 'Secondary titles use regular weight' );
+				assert.deepEqual( styles[ 1 ].slice( 1, 3 ), styles[ 0 ].slice( 1, 3 ), 'Same link contrast and text size' );
+				assert.ok( parseFloat( styles[ 1 ][ 3 ] ) < parseFloat( styles[ 0 ][ 3 ] ), 'Secondary rows are more compact' );
+				assert.deepEqual( styles[ 1 ].slice( 4 ), [ '1', '1' ], 'No opacity reduction' );
+				assert.ok( ( await secondary.locator( 'button' ).boundingBox() ).height >= ( width <= 600 ? 44 : 32 ),
+					'Secondary reuse remains a full-size target' );
+			};
+			await checkHelp();
 			const closedChevron = await checkDisclosure();
 			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
 			assert.equal( await summary.isVisible(), true );
 			await summary.focus();
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
+			await checkSecondary();
 			assert.notEqual( await summary.evaluate( el => getComputedStyle( el, '::before' ).transform ),
 				closedChevron, 'Chevron indicates the expanded state' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
@@ -130,10 +160,10 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				assert.equal( await page.locator( selector ).first().evaluate( el => getComputedStyle( el ).borderRadius ), '0px' );
 			}
 			if ( width <= 600 ) {
-				assert.ok( Math.abs( metrics.search.top - metrics.input.bottom - 12 ) < 1, 'Search stacks below input with a 12px gap on mobile' );
+				assert.ok( Math.abs( metrics.search.top - metrics.input.bottom ) < 1, 'Search touches the input below it on mobile' );
 				assert.ok( Math.abs( metrics.input.width - metrics.search.width ) < 2 );
 			} else {
-				assert.ok( Math.abs( metrics.search.left - metrics.input.right - 12 ) < 1, 'Desktop search is separated from input by 12px' );
+				assert.ok( Math.abs( metrics.search.left - metrics.input.right ) < 1, 'Desktop search touches the input without a gap' );
 			}
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
@@ -165,6 +195,14 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await checkDisclosure( true );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
+			await checkSecondary();
+			await checkHelp();
+			const minervaSearch = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
+			const minervaInput = await page.locator( '.wk-addargument__input input' ).boundingBox();
+			assert.ok( Math.abs( width <= 600 ?
+				minervaSearch.y - ( minervaInput.y + minervaInput.height ) :
+				minervaSearch.x - ( minervaInput.x + minervaInput.width ) ) < 1,
+				'Search touches the input on Minerva too' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), false );
