@@ -756,6 +756,10 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchSemanticArgumentsEnabled": {
+			"value": false,
+			"description": "Enrich the optional grouped full-search arguments using the existing title-vector index and bounded direct-debate context. Does not change duplicate detection."
+		},
 		"WikidebatesNativeSearchSemanticDebatesEnabled": {
 			"value": false,
 			"description": "Enrich the optional grouped full-search debate selection through the existing private semantic socket. Off by default; no effect on completion or duplicate suggestions."

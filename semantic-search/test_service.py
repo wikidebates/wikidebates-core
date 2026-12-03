@@ -127,6 +127,34 @@ class SocketTest(unittest.TestCase):
 		payload['limit'] = 11
 		self.assertEqual(query()['error'], 'invalid_request')
 
+	def test_native_search_encodes_once_and_preserves_partial_availability(self):
+		calls = []
+		self.server.encode = lambda title: calls.append(title) or unit(0)
+		payload = {'version': 1, 'action': 'native-search', 'wiki': 'fr', 'title': 'Topic', 'limit': 20}
+		query = lambda: self.request(json.dumps(payload).encode() + b'\n')
+		result = query()
+		self.assertEqual(result['candidates'][0]['page_id'], 1)
+		self.assertIsNone(result['results'])
+		self.assertEqual(calls, ['Topic'])
+		self.server.debates_enabled = True
+		self.server.debate_indexes = {'fr': Snapshot({4: Entry(9, 'Debate', 'Debate', (unit(0), unit(1), unit(0)))})}
+		result = query()
+		self.assertEqual(calls, ['Topic', 'Topic'])
+		self.assertEqual(result['candidates'][0]['page_id'], 1)
+		for items in result['results'].values():
+			self.assertEqual(items[0]['page_id'], 4)
+		with self.server.inference:
+			self.assertEqual(query()['error'], 'busy')
+		self.assertEqual(len(calls), 2)
+		payload['wiki'] = 'en'
+		result = query()
+		self.assertEqual(result['candidates'][0]['page_id'], 2)
+		self.assertIsNone(result['results'])
+		payload['limit'] = 31
+		self.assertEqual(query()['error'], 'invalid_request')
+		self.assertEqual(len(calls), 3)
+		self.assertEqual(set(self.search()), {'ok', 'candidates'})
+
 	def test_expired_inference(self):
 		self.assertIsNone(self.search('slow'))
 		self.release.set()

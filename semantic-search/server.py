@@ -133,7 +133,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			return {'ok': True, 'version': VERSION, 'enabled': self.debates_enabled,
 				'pages': {wiki: len(indexes[wiki].entries) if wiki in indexes else None for wiki in WIKIS},
 				'inference_busy': self.inference.locked()}
-		if action not in ('search', 'debate-search') or set(request) != {'version', 'action', 'wiki', 'title', 'limit'}:
+		if action not in ('search', 'debate-search', 'native-search') or set(request) != {'version', 'action', 'wiki', 'title', 'limit'}:
 			raise ProtocolError
 		wiki, title, limit = request['wiki'], request['title'], request['limit']
 		if not isinstance(wiki, str) or wiki not in self.indexes or not isinstance(title, str):
@@ -145,9 +145,9 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 		if not valid_title or type(limit) is not int or not 1 <= limit <= (10 if action == 'debate-search' else 30):
 			raise ProtocolError
 		snapshot = None
-		if action == 'debate-search':
+		if action in ('debate-search', 'native-search'):
 			snapshot = self.debate_indexes.get(wiki) if self.debates_enabled else None
-			if snapshot is None:
+			if action == 'debate-search' and snapshot is None:
 				return response('unavailable')
 		if time.monotonic() >= deadline:
 			return response('timeout')
@@ -157,6 +157,9 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			vector = self.encode(title)
 			if time.monotonic() >= deadline:
 				return response('timeout')
+			if action == 'native-search':
+				return {'ok': True, 'candidates': self.indexes[wiki].search(vector, limit),
+					'results': snapshot.search(vector, min(limit, 10)) if snapshot is not None else None}
 			if snapshot is not None:
 				return {'ok': True, 'results': snapshot.search(vector, limit)}
 			return {'ok': True, 'candidates': self.indexes[wiki].search(vector, limit)}

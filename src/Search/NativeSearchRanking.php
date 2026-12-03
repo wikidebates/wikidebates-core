@@ -205,4 +205,85 @@ final class NativeSearchRanking {
 		usort( $result, static fn ( $a, $b ) => array_slice( $a, 0, 6 ) <=> array_slice( $b, 0, 6 ) );
 		return array_column( array_slice( $result, 0, $limit ), 6 );
 	}
+
+	/** Only direct, strong lexical debate matches may provide a parent bonus. */
+	public static function hasTitleEvidence( string $query, string $language, string $title ): bool {
+		$q = DebateCompletion::tokens( $query );
+		return $q && self::evidence( $q, self::words( $q, $language ), $title ) > 0;
+	}
+
+	/**
+	 * General search, not duplicate detection. One title-vector representation
+	 * is weaker evidence than the three debate representations. Preserve native
+	 * content hits, corroborate lower semantic scores and cap uncorroborated hits.
+	 * Parent evidence is a small ranking bonus, never an admission criterion.
+	 */
+	public static function rankArguments( string $query, string $language, array $native, array $relaxed,
+		array $semantic, array $parentIds, int $limit ): array {
+		if ( !self::supports( $query ) || !isset( self::FLOORS[$language] ) || $limit < 1 || $limit > 10 ) {
+			return [];
+		}
+		if ( !$semantic ) {
+			return self::rank( $query, $language, $native, $relaxed, $limit );
+		}
+		$q = DebateCompletion::tokens( $query );
+		$words = self::words( $q, $language );
+		$high = $language === 'fr' ? 0.89 : 0.88;
+		$byId = $ranks = $scores = [];
+		foreach ( [ 'native' => $native, 'relaxed' => $relaxed, 'semantic' => $semantic ] as $source => $items ) {
+			foreach ( $items as $offset => $item ) {
+				$id = $item['page_id'];
+				if ( isset( $ranks[$id][$source] ) ||
+					( isset( $byId[$id] ) && $byId[$id]['title'] !== $item['title'] ) ) {
+					continue;
+				}
+				$byId[$id] = [ 'page_id' => $id, 'title' => $item['title'], 'url' => $item['url'] ];
+				$ranks[$id][$source] = $source === 'semantic' ? $item['rank'] : $offset + 1;
+				if ( $source === 'semantic' ) {
+					$scores[$id] = $item['score'];
+				}
+			}
+		}
+		$ranked = [];
+		foreach ( $byId as $id => $item ) {
+			$r = $ranks[$id];
+			$tier = self::evidence( $q, $words, $item['title'] );
+			$score = $scores[$id] ?? -1.0;
+			$semRank = $r['semantic'] ?? 99;
+			$corroborated = $score >= 0.86 && $semRank <= 10 &&
+				( $tier > 0 || isset( $r['native'] ) || isset( $r['relaxed'] ) );
+			$semanticOnly = !$tier && !isset( $r['native'] ) && !isset( $r['relaxed'] );
+			$strong = $score >= $high && $semRank <= 3 && count( $words ) >= 2;
+			if ( !isset( $r['native'] ) && !( isset( $r['relaxed'] ) && $tier ) && !$corroborated && !$strong ) {
+				continue;
+			}
+			$weight = 0.0;
+			foreach ( [ 'native' => 1.0, 'relaxed' => 0.25 ] as $source => $w ) {
+				if ( isset( $r[$source] ) ) {
+					$weight += $w / ( 10 + $r[$source] );
+				}
+			}
+			if ( $corroborated || $strong ) {
+				$weight += 0.75 / ( 10 + $semRank );
+			}
+			if ( isset( $parentIds[$id] ) ) {
+				$weight += 0.02;
+			}
+			$ranked[] = [ -$tier, -$weight, $r['native'] ?? 99, $id, $semanticOnly, $item ];
+		}
+		usort( $ranked, static fn ( $a, $b ) => array_slice( $a, 0, 4 ) <=> array_slice( $b, 0, 4 ) );
+		$result = [];
+		$unconfirmed = 0;
+		foreach ( $ranked as $row ) {
+			if ( $row[4] && $unconfirmed >= 2 ) {
+				continue;
+			}
+			$unconfirmed += (int)$row[4];
+			$result[] = $row[5];
+			if ( count( $result ) >= $limit ) {
+				break;
+			}
+		}
+		return $result;
+	}
 }

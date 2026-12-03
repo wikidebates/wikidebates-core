@@ -17,7 +17,11 @@ SCRIPT = r'''
 require $argv[1];
 $c = new \MediaWiki\Extension\Wikidebates\SemanticSearchClient($argv[2], (int)$argv[3]);
 $t = hrtime(true);
-$result = $argv[7] === 'debate-search' ? $c->searchDebates($argv[4], $argv[5], (int)$argv[6]) : $c->search($argv[4], $argv[5], (int)$argv[6]);
+$result = match ($argv[7]) {
+	'debate-search' => $c->searchDebates($argv[4], $argv[5], (int)$argv[6]),
+	'native-search' => $c->searchNative($argv[4], $argv[5], (int)$argv[6]),
+	default => $c->search($argv[4], $argv[5], (int)$argv[6]),
+};
 echo json_encode(['result' => $result, 'ms' => (hrtime(true)-$t)/1e6], JSON_THROW_ON_ERROR);
 '''
 
@@ -118,6 +122,27 @@ class PHPClientTest(unittest.TestCase):
 				{'status': 'invalid', 'results': []})
 		self.assertEqual(self.reply({'ok': True, 'candidates': [item]}, action='debate-search')['result'],
 			{'status': 'invalid', 'results': []})
+
+	def test_native_protocol(self):
+		arg = {'page_id': 1, 'title': 'Argument', 'score': .9}
+		debate = {'page_id': 2, 'revision_id': 3, 'title': 'Debate', 'score': .85}
+		results = {mode: [debate] for mode in ('query-title', 'passage-title', 'passage-metadata')}
+		options = {'action': 'native-search', 'limit': 20}
+		good = self.reply({'ok': True, 'candidates': [arg], 'results': results}, **options)['result']
+		self.assertEqual(good, {'status': 'ok', 'candidates': [arg], 'debate_status': 'ok', 'results': results})
+		partial = self.reply({'ok': True, 'candidates': [arg], 'results': None}, **options)['result']
+		self.assertEqual(partial, {'status': 'ok', 'candidates': [arg], 'debate_status': 'unavailable', 'results': []})
+		invalid = self.reply({'ok': True, 'candidates': [arg], 'results': {}}, **options)['result']
+		self.assertEqual(invalid['status'], 'ok')
+		self.assertEqual(invalid['debate_status'], 'invalid')
+		self.assertEqual(invalid['candidates'], [arg])
+		for response in [
+			{'ok': True, 'candidates': [arg]},
+			{'ok': True, 'candidates': [arg, arg], 'results': results}
+		]:
+			self.assertEqual(self.reply(response, **options)['result']['status'], 'invalid')
+		self.assertEqual(self.reply({'ok': False, 'error': 'busy'}, **options)['result'],
+			{'status': 'busy', 'candidates': [], 'debate_status': 'busy', 'results': []})
 
 	def test_absolute_deadline(self):
 		def drip(conn):

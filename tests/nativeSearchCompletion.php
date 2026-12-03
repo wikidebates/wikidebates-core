@@ -51,6 +51,16 @@ namespace MediaWiki\Extension\Wikidebates {
 	class SemanticSearchClient {
 		public array $response = [ 'status' => 'busy', 'results' => [] ];
 		public array $calls = [];
+		public array $argumentResponse = [ 'status' => 'busy', 'candidates' => [] ];
+		public array $nativeResponse = [ 'status' => 'busy', 'candidates' => [], 'debate_status' => 'busy', 'results' => [] ];
+		public function search( string $wiki, string $query, int $limit ): array {
+			$this->calls[] = [ 'arguments', $wiki, $query, $limit ];
+			return $this->argumentResponse;
+		}
+		public function searchNative( string $wiki, string $query, int $limit ): array {
+			$this->calls[] = [ 'native', $wiki, $query, $limit ];
+			return $this->nativeResponse;
+		}
 		public function searchDebates( string $wiki, string $query, int $limit ): array {
 			$this->calls[] = [ $wiki, $query, $limit ];
 			return $this->response;
@@ -62,8 +72,14 @@ namespace MediaWiki\Extension\Wikidebates {
 	}
 
 	class AutoParentLink {
+		public static array $directTargets = [];
+		public static function relationTargets( string $text, string $type, array $config ): ?array {
+			return self::$directTargets[$text][$type] ?? null;
+		}
 		public static function supportedConfig( string $lang ): ?array {
-			return $lang === 'fr' ? [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ] : null;
+			return $lang === 'fr' ? [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument',
+				'types' => [ 'Argument pour' => [ 'parentTemplate' => 'Débat' ],
+					'Argument contre' => [ 'parentTemplate' => 'Débat' ], 'Objection' => [ 'parentTemplate' => 'Argument' ] ] ] : null;
 		}
 	}
 }
@@ -335,6 +351,69 @@ namespace {
 	same( 'skipped', $r['semantic_status'], 'Known exact debate bypasses daemon' );
 	same( 2, count( $client->calls ), 'No semantic call for exact title' );
 	echo "OK: hybrid debate fusion, revision verification, lexical fallback and exact-title bypass\n";
+
+	// General argument ranking has different admission criteria from duplicate detection.
+	$unconfirmed = [ $entry( 51, 'L’automatisation transforme les professions' ),
+		$entry( 52, 'Les machines prennent la place des humains' ), $entry( 53, 'Une autre reformulation' ) ];
+	$semanticArgs = array_map( static fn ( $item, $i ) => $semanticEntry( $item, 0.94, $i + 1 ),
+		$unconfirmed, [ 0, 1, 2 ] );
+	$rankedArgs = NativeSearchRanking::rankArguments( 'Les robots remplacent les salariés', 'fr',
+		[ $nativeContent ], [], $semanticArgs, [], 5 );
+	same( [ 32, 51, 52 ], array_column( $rankedArgs, 'page_id' ), 'Native hit retained and at most two unconfirmed additions' );
+	same( [], NativeSearchRanking::rankArguments( 'qzxvbn introuvable', 'fr', [], [],
+		[ $semanticEntry( $unconfirmed[0], 0.845, 1 ) ], [ 51 => true ], 5 ), 'Weak negative result cannot enter via parent bonus' );
+	same( [], NativeSearchRanking::rankArguments( 'qzxvbn nonexistent', 'en', [], [],
+		[ $semanticEntry( $unconfirmed[0], 0.855, 1 ) ], [], 5 ), 'English negative control below standalone floor' );
+	same( [], NativeSearchRanking::rankArguments( 'Platon', 'fr', [], [], $semanticArgs, [], 5 ),
+		'One-word query cannot introduce uncorroborated semantic results' );
+	same( [ 51 ], array_column( NativeSearchRanking::rankArguments( 'Les robots remplacent les salariés', 'fr',
+		[], [ $unconfirmed[0] ], [ $semanticEntry( $unconfirmed[0], 0.87, 5 ) ], [], 5 ), 'page_id' ),
+		'Moderate similarity admitted only with lexical corroboration' );
+	same( [], NativeSearchRanking::rankArguments( 'Les robots remplacent les salariés', 'fr', [], [],
+		[ $semanticEntry( $unconfirmed[0], 0.87, 5 ) ], [], 5 ), 'Moderate standalone similarity excluded' );
+
+	$linked = $add( 12, 'Le système fonctionne', '{{Argument}}' );
+	$unlinked = $add( 13, 'Une autre approche', '{{Argument}}' );
+	$extraArg = $add( 14, 'Les machines remplacent les travailleurs', '{{Argument}}' );
+	\MediaWiki\Extension\Wikidebates\AutoParentLink::$directTargets = [
+		'{{Débat|sujet=Nucléaire}}' => [ 'Argument pour' => [ $linked->getText() ], 'Argument contre' => [],
+			'Objection' => [ $unlinked->getText() ] ]
+	];
+	$q = 'énergie nucléaire';
+	$rterm = NativeSearchRanking::relaxedTerm( $q, 'fr' );
+	$services->textResults = [
+		$q . ' incategory:"Débats"' => [ $debate ],
+		$rterm . ' incategory:"Débats"' => [],
+		$q . ' incategory:"Arguments"' => [ $unlinked, $linked ],
+		$rterm . ' incategory:"Arguments"' => [],
+	];
+	$client->calls = [];
+	$argRow = static fn ( int $id, Title $title, float $score ) => [
+		'page_id' => $id, 'title' => $title->getText(), 'score' => $score ];
+	$argRows = [ $argRow( 12, $linked, 0.80 ), $argRow( 13, $unlinked, 0.80 ),
+		$argRow( 1, $debate, 0.99 ), $argRow( 3, $hidden, 0.99 ), $argRow( 5, $denied, 0.99 ),
+		$argRow( 999, $extraArg, 0.99 ), $argRow( 4, $private, 0.99 ), $argRow( 7, $alias, 0.99 ) ];
+	$client->argumentResponse = [ 'status' => 'ok', 'candidates' => $argRows ];
+	$lexicalOnly = GroupedSearch::find( $context, $q );
+	same( [ 13, 12 ], array_column( $lexicalOnly['arguments'], 'page_id' ), 'Original native order' );
+	$r = GroupedSearch::find( $context, $q, 5, $client, true, false );
+	same( [ 12, 13 ], array_column( $r['arguments'], 'page_id' ), 'Verified direct debate relation breaks close ranking; invalid candidates excluded' );
+	same( 'disabled', $r['semantic_status'], 'Independent argument opt-in' );
+	same( 'ok', $r['argument_semantic_status'], 'Argument service success' );
+	same( [ [ 'arguments', 'fr', $q, 20 ] ], $client->calls, 'Argument-only search uses existing protocol once' );
+	same( [ 'page_id', 'title', 'url' ], array_keys( $r['arguments'][0] ), 'No scores or internal parent signal exposed' );
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'unavailable', 'results' => [] ];
+	$client->calls = [];
+	$r = GroupedSearch::find( $context, $q, 5, $client, true, true );
+	same( [ [ 'native', 'fr', $q, 20 ] ], $client->calls, 'Combined search uses exactly one call' );
+	same( [ 12, 13 ], array_column( $r['arguments'], 'page_id' ), 'Arguments enriched without debate snapshot' );
+	same( $lexicalOnly['debates'], $r['debates'], 'Missing debate snapshot preserves lexical debates' );
+	$client->nativeResponse = [ 'status' => 'busy', 'candidates' => [], 'debate_status' => 'busy', 'results' => [] ];
+	$r = GroupedSearch::find( $context, $q, 5, $client, true, true );
+	same( $lexicalOnly['arguments'], $r['arguments'], 'Busy combined request preserves lexical arguments' );
+	same( $lexicalOnly['debates'], $r['debates'], 'Busy combined request preserves lexical debates' );
+	same( 2, count( $client->calls ), 'No retry on combined failure' );
+	echo "OK: hybrid argument ranking, direct parents, bounded combined inference and isolation\n";
 
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
 		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>

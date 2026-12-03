@@ -67,19 +67,87 @@ final class GroupedSearch {
 		return $verified;
 	}
 
+	/** The existing argument snapshot contains titles, not revision-specific metadata. */
+	private static function verifyArguments( MediaWikiServices $services, IContextSource $context, $anonymous,
+		array $config, array $items, array &$checked ): array {
+		$result = [];
+		foreach ( $items as $offset => $candidate ) {
+			$title = Title::newFromText( $candidate['title'], NS_MAIN );
+			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
+			if ( !$record || $record['id'] !== $candidate['page_id'] ||
+				$record['title']->getText() !== $candidate['title'] ||
+				PublicSearchPage::classify( $record, $config ) !== 'arguments' ) {
+				continue;
+			}
+			$result[] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
+				'url' => $record['title']->getLocalURL(), 'score' => $candidate['score'], 'rank' => $offset + 1 ];
+		}
+		return $result;
+	}
+
+	/**
+	 * Bounded, current, literal direct pro/con relations only. No SMW query,
+	 * recursion, redirect traversal or admission of new candidates.
+	 */
+	private static function parentEvidence( string $query, string $lang, array $debates, array $candidates,
+		array $config, array $checked ): array {
+		$byTitle = [];
+		foreach ( $candidates as $item ) {
+			$title = Title::newFromText( $item['title'], NS_MAIN );
+			if ( $title ) {
+				$byTitle[$title->getDBkey()] = $item['page_id'];
+			}
+		}
+		$parents = [];
+		foreach ( array_slice( $debates, 0, 3 ) as $debate ) {
+			if ( !NativeSearchRanking::hasTitleEvidence( $query, $lang, $debate['title'] ) ) {
+				continue;
+			}
+			$title = Title::newFromText( $debate['title'], NS_MAIN );
+			$record = $title ? ( $checked[$title->getDBkey()] ?? null ) : null;
+			if ( !$record || $record['id'] !== $debate['page_id'] ) {
+				continue;
+			}
+			$text = $record['content']->getText();
+			if ( strlen( $text ) > 262144 ) {
+				continue;
+			}
+			foreach ( $config['types'] ?? [] as $type => $mapping ) {
+				if ( $mapping['parentTemplate'] !== $config['debateTemplate'] ) {
+					continue;
+				}
+				$targets = AutoParentLink::relationTargets( $text, $type, $config );
+				if ( $targets === null || count( $targets ) > 1000 ) {
+					continue;
+				}
+				foreach ( $targets as $target ) {
+					$child = Title::newFromText( $target, NS_MAIN );
+					if ( $child && $child->getNamespace() === NS_MAIN && !$child->isExternal() &&
+						$child->getFragment() === '' && isset( $byTitle[$child->getDBkey()] ) ) {
+						$parents[$byTitle[$child->getDBkey()]] = true;
+					}
+				}
+			}
+		}
+		return $parents;
+	}
+
 	public static function find( IContextSource $context, string $query, int $limit = 5,
-		?SemanticSearchClient $semanticClient = null ): array {
+		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true ): array {
 		$groups = [ 'debates' => [], 'arguments' => [] ];
-		$semanticStatus = $semanticClient === null ? 'disabled' : 'skipped';
+		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
+		$argumentStatus = $semanticClient === null || !$semanticArguments ? 'disabled' : 'skipped';
 		$services = MediaWikiServices::getInstance();
 		$lang = $services->getContentLanguage()->getCode();
 		$config = AutoParentLink::supportedConfig( $lang );
 		if ( !$config || $limit < 1 || $limit > 10 || !NativeSearchRanking::supports( $query ) ) {
-			return [ 'status' => 'unsupported', 'semantic_status' => $semanticStatus ] + $groups;
+			return [ 'status' => 'unsupported', 'semantic_status' => $semanticStatus,
+				'argument_semantic_status' => $argumentStatus ] + $groups;
 		}
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$checked = [];
 		$complete = true;
+		$lexical = [];
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
 			$native = $relaxed = [];
@@ -93,21 +161,70 @@ final class GroupedSearch {
 				$groupComplete = $complete = false;
 			}
 			$groups[$group] = NativeSearchRanking::rank( $query, $lang, $native, $relaxed, $limit );
-			if ( $group === 'debates' && $groupComplete && $semanticClient !== null &&
-				NativeSearchRanking::shouldUseSemantic( $query, $lang, $native, $relaxed ) ) {
-				try {
+			$lexical[$group] = [ 'native' => $native, 'relaxed' => $relaxed, 'complete' => $groupComplete ];
+		}
+		// Select the cheapest protocol: old daemon remains compatible for
+		// argument-only search; never retry a combined request.
+		$use = [];
+		foreach ( [ 'debates' => $semanticDebates, 'arguments' => $semanticArguments ] as $group => $enabled ) {
+			$use[$group] = $enabled && $semanticClient !== null && $lexical[$group]['complete'] &&
+				NativeSearchRanking::shouldUseSemantic( $query, $lang, $lexical[$group]['native'], $lexical[$group]['relaxed'] );
+		}
+		if ( $use['debates'] || $use['arguments'] ) {
+			$debates = $arguments = [];
+			try {
+				if ( $use['debates'] && $use['arguments'] ) {
+					$response = $semanticClient->searchNative( $lang, $query, 20 );
+					$semanticStatus = $response['debate_status'];
+					$argumentStatus = $response['status'];
+					$debates = $response['results'];
+					$arguments = $response['candidates'];
+				} elseif ( $use['debates'] ) {
 					$response = $semanticClient->searchDebates( $lang, $query, 10 );
 					$semanticStatus = $response['status'];
-					if ( $semanticStatus === 'ok' ) {
-						$verified = self::verifyDebates( $services, $context, $anonymous, $config, $response['results'], $checked );
-						$groups[$group] = NativeSearchRanking::rankDebates( $query, $lang, $native, $relaxed, $verified, $limit );
-					}
+					$debates = $response['results'];
+				} else {
+					$response = $semanticClient->search( $lang, $query, 20 );
+					$argumentStatus = $response['status'];
+					$arguments = $response['candidates'];
+				}
+			} catch ( \Throwable ) {
+				if ( $use['debates'] ) {
+					$semanticStatus = 'unavailable';
+				}
+				if ( $use['arguments'] ) {
+					$argumentStatus = 'unavailable';
+				}
+			}
+			if ( $use['debates'] && $semanticStatus === 'ok' ) {
+				try {
+					$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked );
+					$groups['debates'] = NativeSearchRanking::rankDebates( $query, $lang,
+						$lexical['debates']['native'], $lexical['debates']['relaxed'], $verified, $limit );
 				} catch ( \Throwable ) {
-					// The optional enrichment never discards the lexical results.
 					$semanticStatus = 'unavailable';
 				}
 			}
+			if ( $use['arguments'] && $argumentStatus === 'ok' ) {
+				try {
+					$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked );
+					$native = $lexical['arguments']['native'];
+					$relaxed = $lexical['arguments']['relaxed'];
+					$parents = [];
+					try {
+						$parents = self::parentEvidence( $query, $lang, $groups['debates'],
+							[ ...$native, ...$relaxed, ...$verified ], $config, $checked );
+					} catch ( \Throwable ) {
+						// Context is optional even if the literal graph is unavailable.
+					}
+					$groups['arguments'] = NativeSearchRanking::rankArguments( $query, $lang, $native, $relaxed,
+						$verified, $parents, $limit );
+				} catch ( \Throwable ) {
+					$argumentStatus = 'unavailable';
+				}
+			}
 		}
-		return [ 'status' => $complete ? 'ok' : 'partial', 'semantic_status' => $semanticStatus ] + $groups;
+		return [ 'status' => $complete ? 'ok' : 'partial', 'semantic_status' => $semanticStatus,
+			'argument_semantic_status' => $argumentStatus ] + $groups;
 	}
 }

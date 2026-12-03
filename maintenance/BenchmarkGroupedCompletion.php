@@ -35,8 +35,8 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$this->addDescription( 'Read-only CLI replay of grouped autocomplete or full search.' );
 		$this->addOption( 'input', 'Complete previous lexical report for this wiki.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
-		$this->addOption( 'mode', 'completion (default), search or hybrid.', false, true );
-		$this->addOption( 'socket', 'Private Unix socket; required only in hybrid mode.', false, true );
+		$this->addOption( 'mode', 'completion (default), search, hybrid (debates), argument-hybrid or combined.', false, true );
+		$this->addOption( 'socket', 'Private Unix socket; required in semantic modes.', false, true );
 	}
 
 	public function execute() {
@@ -47,8 +47,8 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$mode = $this->getOption( 'mode', 'completion' );
 		$socket = $this->getOption( 'socket', '' );
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) || WikiMap::getCurrentWikiId() !== $lang . 'wikidebates' ||
-			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search', 'hybrid' ], true ) ||
-			( $mode === 'hybrid' ? !str_starts_with( $socket, '/' ) || str_contains( $socket, "\0" ) : $socket !== '' ) ) {
+			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search', 'hybrid', 'argument-hybrid', 'combined' ], true ) ||
+			( in_array( $mode, [ 'hybrid', 'argument-hybrid', 'combined' ], true ) ? !str_starts_with( $socket, '/' ) || str_contains( $socket, "\0" ) : $socket !== '' ) ) {
 			$this->fatalError( 'Unexpected wiki or output path.' );
 		}
 		$report = json_decode( file_get_contents( $this->getOption( 'input' ) ), true, 64, JSON_THROW_ON_ERROR );
@@ -74,16 +74,19 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		}
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
-		$client = $mode === 'hybrid' ? new SemanticSearchClient( $socket, 150 ) : null;
+		$client = in_array( $mode, [ 'hybrid', 'argument-hybrid', 'combined' ], true ) ? new SemanticSearchClient( $socket, 150 ) : null;
+		$semanticArguments = in_array( $mode, [ 'argument-hybrid', 'combined' ], true );
+		$semanticDebates = in_array( $mode, [ 'hybrid', 'combined' ], true );
 		$rows = [];
 		$times = [];
 		$semanticStatuses = [];
+		$argumentSemanticStatuses = [];
 		$counts = [ 'ok' => 0, 'partial' => 0, 'unsupported' => 0, 'debates' => 0, 'arguments' => 0,
 			'queries_with_debates' => 0, 'queries_with_arguments' => 0, 'negative_nonempty' => 0 ];
 		foreach ( $cases as $case ) {
 			$start = hrtime( true );
 			$result = $mode === 'completion' ? GroupedCompletion::find( $context, $case['query'] ) :
-				GroupedSearch::find( $context, $case['query'], 5, $client );
+				GroupedSearch::find( $context, $case['query'], 5, $client, $semanticArguments, $semanticDebates );
 			$ms = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 			$rows[] = [ 'id' => $case['id'], 'query' => $case['query'], 'kind' => $case['kind'],
 				'previous' => $case['items'], 'ms' => $ms ] + $result;
@@ -91,6 +94,10 @@ class BenchmarkGroupedCompletion extends Maintenance {
 			if ( isset( $result['semantic_status'] ) ) {
 				$status = $result['semantic_status'];
 				$semanticStatuses[$status] = ( $semanticStatuses[$status] ?? 0 ) + 1;
+			}
+			if ( isset( $result['argument_semantic_status'] ) ) {
+				$status = $result['argument_semantic_status'];
+				$argumentSemanticStatuses[$status] = ( $argumentSemanticStatuses[$status] ?? 0 ) + 1;
 			}
 			if ( $result['status'] === 'ok' ) {
 				$times[] = $ms;
@@ -106,6 +113,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		sort( $times, SORT_NUMERIC );
 		$summary = [ 'wiki' => $lang, 'mode' => $mode, 'cases' => count( $rows ) ] + $counts + [
 			'semantic_statuses' => $semanticStatuses,
+			'argument_semantic_statuses' => $argumentSemanticStatuses,
 			'first_ms' => $rows[0]['ms'],
 			'median_ms' => $times ? $times[(int)ceil( count( $times ) * 0.5 ) - 1] : null,
 			'p95_ms' => $times ? $times[(int)ceil( count( $times ) * 0.95 ) - 1] : null,

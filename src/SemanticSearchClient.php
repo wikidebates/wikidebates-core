@@ -28,6 +28,17 @@ final class SemanticSearchClient {
 		return [ 'status' => $result['status'], 'results' => $result['results'] ?? [] ];
 	}
 
+	/** General full search: both corpora share one encoded query and one deadline. */
+	public function searchNative( string $wiki, string $title, int $limit = 20 ): array {
+		$result = $this->request( 'native-search', $wiki, $title, $limit );
+		return [
+			'status' => $result['status'],
+			'candidates' => $result['candidates'] ?? [],
+			'debate_status' => $result['debate_status'] ?? $result['status'],
+			'results' => $result['results'] ?? [],
+		];
+	}
+
 	private function request( string $action, string $wiki, string $title, int $limit ): array {
 		if ( !in_array( $wiki, [ 'fr', 'en' ], true ) || trim( $title ) === '' ||
 			strlen( $title ) > 255 || str_contains( $title, "\0" ) ||
@@ -132,7 +143,19 @@ final class SemanticSearchClient {
 			return self::validateDebates( $value['results'] ?? null, $limit );
 		}
 		$items = self::validateItems( $value['candidates'] ?? null, $limit, false );
-		return $items === null ? self::failure( 'invalid' ) : [ 'status' => 'ok', 'candidates' => $items ];
+		if ( $items === null ) {
+			return self::failure( 'invalid' );
+		}
+		if ( $action !== 'native-search' ) {
+			return [ 'status' => 'ok', 'candidates' => $items ];
+		}
+		if ( !array_key_exists( 'results', $value ) ) {
+			return self::failure( 'invalid' );
+		}
+		$debates = $value['results'] === null ? self::failure( 'unavailable' ) :
+			self::validateDebates( $value['results'], min( $limit, 10 ) );
+		return [ 'status' => 'ok', 'candidates' => $items, 'debate_status' => $debates['status'],
+			'results' => $debates['results'] ?? [] ];
 	}
 
 	private static function validateItems( mixed $items, int $limit, bool $revision ): ?array {

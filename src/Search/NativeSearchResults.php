@@ -37,14 +37,16 @@ final class NativeSearchResults {
 		try {
 			$config = $special->getConfig();
 			$client = null;
-			if ( $config->get( 'WikidebatesNativeSearchSemanticDebatesEnabled' ) ) {
+			$debatesEnabled = (bool)$config->get( 'WikidebatesNativeSearchSemanticDebatesEnabled' );
+			$argumentsEnabled = (bool)$config->get( 'WikidebatesNativeSearchSemanticArgumentsEnabled' );
+			if ( $debatesEnabled || $argumentsEnabled ) {
 				$socket = $config->get( 'WikidebatesSemanticSearchSocket' );
 				$timeout = $config->get( 'WikidebatesSemanticSearchTimeoutMs' );
 				if ( is_string( $socket ) && $socket !== '' && is_int( $timeout ) ) {
 					$client = new SemanticSearchClient( $socket, $timeout );
 				}
 			}
-			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client );
+			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client, $argumentsEnabled, $debatesEnabled );
 			if ( $result['status'] !== 'ok' || ( !$result['debates'] && !$result['arguments'] ) ) {
 				return;
 			}
