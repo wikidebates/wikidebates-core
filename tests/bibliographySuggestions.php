@@ -1,0 +1,54 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceSuggestions;
+
+(static function (): void {
+	$ref = static function ( array $fields, array $pages ): array {
+		$hash = hash( 'sha256', json_encode( $fields, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+		return [ $hash => [ 'fields' => $fields, 'pages' => array_fill_keys( $pages, true ), 'page_count' => count( $pages ) ] ];
+	};
+	$base = [ 'authors' => 'Ada Test', 'work' => 'A fixture book', 'publisher' => 'Press', 'date' => '2000' ];
+	$source = $ref( $base + [ 'link' => 'https://example.test/book' ], [ 1, 2 ] );
+	$target = $ref( $base + [ 'place' => 'Paris' ], [ 2, 3 ] );
+	$blocks = ReferenceSuggestions::recordsByBlock( $source + $target );
+	$block = array_key_first( $blocks );
+	check( ReferenceSuggestions::coveredByTerms( $block, [ 'fixture', 'book' ] ), 'A title query covers every group in its block' );
+	check( !ReferenceSuggestions::coveredByTerms( $block, [ 'ada', 'book' ] ), 'An author query can omit competing peers' );
+	check( ReferenceSuggestions::needsFullBlock( $blocks[$block], 'en' ), 'Non-title queries warrant a full block lookup' );
+	same( [ $base + [ 'place' => 'Paris' ] ],
+		ReferenceSuggestions::results( $blocks, $blocks, 'en', 'work', 'fixture book', false ),
+		'Complete observed reference preferred; do not transplant URL from incomplete source' );
+	same( 2, count( ReferenceSuggestions::results( $blocks, [], 'en', 'work', 'ada', false ) ),
+		'Unverified title block cannot hide an incomplete reference' );
+	$capped = ReferenceSuggestions::results( $blocks, $blocks, 'en', 'work', 'fixture book', true );
+	same( 2, count( $capped ), 'A capped result set cannot collapse compatible subsets' );
+	check( !isset( $capped[0]['link'] ) && !isset( $capped[1]['link'] ), 'A capped set cannot establish a unique link' );
+
+	$peer = $ref( array_diff_key( $base, [ 'authors' => true ] ) + [ 'place' => 'Rome' ], [ 4 ] );
+	$complete = ReferenceSuggestions::recordsByBlock( $source + $target + $peer );
+	same( 2, count( ReferenceSuggestions::results( $blocks, $complete, 'en', 'work', 'ada', false ) ),
+		'Nonmatching competing peer prevents collapse but is not independently suggested' );
+
+	$ambiguous = $ref( array_diff_key( $base, [ 'date' => true ] ), [ 5 ] ) +
+		$ref( array_replace( $base, [ 'date' => '2005' ] ), [ 6 ] ) + $target;
+	$editions = ReferenceSuggestions::recordsByBlock( $ambiguous );
+	same( 3, count( ReferenceSuggestions::results( $editions, $editions, 'en', 'work', 'fixture book', false ) ),
+		'Undated incomplete record cannot bridge distinct editions' );
+
+	// A repeated page across a source and target must not artificially
+	// increase ranking over another equally titled, more-used edition.
+	$other = $ref( array_replace( $base, [ 'date' => '2005' ] ), [ 10, 11, 12, 13 ] );
+	$ranking = ReferenceSuggestions::recordsByBlock( $source + $target + $other );
+	$ranked = ReferenceSuggestions::results( $ranking, $ranking, 'en', 'work', 'fixture book', false );
+	same( '2005', $ranked[0]['date'], 'Frequency counts distinct source pages after subset absorption' );
+
+	$dated = [ 'authors' => 'Ada Test', 'work' => 'Date fixture', 'date' => '4 mars 2000' ];
+	$iso = array_replace( $dated, [ 'date' => '2000-03-04' ] );
+	$dateBlocks = ReferenceSuggestions::recordsByBlock(
+		$ref( $dated + [ 'link' => 'https://example.test/one' ], [ 1, 2 ] ) +
+		$ref( $iso + [ 'link' => 'https://example.test/two' ], [ 3 ] )
+	);
+	same( [ $dated ], ReferenceSuggestions::results( $dateBlocks, $dateBlocks, 'fr', 'work', 'date fixture', false ),
+		'Equivalent dates retain a frequently observed spelling, without an arbitrary link' );
+	echo "OK: complete bibliography suggestion blocks, observed metadata, conflicting links, ambiguity and page-union ranking\n";
+})();
