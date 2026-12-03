@@ -391,3 +391,41 @@ contacte aucun site et ne modifie ni les pages ni l'index. Le writer
 bibliographique ordinaire continue à refuser les changements de type ;
 un mécanisme distinct de reclassement nécessitera une validation explicite
 et des tests de conservation des métadonnées et localisateurs.
+
+## 11. Reclassement explicitement validé
+
+Le type de plan séparé "bibliography-structure-plan" (version 1) conserve
+les mêmes champs wiki, snapshot_sha256 et corrections que le plan ordinaire,
+mais chaque correction contient from (empreinte exacte), operation,
+reason, evidence et source_url (URL HTTP(S) de la preuve examinée).
+Le champ pages reste facultatif. Les seuls types d'opération sont :
+
+- complete_article : ajouter article, sans changer l'ouvrage existant.
+- complete_work : ajouter publication, sans changer l'article existant.
+- work_to_article : déplacer le titre littéral de work vers article,
+  renseigner publication dans work.
+- article_to_work : déplacer le titre littéral de article vers work et
+  vider article. Un ancien work distinct du titre ou de l'éditeur existant
+  est refusé pour éviter toute perte de données.
+- article_to_work_and_publisher : déplacer article vers work et l'ancien
+  work vers publisher, seulement si le champ publisher était vide.
+
+Aucun changement arbitraire d'auteur, date, numéro, volume, lieu ou URL
+n'est accepté ; le plan ne permet pas de modifier un titre déjà présent
+autrement qu'en le déplaçant littéralement. Un éditeur mal classé dans
+work peut être déplacé mais non remplacé. Les nouveaux titres doivent
+être littéraux et respecter les conventions clavier. Le texte cité et les
+localisateurs restent protégés par le même moteur de réécriture.
+Les justificatifs sont des assertions éditoriales à vérifier, pas des
+preuves authentifiées par le code ; le script ne consulte aucun site.
+
+Utiliser un export complet, non échantillonné, et les scripts habituels
+PreviewBibliographyCorrections puis ApplyBibliographyCorrections avec le
+SHA-256 de la simulation explicitement approuvée. Les nouvelles identités
+sont calculées à partir des champs originaux et de l'opération, avec leur
+URL d'origine. Une seconde extraction vérifie toutes les références et
+les compteurs d'exclusion de la page après réécriture. Les règles sont
+reconstruites avant écriture. Les plans ordinaires continuent à interdire
+les reclassements, et la normalisation clavier ne peut pas être combinée
+avec ce type de plan. Une nouvelle revue est nécessaire pour rebaser un
+plan de structure sur un autre export.
