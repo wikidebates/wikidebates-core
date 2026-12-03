@@ -35,8 +35,7 @@ Le point d'entrée run(runtime, load) vérifie un répertoire privé 0700,
 prend un verrou de processus, charge l'index et l'encodeur une seule fois
 et ne crée le socket qu'après chargement. Le masque 077 protège le socket.
 SIGINT et SIGTERM déclenchent un arrêt propre si l'inférence se termine.
-Un futur lanceur cron pourra appeler ce point d'entrée sans root ni linger.
-Le watchdog d'un processus natif bloqué reste à traiter.
+Le lanceur rootless et le watchdog d'inférence sont décrits ci-dessous.
 
 ## Tests isolés
 
@@ -47,8 +46,8 @@ Avec Python 3.13 et NumPy déjà installé :
 
 Les tests utilisent de petits vecteurs synthétiques et un vrai socket Unix.
 Ils ne mesurent pas la latence du modèle et n'accèdent à aucune base du wiki.
-L'import du corpus réel, la persistance, le lanceur ONNX et le client PHP
-feront l'objet des étapes suivantes.
+L'import, la persistance et le lanceur ONNX sont décrits ci-dessous.
+Le client PHP reste à développer.
 
 ## Import et démarrage expérimental
 
