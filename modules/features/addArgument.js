@@ -10,7 +10,6 @@
 	const attach = document.getElementById( 'wk-addargument-attach' );
 	const create = document.getElementById( 'wk-addargument-create' );
 	const createWidget = create && create.closest( '.oo-ui-buttonInputWidget' );
-	const createLabel = create && create.querySelector( '.oo-ui-labelElement-label' );
 	const candidateTemplate = document.getElementById( 'wk-addargument-candidate-button' );
 	const reviewed = form.elements.reviewed;
 	const announcement = document.getElementById( 'wk-addargument-announcement' );
@@ -72,16 +71,6 @@
 		}
 		form.dataset.state = state;
 		results.setAttribute( 'aria-busy', String( state === 'searching' ) );
-		if ( createWidget ) {
-			createWidget.classList.toggle( 'oo-ui-flaggedElement-progressive', state !== 'similar' );
-			createWidget.classList.toggle( 'oo-ui-flaggedElement-primary', state !== 'similar' );
-		}
-		if ( createLabel ) {
-			const label = message( state === 'similar' ? 'create' : 'continue' );
-			if ( createLabel.textContent !== label ) {
-				createLabel.textContent = label;
-			}
-		}
 	}
 
 	function status( state ) {

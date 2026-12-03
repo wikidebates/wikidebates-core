@@ -155,11 +155,14 @@ validation and an accessible input label; no skin fork or global JS is needed.
 The title note and separate context box are replaced by one future-tense parent
 banner using the ArgumentRenderer header classes and relation icons. The three
 recommendations remain unchanged. Back returns to the parent. On Vector, the
-normal enabled Continue uses the WikimediaUI primary progressive color and a
-larger desktop target; similar results keep creation secondary. The UI
-shows a single search message only when useful, starts loading feedback when
-the request begins, and labels the normal form handoff Continue (Create a new
-argument when similar candidates are displayed). Short titles can still be
+enabled Continue and Search align at 8rem wide on desktop in both skins;
+both use the 44px large WikimediaUI interaction size, and span the available
+width on mobile. Text buttons have no universal standard width, so reuse the
+existing generous 8rem Continue width. The handoff always uses the localized
+Continue label and native primary progressive OOUI flags, even with similar
+candidates; exact matches still disable it.
+The UI shows a single search message only when useful and starts loading
+feedback when the request begins. Short titles can still be
 searched manually, and the server-side exact and creation checks are unchanged.
 
 The production Vector skin adds horizontal padding and a background to the
@@ -218,6 +221,9 @@ on mobile. The form's existing data-state hides initial guidance once a
 search outcome is displayed and restores it while editing, searching or
 after a failed search. Secondary candidates use regular-weight titles and
 more compact rows, without reducing link contrast, text size or touch targets.
+Reduce vertical padding of both candidate groups by two pixels per side on
+desktop only; use a subtle skin-aware neutral background on pointer hover or
+keyboard focus within a row. Do not turn the row into a separate action.
 No extra script, message or network request is needed. Browser tests assert
 actual spacing and alignment, light/dark colors, state-dependent guidance,
 secondary emphasis, the chevron state and keyboard/pointer interaction. A stale

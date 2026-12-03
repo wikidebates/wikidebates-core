@@ -99,11 +99,42 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				assert.equal( styles[ 1 ][ 0 ], '400', 'Secondary titles use regular weight' );
 				assert.deepEqual( styles[ 1 ].slice( 1, 3 ), styles[ 0 ].slice( 1, 3 ), 'Same link contrast and text size' );
 				assert.ok( parseFloat( styles[ 1 ][ 3 ] ) < parseFloat( styles[ 0 ][ 3 ] ), 'Secondary rows are more compact' );
+				assert.equal( styles[ 1 ][ 3 ], width <= 600 ? '8px' : '6px', 'Only desktop secondary rows are compacted' );
 				assert.deepEqual( styles[ 1 ].slice( 4 ), [ '1', '1' ], 'No opacity reduction' );
 				assert.ok( ( await secondary.locator( 'button' ).boundingBox() ).height >= ( width <= 600 ? 44 : 32 ),
 					'Secondary reuse remains a full-size target' );
 			};
 			await checkHelp();
+			const checkRowHighlight = async ( dark = false ) => {
+				await page.mouse.move( 0, 0 );
+				await firstCandidate.locator( 'a' ).focus();
+				const highlight = dark ? 'rgb(39, 41, 45)' : 'rgb(248, 249, 250)';
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), highlight,
+					'Keyboard focus softly highlights the active row' );
+				await firstCandidate.locator( 'a' ).evaluate( el => el.blur() );
+				await firstCandidate.hover();
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), highlight,
+					'Pointer hover uses the same skin-aware neutral background' );
+				await page.mouse.move( 0, 0 );
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgba(0, 0, 0, 0)',
+					'Unfocused and unhovered rows keep their original transparent background' );
+				assert.equal( await firstCandidate.evaluate( el => getComputedStyle( el ).paddingBlockStart ),
+					width <= 600 ? '10px' : '8px', 'Only desktop rows are compacted' );
+			};
+			const checkActionSize = async () => {
+				const search = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
+				const input = await page.locator( '.wk-addargument__input input' ).boundingBox();
+				const next = await page.locator( '#wk-addargument-create' ).boundingBox();
+				assert.ok( Math.abs( search.width - next.width ) < 1, 'Search and Continue have matching widths' );
+				assert.ok( search.height >= 44 && next.height >= 44 && input.height >= 44, 'Main controls use the large interaction size' );
+				assert.ok( Math.abs( search.width - ( width <= 600 ? input.width : 128 ) ) < 1,
+					'Generous desktop width and full-width mobile controls' );
+				assert.ok( Math.abs( width <= 600 ?
+					search.y - ( input.y + input.height ) :
+					search.x - ( input.x + input.width ) ) < 1, 'Search touches the input' );
+			};
+			await checkRowHighlight();
+			await checkActionSize();
 			const closedChevron = await checkDisclosure();
 			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
 			assert.equal( await summary.isVisible(), true );
@@ -168,6 +199,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await page.addStyleTag( { content: ':root { --background-color-base: #202122; --background-color-neutral-subtle: #27292d; --color-base: #eaecf0; --color-subtle: #c8ccd1; --border-color-subtle: #54595d; --color-progressive: #88a3e8; }' } );
 			assert.equal( await page.locator( '.wk-addargument__form' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(32, 33, 34)' );
 			await checkDisclosure( true );
+			await checkRowHighlight( true );
 			const primary = page.locator( '#wk-addargument-create' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled creation stays neutral' );
 			await page.addStyleTag( { content: ':root { --background-color-progressive: #36c; --border-color-progressive: #36c; --color-inverted-fixed: #fff; }' } );
@@ -175,12 +207,11 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Enabled Vector Continue is blue' );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).color ), 'rgb(255, 255, 255)' );
 			assert.equal( await page.locator( '.wk-addargument__search-row button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)' );
-			if ( width > 600 ) {
-				assert.ok( ( await primary.boundingBox() ).height >= 40, 'Desktop primary action has a larger target' );
-			}
-			await primary.evaluate( el => el.parentElement.classList.remove( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Secondary creation after similar results is neutral' );
-			await primary.evaluate( el => el.parentElement.classList.add( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
+			await checkActionSize();
+			await form.evaluate( el => { el.dataset.state = 'similar'; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary with similar results' );
+			assert.equal( await primary.textContent(), 'Continuer' );
+			assert.equal( await firstCandidate.locator( 'button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Reuse remains a secondary control' );
 			// Exercise Minerva's native title/actions wrappers with the same layout.
 			await page.evaluate( () => {
 				document.body.classList.replace( 'skin-vector-2022', 'skin-minerva' );
@@ -191,8 +222,13 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary on Minerva with similar results' );
+			await primary.evaluate( el => { el.disabled = true; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled Continue remains neutral on Minerva' );
+			await primary.evaluate( el => { el.disabled = false; } );
 			await checkDisclosure( true );
+			await checkActionSize();
+			await checkRowHighlight( true );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
 			await checkSecondary();

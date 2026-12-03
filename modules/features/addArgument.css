@@ -328,6 +328,18 @@
 	border: 1px solid var( --wk-add-border );
 }
 
+/* A quiet highlight identifies the active row without dimming its link
+ * or implying that the whole row is a clickable control. */
+.wk-addargument .wk-addargument__candidate:focus-within {
+	background-color: var( --wk-add-neutral );
+}
+
+@media ( hover: hover ) {
+	.wk-addargument .wk-addargument__candidate:hover {
+		background-color: var( --wk-add-neutral );
+	}
+}
+
 .wk-addargument__candidate-title {
 	flex: 1 1 0;
 	min-width: 0;
@@ -369,36 +381,53 @@
 	border-top: 1px solid var( --wk-add-border );
 }
 
-/* Vector: keep the normal action close to the entry field and align it
- * with Search. In the similar state creation stays secondary to reuse.
- * Do not change Minerva's native controls or any disabled button. */
+/* Match the large WikimediaUI interaction size (44px). Text button
+ * width is normally intrinsic; align these two actions at the existing
+ * generous 8rem width on desktop and full width on narrow screens. */
+.wk-addargument .wk-addargument__search-row .wk-addargument__input > input,
+.wk-addargument .wk-addargument__search-row .wk-addargument__button > button,
+.wk-addargument .wk-addargument__actions .wk-addargument__button > button {
+	min-height: 2.75rem;
+}
+
 @media ( min-width: 601px ) {
 	.skin-vector-2022 .wk-addargument .wk-addargument__actions {
 		margin-top: 0.5rem;
 		padding-top: 0.5rem;
 	}
 
-	.skin-vector-2022 .wk-addargument .wk-addargument__actions .wk-addargument__button > button {
-		min-height: 2.5rem;
-		min-width: 8rem;
+	.wk-addargument .wk-addargument__search-row > .wk-addargument__button,
+	.wk-addargument .wk-addargument__actions > .wk-addargument__button {
+		flex: 0 0 8rem;
+		width: 8rem;
+	}
+
+	/* Save four pixels per row while preserving native button size and
+	 * the existing relative emphasis of the secondary suggestions. */
+	.wk-addargument .wk-addargument__candidate {
+		padding-block: 0.5rem;
+	}
+
+	.wk-addargument .wk-addargument__additional .wk-addargument__candidate {
+		padding-block: 0.375rem;
 	}
 }
 
-/* Explicitly preserve the WikimediaUI primary appearance on Vector even
- * when site button rules also apply. Disabled and secondary states retain
- * their native OOUI appearance, including keyboard focus treatment. */
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
+/* Preserve the native WikimediaUI primary appearance in both skins even
+ * when site button rules also apply. Disabled buttons retain their OOUI
+ * appearance and keyboard focus treatment is unchanged. */
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
 	background-color: var( --background-color-progressive, #36c );
 	border-color: var( --border-color-progressive, #36c );
 	color: var( --color-inverted-fixed, #fff );
 }
 
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
 	background-color: var( --background-color-progressive--hover, #447ff5 );
 	border-color: var( --border-color-progressive--hover, #447ff5 );
 }
 
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
 	background-color: var( --background-color-progressive--active, #2a4b8d );
 	border-color: var( --border-color-progressive--active, #2a4b8d );
 }

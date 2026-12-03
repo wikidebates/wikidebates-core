@@ -5,7 +5,7 @@ const { environment } = require( './fixture.cjs' );
 test( 'debounced search displays explicit identity-bound POST buttons and drops stale results', async ( t ) => {
 	const env = await environment(
 		'<form id="wk-addargument-form"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
-		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled"><button id="wk-addargument-create"><span class="oo-ui-labelElement-label">Continue</span></button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
+		'<input id="wk-addargument-query" name="q"><input name="reviewed"><span class="oo-ui-buttonInputWidget oo-ui-widget-enabled oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create"><span class="oo-ui-labelElement-label">Continue</span></button></span></form><form id="wk-addargument-attach"><input name="q"></form>' +
 		'<div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div>' +
 		'<template id="wk-addargument-candidate-button"><span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-progressive">' +
 		'<button type="button"><span class="oo-ui-labelElement-label">Reuse</span></button></span></template>'
@@ -135,10 +135,11 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( details.querySelector( 'button' ), secondaryButton, 'Expansion does not recreate attachment controls' );
 	assert.equal( requests.length, 4, 'Opening suggestions sends no request' );
 	assert.equal( input.form.dataset.state, 'similar' );
-	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'wikidebates-addargument-create' );
+	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'Continue', 'Similar results do not change the localized handoff label' );
 	assert.equal( results.querySelectorAll( '.wk-addargument__status p' ).length, 1, 'One concise result message' );
 	assert.equal( results.querySelector( 'button' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
-	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), true, 'Continue remains primary' );
+	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-progressive' ), true, 'Continue remains progressive' );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	type( 'An entirely different argument' );
 	assert.equal( results.querySelector( 'details' ), null, 'New input removes the entire old list immediately' );
@@ -147,7 +148,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 		wikidebatesargumentcandidates: { status: 'missing', similar: [], searchAvailable: true }
 	} );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'no-results' );
-	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'wikidebates-addargument-continue' );
+	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'Continue', 'No results do not change the handoff label' );
 	assert.equal( results.querySelector( 'button' ), null );
 	type( 'A failed search query' );
 	fireTimer();

@@ -632,8 +632,6 @@
 			],
 			"messages": [
 				"wikidebates-addargument-searching",
-				"wikidebates-addargument-continue",
-				"wikidebates-addargument-create",
 				"wikidebates-addargument-no-results",
 				"wikidebates-addargument-search-failed",
 				"wikidebates-addargument-exact",

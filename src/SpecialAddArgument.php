@@ -144,9 +144,9 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				Html::element( 'a', [
 					'href' => $parent['title']->getLocalURL(), 'class' => 'wk-addargument__cancel',
 				], $this->msg( 'wikidebates-addargument-cancel' )->text() )
-				. $this->button( $state === 'similar' ? 'create' : 'continue', [
+				. $this->button( 'continue', [
 					'inputId' => 'wk-addargument-create', 'name' => 'intent', 'value' => 'create',
-					'flags' => $state === 'similar' ? [] : [ 'primary', 'progressive' ],
+					'flags' => [ 'primary', 'progressive' ],
 					'disabled' => $result !== null && $result['status'] !== 'missing',
 				] ) );
 		$body = $banner . $notice . Html::rawElement( 'form', [
