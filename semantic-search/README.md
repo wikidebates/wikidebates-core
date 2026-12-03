@@ -1,6 +1,6 @@
 # Recherche sémantique locale — service expérimental
 
-Ce service isolé n'est pas encore appelé par la recherche MediaWiki. Il utilise
+Ce service peut compléter la recherche MediaWiki, sur activation explicite de la configuration. Il utilise
 les matrices et l'encodeur conformes aux benchmarks E5 Base FP32 (révision d128750597153bb5987e10b1c3493a34e5a4502a).
 Ne pas recalculer la matrice existante ni supposer son ordre sans vérifier le
 corpus et le code d'origine. Le NLI est absent de cette première étape.
@@ -18,7 +18,7 @@ Requête de 4096 octets maximum, LF inclus. Aucun port TCP.
 Une fermeture sans réponse, une erreur ou une réponse invalide impose aussi
 le repli lexical côté PHP. Les scores et titres indexés restent internes ;
 le titre indexé permet de rejeter un résultat obsolète après renommage.
-MediaWiki devra vérifier la page courante et les droits de lecture.
+MediaWiki vérifie la page courante et les droits de lecture avant de produire les suggestions.
 
 ## Limites initiales à mesurer
 
@@ -85,14 +85,13 @@ un blocage hors de ces deux opérations. Cron peut relancer start.sh, mais
 aucun cron n'est installé par le code. Ne pas activer avant les tests réels.
 
 Les tests isolés de l'encodeur utilisent un faux modèle ; la commande verify
-ou serve vérifie en plus les témoins issus du modèle réel. Le client de
-recherche MediaWiki n'est pas encore raccordé à ArgumentCandidates.
+ou serve vérifie en plus les témoins issus du modèle réel. Le raccordement à ArgumentCandidates est désactivé par défaut.
 
 ## Benchmark du transport PHP réel
 
 Le service doit déjà répondre sur son socket. Le client
 src/SemanticSearchClient.php est indépendant de MediaWiki : il ne fait
-aucune requête au wiki et n'est pas encore appelé par ArgumentCandidates.
+aucune requête au wiki ; ArgumentCandidates peut l'appeler après la recherche native.
 Le délai par défaut est provisoirement de 150 ms (connexion, écriture et
 lecture cumulées). Aucune relance automatique d'une requête.
 
@@ -203,9 +202,68 @@ interrompre un lot avant sa publication ; l'export suivant corrige aussi
 les courses résiduelles. Ne pas modifier SQLite manuellement pendant que
 le daemon fonctionne.
 
-La fréquence d'export automatique sera choisie après les mesures. Les hooks
-d'actualisation immédiate, la validation MediaWiki des résultats sémantiques
-et le classement hybride restent à développer. Le filtre MediaWiki en temps
-réel reste indispensable pour exclure une page supprimée, renommée ou
-masquée depuis le dernier export. Une reconstruction complète ou migration
-de modèle avec bascule sans interruption reste à traiter.
+Le filtre MediaWiki en temps réel exclut les candidats sémantiques supprimés,
+renommés, masqués ou devenus non admissibles depuis le dernier export.
+Une reconstruction complète ou migration de modèle avec bascule sans
+interruption reste à traiter.
+
+## Mesure réelle de l'export (3 décembre 2026)
+
+| Wiki | Arguments admissibles | Premier export | Export avec cache |
+| --- | ---: | ---: | ---: |
+| FR | 24 080 | 20,474 s | 2,727 s |
+| EN | 6 282 | 4,764 s | 0,737 s |
+
+Durée murale des deux exports : 25,915 s, puis 4,068 s.
+Les 30 616 classifications sont réutilisées lors du second export.
+Comparaison avec SQLite : 30 362 vecteurs inchangés, quatre retraits FR,
+aucun ajout ni renommage. Ce résultat valide les exports en preview,
+pas encore la publication effective ni la reprise après arrêt.
+
+Fréquence initiale proposée après validation de la publication : dix minutes.
+
+    */10 * * * * /bin/sh /home/users/webmaster/wikidebates-semantic/source/semantic-search/export.sh --publish >> /home/users/webmaster/wikidebates-semantic/export.log 2>&1
+
+Ne pas installer ce second cron avant d'avoir examiné les quatre retraits
+et vérifié la réconciliation. Aucun hook de mise à jour immédiate n'est
+nécessaire pour ce premier pilote. Une nouvelle page peut attendre le prochain
+export avant de devenir une suggestion sémantique ; la recherche exacte reste
+immédiate.
+
+## Intégration dans AjouterArgument
+
+La configuration par défaut est inactive. Après validation et déploiement
+de l'extension et du service, définir dans les réglages MediaWiki du wiki
+pilote :
+
+    $wgWikidebatesSemanticSearchSocket = '/home/users/webmaster/wikidebates-semantic/run/search.sock';
+    $wgWikidebatesSemanticSearchTimeoutMs = 150;
+    $wgWikidebatesSemanticSearchMinScore = 0.90;
+
+La valeur false du socket désactive immédiatement les appels au service.
+Les paramètres de seuil et de délai sont provisoires. Ne pas modifier
+ArgumentCreation : ses contrôles exacts et la validation de la sélection
+demeurent inchangés.
+
+Une correspondance exacte, une redirection exacte, un titre occupé ou invalide
+ne déclenchent aucune recherche sémantique. Pour un titre manquant, la recherche
+native reste inchangée. Dix candidats sémantiques au maximum sont demandés,
+puis contrôlés sur la base primaire (identité, titre courant, type, visibilité
+de la révision, droit de lecture, absence de redirection et exclusion du parent).
+Le classement fusionne au plus cinq résultats, en alternant les deux sources,
+avec priorité au premier candidat sémantique. Les identifiants de pages
+dédupliquent les résultats. Les scores restent internes.
+En cas de panne ou de surcharge du service, les résultats lexicaux sont conservés.
+Les résultats incomplets ne sont pas mémorisés dans le cache JavaScript ;
+le cache des réponses réussies expire après 60 secondes.
+
+Tests PHP autonomes (avec les extensions mbstring et intl utilisées par
+MediaWiki) :
+
+    php tests/semanticCandidates.php
+
+Les tests emploient des doubles MediaWiki et du client ; ils ne sollicitent
+ni le service réel ni une base du wiki. Le classement a également été vérifié
+sur 10 000 combinaisons pseudo-aléatoires en PHP 8.4.24. Le seuil, la pertinence
+du classement et la latence du moteur hybride réel restent à évaluer sur
+le corpus de reformulations de benchmark avant activation.
