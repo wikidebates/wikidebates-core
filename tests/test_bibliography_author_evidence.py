@@ -45,6 +45,15 @@ class EvidenceTests(unittest.TestCase):
 		]</script></head>"""
 		self.assertEqual([], collector.metadata(html))
 
+	def test_local_author_graph_reference(self):
+		html = """<head><script type="application/ld+json">{"@graph":[
+			{"@type":"Person","@id":"#person","name":"Ada Test"},
+			{"@type":"NewsArticle","headline":"Title","author":{"@id":"#person"}}
+		]}</script></head>"""
+		self.assertEqual("Ada Test", collector.metadata(html)[0]["authors"])
+		conflict = html.replace('{"@type":"NewsArticle"', '{"@type":"Person","@id":"#person","name":"Wrong"}, {"@type":"NewsArticle"')
+		self.assertEqual([], collector.metadata(conflict))
+
 	def test_generic_byline_is_review_only(self):
 		html = """<head><meta property="og:type" content="article">
 		<meta property="og:title" content="Title">
@@ -100,6 +109,24 @@ class EvidenceTests(unittest.TestCase):
 				self.assertEqual(one, two)
 				self.assertEqual(1, fetch.call_count)
 			self.assertNotIn("SECRET", next(Path(work).glob("*.json")).read_text())
+
+	def test_http_transport_with_complete_response(self):
+		# Use a socket pair; never open a network connection in CI.
+		client, server = socket.socketpair()
+		server.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 3\r\n\r\nabc")
+		try:
+			parsed, host, port = collector.parse_public_url("http://example.test/a")
+			with patch.object(collector, "public_addresses", return_value=["8.8.8.8"]), patch.object(
+				socket, "create_connection", return_value=client
+			):
+				status, _, body, kind = collector.PublicFetcher._request(
+					"http://example.test/a", parsed, host, port, 100, "text/html"
+				)
+			self.assertEqual((200, b"abc", "text/html"), (status, body, kind))
+			self.assertIn(b"GET /a HTTP/1.1", server.recv(4096))
+		finally:
+			client.close()
+			server.close()
 
 	def test_charset(self):
 		self.assertEqual("é", collector.decode_html(b"\xe9", "text/html; charset=iso-8859-1"))

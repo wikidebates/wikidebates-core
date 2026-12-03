@@ -429,3 +429,124 @@ reconstruites avant écriture. Les plans ordinaires continuent à interdire
 les reclassements, et la normalisation clavier ne peut pas être combinée
 avec ce type de plan. Une nouvelle revue est nécessaire pour rebaser un
 plan de structure sur un autre export.
+
+## 12. Enrichissement des auteurs et paramètres vides par lots FR/EN
+
+Le reclassement retire maintenant le paramètre article devenu inutile au
+lieu d'écrire article=. ExportBibliography compte également les occurrences
+et les paramètres bibliographiques littéralement vides. Les champs absents
+ne sont pas comptés. Un nouvel export est nécessaire, car l'empreinte
+bibliographique d'une occurrence ne distingue pas un champ vide d'un champ
+absent.
+
+PrepareBibliographyEnrichment compare les deux exports complets ensemble.
+Un nom d'auteur est proposé seulement si une attribution est unique parmi
+les variantes compatibles du titre et si au moins un donneur possède des
+ancrages exacts : titre et URL documentaire, ou titre d'article, publication
+et jour de publication, ou titre d'ouvrage, éditeur et date. Une URL
+partagée par des titres différents n'est pas un ancrage documentaire.
+Une différence de précision de date ou d'orthographe peut empêcher une
+proposition forte. Les concurrents, les titres courts, les URL de
+collection et les valeurs génériques sont signalés pour examen. Le
+script ne cherche pas à identifier un auteur absent avec le seul nom
+de son éditeur. Les références déjà attribuées ne sont pas modifiées.
+
+Le rapport authors-review.json ne contient pas les IDs de pages ni
+de révisions ; il contient les métadonnées publiques, les propositions
+et leurs concurrents. Un plan distinct "bibliography-enrichment-plan"
+permet uniquement de remplir authors lorsqu'il est absent, avec une
+preuve interne (wiki et empreinte des donneurs) ou externe (URL et note
+éditoriale). Il peut aussi activer remove_empty_metadata. Dans ce cas
+seuls les paramètres de la liste des métadonnées bibliographiques dont
+la valeur est littéralement vide sont supprimés. Les champs non
+bibliographiques, citations, avertissements, localisateurs, liens non
+vides et structures ambiguës sont préservés. Un champ vide dans une
+structure non éditable est compté séparément, sans être nettoyé.
+Le nettoyage seul conserve la même empreinte bibliographique ; les
+nombres d'occurrences réellement modifiées sont validés séparément des
+occurrences correspondant à l'identité. Le writer réextrait toutes les
+références après réécriture, vérifie les empreintes des pages et crée
+des révisions normales. Il refuse les plans mélangeant les autres
+types de corrections avec l'enrichissement. Les anciens plans et
+exports restent utilisables pour les opérations ordinaires ; une
+ancienne simulation de reclassement qui vidait article doit être refaite.
+
+Après déploiement, depuis la racine MediaWiki :
+
+```sh
+umask 077
+work=$(mktemp -d "$HOME/wd-bibliography-enrichment.XXXXXX")
+for wiki in fr en; do
+	php maintenance/run.php Wikidebates:ExportBibliography \
+		--wiki="$wiki" --output="$work/$wiki-export.json" \
+		> "$work/$wiki-export.log" || exit 1
+done
+src=extensions/Wikidebates/maintenance
+php "$src/PrepareBibliographyEnrichment.php" \
+	"$work/fr-export.json" "$work/en-export.json" "$work/internal"
+printf '%s\n' "$work"
+```
+
+### Collecte facultative des signatures explicites des documents liés
+
+Le collecteur Python 3 (bibliothèque standard, sans clé API) traite
+toutes les URL distinctes des références sans proposition interne.
+Il extrait les listes d'auteurs explicites des métadonnées JSON-LD et
+Highwire (citation_author), ainsi que des indices OpenGraph de moindre
+confiance. Il ne lit pas le texte de la citation, n'infère pas d'auteur
+à partir du nom de domaine et n'utilise pas le publisher comme author.
+Il ne renvoie que des métadonnées, jamais le contenu HTML brut.
+
+L'option explicite --fetch-public-metadata autorise les requêtes vers
+les documents publics. Les adresses privées/réservées, les ports
+non standard, les identifiants dans les URL, les redirections non
+validées, les réponses trop grandes, les formats non HTML et les
+restrictions robots sont refusés. Les sockets utilisent les adresses
+DNS vérifiées et TLS valide le nom du serveur. Aucun cookie, proxy,
+identifiant ni contournement de blocage/abonnement. Au plus quatre
+requêtes concurrentes par défaut, une requête à la fois par hôte
+avec une seconde de délai après chaque réponse ; un 429 bloque l'hôte
+pour cette exécution. Les résultats, y compris les refus, sont mis
+en cache par URL dans un sous-répertoire privé pour reprendre un lot
+interrompu. Pour retenter les refus ultérieurement, utiliser un nouveau
+fichier de sortie et cache. Les PDF, pages sans métadonnées, documents
+sans lien et documents inaccessibles devront être vérifiés autrement.
+
+```sh
+python3 "$src/CollectBibliographyAuthorEvidence.py" \
+	"$work/internal/authors-review.json" "$work/evidence.json" \
+	--fetch-public-metadata --workers 4
+
+php "$src/PrepareBibliographyEnrichment.php" \
+	"$work/fr-export.json" "$work/en-export.json" "$work/final" \
+	"$work/evidence.json"
+
+for wiki in fr en; do
+	php maintenance/run.php Wikidebates:PreviewBibliographyCorrections \
+		--wiki="$wiki" --snapshot="$work/$wiki-export.json" \
+		--plan="$work/final/$wiki-plan.json" \
+		--output="$work/final/$wiki-preview.json" || exit 1
+	sha256sum "$work/final/$wiki-preview.json"
+done
+```
+
+Sans collecte externe, simuler les plans du répertoire internal.
+Le préparateur vérifie les empreintes exactes des deux exports,
+l'URL initiale, le titre du document et les contradictions avec les
+métadonnées et les auteurs du corpus. Seules les signatures structurées
+concordantes peuvent devenir des propositions externes. Le nom d'auteur
+reste celui explicitement crédité, avec les substitutions clavier déjà
+approuvées ; les auteurs multiples sont séparés par des virgules. Les
+signatures contradictoires, les titres incomplets et les simples
+métadonnées de page restent à examiner. La collecte n'est pas une
+preuve que chaque attribution publiée est exacte.
+
+Transmettre authors-review.json (internal ou final) et les résumés
+de simulation pour validation éditoriale ; conserver les exports,
+plans et previews localement. Aucune page n'est modifiée par ces
+commandes. Après approbation explicite du SHA-256 de chaque simulation,
+utiliser ApplyBibliographyCorrections par lots d'au plus 500 pages,
+avec un nouveau journal et le curseur resume_after à chaque lot.
+Ne jamais réutiliser une approbation après un nouvel export ou une
+modification du plan. Une tâche réseau n'est pas ajoutée au cron ni
+au traitement des requêtes MediaWiki.

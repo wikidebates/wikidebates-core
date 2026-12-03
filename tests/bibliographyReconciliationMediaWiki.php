@@ -321,6 +321,74 @@ try {
 	}
 	echo "OK: $language ({$db->getType()}) explicit structure plan, exact preview and native save with refreshed index\n";
 
+	// Cleanup-only rules keep the metadata hash but create a new revision.
+	// An author-only plan can also remove other empty bibliography fields.
+	$authorName = $language === 'fr' ? 'auteurs' : 'authors';
+	$authorSource = str_replace(
+		[ $authorName . '=E. Durkheim', $workName . '=Le Suicide', 'date=1960' ],
+		[ $authorName . '=', $workName . '=Fixture authorless book', 'date=1960|article=|volume=' ],
+		$source
+	);
+	$authorExpected = str_replace(
+		[ $authorName . '=|', '|article=|volume=' ],
+		[ $authorName . '=Ada Test|', '' ],
+		$authorSource
+	);
+	$cleanupSource = str_replace( $workName . '=Le Suicide', $workName . '=Fixture empty book|article= |volume=', $source );
+	$cleanupExpected = str_replace( '|article= |volume=', '', $cleanupSource );
+	$authorRevision = $save( 'WD reconciliation missing authors', $authorSource );
+	$cleanupRevision = $save( 'WD reconciliation empty metadata', $cleanupSource );
+	$enrichExport = new ExportBibliography();
+	$enrichExport->setOption( 'output', $work . '/enrich-export.json' );
+	$enrichExport->execute();
+	$enrichInput = Reconciliation::readJson( $work . '/enrich-export.json' );
+	$authorHash = ReferenceExtractor::extract( $authorSource, $language )[0]['hash'];
+	$cleanupHash = ReferenceExtractor::extract( $cleanupSource, $language )[0]['hash'];
+	Reconciliation::writeJson( $work . '/enrich-plan.json', [
+		'version' => 1, 'type' => Reconciliation::ENRICHMENT_PLAN,
+		'wiki' => $enrichInput['data']['wiki'], 'snapshot_sha256' => $enrichInput['sha256'],
+		'remove_empty_metadata' => true,
+		'corrections' => [ [
+			'from' => $authorHash, 'authors' => 'Ada Test', 'reason' => 'Reviewed original byline',
+			'evidence' => [ 'kind' => 'external', 'url' => 'https://example.test/book', 'note' => 'Fixture byline' ],
+			'pages' => [ (int)$authorRevision->getPageId() ],
+		] ],
+	] );
+	$enrichPreview = new PreviewBibliographyCorrections();
+	$enrichPreview->setOption( 'snapshot', $work . '/enrich-export.json' );
+	$enrichPreview->setOption( 'plan', $work . '/enrich-plan.json' );
+	$enrichPreview->setOption( 'output', $work . '/enrich-preview.json' );
+	$enrichPreview->execute();
+	$enrichApproval = Reconciliation::readJson( $work . '/enrich-preview.json' );
+	$enrichPages = array_column( $enrichApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $authorRevision, $authorExpected ], [ $cleanupRevision, $cleanupExpected ] ] as [ $rev, $expected ] ) {
+		$row = $enrichPages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Enrichment and cleanup preview ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact author and empty metadata preview' );
+	}
+	$writer = $apply( 'enrich', true, $enrichApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/enrich-export.json' );
+	$writer->setOption( 'plan', $work . '/enrich-plan.json' );
+	$writer->setOption( 'preview', $work . '/enrich-preview.json' );
+	$writer->execute();
+	$enrichEvents = $journal( 'enrich' );
+	check( $enrichEvents[array_key_last( $enrichEvents )]['saved'] >= 2, 'Both bulk enrichment fixtures saved' );
+	foreach ( [ [ $authorRevision, $authorExpected ], [ $cleanupRevision, $cleanupExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact author/cleanup bytes persisted' );
+		$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
+			->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $rev->getPageId() ] )
+			->caller( __METHOD__ )->fetchRow();
+		same( ReferenceExtractor::extract( $expected, $language )[0]['hash'], $indexed->wbr_hash,
+			'Enrichment index hash matches the saved metadata' );
+		same( (int)$current->getId(), (int)$indexed->wbr_revision, 'Cleanup-only revision refreshes index provenance' );
+	}
+	same( $cleanupHash, ReferenceExtractor::extract( $cleanupExpected, $language )[0]['hash'],
+		'Deleting empty metadata does not change exact bibliographic identity' );
+	echo "OK: $language ({$db->getType()}) bulk author enrichment and empty parameter cleanup through native preview and save\n";
+
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {
 		unlink( $file );

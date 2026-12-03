@@ -171,7 +171,7 @@ class PublicFetcher:
 					raise Unavailable("invalid_content_length") from error
 			chunks = []
 			size = 0
-			while True:
+			while not response.isclosed():
 				sock.settimeout(remaining())
 				chunk = response.read1(min(65536, limit + 1 - size))
 				if not chunk:
@@ -197,9 +197,19 @@ class PublicFetcher:
 				host_header = f"[{host}]" if ":" in host else host
 				robot_url = f"{parsed.scheme}://{host_header}/robots.txt"
 				try:
-					status, _, content, _ = self.request(
-						robot_url, limit=MAX_ROBOTS, accept="text/plain, text/html"
-					)
+					for _ in range(MAX_REDIRECTS + 1):
+						status, location, content, _ = self.request(
+							robot_url, limit=MAX_ROBOTS, accept="text/plain, text/html"
+						)
+						if status not in (301, 302, 303, 307, 308):
+							break
+						if not location:
+							raise Unavailable("invalid_robots_redirect")
+						target = urljoin(robot_url, location)
+						next_parsed, _, _ = parse_public_url(target)
+						if urlsplit(robot_url).scheme == "https" and next_parsed.scheme != "https":
+							raise Unavailable("insecure_robots_redirect")
+						robot_url = target
 					if status == 404 or status == 410:
 						self.robots[origin] = True
 					elif status == 200:
@@ -207,8 +217,8 @@ class PublicFetcher:
 						policy.parse(content.decode("utf-8", "replace").splitlines())
 						self.robots[origin] = policy
 					else:
-						# A redirected, unavailable or forbidden policy is
-						# not permission to crawl. Fail closed.
+						# An unresolved redirect, unavailable or forbidden
+						# policy is not permission to crawl. Fail closed.
 						self.robots[origin] = False
 				except Unavailable:
 					self.robots[origin] = False
@@ -290,11 +300,15 @@ def schema_type(node):
 	}
 
 
-def name_of(value):
+def name_of(value, ids=None):
 	if isinstance(value, str):
 		return clean_string(value)
 	if not isinstance(value, dict):
 		return ""
+	if ids is not None and not value.get("name") and isinstance(value.get("@id"), str):
+		resolved = ids.get(value["@id"])
+		if resolved is not None:
+			value = resolved
 	types = schema_type(value)
 	if types and not types.intersection({"Person", "Organization", "Corporation",
 		"NewsMediaOrganization", "EducationalOrganization", "GovernmentOrganization"}):
@@ -306,14 +320,14 @@ def name_of(value):
 	)
 
 
-def author_value(value):
+def author_value(value, ids=None):
 	if not isinstance(value, list):
 		value = [value]
 	if not value or len(value) > 128:
 		return ""
 	names = []
 	for item in value:
-		name = name_of(item)
+		name = name_of(item, ids)
 		if not name or re.search(r"(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|//)", name, re.I):
 			# Never silently truncate a partially parsed author list.
 			return ""
@@ -421,12 +435,31 @@ def metadata(html):
 			if row not in candidates:
 				candidates.append(row)
 
+	# Resolve explicit local graph references only; never fetch @id or
+	# infer an author from the graph's unrelated site/owner nodes.
+	ids = {}
+	conflicting = set()
+	for root in parser.jsonld:
+		nodes = root if isinstance(root, list) else (
+			root.get("@graph", [root]) if isinstance(root, dict) else []
+		)
+		if not isinstance(nodes, list):
+			continue
+		for node in nodes[:128]:
+			if not isinstance(node, dict) or not isinstance(node.get("@id"), str) or not name_of(node):
+				continue
+			key = node["@id"]
+			if key in ids and name_of(ids[key]) != name_of(node):
+				conflicting.add(key)
+			ids[key] = node
+	for key in conflicting:
+		ids.pop(key, None)
 	for root in parser.jsonld:
 		for node in document_nodes(root):
 			append(
 				"jsonld", node.get("headline") or node.get("name"),
-				author_value(node.get("author")), publication_of(node),
-				iso_date(node.get("datePublished")), name_of(node.get("publisher")),
+				author_value(node.get("author"), ids), publication_of(node),
+				iso_date(node.get("datePublished")), name_of(node.get("publisher"), ids),
 				",".join(sorted(schema_type(node) & DOCUMENT_TYPES))
 			)
 
@@ -483,6 +516,9 @@ def collect_one(url, fetcher, cache_dir):
 	# Cache parsed evidence only, not the publication's HTML. Keep failures
 	# too, to resume the same batch without hammering blocked sites.
 	temporary = cache.with_suffix(".tmp")
+	# A previous interrupted run may have left an incomplete temp file.
+	# It is never treated as evidence. Use an exclusive per-attempt name.
+	temporary = temporary.with_name(temporary.name + "." + str(os.getpid()))
 	with temporary.open("x", encoding="utf-8") as handle:
 		json.dump(result, handle, ensure_ascii=False, allow_nan=False)
 		handle.write("\n")
