@@ -19,6 +19,7 @@ from pathlib import Path
 from encoder import Encoder, verify_encoder
 from index import MODEL_REVISION
 from server import run
+from reconcile import Reconciler
 from storage import load_indexes
 
 MAX_RESPONSE = 65536
@@ -65,7 +66,7 @@ def load(database, snapshot):
 def guarded(seconds, callback, *args):
 	# Only the standalone Unix daemon uses this process-wide alarm. A single
 	# inference is allowed at a time; the kernel terminates a stuck process
-	# even when native code cannot return to Python. No writes in this daemon.
+	# even when native code cannot return to Python. No writes during inference.
 	signal.alarm(seconds)
 	try:
 		return callback(*args)
@@ -98,7 +99,8 @@ def main():
 	try:
 		if args.command == 'serve':
 			signal.signal(signal.SIGALRM, signal.SIG_DFL)
-			started = run(runtime, lambda: load_daemon(database, args.snapshot))
+			reconciler = Reconciler(database, args.base / 'state/manifests')
+			started = run(runtime, lambda: load_daemon(database, args.snapshot), reconciler.run)
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
