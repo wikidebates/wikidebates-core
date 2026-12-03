@@ -458,7 +458,7 @@ try {
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
 			'Server-side exact status is visible without JavaScript: ' . $skinName );
 		ensure( $xpath->query( '//label[@for="wk-addargument-query"][contains(@class,"wk-addargument__sr-only")]' )->length === 1 &&
-			$xpath->query( '//input[@id="wk-addargument-query"][@aria-describedby="wk-addargument-help"][@required]' )->length === 1 &&
+			$xpath->query( '//input[@id="wk-addargument-query"][@required][not(@aria-describedby="wk-addargument-help")]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-form"]//*[contains(@class,"oo-ui-indicator-required")]' )->length === 0,
 			'Required search input keeps its accessible name without a visible duplicate label or asterisk: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-announcement"][@role="status"][contains(@class,"wk-addargument__sr-only")]' )->length === 1,
@@ -480,10 +480,15 @@ try {
 		ensure( $back !== null && $back->textContent === ( $lang === 'fr' ? 'Retour' : 'Back' ) &&
 			$back->getAttribute( 'href' ) === $xpath->query( './/a', $banner )->item( 0 )->getAttribute( 'href' ),
 			'Back returns to the parent: ' . $skinName );
-		$help = $xpath->query( '//*[@id="wk-addargument-help"]' );
-		ensure( $help->length === 1 && $help->item( 0 )->textContent === ( $lang === 'fr' ?
-			'Des arguments similaires vous seront proposés pendant la saisie.' : 'Similar arguments will be suggested as you type.' ),
-			'One concise localized help message: ' . $skinName );
+		ensure( $xpath->query( '//*[@id="wk-addargument-help" or @class="wk-addargument__help"]' )->length === 0,
+			'Redundant help is absent from the result page: ' . $skinName );
+		$idlePage = request( $entry + [ 'useskin' => $skinName ], $mobile, $editor );
+		$idleXpath = document( $idlePage['body'] );
+		ensure( $idlePage['status'] === 200 &&
+			$idleXpath->query( '//*[@id="wk-addargument-form"][@data-state="idle"]' )->length === 1 &&
+			$idleXpath->query( '//*[@id="wk-addargument-help" or @class="wk-addargument__help"]' )->length === 0 &&
+			$idleXpath->query( '//input[@id="wk-addargument-query"][@required][not(@aria-describedby="wk-addargument-help")]' )->length === 1,
+			'Initial form also omits redundant help without leaving an invalid accessible description: ' . $skinName );
 		ensure( $xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-title"]' )->length === 1 &&
 			$xpath->query( '//*[@id="wk-addargument-results"]//*[@class="wk-addargument__status-detail"]' )->length === 0,
 			'Server-side search status has no redundant second paragraph: ' . $skinName );

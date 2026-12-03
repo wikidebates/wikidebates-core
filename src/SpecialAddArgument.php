@@ -130,8 +130,6 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__search-row' ],
 				$this->titleInput( $query )
 				. $this->button( 'search' ) )
-			. Html::element( 'p', [ 'id' => 'wk-addargument-help', 'class' => 'wk-addargument__help' ],
-				$this->msg( 'wikidebates-addargument-suggestions-help' )->text() )
 			. Html::element( 'div', [
 				'id' => 'wk-addargument-announcement', 'class' => 'wk-addargument__sr-only',
 				'role' => 'status', 'aria-atomic' => 'true',
@@ -171,20 +169,14 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$out->addModules( 'ext.wikidebates.addArgument' );
 	}
 
-	/** Native OOUI input, retaining the HTML input's accessible description. */
+	/** Native OOUI input with the associated form label. */
 	private function titleInput( string $query ): string {
-		$input = new class( [
+		$input = new \OOUI\TextInputWidget( [
 			'classes' => [ 'wk-addargument__input' ],
 			'inputId' => 'wk-addargument-query', 'name' => 'q', 'value' => $query,
 			'maxLength' => 255, 'required' => true, 'indicatorElement' => null, 'autocomplete' => false,
 			'placeholder' => $this->msg( 'wikidebates-addargument-placeholder' )->text(),
-		] ) extends \OOUI\TextInputWidget {
-			protected function getInputElement( $config ) {
-				return parent::getInputElement( $config )->setAttributes( [
-					'aria-describedby' => 'wk-addargument-help',
-				] );
-			}
-		};
+		] );
 		return (string)$input;
 	}
 

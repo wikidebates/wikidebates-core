@@ -382,3 +382,74 @@ pour établir les opérations effectivement effectuées et la relance.
 Les seuils par langue sont intégrés dans le code, mais le socket reste
 désactivé par défaut. Les nouveaux tests de seuil et de revue doivent
 être exécutés avant fusion. Aucun déploiement web n'est effectué ici.
+
+## Observabilité locale et mesure préalable d'un cache
+
+La commande privée `metrics` du socket version 1 retourne uniquement des
+compteurs cumulés en RAM, séparés par wiki, et des histogrammes de durée.
+La commande `health` et les réponses `search` ne changent pas.
+Aucun titre, score, identifiant de page, utilisateur ou adresse IP ne figure
+dans les nouvelles métriques. Aucun relevé n'est écrit automatiquement.
+Les compteurs sont réinitialisés à chaque redémarrage du daemon.
+
+Les statuts `ok`, `busy`, `timeout` et `internal_error` concernent les
+recherches valides traitées par dispatch. Un ok signifie que la réponse
+a été construite, pas qu'elle a été reçue par PHP. Les refus avant lecture
+du wiki (connection_busy), erreurs de protocole et échecs de transport
+sont comptabilisés séparément ; les événements transport ne sont pas
+mutuellement exclusifs. Les refus liés au verrou d'inférence peuvent
+aussi survenir pendant la réconciliation. Les mesures d'encodage et de
+scan couvrent les étapes terminées, hors réconciliation. Les percentiles
+sont des bornes de classes, pas des observations individuelles.
+
+Le taux de réussite Python n'est pas le taux de réussite HTTP ou PHP :
+un socket absent, une connexion refusée, un délai PHP plus court, le
+filtre MediaWiki et le cache du navigateur restent hors de ce périmètre.
+
+La simulation facultative est activée au démarrage uniquement par
+`WD_SEMANTIC_SHADOW_CACHE=1`. Elle utilise une empreinte HMAC-SHA256 du
+titre exact avec une clé aléatoire propre au processus, jamais exportée.
+Au plus 1024 empreintes par wiki, avec une validité fixe de 300 secondes
+et éviction FIFO. Seuls les succès peuplent le cache simulé ; les entrées
+expirées sont éliminées lors des accès/relevés suivants. Les hits ne
+prolongent pas leur validité. Les empreintes restent des données
+dérivées de requêtes, et non une anonymisation garantie ; le mode est
+désactivé par défaut. Aucune empreinte n'est journalisée ni persistée.
+Toutes les recherches continuent à calculer leur embedding comme avant.
+Le taux de hits et les busy_hits estiment uniquement une réutilisation
+possible, sans démontrer le gain réel d'un futur cache.
+
+Tests isolés :
+
+    cd semantic-search
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v test_observability
+
+Huit tests ciblés exécutés localement sous Python 3.13.5 avec les blobs
+Git vérifiés : compteurs, limites, expiration, concurrence, comparaison
+de relevés, vrai socket Unix et erreurs. Ils emploient un encodeur
+synthétique, pas ONNX. Un microbenchmark séquentiel des fonctions
+begin/finish seules (5 x 100 000 appels, titres synthétiques) donne
+environ 1,23 microseconde sans simulation et 3,74 avec. Ces chiffres
+ne remplacent pas un benchmark complet du daemon sur le serveur.
+
+Après validation et déploiement explicite de la nouvelle version du
+daemon, deux relevés privés peuvent être comparés :
+
+    umask 077
+    python service.py metrics > /path/to/private/before.json
+    # Après une période d'utilisation normale, sans benchmark de charge.
+    python service.py metrics > /path/to/private/after.json
+    python metrics_delta.py /path/to/private/before.json /path/to/private/after.json
+
+Le comparateur refuse les relevés provenant de processus différents
+ou dans le mauvais ordre. Les requêtes CLI de recherche entrent dans
+les statistiques ; les commandes metrics/health ne sont pas comptées
+comme recherches. Les résultats se rapportent aux requêtes qui
+atteignent réellement le service, donc après le cache JavaScript.
+Ne pas conclure sur un taux de réutilisation calculé sur trop peu
+de requêtes ou sur des répétitions artificielles de benchmark.
+
+Aucun changement des seuils E5, de la partition PHP, de la limite
+de concurrence, de l'index, ni intégration NLI. L'activation éventuelle
+d'un véritable cache de vecteurs exige une nouvelle décision et des
+tests de performance, de cohérence et de confidentialité.

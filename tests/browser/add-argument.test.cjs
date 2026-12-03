@@ -28,7 +28,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<li>Préférez les <b>formulations courtes et compréhensibles de tous</b>.</li></ol></div>' +
 				'<label class="wk-addargument__sr-only" for="query">Titre de l’argument</label>' +
 				'<div class="wk-addargument__search-row"><div class="oo-ui-textInputWidget wk-addargument__input"><input class="oo-ui-inputWidget-input" id="query" type="text"></div>' +
-				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div><p class="wk-addargument__help">Suggestions automatiques.</p>' +
+				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button class="oo-ui-buttonElement-button">Rechercher</button></span></div>' +
 				'<div id="wk-addargument-announcement" class="wk-addargument__sr-only" role="status" aria-atomic="true">Un argument porte déjà ce titre.</div>' +
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
@@ -75,15 +75,31 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 					'Disclosure uses skin tokens for a distinct, readable control' );
 				return style[4];
 			};
-			const help = page.locator( '.wk-addargument__help' );
 			const form = page.locator( '.wk-addargument__form' );
-			const checkHelp = async () => {
-				for ( const state of [ 'idle', 'searching', 'search-failed', 'similar', 'exact', 'no-results', 'self', 'occupied', 'invalid-title', 'idle' ] ) {
-					await form.evaluate( ( el, value ) => { el.dataset.state = value; }, state );
-					assert.equal( await help.isVisible(), [ 'idle', 'searching', 'search-failed' ].includes( state ),
-						'Initial guidance visibility follows form state: ' + state );
-				}
-				await form.evaluate( el => { el.dataset.state = 'exact'; } );
+			const results = page.locator( '.wk-addargument__results' );
+			const actions = page.locator( '.wk-addargument__actions' );
+			const checkActionSpacing = async () => {
+				const previous = await results.isVisible() ? results : page.locator( '.wk-addargument__search-row' );
+				const [ end, navigation ] = await Promise.all( [ previous.boundingBox(), actions.boundingBox() ] );
+				assert.ok( Math.abs( navigation.y - ( end.y + end.height ) - 16 ) < 1,
+					'Only a 16px gap separates the navigation actions from the search/results' );
+				assert.deepEqual( await actions.evaluate( el => {
+					const css = getComputedStyle( el );
+					return [ css.borderTopWidth, css.paddingTop ];
+				} ), [ '0px', '0px' ], 'No separator or extra padding above navigation' );
+			};
+			const checkIdleSpacing = async () => {
+				const html = await results.evaluate( el => {
+					const saved = el.innerHTML;
+					el.replaceChildren();
+					return saved;
+				} );
+				const state = await form.getAttribute( 'data-state' );
+				await form.evaluate( el => { el.dataset.state = 'idle'; } );
+				assert.equal( await results.isVisible(), false, 'Empty results do not reserve space' );
+				await checkActionSpacing();
+				await results.evaluate( ( el, saved ) => { el.innerHTML = saved; }, html );
+				await form.evaluate( ( el, value ) => { el.dataset.state = value; }, state );
 			};
 			const checkSecondary = async () => {
 				const primaryTitle = firstCandidate.locator( '.wk-addargument__candidate-title' );
@@ -104,7 +120,8 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				assert.ok( ( await secondary.locator( 'button' ).boundingBox() ).height >= ( width <= 600 ? 44 : 32 ),
 					'Secondary reuse remains a full-size target' );
 			};
-			await checkHelp();
+			await checkActionSpacing();
+			await checkIdleSpacing();
 			const checkRowHighlight = async ( dark = false ) => {
 				await page.mouse.move( 0, 0 );
 				await firstCandidate.locator( 'a' ).focus();
@@ -142,11 +159,13 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
 			await checkSecondary();
+			await checkActionSpacing();
 			assert.notEqual( await summary.evaluate( el => getComputedStyle( el, '::before' ).transform ),
 				closedChevron, 'Chevron indicates the expanded state' );
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
 			await page.keyboard.press( 'Enter' );
 			assert.equal( await secondary.isVisible(), false, 'Native summary closes by keyboard' );
+			await checkActionSpacing();
 			const metrics = await page.evaluate( () => {
 				const rect = selector => document.querySelector( selector ).getBoundingClientRect();
 				return {
@@ -232,7 +251,7 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
 			await checkSecondary();
-			await checkHelp();
+			await checkActionSpacing();
 			const minervaSearch = await page.locator( '.wk-addargument__search-row button' ).boundingBox();
 			const minervaInput = await page.locator( '.wk-addargument__input input' ).boundingBox();
 			assert.ok( Math.abs( width <= 600 ?
@@ -242,6 +261,8 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), false );
+			await checkActionSpacing();
+			await checkIdleSpacing();
 			const minervaHeading = await page.locator( '#firstHeading' ).boundingBox();
 			assert.ok( Math.abs( minervaHeading.x - metrics.panel.left ) < 1 );
 			assert.ok( Math.abs( minervaHeading.width - metrics.panel.width ) < 1 );

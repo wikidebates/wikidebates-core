@@ -87,6 +87,7 @@ def main():
 	sub.add_parser('serve')
 	sub.add_parser('verify')
 	sub.add_parser('health')
+	sub.add_parser('metrics')
 	search = sub.add_parser('search')
 	search.add_argument('wiki', choices=['fr', 'en'])
 	search.add_argument('title')
@@ -100,7 +101,8 @@ def main():
 		if args.command == 'serve':
 			signal.signal(signal.SIGALRM, signal.SIG_DFL)
 			reconciler = Reconciler(database, args.base / 'state/manifests')
-			started = run(runtime, lambda: load_daemon(database, args.snapshot), reconciler.run)
+			started = run(runtime, lambda: load_daemon(database, args.snapshot), reconciler.run,
+					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1')
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
