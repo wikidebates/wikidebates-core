@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from index import DIMENSION, WIKIS, Index
-from storage import private_directory, persist_changes
+from storage import private_directory, persist_changes, load_titles
 
 MAX_MANIFEST = 32 * 1024 * 1024
 MAX_PAGES = 100000
@@ -75,17 +75,20 @@ def publish(directory, wiki, raw, allow_large_removal=False):
 
 
 def read_manifest(path, wiki):
-	with path.open('rb') as stream:
+	with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
 		info = os.fstat(stream.fileno())
 		if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
 			raise ValueError('manifest is not private')
 		raw = stream.read(MAX_MANIFEST + 1)
 	titles, allow = decode_manifest(raw, wiki)
-	return hashlib.sha256(raw).digest(), titles, allow
+	return hashlib.sha256(raw).digest(), titles, allow, file_stamp(info)
 
 
-def plan(index, titles, allow_large_removal=False):
-	old = {int(i): t for i, t in zip(index.ids, index.titles, strict=True)}
+def file_stamp(info):
+	return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def plan_titles(old, titles, allow_large_removal=False):
 	removed = sorted(old.keys() - titles.keys())
 	# Protect against wrong-wiki, empty or accidentally truncated exports.
 	if removed and not allow_large_removal and (
@@ -94,6 +97,11 @@ def plan(index, titles, allow_large_removal=False):
 		raise ValueError('large removal requires explicit authorization')
 	changed = sorted(i for i, title in titles.items() if old.get(i) != title)
 	return removed, changed
+
+
+def plan(index, titles, allow_large_removal=False):
+	old = {int(i): t for i, t in zip(index.ids, index.titles, strict=True)}
+	return plan_titles(old, titles, allow_large_removal)
 
 
 def build_index(index, removed, updates):
@@ -121,20 +129,25 @@ class Reconciler:
 		self.database = Path(database)
 		self.directory = Path(directory)
 		self.complete = {}
+		self.stamps = {}
 		self.reported_errors = {}
 
 	def process(self, server, stop, wiki):
 		path = self.directory / f'{wiki}.json'
 		try:
-			digest, titles, allow = read_manifest(path, wiki)
+			if self.stamps.get(wiki) == file_stamp(path.lstat()):
+				return
+			digest, titles, allow, stamp = read_manifest(path, wiki)
 		except FileNotFoundError:
 			return
 		if self.complete.get(wiki) == digest:
+			self.stamps[wiki] = stamp
 			return
 		index = server.indexes[wiki]
 		removed, changed = plan(index, titles, allow)
 		if not removed and not changed:
 			self.complete[wiki] = digest
+			self.stamps[wiki] = stamp
 			return
 		updates = {}
 		for page_id in changed[:BATCH_SIZE]:
@@ -156,7 +169,7 @@ class Reconciler:
 		if stop.is_set():
 			return
 		# Do not apply a superseded export after a long inference batch.
-		current_digest, _, _ = read_manifest(path, wiki)
+		current_digest, _, _, _ = read_manifest(path, wiki)
 		if current_digest != digest:
 			return
 		replacement = build_index(index, removed, updates)
@@ -165,6 +178,7 @@ class Reconciler:
 		server.indexes = dict(server.indexes, **{wiki: replacement})
 		if len(changed) <= BATCH_SIZE:
 			self.complete[wiki] = digest
+			self.stamps[wiki] = stamp
 		logging.info('reconciled wiki=%s removed=%d encoded=%d pending=%d pages=%d',
 			wiki, len(removed), len(updates), max(0, len(changed) - len(updates)), len(replacement.ids))
 
@@ -191,9 +205,28 @@ def main():
 	parser.add_argument('--wiki', choices=WIKIS, required=True)
 	parser.add_argument('--file', type=Path, required=True)
 	parser.add_argument('--allow-large-removal', action='store_true')
+	parser.add_argument('--preview', action='store_true')
 	args = parser.parse_args()
 	with args.file.open('rb') as stream:
 		raw = stream.read(MAX_MANIFEST + 1)
+	titles, supplied = decode_manifest(raw, args.wiki)
+	if supplied:
+		parser.error('use the explicit --allow-large-removal option')
+	old = load_titles(args.base / 'state/index.sqlite3', args.wiki)
+	removed, changed = plan_titles(old, titles, True)
+	try:
+		plan_titles(old, titles, args.allow_large_removal)
+		blocked = False
+	except ValueError:
+		blocked = True
+	if args.preview:
+		print(json.dumps({'wiki': args.wiki, 'current': len(old), 'target': len(titles),
+			'added': sum(i not in old for i in changed), 'renamed': sum(i in old for i in changed),
+			'removed': len(removed), 'unchanged': len(titles) - len(changed),
+			'large_removal_blocked': blocked}))
+		return
+	if blocked:
+		raise SystemExit('large removal refused; inspect --preview before approval')
 	count = publish(args.base / 'state/manifests', args.wiki, raw, args.allow_large_removal)
 	print(json.dumps({'ok': True, 'wiki': args.wiki, 'published': count}))
 
