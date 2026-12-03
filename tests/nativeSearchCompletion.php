@@ -402,6 +402,28 @@ namespace {
 	same( 'ok', $r['argument_semantic_status'], 'Argument service success' );
 	same( [ [ 'arguments', 'fr', $q, 20 ] ], $client->calls, 'Argument-only search uses existing protocol once' );
 	same( [ 'page_id', 'title', 'url' ], array_keys( $r['arguments'][0] ), 'No scores or internal parent signal exposed' );
+	// Private observer shares the candidate pool and does not change public results or inference.
+	$observed = [];
+	$client->calls = [];
+	$observer = static function ( array $data ) use ( &$observed ): void {
+		$observed[] = $data;
+	};
+	$audited = GroupedSearch::find( $context, $q, 5, $client, true, false, $observer );
+	same( $r, $audited, 'Audit does not change public result' );
+	same( 1, count( $client->calls ), 'Audit uses the same inference' );
+	same( 1, count( $observed ), 'Exactly one observation' );
+	same( [ 12, 13 ], array_column( $observed[0]['semantic'], 'page_id' ), 'Only verified socket candidates are recorded' );
+	same( [ 1, 2 ], array_column( $observed[0]['semantic'], 'rank' ), 'Original semantic ranks retained' );
+	same( count( $argRows ), $observed[0]['semantic_received'], 'Raw candidate count only' );
+	same( [ 12 ], $observed[0]['parent_ids'], 'Direct parent evidence recorded' );
+	same( [ 13, 12 ], array_column( $observed[0]['without_parent'], 'page_id' ), 'Ablation isolates the parent bonus' );
+	same( $lexicalOnly['arguments'], $observed[0]['lexical'], 'Lexical baseline uses same pool' );
+	$client->argumentResponse = [ 'status' => 'busy', 'candidates' => [] ];
+	$busyAudit = GroupedSearch::find( $context, $q, 5, $client, true, false, $observer );
+	same( $lexicalOnly['arguments'], $busyAudit['arguments'], 'Busy audited call remains lexical' );
+	same( 'busy', $observed[1]['status'], 'Unavailable semantic evidence is not treated as an empty successful list' );
+	same( false, isset( $observed[1]['semantic'] ), 'No fabricated semantic evidence on busy' );
+	same( false, isset( $observed[1]['without_parent'] ), 'No fabricated ablation on busy' );
 	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'unavailable', 'results' => [] ];
 	$client->calls = [];
 	$r = GroupedSearch::find( $context, $q, 5, $client, true, true );

@@ -37,6 +37,7 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$this->addOption( 'output', 'New private JSON report.', true, true );
 		$this->addOption( 'mode', 'completion (default), search, hybrid (debates), argument-hybrid or combined.', false, true );
 		$this->addOption( 'socket', 'Private Unix socket; required in semantic modes.', false, true );
+		$this->addOption( 'argument-audit', 'Record verified candidate pools and same-pool parent ablation; not a latency benchmark.' );
 	}
 
 	public function execute() {
@@ -46,7 +47,9 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$output = (string)$this->getOption( 'output' );
 		$mode = $this->getOption( 'mode', 'completion' );
 		$socket = $this->getOption( 'socket', '' );
+		$auditEnabled = $this->hasOption( 'argument-audit' );
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) || WikiMap::getCurrentWikiId() !== $lang . 'wikidebates' ||
+			( $auditEnabled && !in_array( $mode, [ 'argument-hybrid', 'combined' ], true ) ) ||
 			file_exists( $output ) || is_link( $output ) || !in_array( $mode, [ 'completion', 'search', 'hybrid', 'argument-hybrid', 'combined' ], true ) ||
 			( in_array( $mode, [ 'hybrid', 'argument-hybrid', 'combined' ], true ) ? !str_starts_with( $socket, '/' ) || str_contains( $socket, "\0" ) : $socket !== '' ) ) {
 			$this->fatalError( 'Unexpected wiki or output path.' );
@@ -81,15 +84,39 @@ class BenchmarkGroupedCompletion extends Maintenance {
 		$times = [];
 		$semanticStatuses = [];
 		$argumentSemanticStatuses = [];
+		$auditCounts = [ 'recorded' => 0, 'successful' => 0, 'with_parent_evidence' => 0,
+			'parent_changes' => 0, 'parent_first_changes' => 0, 'semantic_received' => 0,
+			'semantic_verified' => 0, 'parent_errors' => 0 ];
 		$counts = [ 'ok' => 0, 'partial' => 0, 'unsupported' => 0, 'debates' => 0, 'arguments' => 0,
 			'queries_with_debates' => 0, 'queries_with_arguments' => 0, 'negative_nonempty' => 0 ];
 		foreach ( $cases as $case ) {
+			$audit = null;
+			$observer = $auditEnabled ? static function ( array $data ) use ( &$audit ): void {
+				$audit = $data;
+			} : null;
 			$start = hrtime( true );
 			$result = $mode === 'completion' ? GroupedCompletion::find( $context, $case['query'] ) :
-				GroupedSearch::find( $context, $case['query'], 5, $client, $semanticArguments, $semanticDebates );
+				GroupedSearch::find( $context, $case['query'], 5, $client, $semanticArguments, $semanticDebates, $observer );
 			$ms = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 			$rows[] = [ 'id' => $case['id'], 'query' => $case['query'], 'kind' => $case['kind'],
 				'previous' => $case['items'], 'ms' => $ms ] + $result;
+			if ( $auditEnabled ) {
+				$rows[array_key_last( $rows )]['argument_audit'] = $audit;
+				if ( $audit !== null ) {
+					$auditCounts['recorded']++;
+					if ( isset( $audit['without_parent'] ) ) {
+						$auditCounts['successful']++;
+						$auditCounts['with_parent_evidence'] += (int)(bool)$audit['parent_ids'];
+						$auditCounts['semantic_received'] += $audit['semantic_received'];
+						$auditCounts['semantic_verified'] += count( $audit['semantic'] );
+						$auditCounts['parent_errors'] += (int)( $audit['parent_status'] !== 'ok' );
+						$with = array_column( $result['arguments'], 'page_id' );
+						$without = array_column( $audit['without_parent'], 'page_id' );
+						$auditCounts['parent_changes'] += (int)( $with !== $without );
+						$auditCounts['parent_first_changes'] += (int)( array_slice( $with, 0, 1 ) !== array_slice( $without, 0, 1 ) );
+					}
+				}
+			}
 			$counts[$result['status']]++;
 			if ( isset( $result['semantic_status'] ) ) {
 				$status = $result['semantic_status'];
@@ -118,6 +145,10 @@ class BenchmarkGroupedCompletion extends Maintenance {
 			'median_ms' => $times ? $times[(int)ceil( count( $times ) * 0.5 ) - 1] : null,
 			'p95_ms' => $times ? $times[(int)ceil( count( $times ) * 0.95 ) - 1] : null,
 		];
+		if ( $auditEnabled ) {
+			$summary['argument_audit'] = $auditCounts;
+			$summary['timings_include_audit'] = true;
+		}
 		$json = json_encode( [ 'summary' => $summary, 'rows' => $rows ],
 			JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		$tmp = tempnam( dirname( $output ), '.grouped-completion-' );

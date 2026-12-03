@@ -132,8 +132,14 @@ final class GroupedSearch {
 		return $parents;
 	}
 
+	/**
+	 * The optional audit observer is used only by the private CLI benchmark.
+	 * It receives verified candidate evidence, never unchecked socket rows.
+	 * Ordinary callers receive exactly the same public result as before.
+	 */
 	public static function find( IContextSource $context, string $query, int $limit = 5,
-		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true ): array {
+		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
+		?callable $argumentAudit = null ): array {
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
 		$argumentStatus = $semanticClient === null || !$semanticArguments ? 'disabled' : 'skipped';
@@ -148,6 +154,7 @@ final class GroupedSearch {
 		$checked = [];
 		$complete = true;
 		$lexical = [];
+		$audit = null;
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
 			$native = $relaxed = [];
@@ -211,18 +218,42 @@ final class GroupedSearch {
 					$native = $lexical['arguments']['native'];
 					$relaxed = $lexical['arguments']['relaxed'];
 					$parents = [];
+					$parentStatus = 'ok';
 					try {
 						$parents = self::parentEvidence( $query, $lang, $groups['debates'],
 							[ ...$native, ...$relaxed, ...$verified ], $config, $checked );
 					} catch ( \Throwable ) {
 						// Context is optional even if the literal graph is unavailable.
+						$parentStatus = 'unavailable';
 					}
 					$groups['arguments'] = NativeSearchRanking::rankArguments( $query, $lang, $native, $relaxed,
 						$verified, $parents, $limit );
+					if ( $argumentAudit !== null ) {
+						$audit = [ 'semantic' => $verified, 'semantic_received' => count( $arguments ),
+							'parent_ids' => array_keys( $parents ), 'parent_status' => $parentStatus ];
+					}
 				} catch ( \Throwable ) {
 					$argumentStatus = 'unavailable';
 				}
 			}
+		}
+		if ( $argumentAudit !== null ) {
+			$native = $lexical['arguments']['native'];
+			$relaxed = $lexical['arguments']['relaxed'];
+			$diagnostic = [
+				'status' => $argumentStatus,
+				'native' => $native,
+				'relaxed' => $relaxed,
+				'lexical_complete' => $lexical['arguments']['complete'],
+				'lexical' => NativeSearchRanking::rank( $query, $lang, $native, $relaxed, $limit ),
+			];
+			if ( $audit !== null ) {
+				$diagnostic += $audit + [
+					'without_parent' => NativeSearchRanking::rankArguments( $query, $lang, $native, $relaxed,
+						$audit['semantic'], [], $limit ),
+				];
+			}
+			$argumentAudit( $diagnostic );
 		}
 		return [ 'status' => $complete ? 'ok' : 'partial', 'semantic_status' => $semanticStatus,
 			'argument_semantic_status' => $argumentStatus ] + $groups;
