@@ -24,7 +24,7 @@ final class ApiGroupedCompletion extends ApiBase {
 	public function getAllowedParams() {
 		return [
 			'q' => [ ParamValidator::PARAM_TYPE => 'string', ParamValidator::PARAM_REQUIRED => true ],
-			'limit' => [ ParamValidator::PARAM_TYPE => 'integer', ParamValidator::PARAM_DFLT => 5 ],
+			'limit' => [ ParamValidator::PARAM_TYPE => 'integer', ParamValidator::PARAM_DEFAULT => 5 ],
 		];
 	}
 }

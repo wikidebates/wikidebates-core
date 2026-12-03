@@ -21,9 +21,9 @@ const isGrouped = ( response, query ) => {
 	return url.origin === origin && url.searchParams.get( 'action' ) === grouped && url.searchParams.get( 'q' ) === query;
 };
 
-async function api( context, q, limit = 5 ) {
+async function api( context, q, limit ) {
 	const response = await context.request.get( origin + '/api.php', {
-		params: { action: grouped, q, limit, format: 'json', formatversion: 2 }
+		params: { action: grouped, q, ...( limit === undefined ? {} : { limit } ), format: 'json', formatversion: 2 }
 	} );
 	assert.equal( response.status(), 200 );
 	return { data: await response.json(), headers: response.headers() };
@@ -53,10 +53,15 @@ async function checkSkin( browser, enabled ) {
 		} );
 		const result = await api( context, 'Zebralab topic' );
 		if ( !enabled ) {
-			assert.equal( result.data.error.code, 'disabled' );
+			assert.equal( result.data.error?.code, 'disabled', JSON.stringify( result.data ) );
 		} else {
 			const data = result.data[ grouped ];
-			assert.equal( data.status, 'ok', JSON.stringify( result.data ) );
+			assert.equal( data?.status, 'ok', JSON.stringify( result.data ) );
+			assert.deepEqual( ( await api( context, 'Zebralab topic', 5 ) ).data[ grouped ], data, 'Default limit equals explicit five' );
+			const invalidLimit = ( await api( context, 'Zebralab topic', 0 ) ).data[ grouped ];
+			assert.equal( invalidLimit?.status, 'unsupported' );
+			assert.deepEqual( invalidLimit.debates, [] );
+			assert.deepEqual( invalidLimit.arguments, [] );
 			assert.deepEqual( data.debates.map( item => item.title ), [ 'Zebralab topic debate' ] );
 			assert.deepEqual( data.arguments.map( item => item.title ), [ 'Zebralab topic argument' ] );
 			assert.ok( /private|no-store/.test( result.headers[ 'cache-control' ] || '' ) );
@@ -70,6 +75,7 @@ async function checkSkin( browser, enabled ) {
 			assert.deepEqual( unsupported.arguments, [] );
 		}
 		const page = await context.newPage();
+		page.on( 'pageerror', error => console.error( 'Browser error:', error.message ) );
 		const response = await page.goto( mainUrl, { waitUntil: 'domcontentloaded' } );
 		assert.equal( response.status(), 200 );
 		await page.waitForFunction( () => window.mw && mw.config && mw.loader );

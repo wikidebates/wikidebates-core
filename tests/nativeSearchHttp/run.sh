@@ -59,6 +59,8 @@ $wgWikidebatesNativeSearchEnabled = is_file( getenv( 'WD_NATIVE_SEARCH_LAB' ) . 
 $wgWikidebatesNativeSearchResultsEnabled = $wgWikidebatesNativeSearchEnabled;
 $wgWikidebatesNativeSearchArgumentRankingV2Enabled = $wgWikidebatesNativeSearchEnabled;
 $wgShowExceptionDetails = true;
+$wgDebugLogGroups['exception'] = getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/exceptions.log';
+$wgDebugLogGroups['error'] = getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/exceptions.log';
 PHP
 php maintenance/run.php update --quick
 if [[ "$lang" == fr ]]; then
@@ -95,5 +97,8 @@ for attempt in {1..60}; do
 done
 if [[ $ready != 1 ]] || ! node "$source_root/tests/nativeSearchHttp/browser.cjs"; then
 	tail -n 100 "$lab/http.log" >&2
+	if [[ -f "$lab/exceptions.log" ]]; then
+		tail -n 100 "$lab/exceptions.log" >&2
+	fi
 	exit 1
 fi
