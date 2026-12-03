@@ -267,3 +267,39 @@ ni le service réel ni une base du wiki. Le classement a également été vérif
 sur 10 000 combinaisons pseudo-aléatoires en PHP 8.4.24. Le seuil, la pertinence
 du classement et la latence du moteur hybride réel restent à évaluer sur
 le corpus de reformulations de benchmark avant activation.
+
+## Validation du moteur hybride réel avant déploiement
+
+Le test autonome tests/semanticCandidates.php a réussi sur PHP 8.4.28
+sur le serveur webmaster. Le premier inventaire exclut quatre entrées FR :
+7183 et 9551 sont absentes du cache de classification ; 28177 et 38462
+ont une classification false. Aucun ajout ni renommage ; la réconciliation
+peut conserver les 30 362 autres vecteurs.
+
+Le script maintenance/BenchmarkSemanticArguments.php est utilisable
+depuis le clone privé, avec le moteur de recherche MediaWiki déjà installé.
+Il charge explicitement les trois classes de la branche expérimentale.
+Ses paramètres sont transmis à ArgumentCandidates uniquement dans le
+processus CLI ; aucun réglage du site n'est changé. Les deux modes utilisent
+le même chemin d'exécution, avec ou sans socket. Les lectures utilisent un
+contexte anonyme et un titre parent fictif inexistant pour ne pas exclure
+de candidat réel. Le benchmark ne mesure ni les contrôles du parent ni
+le temps HTTP, et n'édite pas les pages.
+
+Depuis la racine MediaWiki, avec BASE et BENCH définis :
+
+    MW_INSTALL_PATH="$PWD" php maintenance/run.php \
+        "$BASE/source/maintenance/BenchmarkSemanticArguments.php" \
+        --wiki=fr --queries="$BENCH/semantic-results-v3/queries.json" \
+        --socket="$BASE/run/search.sock" --rounds=2 --min-score=0.90 \
+        --output="$BASE/state/hybrid-fr.json"
+
+Répéter pour en. Les cas doivent être un tableau JSON (ou une clé queries
+contenant ce tableau), avec lang/wiki et query/title. Le rapport privé
+contient les identifiants de cas, les indices d'origine, les listes
+effectivement retournées, les statuts et latences de chaque paire.
+Les mesures sont séparées pour les titres manquants et l'ensemble des
+requêtes ; l'ordre lexical/hybride alterne. Le script ne devine pas les
+étiquettes de pertinence à partir de noms de champs. L'évaluation du
+rappel et de la précision doit reprendre explicitement les annotations
+de phase 3. Le seuil 0.90 et le classement 3/2 restent expérimentaux.
