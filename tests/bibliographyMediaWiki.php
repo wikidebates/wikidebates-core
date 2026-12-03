@@ -13,6 +13,7 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
 use MediaWiki\WikiMap\WikiMap;
 use MediaWiki\MediaWikiServices;
@@ -189,3 +190,94 @@ try {
 	}
 	rmdir( $work );
 }
+
+
+// Actual index searches use a complete primary-title block, even if a
+// query containing an author omits a compatible competing edition.
+$literalQuote = static function ( array $fields ) use ( $language ): string {
+	$mapping = ReferenceExtractor::config( $language )['fields'];
+	$params = [];
+	foreach ( $fields as $key => $value ) {
+		$params[] = $mapping[$key][0] . '=' . $value;
+	}
+	return ( $language === 'fr' ? '{{Argument|citations={{Citation|' : '{{Argument|quotes={{Quote|' ) .
+		implode( '|', $params ) . '}}}}';
+};
+$fixture = static function ( string $name, array $fields ) use ( $save, $literalQuote ): RevisionRecord {
+	return $save( Title::newFromText( 'WD bibliography compatibility ' . $name ), $literalQuote( $fields ) );
+};
+$base = [ 'authors' => 'Ada Compatibility', 'work' => 'WD Compatible book',
+	'publisher' => 'Fixture Press', 'date' => '2000' ];
+$full = $base + [ 'place' => 'Paris' ];
+$fixture( 'incomplete', $base + [ 'link' => $urlA ] );
+$fixture( 'complete', $full + [ 'link' => $urlB ] );
+$expected = [ 'authors' => 'Ada Compatibility', 'work' => 'WD Compatible book',
+	'publisher' => 'Fixture Press', 'place' => 'Paris', 'date' => '2000' ];
+same( [ $expected ], ReferenceIndex::search( 'WD Compatible book', 'work', $user ),
+	'Full title query prefers the richer observed reference without a conflicting URL' );
+same( [ $expected ], $apiSearch( [ 'q' => 'Ada Compatibility', 'field' => 'work' ] ),
+	'Non-title API query verifies the complete title block' );
+
+$peer = $fixture( 'competing', array_diff_key( $base, [ 'authors' => true ] ) + [ 'place' => 'Rome' ] );
+same( 2, count( ReferenceIndex::search( 'Ada Compatibility', 'work', $user ) ),
+	'Competing peer outside the author query prevents an ambiguous grouping' );
+same( 3, count( ReferenceIndex::search( 'WD Compatible book', 'work', $user ) ),
+	'Full-title search also keeps all competing observed references' );
+
+// The second lookup must not disclose a hidden competing peer, even if
+// its exact index row has not yet been removed.
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => $peer->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [ $expected ], ReferenceIndex::search( 'Ada Compatibility', 'work', $user ),
+	'Hidden competing peer does not influence public suggestions' );
+$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $peer->getId() ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+
+$article = [ 'article' => 'WD Article compatibility', 'work' => 'Fixture journal',
+	'date' => '2023-08-10', 'link' => 'https://example.test/article/compatibility' ];
+$fixture( 'article partial', $article );
+$fixture( 'article full', $article + [ 'authors' => 'Ada Article' ] );
+$found = $apiSearch( [ 'q' => 'WD Article compatibility', 'field' => 'article' ] );
+same( 1, count( $found ), 'Shared document URL and other matching metadata identify a missing author' );
+same( 'Ada Article', $found[0]['authors'] ?? null, 'Richer observed article suggested' );
+same( $article['link'], $found[0]['link'] ?? null, 'Shared unique observed document URL retained' );
+
+$generic = array_replace( $article, [ 'article' => 'WD Generic URL fixture', 'link' => 'https://example.test/' ] );
+$fixture( 'generic partial', $generic );
+$fixture( 'generic full', $generic + [ 'authors' => 'Ada Generic' ] );
+same( 2, count( ReferenceIndex::search( 'WD Generic URL fixture', 'article', $user ) ),
+	'A homepage is not sufficient evidence for subset absorption' );
+
+$edition = [ 'authors' => 'Ada Editions', 'work' => 'WD Edition fixture', 'publisher' => 'Fixture Press' ];
+$fixture( 'edition undated', $edition );
+$fixture( 'edition old', $edition + [ 'date' => '2000' ] );
+$fixture( 'edition new', $edition + [ 'date' => '2005' ] );
+same( 3, count( ReferenceIndex::search( 'WD Edition fixture', 'work', $user ) ),
+	'Missing date cannot bridge two editions' );
+
+$date = [ 'authors' => 'Ada Dates', 'work' => 'WD Equivalent date fixture',
+	'date' => $language === 'fr' ? '4 mars 2000' : 'March 4, 2000' ];
+$fixture( 'date literal', $date + [ 'link' => $urlA ] );
+$fixture( 'date ISO', array_replace( $date, [ 'date' => '2000-03-04', 'link' => $urlB ] ) );
+$found = ReferenceIndex::search( 'WD Equivalent date fixture', 'work', $user );
+same( 1, count( $found ), 'Unambiguous complete dates group on the real database' );
+check( in_array( $found[0]['date'], [ $date['date'], '2000-03-04' ], true ) &&
+	!isset( $found[0]['link'] ), 'Observed date spelling and no arbitrary URL' );
+
+// Verify a secondary lookup that exceeds its row cap cannot certify
+// completeness. The initial author query still returns only two rows.
+$cappedBase = [ 'authors' => 'Ada Cap', 'work' => 'WD Capped title', 'publisher' => 'Fixture Press', 'date' => '2000' ];
+$fixture( 'cap partial', $cappedBase );
+$fixture( 'cap full', $cappedBase + [ 'place' => 'Paris' ] );
+$many = [];
+for ( $i = 1; $i <= 500; $i++ ) {
+	$many[] = $literalQuote( [ 'work' => 'WD Capped title unrelated ' . $i ] );
+}
+// Construct one canonical Argument containing 500 literal quote templates.
+$prefix = $language === 'fr' ? '{{Argument|citations=' : '{{Argument|quotes=';
+$nested = array_map( static fn ( string $text ): string => substr( $text, strlen( $prefix ), -2 ), $many );
+$save( Title::newFromText( 'WD bibliography compatibility cap rows' ), $prefix . implode( "\n", $nested ) . '}}' );
+same( 2, count( ReferenceIndex::search( 'Ada Cap', 'work', $user ) ),
+	'Cap on the auxiliary title lookup leaves original suggestions separate' );
+echo "OK: $language live complete-title suggestion grouping, hidden competitors, document URL evidence and bounded lookups\n";
