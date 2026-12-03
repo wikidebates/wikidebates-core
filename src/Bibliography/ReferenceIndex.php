@@ -151,45 +151,37 @@ final class ReferenceIndex {
 		];
 	}
 
+	private const SEARCH_ROW_CAP = 500;
+	private const SEARCH_EXTRA_BLOCK_CAP = 16;
+
 	/**
-	 * Only read currently visible, publicly readable source revisions.
-	 * Use primary rather than replica: stale replica visibility is unsafe.
-	 * The LIKE scan touches only the small bibliography index, never wikitext.
+	 * Both the initial query and a possible title-block lookup read the
+	 * same current, public, requester-readable revision boundary.
 	 */
-	public static function search( string $query, string $field, User $user ): array {
-		$terms = ReferenceExtractor::terms( $query );
-		if ( !$terms || !in_array( $field, [ 'work', 'article' ], true ) ) {
-			return [];
-		}
-		$db = self::database();
-		if ( !self::available( $db ) ) {
-			return [];
-		}
+	private static function searchRecords(
+		IDatabase $db, array $clauses, User $user
+	): array {
 		$conditions = [
 			'p.page_namespace' => NS_MAIN,
 			'p.page_is_redirect' => 0,
 			'r.rev_deleted' => 0,
 		];
-		foreach ( $terms as $term ) {
-			$conditions[] = 'b.wbr_search ' . $db->buildLike( $db->anyString(), $term, $db->anyString() );
-		}
 		$rows = $db->newSelectQueryBuilder()
 			->select( [ 'b.wbr_hash', 'b.wbr_fields', 'p.page_id', 'p.page_title' ] )
 			->from( self::TABLE, 'b' )
 			->join( 'page', 'p', 'p.page_id = b.wbr_page AND p.page_latest = b.wbr_revision' )
 			->join( 'revision', 'r', 'r.rev_id = b.wbr_revision AND r.rev_page = p.page_id' )
-			->where( $conditions )
+			->where( array_merge( $conditions, $clauses ) )
 			->orderBy( [ 'b.wbr_hash', 'p.page_id' ] )
-			->limit( 500 )
+			->limit( self::SEARCH_ROW_CAP )
 			->caller( __METHOD__ )
 			->fetchResultSet();
 
 		$services = MediaWikiServices::getInstance();
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
+		$records = [];
 		$readable = [];
-		$results = [];
-		$normalized = ReferenceExtractor::normalize( $query );
 		$scanned = 0;
 		foreach ( $rows as $row ) {
 			$scanned++;
@@ -202,46 +194,68 @@ final class ReferenceIndex {
 			if ( !$readable[$pageId] ) {
 				continue;
 			}
-			$fields = json_decode( $row->wbr_fields, true, 512, JSON_THROW_ON_ERROR );
-			if ( empty( $fields[$field] ) ) {
-				continue;
-			}
-			// A URL may point to a particular copy or passage. Group only
-			// identical metadata apart from the URL; keep exact source hashes
-			// in the stored index and in reconciliation snapshots.
-			$link = $fields['link'] ?? null;
-			unset( $fields['link'] );
-			$identity = $fields;
-			ksort( $identity, SORT_STRING );
-			$hash = hash( 'sha256', json_encode( $identity, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
-			if ( !isset( $results[$hash] ) ) {
-				$title = ReferenceExtractor::normalize( $fields[$field] );
-				$results[$hash] = [
-					'fields' => $fields,
-					'pages' => [],
-					'links' => [],
-					'rank' => $title === $normalized ? 0 : ( str_starts_with( $title, $normalized ) ? 1 : 2 ),
-				];
-			}
-			$results[$hash]['pages'][$pageId] = true;
-			if ( $link !== null && $link !== '' ) {
-				$results[$hash]['links'][$link] = true;
+			$hash = $row->wbr_hash;
+			$records[$hash] ??= [
+				'fields' => json_decode( $row->wbr_fields, true, 512, JSON_THROW_ON_ERROR ),
+				'pages' => [],
+			];
+			$records[$hash]['pages'][$pageId] = true;
+		}
+		foreach ( $records as &$record ) {
+			$record['page_count'] = count( $record['pages'] );
+		}
+		unset( $record );
+		return [ 'records' => $records, 'capped' => $scanned >= self::SEARCH_ROW_CAP ];
+	}
+
+	private static function titleLike( IDatabase $db, string $term ): string {
+		return 'b.wbr_search ' . $db->buildLike( $db->anyString(), $term, $db->anyString() );
+	}
+
+	/**
+	 * Use primary rather than replica: stale replica visibility is unsafe.
+	 * No wikitext reads, cache of hidden metadata, new schema or rebuild.
+	 * A second bounded query is needed only for potentially redundant
+	 * title blocks whose initial search also contains non-title terms.
+	 */
+	public static function search( string $query, string $field, User $user ): array {
+		$terms = ReferenceExtractor::terms( $query );
+		if ( !$terms || !in_array( $field, [ 'work', 'article' ], true ) ) {
+			return [];
+		}
+		$db = self::database();
+		if ( !self::available( $db ) ) {
+			return [];
+		}
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		$initial = self::searchRecords( $db, array_map(
+			static fn ( string $term ): string => self::titleLike( $db, $term ), $terms
+		), $user );
+		$matched = ReferenceSuggestions::recordsByBlock( $initial['records'] );
+		$complete = [];
+		$extra = [];
+		if ( !$initial['capped'] ) {
+			foreach ( $matched as $block => $records ) {
+				if ( ReferenceSuggestions::coveredByTerms( $block, $terms ) ) {
+					$complete[$block] = $records;
+				} elseif ( count( $extra ) < self::SEARCH_EXTRA_BLOCK_CAP &&
+					ReferenceSuggestions::blockTitle( $block ) !== '' &&
+					ReferenceSuggestions::needsFullBlock( $records, $language ) ) {
+					$extra[$block] = true;
+				}
 			}
 		}
-		foreach ( $results as &$result ) {
-			$result['uses'] = count( $result['pages'] );
-			// Do not propose an arbitrary URL. When the SQL candidate
-			// cap is reached we cannot establish uniqueness either.
-			if ( $scanned < 500 && count( $result['links'] ) === 1 ) {
-				$result['fields']['link'] = array_key_first( $result['links'] );
+		if ( $extra ) {
+			// Each normalized primary title is a contiguous substring of
+			// the existing wbr_search. SQL may return extra matches from
+			// other fields or titles; only exact title blocks are used.
+			$titles = array_unique( array_map( [ ReferenceSuggestions::class, 'blockTitle' ], array_keys( $extra ) ) );
+			$alternatives = array_map( static fn ( string $title ): string => self::titleLike( $db, $title ), $titles );
+			$verified = self::searchRecords( $db, [ '(' . implode( ' OR ', $alternatives ) . ')' ], $user );
+			if ( !$verified['capped'] ) {
+				$complete += array_intersect_key( ReferenceSuggestions::recordsByBlock( $verified['records'] ), $extra );
 			}
-			unset( $result['pages'], $result['links'] );
 		}
-		unset( $result );
-		usort( $results, static fn ( array $a, array $b ): int =>
-			[ $a['rank'], -$a['uses'], $a['fields'][$field] ] <=>
-			[ $b['rank'], -$b['uses'], $b['fields'][$field] ]
-		);
-		return array_map( static fn ( array $item ): array => $item['fields'], array_slice( $results, 0, 10 ) );
+		return ReferenceSuggestions::results( $matched, $complete, $language, $field, $query, $initial['capped'] );
 	}
 }
