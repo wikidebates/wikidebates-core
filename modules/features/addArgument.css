@@ -369,9 +369,8 @@
 	border-top: 1px solid var( --wk-add-border );
 }
 
-/* Vector: keep the normal action close to the entry field and align it
- * with Search. In the similar state creation stays secondary to reuse.
- * Do not change Minerva's native controls or any disabled button. */
+/* Vector: keep the primary action close to the entry field and give it
+ * a consistent desktop target size. */
 @media ( min-width: 601px ) {
 	.skin-vector-2022 .wk-addargument .wk-addargument__actions {
 		margin-top: 0.5rem;
@@ -384,21 +383,21 @@
 	}
 }
 
-/* Explicitly preserve the WikimediaUI primary appearance on Vector even
- * when site button rules also apply. Disabled and secondary states retain
- * their native OOUI appearance, including keyboard focus treatment. */
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
+/* Preserve the native WikimediaUI primary appearance in both skins even
+ * when site button rules also apply. Disabled buttons retain their OOUI
+ * appearance and keyboard focus treatment is unchanged. */
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ) {
 	background-color: var( --background-color-progressive, #36c );
 	border-color: var( --border-color-progressive, #36c );
 	color: var( --color-inverted-fixed, #fff );
 }
 
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):hover {
 	background-color: var( --background-color-progressive--hover, #447ff5 );
 	border-color: var( --border-color-progressive--hover, #447ff5 );
 }
 
-.skin-vector-2022 .wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
+.wk-addargument .wk-addargument__actions .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive > button:not( :disabled ):active {
 	background-color: var( --background-color-progressive--active, #2a4b8d );
 	border-color: var( --border-color-progressive--active, #2a4b8d );
 }

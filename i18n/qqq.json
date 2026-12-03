@@ -438,7 +438,7 @@
 	"wikidebates-addargument-recommendations-heading": "Heading of the editorial recommendations preceding the title field.",
 	"wikidebates-addargument-recommendations": "Wikitext numbered list of three editorial recommendations for argument titles. Preserve list markup and bold emphasis.",
 	"wikidebates-addargument-consult-label": "Accessible label and tooltip for a candidate title link opening in a new tab; $1 is the argument title.",
-	"wikidebates-addargument-continue": "Button to proceed to the argument writing form when no similar candidate is displayed.",
+	"wikidebates-addargument-continue": "Primary button to proceed to the argument writing form, including when similar candidates are displayed. It does not create the page immediately.",
 	"wikidebates-addargument-suggestions-help": "Short help below the title field explaining automatic suggestions.",
 	"wikidebates-addargument-relation-pro": "Future-tense header when adding a pro argument. $1 is a safely rendered link to the parent debate.",
 	"wikidebates-addargument-relation-con": "Future-tense header when adding a con argument. $1 is a safely rendered link to the parent debate.",

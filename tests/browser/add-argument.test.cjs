@@ -178,9 +178,10 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			if ( width > 600 ) {
 				assert.ok( ( await primary.boundingBox() ).height >= 40, 'Desktop primary action has a larger target' );
 			}
-			await primary.evaluate( el => el.parentElement.classList.remove( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Secondary creation after similar results is neutral' );
-			await primary.evaluate( el => el.parentElement.classList.add( 'oo-ui-flaggedElement-primary', 'oo-ui-flaggedElement-progressive' ) );
+			await form.evaluate( el => { el.dataset.state = 'similar'; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary with similar results' );
+			assert.equal( await primary.textContent(), 'Continuer' );
+			assert.equal( await firstCandidate.locator( 'button' ).evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Reuse remains a secondary control' );
 			// Exercise Minerva's native title/actions wrappers with the same layout.
 			await page.evaluate( () => {
 				document.body.classList.replace( 'skin-vector-2022', 'skin-minerva' );
@@ -191,7 +192,10 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			} );
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
-			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(51, 102, 204)', 'Continue stays primary on Minerva with similar results' );
+			await primary.evaluate( el => { el.disabled = true; } );
+			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(200, 204, 209)', 'Disabled Continue remains neutral on Minerva' );
+			await primary.evaluate( el => { el.disabled = false; } );
 			await checkDisclosure( true );
 			await summary.click();
 			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );

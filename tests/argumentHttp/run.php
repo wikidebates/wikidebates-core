@@ -490,6 +490,8 @@ try {
 		$continue = $xpath->query( '//button[@id="wk-addargument-create"]//*[contains(@class,"oo-ui-labelElement-label")]' )->item( 0 );
 		ensure( $continue !== null && $continue->textContent === ( $lang === 'fr' ? 'Continuer' : 'Continue' ),
 			'The normal handoff button is labeled Continue: ' . $skinName );
+		ensure( $xpath->query( '//button[@id="wk-addargument-create"]/parent::*[contains(@class,"oo-ui-flaggedElement-primary") and contains(@class,"oo-ui-flaggedElement-progressive")]' )->length === 1,
+			'Continue has the native primary progressive OOUI flags even while disabled: ' . $skinName );
 		$expectedHeading = $lang === 'fr' ? 'Entrez le titre de votre argument' : 'Enter the title of your argument';
 		ensure( str_contains( $xpath->query( '//h1' )->item( 0 )->textContent, $expectedHeading ),
 			'Visible special-page heading is localized independently of its route: ' . $skinName );

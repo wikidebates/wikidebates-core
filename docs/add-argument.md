@@ -155,11 +155,11 @@ validation and an accessible input label; no skin fork or global JS is needed.
 The title note and separate context box are replaced by one future-tense parent
 banner using the ArgumentRenderer header classes and relation icons. The three
 recommendations remain unchanged. Back returns to the parent. On Vector, the
-normal enabled Continue uses the WikimediaUI primary progressive color and a
-larger desktop target; similar results keep creation secondary. The UI
-shows a single search message only when useful, starts loading feedback when
-the request begins, and labels the normal form handoff Continue (Create a new
-argument when similar candidates are displayed). Short titles can still be
+enabled Continue has a larger desktop target. In both skins, the handoff
+always uses the localized Continue label and native primary progressive
+OOUI flags, even with similar candidates; exact matches still disable it.
+The UI shows a single search message only when useful and starts loading
+feedback when the request begins. Short titles can still be
 searched manually, and the server-side exact and creation checks are unchanged.
 
 The production Vector skin adds horizontal padding and a background to the
