@@ -16,7 +16,7 @@ from index import WIKIS
 
 BOUNDS_MS = (1, 2, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 350, 500, 1000)
 STATUSES = ('ok', 'busy', 'timeout', 'internal_error')
-TRANSPORT = ('connection_busy', 'invalid_request', 'read_timeout',
+TRANSPORT = ('connection_busy', 'invalid_request', 'handler_timeout',
 	'handler_error', 'send_error', 'send_deadline')
 SHADOW_TTL = 300
 SHADOW_CAPACITY = 1024
