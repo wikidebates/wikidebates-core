@@ -7,6 +7,7 @@ paywall circumvention, private address or arbitrary network port is allowed.
 """
 import argparse
 import concurrent.futures
+import fcntl
 import hashlib
 import http.client
 import ipaddress
@@ -82,6 +83,11 @@ def public_addresses(host, port):
 		if mapped is not None:
 			ip = mapped
 		if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+			raise Unavailable("nonpublic_address")
+		if ip.version == 6 and (
+			ip.is_site_local or ip.sixtofour is not None or ip.teredo is not None
+			or ip not in ipaddress.ip_network("2000::/3")
+		):
 			raise Unavailable("nonpublic_address")
 	return sorted(addresses, key=lambda a: (":" in a, a))
 
@@ -213,8 +219,11 @@ class PublicFetcher:
 					if status == 404 or status == 410:
 						self.robots[origin] = True
 					elif status == 200:
+						body = content.decode("utf-8-sig", "replace")
+						if body.lstrip().startswith("<"):
+							raise Unavailable("invalid_robots_response")
 						policy = RobotFileParser()
-						policy.parse(content.decode("utf-8", "replace").splitlines())
+						policy.parse(body.splitlines())
 						self.robots[origin] = policy
 					else:
 						# An unresolved redirect, unavailable or forbidden
@@ -498,7 +507,10 @@ def collect_one(url, fetcher, cache_dir):
 	if cache.is_file():
 		try:
 			data = json.loads(cache.read_text(encoding="utf-8"))
-			if data.get("requested_url") == url and data.get("version") == 1:
+			if (data.get("requested_url") == url and data.get("version") == 1
+				and isinstance(data.get("status"), str) and "final_url" in data
+				and isinstance(data.get("candidates"), list)
+				and len(data["candidates"]) <= MAX_CANDIDATES):
 				return data
 		except (OSError, ValueError):
 			raise Unavailable("invalid_cache")
@@ -569,6 +581,15 @@ def main():
 		urls = urls[:args.limit]
 	cache = args.output.with_name(args.output.name + ".cache")
 	cache.mkdir(mode=0o700, exist_ok=True)
+	# Prevent duplicate concurrent runs sharing the same resume cache.
+	# Keep the descriptor open for the entire collection.
+	lock = (cache / ".lock").open("a")
+	try:
+		fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+	except BlockingIOError:
+		parser.error("Another collector is using this cache.")
+	if args.output.exists():
+		parser.error("Output already exists.")
 	fetcher = PublicFetcher()
 	results = []
 	counts = {}
@@ -601,6 +622,7 @@ def main():
 		}, handle, ensure_ascii=False, indent=2, allow_nan=False)
 		handle.write("\n")
 	print(f"{len(results)} reference evidence records; no wiki edits.", flush=True)
+	lock.close()
 
 
 if __name__ == "__main__":

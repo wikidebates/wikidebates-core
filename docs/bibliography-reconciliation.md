@@ -433,7 +433,8 @@ plan de structure sur un autre export.
 ## 12. Enrichissement des auteurs et paramètres vides par lots FR/EN
 
 Le reclassement retire maintenant le paramètre article devenu inutile au
-lieu d'écrire article=. ExportBibliography compte également les occurrences
+lieu d'écrire article=, ainsi que les autres paramètres bibliographiques
+littéralement vides de l'occurrence reclassée. ExportBibliography compte également les occurrences
 et les paramètres bibliographiques littéralement vides. Les champs absents
 ne sont pas comptés. Un nouvel export est nécessaire, car l'empreinte
 bibliographique d'une occurrence ne distingue pas un champ vide d'un champ

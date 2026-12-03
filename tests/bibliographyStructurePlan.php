@@ -18,7 +18,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 		$texts = [
 			1 => $make( $workName . '=Journal' ),
 			2 => $make( $workName . '=«Article title»|article= ' ),
-			3 => $make( 'article=«Book title»|' . $publisherName . '=Press' ),
+			3 => $make( 'article=«Book title»|' . $publisherName . '=Press|volume=' ),
 			4 => $make( 'article=Other book|' . $workName . '=Other Press' ),
 			5 => $make( 'article=Article without publication' ),
 			6 => $make( 'article=Real chapter|' . $workName . '=Collected book|' . $publisherName . '=Press' ),
@@ -65,6 +65,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 			$rewritten = Reconciliation::rewrite( $texts[$id], $language, $action['rules'] );
 			if ( in_array( $id, [ 3, 4, 7 ], true ) ) {
 				check( !str_contains( $rewritten['text'], '|article=' ), 'Moved article parameter is removed entirely' );
+				check( !str_contains( $rewritten['text'], '|volume=' ), 'Other empty bibliographic fields are omitted on reclassification' );
 			}
 			$record = ReferenceExtractor::extract( $rewritten['text'], $language )[0];
 			same( [ 'authors' => 'Ada Test' ] + $afterFields[$id] + [ 'date' => '2000' ],

@@ -525,7 +525,7 @@ final class Reconciliation {
 				$actions[$id]['rules'][$from] = [
 					'changes' => $changes, 'count' => $page['occurrences'],
 					'editable' => $page['editable_occurrences'], 'to' => $to,
-					'structure' => $operation,
+					'structure' => $operation, 'clean_empty_metadata' => true,
 				];
 			}
 		}

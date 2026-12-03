@@ -331,12 +331,21 @@ final class ReferenceAuthorAudit {
 			} else {
 				foreach ( $peers as $peerKey ) {
 					$peer = $records[$peerKey];
-					if ( !isset( $peer['fields']['authors'] ) || !self::compatible( $record, $peer ) ) {
+					if ( !isset( $peer['fields']['authors'] ) ) {
+						continue;
+					}
+					$compatible = self::compatible( $record, $peer );
+					// A conflicting author on the very same document URL
+					// cannot be ignored just because its other fields differ.
+					$url = $record['fields']['link'] ?? '';
+					$sameDocument = $url !== '' && $url === ( $peer['fields']['link'] ?? null ) &&
+						self::documentUrl( $url );
+					if ( !$compatible && !$sameDocument ) {
 						continue;
 					}
 					$authors = ReferenceExtractor::keyboardValue( $peer['fields']['authors'], $language );
-					$anchor = self::anchor( $record, $peer, $urlBlocks );
-					$candidates[] = $peer + [ 'anchor' => $anchor ];
+					$anchor = $compatible ? self::anchor( $record, $peer, $urlBlocks ) : null;
+					$candidates[] = $peer + [ 'anchor' => $anchor, 'metadata_conflict' => !$compatible ];
 					// Even a nonusable or differently spelled attribution
 					// remains a competitor; never silently drop it.
 					$names[$authors] = true;

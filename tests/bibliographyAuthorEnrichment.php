@@ -176,6 +176,13 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	$weakEvidence['results'][0]['candidates'][0]['method'] = 'og_byline';
 	same( 2, ReferenceAuthorAudit::prepare( $inputs, $weakEvidence )['report']['statistics']['fr']['proposed_authors'],
 		'Generic page bylines remain review-only' );
+	$conflictEn = $en;
+	$conflictEn[10] = $make( 'en', array_replace( $enArticle, [ 'authors' => 'Conflicting Test', 'work' => 'Another Journal' ] ) );
+	$conflictResult = ReferenceAuthorAudit::prepare( [ 'fr' => $inputs['fr'], 'en' => $input( 'en', $conflictEn ) ] );
+	$conflictFinding = array_column( $conflictResult['report']['findings'], null, 'hash' )[
+		ReferenceExtractor::extract( $fr[1], 'fr' )[0]['hash']
+	];
+	same( 'ambiguous', $conflictFinding['status'], 'Contradictory bylines on the same document URL cannot be ignored' );
 	$after = $fr;
 	foreach ( $actions as $id => $action ) {
 		$after[$id] = Reconciliation::rewrite( $fr[$id], 'fr', $action['rules'] )['text'];

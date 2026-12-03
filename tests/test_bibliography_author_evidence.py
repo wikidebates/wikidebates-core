@@ -70,7 +70,8 @@ class EvidenceTests(unittest.TestCase):
 		):
 			with self.assertRaises(collector.Unavailable):
 				collector.parse_public_url(url)
-		for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "224.0.0.1"):
+		for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "224.0.0.1",
+			"fec0::1", "64:ff9b::a00:1", "2002:a00:1::"):
 			with patch.object(socket, "getaddrinfo", return_value=[
 				(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("8.8.8.8", 443)),
 				(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 443))
