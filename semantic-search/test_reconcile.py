@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -10,7 +11,7 @@ import numpy as np
 
 from index import Index
 from reconcile import Reconciler, build_index, decode_manifest, plan, publish
-from storage import create_database, load_indexes, persist_changes
+from storage import create_database, load_indexes, persist_changes, load_titles
 from test_service import unit
 
 
@@ -86,10 +87,14 @@ class ReconcileTest(unittest.TestCase):
 		self.assertEqual(plan(self.index, {}, True), ([1, 2, 3], []))
 
 	def test_rollback(self):
-		# A bogus second insert rolls back the first removal in the same transaction.
-		with self.assertRaises(Exception):
-			persist_changes(self.db, 'fr', self.index, [1], {2: ('New B', unit(3)), 5: ('Invalid', np.zeros(2, dtype=np.float32))})
-		self.assertEqual(load_indexes(self.db)['fr'].titles, ('A', 'B', 'C'))
+		# After the first delete, a stale second row causes the entire transaction
+		# to roll back, rather than leaving the first page deleted.
+		with sqlite3.connect(self.db) as db:
+			db.execute("UPDATE embeddings SET title='Other B' WHERE wiki='fr' AND page_id=2")
+		with self.assertRaises(ValueError):
+			persist_changes(self.db, 'fr', self.index, [1, 2], {})
+		self.assertEqual(load_indexes(self.db)['fr'].titles, ('A', 'Other B', 'C'))
+		self.assertEqual(load_titles(self.db, 'fr'), {1: 'A', 2: 'Other B', 3: 'C'})
 
 	def test_reject_stale_database(self):
 		persist_changes(self.db, 'fr', self.index, [3], {})
