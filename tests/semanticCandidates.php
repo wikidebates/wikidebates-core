@@ -304,6 +304,45 @@ namespace {
 	SemanticSearchClient::$response['candidates'][0]['score'] = 0.8799;
 	same( $off, $find(), 'EN default rejects lower score' );
 
+	// Exercise the real candidate path: retain rank six and later, even after a gap.
+	$services->lexical = [ $lexicalA, $lexicalB ];
+	$hits = [
+		$hit( 4, $semanticA->getText(), 0.98 ),
+		$hit( 5, $semanticB->getText(), 0.975 ),
+		$hit( 6, $semanticC->getText(), 0.94 ),
+		$hit( 2, $lexicalA->getText(), 0.935 ),
+	];
+	for ( $id = 20; $id < 26; $id++ ) {
+		$title = $add( $id, 'Extended candidate ' . $id );
+		$hits[] = $hit( $id, $title->getText(), 0.93 );
+	}
+	SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => $hits ];
+	$partition = $find();
+	same( [ '4:104', '2:102', '5:105', '3:103' ], $ids( $partition ), 'Gap keeps the E5 prefix plus lexical candidates in hybrid order' );
+	same( [ '6:106', '20:120', '21:121', '22:122', '23:123', '24:124', '25:125' ],
+		array_column( $partition['additionalSimilar'], 'selection' ), 'Every later valid candidate remains accessible' );
+	foreach ( array_merge( $partition['similar'], $partition['additionalSimilar'] ) as $item ) {
+		same( [ 'title', 'url', 'selection' ], array_keys( $item ), 'No raw E5 score in either public list' );
+	}
+
+	// All fifteen disjoint hits are accessible, but at most five are prioritized.
+	$make = static fn ( int $id ): array =>
+		[ 'title' => 'Title ' . $id, 'url' => '/' . $id, 'selection' => $id . ':1' ];
+	$l = array_map( $make, range( 100, 104 ) );
+	$s = array_map( static fn ( int $id ): array => $make( $id ) + [ 'score' => 0.94 ], range( 200, 209 ) );
+	$full = SemanticCandidateRanking::partition( $l, $s );
+	same( [ '200:1', '100:1', '201:1', '101:1', '202:1' ], $ids( $full ), 'No gap: preserve the old five-slot ranking' );
+	same( 10, count( $full['additionalSimilar'] ), 'Fifteen distinct items minus five visible' );
+	same( 15, count( array_unique( array_column( array_merge( $full['similar'], $full['additionalSimilar'] ), 'selection' ) ) ),
+		'No duplicate or missing item' );
+	same( [ 'similar' => $l ], SemanticCandidateRanking::partition( $l, [] ), 'Lexical-only fallback stays unchanged' );
+	same( [ 'similar' => [] ], SemanticCandidateRanking::partition( [], [] ), 'Empty search has no disclosure' );
+	$boundary = SemanticCandidateRanking::partition( [], [
+		$make( 200 ) + [ 'score' => 0.98 ], $make( 201 ) + [ 'score' => 0.96 ],
+	] );
+	same( [ '200:1' ], $ids( $boundary ), 'A gap of 0.02 splits the visible prefix' );
+	same( [ '201:1' ], array_column( $boundary['additionalSimilar'], 'selection' ), 'Boundary candidate is retained' );
+
 	$oldItem = [ 'selection' => '8:80', 'title' => 'Old', 'url' => '/old' ];
 	$newItem = [ 'selection' => '8:81', 'title' => 'New', 'url' => '/new' ];
 	same( [ $newItem ], SemanticCandidateRanking::merge( [ $oldItem ], [ $newItem ] ), 'Deduplicate revisions by page identity' );

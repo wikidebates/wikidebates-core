@@ -453,6 +453,7 @@
 	"wikidebates-addargument-exact": "Un argument porte déjà ce titre.",
 	"wikidebates-addargument-occupied": "Ce titre est déjà utilisé ou ne peut pas être vérifié.",
 	"wikidebates-addargument-similar": "Ces arguments expriment-ils déjà votre idée ?",
+	"wikidebates-addargument-additional": "Autres arguments similaires ($1)",
 	"wikidebates-addargument-invalid-title": "Ce titre ne peut pas être utilisé pour un argument.",
 	"wikidebates-addargument-attach": "Réutiliser",
 	"wikidebates-addargument-attach-label": "Ajouter l’argument « $1 » à la page parente",

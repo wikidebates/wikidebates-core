@@ -33,7 +33,11 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'<div class="wk-addargument__results"><div class="wk-addargument__status" data-state="exact"><p class="wk-addargument__status-title">Un argument porte déjà ce titre.</p></div>' +
 				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
 				'Un titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
-				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul></div>' +
+				'<span class="oo-ui-buttonInputWidget oo-ui-flaggedElement-primary wk-addargument__button"><button class="oo-ui-buttonElement-button" type="button">Réutiliser</button></span></li></ul>' +
+				'<details class="wk-addargument__additional"><summary class="wk-addargument__additional-summary">Autres arguments similaires (1)</summary>' +
+				'<ul class="wk-addargument__list"><li class="wk-addargument__candidate"><a class="wk-addargument__candidate-title" href="#">' +
+				'Un autre titre très long contenant ' + 'unmotexceptionnellementlong'.repeat( 8 ) + '</a>' +
+				'<span class="oo-ui-buttonInputWidget wk-addargument__button"><button type="button">Réutiliser</button></span></li></ul></details></div>' +
 				'<div class="wk-addargument__actions"><a class="wk-addargument__cancel" href="#">Retour</a><span class="oo-ui-buttonInputWidget wk-addargument__button oo-ui-flaggedElement-primary oo-ui-flaggedElement-progressive"><button id="wk-addargument-create" class="oo-ui-buttonElement-button" disabled>Continuer</button></span></div></form></div></div></main></body>' );
 			// Reproduce the production symptom: the outer header and body share
 			// skin padding, and the header has its own full-width background.
@@ -50,6 +54,17 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 				'@media ( max-width: 600px ) { .mw-body-header, #bodyContent, .heading-holder { padding-inline: 1rem; } }'
 			].join( '\n' ) } );
 			await page.addStyleTag( { path: path.resolve( __dirname, '../../modules/features/addArgument.css' ) } );
+			const disclosure = page.locator( 'details.wk-addargument__additional' );
+			const summary = disclosure.locator( 'summary' );
+			const secondary = disclosure.locator( '.wk-addargument__candidate' );
+			assert.equal( await secondary.isVisible(), false, 'Secondary titles start collapsed' );
+			assert.equal( await summary.isVisible(), true );
+			await summary.focus();
+			await page.keyboard.press( 'Enter' );
+			assert.equal( await secondary.isVisible(), true, 'Native summary opens by keyboard' );
+			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
+			await page.keyboard.press( 'Enter' );
+			assert.equal( await secondary.isVisible(), false, 'Native summary closes by keyboard' );
 			const metrics = await page.evaluate( () => {
 				const rect = selector => document.querySelector( selector ).getBoundingClientRect();
 				return {
@@ -125,6 +140,11 @@ test( 'AddArgument layout stays within the viewport and follows skin color token
 			assert.equal( await page.locator( '.page-actions-menu' ).isVisible(), false );
 			assert.equal( await page.locator( '.minerva__tab-container' ).isVisible(), false );
 			assert.equal( await primary.evaluate( el => getComputedStyle( el ).backgroundColor ), 'rgb(248, 249, 250)', 'Vector override does not apply on Minerva' );
+			await summary.click();
+			assert.equal( await secondary.isVisible(), true, 'Secondary titles expand on Minerva' );
+			assert.equal( await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth ), false );
+			await summary.click();
+			assert.equal( await secondary.isVisible(), false );
 			const minervaHeading = await page.locator( '#firstHeading' ).boundingBox();
 			assert.ok( Math.abs( minervaHeading.x - metrics.panel.left ) < 1 );
 			assert.ok( Math.abs( minervaHeading.width - metrics.panel.width ) < 1 );

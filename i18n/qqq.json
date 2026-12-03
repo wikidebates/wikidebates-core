@@ -453,6 +453,7 @@
 	"wikidebates-addargument-exact": "An existing argument matches the normalized title.",
 	"wikidebates-addargument-occupied": "Title is occupied or not verifiable; do not imply creation is possible.",
 	"wikidebates-addargument-similar": "Question asking contributors to check whether the suggested arguments already express their idea.",
+	"wikidebates-addargument-additional": "Label of the native disclosure for secondary similar argument candidates. $1 is their number. The same label is used when collapsed or expanded.",
 	"wikidebates-addargument-invalid-title": "The input is not a valid main-namespace page title.",
 	"wikidebates-addargument-attach": "Button for attaching a selected existing argument to the parent page.",
 	"wikidebates-addargument-attach-label": "Accessible label for the attach button; $1 is the selected argument title.",

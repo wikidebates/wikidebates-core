@@ -112,10 +112,28 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	requests[ 3 ].deferred.resolve( {
 		wikidebatesargumentcandidates: { status: 'missing', similar: [
 			{ title: 'A related argument', selection: '21:31' }
+		], additionalSimilar: [
+			{ title: 'A secondary argument', selection: '23:33' },
+			{ title: 'Another secondary argument', selection: '24:34' }
 		], searchAvailable: true }
 	} );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'similar' );
-	assert.equal( results.querySelectorAll( '.wk-addargument__candidate' ).length, 1 );
+	assert.equal( results.querySelectorAll( '.wk-addargument__candidate' ).length, 3 );
+	const details = results.querySelector( 'details.wk-addargument__additional' );
+	assert.ok( details );
+	assert.equal( details.open, false, 'Secondary suggestions are collapsed on each new result' );
+	assert.equal( details.querySelector( 'summary' ).textContent, 'wikidebates-addargument-additional 2' );
+	const secondaryButton = details.querySelector( 'button' );
+	assert.equal( secondaryButton.value, '23:33' );
+	assert.equal( secondaryButton.form.id, 'wk-addargument-attach' );
+	assert.equal( secondaryButton.type, 'submit' );
+	assert.equal( secondaryButton.parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
+	details.open = true;
+	type( 'Another potential argument title ' );
+	assert.equal( results.querySelector( 'details' ), details, 'Trim-equivalent input preserves the expanded disclosure' );
+	assert.equal( details.open, true );
+	assert.equal( details.querySelector( 'button' ), secondaryButton, 'Expansion does not recreate attachment controls' );
+	assert.equal( requests.length, 4, 'Opening suggestions sends no request' );
 	assert.equal( input.form.dataset.state, 'similar' );
 	assert.equal( window.document.querySelector( '#wk-addargument-create .oo-ui-labelElement-label' ).textContent, 'wikidebates-addargument-create' );
 	assert.equal( results.querySelectorAll( '.wk-addargument__status p' ).length, 1, 'One concise result message' );
@@ -123,6 +141,7 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).parentElement.classList.contains( 'oo-ui-flaggedElement-primary' ), false );
 	assert.equal( window.document.getElementById( 'wk-addargument-create' ).disabled, false );
 	type( 'An entirely different argument' );
+	assert.equal( results.querySelector( 'details' ), null, 'New input removes the entire old list immediately' );
 	fireTimer();
 	requests[ 4 ].deferred.resolve( {
 		wikidebatesargumentcandidates: { status: 'missing', similar: [], searchAvailable: true }

@@ -247,6 +247,23 @@
 	list-style: none;
 }
 
+.wk-addargument .wk-addargument__additional {
+	margin-block-start: 0.5rem;
+	min-width: 0;
+}
+
+.wk-addargument .wk-addargument__additional-summary {
+	padding-block: 0.5rem;
+	color: var( --wk-add-accent );
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+
+.wk-addargument .wk-addargument__additional-summary:focus-visible {
+	outline: 2px solid var( --wk-add-accent );
+	outline-offset: 3px;
+}
+
 .wk-addargument .wk-addargument__candidate {
 	display: flex;
 	align-items: center;
@@ -321,6 +338,10 @@
 @media ( max-width: 600px ) {
 	.wk-addargument {
 		margin-top: 0.75rem;
+	}
+
+	.wk-addargument .wk-addargument__additional-summary {
+		min-height: 2.75rem;
 	}
 
 	.wk-addargument__search-row,

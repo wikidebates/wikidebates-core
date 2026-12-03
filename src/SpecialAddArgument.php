@@ -228,22 +228,34 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			$this->msg( 'wikidebates-addargument-' . $state )->text() );
 		$html = Html::rawElement( 'div', [ 'class' => 'wk-addargument__status', 'data-state' => $state ], $status );
 		$items = $result['exact'] ? [ $result['exact'] ] : $result['similar'];
-		if ( $items ) {
-			$list = '';
-			foreach ( $items as $item ) {
-				$link = Html::element( 'a', [
-					'href' => $item['url'], 'class' => 'wk-addargument__candidate-title',
-					'target' => '_blank', 'rel' => 'noopener',
-					'aria-label' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
-					'title' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
-				], $item['title'] );
-				if ( $this->getUser()->isRegistered() ) {
-					$link .= $this->candidateButton( $item['selection'], $item['title'], $state === 'exact' );
-				}
-				$list .= Html::rawElement( 'li', [ 'class' => 'wk-addargument__candidate' ], $link );
-			}
-			$html .= Html::rawElement( 'ul', [ 'class' => 'wk-addargument__list' ], $list );
+		$html .= $this->candidateList( $items, $state === 'exact' );
+		$additional = $state === 'similar' ? ( $result['additionalSimilar'] ?? [] ) : [];
+		if ( $additional ) {
+			$html .= Html::rawElement( 'details', [ 'class' => 'wk-addargument__additional' ],
+				Html::element( 'summary', [ 'class' => 'wk-addargument__additional-summary' ],
+					$this->msg( 'wikidebates-addargument-additional', count( $additional ) )->text() )
+				. $this->candidateList( $additional, false ) );
 		}
 		return $html;
+	}
+
+	private function candidateList( array $items, bool $exact ): string {
+		if ( !$items ) {
+			return '';
+		}
+		$list = '';
+		foreach ( $items as $item ) {
+			$link = Html::element( 'a', [
+				'href' => $item['url'], 'class' => 'wk-addargument__candidate-title',
+				'target' => '_blank', 'rel' => 'noopener',
+				'aria-label' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
+				'title' => $this->msg( 'wikidebates-addargument-consult-label', $item['title'] )->text(),
+			], $item['title'] );
+			if ( $this->getUser()->isRegistered() ) {
+				$link .= $this->candidateButton( $item['selection'], $item['title'], $exact );
+			}
+			$list .= Html::rawElement( 'li', [ 'class' => 'wk-addargument__candidate' ], $link );
+		}
+		return Html::rawElement( 'ul', [ 'class' => 'wk-addargument__list' ], $list );
 	}
 }

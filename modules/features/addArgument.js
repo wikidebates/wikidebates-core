@@ -114,32 +114,43 @@
 			data.similar.length ? 'similar' : 'no-results' );
 		const items = data.exact ? [ data.exact ] : data.similar;
 		if ( items.length ) {
-			const list = element( 'ul', 'wk-addargument__list' );
-			items.forEach( ( item ) => {
-				const li = element( 'li', 'wk-addargument__candidate' );
-				const a = element( 'a', 'wk-addargument__candidate-title', item.title );
-				a.href = mw.util.getUrl( item.title );
-				a.target = '_blank';
-				a.rel = 'noopener';
-				const label = mw.msg( 'wikidebates-addargument-consult-label', item.title );
-				a.setAttribute( 'aria-label', label );
-				a.title = label;
-				li.appendChild( a );
-				if ( attach && candidateTemplate && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
-					const widget = candidateTemplate.content.firstElementChild.cloneNode( true );
-					const button = widget.querySelector( 'button' );
-					widget.classList.toggle( 'oo-ui-flaggedElement-primary', Boolean( data.exact ) );
-					button.type = 'submit';
-					button.name = 'child';
-					button.setAttribute( 'form', attach.id );
-					button.value = item.selection;
-					button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
-					li.appendChild( widget );
-				}
-				list.appendChild( li );
-			} );
-			results.appendChild( list );
+			results.appendChild( candidateList( items, Boolean( data.exact ) ) );
 		}
+		if ( form.dataset.state === 'similar' && Array.isArray( data.additionalSimilar ) && data.additionalSimilar.length ) {
+			const details = element( 'details', 'wk-addargument__additional' );
+			details.appendChild( element( 'summary', 'wk-addargument__additional-summary',
+				mw.msg( 'wikidebates-addargument-additional', data.additionalSimilar.length ) ) );
+			details.appendChild( candidateList( data.additionalSimilar, false ) );
+			results.appendChild( details );
+		}
+	}
+
+	function candidateList( items, exact ) {
+		const list = element( 'ul', 'wk-addargument__list' );
+		items.forEach( ( item ) => {
+			const li = element( 'li', 'wk-addargument__candidate' );
+			const a = element( 'a', 'wk-addargument__candidate-title', item.title );
+			a.href = mw.util.getUrl( item.title );
+			a.target = '_blank';
+			a.rel = 'noopener';
+			const label = mw.msg( 'wikidebates-addargument-consult-label', item.title );
+			a.setAttribute( 'aria-label', label );
+			a.title = label;
+			li.appendChild( a );
+			if ( attach && candidateTemplate && typeof item.selection === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test( item.selection ) ) {
+				const widget = candidateTemplate.content.firstElementChild.cloneNode( true );
+				const button = widget.querySelector( 'button' );
+				widget.classList.toggle( 'oo-ui-flaggedElement-primary', exact );
+				button.type = 'submit';
+				button.name = 'child';
+				button.setAttribute( 'form', attach.id );
+				button.value = item.selection;
+				button.setAttribute( 'aria-label', mw.msg( 'wikidebates-addargument-attach-label', item.title ) );
+				li.appendChild( widget );
+			}
+			list.appendChild( li );
+		} );
+		return list;
 	}
 
 	function search( manual = false ) {
