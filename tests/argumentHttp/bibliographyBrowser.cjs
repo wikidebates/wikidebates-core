@@ -50,13 +50,20 @@ async function main() {
 						title: 'Special:FormEdit/WD bibliography tokens/WD HTTP bibliography editor ' + skin,
 						useskin: skin
 					} ) );
-					await page.waitForFunction( () => window.mw && mw.loader.getState( 'ext.wikidebates.bibliography' ) === 'ready' );
+					await page.waitForFunction( () => window.mw && mw.loader.getState( 'ext.wikidebates.bibliography' ) === 'ready' &&
+						mw.loader.getState( 'ext.pageforms.main' ) === 'ready' );
 					const fields = ( kind, key ) => page.locator(
 						'#pfForm .multipleTemplateInstance select.pfTokens[name^="' + kind +
 						'["][name$="][' + key + '][]"]:not(.multipleTemplateStarter *)'
 					);
 					const currentValues = field => field.evaluate( el => Array.from( el.selectedOptions, option => option.value ) );
 					const searchIn = async field => {
+						// Page Forms automatically minimizes long lists of existing instances.
+						const instance = field.locator( 'xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," multipleTemplateInstance ")][1]' );
+						const summary = instance.locator( '.fieldValuesDisplay' );
+						if ( await summary.isVisible() ) {
+							await summary.click();
+						}
 						const wrapper = field.locator( '..' );
 						await wrapper.scrollIntoViewIfNeeded();
 						const search = wrapper.locator( '.select2-search__field' );
@@ -110,6 +117,10 @@ async function main() {
 					console.log( 'OK: real Page Forms bibliography tokens, editions, isolated repeated instances and manual entry (' + lang + ', ' + skin + ')' );
 				} catch ( error ) {
 					console.error( 'Bibliography browser diagnostics:', await page.title(), errors, ( await page.locator( 'body' ).innerText() ).slice( 0, 3000 ) );
+					console.error( 'Page Forms field diagnostics:', await page.evaluate( () => Array.from( document.querySelectorAll( '#pfForm select.pfTokens, #pfForm select.pfComboBox' ), el => ( {
+						name: el.name, classes: el.className, values: Array.from( el.selectedOptions, option => option.value ),
+						minimized: !!el.closest( '.minimized' ), initialized: !!window.jQuery( el ).data( 'select2' )
+					} ) ) ) );
 					throw error;
 				}
 			} finally {
