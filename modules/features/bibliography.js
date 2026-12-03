@@ -187,13 +187,27 @@
 		active = null;
 	}
 
+	// A bare work name is a field value, not a request to replace the
+	// bibliographic record. Also guard against a mixed-version API returning
+	// article metadata for a work search.
+	function isWorkNameOnly( record, field ) {
+		return field === 'work' && (
+			( typeof record.article === 'string' && record.article !== '' ) ||
+			Object.keys( record ).every( ( key ) => key === 'work' )
+		);
+	}
+
 	function applyReference( input, record ) {
 		const info = fieldInfo( input );
 		if ( !info ) {
 			return false;
 		}
+		const nameOnly = isWorkNameOnly( record, info.field );
 		const updates = [];
 		Array.from( input.form.elements ).forEach( ( field ) => {
+			if ( nameOnly && field !== input ) {
+				return;
+			}
 			const target = fieldInfo( field );
 			if ( !target || target.prefix !== info.prefix || target.root !== info.root ) {
 				return;
@@ -257,8 +271,11 @@
 		title.className = 'wk-bibliography-option-title';
 		title.textContent = keyboardValue( record[ field ], field );
 		container.appendChild( title );
+		if ( isWorkNameOnly( record, field ) ) {
+			return;
+		}
 		const details = [
-			field === 'work' ? 'article' : 'work', 'authors', 'publisher', 'place',
+			...( field === 'article' ? [ 'work' ] : [] ), 'authors', 'publisher', 'place',
 			'date', 'volume', 'number'
 		].filter( ( key ) => typeof record[ key ] === 'string' && record[ key ] !== '' )
 			.map( ( key ) => keyboardValue( record[ key ], key ) );
@@ -387,11 +404,16 @@
 					return;
 				}
 				const results = [];
-				// Keep free entry available even for a short query or API error.
-				if ( term ) {
+				const choices = Array.isArray( records ) ? records : [];
+				const sameName = choices.some( ( record ) => record &&
+					typeof record[ info.field ] === 'string' && isWorkNameOnly( record, info.field ) &&
+					keyboardValue( record[ info.field ], info.field ) === keyboardValue( term, info.field ) );
+				// Free entry remains available for a partial query, a book or
+				// an article. An identical name-only choice already does it.
+				if ( term && !sameName ) {
 					results.push( { id: term, text: term, wkManual: true, wkSerial: serial } );
 				}
-				( Array.isArray( records ) ? records : [] ).forEach( ( record, index ) => {
+				choices.forEach( ( record, index ) => {
 					if ( !record || typeof record[ info.field ] !== 'string' || !record[ info.field ] ) {
 						return;
 					}
@@ -433,8 +455,42 @@
 		};
 	}
 
+	/**
+	 * Keep the remove control stationary until its native Select2 click.
+	 * The mobile browser trace showed that mousedown moved focus to the
+	 * inline search field and scrolled the page before mouseup, changing
+	 * the click target to the token list instead of the removal control.
+	 * Suppress that focus default and exclude the control from sorting.
+	 * Never synthesize a click or replace Select2's unselect operation.
+	 */
+	function protectTokenRemoval( event, $ ) {
+		const remove = event.target.closest && event.target.closest( '.select2-selection__choice__remove' );
+		const span = remove && remove.closest( '.inputSpan' );
+		const node = span && span.querySelector( 'select.pfTokens[multiple]' );
+		if ( !node || !fieldInfo( node ) ) {
+			return;
+		}
+		// In a touch context Chromium also sends compatibility mouse
+		// events. Cancel only the primary mousedown default, not the
+		// touch gesture or click, so the control receives its usual click.
+		if ( event.type === 'mousedown' && event.button === 0 && event.cancelable ) {
+			event.preventDefault();
+		}
+		const instance = $( node ).data( 'pfTokensInstance' );
+		const sortable = instance && instance.sortable;
+		// Respect newer/custom Page Forms implementations that already
+		// configure a filter. Do not change any unrelated token widgets.
+		if ( sortable && typeof sortable.option === 'function' && !sortable.option( 'filter' ) ) {
+			sortable.option( 'filter', '.select2-selection__choice__remove' );
+			sortable.option( 'preventOnFilter', false );
+		}
+	}
+
 	function bindSelect2( $ ) {
 		const selector = 'select.pfTokens, select.pfComboBox';
+		[ 'pointerdown', 'touchstart', 'mousedown' ].forEach( ( type ) => {
+			doc.addEventListener( type, ( event ) => protectTokenRemoval( event, $ ), true );
+		} );
 		$( doc ).on( 'select2:opening.wkBibliography', selector, function () {
 			installSelect2Search( this, $ );
 		} );
