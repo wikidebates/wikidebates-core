@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from observability import BOUNDS_MS, Histogram, Metrics
+from metrics_delta import summarize
 from server import Server
 
 
@@ -103,6 +104,30 @@ class MetricsTest(unittest.TestCase):
 			self.assertEqual(200, data['dispatch']['ok']['n'])
 			self.assertEqual(200, data['shadow']['hits'] + data['shadow']['misses'])
 			self.assertEqual(1, data['shadow']['entries'])
+
+	def test_delta_and_restart_detection(self):
+		clock = Clock()
+		m = Metrics(shadow=True, clock=clock)
+		m.finish('fr', m.begin('fr', 'A'), 'ok', 0.021, 0.020, 0.001)
+		before = m.snapshot()
+		clock.now = 10
+		m.finish('fr', m.begin('fr', 'A'), 'ok', 0.022, 0.020, 0.002)
+		m.finish('fr', m.begin('fr', 'A'), 'busy', 0.001)
+		m.transport_event('connection_busy')
+		after = m.snapshot()
+		s = summarize(before, after)
+		self.assertEqual(2, s['wikis']['fr']['searches'])
+		self.assertEqual(50, s['wikis']['fr']['success_pct'])
+		self.assertEqual(100, s['wikis']['fr']['shadow']['hit_pct'])
+		self.assertEqual(1, s['wikis']['fr']['shadow']['busy_hits'])
+		self.assertEqual(30, s['wikis']['fr']['dispatch']['ok']['p95_bucket_ms'])
+		self.assertEqual(20, s['wikis']['fr']['encode']['mean_ms'])
+		self.assertEqual(1, s['transport']['connection_busy'])
+		self.assertIsNone(s['wikis']['en']['success_pct'])
+		with self.assertRaises(ValueError):
+			summarize(before, Metrics(shadow=True, clock=clock).snapshot())
+		with self.assertRaises(ValueError):
+			summarize(after, before)
 
 
 class FakeIndex:
