@@ -303,3 +303,37 @@ requêtes ; l'ordre lexical/hybride alterne. Le script ne devine pas les
 étiquettes de pertinence à partir de noms de champs. L'évaluation du
 rappel et de la précision doit reprendre explicitement les annotations
 de phase 3. Le seuil 0.90 et le classement 3/2 restent expérimentaux.
+
+## Premier benchmark hybride sur les wikis réels (3 décembre 2026)
+
+Seuil E5 0.90 ; jeu phase 3 : 40 cas FR et 19 EN, deux passages.
+236 appels aux deux moteurs, aucune réponse incomplète. Les mesures
+ci-dessous isolent les titres manquants (le chemin exact ne lance pas E5).
+
+| Wiki | Mesures missing | Médiane lexicale | Médiane hybride | P95 hybride | Couverture lexicale | Couverture hybride |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FR | 20 | 37.585 ms | 73.325 ms | 85.994 ms | 0/20 | 20/20 |
+| EN | 24 | 31.161 ms | 58.931 ms | 68.650 ms | 0/24 | 22/24 |
+
+Suggestions moyennes par titre manquant : FR 0 contre 3.5 ; EN 0 contre
+0.917. Ce sont des mesures de couverture, pas des mesures de pertinence.
+Les deux passages répètent les mêmes cas et ne sont pas indépendants.
+
+Le script evaluate_hybrid.py rapproche les rapports des cas annotés
+(identifiant d'origine, wiki, texte et index du cas). Il calcule la
+présence du pageid cible aux rangs 1/3/5 et MRR@5 uniquement pour les cas
+kind=paraphrase dont le titre est manquant, sur le premier passage.
+Il signale séparément les résultats instables, incomplets ou discordants
+entre les modes et les passages. Ne pas assimiler les autres candidats à
+des faux positifs sans annotation ; d'autres arguments peuvent être
+équivalents. Pour choisir le seuil, comparer aussi la charge de suggestions
+et des cas négatifs/ambigus. Les seuils 0.85 et 0.88 sont des variantes à
+évaluer, pas des valeurs recommandées en production.
+
+    python evaluate_hybrid.py --queries /path/to/queries.json /path/to/fr.json /path/to/en.json
+
+L'option --details affiche les rangs et identifiants retournés pour chaque
+reformulation. Les quatre tests synthétiques du nouvel évaluateur ont
+réussi sous Python 3.13.5 ; ils contrôlent les doublons de passage, les rangs,
+les divergences et les rapports invalides. Le rappel réel n'est pas encore
+calculé : les listes ordonnées des résultats résident sur le serveur.
