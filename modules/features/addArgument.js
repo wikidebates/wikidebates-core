@@ -170,10 +170,12 @@
 			status( 'idle' );
 			return;
 		}
-		if ( cache.has( value ) ) {
-			render( cache.get( value ), value );
+		const cached = cache.get( value );
+		if ( cached && cached.expires > Date.now() ) {
+			render( cached.data, value );
 			return;
 		}
+		cache.delete( value );
 		const current = generation;
 		const run = () => {
 			status( 'searching' );
@@ -195,11 +197,12 @@
 					status( 'search-failed' );
 					return;
 				}
-				if ( data.searchAvailable ) {
+				if ( data.searchAvailable && data.cacheable !== false ) {
 					if ( cache.size >= 20 ) {
 						cache.delete( cache.keys().next().value );
 					}
-					cache.set( value, data );
+					// Limit stale suggestions after a change to the live argument index.
+					cache.set( value, { data: data, expires: Date.now() + 60000 } );
 				}
 				render( data, value );
 			} ).fail( () => {
