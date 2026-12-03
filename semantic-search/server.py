@@ -178,6 +178,7 @@ def run(runtime, load):
 		old_umask = os.umask(0o077)
 		try:
 			with Server(path, indexes, encode) as server:
+				path.chmod(0o600)
 				logging.info('semantic search ready')
 				while not stopping.is_set():
 					server.handle_request()
