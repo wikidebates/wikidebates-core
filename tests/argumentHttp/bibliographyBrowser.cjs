@@ -125,7 +125,16 @@ async function main() {
 							'The same typed value must not be duplicated as a manual choice' );
 						mobile ? await choice.tap() : await choice.click();
 					};
-					await publication.locator( '..' ).locator( '.select2-selection__choice__remove' ).click();
+					const removeToken = async field => {
+						const remove = field.locator( '..' ).locator( '.select2-selection__choice__remove' );
+						// Use a genuine touch gesture on Minerva. A mouse click
+						// in a touch context can be consumed by the sortable
+						// token list instead of the native Select2 remove event.
+						mobile ? await remove.tap() : await remove.click();
+						assert.deepEqual( await currentValues( field ), [],
+							'The native removal must clear the submitted token before searching again' );
+					};
+					await removeToken( publication );
 					await selectPublication( publication );
 					assert.deepEqual( await currentValues( publication ), [ 'Bibliography Fixture journal' ] );
 					assert.deepEqual( await currentValues( article ), [ 'Bibliography Fixture article' ] );
@@ -145,7 +154,7 @@ async function main() {
 					assert.equal( await valueIn( added, publisher ), '' );
 					assert.equal( await valueIn( added, 'date' ), '' );
 					assert.equal( await valueIn( added, link ), '' );
-					await added.locator( '..' ).locator( '.select2-selection__choice__remove' ).click();
+					await removeToken( added );
 					const search = await searchIn( added );
 					await search.fill( 'L’œuvre inédite' );
 					await search.press( 'Enter' );
