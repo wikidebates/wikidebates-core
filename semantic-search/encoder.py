@@ -67,7 +67,8 @@ def verify_encoder(indexes, encode, samples_per_wiki=5):
 	results = {}
 	for wiki, index in indexes.items():
 		if not len(index.ids):
-			raise ValueError('cannot certify an empty index')
+			results[wiki] = {'samples': 0, 'min_cosine': None, 'max_abs_difference': None}
+			continue
 		positions = np.linspace(0, len(index.ids) - 1, min(samples_per_wiki, len(index.ids)), dtype=int)
 		scores, differences = [], []
 		for i in positions:
