@@ -112,6 +112,19 @@ class ReconcileTest(unittest.TestCase):
 			self.assertEqual(load_indexes(self.db)['fr'].titles, ('A', 'New B', 'D'))
 			self.assertEqual(self.calls, ['New B', 'D'])
 
+	def test_return_to_previous_completed_manifest(self):
+		r = Reconciler(self.db, self.directory)
+		initial = manifest('fr', [(1, 'A'), (2, 'B'), (3, 'C')])
+		publish(self.directory, 'fr', initial)
+		r.process(self.server, self.stop, 'fr')
+		publish(self.directory, 'fr', manifest('fr', [(1, 'A'), (2, 'New B'), (4, 'D')]))
+		with patch('reconcile.BATCH_SIZE', 1), patch('reconcile.PAUSE_SECONDS', 0):
+			r.process(self.server, self.stop, 'fr')
+			publish(self.directory, 'fr', initial)
+			r.process(self.server, self.stop, 'fr')
+			r.process(self.server, self.stop, 'fr')
+		self.assertEqual(load_titles(self.db, 'fr'), {1: 'A', 2: 'B', 3: 'C'})
+
 	def test_superseded_manifest(self):
 		publish(self.directory, 'fr', manifest('fr', [(1, 'A'), (2, 'New B')]))
 		def supersede(title):
