@@ -134,6 +134,48 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 		'External evidence also supports exact missing-author-only actions' );
 	check( !str_contains( json_encode( $report ), 'Secret' ) &&
 		!str_contains( json_encode( $report ), '"pages"' ), 'Editorial report excludes quote text and page identifiers' );
+	// External metadata is a distinct source, matched by exact original
+	// export and URL. Weak bylines, conflicting authors, title mismatch and
+	// different publication dates cannot become a bulk proposal.
+	$findByTitle = [];
+	foreach ( $report['findings'] as $finding ) {
+		$findByTitle[$finding['fields']['article'] ?? $finding['fields']['work']] = $finding;
+	}
+	$row = static function ( array $finding, array $candidates ): array {
+		return [
+			'language' => $finding['language'], 'wiki' => $finding['wiki'], 'hash' => $finding['hash'],
+			'requested_url' => $finding['fields']['link'], 'final_url' => 'https://example.test/actual-document',
+			'candidates' => $candidates,
+		];
+	};
+	$externalRows = [
+		$row( $findByTitle['Title on homepage'], [ [
+			'method' => 'jsonld', 'title' => 'Title on homepage', 'authors' => 'Ada Test',
+		] ] ),
+		$row( $findByTitle['Title in collection'], [ [
+			'method' => 'highwire', 'title' => 'Different document', 'authors' => 'Ada Test',
+		] ] ),
+		$row( $findByTitle['Placeholder attribution'], [ [
+			'method' => 'jsonld', 'title' => 'Placeholder attribution', 'authors' => 'Ada Test',
+		] ] ),
+	];
+	$externalEvidence = [ 'version' => 1, 'type' => 'bibliography-author-evidence',
+		'source_sha256' => $report['source_sha256'], 'results' => $externalRows ];
+	$extended = ReferenceAuthorAudit::prepare( $inputs, $externalEvidence );
+	same( 3, $extended['report']['statistics']['fr']['proposed_authors'], 'Matching external byline adds one author proposal' );
+	same( 1, $extended['report']['statistics']['fr']['external_proposed_authors'], 'External proposal counted separately' );
+	same( 1, $extended['report']['statistics']['fr']['statuses']['external_corpus_conflict'], 'Conflicting corpus attribution held' );
+	same( 1, $extended['report']['statistics']['fr']['statuses']['external_title_not_matched'], 'Wrong title refused' );
+	$bad = $externalEvidence;
+	$bad['results'][0]['requested_url'] = 'https://example.test/other';
+	rejects( static fn () => ReferenceAuthorAudit::prepare( $inputs, $bad ), 'Cannot reuse evidence from another URL' );
+	$bad = $externalEvidence;
+	$bad['source_sha256']['en'] = str_repeat( 'c', 64 );
+	rejects( static fn () => ReferenceAuthorAudit::prepare( $inputs, $bad ), 'Cannot reuse evidence from another export' );
+	$weakEvidence = $externalEvidence;
+	$weakEvidence['results'][0]['candidates'][0]['method'] = 'og_byline';
+	same( 2, ReferenceAuthorAudit::prepare( $inputs, $weakEvidence )['report']['statistics']['fr']['proposed_authors'],
+		'Generic page bylines remain review-only' );
 	$after = $fr;
 	foreach ( $actions as $id => $action ) {
 		$after[$id] = Reconciliation::rewrite( $fr[$id], 'fr', $action['rules'] )['text'];

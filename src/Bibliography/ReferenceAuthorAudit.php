@@ -139,10 +139,82 @@ final class ReferenceAuthorAudit {
 	}
 
 	/**
+	 * External collection is deliberately separate from the wiki process.
+	 * Recheck the requested URL, title, known metadata and author consensus
+	 * before converting structured evidence into a proposal.
+	 */
+	private static function externalAttribution( array $record, array $row, array $names ): array {
+		$url = $row['final_url'] ?? null;
+		$candidates = $row['candidates'] ?? [];
+		if ( !is_string( $url ) || !self::documentUrl( $url ) ||
+			!is_array( $candidates ) || !array_is_list( $candidates ) || count( $candidates ) > 64 ) {
+			return [ 'status' => 'external_unavailable' ];
+		}
+		$title = ReferenceExtractor::normalize( self::title( $record ) );
+		if ( mb_strlen( $title ) < 8 ) {
+			return [ 'status' => 'external_title_too_short' ];
+		}
+		$matches = [];
+		$conflicts = false;
+		foreach ( $candidates as $candidate ) {
+			if ( !is_array( $candidate ) || !is_string( $candidate['title'] ?? null ) ||
+				ReferenceExtractor::normalize( $candidate['title'] ) !== $title ||
+				!is_string( $candidate['authors'] ?? null ) ) {
+				continue;
+			}
+			$authors = ReferenceExtractor::keyboardValue( $candidate['authors'], $record['language'] );
+			if ( !self::usableAuthors( $authors, $record['language'] ) ) {
+				$conflicts = true;
+				continue;
+			}
+			$fields = [];
+			foreach ( [ 'date', 'publisher' ] as $field ) {
+				if ( is_string( $candidate[$field] ?? null ) && $candidate[$field] !== '' ) {
+					$fields[$field] = $candidate[$field];
+				}
+			}
+			if ( isset( $record['fields']['article'] ) && is_string( $candidate['publication'] ?? null ) &&
+				$candidate['publication'] !== '' ) {
+				$fields['work'] = $candidate['publication'];
+			}
+			$peer = [ 'fields' => $fields, 'language' => $record['language'] ];
+			if ( !self::compatible( $record, $peer ) ) {
+				$conflicts = true;
+				continue;
+			}
+			$matches[$authors][] = $candidate;
+		}
+		if ( $conflicts || count( $matches ) > 1 ) {
+			return [ 'status' => 'external_conflict' ];
+		}
+		if ( !$matches ) {
+			return [ 'status' => 'external_title_not_matched' ];
+		}
+		$authors = (string)array_key_first( $matches );
+		if ( array_diff_key( $names, [ $authors => true ] ) ) {
+			return [ 'status' => 'external_corpus_conflict' ];
+		}
+		foreach ( $matches[$authors] as $candidate ) {
+			if ( !in_array( $candidate['method'] ?? null, [ 'jsonld', 'highwire' ], true ) ) {
+				continue;
+			}
+			return [
+				'status' => 'external_unique', 'authors' => $authors,
+				'evidence' => [
+					'kind' => 'external', 'url' => $url,
+					'note' => 'Explicit author metadata on the linked document, matching its title without a known metadata conflict.',
+					'requested_url' => $row['requested_url'], 'metadata' => $candidate,
+				],
+			];
+		}
+		return [ 'status' => 'external_weak_byline' ];
+	}
+
+	/**
 	 * Inputs are keyed by fr/en. Preserve both inventories: a hash can
 	 * legitimately occur on both wikis. Do not copy page IDs into review.
 	 */
-	public static function prepare( array $inputs ): array {
+	public static function prepare( array $inputs, ?array $external = null ): array {
 		if ( array_keys( $inputs ) !== [ 'fr', 'en' ] ) {
 			throw new RuntimeException( 'Expected complete FR and EN exports.' );
 		}
@@ -168,6 +240,7 @@ final class ReferenceAuthorAudit {
 				'distinct_references' => count( $refs ), 'missing_authors' => 0,
 				'missing_authors_occurrences' => 0, 'missing_authors_with_link' => 0,
 				'proposed_authors' => 0, 'proposed_authors_occurrences' => 0,
+				'external_proposed_authors' => 0,
 				'empty_metadata_occurrences' => 0, 'empty_metadata_parameters' => 0,
 				'unsafe_empty_metadata_occurrences' => 0, 'unsafe_empty_metadata_parameters' => 0,
 				'statuses' => [],
@@ -213,6 +286,32 @@ final class ReferenceAuthorAudit {
 			}
 			$statistics[$language] = $stats;
 		}
+		$externalRows = [];
+		$digests = array_map( static fn ( array $input ): string => $input['sha256'], $inputs );
+		if ( $external !== null ) {
+			if ( ( $external['version'] ?? null ) !== 1 ||
+				( $external['type'] ?? null ) !== 'bibliography-author-evidence' ||
+				( $external['source_sha256'] ?? null ) !== $digests ||
+				!is_array( $external['results'] ?? null ) || !array_is_list( $external['results'] ) ) {
+				throw new RuntimeException( 'External evidence belongs to another export or schema.' );
+			}
+			foreach ( $external['results'] as $row ) {
+				$language = $row['language'] ?? null;
+				$hash = $row['hash'] ?? null;
+				if ( !is_string( $language ) || !is_string( $hash ) ) {
+					throw new RuntimeException( 'Invalid external evidence identity.' );
+				}
+				$key = $language . ':' . $hash;
+				$source = $records[$key] ?? null;
+				if ( !$source || isset( $source['fields']['authors'] ) || isset( $externalRows[$key] ) ||
+					$source['wiki'] !== ( $row['wiki'] ?? null ) ||
+					!isset( $source['fields']['link'] ) ||
+					$source['fields']['link'] !== ( $row['requested_url'] ?? null ) ) {
+					throw new RuntimeException( 'Unknown, repeated or mismatched external evidence.' );
+				}
+				$externalRows[$key] = $row;
+			}
+		}
 		$findings = [];
 		foreach ( $records as $key => $record ) {
 			if ( isset( $record['fields']['authors'] ) ) {
@@ -249,8 +348,18 @@ final class ReferenceAuthorAudit {
 					( $candidates ? 'weak_unique' : 'no_corpus_match' ) );
 			}
 			$proposed = null;
+			$evidence = null;
+			$authors = null;
 			if ( $status === 'strong_unique' ) {
 				$authors = (string)array_key_first( $names );
+				$evidence = [ 'kind' => 'corpus', 'donors' => $strong ];
+			} elseif ( $status !== 'oversized_block' && isset( $externalRows[$key] ) ) {
+				$externalMatch = self::externalAttribution( $record, $externalRows[$key], $names );
+				$status = $externalMatch['status'];
+				$authors = $externalMatch['authors'] ?? null;
+				$evidence = $externalMatch['evidence'] ?? null;
+			}
+			if ( $authors !== null && $evidence !== null ) {
 				$pages = $refsByWiki[$record['wiki']][$record['hash']]['pages'];
 				$safe = array_filter( $pages, static fn ( array $page ): bool =>
 					$page['editable_occurrences'] === $page['occurrences'] );
@@ -258,14 +367,17 @@ final class ReferenceAuthorAudit {
 					$proposed = $authors;
 					$correction = [
 						'from' => $record['hash'], 'authors' => $authors,
-						'reason' => 'Unique compatible corpus attribution with exact document anchors.',
-						'evidence' => [ 'kind' => 'corpus', 'donors' => $strong ],
+						'reason' => $evidence['kind'] === 'corpus' ?
+							'Unique compatible corpus attribution with exact document anchors.' :
+							'Explicit author metadata on the matching original linked document.',
+						'evidence' => $evidence,
 					];
 					if ( count( $safe ) !== count( $pages ) ) {
 						$correction['pages'] = array_keys( $safe );
 					}
 					$plans[$language]['corrections'][] = $correction;
 					$stats['proposed_authors']++;
+					$stats['external_proposed_authors'] += (int)( $evidence['kind'] === 'external' );
 					$stats['proposed_authors_occurrences'] += array_sum( array_column( $safe, 'occurrences' ) );
 				} else {
 					$status = 'unsafe_layout';
@@ -274,6 +386,8 @@ final class ReferenceAuthorAudit {
 			$stats['statuses'][$status] = ( $stats['statuses'][$status] ?? 0 ) + 1;
 			$findings[] = $record + [
 				'status' => $status, 'proposed_authors' => $proposed, 'candidates' => $candidates,
+				'proposal_evidence' => $proposed !== null ? $evidence : null,
+				'external' => $externalRows[$key] ?? null,
 			];
 			unset( $stats );
 		}

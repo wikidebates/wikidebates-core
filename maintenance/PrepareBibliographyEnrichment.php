@@ -8,8 +8,8 @@ require_once dirname( __DIR__ ) . '/src/Bibliography/ReferenceAuthorAudit.php';
 use MediaWiki\Extension\Wikidebates\Bibliography\Reconciliation;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceAuthorAudit;
 
-if ( PHP_SAPI !== 'cli' || $argc !== 4 ) {
-	fwrite( STDERR, "Usage: php maintenance/PrepareBibliographyEnrichment.php FR-EXPORT.json EN-EXPORT.json NEW-OUTPUT-DIR\n" );
+if ( PHP_SAPI !== 'cli' || !in_array( $argc, [ 4, 5 ], true ) ) {
+	fwrite( STDERR, "Usage: php maintenance/PrepareBibliographyEnrichment.php FR-EXPORT.json EN-EXPORT.json NEW-OUTPUT-DIR [EVIDENCE.json]\n" );
 	exit( 1 );
 }
 
@@ -17,7 +17,7 @@ try {
 	$result = ReferenceAuthorAudit::prepare( [
 		'fr' => Reconciliation::readJson( $argv[1] ),
 		'en' => Reconciliation::readJson( $argv[2] ),
-	] );
+	], $argc === 5 ? Reconciliation::readJson( $argv[4] )['data'] : null );
 	if ( !mkdir( $argv[3], 0700 ) ) {
 		throw new RuntimeException( 'Output directory must be new.' );
 	}
