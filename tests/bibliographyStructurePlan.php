@@ -124,3 +124,149 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	}
 	echo "OK: explicit bibliography structure plans, literal title movements, protected metadata and approved exact preview\n";
 })();
+
+(static function (): void {
+	foreach ( [ 'fr', 'en' ] as $language ) {
+		$fields = ReferenceExtractor::config( $language )['fields'];
+		$root = $language === 'fr' ? '{{Argument|citations={{Citation' : '{{Argument|quotes={{Quote';
+		$quoteName = $language === 'fr' ? 'citation' : 'quote';
+		$make = static function ( array $metadata, string $url = 'https://example.test/article' ) use (
+			$fields, $root, $quoteName
+		): string {
+			$text = $root;
+			foreach ( $metadata as $key => $value ) {
+				$text .= '|' . $fields[$key][0] . '=' . $value;
+			}
+			return $text . '|' . $fields['link'][0] . '=' . $url .
+				'|page=42|' . $quoteName . '=Secret {{Link|text=x}}|location=Section|warning=Keep}}}}';
+		};
+		$texts = [
+			1 => $make( [ 'authors' => 'Ada Test', 'article' => 'Title', 'publisher' => '' ] ),
+			2 => $make( [ 'article' => 'Title', 'work' => 'Journal', 'date' => '2000', 'number' => '2' ] ),
+			3 => $make( [ 'authors' => 'Ada Test', 'article' => '«Other title»', 'work' => 'J. News', 'date' => '2000' ],
+				'https://example.test/other#page=42' ),
+			4 => $make( [ 'article' => 'Title', 'work' => 'Journal', 'date' => '2001', 'volume' => '5' ] ),
+			5 => $make( [ 'article' => 'Different title', 'work' => 'Journal' ] ),
+			6 => $make( [ 'authors' => 'Ada Test', 'article' => 'Title', 'date' => '2000' ], 'https://example.test/mirror' ),
+			7 => $make( [ 'authors' => 'Other Test', 'article' => 'Title', 'date' => '2000' ] ),
+			8 => $make( [ 'authors' => 'Ada Test', 'work' => 'Book' ] ),
+		];
+		$records = $hashes = [];
+		foreach ( $texts as $id => $text ) {
+			$scan = ReferenceExtractor::scan( $text, $language );
+			Reconciliation::addPage( $records, $scan, $id, 200 + $id );
+			$hashes[$id] = $scan['occurrences'][0]['hash'];
+		}
+		$snapshot = [
+			'version' => 1, 'wiki' => $language . '-test', 'language' => $language,
+			'sample' => false, 'references' => Reconciliation::finish( $records ),
+		];
+		$digest = str_repeat( 'b', 64 );
+		$corpus = static fn ( int $id ): array =>
+			[ 'kind' => 'corpus', 'hash' => $hashes[$id], 'note' => 'Same reviewed document' ];
+		$external = [ 'kind' => 'external', 'url' => 'https://example.test/evidence',
+			'note' => 'Reviewed original publication' ];
+		$reason = [ 'reason' => 'Reviewed metadata' ];
+		$plan = [
+			'version' => 1, 'type' => Reconciliation::METADATA_PLAN,
+			'wiki' => $snapshot['wiki'], 'snapshot_sha256' => $digest,
+			'corrections' => [
+				[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal', 'number' => '2', 'date' => '2000' ],
+					'evidence' => [ 'work' => $corpus( 2 ), 'number' => $corpus( 2 ), 'date' => $corpus( 2 ) ] ] + $reason,
+				[ 'from' => $hashes[2], 'changes' => [ 'authors' => 'Ada Test' ],
+					'evidence' => [ 'authors' => $corpus( 1 ) ] ] + $reason,
+				[ 'from' => $hashes[3], 'changes' => [ 'work' => 'Journal News' ],
+					'evidence' => [ 'work' => $external ], 'pages' => [ 3 ] ] + $reason,
+			],
+		];
+		$actions = Reconciliation::plan( $snapshot, $digest, $plan );
+		same( [ 1, 2, 3 ], array_keys( $actions ), 'Only selected reviewed metadata pages' );
+		$report = [ 'version' => 1, 'wiki' => $snapshot['wiki'], 'snapshot_sha256' => $digest,
+			'plan_sha256' => $digest, 'pages' => [] ];
+		$merged = null;
+		foreach ( $actions as $id => $action ) {
+			$result = Reconciliation::rewrite( $texts[$id], $language, $action['rules'] );
+			$record = ReferenceExtractor::extract( $result['text'], $language )[0];
+			same( $action['rules'][$hashes[$id]]['to'], $record['hash'], 'Exact new metadata identity' );
+			$link = '|' . $fields['link'][0] . '=';
+			check( str_ends_with( $result['text'], strstr( $texts[$id], $link ) ),
+				'Original link, fragment, page, quote and other parameters preserved' );
+			if ( $id === 1 || $id === 2 ) {
+				same( [
+					'authors' => 'Ada Test', 'article' => 'Title', 'work' => 'Journal',
+					'number' => '2', 'date' => '2000', 'link' => 'https://example.test/article',
+				], $record['fields'], 'Complementary metadata creates a single complete identity' );
+				check( !str_contains( $result['text'], '|' . $fields['publisher'][0] . '=' ),
+					'Existing empty metadata is removed' );
+				$merged ??= $record['hash'];
+				same( $merged, $record['hash'], 'Both references converge on a previously absent identity' );
+			} else {
+				same( 'Journal News', $record['fields']['work'], 'Reviewed publication correction without an observed target' );
+				same( '«Other title»', $record['fields']['article'], 'Unchanged quotation marks' );
+			}
+			$report['pages'][] = [ 'id' => $id, 'status' => 'ready', 'revision' => $action['revision'],
+				'rules' => $action['rules'], 'occurrences' => 1,
+				'old_sha256' => hash( 'sha256', $texts[$id] ), 'new_sha256' => hash( 'sha256', $result['text'] ) ];
+		}
+		same( array_keys( $actions ), array_keys( Reconciliation::approvedActions(
+			$snapshot, $digest, $plan, $digest, $report, $digest, $digest
+		) ), 'Approval reconstructs all metadata changes' );
+		$tampered = $report;
+		$tampered['pages'][0]['rules'][$hashes[1]]['changes']['work'] = 'Injected';
+		rejects( static fn () => Reconciliation::approvedActions(
+			$snapshot, $digest, $plan, $digest, $tampered, $digest, $digest
+		), 'Preview cannot inject a field value' );
+		$wrong = $actions[1]['rules'];
+		$wrong[$hashes[1]]['to'] = str_repeat( '0', 64 );
+		rejects( static fn () => Reconciliation::rewrite( $texts[1], $language, $wrong ),
+			'Full reparse catches an incorrect final identity' );
+		$badCases = [
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal' ], 'evidence' => [] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => '' ], 'evidence' => [ 'work' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => '{{Template}}' ], 'evidence' => [ 'work' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'L’œuvre' ], 'evidence' => [ 'work' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'link' => 'https://example.test/new' ], 'evidence' => [ 'link' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'page' => '99' ], 'evidence' => [ 'page' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'authors' => 'anonymous' ], 'evidence' => [ 'authors' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'authors' => 'Ada Test' ], 'evidence' => [ 'authors' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal' ], 'evidence' => [ 'work' => $corpus( 5 ) ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Invented' ], 'evidence' => [ 'work' => $corpus( 2 ) ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal', 'volume' => '5' ],
+				'evidence' => [ 'work' => $corpus( 2 ), 'volume' => $corpus( 4 ) ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal', 'date' => '2001' ],
+				'evidence' => [ 'work' => $corpus( 2 ), 'date' => $external ] ],
+			[ 'from' => $hashes[2], 'changes' => [ 'date' => '2001' ], 'evidence' => [ 'date' => $external ] ],
+			[ 'from' => $hashes[2], 'changes' => [ 'number' => '3' ], 'evidence' => [ 'number' => $external ] ],
+			[ 'from' => $hashes[6], 'changes' => [ 'work' => 'Journal' ], 'evidence' => [ 'work' => $corpus( 2 ) ] ],
+			[ 'from' => $hashes[3], 'changes' => [ 'article' => 'Other title' ], 'evidence' => [ 'article' => $external ] ],
+			[ 'from' => $hashes[8], 'changes' => [ 'article' => 'Book chapter' ], 'evidence' => [ 'article' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Title' ], 'evidence' => [ 'work' => $external ] ],
+			[ 'from' => $hashes[1], 'changes' => [ 'work' => 'Journal' ],
+				'evidence' => [ 'work' => [ 'url' => 'file:///etc/passwd' ] + $external ] ],
+		];
+		foreach ( $badCases as $correction ) {
+			$bad = $plan;
+			$bad['corrections'] = [ $correction + $reason ];
+			rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ),
+				'Unsafe or unsupported metadata correction refused' );
+		}
+		$bad = $plan;
+		$bad['corrections'][] = [ 'from' => $hashes[1], 'changes' => [ 'authors' => 'Other Test' ],
+			'evidence' => [ 'authors' => $external ] ] + $reason;
+		rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ), 'Repeated source refused' );
+		$bad = $plan;
+		$bad['corrections'][0]['changes']['authors'] = 'Other Test';
+		$bad['corrections'][0]['evidence']['authors'] = $external;
+		rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ),
+			'Cannot use a donor field that the same plan replaces' );
+		$bad = $plan;
+		$bad['keyboard_normalization'] = true;
+		rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ), 'Separate keyboard plan required' );
+		$sample = $snapshot;
+		$sample['sample'] = true;
+		rejects( static fn () => Reconciliation::plan( $sample, $digest, $plan ), 'Full export required' );
+		rejects( static fn () => Reconciliation::rebaseKeyboardPlan( $snapshot, $digest, $plan, $snapshot, $digest ),
+			'Reviewed field evidence cannot be silently rebased' );
+	}
+	echo "OK: reviewed metadata plans, complementary evidence, exact previews and protected edition fields\n";
+})();
