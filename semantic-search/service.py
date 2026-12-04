@@ -18,7 +18,7 @@ from pathlib import Path
 
 from encoder import Encoder, verify_encoder
 from index import MODEL_REVISION
-from server import run
+from server import INFERENCE_WAIT_CHOICES_MS, run
 from reconcile import Reconciler
 from storage import load_indexes
 
@@ -89,6 +89,8 @@ def main():
 	sub = parser.add_subparsers(dest='command', required=True)
 	serve = sub.add_parser('serve')
 	serve.add_argument('--debates', action='store_true', help='Enable the separate experimental debate indexes')
+	serve.add_argument('--inference-wait-ms', type=int, choices=INFERENCE_WAIT_CHOICES_MS, default=0,
+		help='Experimental bounded wait for the single inference lock; zero preserves immediate busy')
 	sub.add_parser('verify')
 	sub.add_parser('health')
 	sub.add_parser('metrics')
@@ -116,7 +118,8 @@ def main():
 				debates = DebateReconciler(args.base / 'state/debates')
 				worker = lambda server, stop: reconciler.run(server, stop, debates.step)
 			started = run(runtime, lambda: load_daemon(database, args.snapshot), worker,
-					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1', debates_enabled=args.debates)
+					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1', debates_enabled=args.debates,
+					inference_wait_ms=args.inference_wait_ms)
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
