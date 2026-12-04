@@ -19,6 +19,11 @@ VERSION = 1
 MAX_REQUEST = 4096
 REQUEST_SECONDS = 0.35
 MAX_CONNECTIONS = 4
+INFERENCE_WAIT_CHOICES_MS = (0, 40, 80)
+# PHP starts its 150 ms deadline before connecting. Handler time is only
+# an upper bound on the time the client has left; retain a 50 ms reserve.
+PHP_BUDGET_SECONDS = 0.150
+INFERENCE_RESERVE_SECONDS = 0.050
 
 
 class ProtocolError(Exception):
@@ -87,7 +92,11 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 	request_queue_size = 8
 	timeout = 0.2
 
-	def __init__(self, path, indexes, encode, *, shadow=False, debates_enabled=False):
+	def __init__(self, path, indexes, encode, *, shadow=False, debates_enabled=False,
+			inference_wait_ms=0):
+		if type(inference_wait_ms) is not int or inference_wait_ms not in INFERENCE_WAIT_CHOICES_MS:
+			raise ValueError('unsupported inference wait')
+		self.inference_wait_ms = inference_wait_ms
 		if set(indexes) != set(WIKIS):
 			raise ValueError('both wiki indexes required')
 		self.indexes = dict(indexes)
@@ -124,6 +133,18 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 	def handle_error(self, request, address):
 		logging.error('connection handler failed')
+
+	def acquire_inference(self, deadline):
+		# Preserve the original immediate admission path, including the default
+		# fail-fast policy. Only a contended lock may cause a bounded wait.
+		if self.inference.acquire(blocking=False):
+			return True
+		if not self.inference_wait_ms:
+			return False
+		budget_deadline = deadline - REQUEST_SECONDS + PHP_BUDGET_SECONDS
+		remaining = budget_deadline - time.monotonic() - INFERENCE_RESERVE_SECONDS
+		wait = min(self.inference_wait_ms / 1000, remaining)
+		return wait > 0 and self.inference.acquire(timeout=wait)
 
 	def dispatch(self, request, deadline):
 		if not isinstance(request, dict) or type(request.get('version')) is not int or request['version'] != VERSION:
@@ -170,10 +191,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 			if time.monotonic() >= deadline:
 				status = 'timeout'
 				return response(status)
-			if not self.inference.acquire(blocking=False):
+			if not self.acquire_inference(deadline):
 				status = 'busy'
 				return response(status)
 			try:
+				if time.monotonic() >= deadline:
+					status = 'timeout'
+					return response(status)
 				start_encode = time.monotonic()
 				vector = self.encode(title)
 				encode_seconds = time.monotonic() - start_encode
@@ -198,7 +222,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 				encode_seconds, scan_seconds)
 
 
-def run(runtime, load, reconcile=None, *, shadow=False, debates_enabled=False):
+def run(runtime, load, reconcile=None, *, shadow=False, debates_enabled=False,
+		inference_wait_ms=0):
 	"""Run in foreground, with a lifetime lock; load() returns (indexes, encode)."""
 	runtime = Path(runtime)
 	runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -227,13 +252,14 @@ def run(runtime, load, reconcile=None, *, shadow=False, debates_enabled=False):
 			previous[sig] = signal.signal(sig, lambda *_: stopping.set())
 		old_umask = os.umask(0o077)
 		try:
-			with Server(path, indexes, encode, shadow=shadow, debates_enabled=debates_enabled) as server:
+			with Server(path, indexes, encode, shadow=shadow, debates_enabled=debates_enabled,
+					inference_wait_ms=inference_wait_ms) as server:
 				path.chmod(0o600)
 				worker = None
 				if reconcile is not None:
 					worker = threading.Thread(target=reconcile, args=(server, stopping), name='reconcile')
 					worker.start()
-				logging.info('semantic search ready')
+				logging.info('semantic search ready; inference_wait_ms=%d', inference_wait_ms)
 				try:
 					while not stopping.is_set():
 						server.handle_request()
