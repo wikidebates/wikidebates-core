@@ -534,6 +534,55 @@ namespace {
 	$services->nativeFailure = false;
 	echo "OK: experimental argument ranking, strict completion, conditional semantic floors and fallbacks\n";
 
+	// Profiling must preserve the real V2 result, verification and source call counts.
+	$q = 'énergie nucléaire';
+	$rterm = NativeSearchRanking::relaxedTerm( $q, 'fr' );
+	$services->textResults = [
+		$q . ' incategory:"Débats"' => [ $debate ],
+		$rterm . ' incategory:"Débats"' => [],
+		$q . ' incategory:"Arguments"' => [ $unlinked, $linked ],
+		$rterm . ' incategory:"Arguments"' => [],
+	];
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'ok',
+		'results' => array_fill_keys( $modes, $rows ) ];
+	$services->textCalls = [];
+	$client->calls = [];
+	$plain = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true );
+	$plainTextCalls = $services->textCalls;
+	$plainSocketCalls = $client->calls;
+	$services->textCalls = [];
+	$client->calls = [];
+	$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+	$profiled = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile );
+	same( $plain, $profiled, 'Profiling does not change public V2 results or statuses' );
+	same( $plainTextCalls, $services->textCalls, 'Profiling does not add text searches' );
+	same( $plainSocketCalls, $client->calls, 'Profiling does not add socket calls' );
+	$measured = $profile->snapshot();
+	$stages = $measured['stages'];
+	$counters = $measured['counters'];
+	same( count( $plainTextCalls ), $stages['cirrus.text']['calls'], 'Count text retrievals' );
+	same( 2, $stages['rank.lexical']['calls'], 'Measure both lexical ranks' );
+	same( 1, $stages['semantic.socket']['calls'], 'Measure one combined socket request' );
+	same( 24, $counters['semantic.debates.received'], 'Count raw semantic debate rows, not unique pages' );
+	same( 3, $counters['semantic.debates.verified'], 'Count verified debate rows in all three modes' );
+	same( 2, $counters['semantic.arguments.verified'], 'Count only verified semantic arguments' );
+	same( $counters['page.cache_miss'], $counters['page.checked_unique'], 'Count distinct checked titles' );
+	same( $counters['page.cache_miss'] + $counters['page.cache_hit'], $stages['page.read']['calls'],
+		'Distinguish repeated reads from actual verification' );
+	same( 1, $stages['rank.arguments_v2']['calls'], 'Measure the selected argument ranking' );
+	foreach ( $stages as $stage ) {
+		check( $stage['ms'] >= 0, 'Nonnegative monotonic stage duration' );
+	}
+	$client->nativeResponse = [ 'status' => 'busy', 'candidates' => [], 'debate_status' => 'busy', 'results' => [] ];
+	$plain = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true );
+	$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+	same( $plain, GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile ),
+		'Busy fallback unchanged with profiling' );
+	$stages = $profile->snapshot()['stages'];
+	check( isset( $stages['semantic.socket'] ) && !isset( $stages['semantic.verify_debates'],
+		$stages['semantic.verify_arguments'] ), 'Do not invent semantic verification on busy' );
+	echo "OK: grouped V2 profiling, source counts, cache accounting and busy fallback\n";
+
 	// New ranking remains explicitly opt-in for web requests.
 	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
 	foreach ( [ 'WikidebatesNativeSearchArgumentRankingV2Enabled', 'WikidebatesNativeSearchResultsEnabled',
