@@ -187,3 +187,29 @@ All 25 matching fixtures were partitioned into 7 debates, 7 arguments and
 The lab now records alternating HTTP timings for disabled/All and the three
 filtered modes (two warm-up rounds, ten measured rounds per mode). These
 are diagnostic timings only, not production benchmarks or a latency gate.
+
+## Lifecycle and access-control acceptance
+
+The second integration corpus is created only after the functional and timing
+runs. It tests a denied anonymous read, deletion and a move from the main
+namespace to Help, using real MediaWiki API mutations. It also hides the
+comment of a current revision using RevisionDelete: the existing strict
+public classifier rejects any nonzero revision visibility flags, including
+hidden metadata. MediaWiki does not permit hiding the text of the current
+revision via this API. The tests check the actual index after the ordinary
+CirrusSearch jobs (not an extra forced reindex) and check native result labels
+and filter membership. Missing or unknown values fail the coverage gate.
+
+This policy deliberately does not convert an unknown type to other. If a
+production audit finds unknown pages, inspect the cause before activation;
+do not assume they are ordinary pages. The new field, like the native index,
+is eventually consistent with edits, deletions and visibility changes. A
+change in read policy that does not trigger native index updates also needs
+an index refresh procedure. No extra per-result database lookup is added.
+The lab's artificial permission hook is never loaded by production.
+
+Both Core and Farm are public repositories; their coordinated-deployment
+policy expressly excludes private Minerva source and credentials from CI.
+Use the public Minerva baseline for CI and test the actual private skin only
+in a trusted local/private installation. Do not copy its contents or use a
+private installation token on a public candidate runner.

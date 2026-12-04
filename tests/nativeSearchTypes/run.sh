@@ -86,6 +86,17 @@ $wgWikidebatesReadingFragments = false;
 $wgWikidebatesReadingCacheDirectory = false;
 $wgWikidebatesCachePreparationDirectory = false;
 $wgNamespacesToBeSearchedDefault = [ NS_MAIN => true, NS_HELP => true ];
+// Isolated permission fixture. Never deploy this hook.
+$wgGroupPermissions['sysop']['deleterevision'] = true;
+$wgHooks['getUserPermissionsErrors'][] = static function ( $title, $user, $action, &$result ) {
+	if ( $action === 'read' && $user->isAnon() &&
+		$title->getNamespace() === NS_MAIN &&
+		$title->getDBkey() === 'Wdtypesecret_fixture' ) {
+		$result = [ 'badaccess-group0' ];
+		return false;
+	}
+	return true;
+};
 $wgShowExceptionDetails = true;
 $wgDebugLogGroups['exception'] = getenv( 'WD_CIRRUS_LAB' ) . '/exceptions.log';
 $wgDebugLogGroups['error'] = getenv( 'WD_CIRRUS_LAB' ) . '/exceptions.log';
@@ -169,3 +180,28 @@ php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchInde
 php maintenance/run.php runJobs --maxjobs 1000
 curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
 node "$source_root/tests/nativeSearchTypes/browser.cjs" changed
+
+# Separate lifecycle fixtures so the original partition and timing corpus is unchanged.
+save 'Wdtypesecret fixture' "{{$debate}} Confidential fixture body."
+save 'Wdtypedelete fixture' '{{Argument}} Disposable deletion fixture.'
+save 'Wdtypemove fixture' "{{$debate}} Disposable move fixture."
+save 'Wdtypemetadata fixture' '{{Argument}} Disposable visibility fixture.'
+php maintenance/run.php runJobs --maxjobs 1000
+php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php"
+php maintenance/run.php runJobs --maxjobs 1000
+curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
+node "$source_root/tests/nativeSearchTypes/lifecycle.cjs" mutate
+# Real API operations must trigger the ordinary indexing/deletion jobs.
+# No force-index operation here: exercise the normal update path.
+php maintenance/run.php runJobs --maxjobs 1000
+curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
+node "$source_root/tests/nativeSearchTypes/lifecycle.cjs" verify
+php maintenance/run.php "$audit" | tee "$lab/coverage-visibility.json"
+python3 - "$lab/coverage-visibility.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+	report = json.load(f)
+assert report['ready'] is False, report
+assert 'error_class' not in report, report
+assert sum(row['counts']['unknown'] for row in report['indexes'].values()) >= 1, report
+PY
