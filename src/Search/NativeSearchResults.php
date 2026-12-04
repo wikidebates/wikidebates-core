@@ -48,7 +48,8 @@ final class NativeSearchResults {
 			}
 			$rankingV2 = (bool)$config->get( 'WikidebatesNativeSearchArgumentRankingV2Enabled' );
 			$result = GroupedSearch::find( $special->getContext(), $term, 5, $client,
-				$argumentsEnabled, $debatesEnabled, null, $rankingV2 );
+				$argumentsEnabled, $debatesEnabled, null, $rankingV2,
+				debateRelaxation: $rankingV2 ? 'deferred' : 'reference' );
 			if ( $result['status'] !== 'ok' || ( !$result['debates'] && !$result['arguments'] ) ) {
 				return;
 			}
