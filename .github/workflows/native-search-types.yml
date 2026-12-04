@@ -112,11 +112,12 @@
 				{
 					"uses": "actions/checkout@v7.0.1",
 					"with": {
-						"repository": "wikidebates/MinervaNeue",
-						"ref": "16bba70ec4c868f98bb55f9e6c3c8e1603848f30",
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
 						"path": ".cirrus-type-lab/mediawiki/skins/MinervaNeue",
 						"persist-credentials": false
-					}
+					},
+					"name": "Public Minerva baseline (same as AddArgument HTTP tests)"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",

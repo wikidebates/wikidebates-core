@@ -116,7 +116,11 @@ categories, language-specific template names and restricted content.
 The new `native-search-types.yml` workflow uses a fresh GitHub-hosted runner
 per language and skin, MediaWiki 1.43.12 / PHP 8.4, Elasticsearch 7.10.2,
 and the exact Farm revisions of CirrusSearch, Elastica, AdvancedSearch,
-Vector, Minerva and MobileFrontend at the time of this change. The isolated
+Vector and MobileFrontend at the time of this change. The Minerva fork in
+the Farm is private; the public Minerva revision already used by the
+AddArgument HTTP workflow is used here instead. Exact private-fork
+verification remains a Farm acceptance step. No deployment app token or
+private repository credentials are used by this workflow. The isolated
 Elasticsearch container only binds to localhost; the runner destroys the
 container after the job. No deployment configuration or production data is
 used. The test corpus includes more than one result page per type, a

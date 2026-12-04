@@ -206,6 +206,16 @@ async function indexEvidence() {
 		} );
 		assert.equal( formData.wdtype, 'debate' );
 		assert.equal( formData.srbackend, backend );
+		// Check real browser submission, not just serialized form state.
+		const form = page.locator( 'form#powersearch, form#search' ).first();
+		await Promise.all( [
+			page.waitForNavigation( { waitUntil: 'domcontentloaded' } ),
+			form.locator( 'button[type=submit], input[type=submit]' ).first().click()
+		] );
+		assert.equal( new URL( page.url() ).searchParams.get( 'wdtype' ), 'debate' );
+		assert.equal( new URL( page.url() ).searchParams.get( 'srbackend' ), backend );
+		assert.equal( new URL( page.url() ).searchParams.get( 'ns12' ), '1' );
+		assert.ok( ( await rows( page ) ).every( r => r.label === labels.debate ) );
 		const nav = page.locator( '#wk-native-search-types' );
 		await nav.getByRole( 'link', { name: names.other, exact: true } ).click();
 		assert.equal( new URL( page.url() ).searchParams.get( 'wdtype' ), 'other' );
