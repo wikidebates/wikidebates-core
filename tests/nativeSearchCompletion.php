@@ -579,8 +579,8 @@ namespace {
 	same( $plain, GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile ),
 		'Busy fallback unchanged with profiling' );
 	$stages = $profile->snapshot()['stages'];
-	check( isset( $stages['semantic.socket'] ) && !isset( $stages['semantic.verify_debates'],
-		$stages['semantic.verify_arguments'] ), 'Do not invent semantic verification on busy' );
+	check( isset( $stages['semantic.socket'] ) && !isset( $stages['semantic.verify_debates'] ) &&
+		!isset( $stages['semantic.verify_arguments'] ), 'Do not invent semantic verification on busy' );
 	echo "OK: grouped V2 profiling, source counts, cache accounting and busy fallback\n";
 
 	// New ranking remains explicitly opt-in for web requests.
