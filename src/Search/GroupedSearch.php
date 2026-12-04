@@ -15,24 +15,31 @@ final class GroupedSearch {
 	private const MIN_NATIVE = 3;
 
 	private static function retrieve( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, string $term, string $category, string $group, array &$checked ): array {
-		$engine = $services->getSearchEngineFactory()->create();
-		if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
-			throw new \RuntimeException( 'Unsupported search engine' );
+		array $config, string $term, string $category, string $group, array &$checked, ?SearchProfile $profile ): array {
+		$started = $profile?->start();
+		try {
+			$engine = $services->getSearchEngineFactory()->create();
+			if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
+				throw new \RuntimeException( 'Unsupported search engine' );
+			}
+			$engine->setNamespaces( [ NS_MAIN ] );
+			$engine->setLimitOffset( self::CANDIDATE_LIMIT );
+			$engine->setFeatureData( 'rewrite', false );
+			$engine->setFeatureData( 'interwiki', false );
+			$engine->setFeatureData( 'snippets', [] );
+			$matches = ArgumentCandidates::resultSet( $engine->searchText( $term . ' incategory:"' . $category . '"' ) );
+			if ( $matches === null ) {
+				throw new \RuntimeException( 'Search unavailable' );
+			}
+			$titles = array_slice( $matches->extractTitles(), 0, self::CANDIDATE_LIMIT );
+		} finally {
+			$profile?->finish( 'cirrus.text', $started );
 		}
-		$engine->setNamespaces( [ NS_MAIN ] );
-		$engine->setLimitOffset( self::CANDIDATE_LIMIT );
-		$engine->setFeatureData( 'rewrite', false );
-		$engine->setFeatureData( 'interwiki', false );
-		$engine->setFeatureData( 'snippets', [] );
-		$matches = ArgumentCandidates::resultSet( $engine->searchText( $term . ' incategory:"' . $category . '"' ) );
-		if ( $matches === null ) {
-			throw new \RuntimeException( 'Search unavailable' );
-		}
+		$profile?->count( 'lexical.received', count( $titles ) );
 		$items = [];
-		foreach ( array_slice( $matches->extractTitles(), 0, self::CANDIDATE_LIMIT ) as $title ) {
-			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
-			if ( !$record || PublicSearchPage::classify( $record, $config ) !== $group ) {
+		foreach ( $titles as $title ) {
+			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
+			if ( !$record || PublicSearchPage::classify( $record, $config, $profile ) !== $group ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -43,18 +50,24 @@ final class GroupedSearch {
 
 	/** A single bounded native completion call, no extra catalogue or daemon lookup. */
 	private static function retrieveArgumentCompletion( MediaWikiServices $services, IContextSource $context,
-		$anonymous, array $config, string $query, array &$checked ): array {
-		$engine = $services->getSearchEngineFactory()->create();
-		if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
-			return [];
+		$anonymous, array $config, string $query, array &$checked, ?SearchProfile $profile ): array {
+		$started = $profile?->start();
+		try {
+			$engine = $services->getSearchEngineFactory()->create();
+			if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
+				return [];
+			}
+			$engine->setNamespaces( [ NS_MAIN ] );
+			$engine->setLimitOffset( self::CANDIDATE_LIMIT );
+			$titles = array_slice( $engine->extractTitles( $engine->completionSearchWithVariants( $query ) ), 0, self::CANDIDATE_LIMIT );
+		} finally {
+			$profile?->finish( 'cirrus.completion', $started );
 		}
-		$engine->setNamespaces( [ NS_MAIN ] );
-		$engine->setLimitOffset( self::CANDIDATE_LIMIT );
-		$titles = $engine->extractTitles( $engine->completionSearchWithVariants( $query ) );
+		$profile?->count( 'lexical.received', count( $titles ) );
 		$items = [];
-		foreach ( array_slice( $titles, 0, self::CANDIDATE_LIMIT ) as $title ) {
-			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
-			if ( !$record || PublicSearchPage::classify( $record, $config ) !== 'arguments' ) {
+		foreach ( $titles as $title ) {
+			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
+			if ( !$record || PublicSearchPage::classify( $record, $config, $profile ) !== 'arguments' ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -65,7 +78,7 @@ final class GroupedSearch {
 
 	/** At most 30 candidates, with shared per-request verification and original source ranks. */
 	private static function verifyDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, array $results, array &$checked ): array {
+		array $config, array $results, array &$checked, ?SearchProfile $profile ): array {
 		$verified = [];
 		$classified = [];
 		foreach ( NativeSearchRanking::DEBATE_MODES as $mode ) {
@@ -74,10 +87,10 @@ final class GroupedSearch {
 				$id = $candidate['page_id'];
 				if ( !array_key_exists( $id, $classified ) ) {
 					$title = Title::newFromText( $candidate['title'], NS_MAIN );
-					$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
+					$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
 					$classified[$id] = $record && $record['id'] === $id &&
 						$record['revision'] === $candidate['revision_id'] && $record['title']->getText() === $candidate['title'] &&
-						PublicSearchPage::classify( $record, $config ) === 'debates'
+						PublicSearchPage::classify( $record, $config, $profile ) === 'debates'
 						? [ 'page_id' => $id, 'title' => $record['title']->getText(), 'url' => $record['title']->getLocalURL() ]
 						: null;
 				}
@@ -91,14 +104,14 @@ final class GroupedSearch {
 
 	/** The existing argument snapshot contains titles, not revision-specific metadata. */
 	private static function verifyArguments( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, array $items, array &$checked ): array {
+		array $config, array $items, array &$checked, ?SearchProfile $profile ): array {
 		$result = [];
 		foreach ( $items as $offset => $candidate ) {
 			$title = Title::newFromText( $candidate['title'], NS_MAIN );
-			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
+			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
 			if ( !$record || $record['id'] !== $candidate['page_id'] ||
 				$record['title']->getText() !== $candidate['title'] ||
-				PublicSearchPage::classify( $record, $config ) !== 'arguments' ) {
+				PublicSearchPage::classify( $record, $config, $profile ) !== 'arguments' ) {
 				continue;
 			}
 			$result[] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -161,7 +174,8 @@ final class GroupedSearch {
 	 */
 	public static function find( IContextSource $context, string $query, int $limit = 5,
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
-		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null ): array {
+		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
+		?SearchProfile $profile = null ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
@@ -188,37 +202,63 @@ final class GroupedSearch {
 			$native = $relaxed = [];
 			$groupComplete = true;
 			try {
-				$native = self::retrieve( $services, $context, $anonymous, $config, $query, $category, $group, $checked );
+				$started = $profile?->start();
+				try {
+					$native = self::retrieve( $services, $context, $anonymous, $config, $query, $category, $group, $checked, $profile );
+				} finally {
+					$profile?->finish( 'lexical.' . $group . '.native', $started );
+				}
 				if ( count( $native ) < min( $limit, self::MIN_NATIVE ) && $relaxedTerm !== null ) {
-					$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked );
+					$started = $profile?->start();
+					try {
+						$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked, $profile );
+					} finally {
+						$profile?->finish( 'lexical.' . $group . '.relaxed', $started );
+					}
 				}
 			} catch ( \Throwable $e ) {
+				$profile?->count( 'errors.lexical' );
 				$groupComplete = $complete = false;
 			}
-			$groups[$group] = NativeSearchRanking::rank( $query, $lang, $native, $relaxed, $limit );
+			$profile?->count( 'lexical.' . $group . '.verified', count( $native ) + count( $relaxed ) );
+			$started = $profile?->start();
+			try {
+				$groups[$group] = NativeSearchRanking::rank( $query, $lang, $native, $relaxed, $limit );
+			} finally {
+				$profile?->finish( 'rank.lexical', $started );
+			}
 			$lexical[$group] = [ 'native' => $native, 'relaxed' => $relaxed, 'complete' => $groupComplete ];
 		}
 		// Select the cheapest protocol: old daemon remains compatible for
 		// argument-only search; never retry a combined request.
-		$use = [];
-		foreach ( [ 'debates' => $semanticDebates, 'arguments' => $semanticArguments ] as $group => $enabled ) {
-			$use[$group] = $enabled && $semanticClient !== null && $lexical[$group]['complete'] &&
-				NativeSearchRanking::shouldUseSemantic( $query, $lang, $lexical[$group]['native'], $lexical[$group]['relaxed'] );
+		$started = $profile?->start();
+		try {
+			$use = [];
+			foreach ( [ 'debates' => $semanticDebates, 'arguments' => $semanticArguments ] as $group => $enabled ) {
+				$use[$group] = $enabled && $semanticClient !== null && $lexical[$group]['complete'] &&
+					NativeSearchRanking::shouldUseSemantic( $query, $lang, $lexical[$group]['native'], $lexical[$group]['relaxed'] );
+			}
+		} finally {
+			$profile?->finish( 'semantic.eligibility', $started );
 		}
 		if ( $use['debates'] || $use['arguments'] ) {
 			$debates = $arguments = [];
+			$started = $profile?->start();
 			try {
 				if ( $use['debates'] && $use['arguments'] ) {
+					$profile?->count( 'semantic.action.native-search' );
 					$response = $semanticClient->searchNative( $lang, $query, 20 );
 					$semanticStatus = $response['debate_status'];
 					$argumentStatus = $response['status'];
 					$debates = $response['results'];
 					$arguments = $response['candidates'];
 				} elseif ( $use['debates'] ) {
+					$profile?->count( 'semantic.action.debate-search' );
 					$response = $semanticClient->searchDebates( $lang, $query, 10 );
 					$semanticStatus = $response['status'];
 					$debates = $response['results'];
 				} else {
+					$profile?->count( 'semantic.action.search' );
 					$response = $semanticClient->search( $lang, $query, 20 );
 					$argumentStatus = $response['status'];
 					$arguments = $response['candidates'];
@@ -230,21 +270,42 @@ final class GroupedSearch {
 				if ( $use['arguments'] ) {
 					$argumentStatus = 'unavailable';
 				}
+			} finally {
+				$profile?->finish( 'semantic.socket', $started );
 			}
 			if ( $use['debates'] && $semanticStatus === 'ok' ) {
 				try {
-					$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked );
+					$started = $profile?->start();
+					try {
+						$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked, $profile );
+					} finally {
+						$profile?->finish( 'semantic.verify_debates', $started );
+					}
+					$profile?->count( 'semantic.debates.received', array_sum( array_map( 'count', $debates ) ) );
+					$profile?->count( 'semantic.debates.verified', array_sum( array_map( 'count', $verified ) ) );
 					$verifiedDebates = $verified;
 					$debateReceived = array_sum( array_map( 'count', $debates ) );
-					$groups['debates'] = NativeSearchRanking::rankDebates( $query, $lang,
-						$lexical['debates']['native'], $lexical['debates']['relaxed'], $verified, $limit );
+					$started = $profile?->start();
+					try {
+						$groups['debates'] = NativeSearchRanking::rankDebates( $query, $lang,
+							$lexical['debates']['native'], $lexical['debates']['relaxed'], $verified, $limit );
+					} finally {
+						$profile?->finish( 'rank.debates', $started );
+					}
 				} catch ( \Throwable ) {
 					$semanticStatus = 'unavailable';
 				}
 			}
 			if ( $use['arguments'] && $argumentStatus === 'ok' ) {
 				try {
-					$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked );
+					$started = $profile?->start();
+					try {
+						$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked, $profile );
+					} finally {
+						$profile?->finish( 'semantic.verify_arguments', $started );
+					}
+					$profile?->count( 'semantic.arguments.received', count( $arguments ) );
+					$profile?->count( 'semantic.arguments.verified', count( $verified ) );
 					$verifiedArguments = $verified;
 					if ( !$experimentalArguments ) {
 						$native = $lexical['arguments']['native'];
@@ -274,16 +335,28 @@ final class GroupedSearch {
 			$completion = [];
 			if ( NativeSearchRanking::supportsArgumentCompletion( $query ) ) {
 				try {
-					$completion = self::retrieveArgumentCompletion( $services, $context, $anonymous, $config, $query, $checked );
+					$started = $profile?->start();
+					try {
+						$completion = self::retrieveArgumentCompletion( $services, $context, $anonymous, $config, $query, $checked, $profile );
+					} finally {
+						$profile?->finish( 'lexical.arguments.completion', $started );
+					}
 				} catch ( \Throwable ) {
+					$profile?->count( 'errors.completion' );
 					// Completion is optional, even when the lexical and semantic paths work.
 				}
 			}
 			try {
-				$groups['arguments'] = NativeSearchRanking::rankArgumentsV2( $query, $lang,
-					$lexical['arguments']['native'], $lexical['arguments']['relaxed'],
-					$verifiedArguments, $completion, $limit );
+				$started = $profile?->start();
+				try {
+					$groups['arguments'] = NativeSearchRanking::rankArgumentsV2( $query, $lang,
+						$lexical['arguments']['native'], $lexical['arguments']['relaxed'],
+						$verifiedArguments, $completion, $limit );
+				} finally {
+					$profile?->finish( 'rank.arguments_v2', $started );
+				}
 			} catch ( \Throwable ) {
+				$profile?->count( 'errors.rank_arguments_v2' );
 				// Retain the original lexical group if the experiment fails.
 			}
 		}
@@ -315,6 +388,7 @@ final class GroupedSearch {
 				'semantic_received' => $debateReceived,
 			] );
 		}
+		$profile?->count( 'page.checked_unique', count( $checked ) );
 		return [ 'status' => $complete ? 'ok' : 'partial', 'semantic_status' => $semanticStatus,
 			'argument_semantic_status' => $argumentStatus ] + $groups;
 	}
