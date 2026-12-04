@@ -176,7 +176,7 @@ final class GroupedSearch {
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
 		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
 		?SearchProfile $profile = null, string $classificationMode = 'fast-memo',
-		?callable $sourceAudit = null, string $debateRelaxation = 'reference' ): array {
+		?callable $sourceAudit = null, string $debateRelaxation = 'reference', bool $debatePrefix = false ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
@@ -186,6 +186,9 @@ final class GroupedSearch {
 		if ( !in_array( $debateRelaxation, [ 'reference', 'deferred' ], true ) ||
 			( $debateRelaxation === 'deferred' && !$experimentalArguments ) ) {
 			throw new \InvalidArgumentException( 'Unknown or unsupported debate relaxation policy.' );
+		}
+		if ( $debatePrefix && !$experimentalArguments ) {
+			throw new \InvalidArgumentException( 'Debate prefix rescue requires V2 ranking.' );
 		}
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
@@ -430,6 +433,31 @@ final class GroupedSearch {
 				// Retain the original lexical group if the experiment fails.
 			}
 		}
+		// The strict catalogue already used by autocomplete can recover a
+		// missing debate for short literal queries. Never reorder or replace
+		// a nonempty hybrid group, and never retry CirrusSearch or E5.
+		$prefix = [];
+		if ( $debatePrefix && $complete && !$groups['debates'] &&
+			NativeSearchRanking::supportsArgumentCompletion( $query ) ) {
+			$profile?->count( 'prefix.attempted' );
+			$started = $profile?->start();
+			try {
+				$prefixGroups = [ 'debates' => [] ];
+				GroupedCompletion::appendDebates( $services, $context, $anonymous, $config,
+					$lang, $query, $limit, $checked, $prefixGroups, $profile, $classifier );
+				$prefix = array_values( $prefixGroups['debates'] );
+				$groups['debates'] = $prefix;
+				$profile?->count( 'prefix.results', count( $prefix ) );
+				if ( $prefix ) {
+					$profile?->count( 'prefix.recovered' );
+				}
+			} catch ( \Throwable ) {
+				// Optional catalogue rescue must not hide a successful native result.
+				$profile?->count( 'errors.debate_prefix' );
+			} finally {
+				$profile?->finish( 'prefix.debates', $started );
+			}
+		}
 		if ( $argumentAudit !== null ) {
 			$native = $lexical['arguments']['native'];
 			$relaxed = $lexical['arguments']['relaxed'];
@@ -465,6 +493,7 @@ final class GroupedSearch {
 				'debates' => $lexical['debates'] + [
 					'semantic' => $semanticStatus === 'ok' ? $verifiedDebates : [],
 					'semantic_status' => $semanticStatus,
+					'prefix' => $prefix,
 				],
 				'arguments' => $lexical['arguments'] + [
 					'semantic' => $argumentStatus === 'ok' ? $verifiedArguments : [],
