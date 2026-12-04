@@ -47,9 +47,15 @@ class LiveWaitTests(unittest.TestCase):
 			child = None
 			try:
 				take_lock(fd)
+				marker = Path(tmp) / 'ready'
 				child = subprocess.Popen(['timeout', '--foreground', '--signal=TERM',
-					'--kill-after=2s', '10s', sys.executable, '-c', 'import time; time.sleep(20)'],
-					pass_fds=(fd,), start_new_session=True)
+					'--kill-after=2s', '10s', sys.executable, '-c',
+					'import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(20)',
+					str(marker)], pass_fds=(fd,), start_new_session=True)
+				deadline = time.monotonic() + 3
+				while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+					time.sleep(0.01)
+				self.assertTrue(marker.exists(), 'dummy child did not start')
 				os.close(fd)
 				fd = None
 				with self.assertRaises(BlockingIOError):
