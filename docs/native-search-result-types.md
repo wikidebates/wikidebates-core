@@ -4,7 +4,7 @@
 
 This draft adds an opt-in CirrusSearch field, `wikidebates_type`, and an
 independently gated filter adapter. Neither is enabled by default; result
-labels and navigation are still to be implemented.
+labels and navigation are implemented behind the same readiness gate.
 The Farm currently pins CirrusSearch
 `3175dbb503462f4fb725dcf3cbaccc4ad6d3afe2` and uses MediaWiki 1.43.
 
@@ -73,16 +73,33 @@ filtered local list. This needs explicit verification in the integration lab.
 
 The native pagination and did-you-mean links carry wdtype via
 SpecialSearch::setExtraParam. The existing hybrid panel is only filtered
-at presentation time and is skipped for other. Advanced and profile forms
-still need navigation integration.
+at presentation time and is skipped for other. The native profile tabs retain the selected filter.
+
+## Presentation and navigation (stage 3)
+
+Labels use the native ShowSearchHit hook for main-namespace content, after
+the native permission check, and ShowSearchHitTitle for localized namespace
+labels (including file/thumbnail results). Do not label missing/unknown
+main-namespace data as an ordinary page. Namespace label text comes from
+the wiki's content language, and only an exact redundant title prefix is
+removed, preserving native highlight markup and the real title link.
+
+The four navigation links are rendered server-side before the result list
+using SpecialSearchResults. JavaScript only moves the navigation above the
+native result information and supplementary panel; it does not fetch or
+filter results. With JavaScript disabled, the links remain usable.
+HTML form-associated hidden inputs are outside the advanced namespace
+fieldset: the pinned AdvancedSearch extension removes that fieldset while
+reconstructing its form. Verify this behavior in real browser tests.
+Profile switching retains the filter; filtered links preserve the search,
+operators, selected namespaces, prefix, sort, limit and AdvancedSearch state
+without copying offsets or namespace preference-saving tokens.
 
 ## Remaining stages
 
-- Render the extracted field from native result extension data as labels.
 - Validate the contextual filter before pagination and scoring, with
   namespaces and syntax intact, including query rewrite, redirect results,
   exact navigation, advanced search forms and interwiki handling.
-- Add filter navigation and preserve the selection in form and profile links.
 - Extend the real HTTP/browser suite for Vector and Minerva, FR and EN;
   add tests against real CirrusSearch, not only MediaWiki's fallback engine.
   Verify mapping, data updates, all-result coverage, pagination and

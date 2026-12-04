@@ -60,6 +60,8 @@ namespace {
 	use Elastica\Query\AbstractQuery;
 	use MediaWiki\Extension\Wikidebates\Search\IndexedSearchType;
 	use MediaWiki\Extension\Wikidebates\Search\NativeSearchTypeFilter;
+	use MediaWiki\Extension\Wikidebates\Search\NativeSearchTypeHooks;
+	use MediaWiki\Extension\Wikidebates\Search\NativeSearchTypePresentation;
 	use MediaWiki\Extension\Wikidebates\Search\TypedCirrusSearch;
 
 	require __DIR__ . '/bootstrap.php';
@@ -98,5 +100,35 @@ namespace {
 		same( [], $builder->mustNot, 'Other is explicit, never a complement including missing fields' );
 	}
 	same( [ 'prefix' => $prefix ], $query->getContextualFilters(), 'Original query not mutated' );
-	echo "Native search type filter adapter contract passed.\n";
+	// Preserve the original implicit profile and selected scope, not the
+	// previous offset or any preference-saving tokens.
+	$request = [
+		'search' => 'old query', 'limit' => '20', 'ns12' => '1', 'ns2' => '1',
+		'offset' => '40', 'nsRemember' => 'secret', 'token' => 'secret',
+		'advancedSearch-current' => '{"text":"foo"}', 'sort' => 'title_asc',
+		'prefix' => 'Help:', 'useskin' => 'minerva', 'wdtype' => 'argument',
+		'srbackend' => TypedCirrusSearch::BACKEND, 'unrelated' => 'value',
+	];
+	$params = NativeSearchTypeHooks::filterParameters( $request, 'foo OR bar', 'other' );
+	same( [ 'search' => 'foo OR bar', 'fulltext' => 1, 'limit' => '20', 'ns12' => '1', 'ns2' => '1',
+		'advancedSearch-current' => '{"text":"foo"}', 'sort' => 'title_asc', 'prefix' => 'Help:',
+		'useskin' => 'minerva', 'srbackend' => TypedCirrusSearch::BACKEND, 'wdtype' => 'other' ],
+		$params, 'Filtered URL preserves search scope and operators, resets pagination' );
+	$all = NativeSearchTypeHooks::filterParameters( $request + [ 'profile' => 'advanced' ], 'foo', 'all' );
+	same( 'advanced', $all['profile'], 'Explicit advanced profile preserved' );
+	check( !isset( $all['wdtype'], $all['srbackend'] ), 'All returns to ordinary CirrusSearch' );
+	same( 'wikidebates-native-search-debate-item', NativeSearchTypePresentation::messageForType( 'debate' ),
+		'Existing debate message reused' );
+	same( 'wikidebates-native-search-argument-item', NativeSearchTypePresentation::messageForType( 'argument' ),
+		'Existing argument message reused' );
+	same( 'wikidebates-native-search-type-page', NativeSearchTypePresentation::messageForType( 'other' ),
+		'Explicit ordinary page' );
+	same( null, NativeSearchTypePresentation::messageForType( 'unknown' ), 'Unknown is not ordinary' );
+	same( null, NativeSearchTypePresentation::messageForType( null ), 'Missing type is not ordinary' );
+	same( '<span class="searchmatch">Créer</span> un débat',
+		NativeSearchTypePresentation::removePrefix( 'Aide:<span class="searchmatch">Créer</span> un débat', 'Aide:' ),
+		'Preserve native highlights while removing only a matching prefix' );
+	same( 'Un titre: avec deux-points', NativeSearchTypePresentation::removePrefix( 'Un titre: avec deux-points', 'Aide:' ),
+		'Never strip an unrelated prefix' );
+	echo "Native search type filter adapter and presentation contracts passed.\n";
 }

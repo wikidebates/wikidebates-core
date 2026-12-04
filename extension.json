@@ -26,6 +26,10 @@
 		}
 	},
 	"Hooks": {
+		"SpecialSearchProfiles": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchProfiles",
+		"SpecialSearchResults": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchResults",
+		"ShowSearchHit": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHit",
+		"ShowSearchHitTitle": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHitTitle",
 		"SpecialSearchSetupEngine": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchSetupEngine",
 		"SearchIndexFields": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchIndexFields",
 		"SearchDataForIndex2": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchDataForIndex2",
@@ -95,6 +99,11 @@
 			"messages": [
 				"wikidebates-native-search-debate-item",
 				"wikidebates-native-search-argument-item"
+			]
+		},
+		"ext.wikidebates.nativeSearch.types.styles": {
+			"styles": [
+				"search/types.css"
 			]
 		},
 		"ext.wikidebates.nativeSearch.results": {
