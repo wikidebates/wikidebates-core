@@ -18,7 +18,7 @@ from pathlib import Path
 
 from encoder import Encoder, verify_encoder
 from index import MODEL_REVISION
-from server import run
+from server import INFERENCE_WAIT_CHOICES_MS, run
 from reconcile import Reconciler
 from storage import load_indexes
 
@@ -76,7 +76,10 @@ def guarded(seconds, callback, *args):
 
 def load_daemon(database, snapshot):
 	indexes, encoder = guarded(180, load, database, snapshot)
-	return indexes, lambda title: guarded(15, encoder, title)
+	def encode(title):
+		return guarded(15, encoder, title)
+	encode.passage = lambda title: guarded(15, encoder.encode, [title], 'passage: ')[0]
+	return indexes, encode
 
 
 def main():
@@ -84,10 +87,18 @@ def main():
 	parser.add_argument('--base', type=Path, default=Path.home() / 'wikidebates-semantic')
 	parser.add_argument('--snapshot', type=Path, default=DEFAULT_SNAPSHOT)
 	sub = parser.add_subparsers(dest='command', required=True)
-	sub.add_parser('serve')
+	serve = sub.add_parser('serve')
+	serve.add_argument('--debates', action='store_true', help='Enable the separate experimental debate indexes')
+	serve.add_argument('--inference-wait-ms', type=int, choices=INFERENCE_WAIT_CHOICES_MS, default=0,
+		help='Experimental bounded wait for the single inference lock; zero preserves immediate busy')
 	sub.add_parser('verify')
 	sub.add_parser('health')
 	sub.add_parser('metrics')
+	sub.add_parser('debate-health')
+	debate = sub.add_parser('debate-search')
+	debate.add_argument('wiki', choices=['fr', 'en'])
+	debate.add_argument('title')
+	debate.add_argument('--limit', type=int, default=5)
 	search = sub.add_parser('search')
 	search.add_argument('wiki', choices=['fr', 'en'])
 	search.add_argument('title')
@@ -101,8 +112,14 @@ def main():
 		if args.command == 'serve':
 			signal.signal(signal.SIGALRM, signal.SIG_DFL)
 			reconciler = Reconciler(database, args.base / 'state/manifests')
-			started = run(runtime, lambda: load_daemon(database, args.snapshot), reconciler.run,
-					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1')
+			worker = reconciler.run
+			if args.debates:
+				from debate_index import DebateReconciler
+				debates = DebateReconciler(args.base / 'state/debates')
+				worker = lambda server, stop: reconciler.run(server, stop, debates.step)
+			started = run(runtime, lambda: load_daemon(database, args.snapshot), worker,
+					shadow=os.environ.get('WD_SEMANTIC_SHADOW_CACHE') == '1', debates_enabled=args.debates,
+					inference_wait_ms=args.inference_wait_ms)
 			if not started:
 				logging.info('another instance holds the service lock')
 			return 0
@@ -110,7 +127,7 @@ def main():
 			load(database, args.snapshot)
 			return 0
 		payload = {'version': 1, 'action': args.command}
-		if args.command == 'search':
+		if args.command in ('search', 'debate-search'):
 			payload.update(wiki=args.wiki, title=args.title, limit=args.limit)
 		result = request(runtime / 'search.sock', payload)
 		print(json.dumps(result, ensure_ascii=False, allow_nan=False))

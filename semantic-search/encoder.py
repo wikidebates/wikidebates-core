@@ -35,10 +35,12 @@ class Encoder:
 		self.input_names = [x.name for x in self.session.get_inputs()]
 		self.output_names = [x.name for x in self.session.get_outputs()]
 
-	def encode(self, titles):
+	def encode(self, titles, prefix='query: '):
+		if prefix not in ('query: ', 'passage: '):
+			raise ValueError('invalid embedding prefix')
 		if not titles or len(titles) > 32:
 			raise ValueError('invalid embedding batch size')
-		enc = self.tokenizer.encode_batch(['query: ' + t for t in titles])
+		enc = self.tokenizer.encode_batch([prefix + t for t in titles])
 		data = {
 			'input_ids': np.asarray([e.ids for e in enc], dtype=np.int64),
 			'attention_mask': np.asarray([e.attention_mask for e in enc], dtype=np.int64),

@@ -21,6 +21,7 @@
 	},
 	"callback": "MediaWiki\\Extension\\Wikidebates\\Registration::onRegistration",
 	"Hooks": {
+		"SpecialSearchResultsAppend": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchResults::onSpecialSearchResultsAppend",
 		"BeforePageDisplay": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay",
@@ -72,6 +73,23 @@
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.nativeSearch.client": {
+			"packageFiles": [
+				"search/client.js"
+			],
+			"dependencies": [
+				"mediawiki.api"
+			],
+			"messages": [
+				"wikidebates-native-search-debate-item",
+				"wikidebates-native-search-argument-item"
+			]
+		},
+		"ext.wikidebates.nativeSearch.results": {
+			"scripts": [
+				"search/results.js"
+			]
+		},
 		"ext.wikidebates.common.core": {
 			"scripts": [
 				"common/core.js"
@@ -733,6 +751,26 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
+			"value": false,
+			"description": "Select the evaluated V2 grouped first-page search, including verified argument completion without the V1 parent bonus, deferred debate relaxation when semantic retrieval succeeds, and strict debate prefix rescue. Independent of semantic service availability; disabled by default."
+		},
+		"WikidebatesNativeSearchSemanticArgumentsEnabled": {
+			"value": false,
+			"description": "Enrich the optional grouped full-search arguments using the existing title-vector index and bounded direct-debate context. Does not change duplicate detection."
+		},
+		"WikidebatesNativeSearchSemanticDebatesEnabled": {
+			"value": false,
+			"description": "Enrich the optional grouped full-search debate selection through the existing private semantic socket. Off by default; no effect on completion or duplicate suggestions."
+		},
+		"WikidebatesNativeSearchResultsEnabled": {
+			"value": false,
+			"description": "Show an optional grouped selection on the first ordinary Special:Search page. Native results, pagination and duplicate detection remain unchanged."
+		},
+		"WikidebatesNativeSearchEnabled": {
+			"value": false,
+			"description": "Enable the optional grouped autocomplete API. Native search and duplicate detection are unchanged."
+		},
 		"WikidebatesSemanticSearchSocket": {
 			"value": false,
 			"description": "Private absolute Unix socket of the optional local E5 candidate service. False disables semantic search."
@@ -763,6 +801,7 @@
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
+		"wikidebatesgroupedcompletion": "MediaWiki\\Extension\\Wikidebates\\Search\\ApiGroupedCompletion",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",
 		"wikidebatesbibliography": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\ApiReferenceSearch"
 	},

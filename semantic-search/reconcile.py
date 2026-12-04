@@ -185,7 +185,7 @@ class Reconciler:
 		logging.info('reconciled wiki=%s removed=%d encoded=%d pending=%d pages=%d',
 			wiki, len(removed), len(updates), max(0, len(changed) - len(updates)), len(replacement.ids))
 
-	def run(self, server, stop):
+	def run(self, server, stop, after_cycle=None):
 		while not stop.is_set():
 			for wiki in WIKIS:
 				if stop.is_set():
@@ -199,6 +199,8 @@ class Reconciler:
 					if self.reported_errors.get(wiki) != kind:
 						logging.error('reconciliation refused wiki=%s error=%s', wiki, kind)
 						self.reported_errors[wiki] = kind
+			if after_cycle is not None and not stop.is_set():
+				after_cycle(server, stop)
 			stop.wait(POLL_SECONDS)
 
 

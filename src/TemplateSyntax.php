@@ -8,10 +8,10 @@ namespace MediaWiki\Extension\Wikidebates;
  * refused instead of guessing where an automatic edit should be inserted.
  */
 final class TemplateSyntax {
-	public static function parse( string $text ): ?array {
-		$masked = self::maskProtectedText( $text );
+	public static function parse( string $text, bool $fast = false ): ?array {
+		$masked = self::maskProtectedText( $text, $fast );
 		$start = strpos( $masked, '{{' );
-		return $start === false ? null : self::parseAt( $text, $masked, $start );
+		return $start === false ? null : self::parseAt( $text, $masked, $start, $fast );
 	}
 
 	/** Only direct templates, never nested templates or commented examples. */
@@ -53,11 +53,11 @@ final class TemplateSyntax {
 		return self::scan( self::maskProtectedText( $text ), 0, false )['equals'] ?? null;
 	}
 
-	private static function parseAt( string $text, string $masked, int $start ): ?array {
+	private static function parseAt( string $text, string $masked, int $start, bool $fast = false ): ?array {
 		if ( strspn( $masked, '{', $start ) !== 2 ) {
 			return null;
 		}
-		$scan = self::scan( $masked, $start + 2, true );
+		$scan = self::scan( $masked, $start + 2, true, $fast );
 		if ( $scan === null ) {
 			return null;
 		}
@@ -75,13 +75,22 @@ final class TemplateSyntax {
 		return [ 'start' => $start, 'end' => $scan['end'], 'parts' => $parts, 'name' => $name ];
 	}
 
-	private static function scan( string $text, int $start, bool $root ): ?array {
+	private static function scan( string $text, int $start, bool $root, bool $fast = false ): ?array {
 		$stack = $root ? [ 2 ] : [];
 		$level = count( $stack );
 		$links = 0;
 		$result = [ 'pipes' => [], 'equals' => null ];
 		$length = strlen( $text );
 		for ( $i = $start; $i < $length; ) {
+			if ( $fast ) {
+				// These are the only bytes that can affect the scanner state.
+				// Leave every delimiter, including an isolated brace or bracket,
+				// to the original scanner below.
+				$i += strcspn( $text, '{}[]|=', $i );
+				if ( $i >= $length ) {
+					break;
+				}
+			}
 			$pair = substr( $text, $i, 2 );
 			if ( $pair === '{{' ) {
 				$width = strspn( $text, '{', $i );
@@ -128,11 +137,18 @@ final class TemplateSyntax {
 	}
 
 	/** Preserve byte offsets, including UTF-8, while ignoring literal examples. */
-	private static function maskProtectedText( string $text ): string {
+	private static function maskProtectedText( string $text, bool $fast = false ): string {
 		$pieces = [];
 		$position = 0;
 		$length = strlen( $text );
 		for ( $i = 0; $i < $length; $i++ ) {
+			if ( $fast && $text[$i] !== '<' ) {
+				$next = strpos( $text, '<', $i + 1 );
+				if ( $next === false ) {
+					break;
+				}
+				$i = $next;
+			}
 			if ( $text[$i] !== '<' ) {
 				continue;
 			}

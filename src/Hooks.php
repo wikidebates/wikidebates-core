@@ -24,6 +24,12 @@ class Hooks {
 
 		$skinName = $skin->getSkinName();
 
+		if ( in_array( $skinName, [ 'minerva', 'vector-2022' ], true ) &&
+			$out->getConfig()->get( 'WikidebatesNativeSearchEnabled' ) ) {
+			$out->addJsConfigVars( 'wgWikidebatesNativeSearchEnabled', true );
+			$out->addModules( 'ext.wikidebates.nativeSearch.client' );
+		}
+
 		if ( in_array( $skinName, [ 'minerva', 'minervaneue', 'minervaNeue' ], true ) ) {
 			$out->addModuleStyles( [ 'ext.wikidebates.minerva.styles' ] );
 			$out->addModules( [ 'ext.wikidebates.boot.minerva' ] );
