@@ -168,6 +168,16 @@ namespace {
 
 	require __DIR__ . '/bootstrap.php';
 
+	$editorialTitles = json_decode( file_get_contents( __DIR__ . '/fixtures/editorial-title.json' ), true, 512, JSON_THROW_ON_ERROR );
+	foreach ( $editorialTitles as [ $input, $expected ] ) {
+		$normalized = \MediaWiki\Extension\Wikidebates\EditorialTitle::normalize( $input );
+		same( $expected, $normalized, 'Editorial title normalization: ' . $input );
+		same( $normalized, \MediaWiki\Extension\Wikidebates\EditorialTitle::normalize( $normalized ), 'Idempotent correction' );
+	}
+	same( false, \MediaWiki\Extension\Wikidebates\EditorialTitle::hasRemovablePeriod( "Etc.\u{00a0}" ),
+		'Whitespace removal does not produce a misleading notice' );
+	same( true, \MediaWiki\Extension\Wikidebates\EditorialTitle::wasCorrected( 'An example.', 'An example' ), 'Real correction notice' );
+
 	$services = MediaWikiServices::getInstance();
 	$context = new class implements IContextSource {
 		public function getAuthority(): self { return $this; }
@@ -215,6 +225,17 @@ namespace {
 	$services->config['WikidebatesSemanticSearchSocket'] = '/private/test.sock';
 	$before = $services->searches;
 	same( '2:102', $find( $lexicalA->getText() )['exact']['selection'], 'Exact title' );
+	same( '2:102', $find( $lexicalA->getText() . '.' )['exact']['selection'], 'Trailing period cannot bypass an exact match' );
+	$legacy = $add( 70, 'A historical title.' );
+	same( '70:170', $find( 'A historical title' )['exact']['selection'], 'Historical dotted spelling is an exact duplicate' );
+	same( 'A historical title.', $find( 'A historical title' )['exact']['title'], 'Reuse preserves the real stored identity' );
+	same( 'missing', ArgumentCandidates::exact( $context, 'A historical title', $parent )['status'], 'Literal identity lookup is unchanged' );
+	$add( 71, 'A historical title' );
+	same( '71:171', $find( 'A historical title.' )['exact']['selection'], 'Canonical spelling wins if both already exist' );
+	$add( 72, 'Examples include etc.' );
+	same( '72:172', $find( 'Examples include etc.' )['exact']['selection'], 'Abbreviation is a literal title' );
+	$add( 73, 'Examples include etc' );
+	same( '73:173', $find( 'Examples include etc' )['exact']['selection'], 'Protected abbreviation punctuation is not collapsed' );
 	same( '4:104', $find( 'Old alias' )['exact']['selection'], 'Exact redirect' );
 	same( 'occupied', $find( 'Not an argument' )['status'], 'Occupied title' );
 	same( 'invalid-title', $find( 'Bad#title' )['status'], 'Invalid title' );

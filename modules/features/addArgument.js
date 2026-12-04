@@ -13,6 +13,46 @@
 	const candidateTemplate = document.getElementById( 'wk-addargument-candidate-button' );
 	const reviewed = form.elements.reviewed;
 	const announcement = document.getElementById( 'wk-addargument-announcement' );
+	const periodNotice = document.getElementById( 'wk-addargument-period-notice' );
+	const originalTitle = form.elements.wktitleoriginal;
+	const protectedEnd = form.dataset.periodProtectedEnd ?
+		new RegExp( form.dataset.periodProtectedEnd, 'iu' ) : null;
+
+	function normalize( value ) {
+		value = value.trim();
+		const end = value.replace( /[\s_]+$/u, '' );
+		if ( !protectedEnd || !end.endsWith( '.' ) || protectedEnd.test( end ) ) {
+			return value;
+		}
+		const corrected = end.slice( 0, -1 ).replace( /[\s_]+$/u, '' );
+		return corrected && !corrected.endsWith( '.' ) && !corrected.endsWith( '…' ) ? corrected : value;
+	}
+
+	function clearCorrection() {
+		if ( originalTitle ) {
+			originalTitle.value = '';
+		}
+		if ( periodNotice ) {
+			periodNotice.hidden = true;
+			periodNotice.textContent = '';
+		}
+	}
+
+	function correctInput() {
+		const raw = input.value.trim();
+		const value = normalize( raw );
+		if ( value !== raw ) {
+			input.value = value;
+			if ( originalTitle ) {
+				originalTitle.value = raw;
+			}
+			if ( periodNotice ) {
+				periodNotice.textContent = mw.msg( 'wikidebates-title-period-removed' );
+				periodNotice.hidden = false;
+			}
+		}
+		return value;
+	}
 	const api = new mw.Api();
 	const cache = new Map();
 	let timer = null;
@@ -25,7 +65,7 @@
 	let continuePending = false;
 	// Avoid repeating requests and DOM writes for edits that do not change
 	// the trimmed query (for example a trailing space).
-	let lastValue = input.value.trim();
+	let lastValue = normalize( input.value );
 
 	function stop() {
 		generation++;
@@ -158,7 +198,7 @@
 		// Newly discovered suggestions must be reviewed before a second
 		// click. On an API failure, let the native GET retry the search;
 		// its fresh exact-title and creation checks are always authoritative.
-		if ( proceed && create && !composing && input.value.trim() === value &&
+		if ( proceed && create && !composing && normalize( input.value ) === value &&
 			( !data || ( data.status === 'missing' && !data.similar.length &&
 				!( data.additionalSimilar || [] ).length ) ) ) {
 			form.requestSubmit( create );
@@ -166,7 +206,7 @@
 	}
 
 	function search( immediate = false ) {
-		const value = input.value.trim();
+		const value = normalize( input.value );
 		if ( !immediate && value === lastValue ) {
 			return;
 		}
@@ -214,7 +254,7 @@
 					return;
 				}
 				request = null;
-				if ( input.value.trim() !== value ) {
+				if ( normalize( input.value ) !== value ) {
 					search();
 					return;
 				}
@@ -235,7 +275,7 @@
 			} ).fail( () => {
 				if ( current === generation ) {
 					request = null;
-					if ( input.value.trim() !== value ) {
+					if ( normalize( input.value ) !== value ) {
 						search();
 						return;
 					}
@@ -255,6 +295,7 @@
 	setCreateDisabled( !lastValue ||
 		[ 'exact', 'self', 'occupied', 'invalid-title' ].includes( form.dataset.state ) );
 	input.addEventListener( 'compositionstart', () => {
+		clearCorrection();
 		composing = true;
 		stop();
 		setCreateDisabled( true );
@@ -268,12 +309,19 @@
 		lastValue = null;
 		search();
 	} );
-	input.addEventListener( 'input', () => search() );
+	input.addEventListener( 'input', () => {
+		clearCorrection();
+		search();
+	} );
 	// Continue and Enter share the same intent. A reviewed result uses
 	// the native GET handoff; an unreviewed title starts or adopts a search.
 	form.addEventListener( 'submit', ( event ) => {
-		const value = input.value.trim();
-		if ( composing || !value || ( value === lastValue && create && create.disabled ) ) {
+		if ( composing ) {
+			event.preventDefault();
+			return;
+		}
+		const value = correctInput();
+		if ( !value || ( value === lastValue && create && create.disabled ) ) {
 			event.preventDefault();
 			return;
 		}

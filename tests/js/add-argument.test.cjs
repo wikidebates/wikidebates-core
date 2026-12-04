@@ -256,3 +256,91 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( create.disabled, true );
 	assert.equal( submit(), true, 'Whitespace/empty titles cannot submit' );
 } );
+
+// Run the same FR/EN policy corpus as the standalone PHP tests, using the
+// actual AddArgument browser controller and the server-exported pattern.
+test( 'editorial punctuation is normalized for search and corrected only on Continue', async ( t ) => {
+	const cases = require( '../fixtures/editorial-title.json' );
+	const policy = require( '../../resources/editorial-title.json' );
+	const env = await environment(
+		'<form id="wk-addargument-form" data-state="idle"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
+		'<input name="intent" value="create"><input name="reviewed"><input name="wktitleoriginal">' +
+		'<input id="wk-addargument-query" name="q"><button id="wk-addargument-create">Continue</button>' +
+		'<p id="wk-addargument-period-notice" hidden></p><div id="wk-addargument-announcement"></div><div id="wk-addargument-results"></div></form>'
+	);
+	t.after( env.close );
+	const { window, $ } = env;
+	const form = window.document.getElementById( 'wk-addargument-form' );
+	form.dataset.periodProtectedEnd = policy.protectedEnd;
+	const input = form.elements.q;
+	const create = window.document.getElementById( 'wk-addargument-create' );
+	const notice = window.document.getElementById( 'wk-addargument-period-notice' );
+	const requests = [];
+	const timers = new Map();
+	let serial = 0;
+	window.setTimeout = ( callback ) => {
+		timers.set( ++serial, callback );
+		return serial;
+	};
+	window.clearTimeout = ( id ) => timers.delete( id );
+	window.mw.msg = ( key ) => key;
+	window.mw.Api = function () {
+		this.get = ( params ) => {
+			const deferred = $.Deferred();
+			const request = deferred.promise();
+			request.abort = () => {};
+			requests.push( { params, deferred } );
+			return request;
+		};
+	};
+	env.run( 'modules/features/addArgument.js' );
+	function submit() {
+		const event = new window.SubmitEvent( 'submit', { cancelable: true, submitter: create } );
+		form.dispatchEvent( event );
+		return event.defaultPrevented;
+	}
+	let handoffs = 0;
+	form.requestSubmit = ( button ) => {
+		assert.equal( button, create );
+		assert.equal( submit(), false, 'Reviewed title submits natively' );
+		handoffs++;
+	};
+	function type( value ) {
+		input.value = value;
+		input.dispatchEvent( new window.Event( 'input' ) );
+	}
+	function resolve() {
+		requests.at( -1 ).deferred.resolve( {
+			wikidebatesargumentcandidates: { status: 'missing', similar: [], searchAvailable: true }
+		} );
+	}
+	for ( const [ original, expected ] of cases ) {
+		type( '' );
+		// Avoid relying on native input handling of newline/control characters.
+		type( original );
+		assert.equal( input.value, original, 'Typing is not rewritten' );
+		assert.equal( notice.hidden, true );
+		const before = requests.length;
+		const callbacks = [ ...timers.values() ];
+		timers.clear();
+		callbacks.forEach( callback => callback() );
+		if ( requests.length > before ) {
+			assert.equal( requests.at( -1 ).params.q, expected, 'Automatic search uses normalized title' );
+			resolve();
+		}
+		const wasPrevented = submit();
+		if ( wasPrevented ) {
+			assert.equal( requests.at( -1 ).params.q, expected, 'Immediate search uses normalized title' );
+			resolve();
+		}
+		assert.equal( input.value.trim(), expected, 'Continue applies punctuation policy' );
+		const corrected = original.trim() !== expected;
+		assert.equal( notice.hidden, !corrected );
+		assert.equal( form.elements.wktitleoriginal.value, corrected ? original.trim() : '' );
+		if ( corrected ) {
+			assert.equal( notice.textContent, 'wikidebates-title-period-removed' );
+		}
+		assert.equal( form.elements.reviewed.value, expected );
+	}
+	assert.ok( handoffs > 0, 'Short titles also reach the native handoff' );
+} );

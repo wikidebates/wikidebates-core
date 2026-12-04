@@ -344,7 +344,7 @@ class ArgumentRenderer {
 			$out[count($out) + 1] = ('<div class="warningbox cdx-message cdx-message--block cdx-message--warning navigation-not-searchable">\'\'\'' . $this->L($lang, 'text', 'title_too_short_msg') . ' [[Special:MovePage/' . $pv['encoded'] . '|' . $this->L($lang, 'text', 'rename_page_label') . ']]' . ' ' . $this->L($lang, 'text', 'if_needed_msg') . '\'\'\'</div>');
 			$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'title_very_short') . ']]');
 		}
-		if (((substr($title, -1) === '.') && (substr($title, -4) !== 'etc.'))) {
+		if ( \MediaWiki\Extension\Wikidebates\EditorialTitle::hasRemovablePeriod( $title ) ) {
 			$out[count($out) + 1] = ('<div class="warningbox cdx-message cdx-message--block cdx-message--warning navigation-not-searchable">\'\'\'' . $this->L($lang, 'text', 'title_ends_with_dot_msg') . ' [[Special:MovePage/' . $pv['encoded'] . '|' . $this->L($lang, 'text', 'rename_page_label') . ']]' . '\'\'\'</div>');
 			$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'title_ends_with_dot') . ']]');
 		}

@@ -97,6 +97,16 @@ $save( Title::newFromText( 'WD HTTP failed link parent' ), '{{' . $debate . '}}'
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
+$save( Title::newFromText( 'Zygomatic otters inhabit peatlands.' ), '{{' . $template . '|' . $summary . '=Historical title}}' );
+$save( Title::newFromText( 'There are many examples, etc.' ), '{{' . $template . '|' . $summary . '=Abbreviated title}}' );
+$debateField = $config['orderDebate'][0];
+$save( Title::makeTitleSafe( PF_NS_FORM, 'WD editorial debate form' ),
+	'{{{for template|' . $debate . "}}}\n{{{field|" . $debateField . "|input type=text}}}\n" .
+	"{{{end template}}}\n{{{standard input|preview}}}\n{{{standard input|save}}}" );
+$save( Title::newFromText( 'WD editorial existing debate.' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD editorial rename source' ), '{{' . $template . '|' . $summary . '=Editorial move}}' );
+$save( Title::newFromText( 'WD editorial debate move source' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD ordinary rename source' ), 'Ordinary page outside editorial policy.' );
 $renameOld = 'WD HTTP rename old argument';
 $renameAlias = 'WD HTTP rename alias';
 $renameOther = 'WD HTTP rename unrelated argument';

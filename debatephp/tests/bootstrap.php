@@ -7,6 +7,10 @@ spl_autoload_register(static function($class) {
 		if (is_file($file)) { require_once $file; }
 		return;
 	}
+	if ( $class === 'MediaWiki\\Extension\\Wikidebates\\EditorialTitle' ) {
+		require_once __DIR__ . '/../../src/EditorialTitle.php';
+		return;
+	}
 	$p = 'MediaWiki\\Extension\\Wikidebates\\Seo\\';
 	if (str_starts_with($class, $p)) {
 		require_once __DIR__ . '/../../src/Seo/' . substr($class, strlen($p)) . '.php';

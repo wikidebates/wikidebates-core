@@ -56,10 +56,14 @@
 		],
 		"AfterFinalPageOutput": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterFinalPageOutput",
 		"SpecialPageBeforeExecute": [
+			"MediaWiki\\Extension\\Wikidebates\\EditorialTitleHooks::onSpecialPageBeforeExecute",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageBeforeExecute",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentEntryPoint::onSpecialPageBeforeExecute"
 		],
-		"SpecialPageAfterExecute": "MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute",
+		"SpecialPageAfterExecute": [
+			"MediaWiki\\Extension\\Wikidebates\\EditorialTitleHooks::onSpecialPageAfterExecute",
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
+		],
 		"PageMoveCompleting": [
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
@@ -659,7 +663,8 @@
 				"wikidebates-addargument-attach-label",
 				"wikidebates-addargument-consult-label",
 				"wikidebates-addargument-invalid-title",
-				"wikidebates-addargument-self"
+				"wikidebates-addargument-self",
+				"wikidebates-title-period-removed"
 			]
 		},
 		"ext.wikidebates.addArgument.styles": {
