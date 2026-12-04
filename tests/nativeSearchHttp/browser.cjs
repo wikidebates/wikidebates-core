@@ -1,0 +1,143 @@
+'use strict';
+
+const assert = require( 'node:assert/strict' );
+const fs = require( 'node:fs' );
+const path = require( 'node:path' );
+const { chromium } = require( 'playwright-core' );
+const origin = 'http://127.0.0.1:8767';
+const root = process.env.WD_NATIVE_SEARCH_LAB;
+const skin = process.env.WD_NATIVE_SEARCH_SKIN;
+const language = process.env.WD_NATIVE_SEARCH_LANGUAGE;
+assert.ok( root && path.basename( root ).startsWith( 'wd-native-search-http.' ) &&
+	fs.readFileSync( path.join( root, '.disposable' ), 'utf8' ) === 'native-search-http' );
+assert.ok( [ 'vector-2022', 'minerva' ].includes( skin ) );
+assert.ok( [ 'fr', 'en' ].includes( language ) );
+const mobile = skin === 'minerva';
+const grouped = 'wikidebatesgroupedcompletion';
+const moduleName = 'ext.wikidebates.nativeSearch.client';
+const mainUrl = origin + '/index.php?title=Zebralab_home&useskin=' + skin;
+const isGrouped = ( response, query ) => {
+	const url = new URL( response.url() );
+	return url.origin === origin && url.searchParams.get( 'action' ) === grouped && url.searchParams.get( 'q' ) === query;
+};
+
+async function api( context, q, limit ) {
+	const response = await context.request.get( origin + '/api.php', {
+		params: { action: grouped, q, ...( limit === undefined ? {} : { limit } ), format: 'json', formatversion: 2 }
+	} );
+	assert.equal( response.status(), 200 );
+	return { data: await response.json(), headers: response.headers() };
+}
+
+async function openSearch( page ) {
+	if ( mobile ) {
+		await page.waitForFunction( () => window.mw && mw.loader.getState( 'skins.minerva.scripts' ) === 'ready' );
+		await page.locator( '#searchIcon:visible, #searchInput:visible, .skin-minerva-search-trigger:visible' ).first().click();
+		return page.locator( '.search-overlay input[name="search"]:visible' ).first();
+	}
+	await page.waitForFunction( () => window.mw && mw.loader.getState( 'skins.vector.js' ) === 'ready' );
+	await page.locator( '.vector-search-box input[name="search"]:visible' ).first().click();
+	return page.locator( '.vector-typeahead-search input[name="search"]:visible' ).first();
+}
+
+async function checkSkin( browser, enabled ) {
+	const context = await browser.newContext( {
+		viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 },
+		isMobile: mobile, hasTouch: mobile,
+		userAgent: mobile ? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36' : undefined
+	} );
+	try {
+		await context.route( '**/*', route => {
+			const url = new URL( route.request().url() );
+			return /^https?:$/.test( url.protocol ) && url.origin !== origin ? route.abort() : route.continue();
+		} );
+		const result = await api( context, 'Zebralab topic' );
+		if ( !enabled ) {
+			assert.equal( result.data.error?.code, 'disabled', JSON.stringify( result.data ) );
+		} else {
+			const data = result.data[ grouped ];
+			assert.equal( data?.status, 'ok', JSON.stringify( result.data ) );
+			assert.deepEqual( ( await api( context, 'Zebralab topic', 5 ) ).data[ grouped ], data, 'Default limit equals explicit five' );
+			const invalidLimit = ( await api( context, 'Zebralab topic', 0 ) ).data[ grouped ];
+			assert.equal( invalidLimit?.status, 'unsupported' );
+			assert.deepEqual( invalidLimit.debates, [] );
+			assert.deepEqual( invalidLimit.arguments, [] );
+			assert.deepEqual( data.debates.map( item => item.title ), [ 'Zebralab topic debate' ] );
+			assert.deepEqual( data.arguments.map( item => item.title ), [ 'Zebralab topic argument' ] );
+			assert.ok( /private|no-store/.test( result.headers[ 'cache-control' ] || '' ) );
+			const alias = ( await api( context, 'Zebralab alias' ) ).data[ grouped ];
+			assert.equal( alias.status, 'ok' );
+			assert.deepEqual( alias.debates.map( item => item.title ), [ 'Zebralab topic debate' ] );
+			assert.deepEqual( alias.arguments, [] );
+			const unsupported = ( await api( context, 'intitle:Zebralab' ) ).data[ grouped ];
+			assert.equal( unsupported.status, 'unsupported' );
+			assert.deepEqual( unsupported.debates, [] );
+			assert.deepEqual( unsupported.arguments, [] );
+		}
+		const page = await context.newPage();
+		page.on( 'pageerror', error => console.error( 'Browser error:', error.message ) );
+		const response = await page.goto( mainUrl, { waitUntil: 'domcontentloaded' } );
+		assert.equal( response.status(), 200 );
+		await page.waitForFunction( () => window.mw && mw.config && mw.loader );
+		assert.equal( await page.evaluate( () => mw.config.get( 'wgWikidebatesNativeSearchEnabled' ) === true ), enabled );
+		if ( enabled ) {
+			await page.waitForFunction( name => mw.loader.getState( name ) === 'ready', moduleName );
+		}
+		const input = await openSearch( page );
+		await input.waitFor( { state: 'visible' } );
+		const scope = page.locator( mobile ? '.search-overlay' : '.vector-typeahead-search' ).filter( { visible: true } ).first();
+		if ( enabled ) {
+			const pending = page.waitForResponse( r => isGrouped( r, 'Zebralab topic' ) );
+			await input.fill( 'Zebralab topic' );
+			assert.equal( ( await pending ).status(), 200 );
+			const debate = scope.getByText( 'Zebralab topic debate', { exact: true } );
+			const argument = scope.getByText( 'Zebralab topic argument', { exact: true } );
+			await debate.waitFor( { state: 'visible' } );
+			await argument.waitFor( { state: 'visible' } );
+			const order = await scope.evaluate( element => element.innerText );
+			assert.ok( order.indexOf( 'Zebralab topic debate' ) < order.indexOf( 'Zebralab topic argument' ), order );
+			await scope.getByText( language === 'fr' ? 'Débat' : 'Debate', { exact: true } ).waitFor( { state: 'visible' } );
+			await scope.getByText( 'Argument', { exact: true } ).waitFor( { state: 'visible' } );
+			assert.equal( await scope.getByText( 'Zebralab topic ordinary', { exact: true } ).count(), 0 );
+			const empty = page.waitForResponse( r => isGrouped( r, 'Zebralab fallback' ) );
+			await input.fill( 'Zebralab fallback' );
+			const data = ( await ( await empty ).json() )[ grouped ];
+			assert.equal( data.status, 'ok' );
+			assert.deepEqual( data.debates, [] );
+			assert.deepEqual( data.arguments, [] );
+		} else {
+			let groupedCalls = 0;
+			page.on( 'request', request => {
+				if ( new URL( request.url() ).searchParams.get( 'action' ) === grouped ) groupedCalls++;
+			} );
+			await input.fill( 'Zebralab fallback' );
+			await scope.getByText( 'Zebralab fallback page', { exact: true } ).waitFor( { state: 'visible' } );
+			assert.equal( groupedCalls, 0 );
+		}
+		await scope.getByText( 'Zebralab fallback page', { exact: true } ).waitFor( { state: 'visible' } );
+		// SQLite is intentionally not CirrusSearch: native full search must survive
+		// the enabled panel flag without a fabricated grouped section.
+		const full = await page.goto( origin + '/index.php?' + new URLSearchParams( {
+			title: 'Special:Search', search: 'Zebralab topic', fulltext: '1', useskin: skin
+		} ) );
+		assert.equal( full.status(), 200 );
+		assert.equal( await page.locator( '#wk-native-search-selection' ).count(), 0 );
+		console.log( `PASS ${language}/${skin} ${enabled ? 'enabled' : 'disabled'}: real API, ResourceLoader and native browser search` );
+	} finally {
+		await context.close();
+	}
+}
+
+(async () => {
+	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
+	try {
+		await checkSkin( browser, false );
+		fs.writeFileSync( path.join( root, 'enabled' ), '1', { flag: 'wx', mode: 0o600 } );
+		await checkSkin( browser, true );
+	} finally {
+		await browser.close();
+	}
+})().catch( error => {
+	console.error( error );
+	process.exitCode = 1;
+} );

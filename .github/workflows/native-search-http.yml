@@ -1,0 +1,92 @@
+{
+	"name": "Native search HTTP and Vector browser integration",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"src/Search/**",
+				"src/Hooks.php",
+				"extension.json",
+				"i18n/**",
+				"modules/search/**",
+				"tests/nativeSearchHttp/**",
+				"tests/package*.json",
+				".github/workflows/native-search-http.yml"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"src/Search/**",
+				"src/Hooks.php",
+				"extension.json",
+				"i18n/**",
+				"modules/search/**",
+				"tests/nativeSearchHttp/**",
+				"tests/package*.json",
+				".github/workflows/native-search-http.yml"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"vector-search-http": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 20,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".native-search-lab/mediawiki"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-vector",
+						"ref": "d34758b7ee897f5da392dd5cb192e369c1155471",
+						"path": ".native-search-lab/mediawiki/skins/Vector"
+					}
+				},
+				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					}
+				},
+				{
+					"name": "Install disposable dependencies",
+					"run": "composer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
+					"name": "Actual HTTP API and Vector search with feature disabled/enabled in both languages",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.native-search-lab/mediawiki",
+						"WD_NATIVE_SEARCH_DISPOSABLE": "1"
+					},
+					"run": "bash tests/nativeSearchHttp/run.sh fr vector-2022\nbash tests/nativeSearchHttp/run.sh en vector-2022"
+				}
+			]
+		}
+	}
+}

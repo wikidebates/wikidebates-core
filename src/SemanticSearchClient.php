@@ -19,9 +19,30 @@ final class SemanticSearchClient {
 
 	/** One absolute deadline for connection, write and read; no retry or network fallback. */
 	public function search( string $wiki, string $title, int $limit = 10 ): array {
+		return $this->request( 'search', $wiki, $title, $limit );
+	}
+
+	/** One query vector, three bounded debate rankings, no change to the duplicate protocol. */
+	public function searchDebates( string $wiki, string $title, int $limit = 10 ): array {
+		$result = $this->request( 'debate-search', $wiki, $title, $limit );
+		return [ 'status' => $result['status'], 'results' => $result['results'] ?? [] ];
+	}
+
+	/** General full search: both corpora share one encoded query and one deadline. */
+	public function searchNative( string $wiki, string $title, int $limit = 20 ): array {
+		$result = $this->request( 'native-search', $wiki, $title, $limit );
+		return [
+			'status' => $result['status'],
+			'candidates' => $result['candidates'] ?? [],
+			'debate_status' => $result['debate_status'] ?? $result['status'],
+			'results' => $result['results'] ?? [],
+		];
+	}
+
+	private function request( string $action, string $wiki, string $title, int $limit ): array {
 		if ( !in_array( $wiki, [ 'fr', 'en' ], true ) || trim( $title ) === '' ||
 			strlen( $title ) > 255 || str_contains( $title, "\0" ) ||
-			$limit < 1 || $limit > 30 || $this->timeoutMs < 1 || $this->timeoutMs > 1000 ||
+			$limit < 1 || $limit > ( $action === 'debate-search' ? 10 : 30 ) || $this->timeoutMs < 1 || $this->timeoutMs > 1000 ||
 			!str_starts_with( $this->socketPath, '/' ) || str_contains( $this->socketPath, "\0" ) ) {
 			return self::failure( 'invalid' );
 		}
@@ -30,7 +51,7 @@ final class SemanticSearchClient {
 		try {
 			$request = json_encode( [
 				'version' => 1,
-				'action' => 'search',
+				'action' => $action,
 				'wiki' => $wiki,
 				'title' => $title,
 				'limit' => $limit,
@@ -82,7 +103,7 @@ final class SemanticSearchClient {
 					if ( hrtime( true ) >= $deadline ) {
 						return self::failure( 'timeout' );
 					}
-					return self::validate( json_decode( substr( $buffer, 0, $lf ), true, 16, JSON_THROW_ON_ERROR ), $limit );
+					return self::validate( json_decode( substr( $buffer, 0, $lf ), true, 16, JSON_THROW_ON_ERROR ), $limit, $action );
 				}
 			}
 			return self::failure( 'invalid' );
@@ -110,7 +131,7 @@ final class SemanticSearchClient {
 		return $ready === false ? 'unavailable' : ( $ready === 0 ? 'timeout' : 'ok' );
 	}
 
-	private static function validate( mixed $value, int $limit ): array {
+	private static function validate( mixed $value, int $limit, string $action ): array {
 		if ( !is_array( $value ) || !is_bool( $value['ok'] ?? null ) ) {
 			return self::failure( 'invalid' );
 		}
@@ -118,9 +139,28 @@ final class SemanticSearchClient {
 			$error = $value['error'] ?? null;
 			return self::failure( in_array( $error, [ 'busy', 'timeout' ], true ) ? $error : 'unavailable' );
 		}
-		$items = $value['candidates'] ?? null;
-		if ( !is_array( $items ) || !array_is_list( $items ) || count( $items ) > $limit ) {
+		if ( $action === 'debate-search' ) {
+			return self::validateDebates( $value['results'] ?? null, $limit );
+		}
+		$items = self::validateItems( $value['candidates'] ?? null, $limit, false );
+		if ( $items === null ) {
 			return self::failure( 'invalid' );
+		}
+		if ( $action !== 'native-search' ) {
+			return [ 'status' => 'ok', 'candidates' => $items ];
+		}
+		if ( !array_key_exists( 'results', $value ) ) {
+			return self::failure( 'invalid' );
+		}
+		$debates = $value['results'] === null ? self::failure( 'unavailable' ) :
+			self::validateDebates( $value['results'], min( $limit, 10 ) );
+		return [ 'status' => 'ok', 'candidates' => $items, 'debate_status' => $debates['status'],
+			'results' => $debates['results'] ?? [] ];
+	}
+
+	private static function validateItems( mixed $items, int $limit, bool $revision ): ?array {
+		if ( !is_array( $items ) || !array_is_list( $items ) || count( $items ) > $limit ) {
+			return null;
 		}
 		$seen = [];
 		$result = [];
@@ -130,11 +170,43 @@ final class SemanticSearchClient {
 				trim( $title ) === '' || strlen( $title ) > 255 || str_contains( $title, "\0" ) ||
 				( !is_int( $score = $item['score'] ?? null ) && !is_float( $score ) ) ||
 				!is_finite( (float)$score ) || $score < -1 || $score > 1 ) {
-				return self::failure( 'invalid' );
+				return null;
 			}
 			$seen[$id] = true;
-			$result[] = [ 'page_id' => $id, 'title' => $title, 'score' => (float)$score ];
+			$row = [ 'page_id' => $id, 'title' => $title, 'score' => (float)$score ];
+			if ( $revision ) {
+				if ( !is_int( $rev = $item['revision_id'] ?? null ) || $rev <= 0 ) {
+					return null;
+				}
+				$row['revision_id'] = $rev;
+			}
+			$result[] = $row;
 		}
-		return [ 'status' => 'ok', 'candidates' => $result ];
+		return $result;
+	}
+
+	/** All three lists must agree on each page's indexed identity and revision. */
+	private static function validateDebates( mixed $value, int $limit ): array {
+		$modes = [ 'query-title', 'passage-title', 'passage-metadata' ];
+		if ( !is_array( $value ) || count( $value ) !== count( $modes ) ) {
+			return self::failure( 'invalid' );
+		}
+		$result = $identities = [];
+		foreach ( $modes as $mode ) {
+			$items = self::validateItems( $value[$mode] ?? null, $limit, true );
+			if ( $items === null ) {
+				return self::failure( 'invalid' );
+			}
+			foreach ( $items as $item ) {
+				$id = $item['page_id'];
+				$identity = [ $item['title'], $item['revision_id'] ];
+				if ( isset( $identities[$id] ) && $identities[$id] !== $identity ) {
+					return self::failure( 'invalid' );
+				}
+				$identities[$id] = $identity;
+			}
+			$result[$mode] = $items;
+		}
+		return [ 'status' => 'ok', 'results' => $result ];
 	}
 }

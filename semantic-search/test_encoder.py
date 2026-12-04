@@ -24,7 +24,7 @@ class FakeTokenizer:
 		assert kwargs == {'pad_id': 1, 'pad_token': '<pad>'}
 
 	def encode_batch(self, texts):
-		assert texts == ['query: Exemple', 'query: Example']
+		assert texts in (['query: Exemple', 'query: Example'], ['passage: Exemple', 'passage: Example'])
 		return [
 			SimpleNamespace(ids=[0, 2, 1], attention_mask=[1, 1, 0], type_ids=[0, 0, 0]),
 			SimpleNamespace(ids=[0, 3, 2], attention_mask=[1, 1, 1], type_ids=[0, 0, 0]),
@@ -75,7 +75,12 @@ class EncoderTest(unittest.TestCase):
 			ort = SimpleNamespace(SessionOptions=FakeOptions, ExecutionMode=SimpleNamespace(ORT_SEQUENTIAL='sequential'), InferenceSession=FakeSession)
 			tokenizers = SimpleNamespace(Tokenizer=SimpleNamespace(from_file=lambda _: FakeTokenizer()))
 			with patch.dict(sys.modules, {'onnxruntime': ort, 'tokenizers': tokenizers}):
-				vectors = Encoder(snapshot).encode(['Exemple', 'Example'])
+				encoder = Encoder(snapshot)
+				vectors = encoder.encode(['Exemple', 'Example'])
+				passages = encoder.encode(['Exemple', 'Example'], 'passage: ')
+				with self.assertRaises(ValueError):
+					encoder.encode(['Exemple'], 'invalid: ')
+				np.testing.assert_array_equal(vectors, passages)
 			self.assertEqual(vectors.shape, (2, DIMENSION))
 			self.assertEqual(vectors.dtype, np.float32)
 			np.testing.assert_allclose(vectors[0], (unit(0) + unit(1)) / np.sqrt(2), atol=1e-7)

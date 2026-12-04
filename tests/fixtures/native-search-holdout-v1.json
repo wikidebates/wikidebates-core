@@ -1,0 +1,490 @@
+{
+	"version": 1,
+	"description": "Frozen exploratory holdout; queries and intended meaning, no preassigned relevance labels.",
+	"wikis": {
+		"fr": [
+			{
+				"id": "holdout-fr-prefix-1",
+				"kind": "prefix",
+				"query": "gestation pour aut",
+				"intent": "Gestation pour autrui"
+			},
+			{
+				"id": "holdout-fr-prefix-2",
+				"kind": "prefix",
+				"query": "eutha",
+				"intent": "Euthanasie"
+			},
+			{
+				"id": "holdout-fr-prefix-3",
+				"kind": "prefix",
+				"query": "vote obliga",
+				"intent": "Vote obligatoire"
+			},
+			{
+				"id": "holdout-fr-prefix-4",
+				"kind": "prefix",
+				"query": "désobéissance civ",
+				"intent": "Désobéissance civile"
+			},
+			{
+				"id": "holdout-fr-prefix-5",
+				"kind": "prefix",
+				"query": "liberté d'exp",
+				"intent": "Liberté d'expression"
+			},
+			{
+				"id": "holdout-fr-prefix-6",
+				"kind": "prefix",
+				"query": "expérimentation ani",
+				"intent": "Expérimentation animale"
+			},
+			{
+				"id": "holdout-fr-keyword-1",
+				"kind": "keyword",
+				"query": "avortement",
+				"intent": "Interruption volontaire de grossesse"
+			},
+			{
+				"id": "holdout-fr-keyword-2",
+				"kind": "keyword",
+				"query": "capitalisme",
+				"intent": "Capitalisme, ses effets et alternatives"
+			},
+			{
+				"id": "holdout-fr-keyword-3",
+				"kind": "keyword",
+				"query": "vaccination",
+				"intent": "Vaccination"
+			},
+			{
+				"id": "holdout-fr-keyword-4",
+				"kind": "keyword",
+				"query": "parapsychologie",
+				"intent": "Parapsychologie et son statut scientifique"
+			},
+			{
+				"id": "holdout-fr-keyword-5",
+				"kind": "keyword",
+				"query": "syndicats",
+				"intent": "Syndicats de travailleurs"
+			},
+			{
+				"id": "holdout-fr-keyword-6",
+				"kind": "keyword",
+				"query": "euthanasie",
+				"intent": "Euthanasie et fin de vie"
+			},
+			{
+				"id": "holdout-fr-question-1",
+				"kind": "question",
+				"query": "La gestation pour autrui devrait-elle être autorisée ?",
+				"intent": "Autoriser ou interdire la GPA"
+			},
+			{
+				"id": "holdout-fr-question-2",
+				"kind": "question",
+				"query": "Peut-on imposer le vote à tous les citoyens ?",
+				"intent": "Vote obligatoire"
+			},
+			{
+				"id": "holdout-fr-question-3",
+				"kind": "question",
+				"query": "La violence est-elle indispensable pour changer la société ?",
+				"intent": "Violence et changement social"
+			},
+			{
+				"id": "holdout-fr-question-4",
+				"kind": "question",
+				"query": "Une âme peut-elle survivre à la mort ?",
+				"intent": "Survie de l'âme après la mort"
+			},
+			{
+				"id": "holdout-fr-question-5",
+				"kind": "question",
+				"query": "Les entreprises doivent-elles avoir le droit de licencier ?",
+				"intent": "Droit de licencier"
+			},
+			{
+				"id": "holdout-fr-question-6",
+				"kind": "question",
+				"query": "Faut-il censurer les discours haineux ?",
+				"intent": "Liberté d'expression et discours haineux"
+			},
+			{
+				"id": "holdout-fr-paraphrase-1",
+				"kind": "paraphrase",
+				"query": "la conscience n'est qu'un effet du cerveau",
+				"intent": "Rapport entre conscience et cerveau"
+			},
+			{
+				"id": "holdout-fr-paraphrase-2",
+				"kind": "paraphrase",
+				"query": "les sondages influencent les électeurs",
+				"intent": "Influence des sondages sur le vote"
+			},
+			{
+				"id": "holdout-fr-paraphrase-3",
+				"kind": "paraphrase",
+				"query": "les croyances ne justifient pas de limiter la parole",
+				"intent": "Croyances religieuses et limites à la liberté d'expression"
+			},
+			{
+				"id": "holdout-fr-paraphrase-4",
+				"kind": "paraphrase",
+				"query": "les animaux ne devraient pas servir de cobayes",
+				"intent": "Expérimentation sur les animaux"
+			},
+			{
+				"id": "holdout-fr-paraphrase-5",
+				"kind": "paraphrase",
+				"query": "le salarié dépend de son patron pour vivre",
+				"intent": "Dépendance économique du travailleur vis-à-vis de l'employeur"
+			},
+			{
+				"id": "holdout-fr-paraphrase-6",
+				"kind": "paraphrase",
+				"query": "la majorité peut se tromper",
+				"intent": "Fiabilité de l'opinion majoritaire"
+			},
+			{
+				"id": "holdout-fr-orthography-1",
+				"kind": "orthography",
+				"query": "euthanazie",
+				"intent": "Euthanasie"
+			},
+			{
+				"id": "holdout-fr-orthography-2",
+				"kind": "orthography",
+				"query": "avortemant",
+				"intent": "Avortement"
+			},
+			{
+				"id": "holdout-fr-orthography-3",
+				"kind": "orthography",
+				"query": "capitalime",
+				"intent": "Capitalisme"
+			},
+			{
+				"id": "holdout-fr-orthography-4",
+				"kind": "orthography",
+				"query": "desobeissance civile",
+				"intent": "Désobéissance civile"
+			},
+			{
+				"id": "holdout-fr-orthography-5",
+				"kind": "orthography",
+				"query": "experimentation animale",
+				"intent": "Expérimentation animale"
+			},
+			{
+				"id": "holdout-fr-orthography-6",
+				"kind": "orthography",
+				"query": "syndicalime",
+				"intent": "Syndicalisme"
+			},
+			{
+				"id": "holdout-fr-name-1",
+				"kind": "name",
+				"query": "Spinoza",
+				"intent": "Arguments liés à Spinoza"
+			},
+			{
+				"id": "holdout-fr-name-2",
+				"kind": "name",
+				"query": "Rosa Luxemburg",
+				"intent": "Arguments liés à Rosa Luxemburg"
+			},
+			{
+				"id": "holdout-fr-name-3",
+				"kind": "name",
+				"query": "Freud",
+				"intent": "Arguments liés à Freud"
+			},
+			{
+				"id": "holdout-fr-name-4",
+				"kind": "name",
+				"query": "Darwin",
+				"intent": "Arguments liés à Darwin"
+			},
+			{
+				"id": "holdout-fr-name-5",
+				"kind": "name",
+				"query": "Cour européenne des droits de l'homme",
+				"intent": "Jurisprudence ou rôle de la Cour européenne des droits de l'homme"
+			},
+			{
+				"id": "holdout-fr-name-6",
+				"kind": "name",
+				"query": "GIEC",
+				"intent": "Groupe d'experts intergouvernemental sur l'évolution du climat"
+			},
+			{
+				"id": "holdout-fr-negative-1",
+				"kind": "negative",
+				"query": "zqrvk670f",
+				"intent": "Identifiant synthétique sans cible attendue"
+			},
+			{
+				"id": "holdout-fr-negative-2",
+				"kind": "negative",
+				"query": "flarnovex",
+				"intent": "Mot synthétique sans cible attendue"
+			},
+			{
+				"id": "holdout-fr-negative-3",
+				"kind": "negative",
+				"query": "tavrenox gliphar",
+				"intent": "Deux mots synthétiques sans cible attendue"
+			},
+			{
+				"id": "holdout-fr-negative-4",
+				"kind": "negative",
+				"query": "bravolune xernop",
+				"intent": "Deux mots synthétiques sans cible attendue"
+			}
+		],
+		"en": [
+			{
+				"id": "holdout-en-prefix-1",
+				"kind": "prefix",
+				"query": "surroga",
+				"intent": "Surrogacy"
+			},
+			{
+				"id": "holdout-en-prefix-2",
+				"kind": "prefix",
+				"query": "euthan",
+				"intent": "Euthanasia"
+			},
+			{
+				"id": "holdout-en-prefix-3",
+				"kind": "prefix",
+				"query": "compulsory vot",
+				"intent": "Compulsory voting"
+			},
+			{
+				"id": "holdout-en-prefix-4",
+				"kind": "prefix",
+				"query": "civil disob",
+				"intent": "Civil disobedience"
+			},
+			{
+				"id": "holdout-en-prefix-5",
+				"kind": "prefix",
+				"query": "freedom of spe",
+				"intent": "Freedom of speech"
+			},
+			{
+				"id": "holdout-en-prefix-6",
+				"kind": "prefix",
+				"query": "animal exper",
+				"intent": "Animal experimentation"
+			},
+			{
+				"id": "holdout-en-keyword-1",
+				"kind": "keyword",
+				"query": "abortion",
+				"intent": "Abortion"
+			},
+			{
+				"id": "holdout-en-keyword-2",
+				"kind": "keyword",
+				"query": "capitalism",
+				"intent": "Capitalism, its effects and alternatives"
+			},
+			{
+				"id": "holdout-en-keyword-3",
+				"kind": "keyword",
+				"query": "vaccination",
+				"intent": "Vaccination"
+			},
+			{
+				"id": "holdout-en-keyword-4",
+				"kind": "keyword",
+				"query": "parapsychology",
+				"intent": "Parapsychology and its scientific status"
+			},
+			{
+				"id": "holdout-en-keyword-5",
+				"kind": "keyword",
+				"query": "trade unions",
+				"intent": "Workers' trade unions"
+			},
+			{
+				"id": "holdout-en-keyword-6",
+				"kind": "keyword",
+				"query": "euthanasia",
+				"intent": "Euthanasia and end-of-life decisions"
+			},
+			{
+				"id": "holdout-en-question-1",
+				"kind": "question",
+				"query": "Should paid surrogacy be legal?",
+				"intent": "Legal permission for paid surrogacy"
+			},
+			{
+				"id": "holdout-en-question-2",
+				"kind": "question",
+				"query": "Should citizens be required to vote?",
+				"intent": "Compulsory voting"
+			},
+			{
+				"id": "holdout-en-question-3",
+				"kind": "question",
+				"query": "Is violence necessary for social change?",
+				"intent": "Violence and social change"
+			},
+			{
+				"id": "holdout-en-question-4",
+				"kind": "question",
+				"query": "Can the soul survive death?",
+				"intent": "Survival of the soul after death"
+			},
+			{
+				"id": "holdout-en-question-5",
+				"kind": "question",
+				"query": "Should companies be allowed to dismiss employees?",
+				"intent": "Employers' right to dismiss workers"
+			},
+			{
+				"id": "holdout-en-question-6",
+				"kind": "question",
+				"query": "Should hateful speech be censored?",
+				"intent": "Free expression and censorship of hate speech"
+			},
+			{
+				"id": "holdout-en-paraphrase-1",
+				"kind": "paraphrase",
+				"query": "consciousness arises entirely from the brain",
+				"intent": "Relationship between consciousness and brain"
+			},
+			{
+				"id": "holdout-en-paraphrase-2",
+				"kind": "paraphrase",
+				"query": "polling results influence how people vote",
+				"intent": "Effect of opinion polls on voting"
+			},
+			{
+				"id": "holdout-en-paraphrase-3",
+				"kind": "paraphrase",
+				"query": "religious beliefs should not restrict what people can say",
+				"intent": "Religious beliefs and restrictions on expression"
+			},
+			{
+				"id": "holdout-en-paraphrase-4",
+				"kind": "paraphrase",
+				"query": "animals should not be used as test subjects",
+				"intent": "Animal experimentation"
+			},
+			{
+				"id": "holdout-en-paraphrase-5",
+				"kind": "paraphrase",
+				"query": "workers depend on their employers for a living",
+				"intent": "Workers' economic dependence on employers"
+			},
+			{
+				"id": "holdout-en-paraphrase-6",
+				"kind": "paraphrase",
+				"query": "most people can be wrong",
+				"intent": "Reliability of majority opinion"
+			},
+			{
+				"id": "holdout-en-orthography-1",
+				"kind": "orthography",
+				"query": "euthanazia",
+				"intent": "Euthanasia"
+			},
+			{
+				"id": "holdout-en-orthography-2",
+				"kind": "orthography",
+				"query": "abortoin",
+				"intent": "Abortion"
+			},
+			{
+				"id": "holdout-en-orthography-3",
+				"kind": "orthography",
+				"query": "capitlism",
+				"intent": "Capitalism"
+			},
+			{
+				"id": "holdout-en-orthography-4",
+				"kind": "orthography",
+				"query": "civil disobedince",
+				"intent": "Civil disobedience"
+			},
+			{
+				"id": "holdout-en-orthography-5",
+				"kind": "orthography",
+				"query": "animal expermentation",
+				"intent": "Animal experimentation"
+			},
+			{
+				"id": "holdout-en-orthography-6",
+				"kind": "orthography",
+				"query": "trade unons",
+				"intent": "Trade unions"
+			},
+			{
+				"id": "holdout-en-name-1",
+				"kind": "name",
+				"query": "Spinoza",
+				"intent": "Arguments related to Spinoza"
+			},
+			{
+				"id": "holdout-en-name-2",
+				"kind": "name",
+				"query": "Rosa Luxemburg",
+				"intent": "Arguments related to Rosa Luxemburg"
+			},
+			{
+				"id": "holdout-en-name-3",
+				"kind": "name",
+				"query": "Freud",
+				"intent": "Arguments related to Freud"
+			},
+			{
+				"id": "holdout-en-name-4",
+				"kind": "name",
+				"query": "Darwin",
+				"intent": "Arguments related to Darwin"
+			},
+			{
+				"id": "holdout-en-name-5",
+				"kind": "name",
+				"query": "European Court of Human Rights",
+				"intent": "Case law or role of the European Court of Human Rights"
+			},
+			{
+				"id": "holdout-en-name-6",
+				"kind": "name",
+				"query": "IPCC",
+				"intent": "Intergovernmental Panel on Climate Change"
+			},
+			{
+				"id": "holdout-en-negative-1",
+				"kind": "negative",
+				"query": "zqrvk670e",
+				"intent": "Synthetic identifier with no expected target"
+			},
+			{
+				"id": "holdout-en-negative-2",
+				"kind": "negative",
+				"query": "flarnovex",
+				"intent": "Synthetic word with no expected target"
+			},
+			{
+				"id": "holdout-en-negative-3",
+				"kind": "negative",
+				"query": "tavrenox gliphar",
+				"intent": "Two synthetic words with no expected target"
+			},
+			{
+				"id": "holdout-en-negative-4",
+				"kind": "negative",
+				"query": "bravomoon xernop",
+				"intent": "Two synthetic words with no expected target"
+			}
+		]
+	}
+}

@@ -502,5 +502,12 @@
 	"wikidebates-search-debates-theme-tooltip": "Voir les débats sur ce thème",
 	"wikidebates-search-arguments-theme-tooltip": "Voir les arguments sur ce thème",
 	"wikidebates-search-keyword-tooltip": "Rechercher les pages sur ce thème",
+	"wikidebates-native-search-selection": "Sélection de résultats Wikidébats",
+	"wikidebates-native-search-debates": "Débats",
+	"wikidebates-native-search-arguments": "Arguments",
+	"wikidebates-native-search-selection-note": "Cette sélection est complémentaire aux résultats habituels de MediaWiki, conservés sur cette page.",
+	"wikidebates-native-search-debate-item": "Débat",
+	"wikidebates-native-search-argument-item": "Argument",
+	"wikidebates-native-search-disabled": "Les suggestions de recherche Wikidébats sont désactivées.",
 	"wikidebates-search-related": "Mots-clés connexes"
 }
