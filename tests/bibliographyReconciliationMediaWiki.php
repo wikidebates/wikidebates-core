@@ -389,6 +389,77 @@ try {
 		'Deleting empty metadata does not change exact bibliographic identity' );
 	echo "OK: $language ({$db->getType()}) bulk author enrichment and empty parameter cleanup through native preview and save\n";
 
+
+	// Two incomplete references converge on an identity absent from the
+	// export. Exercise the real preview, writer and index hooks in FR/EN.
+	$metadataBase = str_replace( $workName . '=Le Suicide', 'article=Fixture metadata article', $source );
+	$metadataBase = str_replace( '}}}}', '|' . $linkName . '=https://example.test/metadata}}}}', $metadataBase );
+	$metadataA = str_replace( 'date=1960', 'date=1960|' . $publisherName . '=', $metadataBase );
+	$metadataB = str_replace( $authorName . '=E. Durkheim|', $workName . '=Fixture Journal|', $metadataBase );
+	$metadataAExpected = str_replace(
+		[ '|' . $authorName . '=', '|' . $publisherName . '=' ],
+		[ '|' . $workName . '=Fixture Journal|' . $authorName . '=', '' ], $metadataA
+	);
+	$metadataBExpected = str_replace( '|' . $workName . '=', '|' . $authorName . '=E. Durkheim|' . $workName . '=', $metadataB );
+	$metadataRevisionA = $save( 'WD reconciliation metadata A', $metadataA );
+	$metadataRevisionB = $save( 'WD reconciliation metadata B', $metadataB );
+	$metadataExport = new ExportBibliography();
+	$metadataExport->setOption( 'output', $work . '/metadata-export.json' );
+	$metadataExport->execute();
+	$metadataInput = Reconciliation::readJson( $work . '/metadata-export.json' );
+	$hashA = ReferenceExtractor::extract( $metadataA, $language )[0]['hash'];
+	$hashB = ReferenceExtractor::extract( $metadataB, $language )[0]['hash'];
+	$mergedHash = ReferenceExtractor::extract( $metadataAExpected, $language )[0]['hash'];
+	same( $mergedHash, ReferenceExtractor::extract( $metadataBExpected, $language )[0]['hash'],
+		'Complementary fixtures share one new identity' );
+	check( !isset( Reconciliation::snapshot( $metadataInput['data'] )[$mergedHash] ),
+		'New identity absent from original export' );
+	Reconciliation::writeJson( $work . '/metadata-plan.json', [
+		'version' => 1, 'type' => Reconciliation::METADATA_PLAN,
+		'wiki' => $metadataInput['data']['wiki'], 'snapshot_sha256' => $metadataInput['sha256'],
+		'corrections' => [
+			[ 'from' => $hashA, 'changes' => [ 'work' => 'Fixture Journal' ],
+				'reason' => 'Reviewed publication', 'evidence' => [
+					'work' => [ 'kind' => 'corpus', 'hash' => $hashB, 'note' => 'Same document' ],
+				] ],
+			[ 'from' => $hashB, 'changes' => [ 'authors' => 'E. Durkheim' ],
+				'reason' => 'Reviewed author', 'evidence' => [
+					'authors' => [ 'kind' => 'corpus', 'hash' => $hashA, 'note' => 'Same document' ],
+				] ],
+		],
+	] );
+	$metadataPreview = new PreviewBibliographyCorrections();
+	$metadataPreview->setOption( 'snapshot', $work . '/metadata-export.json' );
+	$metadataPreview->setOption( 'plan', $work . '/metadata-plan.json' );
+	$metadataPreview->setOption( 'output', $work . '/metadata-preview.json' );
+	$metadataPreview->execute();
+	$metadataApproval = Reconciliation::readJson( $work . '/metadata-preview.json' );
+	$metadataPages = array_column( $metadataApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $metadataRevisionA, $metadataAExpected ], [ $metadataRevisionB, $metadataBExpected ] ] as [ $rev, $expected ] ) {
+		$row = $metadataPages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Reviewed metadata preview ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact complementary metadata preview' );
+	}
+	$writer = $apply( 'metadata', true, $metadataApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/metadata-export.json' );
+	$writer->setOption( 'plan', $work . '/metadata-plan.json' );
+	$writer->setOption( 'preview', $work . '/metadata-preview.json' );
+	$writer->execute();
+	$metadataEvents = $journal( 'metadata' );
+	same( 2, $metadataEvents[array_key_last( $metadataEvents )]['saved'], 'Both complementary edits saved' );
+	foreach ( [ [ $metadataRevisionA, $metadataAExpected ], [ $metadataRevisionB, $metadataBExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact metadata bytes persisted' );
+		$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
+			->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $rev->getPageId() ] )
+			->caller( __METHOD__ )->fetchRow();
+		same( $mergedHash, $indexed->wbr_hash, 'Both pages indexed under the same new identity' );
+		same( (int)$current->getId(), (int)$indexed->wbr_revision, 'Index bound to saved revision' );
+	}
+	echo "OK: $language ({$db->getType()}) reviewed complementary metadata, exact preview and native save with shared index identity\n";
+
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {
 		unlink( $file );
