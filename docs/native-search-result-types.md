@@ -176,3 +176,14 @@ can replace link information). On production, do not indiscriminately run
 unrelated jobs or force a global refresh; allow the normal workers and
 refresh interval to finish, then audit coverage. A successful force-index
 command alone does not establish readiness.
+
+## First successful real-backend validation
+
+Workflow 47437479627 passed all four language/skin combinations on commit
+28faadc99189abd04d2365b06abfb43da91820be. The French Vector audit reported
+29 indexed documents, with zero missing, unknown or invalid classifications.
+All 25 matching fixtures were partitioned into 7 debates, 7 arguments and
+11 other pages, with native pagination and unchanged unfiltered ranked links.
+The lab now records alternating HTTP timings for disabled/All and the three
+filtered modes (two warm-up rounds, ten measured rounds per mode). These
+are diagnostic timings only, not production benchmarks or a latency gate.

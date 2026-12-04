@@ -115,6 +115,39 @@ async function collect( page, type, enabled, extra = {} ) {
 
 const sorted = rows => rows.map( r => r.title ).sort();
 
+// Diagnostic timings only: shared CI runners and a small corpus cannot
+// establish production latency. Alternate paired requests to reduce drift.
+async function benchmark() {
+	const samples = { baseline: [], all: [], debate: [], argument: [], other: [] };
+	const url = type => origin + '/index.php?' + new URLSearchParams( {
+		...base, profile: 'all', ...typed( type )
+	} );
+	for ( let i = 0; i < 12; i++ ) {
+		for ( const mode of ( i % 2 ? [ 'other', 'argument', 'debate', 'all', 'baseline' ] :
+			[ 'baseline', 'all', 'debate', 'argument', 'other' ] ) ) {
+			const flag = path.join( root, 'filters' );
+			if ( mode === 'baseline' ) {
+				fs.rmSync( flag, { force: true } );
+			} else if ( !fs.existsSync( flag ) ) {
+				fs.writeFileSync( flag, '1' );
+			}
+			const start = performance.now();
+			const response = await fetch( url( mode === 'baseline' ? 'all' : mode ) );
+			assert.equal( response.status, 200 );
+			const html = await response.text();
+			assert.equal( html.includes( 'id="wk-native-search-types"' ), mode !== 'baseline' );
+			if ( i >= 2 ) samples[ mode ].push( performance.now() - start );
+		}
+	}
+	const report = Object.fromEntries( Object.entries( samples ).map( ( [ mode, values ] ) => {
+		values.sort( ( a, b ) => a - b );
+		return [ mode, { n: values.length, median_ms: ( values[ 4 ] + values[ 5 ] ) / 2,
+			p95_ms: values[ Math.ceil( values.length * 0.95 ) - 1 ] } ];
+	} ) );
+	console.log( 'TYPE_SEARCH_TIMINGS ' + JSON.stringify( { language, skin, report } ) );
+}
+
+
 async function indexEvidence() {
 	const response = await fetch( 'http://127.0.0.1:9200/_search?size=200' );
 	assert.equal( response.status, 200 );
@@ -241,6 +274,7 @@ async function indexEvidence() {
 		} finally {
 			await noJs.close();
 		}
+		await benchmark();
 		console.log( 'PASS real CirrusSearch / ' + language + ' / ' + skin +
 			': indexed fields, exact native counts, partition, pagination, labels, alias, namespaces, advanced form, hybrid and no-JS' );
 	} finally {
