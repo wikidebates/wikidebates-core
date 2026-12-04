@@ -573,6 +573,52 @@ namespace {
 	foreach ( $stages as $stage ) {
 		check( $stage['ms'] >= 0, 'Nonnegative monotonic stage duration' );
 	}
+	// All experimental classification modes preserve the verified result and source calls.
+	foreach ( [ 'fast', 'fast-memo' ] as $mode ) {
+		$services->textCalls = [];
+		$client->calls = [];
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$optimized = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile, $mode );
+		same( $plain, $optimized, 'Classification variant preserves grouped results and statuses: ' . $mode );
+		same( $plainTextCalls, $services->textCalls, 'Classification variant preserves lexical calls' );
+		same( $plainSocketCalls, $client->calls, 'Classification variant preserves semantic calls' );
+		$optimizedCounters = $profile->snapshot()['counters'];
+		$optimizedStages = $profile->snapshot()['stages'];
+		foreach ( $counters as $name => $value ) {
+			if ( !str_starts_with( $name, 'page.classification_' ) ) {
+				same( $value, $optimizedCounters[$name] ?? null, 'Unchanged verified counts: ' . $name );
+			}
+		}
+		same( $stages['page.classify']['calls'], $optimizedStages['page.classify']['calls'], 'Same classification requests' );
+		$cacheHits = $optimizedCounters['page.classification_cache_hit'] ?? 0;
+		same( $optimizedStages['page.classify']['calls'], $optimizedCounters['page.classification_executed'] + $cacheHits,
+			'Count actual parses separately from classification cache hits' );
+		check( $mode === 'fast' ? $cacheHits === 0 : $cacheHits > 0, 'Only memoized mode reuses classification' );
+	}
+
+	// Memoization includes negative classifications and is isolated by revision and request.
+	$config = [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ];
+	$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+	$classifier = new \MediaWiki\Extension\Wikidebates\Search\SearchPageClassifier( 'fast-memo', $config, $profile );
+	$record = [ 'id' => 999, 'revision' => 1, 'content' => new WikitextContent( '{{Autre}}' ) ];
+	same( null, $classifier->classify( $record ), 'Wrong template remains excluded' );
+	same( null, $classifier->classify( $record ), 'Negative result cached' );
+	$record['revision'] = 2;
+	$record['content'] = new WikitextContent( '{{Argument}}' );
+	same( 'arguments', $classifier->classify( $record ), 'New revision classified independently' );
+	$record['revision'] = 3;
+	$record['content'] = new WikitextContent( '{{Débat|x=<nowiki>}}' );
+	same( null, $classifier->classify( $record ), 'Malformed model remains excluded' );
+	$record['revision'] = 4;
+	$record['content'] = new WikitextContent( '{{Argument}}', $debate );
+	same( null, $classifier->classify( $record ), 'Redirect remains excluded' );
+	same( 1, $profile->snapshot()['counters']['page.classification_cache_hit'], 'Only repeated identical revision hits' );
+	$nextProfile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+	$nextClassifier = new \MediaWiki\Extension\Wikidebates\Search\SearchPageClassifier( 'fast-memo', $config, $nextProfile );
+	same( null, $nextClassifier->classify( $record ), 'New request still verifies classification' );
+	same( 0, $nextProfile->snapshot()['counters']['page.classification_cache_hit'] ?? 0, 'No cross-request reuse' );
+	echo "OK: grouped classification variants, revision isolation, negative memoization and redirects\n";
+
 	$client->nativeResponse = [ 'status' => 'busy', 'candidates' => [], 'debate_status' => 'busy', 'results' => [] ];
 	$plain = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true );
 	$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
