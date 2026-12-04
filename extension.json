@@ -20,7 +20,19 @@
 		"MediaWiki\\Extension\\WikidebatesLuaArchive\\": "lua-archive/src/"
 	},
 	"callback": "MediaWiki\\Extension\\Wikidebates\\Registration::onRegistration",
+	"SearchMappings": {
+		"WikidebatesTypedCirrusSearch": {
+			"class": "MediaWiki\\Extension\\Wikidebates\\Search\\TypedCirrusSearch"
+		}
+	},
 	"Hooks": {
+		"SpecialSearchProfiles": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchProfiles",
+		"SpecialSearchResults": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchResults",
+		"ShowSearchHit": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHit",
+		"ShowSearchHitTitle": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHitTitle",
+		"SpecialSearchSetupEngine": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchSetupEngine",
+		"SearchIndexFields": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchIndexFields",
+		"SearchDataForIndex2": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchDataForIndex2",
 		"SpecialSearchResultsAppend": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchResults::onSpecialSearchResultsAppend",
 		"BeforePageDisplay": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
@@ -87,6 +99,11 @@
 			"messages": [
 				"wikidebates-native-search-debate-item",
 				"wikidebates-native-search-argument-item"
+			]
+		},
+		"ext.wikidebates.nativeSearch.types.styles": {
+			"styles": [
+				"search/types.css"
 			]
 		},
 		"ext.wikidebates.nativeSearch.results": {
@@ -755,6 +772,14 @@
 		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
+		},
+		"WikidebatesNativeSearchTypeFiltersEnabled": {
+			"value": false,
+			"description": "Enable the optional native Special:Search type filter adapter after verifying complete CirrusSearch index coverage. Requires the index flag and the explicitly configured alternative backend."
+		},
+		"WikidebatesNativeSearchTypeIndexEnabled": {
+			"value": false,
+			"description": "Prepare the Wikidebates page type field in CirrusSearch. Disabled until an explicit index migration; does not enable filters or change search ranking."
 		},
 		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
 			"value": false,
