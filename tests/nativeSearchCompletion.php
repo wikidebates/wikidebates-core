@@ -685,6 +685,101 @@ namespace {
 		!isset( $stages['semantic.verify_arguments'] ), 'Do not invent semantic verification on busy' );
 	echo "OK: grouped V2 profiling, source counts, cache accounting and busy fallback\n";
 
+	// Deferred debate relaxation is V2-only and never removes argument OR retrieval.
+	$runPolicy = static function ( string $policy, ?SemanticSearchClient $active, bool $debatesEnabled = true )
+		use ( $context, $services, $client, $q ): array {
+		$services->textCalls = [];
+		$client->calls = [];
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$result = GroupedSearch::find( $context, $q, 5, $active, true, $debatesEnabled,
+			null, true, null, $profile, 'fast-memo', null, $policy );
+		return [
+			'result' => $result, 'profile' => $profile->snapshot(),
+			'text' => $services->textCalls, 'socket' => $client->calls,
+		];
+	};
+	$debateNativeKey = $q . ' incategory:"Débats"';
+	$debateRelaxedKey = $rterm . ' incategory:"Débats"';
+	$argumentRelaxedKey = $rterm . ' incategory:"Arguments"';
+	$services->textResults[$debateNativeKey] = [];
+	$services->textResults[$debateRelaxedKey] = [];
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'ok',
+		'results' => array_fill_keys( $modes, $rows ) ];
+	$reference = $runPolicy( 'reference', $client );
+	$deferred = $runPolicy( 'deferred', $client );
+	same( [ 11 ], array_column( $deferred['result']['debates'], 'page_id' ), 'Verified semantic debate survives' );
+	same( $reference['result'], $deferred['result'], 'Deferred success with redundant OR preserves results' );
+	same( array_values( array_diff( $reference['text'], [ $debateRelaxedKey ] ) ), $deferred['text'],
+		'Only debate OR call is removed' );
+	check( in_array( $argumentRelaxedKey, $deferred['text'], true ), 'Argument relaxation retained' );
+	same( $reference['socket'], $deferred['socket'], 'One combined inference, no retry' );
+	same( 1, $deferred['profile']['counters']['relaxation.omitted'], 'Successful omission measured' );
+	check( !isset( $deferred['profile']['stages']['lexical.debates.relaxed'] ), 'Omitted stage does not execute' );
+
+	$rescuePage = $add( 501, 'Une énergie nucléaire est-elle souhaitable ?', '{{Débat}}' );
+	$services->textResults[$debateRelaxedKey] = [ $rescuePage, $private, $hidden, $wrong, $alias ];
+	foreach ( [ 'busy', 'timeout', 'unavailable' ] as $status ) {
+		$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows,
+			'debate_status' => $status, 'results' => [] ];
+		$reference = $runPolicy( 'reference', $client );
+		$deferred = $runPolicy( 'deferred', $client );
+		same( $reference['result'], $deferred['result'], 'Lexical rescue on ' . $status );
+		same( [ 501 ], array_column( $deferred['result']['debates'], 'page_id' ),
+			'Rescue keeps only authorized valid debates' );
+		same( 1, $deferred['profile']['counters']['relaxation.restored'], 'Rescue measured' );
+		same( 1, count( $deferred['socket'] ), 'Rescue never retries inference' );
+		same( 1, count( array_filter( $deferred['text'], static fn ( $key ) => $key === $debateRelaxedKey ) ),
+			'Rescue executes one debate OR call' );
+	}
+	$weak = $raw( 11, $semanticPage, 111 );
+	$weak['score'] = 0.01;
+	foreach ( [ [], [ $raw( 11, $semanticPage, 999 ) ], [ $weak ] ] as $semanticRows ) {
+		$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows,
+			'debate_status' => 'ok', 'results' => array_fill_keys( $modes, $semanticRows ) ];
+		$reference = $runPolicy( 'reference', $client );
+		$deferred = $runPolicy( 'deferred', $client );
+		same( $reference['result'], $deferred['result'], 'Rescue for empty, stale or unrankable semantic evidence' );
+		same( [ 501 ], array_column( $deferred['result']['debates'], 'page_id' ), 'Useful relaxed debate recovered' );
+		same( 1, $deferred['profile']['counters']['relaxation.restored'], 'Empty semantic ranking restores OR' );
+	}
+	foreach ( [ [ null, true ], [ $client, false ] ] as [ $active, $enabled ] ) {
+		$reference = $runPolicy( 'reference', $active, $enabled );
+		$deferred = $runPolicy( 'deferred', $active, $enabled );
+		same( $reference['result'], $deferred['result'], 'Disabled semantics retains lexical behavior' );
+		same( $reference['text'], $deferred['text'], 'Disabled semantics retains original text calls' );
+		same( $reference['socket'], $deferred['socket'], 'Disabled semantics retains original socket calls' );
+		check( !isset( $deferred['profile']['counters']['relaxation.deferred'] ), 'No deferral when disabled' );
+	}
+
+	// An exact title can exist only in the relaxed source. If rescue finds it,
+	// use the original lexical ranking and preserve the skipped debate status.
+	$exactRescue = $add( 502, $q, '{{Débat}}' );
+	$services->textResults[$debateRelaxedKey] = [ $exactRescue ];
+	$client->argumentResponse = [ 'status' => 'ok', 'candidates' => $argRows ];
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows,
+		'debate_status' => 'busy', 'results' => [] ];
+	$reference = $runPolicy( 'reference', $client );
+	$deferred = $runPolicy( 'deferred', $client );
+	same( $reference['result'], $deferred['result'], 'Rescued exact title bypasses debate fusion' );
+	same( 'skipped', $deferred['result']['semantic_status'], 'Recovered exact title has lexical status' );
+	same( [ 502 ], array_column( $deferred['result']['debates'], 'page_id' ), 'Exact debate recovered' );
+
+	$services->textResults[$debateNativeKey] = [ $exactRescue ];
+	$reference = $runPolicy( 'reference', $client );
+	$deferred = $runPolicy( 'deferred', $client );
+	same( $reference['result'], $deferred['result'], 'Native exact title keeps original policy' );
+	same( $reference['text'], $deferred['text'], 'No deferral for native exact title' );
+	same( $reference['socket'], $deferred['socket'], 'No additional semantic call for native exact title' );
+
+	$services->textResults[$debateNativeKey] = [];
+	unset( $services->textResults[$debateRelaxedKey] );
+	$reference = $runPolicy( 'reference', $client );
+	$deferred = $runPolicy( 'deferred', $client );
+	same( $reference['result'], $deferred['result'], 'Failed rescue retains partial lexical status' );
+	same( 'partial', $deferred['result']['status'], 'Cirrus failure remains visible' );
+	same( 1, $deferred['profile']['counters']['errors.lexical'], 'Failed rescue counted' );
+	echo "OK: deferred debate relaxation, argument isolation, semantic failure rescue and exact titles\n";
+
 	// New ranking remains explicitly opt-in for web requests.
 	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
 	foreach ( [ 'WikidebatesNativeSearchArgumentRankingV2Enabled', 'WikidebatesNativeSearchResultsEnabled',
