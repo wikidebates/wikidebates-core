@@ -122,6 +122,34 @@ async function checkSkin( browser, enabled ) {
 		} ) );
 		assert.equal( full.status(), 200 );
 		assert.equal( await page.locator( '#wk-native-search-selection' ).count(), 0 );
+		if ( enabled ) {
+			// The production default namespace set is the same as the implicit
+			// selection, but MediaWiki 1.43 can label it advanced due to order.
+			fs.writeFileSync( path.join( root, 'implicit-profile' ), '1', { flag: 'wx', mode: 0o600 } );
+			const cases = [
+				{ params: {}, profile: 'advanced', eligible: '1' },
+				{ params: { profile: 'default' }, profile: 'default', eligible: '1' },
+				{ params: { profile: 'advanced' }, profile: 'advanced', eligible: '0' },
+				{ params: { ns0: '1' }, profile: 'advanced', eligible: '0' },
+				{ params: { ns0: '1', ns2: '1', ns4: '1', ns12: '1' }, profile: 'advanced', eligible: '0' },
+				{ params: { offset: '20' }, profile: 'advanced', eligible: '0' },
+				{ params: { sort: 'relevance' }, profile: 'advanced', eligible: '0' },
+				{ params: { profile: 'all' }, profile: 'all', eligible: '0' }
+			];
+			for ( const { params, profile, eligible } of cases ) {
+				const search = await page.goto( origin + '/index.php?' + new URLSearchParams( {
+					title: 'Special:Search', search: 'Zebralab topic', fulltext: '1',
+					useskin: skin, ...params
+				} ) );
+				assert.equal( search.status(), 200 );
+				const fixture = page.locator( '#wd-search-profile-fixture' );
+				assert.equal( await fixture.count(), 1, JSON.stringify( params ) );
+				assert.equal( await fixture.getAttribute( 'data-profile' ), profile, JSON.stringify( params ) );
+				assert.equal( await fixture.getAttribute( 'data-eligible' ), eligible, JSON.stringify( params ) );
+				assert.equal( await page.locator( '#wk-native-search-selection' ).count(), 0, 'SQLite fallback remains native' );
+			}
+			console.log( 'PASS implicit default namespace profile, explicit advanced filters and native fallback' );
+		}
 		console.log( `PASS ${language}/${skin} ${enabled ? 'enabled' : 'disabled'}: real API, ResourceLoader and native browser search` );
 	} finally {
 		await context.close();

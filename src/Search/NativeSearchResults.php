@@ -4,13 +4,24 @@ namespace MediaWiki\Extension\Wikidebates\Search;
 
 use MediaWiki\Extension\Wikidebates\SemanticSearchClient;
 use MediaWiki\Html\Html;
+use MediaWiki\MediaWikiServices;
 use MediaWiki\Output\OutputPage;
 use MediaWiki\Specials\SpecialSearch;
 
 /** First-page supplementary panel; never intercept navigation or replace native results. */
 final class NativeSearchResults {
 	public static function eligible( string $method, ?string $profile, array $namespaces,
-		string $prefix, array $params, string $term ): bool {
+		string $prefix, array $params, string $term, array $defaultNamespaces = [] ): bool {
+		// MediaWiki 1.43 can infer advanced from user namespaces in a different
+		// order than the sorted default profile. Only admit the same namespace
+		// set without an explicitly selected profile or any search filters.
+		if ( $profile === 'advanced' && !array_key_exists( 'profile', $params ) ) {
+			sort( $namespaces, SORT_NUMERIC );
+			sort( $defaultNamespaces, SORT_NUMERIC );
+			if ( $namespaces === $defaultNamespaces ) {
+				$profile = 'default';
+			}
+		}
 		if ( $method !== 'GET' || $profile !== 'default' || !in_array( NS_MAIN, $namespaces, true ) ||
 			$prefix !== '' || !NativeSearchRanking::supports( $term ) ) {
 			return false;
@@ -24,13 +35,23 @@ final class NativeSearchResults {
 		return !isset( $params['offset'] ) || in_array( (string)$params['offset'], [ '', '0' ], true );
 	}
 
+	/** Request policy shared by the real search hook and disposable HTTP tests. */
+	public static function eligibleRequest( SpecialSearch $special, string $term ): bool {
+		$request = $special->getRequest();
+		$params = $request->getValues();
+		$profile = $special->getProfile();
+		$defaults = $profile === 'advanced' && !array_key_exists( 'profile', $params )
+			? MediaWikiServices::getInstance()->getSearchEngineConfig()->defaultNamespaces()
+			: [];
+		return self::eligible( $request->getMethod(), $profile, $special->getNamespaces(),
+			$special->getPrefix(), $params, $term, $defaults );
+	}
+
 	public static function onSpecialSearchResultsAppend( SpecialSearch $special, OutputPage $out, string $term ): void {
 		if ( !$special->getConfig()->get( 'WikidebatesNativeSearchResultsEnabled' ) ) {
 			return;
 		}
-		$request = $special->getRequest();
-		if ( !self::eligible( $request->getMethod(), $special->getProfile(), $special->getNamespaces(),
-			$special->getPrefix(), $request->getValues(), $term ) ||
+		if ( !self::eligibleRequest( $special, $term ) ||
 			!$special->getSearchEngine() instanceof \CirrusSearch\CirrusSearch ) {
 			return;
 		}

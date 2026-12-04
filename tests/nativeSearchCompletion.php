@@ -877,11 +877,31 @@ namespace {
 	}
 
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],
-		string $prefix = '', string $method = 'GET', string $query = 'nucléaire' ) =>
-		NativeSearchResults::eligible( $method, $profile, $ns, $prefix, $params, $query );
+		string $prefix = '', string $method = 'GET', string $query = 'nucléaire',
+		array $defaults = [] ) =>
+		NativeSearchResults::eligible( $method, $profile, $ns, $prefix, $params, $query, $defaults );
 	same( true, $eligible( [ 'search' => 'nucléaire', 'fulltext' => '1', 'wprov' => 'abc', 'offset' => '0' ] ), 'Normal first page' );
 	same( false, $eligible( [ 'offset' => 20 ] ), 'Pagination remains native' );
-	same( false, $eligible( [], 'advanced' ), 'Advanced profile remains native' );
+	same( false, $eligible( [], 'advanced' ), 'Unknown defaults must not admit advanced profile' );
+	$defaults = [ 0, 4, 2, 12 ];
+	$implicit = [ 'title' => 'Special:Search', 'search' => 'nucléaire', 'fulltext' => '1', 'useskin' => 'vector-2022' ];
+	same( true, $eligible( $implicit, 'advanced', [ 0, 2, 4, 12 ], defaults: $defaults ), 'Implicit advanced with the same default namespaces, independent of order' );
+	same( true, $eligible( $implicit, 'advanced', $defaults, defaults: $defaults ), 'Implicit advanced with identical namespace order' );
+	same( false, $eligible( $implicit + [ 'profile' => 'advanced' ], 'advanced', $defaults, defaults: $defaults ), 'Explicit advanced profile remains native' );
+	same( false, $eligible( $implicit + [ 'profile' => '' ], 'advanced', $defaults, defaults: $defaults ), 'An explicitly provided profile is not implicit' );
+	same( false, $eligible( $implicit, 'advanced', [ 0 ], defaults: $defaults ), 'Custom saved namespace selection remains native' );
+	same( false, $eligible( $implicit, 'advanced', [ 0, 2, 4, 6, 12 ], defaults: $defaults ), 'Additional namespaces remain native' );
+	same( false, $eligible( $implicit, 'advanced', [ 2, 4, 12 ], defaults: [ 2, 4, 12 ] ), 'A default set without the main namespace remains native' );
+	foreach ( [ [ 'offset' => '20' ], [ 'ns0' => '1' ], [ 'sort' => 'relevance' ],
+		[ 'advancedSearch-current' => '{}' ], [ 'prefix' => 'Topic' ], [ 'nsRemember' => '1' ],
+		[ 'search' => [ 'nucléaire' ] ] ] as $filter ) {
+		same( false, $eligible( array_replace( $implicit, $filter ), 'advanced', $defaults, defaults: $defaults ),
+			'Implicit profile recovery must preserve parameter guard: ' . array_key_first( $filter ) );
+	}
+	same( false, $eligible( $implicit, 'advanced', $defaults, 'Topic', defaults: $defaults ), 'Implicit profile with title prefix remains native' );
+	same( false, $eligible( $implicit, 'advanced', $defaults, method: 'POST', defaults: $defaults ), 'Implicit POST remains native' );
+	same( false, $eligible( $implicit, 'advanced', $defaults, query: 'incategory:Débats', defaults: $defaults ), 'Implicit operator query remains native' );
+	same( false, $eligible( $implicit, 'all', $defaults, defaults: $defaults ), 'Other search profiles remain native' );
 	same( false, $eligible( [], 'default', [ 4 ] ), 'No main namespace requested' );
 	same( false, $eligible( [], 'default', [ 0 ], 'Prefix' ), 'Explicit prefix remains native' );
 	same( false, $eligible( [ 'sort' => 'relevance' ] ), 'Explicit sort remains native' );
