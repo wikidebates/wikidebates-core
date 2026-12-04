@@ -753,7 +753,7 @@
 		},
 		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
 			"value": false,
-			"description": "Select the evaluated V2 argument ranking for the optional grouped first-page search panel, including bounded verified completion and without the V1 parent bonus. Independent of semantic service availability; disabled by default."
+			"description": "Select the evaluated V2 grouped first-page search, including verified argument completion without the V1 parent bonus, deferred debate relaxation when semantic retrieval succeeds, and strict debate prefix rescue. Independent of semantic service availability; disabled by default."
 		},
 		"WikidebatesNativeSearchSemanticArgumentsEnabled": {
 			"value": false,
