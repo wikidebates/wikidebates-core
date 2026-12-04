@@ -70,13 +70,14 @@ final class PublicSearchPage {
 		}
 	}
 
-	public static function classify( array $record, array $config, ?SearchProfile $profile = null ): ?string {
+	public static function classify( array $record, array $config, ?SearchProfile $profile = null,
+		bool $fast = false ): ?string {
 		$started = $profile?->start();
 		try {
 			if ( $record['content']->getRedirectTarget() !== null ) {
 				return null;
 			}
-			$parsed = TemplateSyntax::parse( $record['content']->getText() );
+			$parsed = TemplateSyntax::parse( $record['content']->getText(), $fast );
 			if ( !$parsed || $parsed['start'] !== 0 ) {
 				return null;
 			}
