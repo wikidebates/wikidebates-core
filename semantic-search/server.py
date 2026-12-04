@@ -144,7 +144,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 		budget_deadline = deadline - REQUEST_SECONDS + PHP_BUDGET_SECONDS
 		remaining = budget_deadline - time.monotonic() - INFERENCE_RESERVE_SECONDS
 		wait = min(self.inference_wait_ms / 1000, remaining)
-		return wait > 0 and self.inference.acquire(timeout=wait)
+		if wait <= 0 or not self.inference.acquire(timeout=wait):
+			return False
+		# Scheduling may consume the reserve even after the lock is granted.
+		if time.monotonic() >= budget_deadline - INFERENCE_RESERVE_SECONDS:
+			self.inference.release()
+			return False
+		return True
 
 	def dispatch(self, request, deadline):
 		if not isinstance(request, dict) or type(request.get('version')) is not int or request['version'] != VERSION:
