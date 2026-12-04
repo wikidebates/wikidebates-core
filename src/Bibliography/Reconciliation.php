@@ -561,6 +561,22 @@ final class Reconciliation {
 		return $day !== null && $day === ReferenceExtractor::dateKey( $b, $language );
 	}
 
+	private static function compatibleEditionMetadata( array $a, array $b, string $language ): bool {
+		foreach ( [ 'date', 'volume', 'number' ] as $key ) {
+			if ( isset( $a[$key], $b[$key] ) &&
+				!self::sameEditionValue( $key, $a[$key], $b[$key], $language ) ) {
+				return false;
+			}
+		}
+		foreach ( [ 'publisher', 'place' ] as $key ) {
+			if ( isset( $a[$key], $b[$key] ) &&
+				ReferenceExtractor::normalize( $a[$key] ) !== ReferenceExtractor::normalize( $b[$key] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Corpus evidence is an exact observed value, not an arbitrary donor.
 	 * The reviewer still decides identity: even one URL can host several
@@ -574,17 +590,8 @@ final class Reconciliation {
 			ReferenceExtractor::normalize( $before[$kind] ) !== ReferenceExtractor::normalize( $donor[$kind] ) ) {
 			return false;
 		}
-		foreach ( [ 'date', 'volume', 'number' ] as $key ) {
-			if ( isset( $before[$key], $donor[$key] ) &&
-				!self::sameEditionValue( $key, $before[$key], $donor[$key], $language ) ) {
-				return false;
-			}
-		}
-		foreach ( [ 'publisher', 'place' ] as $key ) {
-			if ( isset( $before[$key], $donor[$key] ) &&
-				ReferenceExtractor::normalize( $before[$key] ) !== ReferenceExtractor::normalize( $donor[$key] ) ) {
-				return false;
-			}
+		if ( !self::compatibleEditionMetadata( $before, $donor, $language ) ) {
+			return false;
 		}
 		if ( isset( $before['link'], $donor['link'] ) && $before['link'] === $donor['link'] ) {
 			return true;
@@ -628,6 +635,7 @@ final class Reconciliation {
 			}
 			$before = $refs[$from]['fields'];
 			$after = $before;
+			$donors = [];
 			foreach ( $changes as $key => $raw ) {
 				$value = self::structureValue( $raw, $language );
 				$old = $before[$key] ?? null;
@@ -654,6 +662,7 @@ final class Reconciliation {
 						throw new RuntimeException( 'Corpus evidence is not an exact value from a compatible reference.' );
 					}
 					$donorFields[$donor][$key] = true;
+					$donors[$donor] = $refs[$donor]['fields'];
 				} elseif ( ( $proof['kind'] ?? null ) === 'external' ) {
 					$url = $proof['url'] ?? null;
 					if ( array_diff_key( $proof, array_flip( [ 'kind', 'url', 'note' ] ) ) ||
@@ -667,6 +676,17 @@ final class Reconciliation {
 				}
 				$after[$key] = $value;
 				$changedFields[$from][$key] = true;
+			}
+			// Check the resulting edition and every pair of donors, not only
+			// the original (possibly incomplete) reference.
+			$editionCandidates = [ $after ];
+			foreach ( $donors as $donor ) {
+				foreach ( $editionCandidates as $candidate ) {
+					if ( !self::compatibleEditionMetadata( $candidate, $donor, $language ) ) {
+						throw new RuntimeException( 'Conflicting edition evidence in combined metadata.' );
+					}
+				}
+				$editionCandidates[] = $donor;
 			}
 			if ( ( isset( $changes['article'] ) || isset( $changes['work'] ) ) &&
 				isset( $after['article'], $after['work'] ) &&
