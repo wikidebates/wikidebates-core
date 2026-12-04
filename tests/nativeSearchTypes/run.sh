@@ -70,7 +70,7 @@ wfLoadExtension( 'AdvancedSearch' );
 wfLoadExtension( 'Wikidebates', getenv( 'WD_CIRRUS_MANIFEST' ) );
 $wgCirrusSearchServers = [ '127.0.0.1' ];
 $wgCirrusSearchIndexBaseName = 'wd_cirrus_type_lab';
-$wgCirrusSearchReplicas = '0';
+$wgCirrusSearchReplicas = '0-0';
 $wgSearchType = 'CirrusSearch';
 $wgSearchTypeAlternatives[] = 'WikidebatesTypedCirrusSearch';
 $wgDisableSearchUpdate = !is_file( getenv( 'WD_CIRRUS_LAB' ) . '/updates' );
