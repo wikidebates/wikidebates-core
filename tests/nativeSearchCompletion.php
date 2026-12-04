@@ -382,6 +382,41 @@ namespace {
 		same( [ $nativeContent ], NativeSearchRanking::rankDebates( $variantQuery, 'fr', [ $nativeContent ],
 			[], [], 5, $mode ), 'All variants keep lexical fallback: ' . $mode );
 	}
+	// Final selection: require native and first-ranked metadata evidence for
+	// the anchor, and preserve every independently supported secondary item.
+	$focusAnchor = $entry( 9201, 'Faut-il légaliser l’euthanasie ?' );
+	$focusWeak = $entry( 9202, 'Un débat sans rapport' );
+	$focusLiteral = $entry( 9203, 'Les euthanasies sont-elles réglementées ?' );
+	$focusRelated = $entry( 9204, 'Pour ou contre le suicide assisté ?' );
+	$focusOther = $entry( 9205, 'Un autre débat sémantique' );
+	$focusSelected = [ $focusAnchor, $focusWeak, $focusLiteral, $focusRelated, $focusOther ];
+	$focusNative = [ $focusWeak, $focusAnchor, $focusLiteral, $focusRelated ];
+	$focusSemantic = [
+		'query-title' => [ $semanticEntry( $focusAnchor, 0.89, 1 ), $semanticEntry( $focusRelated, 0.70, 9 ) ],
+		'passage-title' => [ $semanticEntry( $focusAnchor, 0.86, 1 ) ],
+		'passage-metadata' => [ $semanticEntry( $focusAnchor, 0.82, 1 ) ],
+	];
+	$focus = static fn ( string $q, string $lang, array $native, array $semantic ) =>
+		NativeSearchRanking::focusDebates( $q, $lang, $focusSelected, $native, $semantic );
+	same( [ $focusAnchor, $focusLiteral, $focusRelated, $focusOther ],
+		$focus( 'eutha', 'fr', $focusNative, $focusSemantic ),
+		'Only native padding without literal prefix or any semantic membership is removed; order preserved' );
+	same( $focusSelected, $focus( 'eutha', 'fr', [ $focusWeak ], $focusSemantic ),
+		'No filtering when the first debate is semantic-only' );
+	foreach ( [ 'eut', 'eutha?', 'Faut-il légaliser l’euthanasie ?', 'intitle:eutha' ] as $q ) {
+		same( $focusSelected, $focus( $q, 'fr', $focusNative, $focusSemantic ), 'Preserve complex or short queries: ' . $q );
+	}
+	foreach ( [ [], [ $semanticEntry( $focusAnchor, 0.819, 1 ) ], [ $semanticEntry( $focusAnchor, 0.90, 2 ) ] ] as $metadata ) {
+		same( $focusSelected, $focus( 'eutha', 'fr', $focusNative,
+			array_replace( $focusSemantic, [ 'passage-metadata' => $metadata ] ) ), 'Missing or weak anchor leaves selection unchanged' );
+	}
+	same( $focusSelected, $focus( 'eutha', 'fr', $focusNative,
+		array_replace( $focusSemantic, [ 'query-title' => [] ] ) ), 'Missing representation leaves selection unchanged' );
+	same( [ $focusAnchor, $focusLiteral, $focusRelated, $focusOther ],
+		$focus( 'eutha', 'en', $focusNative,
+			array_replace( $focusSemantic, [ 'passage-metadata' => [ $semanticEntry( $focusAnchor, 0.81, 1 ) ] ] ) ),
+		'English metadata floor is inclusive' );
+
 	foreach ( [ 'ONU', '2026', 'le', 'intitle:nucléaire' ] as $q ) {
 		same( false, NativeSearchRanking::shouldUseSemantic( $q, 'fr', [], [] ), 'Short or unsupported queries skip inference' );
 	}
@@ -838,13 +873,13 @@ namespace {
 			$services->textResults[$relaxed . ' incategory:"Arguments"'] = [];
 		}
 	};
-	$runPrefix = static function ( string $term, bool $enabled ) use ( $context, $services, $client ): array {
+	$runPrefix = static function ( string $term, bool $enabled, bool $focus = false ) use ( $context, $services, $client ): array {
 		$services->textCalls = [];
 		$client->calls = [];
 		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
 		$sources = null;
 		$result = GroupedSearch::find( $context, $term, 5, $client, true, true, null, true, null, $profile,
-			'fast-memo', static function ( array $data ) use ( &$sources ) { $sources = $data; }, 'deferred', $enabled );
+			'fast-memo', static function ( array $data ) use ( &$sources ) { $sources = $data; }, 'deferred', $enabled, $focus );
 		return [
 			'result' => $result, 'profile' => $profile->snapshot(), 'sources' => $sources,
 			'text' => $services->textCalls, 'socket' => $client->calls,
@@ -902,6 +937,39 @@ namespace {
 	same( 'partial', $candidate['result']['status'], 'Partial lexical result not concealed' );
 	check( !isset( $candidate['profile']['counters']['prefix.attempted'] ), 'No rescue for partial retrieval' );
 	echo "OK: strict debate prefix rescue, current aliases, permissions, no extra inference or CirrusSearch\n";
+
+	// The web policy is a final filter: no retrieval, argument or prefix
+	// changes, including when a semantic candidate cannot be verified.
+	$preparePrefix( 'nucléaire' );
+	$focusPage = $add( 9210, 'Un débat sans rapport', '{{Débat}}' );
+	$services->textResults['nucléaire incategory:"Débats"'] = [ $debate, $focusPage ];
+	$focusRows = [ $raw( 1, $debate, 101 ) ];
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'ok',
+		'results' => array_fill_keys( $modes, $focusRows ) ];
+	$reference = $runPrefix( 'nucléaire', true );
+	$candidate = $runPrefix( 'nucléaire', true, true );
+	same( [ 1, 9210 ], array_column( $reference['result']['debates'], 'page_id' ), 'Original native padding is present' );
+	same( [ 1 ], array_column( $candidate['result']['debates'], 'page_id' ), 'Final web selection drops only the padding' );
+	$expected = $reference['result'];
+	$expected['debates'] = $candidate['result']['debates'];
+	same( $expected, $candidate['result'], 'Argument results and statuses unchanged' );
+	same( $reference['sources'], $candidate['sources'], 'Identical verified retrieval evidence' );
+	same( $reference['text'], $candidate['text'], 'No additional CirrusSearch calls' );
+	same( $reference['socket'], $candidate['socket'], 'No additional E5 calls' );
+	same( $reference['profile']['counters']['page.checked_unique'],
+		$candidate['profile']['counters']['page.checked_unique'], 'No additional page verification' );
+	same( 1, $candidate['profile']['counters']['focus.debates.removed'], 'One secondary item removed' );
+	$client->nativeResponse['results'] = array_fill_keys( $modes,
+		[ ...$focusRows, $raw( 9210, $focusPage, 999 ) ] );
+	$reference = $runPrefix( 'nucléaire', true );
+	$candidate = $runPrefix( 'nucléaire', true, true );
+	same( $reference['result'], $candidate['result'], 'Any rejected semantic row disables filtering' );
+	$client->nativeResponse['debate_status'] = 'busy';
+	$client->nativeResponse['results'] = [];
+	$reference = $runPrefix( 'nucléaire', true );
+	$candidate = $runPrefix( 'nucléaire', true, true );
+	same( $reference['result'], $candidate['result'], 'Busy semantic service retains lexical fallback' );
+	echo "OK: focused debate selection, complete evidence and unchanged retrieval/fallbacks\n";
 
 	// New ranking remains explicitly opt-in for web requests.
 	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
