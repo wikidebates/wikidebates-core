@@ -161,3 +161,18 @@ For an actual installation, run the audit separately in each wiki's existing
 CLI configuration, before and after a separately approved migration. Do
 not enable filters until the audit and all remaining acceptance checks pass.
 The script does not itself update any configuration or index.
+
+### Queue handling in the migration
+
+In this pinned CirrusSearch version, the default cluster write isolation
+means `ForceSearchIndex` may queue `ElasticaWrite` jobs even without
+`--queue`. The FR/Vector migration run confirmed that both mappings could
+be updated in place while all 28 existing page documents were still missing
+the field. The lab now drains the job queue after each indexing operation
+and refreshes the index before auditing. For the migration and subsequent
+updates, it uses a full document update (no `--skipLinks --indexOnSkip`,
+which is intended only for the first pass of an empty-index bootstrap and
+can replace link information). On production, do not indiscriminately run
+unrelated jobs or force a global refresh; allow the normal workers and
+refresh interval to finish, then audit coverage. A successful force-index
+command alone does not establish readiness.

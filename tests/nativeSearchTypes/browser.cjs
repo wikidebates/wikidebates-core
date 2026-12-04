@@ -175,6 +175,13 @@ async function indexEvidence() {
 		assert.deepEqual( sorted( await rows( page ) ), [ labels.help + ':Wdtypefixture help' ] );
 		await navigate( page, { profile: 'advanced', ns12: '1', ...typed( 'debate' ) } );
 		assert.equal( ( await rows( page ) ).length, 0 );
+		const emptyNav = page.locator( '#wk-native-search-types' );
+		assert.equal( await emptyNav.locator( 'a' ).count(), 4, 'Filters remain available on empty results' );
+		await emptyNav.getByRole( 'link', { name: names.all, exact: true } ).click();
+		assert.equal( new URL( page.url() ).searchParams.get( 'wdtype' ), null );
+		assert.equal( new URL( page.url() ).searchParams.get( 'srbackend' ), null );
+		assert.equal( new URL( page.url() ).searchParams.get( 'ns12' ), '1' );
+		assert.deepEqual( sorted( await rows( page ) ), [ labels.help + ':Wdtypefixture help' ] );
 
 		// Test an actual native query operator and a redirect alias.
 		await navigate( page, { search: 'intitle:Wdtypefixture intitle:argument', ...typed( 'argument' ) } );

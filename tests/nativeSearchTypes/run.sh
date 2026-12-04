@@ -71,6 +71,8 @@ wfLoadExtension( 'Wikidebates', getenv( 'WD_CIRRUS_MANIFEST' ) );
 $wgCirrusSearchServers = [ '127.0.0.1' ];
 $wgCirrusSearchIndexBaseName = 'wd_cirrus_type_lab';
 $wgCirrusSearchReplicas = '0-0';
+// A force-index operation still queues ElasticaWrite by default. Keep the
+// test cluster isolated as in upstream, and explicitly drain jobs below.
 $wgSearchType = 'CirrusSearch';
 $wgSearchTypeAlternatives[] = 'WikidebatesTypedCirrusSearch';
 $wgDisableSearchUpdate = !is_file( getenv( 'WD_CIRRUS_LAB' ) . '/updates' );
@@ -116,8 +118,11 @@ save 'Wdaliastest' '#REDIRECT [[Wdtypefixture debate 1]]'
 save 'Wdtypechange fixture' "{{$debate}}"
 touch "$lab/updates"
 php maintenance/run.php runJobs --maxjobs 1000
+# The two-pass bootstrap may queue writes. Finish the first pass before the second.
 php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipLinks --indexOnSkip
+php maintenance/run.php runJobs --maxjobs 1000
 php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipParse
+php maintenance/run.php runJobs --maxjobs 1000
 curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
 
 # Migrate the already populated, untyped indexes. Do not allow replacement
@@ -135,7 +140,9 @@ PY
 curl --fail --silent --show-error 'http://127.0.0.1:9200/_cat/indices/wd_cirrus_type_lab*?format=json&h=index,uuid&s=index' > "$lab/indexes-before.json"
 touch "$lab/type-index"
 php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/UpdateSearchIndexConfig.php"
-php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipLinks --indexOnSkip
+# Full document update preserves redirects and incoming links.
+php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php"
+php maintenance/run.php runJobs --maxjobs 1000
 curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
 curl --fail --silent --show-error 'http://127.0.0.1:9200/_cat/indices/wd_cirrus_type_lab*?format=json&h=index,uuid&s=index' > "$lab/indexes-after.json"
 cmp "$lab/indexes-before.json" "$lab/indexes-after.json"
@@ -157,6 +164,8 @@ node "$source_root/tests/nativeSearchTypes/browser.cjs" initial
 
 printf '%s\n' '{{Argument}} Changed indexed text.' | php maintenance/run.php edit 'Wdtypechange fixture'
 php maintenance/run.php runJobs --maxjobs 1000
-php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipLinks --indexOnSkip
+# Full document update preserves redirects and incoming links.
+php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php"
+php maintenance/run.php runJobs --maxjobs 1000
 curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
 node "$source_root/tests/nativeSearchTypes/browser.cjs" changed
