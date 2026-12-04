@@ -244,6 +244,55 @@ final class NativeSearchRanking {
 		return $selected;
 	}
 
+	/**
+	 * Narrow the complementary selection only, not the native result list.
+	 * An anchored short query may omit uncorroborated native-only padding.
+	 * Membership of any verified semantic list is sufficient to retain a
+	 * secondary debate, even below the admission floors.
+	 */
+	public static function focusDebates( string $query, string $language, array $selected,
+		array $native, array $semantic ): array {
+		if ( count( $selected ) < 2 || !isset( self::FLOORS[$language] ) ||
+			!self::supportsArgumentCompletion( $query ) ) {
+			return $selected;
+		}
+		foreach ( self::DEBATE_MODES as $mode ) {
+			if ( empty( $semantic[$mode] ) ) {
+				return $selected;
+			}
+		}
+		$nativeIds = array_fill_keys( array_column( $native, 'page_id' ), true );
+		$first = $selected[0]['page_id'];
+		if ( !isset( $nativeIds[$first] ) ) {
+			return $selected;
+		}
+		$anchored = false;
+		foreach ( $semantic['passage-metadata'] as $item ) {
+			if ( $item['page_id'] === $first && $item['rank'] === 1 &&
+				$item['score'] >= self::FLOORS[$language][2] ) {
+				$anchored = true;
+				break;
+			}
+		}
+		if ( !$anchored ) {
+			return $selected;
+		}
+		$semanticIds = [];
+		foreach ( self::DEBATE_MODES as $mode ) {
+			foreach ( $semantic[$mode] as $item ) {
+				$semanticIds[$item['page_id']] = true;
+			}
+		}
+		return array_values( array_filter( $selected, static function ( array $item ) use (
+			$query, $language, $first, $nativeIds, $semanticIds
+		): bool {
+			$id = $item['page_id'];
+			return $id === $first || !isset( $nativeIds[$id] ) || isset( $semanticIds[$id] ) ||
+				self::hasTitleEvidence( $query, $language, $item['title'] ) ||
+				(bool)DebateCompletion::rank( $query, [ $item ], 1 );
+		} ) );
+	}
+
 	/** Only direct, strong lexical debate matches may provide a parent bonus. */
 	public static function hasTitleEvidence( string $query, string $language, string $title ): bool {
 		$q = DebateCompletion::tokens( $query );

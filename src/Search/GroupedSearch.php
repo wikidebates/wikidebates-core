@@ -176,7 +176,8 @@ final class GroupedSearch {
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
 		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
 		?SearchProfile $profile = null, string $classificationMode = 'fast-memo',
-		?callable $sourceAudit = null, string $debateRelaxation = 'reference', bool $debatePrefix = false ): array {
+		?callable $sourceAudit = null, string $debateRelaxation = 'reference', bool $debatePrefix = false,
+		bool $debateFocus = false ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
@@ -189,6 +190,9 @@ final class GroupedSearch {
 		}
 		if ( $debatePrefix && !$experimentalArguments ) {
 			throw new \InvalidArgumentException( 'Debate prefix rescue requires V2 ranking.' );
+		}
+		if ( $debateFocus && !$experimentalArguments ) {
+			throw new \InvalidArgumentException( 'Focused debate selection requires V2 ranking.' );
 		}
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
@@ -456,6 +460,23 @@ final class GroupedSearch {
 				$profile?->count( 'errors.debate_prefix' );
 			} finally {
 				$profile?->finish( 'prefix.debates', $started );
+			}
+		}
+		// Filter only the final supplementary selection, after all retrieval,
+		// fallback and prefix decisions. Never interpret a rejected stale or
+		// inaccessible semantic row as evidence against a native result.
+		if ( $debateFocus && $complete && $semanticStatus === 'ok' &&
+			$debateReceived === array_sum( array_map( 'count', $verifiedDebates ) ) ) {
+			$started = $profile?->start();
+			try {
+				$before = count( $groups['debates'] );
+				$groups['debates'] = NativeSearchRanking::focusDebates( $query, $lang,
+					$groups['debates'], $lexical['debates']['native'], $verifiedDebates );
+				$profile?->count( 'focus.debates.removed', $before - count( $groups['debates'] ) );
+			} catch ( \Throwable ) {
+				$profile?->count( 'errors.debate_focus' );
+			} finally {
+				$profile?->finish( 'rank.debates_focus', $started );
 			}
 		}
 		if ( $argumentAudit !== null ) {
