@@ -66,6 +66,43 @@ final class GroupedCompletion {
 		}
 	}
 
+	/**
+	 * Shared strict catalogue retrieval. Category membership only supplies a
+	 * candidate; the canonical page and any alias must still be public/current.
+	 * Reuse the caller's per-request reads and classification cache when supplied.
+	 */
+	public static function findDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
+		array $config, string $language, string $query, int $limit, array &$checked,
+		?SearchProfile $profile = null, ?SearchPageClassifier $classifier = null ): array {
+		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 || $limit > 10 ||
+			!DebateCompletion::supports( $query ) ) {
+			return [];
+		}
+		$groups = [ 'debates' => [] ];
+		foreach ( DebateCompletion::rank( $query, self::catalog( $services, $language ) ) as $candidate ) {
+			if ( count( $groups['debates'] ) >= $limit ) {
+				break;
+			}
+			$title = Title::newFromText( $candidate['title'], NS_MAIN );
+			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
+			if ( !$record || $record['id'] !== $candidate['page_id'] ||
+				isset( $groups['debates'][$record['id']] ) || ( $classifier !== null ? $classifier->classify( $record ) : PublicSearchPage::classify( $record, $config ) ) !== 'debates' ) {
+				continue;
+			}
+			if ( isset( $candidate['alias'] ) ) {
+				$alias = Title::newFromText( $candidate['alias'], NS_MAIN );
+				$source = $alias ? PublicSearchPage::read( $services, $context, $anonymous, $alias, $checked, $profile ) : null;
+				$target = $source ? $source['content']->getRedirectTarget() : null;
+				if ( !$source || $source['id'] !== $candidate['alias_id'] || !$target ||
+					$target->isExternal() || $target->getFragment() !== '' || !$target->equals( $title ) ) {
+					continue;
+				}
+			}
+			self::add( $groups, 'debates', $record, $limit );
+		}
+		return array_values( $groups['debates'] );
+	}
+
 	/** The explicit API and CLI use this service; it never hooks native traffic. */
 	public static function find( IContextSource $context, string $query, int $limit = 5 ): array {
 		$groups = [ 'debates' => [], 'arguments' => [] ];
@@ -79,26 +116,8 @@ final class GroupedCompletion {
 		$checked = [];
 		$complete = true;
 		try {
-			foreach ( DebateCompletion::rank( $query, self::catalog( $services, $language ) ) as $candidate ) {
-				if ( count( $groups['debates'] ) >= $limit ) {
-					break;
-				}
-				$title = Title::newFromText( $candidate['title'], NS_MAIN );
-				$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked ) : null;
-				if ( !$record || $record['id'] !== $candidate['page_id'] ||
-					isset( $groups['debates'][$record['id']] ) || PublicSearchPage::classify( $record, $config ) !== 'debates' ) {
-					continue;
-				}
-				if ( isset( $candidate['alias'] ) ) {
-					$alias = Title::newFromText( $candidate['alias'], NS_MAIN );
-					$source = $alias ? PublicSearchPage::read( $services, $context, $anonymous, $alias, $checked ) : null;
-					$target = $source ? $source['content']->getRedirectTarget() : null;
-					if ( !$source || $source['id'] !== $candidate['alias_id'] || !$target ||
-						$target->isExternal() || $target->getFragment() !== '' || !$target->equals( $title ) ) {
-						continue;
-					}
-				}
-				self::add( $groups, 'debates', $record, $limit );
+			foreach ( self::findDebates( $services, $context, $anonymous, $config, $language, $query, $limit, $checked ) as $item ) {
+				$groups['debates'][$item['page_id']] = $item;
 			}
 		} catch ( \Throwable $e ) {
 			$complete = false;
