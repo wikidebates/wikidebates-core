@@ -21,6 +21,8 @@
 	},
 	"callback": "MediaWiki\\Extension\\Wikidebates\\Registration::onRegistration",
 	"Hooks": {
+		"SearchIndexFields": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchIndexFields",
+		"SearchDataForIndex2": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchDataForIndex2",
 		"SpecialSearchResultsAppend": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchResults::onSpecialSearchResultsAppend",
 		"BeforePageDisplay": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
@@ -755,6 +757,10 @@
 		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
+		},
+		"WikidebatesNativeSearchTypeIndexEnabled": {
+			"value": false,
+			"description": "Prepare the Wikidebates page type field in CirrusSearch. Disabled until an explicit index migration; does not enable filters or change search ranking."
 		},
 		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
 			"value": false,

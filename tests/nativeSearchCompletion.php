@@ -173,7 +173,7 @@ namespace {
 	define( 'NS_MAIN', 0 );
 	require __DIR__ . '/bootstrap.php';
 
-	class CompletionPage {
+	class CompletionPage extends \MediaWiki\Revision\RevisionRecord {
 		public function __construct( private int $id, private WikitextContent $content, private int $visibility = 0 ) {}
 		public function getPageId(): int { return $this->id; }
 		public function getId(): int { return $this->id + 100; }
@@ -214,6 +214,36 @@ namespace {
 	$alias = $add( 7, 'Atome', '#REDIRECT', $debate );
 	$staleAlias = $add( 8, 'Fission', '#REDIRECT', $arg );
 	$staleTarget = $add( 9, 'Nucléaire ancien', '{{Débat}}' );
+	// Indexed type projection must follow the existing strict classifier, not
+	// the question mark, category membership or the language of the title.
+	$indexConfig = \MediaWiki\Extension\Wikidebates\AutoParentLink::supportedConfig( 'fr' );
+	$indexed = static function ( Title $title, int $namespace = NS_MAIN, bool $readable = true )
+		use ( $services, $indexConfig ): string {
+		return \MediaWiki\Extension\Wikidebates\Search\IndexedSearchType::fromRevision(
+			$namespace, $services->pages[$title->getText()], $indexConfig, $readable );
+	};
+	same( 'debate', $indexed( $debate ), 'French debate index type' );
+	same( 'argument', $indexed( $arg ), 'French argument index type' );
+	same( 'other', $indexed( $wrong ), 'Ordinary page index type' );
+	same( 'other', $indexed( $alias ), 'Redirect source is not classified as a debate' );
+	same( 'other', $indexed( $debate, 12 ), 'Non-main namespace is always other' );
+	same( 'unknown', $indexed( $hidden ), 'Hidden revision never yields a content type' );
+	same( 'unknown', $indexed( $private, NS_MAIN, false ), 'Restricted page never yields a content type' );
+	$noQuestion = new CompletionPage( 10001, new WikitextContent( '{{Debate}}' ) );
+	$englishArgument = new CompletionPage( 10002, new WikitextContent( '{{Argument}}' ) );
+	$categoryOnly = new CompletionPage( 10003, new WikitextContent( 'Ordinary [[Category:Debates]]' ) );
+	$nested = new CompletionPage( 10004, new WikitextContent( 'Intro {{Debate}}' ) );
+	$enConfig = [ 'debateTemplate' => 'Debate', 'argumentTemplate' => 'Argument' ];
+	$project = static fn ( CompletionPage $rev, ?array $config = null ): string =>
+		\MediaWiki\Extension\Wikidebates\Search\IndexedSearchType::fromRevision(
+			NS_MAIN, $rev, $config, true );
+	same( 'debate', $project( $noQuestion, $enConfig ), 'English debate uses the template' );
+	same( 'argument', $project( $englishArgument, $enConfig ), 'English argument uses the template' );
+	same( 'other', $project( $categoryOnly, $enConfig ), 'Category alone is not classification' );
+	same( 'other', $project( $nested, $enConfig ), 'Non-initial template is not classification' );
+	same( 'unknown', $project( $noQuestion ), 'Unknown language is not ordinary content' );
+	same( 'argument', $project( new CompletionPage( 10001, new WikitextContent( '{{Argument}}' ) ), $enConfig ),
+		'Changed type uses the supplied revision, not an earlier cached type' );
 	$services->catalogRows = [ (object)[ 'page_id' => 1, 'page_title' => $debate->getDBkey() ],
 		(object)[ 'page_id' => 4, 'page_title' => $private->getDBkey() ],
 		(object)[ 'page_id' => 6, 'page_title' => $wrong->getDBkey() ],
