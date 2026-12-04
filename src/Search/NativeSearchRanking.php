@@ -5,6 +5,8 @@ namespace MediaWiki\Extension\Wikidebates\Search;
 /** Full-text ranking: native hits retained, additional sources gated. */
 final class NativeSearchRanking {
 	public const DEBATE_MODES = [ 'query-title', 'passage-title', 'passage-metadata' ];
+	/** Calibration policies, never selected by a web caller. */
+	public const DEBATE_VARIANTS = [ 'reference', 'floors-01', 'floors-02', 'cap-1', 'cap-2', 'strict-consensus' ];
 	private const FLOORS = [ 'fr' => [ 0.85, 0.82, 0.82 ], 'en' => [ 0.83, 0.81, 0.81 ] ];
 	private const STOP = [
 		'fr' => 'a au aux avec ce ces cet cette d dans de des du elle elles en est et eux faut il ils j l la le les leur lui m ne nous on ou par pas peut pour qu que qui s se son sur t un une vont vous y',
@@ -149,7 +151,10 @@ final class NativeSearchRanking {
 
 	/** Port of the experimental debate fusion. All input candidates must be current and public. */
 	public static function rankDebates( string $query, string $language, array $native, array $relaxed,
-		array $semantic, int $limit ): array {
+		array $semantic, int $limit, string $variant = 'reference' ): array {
+		if ( !in_array( $variant, self::DEBATE_VARIANTS, true ) ) {
+			throw new \InvalidArgumentException( 'Unknown debate ranking variant.' );
+		}
 		if ( !self::supports( $query ) || !isset( self::FLOORS[$language] ) || $limit < 1 || $limit > 10 ) {
 			return [];
 		}
@@ -157,6 +162,22 @@ final class NativeSearchRanking {
 			return self::rank( $query, $language, $native, $relaxed, $limit );
 		}
 		$floors = array_combine( self::DEBATE_MODES, self::FLOORS[$language] );
+		$increment = match ( $variant ) {
+			'floors-01' => 0.01,
+			'floors-02' => 0.02,
+			default => 0.0,
+		};
+		foreach ( $floors as &$floor ) {
+			$floor = round( $floor + $increment, 2 );
+		}
+		unset( $floor );
+		$strongLimit = $variant === 'strict-consensus' ? 3 : 5;
+		$bestLimit = $variant === 'strict-consensus' ? 1 : 2;
+		$cap = match ( $variant ) {
+			'cap-1' => 1,
+			'cap-2' => 2,
+			default => null,
+		};
 		$byId = $ranks = $scores = [];
 		foreach ( [ 'native' => $native, 'relaxed' => $relaxed ] + $semantic as $source => $items ) {
 			foreach ( $items as $offset => $item ) {
@@ -189,21 +210,38 @@ final class NativeSearchRanking {
 			foreach ( $floors as $mode => $floor ) {
 				if ( isset( $r[$mode] ) && $scores[$id][$mode] >= $floor ) {
 					$weight += 0.75 / ( 10 + $r[$mode] );
-					if ( $r[$mode] <= 5 ) {
+					if ( $r[$mode] <= $strongLimit ) {
 						$strong[$mode] = $r[$mode];
 					}
 				}
 			}
 			$consensus = isset( $strong['passage-metadata'] ) &&
-				( isset( $strong['query-title'] ) || isset( $strong['passage-title'] ) ) && min( $strong ) <= 2;
-			if ( !isset( $r['native'] ) && !$tier && !$consensus ) {
+				( isset( $strong['query-title'] ) || isset( $strong['passage-title'] ) ) && min( $strong ) <= $bestLimit;
+			// These candidates need semantic consensus for admission, even if a loose OR hit exists.
+			$consensusOnly = !isset( $r['native'] ) && !$tier;
+			if ( $consensusOnly && !$consensus ) {
 				continue;
 			}
 			$unanimous = count( $strong ) === 3 && max( $strong ) === 1;
-			$result[] = [ -$tier, -(int)$unanimous, -(int)$consensus, -$weight, $r['native'] ?? 99, $id, $item ];
+			$result[] = [ -$tier, -(int)$unanimous, -(int)$consensus, -$weight, $r['native'] ?? 99, $id, $item, $consensusOnly ];
 		}
 		usort( $result, static fn ( $a, $b ) => array_slice( $a, 0, 6 ) <=> array_slice( $b, 0, 6 ) );
-		return array_column( array_slice( $result, 0, $limit ), 6 );
+		if ( $cap === null ) {
+			return array_column( array_slice( $result, 0, $limit ), 6 );
+		}
+		$selected = [];
+		$unconfirmed = 0;
+		foreach ( $result as $row ) {
+			if ( $row[7] && $unconfirmed >= $cap ) {
+				continue;
+			}
+			$unconfirmed += (int)$row[7];
+			$selected[] = $row[6];
+			if ( count( $selected ) === $limit ) {
+				break;
+			}
+		}
+		return $selected;
 	}
 
 	/** Only direct, strong lexical debate matches may provide a parent bonus. */
