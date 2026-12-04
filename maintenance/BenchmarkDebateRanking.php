@@ -35,14 +35,24 @@ class BenchmarkDebateRanking extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
-		$this->addDescription( 'Calibrate debate ranking on the existing frozen queries, without changing production.' );
+		$this->addDescription( 'Calibrate or validate frozen debate ranking policies, without changing production.' );
 		$this->addOption( 'socket', 'Private Unix socket.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
+		$this->addOption( 'validation', 'Use fresh frozen queries and compare only lexical, reference and strict-consensus.' );
 	}
 
-	private static function cases( string $language ): array {
-		$fixture = json_decode( file_get_contents( dirname( __DIR__ ) .
-			'/tests/fixtures/native-search-holdout-v1.json' ), true, 32, JSON_THROW_ON_ERROR );
+	private static function cases( string $language, bool $validation ): array {
+		$directory = dirname( __DIR__ ) . '/tests/fixtures/';
+		$calibration = json_decode( file_get_contents( $directory . 'native-search-holdout-v1.json' ),
+			true, 32, JSON_THROW_ON_ERROR );
+		$fixture = $validation ? json_decode( file_get_contents( $directory . 'native-debate-validation-v1.json' ),
+			true, 32, JSON_THROW_ON_ERROR ) : $calibration;
+		$seen = [];
+		if ( $validation ) {
+			foreach ( $calibration['wikis'][$language] as $case ) {
+				$seen[implode( ' ', \MediaWiki\Extension\Wikidebates\Search\DebateCompletion::tokens( $case['query'] ) )] = true;
+			}
+		}
 		$cases = $fixture['wikis'][$language] ?? [];
 		if ( $fixture['version'] !== 1 || count( $cases ) !== 40 ) {
 			throw new RuntimeException( 'Unexpected holdout fixture.' );
@@ -56,6 +66,11 @@ class BenchmarkDebateRanking extends Maintenance {
 				!NativeSearchRanking::supports( $case['query'] ) ) {
 				throw new RuntimeException( 'Invalid holdout case.' );
 			}
+			$normalized = implode( ' ', \MediaWiki\Extension\Wikidebates\Search\DebateCompletion::tokens( $case['query'] ) );
+			if ( isset( $seen[$normalized] ) ) {
+				throw new RuntimeException( 'Overlapping normalized query.' );
+			}
+			$seen[$normalized] = true;
 			$ids[$case['id']] = $queries[$case['query']] = true;
 			$kind = $case['kind'];
 			$kinds[$kind] = ( $kinds[$kind] ?? 0 ) + 1;
@@ -97,7 +112,8 @@ class BenchmarkDebateRanking extends Maintenance {
 			$output === '' || file_exists( $output ) || is_link( $output ) || !is_dir( dirname( $output ) ) ) {
 			$this->fatalError( 'Unexpected wiki, socket or output path.' );
 		}
-		$cases = self::cases( $lang );
+		$validation = $this->hasOption( 'validation' );
+		$cases = self::cases( $lang, $validation );
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
 		$client = new SemanticSearchClient( $socket, 150 );
@@ -107,9 +123,11 @@ class BenchmarkDebateRanking extends Maintenance {
 			$this->fatalError( 'Combined search not ready.' );
 		}
 		usleep( 250000 );
-		$modes = [ 'lexical', ...NativeSearchRanking::DEBATE_VARIANTS ];
+		$variants = $validation ? [ 'reference', 'strict-consensus' ] : NativeSearchRanking::DEBATE_VARIANTS;
+		$modes = [ 'lexical', ...$variants ];
 		$summary = [
-			'wiki' => $lang, 'fixture_version' => 1, 'purpose' => 'calibration',
+			'wiki' => $lang, 'fixture_version' => 1, 'purpose' => $validation ? 'validation' : 'calibration',
+			'fixture' => $validation ? 'native-debate-validation-v1' : 'native-search-holdout-v1',
 			'cases' => count( $cases ), 'healthy' => 0, 'degraded' => 0,
 			'semantic_statuses' => [], 'argument_semantic_statuses' => [],
 			'semantic_received' => 0, 'semantic_verified' => 0, 'modes' => [],
@@ -150,7 +168,7 @@ class BenchmarkDebateRanking extends Maintenance {
 				$summary['degraded']++;
 				$rows[] = $row;
 				if ( ++$failures >= 3 ) {
-					$this->fatalError( 'Three consecutive degraded captures; aborting calibration.' );
+					$this->fatalError( 'Three consecutive degraded captures; aborting benchmark.' );
 				}
 				usleep( 250000 );
 				continue;
@@ -164,7 +182,7 @@ class BenchmarkDebateRanking extends Maintenance {
 			$semantic = $audit['semantic'];
 			$query = $case['query'];
 			$results = [ 'lexical' => [ 'debates' => NativeSearchRanking::rank( $query, $lang, $native, $relaxed, 5 ) ] ];
-			foreach ( NativeSearchRanking::DEBATE_VARIANTS as $mode ) {
+			foreach ( $variants as $mode ) {
 				$results[$mode] = [ 'debates' =>
 					NativeSearchRanking::rankDebates( $query, $lang, $native, $relaxed, $semantic, 5, $mode ) ];
 			}
