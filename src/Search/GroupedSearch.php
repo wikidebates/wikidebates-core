@@ -15,7 +15,7 @@ final class GroupedSearch {
 	private const MIN_NATIVE = 3;
 
 	private static function retrieve( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, string $term, string $category, string $group, array &$checked, ?SearchProfile $profile ): array {
+		array $config, string $term, string $category, string $group, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
 		$started = $profile?->start();
 		try {
 			$engine = $services->getSearchEngineFactory()->create();
@@ -39,7 +39,7 @@ final class GroupedSearch {
 		$items = [];
 		foreach ( $titles as $title ) {
 			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-			if ( !$record || PublicSearchPage::classify( $record, $config, $profile ) !== $group ) {
+			if ( !$record || $classifier->classify( $record ) !== $group ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -50,7 +50,7 @@ final class GroupedSearch {
 
 	/** A single bounded native completion call, no extra catalogue or daemon lookup. */
 	private static function retrieveArgumentCompletion( MediaWikiServices $services, IContextSource $context,
-		$anonymous, array $config, string $query, array &$checked, ?SearchProfile $profile ): array {
+		$anonymous, array $config, string $query, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
 		$started = $profile?->start();
 		try {
 			$engine = $services->getSearchEngineFactory()->create();
@@ -67,7 +67,7 @@ final class GroupedSearch {
 		$items = [];
 		foreach ( $titles as $title ) {
 			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-			if ( !$record || PublicSearchPage::classify( $record, $config, $profile ) !== 'arguments' ) {
+			if ( !$record || $classifier->classify( $record ) !== 'arguments' ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -78,7 +78,7 @@ final class GroupedSearch {
 
 	/** At most 30 candidates, with shared per-request verification and original source ranks. */
 	private static function verifyDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, array $results, array &$checked, ?SearchProfile $profile ): array {
+		array $config, array $results, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
 		$verified = [];
 		$classified = [];
 		foreach ( NativeSearchRanking::DEBATE_MODES as $mode ) {
@@ -90,7 +90,7 @@ final class GroupedSearch {
 					$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
 					$classified[$id] = $record && $record['id'] === $id &&
 						$record['revision'] === $candidate['revision_id'] && $record['title']->getText() === $candidate['title'] &&
-						PublicSearchPage::classify( $record, $config, $profile ) === 'debates'
+						$classifier->classify( $record ) === 'debates'
 						? [ 'page_id' => $id, 'title' => $record['title']->getText(), 'url' => $record['title']->getLocalURL() ]
 						: null;
 				}
@@ -104,14 +104,14 @@ final class GroupedSearch {
 
 	/** The existing argument snapshot contains titles, not revision-specific metadata. */
 	private static function verifyArguments( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, array $items, array &$checked, ?SearchProfile $profile ): array {
+		array $config, array $items, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
 		$result = [];
 		foreach ( $items as $offset => $candidate ) {
 			$title = Title::newFromText( $candidate['title'], NS_MAIN );
 			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
 			if ( !$record || $record['id'] !== $candidate['page_id'] ||
 				$record['title']->getText() !== $candidate['title'] ||
-				PublicSearchPage::classify( $record, $config, $profile ) !== 'arguments' ) {
+				$classifier->classify( $record ) !== 'arguments' ) {
 				continue;
 			}
 			$result[] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -175,7 +175,7 @@ final class GroupedSearch {
 	public static function find( IContextSource $context, string $query, int $limit = 5,
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
 		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
-		?SearchProfile $profile = null ): array {
+		?SearchProfile $profile = null, string $classificationMode = 'reference' ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
@@ -189,6 +189,7 @@ final class GroupedSearch {
 			return [ 'status' => 'unsupported', 'semantic_status' => $semanticStatus,
 				'argument_semantic_status' => $argumentStatus ] + $groups;
 		}
+		$classifier = new SearchPageClassifier( $classificationMode, $config, $profile );
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$checked = [];
 		$complete = true;
@@ -204,14 +205,14 @@ final class GroupedSearch {
 			try {
 				$started = $profile?->start();
 				try {
-					$native = self::retrieve( $services, $context, $anonymous, $config, $query, $category, $group, $checked, $profile );
+					$native = self::retrieve( $services, $context, $anonymous, $config, $query, $category, $group, $checked, $profile, $classifier );
 				} finally {
 					$profile?->finish( 'lexical.' . $group . '.native', $started );
 				}
 				if ( count( $native ) < min( $limit, self::MIN_NATIVE ) && $relaxedTerm !== null ) {
 					$started = $profile?->start();
 					try {
-						$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked, $profile );
+						$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked, $profile, $classifier );
 					} finally {
 						$profile?->finish( 'lexical.' . $group . '.relaxed', $started );
 					}
@@ -277,7 +278,7 @@ final class GroupedSearch {
 				try {
 					$started = $profile?->start();
 					try {
-						$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked, $profile );
+						$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked, $profile, $classifier );
 					} finally {
 						$profile?->finish( 'semantic.verify_debates', $started );
 					}
@@ -300,7 +301,7 @@ final class GroupedSearch {
 				try {
 					$started = $profile?->start();
 					try {
-						$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked, $profile );
+						$verified = self::verifyArguments( $services, $context, $anonymous, $config, $arguments, $checked, $profile, $classifier );
 					} finally {
 						$profile?->finish( 'semantic.verify_arguments', $started );
 					}
@@ -337,7 +338,7 @@ final class GroupedSearch {
 				try {
 					$started = $profile?->start();
 					try {
-						$completion = self::retrieveArgumentCompletion( $services, $context, $anonymous, $config, $query, $checked, $profile );
+						$completion = self::retrieveArgumentCompletion( $services, $context, $anonymous, $config, $query, $checked, $profile, $classifier );
 					} finally {
 						$profile?->finish( 'lexical.arguments.completion', $started );
 					}
