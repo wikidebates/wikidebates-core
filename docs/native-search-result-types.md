@@ -110,3 +110,23 @@ without copying offsets or namespace preference-saving tokens.
 The projection fixtures in `tests/nativeSearchCompletion.php` exercise
 the same classifier used by the grouped search, including false-positive
 categories, language-specific template names and restricted content.
+
+## Real backend integration lab
+
+The new `native-search-types.yml` workflow uses a fresh GitHub-hosted runner
+per language and skin, MediaWiki 1.43.12 / PHP 8.4, Elasticsearch 7.10.2,
+and the exact Farm revisions of CirrusSearch, Elastica, AdvancedSearch,
+Vector, Minerva and MobileFrontend at the time of this change. The isolated
+Elasticsearch container only binds to localhost; the runner destroys the
+container after the job. No deployment configuration or production data is
+used. The test corpus includes more than one result page per type, a
+misleading category, localized namespace labels, a redirect and a page type
+change. It compares all ranked native links with filters disabled/enabled,
+checks indexed fields and exact total/partition across pagination, namespace
+and operator constraints, advanced form association, hybrid group selection
+and no-JavaScript rendering. The screenshot is a disposable lab artifact.
+
+This lab checks a controlled small corpus, not production latency or all
+permission/suppression cases; the migration and performance acceptance
+checks remain separate. Do not treat a successful SQL fallback workflow as
+validation of this new CirrusSearch workflow.
