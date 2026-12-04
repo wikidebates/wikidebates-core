@@ -309,6 +309,44 @@ namespace {
 	$typo = $entry( 34, 'Immigration et frontières' );
 	same( [ $typo ], NativeSearchRanking::rankDebates( 'immigraton', 'fr', [], [],
 		[ 'query-title' => [ $semanticEntry( $typo, 0.80, 8 ) ] ], 5 ), 'Bounded single-edit title evidence' );
+	// Calibration variants change only the admission/ranking of debate candidates.
+	$variantQuery = 'Les robots vont-ils supprimer des emplois ?';
+	$variantSecond = $entry( 35, 'Le progrès technique est-il souhaitable ?' );
+	$variantThird = $entry( 36, 'La société industrielle est-elle viable ?' );
+	$variantSem = [
+		'query-title' => [ $semanticEntry( $target, 0.94, 1 ), $semanticEntry( $variantSecond, 0.93, 2 ),
+			$semanticEntry( $variantThird, 0.92, 3 ) ],
+		'passage-title' => [ $semanticEntry( $target, 0.94, 1 ), $semanticEntry( $variantThird, 0.93, 2 ),
+			$semanticEntry( $variantSecond, 0.92, 3 ) ],
+		'passage-metadata' => [ $semanticEntry( $target, 0.94, 1 ), $semanticEntry( $variantSecond, 0.93, 2 ),
+			$semanticEntry( $variantThird, 0.92, 3 ) ],
+	];
+	$variantRank = static fn ( string $mode ) => NativeSearchRanking::rankDebates(
+		$variantQuery, 'fr', [ $nativeContent ], [ $variantSecond ], $variantSem, 5, $mode );
+	same( NativeSearchRanking::rankDebates( $variantQuery, 'fr', [ $nativeContent ], [ $variantSecond ], $variantSem, 5 ),
+		$variantRank( 'reference' ), 'Explicit reference preserves existing caller default' );
+	same( 4, count( $variantRank( 'reference' ) ), 'All three consensus candidates and native result admitted' );
+	same( [ $target, $nativeContent ], $variantRank( 'cap-1' ), 'Cap also applies to unsupported relaxed OR candidates' );
+	same( 3, count( $variantRank( 'cap-2' ) ), 'Two consensus-only candidates plus native result' );
+	same( [ $target, $nativeContent ], $variantRank( 'strict-consensus' ), 'Only top-three agreement including rank one' );
+	foreach ( [ 'fr' => [ 0.86, 0.83, 0.83 ], 'en' => [ 0.84, 0.82, 0.82 ] ] as $lang => $scores ) {
+		$variantThresholds = [];
+		foreach ( $modes as $i => $mode ) {
+			$variantThresholds[$mode] = [ $semanticEntry( $target, $scores[$i], 1 ) ];
+		}
+		$thresholdQuery = $lang === 'fr' ? $variantQuery : 'Will robots eliminate jobs?';
+		same( [ $target ], NativeSearchRanking::rankDebates( $thresholdQuery, $lang, [], [], $variantThresholds, 5,
+			'floors-01' ), 'Inclusive raised floors for ' . $lang );
+		same( [], NativeSearchRanking::rankDebates( $thresholdQuery, $lang, [], [], $variantThresholds, 5,
+			'floors-02' ), 'Higher floor rejects insufficient consensus for ' . $lang );
+	}
+	foreach ( NativeSearchRanking::DEBATE_VARIANTS as $mode ) {
+		same( [ $typo ], NativeSearchRanking::rankDebates( 'immigraton', 'fr', [], [],
+			[ 'query-title' => [ $semanticEntry( $typo, 0.80, 8 ) ] ], 5, $mode ),
+			'All variants preserve direct typo evidence: ' . $mode );
+		same( [ $nativeContent ], NativeSearchRanking::rankDebates( $variantQuery, 'fr', [ $nativeContent ],
+			[], [], 5, $mode ), 'All variants keep lexical fallback: ' . $mode );
+	}
 	foreach ( [ 'ONU', '2026', 'le', 'intitle:nucléaire' ] as $q ) {
 		same( false, NativeSearchRanking::shouldUseSemantic( $q, 'fr', [], [] ), 'Short or unsupported queries skip inference' );
 	}
@@ -336,7 +374,20 @@ namespace {
 		$raw( 3, $hidden, 103 ), $raw( 1, $debate, 999 ), $raw( 99, $staleTarget, 109 ),
 		$raw( 7, $alias, 107 ), $raw( 5, $denied, 105 ) ];
 	$client->response = [ 'status' => 'ok', 'results' => array_fill_keys( $modes, $rows ) ];
-	$r = GroupedSearch::find( $context, $q, 5, $client );
+	$debateAudit = null;
+	$r = GroupedSearch::find( $context, $q, 5, $client, false, true, null, false,
+		static function ( array $evidence ) use ( &$debateAudit ): void { $debateAudit = $evidence; } );
+	same( 'ok', $debateAudit['status'], 'Debate audit records semantic success' );
+	same( true, $debateAudit['lexical_complete'], 'Debate audit records complete lexical retrieval' );
+	same( 24, $debateAudit['semantic_received'], 'Debate audit counts received rows' );
+	foreach ( $modes as $mode ) {
+		same( [ 11 ], array_column( $debateAudit['semantic'][$mode], 'page_id' ),
+			'Audit exposes only permission- and revision-verified candidates' );
+		same( [ 1 ], array_column( $debateAudit['semantic'][$mode], 'rank' ), 'Audit preserves original semantic ranks' );
+		same( [ 0.94 ], array_column( $debateAudit['semantic'][$mode], 'score' ), 'Audit preserves semantic scores' );
+	}
+	same( $r['debates'], NativeSearchRanking::rankDebates( $q, 'fr', $debateAudit['native'],
+		$debateAudit['relaxed'], $debateAudit['semantic'], 5, 'reference' ), 'Reference replay matches actual output' );
 	same( [ 11 ], array_column( $r['debates'], 'page_id' ), 'Only current verified debate can be added' );
 	same( [ 'page_id', 'title', 'url' ], array_keys( $r['debates'][0] ), 'No internal scores or revisions leak to presentation' );
 	same( $base['arguments'], $r['arguments'], 'Semantic debates cannot change argument ranking' );
