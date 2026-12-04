@@ -122,21 +122,30 @@ async function benchmark() {
 	const url = type => origin + '/index.php?' + new URLSearchParams( {
 		...base, profile: 'all', ...typed( type )
 	} );
-	for ( let i = 0; i < 12; i++ ) {
-		for ( const mode of ( i % 2 ? [ 'other', 'argument', 'debate', 'all', 'baseline' ] :
-			[ 'baseline', 'all', 'debate', 'argument', 'other' ] ) ) {
-			const flag = path.join( root, 'filters' );
-			if ( mode === 'baseline' ) {
-				fs.rmSync( flag, { force: true } );
-			} else if ( !fs.existsSync( flag ) ) {
-				fs.writeFileSync( flag, '1' );
+	const flag = path.join( root, 'filters' );
+	const wasEnabled = fs.existsSync( flag );
+	try {
+		for ( let i = 0; i < 12; i++ ) {
+			for ( const mode of ( i % 2 ? [ 'other', 'argument', 'debate', 'all', 'baseline' ] :
+				[ 'baseline', 'all', 'debate', 'argument', 'other' ] ) ) {
+				if ( mode === 'baseline' ) {
+					fs.rmSync( flag, { force: true } );
+				} else if ( !fs.existsSync( flag ) ) {
+					fs.writeFileSync( flag, '1' );
+				}
+				const start = performance.now();
+				const response = await fetch( url( mode === 'baseline' ? 'all' : mode ) );
+				assert.equal( response.status, 200 );
+				const html = await response.text();
+				assert.equal( html.includes( 'id="wk-native-search-types"' ), mode !== 'baseline' );
+				if ( i >= 2 ) samples[ mode ].push( performance.now() - start );
 			}
-			const start = performance.now();
-			const response = await fetch( url( mode === 'baseline' ? 'all' : mode ) );
-			assert.equal( response.status, 200 );
-			const html = await response.text();
-			assert.equal( html.includes( 'id="wk-native-search-types"' ), mode !== 'baseline' );
-			if ( i >= 2 ) samples[ mode ].push( performance.now() - start );
+		}
+	} finally {
+		if ( wasEnabled ) {
+			fs.writeFileSync( flag, '1' );
+		} else {
+			fs.rmSync( flag, { force: true } );
 		}
 	}
 	const report = Object.fromEntries( Object.entries( samples ).map( ( [ mode, values ] ) => {

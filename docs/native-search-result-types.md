@@ -213,3 +213,19 @@ policy expressly excludes private Minerva source and credentials from CI.
 Use the public Minerva baseline for CI and test the actual private skin only
 in a trusted local/private installation. Do not copy its contents or use a
 private installation token on a public candidate runner.
+
+### Initial timing evidence (workflow 47440307112)
+
+| Lab | Disabled median / p95 (ms) | All median / p95 (ms) | Debate median / p95 (ms) | Argument median / p95 (ms) | Other median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FR Vector | 87.6 / 109.1 | 90.2 / 112.0 | 94.1 / 99.0 | 90.6 / 103.6 | 91.1 / 97.6 |
+| EN Vector | 70.9 / 86.0 | 71.7 / 93.1 | 72.2 / 84.2 | 71.1 / 81.6 | 72.9 / 83.9 |
+| EN Minerva | 72.0 / 91.2 | 71.6 / 92.8 | 75.5 / 86.9 | 72.5 / 89.3 | 70.5 / 83.5 |
+
+Ten measured requests per mode. FR Minerva was superseded by the next
+commit before completion. The first three jobs passed the main functional
+checks and emitted timings, but failed the subsequent change-of-type
+check because the last benchmark round disabled the test-only filter flag.
+The benchmark now restores its original flag in a finally block. These
+figures are preliminary controlled-lab evidence only; the semantic daemon
+was disabled, the corpus is small and the runners are shared.
