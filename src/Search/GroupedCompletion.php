@@ -105,6 +105,26 @@ final class GroupedCompletion {
 		}
 	}
 
+	/**
+	 * Keep the original order and candidate budget. When at least three
+	 * selected arguments have literal title or verified alias evidence, do
+	 * not pad the list with fuzzy matches. Otherwise retain typo tolerance.
+	 */
+	private static function preferLiteralArguments( string $query, array $arguments, array $aliases ): array {
+		if ( count( $arguments ) < 3 ||
+			preg_match( '/^[\p{L}\p{M}\p{Zs}\p{Pd}\'’]+$/uD', $query ) !== 1 ) {
+			return $arguments;
+		}
+		$tokens = DebateCompletion::tokens( $query );
+		$n = count( $tokens );
+		if ( $n < 1 || $n > 3 || mb_strlen( $tokens[$n - 1], 'UTF-8' ) < ( $n === 1 ? 4 : 2 ) ) {
+			return $arguments;
+		}
+		$matches = DebateCompletion::rank( $query, array_merge( array_values( $arguments ), $aliases ) );
+		$literal = array_intersect_key( $arguments, array_column( $matches, null, 'page_id' ) );
+		return count( $literal ) >= 3 ? $literal : $arguments;
+	}
+
 	/** The explicit API and CLI use this service; it never hooks native traffic. */
 	public static function find( IContextSource $context, string $query, int $limit = 5 ): array {
 		$groups = [ 'debates' => [], 'arguments' => [] ];
@@ -117,6 +137,7 @@ final class GroupedCompletion {
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$checked = [];
 		$complete = true;
+		$argumentAliases = [];
 		try {
 			self::appendDebates( $services, $context, $anonymous, $config, $language, $query, $limit, $checked, $groups );
 		} catch ( \Throwable $e ) {
@@ -140,7 +161,15 @@ final class GroupedCompletion {
 				$group = $record ? PublicSearchPage::classify( $record, $config ) : null;
 				if ( $group !== null ) {
 					self::add( $groups, $group, $record, $limit );
+					// The source and its current target have both passed the
+					// same public-revision checks as the original selection.
+					if ( $group === 'arguments' && $target && isset( $groups['arguments'][$record['id']] ) ) {
+						$argumentAliases[] = [ 'page_id' => $record['id'], 'title' => $title->getText() ];
+					}
 				}
+			}
+			if ( $complete ) {
+				$groups['arguments'] = self::preferLiteralArguments( $query, $groups['arguments'], $argumentAliases );
 			}
 		} catch ( \Throwable $e ) {
 			$complete = false;

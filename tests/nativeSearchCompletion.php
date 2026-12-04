@@ -240,6 +240,41 @@ namespace {
 	same( 'partial', $r['status'], 'Native exception is not a successful empty search' );
 	same( [ 1 ], array_column( $r['debates'], 'page_id' ), 'Catalogue survives native failure' );
 	$services->nativeFailure = false;
+
+	// Use only the already verified, selected argument candidates; retain
+	// Cirrus ordering and count distinct canonical pages, not aliases.
+	$euth1 = $add( 9101, 'Une euthanasie exige le consentement', '{{Argument}}' );
+	$euth2 = $add( 9102, 'Les personnes euthanasiées doivent consentir', '{{Argument}}' );
+	$euth3 = $add( 9103, 'Le consentement est indispensable', '{{Argument}}' );
+	$euch = $add( 9104, 'Des miracles eucharistiques filmés', '{{Argument}}' );
+	$euthAlias = $add( 9105, 'Éuthanasie sous contrôle', '#REDIRECT', $euth3 );
+	$duplicateAlias = $add( 9106, 'Euthanasie et consentement', '#REDIRECT', $euth1 );
+	$euthHidden = $add( 9107, 'Euthanasie masquée', '{{Argument}}', null, 1 );
+	$euthPrivate = $add( 9108, 'Euthanasie Privé', '{{Argument}}' );
+	$euth4 = $add( 9109, 'L’euthanasie est encadrée', '{{Argument}}' );
+	$services->native = [ $euth1, $euch, $euth2, $euthAlias, $duplicateAlias, $euthHidden, $euthPrivate ];
+	$r = $find( 'eutha' );
+	same( [ 9101, 9102, 9103 ], array_column( $r['arguments'], 'page_id' ),
+		'Three literal matches suppress fuzzy padding; verified accent-folded alias retains its canonical target' );
+	same( 'ok', $r['status'], 'Filtering remains a successful search' );
+	same( [], $r['debates'], 'Argument filter does not manufacture debates' );
+	foreach ( [ 'eutah', 'euthanazie', 'eu', 'eutha?', 'une euthanasie exige le' ] as $q ) {
+		same( [ 9101, 9104, 9102, 9103 ], array_column( $find( $q )['arguments'], 'page_id' ),
+			'Preserve typo fallback, short or complex query: ' . $q );
+	}
+	same( [ 9101, 9104 ], array_column( GroupedCompletion::find( $context, 'eutha', 2 )['arguments'], 'page_id' ),
+		'Small requested limit keeps native ordering' );
+	$services->native = [ $euth1, $euch, $euth2, $duplicateAlias, $euthHidden, $euthPrivate ];
+	same( [ 9101, 9104, 9102 ], array_column( $find( 'eutha' )['arguments'], 'page_id' ),
+		'Two literal canonical pages plus duplicate alias do not trigger filtering' );
+	$services->native = [ $euth1, $euch, $euth2, $euthAlias, $euth4 ];
+	same( [ 9101, 9102, 9103, 9109 ], array_column( $find( 'EUTHA' )['arguments'], 'page_id' ),
+		'Preserve all selected literal matches in original order' );
+	$services->catalogFailure = true;
+	$services->resetCache();
+	same( [ 9101, 9104, 9102, 9103, 9109 ], array_column( $find( 'eutha' )['arguments'], 'page_id' ),
+		'Partial search retains native arguments' );
+
 	$services->catalogFailure = true;
 	$services->resetCache();
 	$services->native = [ $arg ];
