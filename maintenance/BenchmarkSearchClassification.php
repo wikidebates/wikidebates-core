@@ -27,7 +27,7 @@ if ( !class_exists( TemplateSyntax::class, false ) ) {
 if ( realpath( ( new ReflectionClass( TemplateSyntax::class ) )->getFileName() ) !== realpath( $templateFile ) ) {
 	throw new RuntimeException( 'Unexpected template parser path.' );
 }
-foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'NativeSearchRanking', 'SearchProfile', 'SearchPageClassifier', 'GroupedSearch' ] as $name ) {
+foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'NativeSearchRanking', 'SearchProfile', 'SearchCategoryLookup', 'SearchPageClassifier', 'GroupedSearch' ] as $name ) {
 	$class = 'MediaWiki\\Extension\\Wikidebates\\Search\\' . $name;
 	$file = dirname( __DIR__ ) . '/src/Search/' . $name . '.php';
 	if ( !class_exists( $class, false ) ) {
@@ -45,6 +45,7 @@ class BenchmarkSearchClassification extends Maintenance {
 		'cirrus_completion' => [ 'cirrus.completion' ],
 		'page_read' => [ 'page.read' ],
 		'page_classify' => [ 'page.classify' ],
+		'category_lookup' => [ 'page.category_lookup' ],
 		'semantic_socket' => [ 'semantic.socket' ],
 		'semantic_eligibility' => [ 'semantic.eligibility' ],
 		'ranking' => [ 'rank.lexical', 'rank.debates', 'rank.arguments_v2' ],
@@ -53,7 +54,7 @@ class BenchmarkSearchClassification extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
-		$this->addDescription( 'Compare reference, fast and fast-memo classification on frozen validation queries.' );
+		$this->addDescription( 'Compare five parser and category classification policies on frozen validation queries.' );
 		$this->addOption( 'socket', 'Private Unix socket.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
 	}
@@ -159,59 +160,83 @@ class BenchmarkSearchClassification extends Maintenance {
 		$healthy = $result['status'] === 'ok' &&
 			in_array( $result['semantic_status'], [ 'ok', 'skipped' ], true ) &&
 			in_array( $result['argument_semantic_status'], [ 'ok', 'skipped' ], true ) &&
-			!array_sum( $errors ) && $breakdown['other'] >= 0;
+			!array_sum( $errors ) && $breakdown['other'] >= 0 &&
+			!( $data['counters']['page.category_query_failed'] ?? 0 ) &&
+			!( $data['counters']['page.category_unprepared'] ?? 0 ) &&
+			!( $data['counters']['page.category_unavailable'] ?? 0 );
 		return $case + [
 			'healthy' => $healthy, 'total_ms' => $total, 'breakdown_ms' => $breakdown,
 			'profile' => $data, 'result' => $result,
+			'classification_total_ms' => $breakdown['page_classify'] + $breakdown['category_lookup'],
 		];
 	}
 
 	private static function comparableCounts( array $row ): array {
 		return [
 			'counters' => array_filter( $row['profile']['counters'],
-				static fn ( $key ) => !str_starts_with( $key, 'page.classification_' ), ARRAY_FILTER_USE_KEY ),
-			'stage_calls' => array_map( static fn ( $stage ) => $stage['calls'], $row['profile']['stages'] ),
+				static fn ( $key ) => !str_starts_with( $key, 'page.classification_' ) &&
+					!str_starts_with( $key, 'page.category_' ), ARRAY_FILTER_USE_KEY ),
+			'stage_calls' => array_map( static fn ( $stage ) => $stage['calls'],
+				array_diff_key( $row['profile']['stages'], [ 'page.category_lookup' => true ] ) ),
 		];
 	}
 
 	private static function comparison( string $lang, array $pairs ): array {
 		$byMode = array_fill_keys( SearchPageClassifier::MODES, [] );
+		$comparisons = [];
 		$matched = 0;
 		$healthy = 0;
 		$resultDifferences = 0;
 		$countDifferences = 0;
-		$saved = [ 'fast' => [], 'fast-memo' => [] ];
-		$classifySaved = $saved;
 		foreach ( $pairs as $pair ) {
 			foreach ( $pair['modes'] as $mode => $row ) {
 				$byMode[$mode][] = $row;
 			}
 			$healthy += (int)$pair['healthy'];
+			$matched += (int)$pair['comparable'];
 			if ( $pair['healthy'] ) {
 				$resultDifferences += (int)!$pair['same_results'];
 				$countDifferences += (int)!$pair['same_counts'];
 			}
-			if ( !$pair['comparable'] ) {
-				continue;
-			}
-			$matched++;
-			$reference = $pair['modes']['reference'];
-			foreach ( [ 'fast', 'fast-memo' ] as $mode ) {
-				$row = $pair['modes'][$mode];
-				$saved[$mode][] = $reference['total_ms'] - $row['total_ms'];
-				$classifySaved[$mode][] = $reference['breakdown_ms']['page_classify'] - $row['breakdown_ms']['page_classify'];
-			}
 		}
+
 		$modes = [];
 		foreach ( $byMode as $mode => $rows ) {
 			$modes[$mode] = self::summarize( $lang, $rows );
-		}
-		$comparisons = [];
-		foreach ( $saved as $mode => $values ) {
-			$comparisons[$mode] = [
-				'total_saved_ms' => self::distribution( $values ),
-				'classification_saved_ms' => self::distribution( $classifySaved[$mode] ),
-				'faster_cases' => count( array_filter( $values, static fn ( $v ) => $v > 0 ) ),
+			$modes[$mode]['classification_total'] = self::distribution( array_column(
+				array_values( array_filter( $rows, static fn ( $row ) => $row['healthy'] ) ),
+				'classification_total_ms' ) );
+			if ( $mode === 'reference' ) {
+				continue;
+			}
+			$stats = [
+				'healthy_pairs' => 0, 'comparable' => 0, 'result_differences' => 0,
+				'count_differences' => 0, 'faster_cases' => 0, 'differing_cases' => [],
+			];
+			$saved = $classifySaved = [];
+			foreach ( $pairs as $pair ) {
+				$reference = $pair['modes']['reference'];
+				$row = $pair['modes'][$mode];
+				$check = $pair['comparisons'][$mode];
+				if ( !$check['healthy'] ) {
+					continue;
+				}
+				$stats['healthy_pairs']++;
+				$stats['result_differences'] += (int)!$check['same_results'];
+				$stats['count_differences'] += (int)!$check['same_counts'];
+				if ( !$check['comparable'] ) {
+					$stats['differing_cases'][] = $pair['id'];
+					continue;
+				}
+				$stats['comparable']++;
+				$delta = $reference['total_ms'] - $row['total_ms'];
+				$saved[] = $delta;
+				$classifySaved[] = $reference['classification_total_ms'] - $row['classification_total_ms'];
+				$stats['faster_cases'] += (int)( $delta > 0 );
+			}
+			$comparisons[$mode] = $stats + [
+				'total_saved_ms' => self::distribution( $saved ),
+				'classification_saved_ms' => self::distribution( $classifySaved ),
 			];
 		}
 		return [
@@ -220,6 +245,16 @@ class BenchmarkSearchClassification extends Maintenance {
 			'result_differences' => $resultDifferences, 'count_differences' => $countDifferences,
 			'modes' => $modes, 'paired_comparison' => $comparisons,
 		];
+	}
+
+	/** Ten counterbalanced orders, each policy appears twice in each position. */
+	private static function order( int $i, string $lang ): array {
+		$modes = SearchPageClassifier::MODES;
+		$n = count( $modes );
+		$index = ( $i + ( $lang === 'en' ? 5 : 0 ) ) % ( 2 * $n );
+		$indices = [ 0, 1, 4, 2, 3 ];
+		$order = array_map( static fn ( $offset ) => $modes[( $offset + $index ) % $n], $indices );
+		return $index >= $n ? array_reverse( $order ) : $order;
 	}
 
 	public function execute() {
@@ -245,13 +280,8 @@ class BenchmarkSearchClassification extends Maintenance {
 		usleep( 250000 );
 		$pairs = [];
 		$consecutiveFailures = 0;
-		$orders = [
-			[ 'reference', 'fast', 'fast-memo' ], [ 'fast-memo', 'reference', 'fast' ],
-			[ 'fast', 'fast-memo', 'reference' ], [ 'reference', 'fast-memo', 'fast' ],
-			[ 'fast', 'reference', 'fast-memo' ], [ 'fast-memo', 'fast', 'reference' ],
-		];
 		foreach ( $cases as $i => $case ) {
-			$order = $orders[( $i + ( $lang === 'en' ? 3 : 0 ) ) % count( $orders )];
+			$order = self::order( $i, $lang );
 			$modes = [];
 			foreach ( $order as $mode ) {
 				$modes[$mode] = self::capture( $context, $client, $case, $mode );
@@ -259,15 +289,26 @@ class BenchmarkSearchClassification extends Maintenance {
 			}
 			$reference = $modes['reference'];
 			$healthy = $sameResults = $sameCounts = true;
-			foreach ( $modes as $row ) {
-				$healthy = $healthy && $row['healthy'];
-				$sameResults = $sameResults && $row['result'] === $reference['result'];
-				$sameCounts = $sameCounts && self::comparableCounts( $row ) === self::comparableCounts( $reference );
+			$checks = [];
+			foreach ( $modes as $mode => $row ) {
+				$pairHealthy = $reference['healthy'] && $row['healthy'];
+				$resultsEqual = $row['result'] === $reference['result'];
+				$countsEqual = self::comparableCounts( $row ) === self::comparableCounts( $reference );
+				$healthy = $healthy && $pairHealthy;
+				$sameResults = $sameResults && $resultsEqual;
+				$sameCounts = $sameCounts && $countsEqual;
+				if ( $mode !== 'reference' ) {
+					$checks[$mode] = [
+						'healthy' => $pairHealthy, 'same_results' => $resultsEqual, 'same_counts' => $countsEqual,
+						'comparable' => $pairHealthy && $resultsEqual && $countsEqual,
+					];
+				}
 			}
 			$comparable = $healthy && $sameResults && $sameCounts;
 			$pairs[] = $case + [
 				'order' => $order, 'modes' => $modes, 'healthy' => $healthy,
 				'same_results' => $sameResults, 'same_counts' => $sameCounts, 'comparable' => $comparable,
+				'comparisons' => $checks,
 			];
 			$consecutiveFailures = $healthy ? 0 : $consecutiveFailures + 1;
 			if ( $consecutiveFailures >= 3 ) {
@@ -292,15 +333,24 @@ class BenchmarkSearchClassification extends Maintenance {
 		foreach ( $brief['modes'] as &$mode ) {
 			$mode = [
 				'healthy' => $mode['healthy'], 'total' => $mode['total'],
-				'classification' => $mode['stages_including_nested']['page.classify'] ?? [],
+				'classification' => $mode['classification_total'],
+				'category_lookup' => $mode['stages_including_nested']['page.category_lookup'] ?? [],
+				'category_counters' => array_filter( $mode['counters'],
+					static fn ( $key ) => str_starts_with( $key, 'page.category_' ), ARRAY_FILTER_USE_KEY ),
 				'executed' => $mode['counters']['page.classification_executed'] ?? 0,
 				'cache_hits' => $mode['counters']['page.classification_cache_hit'] ?? 0,
 			];
 		}
 		unset( $mode );
 		$this->output( json_encode( $brief, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE ) . "\n" );
+		if ( $summary['healthy'] !== 40 ||
+			$summary['paired_comparison']['fast']['comparable'] !== 40 ||
+			$summary['paired_comparison']['fast-memo']['comparable'] !== 40 ) {
+			$this->fatalError( 'Incomplete, degraded or differing parser comparison; report retained.' );
+		}
+		// Category differences are the experiment's subject, not a harness failure.
 		if ( $summary['comparable'] !== 40 ) {
-			$this->fatalError( 'Incomplete, degraded or differing classification comparison; report retained.' );
+			$this->output( "Category differences detected; do not enable this classification policy without review.\n" );
 		}
 	}
 }
