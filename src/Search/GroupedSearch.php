@@ -176,12 +176,16 @@ final class GroupedSearch {
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
 		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
 		?SearchProfile $profile = null, string $classificationMode = 'fast-memo',
-		?callable $sourceAudit = null ): array {
+		?callable $sourceAudit = null, string $debateRelaxation = 'reference' ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
 		if ( $sourceAudit !== null && !$experimentalArguments ) {
 			throw new \InvalidArgumentException( 'Source replay requires V2 ranking.' );
+		}
+		if ( !in_array( $debateRelaxation, [ 'reference', 'deferred' ], true ) ||
+			( $debateRelaxation === 'deferred' && !$experimentalArguments ) ) {
+			throw new \InvalidArgumentException( 'Unknown or unsupported debate relaxation policy.' );
 		}
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
@@ -204,6 +208,7 @@ final class GroupedSearch {
 		$completion = [];
 		$debateReceived = 0;
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
+		$deferredDebates = false;
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
 			$native = $relaxed = [];
 			$groupComplete = true;
@@ -215,11 +220,18 @@ final class GroupedSearch {
 					$profile?->finish( 'lexical.' . $group . '.native', $started );
 				}
 				if ( count( $native ) < min( $limit, self::MIN_NATIVE ) && $relaxedTerm !== null ) {
-					$started = $profile?->start();
-					try {
-						$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked, $profile, $classifier );
-					} finally {
-						$profile?->finish( 'lexical.' . $group . '.relaxed', $started );
+					if ( $group === 'debates' && $debateRelaxation === 'deferred' &&
+						$semanticClient !== null && $semanticDebates &&
+						NativeSearchRanking::shouldUseSemantic( $query, $lang, $native, [] ) ) {
+						$deferredDebates = true;
+						$profile?->count( 'relaxation.deferred' );
+					} else {
+						$started = $profile?->start();
+						try {
+							$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm, $category, $group, $checked, $profile, $classifier );
+						} finally {
+							$profile?->finish( 'lexical.' . $group . '.relaxed', $started );
+						}
 					}
 				}
 			} catch ( \Throwable $e ) {
@@ -334,6 +346,59 @@ final class GroupedSearch {
 					}
 				} catch ( \Throwable ) {
 					$argumentStatus = 'unavailable';
+				}
+			}
+		}
+		// In the experimental V2 policy only, defer the optional debate OR
+		// search until E5 has had a chance to produce verified ranked results.
+		// Preserve the lexical path on busy, timeout, empty output or failure.
+		if ( $deferredDebates ) {
+			if ( $semanticStatus === 'ok' && array_filter( $verifiedDebates ) && $groups['debates'] ) {
+				$profile?->count( 'relaxation.omitted' );
+			} else {
+				$profile?->count( 'relaxation.restored' );
+				$native = $lexical['debates']['native'];
+				$relaxed = [];
+				try {
+					$started = $profile?->start();
+					try {
+						$relaxed = self::retrieve( $services, $context, $anonymous, $config, $relaxedTerm,
+							$lang === 'fr' ? 'Débats' : 'Debates', 'debates', $checked, $profile, $classifier );
+					} finally {
+						$profile?->finish( 'lexical.debates.relaxed', $started );
+					}
+				} catch ( \Throwable ) {
+					$profile?->count( 'errors.lexical' );
+					$lexical['debates']['complete'] = $complete = false;
+				}
+				$lexical['debates']['relaxed'] = $relaxed;
+				$profile?->count( 'lexical.debates.verified', count( $relaxed ) );
+
+				// A restored exact title (or incomplete lexical retrieval)
+				// would have bypassed semantic debate ranking in reference.
+				if ( !$lexical['debates']['complete'] ||
+					!NativeSearchRanking::shouldUseSemantic( $query, $lang, $native, $relaxed ) ) {
+					$semanticStatus = 'skipped';
+					$verifiedDebates = [];
+					$debateReceived = 0;
+				}
+
+				$started = $profile?->start();
+				try {
+					$groups['debates'] = NativeSearchRanking::rank( $query, $lang, $native, $relaxed, $limit );
+				} finally {
+					$profile?->finish( 'rank.lexical', $started );
+				}
+				if ( $semanticStatus === 'ok' ) {
+					$started = $profile?->start();
+					try {
+						$groups['debates'] = NativeSearchRanking::rankDebates( $query, $lang,
+							$native, $relaxed, $verifiedDebates, $limit );
+					} catch ( \Throwable ) {
+						$semanticStatus = 'unavailable';
+					} finally {
+						$profile?->finish( 'rank.debates', $started );
+					}
 				}
 			}
 		}
