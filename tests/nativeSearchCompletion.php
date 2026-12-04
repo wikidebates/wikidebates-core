@@ -93,6 +93,12 @@ namespace MediaWiki {
 		public array $textResults = [];
 		public array $textCalls = [];
 		public array $catalogRows = [];
+		public array $categoryRows = [];
+		public array $categoryQueries = [];
+		public bool $categoryFailure = false;
+		private bool $primary = false;
+		private array $fields = [];
+		private array $conditions = [];
 		public array $aliasRows = [];
 		public bool $catalogFailure = false;
 		public bool $nativeFailure = false;
@@ -111,17 +117,30 @@ namespace MediaWiki {
 		}
 		public function resetCache(): void { $this->cached = null; }
 		public function getConnectionProvider(): self { return $this; }
-		public function getReplicaDatabase(): self { return $this; }
+		public function getReplicaDatabase(): self { $this->primary = false; return $this; }
+		public function getPrimaryDatabase(): self { $this->primary = true; return $this; }
 		public function newSelectQueryBuilder(): self { return $this; }
-		public function select( $fields ): self { return $this; }
+		public function select( $fields ): self { $this->fields = (array)$fields; return $this; }
 		public function from( $table ): self { $this->table = $table; return $this; }
 		public function join( ...$args ): self { return $this; }
-		public function where( ...$args ): self { return $this; }
+		public function where( ...$args ): self { $this->conditions = $args[0]; return $this; }
 		public function orderBy( ...$args ): self { return $this; }
 		public function limit( ...$args ): self { return $this; }
 		public function caller( ...$args ): self { return $this; }
 		public function fetchResultSet(): array {
 			$this->dbReads++;
+			if ( in_array( 'page_latest', $this->fields, true ) ) {
+				\same( true, $this->primary, 'Category type verification uses primary' );
+				\same( 'categorylinks', $this->table, 'Use categorylinks for type lookup' );
+				\same( 0, $this->conditions['page_namespace'], 'Only main pages' );
+				\same( 0, $this->conditions['page_is_redirect'], 'Only non-redirect rows' );
+				\check( count( $this->conditions['cl_from'] ) <= 100, 'Bounded category batch' );
+				$this->categoryQueries[] = $this->conditions;
+				if ( $this->categoryFailure ) { throw new \RuntimeException( 'Category database unavailable' ); }
+				return array_values( array_filter( $this->categoryRows, fn ( $row ) =>
+					in_array( $row->page_id, $this->conditions['cl_from'], true ) &&
+					in_array( $row->cl_to, $this->conditions['cl_to'], true ) ) );
+			}
 			if ( $this->catalogFailure ) { throw new \RuntimeException( 'DB unavailable' ); }
 			return $this->table === 'categorylinks' ? $this->catalogRows : $this->aliasRows;
 		}
@@ -595,6 +614,91 @@ namespace {
 			'Count actual parses separately from classification cache hits' );
 		check( $mode === 'fast' ? $cacheHits === 0 : $cacheHits > 0, 'Only memoized mode reuses classification' );
 	}
+
+	// Categories are an experiment, not permission or revision evidence.
+	$categoryRow = static fn ( int $id, string $category, ?int $revision = null ) => (object)[
+		'page_id' => $id, 'page_latest' => $revision ?? $id + 100, 'cl_to' => $category ];
+	$services->categoryRows = [
+		$categoryRow( 1, 'Débats' ), $categoryRow( 2, 'Arguments' ),
+		$categoryRow( 3, 'Arguments' ), $categoryRow( 4, 'Débats' ), $categoryRow( 5, 'Arguments' ),
+		$categoryRow( 7, 'Débats' ), $categoryRow( 9, 'Débats' ), $categoryRow( 11, 'Débats' ),
+		$categoryRow( 12, 'Arguments' ), $categoryRow( 13, 'Arguments' ), $categoryRow( 14, 'Arguments' ),
+		$categoryRow( 15, 'Arguments' ),
+	];
+	foreach ( [ 'category', 'category-fallback' ] as $mode ) {
+		$services->textCalls = [];
+		$services->categoryQueries = [];
+		$client->calls = [];
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$categorized = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile, $mode );
+		same( $plain, $categorized, 'Matching categories preserve grouped results: ' . $mode );
+		same( $plainTextCalls, $services->textCalls, 'Category policy preserves lexical calls' );
+		same( $plainSocketCalls, $client->calls, 'Category policy preserves semantic calls' );
+		$measured = $profile->snapshot();
+		$categoryCounters = $measured['counters'];
+		foreach ( $counters as $name => $value ) {
+			if ( !str_starts_with( $name, 'page.classification_' ) ) {
+				same( $value, $categoryCounters[$name] ?? null, 'Category policy preserves verification: ' . $name );
+			}
+		}
+		$queried = [];
+		foreach ( $services->categoryQueries as $conditions ) {
+			same( [ 'Débats', 'Arguments' ], $conditions['cl_to'], 'Correct French category names' );
+			check( !array_intersect( [ 3, 4, 5, 9 ], $conditions['cl_from'] ),
+				'Hidden, denied, private and wrong-identity rows never reach category lookup' );
+			check( !array_intersect( $queried, $conditions['cl_from'] ), 'No repeated category queries for the same page' );
+			$queried = array_merge( $queried, $conditions['cl_from'] );
+		}
+		same( count( $queried ), $categoryCounters['page.category_requested'], 'Count batched distinct pages' );
+		same( count( $services->categoryQueries ), $measured['stages']['page.category_lookup']['calls'], 'Count SQL batches' );
+		check( $categoryCounters['page.category_shortcut'] > 0, 'Category classifier avoids full template parsing' );
+		check( count( $services->categoryQueries ) < count( $queried ), 'Lookup is batched, not per page' );
+	}
+
+	$categoryConfig = [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ];
+	$recordOf = static fn ( int $id, string $text, ?Title $target = null ) => [
+		'id' => $id, 'revision' => $id + 100, 'content' => new WikitextContent( $text, $target ) ];
+	$categoryFixtures = [
+		$recordOf( 201, '{{Débat}}' ), // Unique matching category.
+		$recordOf( 202, '{{Argument}}' ), // Missing category.
+		$recordOf( 203, '{{Débat}}' ), // Both categories.
+		$recordOf( 204, '{{Argument}}' ), // Wrong unique category: deliberately observable.
+		$recordOf( 205, '{{Argument}}', $debate ), // Redirect despite category row.
+		$recordOf( 206, '{{Argument}}' ), // Category row for a different revision.
+		$recordOf( 207, '{{Argument}}' ), // English category lookup fixture.
+	];
+	$services->categoryRows = [
+		$categoryRow( 201, 'Débats' ), $categoryRow( 203, 'Arguments' ), $categoryRow( 203, 'Débats' ),
+		$categoryRow( 204, 'Débats' ), $categoryRow( 205, 'Arguments' ),
+		$categoryRow( 206, 'Débats', 999 ), $categoryRow( 207, 'Debates' ),
+	];
+	$lookup = \MediaWiki\Extension\Wikidebates\Search\SearchCategoryLookup::fetch( $services, 'fr', $categoryFixtures );
+	same( [ 'debates', 'missing', 'both', 'debates', 'arguments', 'unavailable', 'missing' ],
+		array_values( $lookup ), 'Distinguish category states and stale identity' );
+	$english = \MediaWiki\Extension\Wikidebates\Search\SearchCategoryLookup::fetch( $services, 'en', [ $categoryFixtures[6] ] );
+	same( [ 'debates' ], array_values( $english ), 'English uses Debates, not Débats' );
+	foreach ( [ 'category', 'category-fallback' ] as $mode ) {
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$policy = new \MediaWiki\Extension\Wikidebates\Search\SearchPageClassifier( $mode, $categoryConfig, $profile );
+		$before = count( $services->categoryQueries );
+		$policy->prepare( $categoryFixtures );
+		$types = array_map( static fn ( $record ) => $policy->classify( $record ), $categoryFixtures );
+		$expected = $mode === 'category' ? [ 'debates', null, null, 'debates', null, 'arguments', null ]
+			: [ 'debates', 'arguments', 'debates', 'debates', null, 'arguments', 'arguments' ];
+		same( $expected, $types, 'Category policy and fallback cases: ' . $mode );
+		$policy->prepare( $categoryFixtures );
+		same( $before + 1, count( $services->categoryQueries ), 'Category batch cached for this request' );
+		$services->categoryFailure = true;
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$policy = new \MediaWiki\Extension\Wikidebates\Search\SearchPageClassifier( $mode, $categoryConfig, $profile );
+		$policy->prepare( $categoryFixtures );
+		same( [ 'debates', 'arguments', 'debates', 'arguments', null, 'arguments', 'arguments' ],
+			array_map( static fn ( $record ) => $policy->classify( $record ), $categoryFixtures ),
+			'Database failure falls back to actual verified content' );
+		same( 1, $profile->snapshot()['counters']['page.category_query_failed'], 'Failed lookup explicitly recorded' );
+		$services->categoryFailure = false;
+	}
+	echo "OK: batched category classification, fallback, current identity and permission boundaries\n";
 
 	// Memoization includes negative classifications and is isolated by revision and request.
 	$config = [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ];
