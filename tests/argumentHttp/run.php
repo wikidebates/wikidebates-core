@@ -445,6 +445,25 @@ try {
 	ensure( $api['status'] === 'exact' && $api['exact']['selection'] === $selection &&
 		$api['similar'] === [] && $api['searchAvailable'] === true,
 		'Actual JSON formatversion=2 carries an exact resolved identity and an empty array' );
+	$dotted = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => $childTitle . '.' ] + $context,
+		$editor )['wikidebatesargumentcandidates'];
+	ensure( $dotted['status'] === 'exact' && $dotted['exact']['selection'] === $selection,
+		'An extra final period does not evade the exact check' );
+	$legacyTitle = 'Zygomatic otters inhabit peatlands.';
+	$legacy = revision( $legacyTitle, $editor );
+	$legacyResult = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => rtrim( $legacyTitle, '.' ) ] + $context,
+		$editor )['wikidebatesargumentcandidates'];
+	ensure( $legacyResult['status'] === 'exact' && $legacyResult['exact']['title'] === $legacyTitle &&
+		$legacyResult['exact']['selection'] === $legacy['pageid'] . ':' . $legacy['revid'],
+		'Old dotted title retains its actual page and revision identity' );
+	$legacyBlocked = request( $entry + [ 'q' => rtrim( $legacyTitle, '.' ), 'intent' => 'create',
+		'reviewed' => rtrim( $legacyTitle, '.' ) ], false, $editor );
+	ensure( $legacyBlocked['status'] === 200 && document( $legacyBlocked['body'] )->query( '//form[@id="pfForm"]' )->length === 0,
+		'A reviewed marker cannot bypass the legacy dotted-title duplicate check' );
+	$abbrev = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => 'There are many examples, etc.' ] + $context,
+		$editor )['wikidebatesargumentcandidates'];
+	ensure( $abbrev['status'] === 'exact' && $abbrev['exact']['title'] === 'There are many examples, etc.',
+		'Abbreviation punctuation remains part of the actual title' );
 
 	foreach ( [ [ 'vector-2022', false ], [ 'minerva', true ] ] as [ $skinName, $mobile ] ) {
 		$page = request( $entry + [ 'q' => $childTitle, 'useskin' => $skinName ], $mobile, $editor );
@@ -557,9 +576,20 @@ try {
 		ensure( $blocked['status'] === 200 &&
 			document( $blocked['body'] )->query( '//*[@id="wk-addargument-results"]//*[@data-state="exact"]' )->length === 1,
 			'The same exact title cannot hand off even with a reviewed marker: ' . $skinName );
-		$fields['q'] = 'Zygomorphic quetzal ' . $skinName;
+		$fields['q'] = 'Zygomorphic quetzal ' . $skinName . '.';
 		$changed = redirectParams( request( $fields + [ 'useskin' => $skinName ], $mobile, $editor ) );
-		ensure( ( $changed['target'] ?? '' ) === $fields['q'], 'Editing a blocked title allows a fresh native handoff: ' . $skinName );
+		ensure( ( $changed['target'] ?? '' ) === rtrim( $fields['q'], '.' ) &&
+			( $changed['wktitleoriginal'] ?? '' ) === $fields['q'],
+			'Native Continue corrects the title and carries the notice: ' . $skinName );
+		$correctedForm = request( $changed + [ 'useskin' => $skinName ], $mobile, $editor );
+		ensure( $correctedForm['status'] === 200 &&
+			document( $correctedForm['body'] )->query( '//*[@id="wk-title-period-notice"][@role="status"]' )->length === 1,
+			'The corrected creation form informs the contributor without blocking: ' . $skinName );
+		$abbrevTitle = 'Unique quetzal examples, etc.';
+		$abbrevForm = redirectParams( request( $entry + [ 'q' => $abbrevTitle, 'reviewed' => $abbrevTitle,
+			'intent' => 'create', 'useskin' => $skinName ], $mobile, $editor ) );
+		ensure( ( $abbrevForm['target'] ?? '' ) === $abbrevTitle && !isset( $abbrevForm['wktitleoriginal'] ),
+			'Native creation keeps etc. and does not display a correction notice: ' . $skinName );
 	}
 	$post = formFields( $xpath, 'wk-addargument-attach' ) + [ 'child' => $selection ];
 	$invalid = $post;
@@ -583,8 +613,9 @@ try {
 
 	// Follow the real handoff URL, post the actual form fields, preview, then save.
 	$newTitle = 'WD HTTP brand new argument';
-	$handoff = redirectParams( request( $entry + [ 'q' => $newTitle, 'intent' => 'create' ], false, $editor ) );
-	ensure( ( $handoff['target'] ?? '' ) === $newTitle, 'Creation URL contains the exact requested title' );
+	$handoff = redirectParams( request( $entry + [ 'q' => $newTitle . '.', 'intent' => 'create' ], false, $editor ) );
+	ensure( ( $handoff['target'] ?? '' ) === $newTitle && ( $handoff['wktitleoriginal'] ?? '' ) === $newTitle . '.',
+		'Creation URL contains the normalized requested title' );
 	$creationForm = request( $handoff, false, $editor );
 	$values = formFields( document( $creationForm['body'] ), 'pfForm' );
 	ensure( ( $values['wkaddargumentparent'] ?? '' ) === (string)$parent['pageid'] &&
@@ -892,6 +923,69 @@ try {
 	$noParents = moveArgument( 'WD HTTP rename without parents', 'WD HTTP renamed without parents', $editor );
 	ensure( document( $noParents['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 		'No proposal when no eligible parent exists' );
+
+	// Explicit native MovePage targets only; preserve IDs and ordinary pages.
+	$editorialEditor = loginEditor( 'ArgumentHttpEditorialEditor' );
+	$moveSource = 'WD editorial rename source';
+	$moveTarget = 'WD editorial renamed argument';
+	$before = revision( $moveSource, $editorialEditor );
+	moveArgument( $moveSource, $moveTarget . '.', $editorialEditor );
+	ensure( revision( $moveTarget, $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( $moveTarget . '.', $editorialEditor ) === null, 'Native argument rename corrects the destination on the server' );
+	$debateSource = 'WD editorial debate move source';
+	$debateTarget = 'WD editorial renamed debate';
+	$before = revision( $debateSource, $editorialEditor );
+	moveArgument( $debateSource, $debateTarget . '.', $editorialEditor, true );
+	ensure( revision( $debateTarget, $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( $debateTarget . '.', $editorialEditor ) === null, 'Native debate rename also corrects the destination' );
+	moveArgument( $debateTarget, 'WD editorial abbreviations, etc.', $editorialEditor, true );
+	ensure( revision( 'WD editorial abbreviations, etc.', $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( 'WD editorial abbreviations, etc', $editorialEditor ) === null, 'A legitimate abbreviation survives MovePage' );
+	$ordinary = revision( 'WD ordinary rename source', $editorialEditor );
+	moveArgument( 'WD ordinary rename source', 'WD ordinary moved page.', $editorialEditor );
+	ensure( revision( 'WD ordinary moved page.', $editorialEditor )['pageid'] === $ordinary['pageid'],
+		'Unrelated main-namespace pages are not normalized by the editorial move policy' );
+
+	// Explicit new debate FormEdit target, actual form fields and a real save.
+	// Use the English canonical alias via MediaWiki, as PageForms may
+	// localize its special-page name differently across installations.
+	$formEntry = [ 'title' => 'Special:FormEdit', 'form' => 'WD editorial debate form' ];
+	$newDebate = 'Zygomorphic editorial debate';
+	$initial = request( $formEntry + [ 'target' => $newDebate . '.' ], false, $editorialEditor );
+	if ( in_array( $initial['status'], [ 302, 303 ], true ) ) {
+		$destination = redirectParams( $initial );
+		if ( !isset( $destination['wktitleoriginal'] ) ) {
+			$initial = request( $destination, false, $editorialEditor );
+		}
+	}
+	$debateHandoff = redirectParams( $initial );
+	ensure( ( $debateHandoff['target'] ?? '' ) === $newDebate &&
+		( $debateHandoff['wktitleoriginal'] ?? '' ) === $newDebate . '.', 'Explicit new debate target is corrected before opening FormEdit' );
+	$debateForm = request( $debateHandoff, false, $editorialEditor );
+	$debateDoc = document( $debateForm['body'] );
+	ensure( $debateForm['status'] === 200 && $debateDoc->query( '//*[@id="wk-title-period-notice"]' )->length === 1,
+		'New debate shows the same non-blocking correction notice' );
+	$debateValues = formFields( $debateDoc, 'pfForm' );
+	$debateTemplate = $lang === 'fr' ? 'Débat' : 'Debate';
+	$debateField = $lang === 'fr' ? 'sujet' : 'topic';
+	$debateValues[$debateTemplate][$debateField] = 'Editorial subject';
+	$debateSave = request( $debateHandoff, false, $editorialEditor, $debateValues + [ 'wpSave' => '1' ] );
+	ensure( in_array( $debateSave['status'], [ 200, 302, 303 ], true ) &&
+		revision( $newDebate, $editorialEditor ) !== null && revision( $newDebate . '.', $editorialEditor ) === null,
+		'The actual debate form creates only the corrected page' );
+	$existing = revision( 'WD editorial existing debate.', $editorialEditor );
+	$existingForm = request( $formEntry + [ 'target' => 'WD editorial existing debate.' ], false, $editorialEditor );
+	if ( in_array( $existingForm['status'], [ 302, 303 ], true ) ) {
+		$existingForm = request( redirectParams( $existingForm ), false, $editorialEditor );
+	}
+	ensure( $existingForm['status'] === 200 &&
+		document( $existingForm['body'] )->query( '//form[@id="pfForm"]' )->length === 1 &&
+		revision( 'WD editorial existing debate.', $editorialEditor ) === $existing,
+		'Ordinary edits of an existing dotted title keep the original identity' );
+	$before = revision( $newDebate, $editorialEditor );
+	$collision = request( $debateHandoff, false, $editorialEditor );
+	ensure( $collision['status'] === 200 && document( $collision['body'] )->query( '//form[@id="pfForm"]' )->length === 0 &&
+		revision( $newDebate, $editorialEditor ) === $before, 'A stale corrected creation cannot become an edit of an existing debate' );
 
 	echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine HTTP assertions (' . $lang . ")\n";
 } catch ( Throwable $error ) {

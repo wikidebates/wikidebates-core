@@ -30,6 +30,11 @@ $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
 $userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	// Keep the editorial punctuation moves within an independent user's
+	// native move rate limit. Do not relax MediaWiki's security limits.
+	$userNames[] = 'ArgumentHttpEditorialEditor';
+}
 if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// Keep the real browser moves separate from the HTTP rename rate limit.
 	$userNames[] = 'ArgumentHttpBrowserEditor';
@@ -97,6 +102,16 @@ $save( Title::newFromText( 'WD HTTP failed link parent' ), '{{' . $debate . '}}'
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
+$save( Title::newFromText( 'Zygomatic otters inhabit peatlands.' ), '{{' . $template . '|' . $summary . '=Historical title}}' );
+$save( Title::newFromText( 'There are many examples, etc.' ), '{{' . $template . '|' . $summary . '=Abbreviated title}}' );
+$debateField = $config['orderDebate'][0];
+$save( Title::makeTitleSafe( PF_NS_FORM, 'WD editorial debate form' ),
+	'{{{for template|' . $debate . "}}}\n{{{field|" . $debateField . "|input type=text}}}\n" .
+	"{{{end template}}}\n{{{standard input|preview}}}\n{{{standard input|save}}}" );
+$save( Title::newFromText( 'WD editorial existing debate.' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD editorial rename source' ), '{{' . $template . '|' . $summary . '=Editorial move}}' );
+$save( Title::newFromText( 'WD editorial debate move source' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD ordinary rename source' ), 'Ordinary page outside editorial policy.' );
 $renameOld = 'WD HTTP rename old argument';
 $renameAlias = 'WD HTTP rename alias';
 $renameOther = 'WD HTTP rename unrelated argument';

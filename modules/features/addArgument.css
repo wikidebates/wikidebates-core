@@ -156,6 +156,16 @@
 	outline-offset: 3px;
 }
 
+.wk-addargument__period-notice {
+	margin: 0.5rem 0 0;
+	font-size: 0.875em;
+	color: var( --color-subtle, #54595d );
+}
+
+.wk-addargument__period-notice[hidden] {
+	display: none;
+}
+
 .wk-addargument__results {
 	margin-top: 0.75rem;
 }

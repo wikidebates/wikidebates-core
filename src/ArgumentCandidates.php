@@ -145,6 +145,29 @@ final class ArgumentCandidates {
 		return $result;
 	}
 
+	/** Only a proposed new title is editorially normalized; identity lookups stay literal. */
+	public static function creationTitle( string $query ): ?Title {
+		$title = self::title( EditorialTitle::normalize( $query ) );
+		return $title ? self::title( EditorialTitle::normalize( $title->getText() ) ) : null;
+	}
+
+	/** A historical final-period page is also an exact duplicate of a proposed title. */
+	public static function exactForCreation( IContextSource $context, string $query, array $parent ): array {
+		$title = self::creationTitle( $query );
+		$result = self::exact( $context, $title ? $title->getText() : '', $parent );
+		if ( $result['status'] !== 'missing' || !$title ) {
+			return $result;
+		}
+		$canonical = $title->getText();
+		$legacy = $canonical . '.';
+		if ( EditorialTitle::normalize( $legacy ) === $canonical && self::title( $legacy ) ) {
+			// Canonical wins when both exist. Preserve the actual legacy page
+			// ID/revision and permissions when only the old spelling exists.
+			return self::exact( $context, $legacy, $parent );
+		}
+		return $result;
+	}
+
 	/** Literal, distinct title terms. Do not pass user-supplied query syntax to CirrusSearch. */
 	public static function words( string $text, string $language ): array {
 		preg_match_all( '/[\p{L}\p{N}]+/u', mb_strtolower( $text, 'UTF-8' ), $matches );
@@ -236,7 +259,8 @@ final class ArgumentCandidates {
 	public static function find(
 		IContextSource $context, string $query, array $parent, ?array $settings = null
 	): array {
-		$result = self::exact( $context, $query, $parent );
+		$query = EditorialTitle::normalize( $query );
+		$result = self::exactForCreation( $context, $query, $parent );
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
 		}

@@ -241,3 +241,40 @@ result states, light/dark colors, secondary emphasis, the chevron state and
 keyboard/pointer interaction. A stale
 unversioned ResourceLoader stylesheet can still show the old native summary;
 check a fresh browser session after updating before changing global CSS.
+
+## Editorial title punctuation
+
+New argument titles omit one removable final full stop before similarity and
+exact-title checks. A shared JSON end-of-title pattern preserves common FR/EN
+abbreviations (including etc., initials and dotted acronyms), ellipses and
+ambiguous endings. Other punctuation is untouched. The live search uses the
+normalized query without rewriting the contributor's field during typing.
+Continue corrects the field and exposes a localized, non-blocking status;
+a verified correction notice also appears in the destination FormEdit. The
+native GET path performs the same normalization without JavaScript.
+
+Canonical title checks still read the primary. If the corrected spelling is
+missing, also check the historical spelling with a removable full stop. An
+existing argument retains its literal page and revision identity in Reuse;
+when both spellings exist the canonical spelling wins. Existing redirects,
+attachment identities, ordinary edits and recovery URLs are not renamed.
+An already-open marked creation form cannot silently submit to a different
+target after deployment. No existing title is changed in bulk.
+
+The native MovePage POST applies the same rule to a new main-namespace
+name of a verified Argument or Debate root page. Native move permissions and
+identity are unchanged. A correction that would target an existing page or
+make no change is stopped with a localized explanation, never an implicit
+overwrite. Unrelated pages, API moves and existing-page edits are left alone.
+The argument renderer's existing punctuation warning uses the same policy,
+so legitimate abbreviations are no longer reported as erroneous final points.
+
+For direct PageForms creation with an explicit target, a readable form whose
+first literal for-template declaration is Argument or Debate is eligible. A
+missing dotted title redirects to the corrected creation form with the notice;
+request-scoped guards retain the corrected target and refuse a stale creation
+or collision. A form without an explicit target (a generated page-name
+formula) is deliberately not rewritten: its actual production entry point
+must be verified separately. Submitting a pre-deployment uncorrected form is
+not silently retargeted. Raw action=edit and bulk bot/import paths are not
+rewritten by this human-facing convention.

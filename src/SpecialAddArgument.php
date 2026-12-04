@@ -33,6 +33,17 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$notice = '';
 		$query = trim( $request->getText( 'q' ) );
 		$recovery = ArgumentCreation::consumeRecovery( $this->getContext(), $parentId, $type, $query );
+		$original = $request->getText( EditorialTitle::ORIGINAL );
+		// Recovery references an existing identity. Attachment itself is
+		// always revision-bound, independently of this editorial query.
+		$preserve = $recovery;
+		if ( !$preserve ) {
+			if ( EditorialTitle::hasRemovablePeriod( $query ) || $original === '' ) {
+				$original = $query;
+			}
+			$query = EditorialTitle::normalize( $query );
+		}
+		$corrected = !$preserve && EditorialTitle::wasCorrected( $original, $query );
 		if ( $request->wasPosted() && $request->getText( 'intent' ) === 'attach' ) {
 			$attachment = ArgumentAttachment::attach(
 				$this->getContext(), $parentId, $type, $request->getText( 'child' ), $request->getText( 'wpEditToken' )
@@ -83,7 +94,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			}
 			if ( $result === null || ( $result['status'] === 'missing' &&
 				!$result['similar'] && empty( $result['additionalSimilar'] ) ) ) {
-				$handoff = ArgumentCreation::handoff( $this->getContext(), $parentId, $type, $query );
+				$handoff = ArgumentCreation::handoff( $this->getContext(), $parentId, $type, $query, $corrected ? $original : '' );
 				if ( $handoff['status'] === 'form' ) {
 					$out->redirect( $handoff['url'] );
 					return;
@@ -97,7 +108,8 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 			}
 		}
 		if ( $result === null && $query !== '' ) {
-			$result = ArgumentCandidates::find( $this->getContext(), $query, $parent );
+			$result = $preserve ? ArgumentCandidates::exact( $this->getContext(), $query, $parent ) :
+				ArgumentCandidates::find( $this->getContext(), $query, $parent );
 		}
 		$state = $result === null ? 'idle' : self::resultState( $result );
 		$relation = match ( $type ) {
@@ -122,6 +134,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$fields = Html::hidden( 'title', $this->getPageTitle()->getPrefixedText() )
 			. Html::hidden( 'parent', (string)$parentId ) . Html::hidden( 'relation', $type )
 			. Html::hidden( 'intent', 'create' )
+			. Html::hidden( EditorialTitle::ORIGINAL, $corrected ? $original : '' )
 			. Html::hidden( 'reviewed', $result !== null && $result['searchAvailable'] ? $query : '' )
 			. Html::rawElement( 'div', [ 'class' => 'wk-addargument__guidance' ],
 				Html::element( 'h2', [ 'class' => 'wk-addargument__recommendations-heading' ],
@@ -137,6 +150,10 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 					// JS disables blocked titles. Without JS this remains usable
 					// after editing the title; the server rejects an exact match.
 				] ) )
+			. Html::element( 'p', [
+				'id' => 'wk-addargument-period-notice', 'class' => 'wk-addargument__period-notice',
+				'role' => 'status', 'hidden' => !$corrected,
+			], $corrected ? $this->msg( EditorialTitle::NOTICE )->text() : '' )
 			. Html::element( 'div', [
 				'id' => 'wk-addargument-announcement', 'class' => 'wk-addargument__sr-only',
 				'role' => 'status', 'aria-atomic' => 'true',
@@ -151,6 +168,7 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 				], $this->msg( 'wikidebates-addargument-cancel' )->text() ) );
 		$body = $banner . $notice . Html::rawElement( 'form', [
 			'id' => 'wk-addargument-form', 'class' => 'wk-addargument__form', 'data-state' => $state,
+			'data-period-protected-end' => EditorialTitle::protectedEnd(),
 			'method' => 'get', 'action' => $this->getConfig()->get( 'Script' ),
 		], $fields );
 		// A separate POST form retains CSRF and the selected revision identity.
