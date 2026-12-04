@@ -9,7 +9,8 @@
 				"modules/search/**",
 				"tests/nativeSearchTypes/**",
 				"tests/package*.json",
-				".github/workflows/native-search-types.yml"
+				".github/workflows/native-search-types.yml",
+				"maintenance/AuditNativeSearchTypes.php"
 			]
 		},
 		"push": {
@@ -23,7 +24,8 @@
 				"modules/search/**",
 				"tests/nativeSearchTypes/**",
 				"tests/package*.json",
-				".github/workflows/native-search-types.yml"
+				".github/workflows/native-search-types.yml",
+				"maintenance/AuditNativeSearchTypes.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -172,5 +174,9 @@
 				}
 			]
 		}
+	},
+	"concurrency": {
+		"group": "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
+		"cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
 	}
 }

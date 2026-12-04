@@ -74,7 +74,7 @@ $wgCirrusSearchReplicas = '0';
 $wgSearchType = 'CirrusSearch';
 $wgSearchTypeAlternatives[] = 'WikidebatesTypedCirrusSearch';
 $wgDisableSearchUpdate = !is_file( getenv( 'WD_CIRRUS_LAB' ) . '/updates' );
-$wgWikidebatesNativeSearchTypeIndexEnabled = true;
+$wgWikidebatesNativeSearchTypeIndexEnabled = is_file( getenv( 'WD_CIRRUS_LAB' ) . '/type-index' );
 $wgWikidebatesNativeSearchTypeFiltersEnabled = is_file( getenv( 'WD_CIRRUS_LAB' ) . '/filters' );
 $wgWikidebatesNativeSearchResultsEnabled = true;
 $wgWikidebatesNativeSearchArgumentRankingV2Enabled = true;
@@ -119,6 +119,27 @@ php maintenance/run.php runJobs --maxjobs 1000
 php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipLinks --indexOnSkip
 php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipParse
 curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
+
+# Migrate the already populated, untyped indexes. Do not allow replacement
+# or deletion options, even in this disposable lab.
+audit="$source_root/maintenance/AuditNativeSearchTypes.php"
+php maintenance/run.php "$audit" > "$lab/coverage-before.json"
+python3 - "$lab/coverage-before.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+	report = json.load(f)
+assert report['ready'] is False, report
+assert 'error_class' not in report, report
+assert sum(row['counts']['missing'] for row in report['indexes'].values()) >= 25, report
+PY
+curl --fail --silent --show-error 'http://127.0.0.1:9200/_cat/indices/wd_cirrus_type_lab*?format=json&h=index,uuid&s=index' > "$lab/indexes-before.json"
+touch "$lab/type-index"
+php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/UpdateSearchIndexConfig.php"
+php maintenance/run.php "$mw/extensions/CirrusSearch/maintenance/ForceSearchIndex.php" --skipLinks --indexOnSkip
+curl --fail --silent --show-error -X POST http://127.0.0.1:9200/_refresh >/dev/null
+curl --fail --silent --show-error 'http://127.0.0.1:9200/_cat/indices/wd_cirrus_type_lab*?format=json&h=index,uuid&s=index' > "$lab/indexes-after.json"
+cmp "$lab/indexes-before.json" "$lab/indexes-after.json"
+php maintenance/run.php "$audit" --require-ready | tee "$lab/coverage-after.json"
 
 php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
 server_pid=$!

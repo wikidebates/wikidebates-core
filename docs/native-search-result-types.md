@@ -134,3 +134,30 @@ This lab checks a controlled small corpus, not production latency or all
 permission/suppression cases; the migration and performance acceptance
 checks remain separate. Do not treat a successful SQL fallback workflow as
 validation of this new CirrusSearch workflow.
+
+## Migration coverage gate (read-only audit)
+
+`maintenance/AuditNativeSearchTypes.php` reports the mapping and counts
+of known types, missing values, invalid values, unknown values and
+non-main-namespace inconsistencies across the active local page index
+aliases of the configured CirrusSearch backend. It uses exact count
+aggregations, no source documents, no writes, and no refresh. It rejects
+partial/timed-out results. `--require-ready` fails if coverage is incomplete,
+unknown pages remain, or the index is empty. This conservative gate is
+intentional: any unknown content must be investigated without treating it
+as a public ordinary page. The audit checks indexed documents, not database
+completeness or current-revision parity; those are separate checks.
+
+The disposable CI lab now creates an index without the classification,
+checks that coverage is incomplete, enables the index flag, updates the
+existing mapping without destructive options, reindexes with parsing, and
+requires complete coverage. It compares index UUIDs before and after to
+ensure the existing page indexes were not replaced. Filters remain disabled
+until the subsequent browser test. The lab uses no WAN cache; a production
+migration must account for the existing six-hour CirrusSearch field-data
+cache and ongoing updates before enabling filters on either wiki.
+
+For an actual installation, run the audit separately in each wiki's existing
+CLI configuration, before and after a separately approved migration. Do
+not enable filters until the audit and all remaining acceptance checks pass.
+The script does not itself update any configuration or index.
