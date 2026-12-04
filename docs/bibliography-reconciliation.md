@@ -60,8 +60,8 @@ les passages d'article à livre et les plans cycliques/transitifs. Un
 justificatif textuel n'est pas une preuve vérifiée : la validation humaine
 reste impérative, notamment pour l'identité de l'édition.
 Les variantes qui nécessitent une nouvelle forme canonique absente du
-corpus ou une correction factuelle contradictoire sont réservées à un
-traitement ultérieur, distinct.
+corpus relèvent du plan distinct de métadonnées décrit en section 13.
+Les contradictions d'édition ne sont pas assimilées.
 
 ## 3. Simulation avant application
 
@@ -551,3 +551,77 @@ avec un nouveau journal et le curseur resume_after à chaque lot.
 Ne jamais réutiliser une approbation après un nouvel export ou une
 modification du plan. Une tâche réseau n'est pas ajoutée au cron ni
 au traitement des requêtes MediaWiki.
+
+## 13. Corrections de métadonnées avec preuves par champ
+
+Le type séparé `bibliography-metadata-plan` (version 1) permet de
+compléter plusieurs champs à la fois ou de corriger un champ déjà
+renseigné, sans imposer l'existence d'une référence cible complète.
+Il est lié à un export complet et exact de chaque wiki. Exemple de
+correction (les empreintes sont à remplacer par celles de l'export) :
+
+```json
+{
+	"version": 1,
+	"type": "bibliography-metadata-plan",
+	"wiki": "frwikidebates",
+	"snapshot_sha256": "<empreinte de l'export>",
+	"corrections": [
+		{
+			"from": "<empreinte source>",
+			"changes": {
+				"authors": "Ada Test",
+				"work": "Revue Exemple"
+			},
+			"reason": "Métadonnées vérifiées sur le même document",
+			"evidence": {
+				"authors": {
+					"kind": "corpus",
+					"hash": "<empreinte du donneur dans cet export>",
+					"note": "Même document, auteur confirmé"
+				},
+				"work": {
+					"kind": "external",
+					"url": "https://example.test/article",
+					"note": "Nom de la revue sur le document original"
+				}
+			}
+		}
+	]
+}
+```
+
+Les valeurs sont littérales et respectent les conventions clavier.
+Chaque champ modifié exige une preuve distincte. Un donneur interne
+doit porter exactement la valeur proposée, avoir le même type et le
+même titre principal normalisé, une URL identique ou un ancrage commun
+strict auteur/date/éditeur (et publication pour un article), et aucune
+contradiction d'édition reconnue. Tous les donneurs d'une correction
+sont également comparés entre eux et avec les métadonnées finales.
+Un champ utilisé comme preuve ne peut pas être remplacé dans le même
+plan. Une URL externe et sa note sont des assertions éditoriales :
+le moteur ne consulte ni n'authentifie le document. Une URL identique
+ne prouve pas à elle seule une identité documentaire.
+
+Les champs permis sont authors, article, work, publisher, place,
+date, volume et number. Le plan ne peut changer ni le lien, ni le
+type article/ouvrage (utiliser le plan de structure), ni supprimer
+un champ renseigné. Il conserve les guillemets des champs existants,
+refuse les dates/volumes/numéros contradictoires ou ambigus et retire
+uniquement les paramètres de métadonnées littéralement vides des
+occurrences modifiées. Les champs non bibliographiques sont protégés.
+
+Deux références incomplètes peuvent converger vers une nouvelle
+empreinte, même si aucune cible complète n'existe dans le corpus.
+La fusion n'est effective dans l'inventaire exact que si les champs
+finaux, liens compris, sont identiques. Il n'y a pas de fusion en
+chaîne ou de remplacement cyclique. L'option pages reste disponible.
+
+Utiliser les mêmes commandes de simulation et d'application explicite
+qu'aux sections 3 et 4. Le moteur reconstruit les règles, réextrait
+toutes les références après réécriture, vérifie les empreintes des
+pages et refuse les changements concurrents. Une nouvelle revue est
+obligatoire après un nouvel export ; ni l'ancien rapport ni
+l'approbation ne peuvent être réutilisés. Ne pas mélanger ces plans
+avec la normalisation clavier. Aucune tâche automatique, écriture
+directe de l'index ou modification du schéma n'est introduite.
