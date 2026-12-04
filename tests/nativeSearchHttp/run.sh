@@ -58,6 +58,30 @@ $wgWikidebatesCachePreparationDirectory = false;
 $wgWikidebatesNativeSearchEnabled = is_file( getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/enabled' );
 $wgWikidebatesNativeSearchResultsEnabled = $wgWikidebatesNativeSearchEnabled;
 $wgWikidebatesNativeSearchArgumentRankingV2Enabled = $wgWikidebatesNativeSearchEnabled;
+// Reproduce MediaWiki 1.43's implicit advanced profile when the default
+// namespace set is enumerated in a non-numeric order. Only in this lab.
+if ( is_file( getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/implicit-profile' ) ) {
+	$wgNamespacesToBeSearchedDefault = [
+		NS_MAIN => true, NS_PROJECT => true, NS_USER => true, NS_HELP => true,
+	];
+	$wgHooks['SearchableNamespaces'][] = static function ( array &$namespaces ) {
+		$ordered = [];
+		foreach ( [ NS_MAIN, NS_PROJECT, NS_USER, NS_HELP ] as $id ) {
+			if ( isset( $namespaces[$id] ) ) {
+				$ordered[$id] = $namespaces[$id];
+			}
+		}
+		$namespaces = $ordered + $namespaces;
+	};
+	$wgHooks['SpecialSearchResultsAppend'][] = static function ( $special, $out, $term ) {
+		$eligible = \MediaWiki\Extension\Wikidebates\Search\NativeSearchResults::eligibleRequest( $special, $term );
+		$out->addHTML( \MediaWiki\Html\Html::element( 'div', [
+			'id' => 'wd-search-profile-fixture',
+			'data-profile' => $special->getProfile(),
+			'data-eligible' => $eligible ? '1' : '0',
+		] ) );
+	};
+}
 $wgShowExceptionDetails = true;
 $wgDebugLogGroups['exception'] = getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/exceptions.log';
 $wgDebugLogGroups['error'] = getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/exceptions.log';
