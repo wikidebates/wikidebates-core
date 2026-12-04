@@ -13,6 +13,7 @@ final class Reconciliation {
 	public const VERSION = 1;
 	public const STRUCTURE_PLAN = 'bibliography-structure-plan';
 	public const ENRICHMENT_PLAN = 'bibliography-enrichment-plan';
+	public const METADATA_PLAN = 'bibliography-metadata-plan';
 
 	/** The export contains metadata and revision identities, never quote text. */
 	public static function addPage( array &$references, array $scan, int $id, int $revision ): void {
@@ -204,6 +205,15 @@ final class Reconciliation {
 				throw new RuntimeException( 'Structure corrections require a full export and a separate plan.' );
 			}
 			return self::structurePlan( $refs, $plan, $snapshot['language'] );
+		}
+		if ( ( $plan['type'] ?? null ) === self::METADATA_PLAN ) {
+			if ( $keyboard || ( $snapshot['sample'] ?? null ) !== false ||
+				array_diff_key( $plan, array_flip( [
+					'version', 'type', 'wiki', 'snapshot_sha256', 'corrections', 'keyboard_normalization',
+				] ) ) ) {
+				throw new RuntimeException( 'Reviewed metadata requires a separate plan and a full export.' );
+			}
+			return self::metadataPlan( $refs, $plan, $snapshot['language'] );
 		}
 		$sources = [];
 		$targets = [];
@@ -537,6 +547,174 @@ final class Reconciliation {
 	}
 
 	/**
+	 * Compare edition fields without inferring precision, chronology or
+	 * equivalence between distinct editions.
+	 */
+	private static function sameEditionValue( string $key, string $a, string $b, string $language ): bool {
+		if ( $a === $b ) {
+			return true;
+		}
+		if ( $key !== 'date' ) {
+			return false;
+		}
+		$day = ReferenceExtractor::dateKey( $a, $language );
+		return $day !== null && $day === ReferenceExtractor::dateKey( $b, $language );
+	}
+
+	/**
+	 * Corpus evidence is an exact observed value, not an arbitrary donor.
+	 * The reviewer still decides identity: even one URL can host several
+	 * publications. Without an identical URL require a complete matching
+	 * author/title/date/publisher anchor.
+	 */
+	private static function compatibleMetadataDonor( array $before, array $donor, string $language ): bool {
+		$kind = isset( $before['article'] ) ? 'article' : 'work';
+		if ( isset( $before['article'] ) !== isset( $donor['article'] ) ||
+			!isset( $before[$kind], $donor[$kind] ) ||
+			ReferenceExtractor::normalize( $before[$kind] ) !== ReferenceExtractor::normalize( $donor[$kind] ) ) {
+			return false;
+		}
+		foreach ( [ 'date', 'volume', 'number' ] as $key ) {
+			if ( isset( $before[$key], $donor[$key] ) &&
+				!self::sameEditionValue( $key, $before[$key], $donor[$key], $language ) ) {
+				return false;
+			}
+		}
+		foreach ( [ 'publisher', 'place' ] as $key ) {
+			if ( isset( $before[$key], $donor[$key] ) &&
+				ReferenceExtractor::normalize( $before[$key] ) !== ReferenceExtractor::normalize( $donor[$key] ) ) {
+				return false;
+			}
+		}
+		if ( isset( $before['link'], $donor['link'] ) && $before['link'] === $donor['link'] ) {
+			return true;
+		}
+		foreach ( [ 'authors', 'date', 'publisher' ] as $key ) {
+			if ( !isset( $before[$key], $donor[$key] ) ||
+				!self::sameEditionValue( $key, $before[$key], $donor[$key], $language ) ) {
+				return false;
+			}
+		}
+		// With different URLs the containing publication is also significant.
+		return $kind === 'work' || ( isset( $before['work'], $donor['work'] ) &&
+			$before['work'] === $donor['work'] );
+	}
+
+	/**
+	 * Explicit, reviewed literal field replacements or completions.
+	 * A new identity may be constructed from several observed references or
+	 * external evidence, but no field is deleted, no link is changed and no
+	 * conflicting date/volume/issue is overwritten. Evidence URLs are
+	 * editorial assertions, never fetched by the writer.
+	 */
+	private static function metadataPlan( array $refs, array $plan, string $language ): array {
+		$actions = $sources = $targets = $donorFields = $changedFields = [];
+		$allowed = array_flip( [ 'from', 'changes', 'reason', 'evidence', 'pages' ] );
+		$fields = ReferenceExtractor::config( $language )['fields'];
+		$editableFields = array_diff_key( $fields, [ 'link' => true ] );
+		foreach ( $plan['corrections'] as $correction ) {
+			if ( !is_array( $correction ) || array_diff_key( $correction, $allowed ) ) {
+				throw new RuntimeException( 'Invalid reviewed metadata correction.' );
+			}
+			$from = $correction['from'] ?? null;
+			$changes = $correction['changes'] ?? null;
+			$evidence = $correction['evidence'] ?? null;
+			if ( !is_string( $from ) || !isset( $refs[$from] ) || isset( $sources[$from] ) ||
+				!is_array( $changes ) || !$changes || array_diff_key( $changes, $editableFields ) ||
+				!is_array( $evidence ) || array_diff_key( $evidence, $changes ) ||
+				array_diff_key( $changes, $evidence ) ||
+				!is_string( $correction['reason'] ?? null ) || trim( $correction['reason'] ) === '' ) {
+				throw new RuntimeException( 'Unknown or repeated source, invalid fields or missing field evidence.' );
+			}
+			$before = $refs[$from]['fields'];
+			$after = $before;
+			foreach ( $changes as $key => $raw ) {
+				$value = self::structureValue( $raw, $language );
+				$old = $before[$key] ?? null;
+				if ( $old === $value || ( $key === 'article' && $old === null ) ||
+					( $old !== null && ReferenceExtractor::quotationMarks( $old ) !==
+						ReferenceExtractor::quotationMarks( $value ) ) ||
+					( $key === 'authors' && !ReferenceAuthorAudit::usableAuthors( $value, $language ) ) ) {
+					throw new RuntimeException( 'No change, protected quotation marks, kind or unsafe attribution.' );
+				}
+				if ( $old !== null && in_array( $key, [ 'date', 'volume', 'number' ], true ) &&
+					!self::sameEditionValue( $key, $old, $value, $language ) ) {
+					throw new RuntimeException( 'Conflicting or ambiguous edition field: ' . $key );
+				}
+				$proof = $evidence[$key];
+				if ( !is_array( $proof ) || !is_string( $proof['note'] ?? null ) || trim( $proof['note'] ) === '' ) {
+					throw new RuntimeException( 'Each field requires reviewed evidence.' );
+				}
+				if ( ( $proof['kind'] ?? null ) === 'corpus' ) {
+					$donor = $proof['hash'] ?? null;
+					if ( array_diff_key( $proof, array_flip( [ 'kind', 'hash', 'note' ] ) ) ||
+						!is_string( $donor ) || $donor === $from || !isset( $refs[$donor] ) ||
+						( $refs[$donor]['fields'][$key] ?? null ) !== $value ||
+						!self::compatibleMetadataDonor( $before, $refs[$donor]['fields'], $language ) ) {
+						throw new RuntimeException( 'Corpus evidence is not an exact value from a compatible reference.' );
+					}
+					$donorFields[$donor][$key] = true;
+				} elseif ( ( $proof['kind'] ?? null ) === 'external' ) {
+					$url = $proof['url'] ?? null;
+					if ( array_diff_key( $proof, array_flip( [ 'kind', 'url', 'note' ] ) ) ||
+						!is_string( $url ) || strlen( $url ) > 4096 ||
+						!filter_var( $url, FILTER_VALIDATE_URL ) || !preg_match( '~^https?://~i', $url ) ||
+						parse_url( $url, PHP_URL_USER ) !== null || parse_url( $url, PHP_URL_PASS ) !== null ) {
+						throw new RuntimeException( 'External field evidence requires a valid source URL.' );
+					}
+				} else {
+					throw new RuntimeException( 'Unknown field evidence kind.' );
+				}
+				$after[$key] = $value;
+				$changedFields[$from][$key] = true;
+			}
+			if ( ( isset( $changes['article'] ) || isset( $changes['work'] ) ) &&
+				isset( $after['article'], $after['work'] ) &&
+				ReferenceExtractor::normalize( $after['article'] ) === ReferenceExtractor::normalize( $after['work'] ) ) {
+				throw new RuntimeException( 'Article and publication must remain distinct in this plan.' );
+			}
+			// The complete post-edit identity includes the original link and
+			// untouched fields. Reparse it after every page rewrite.
+			$ordered = $orderedChanges = [];
+			foreach ( $fields as $key => $_ ) {
+				if ( isset( $after[$key] ) ) {
+					$ordered[$key] = $after[$key];
+				}
+				if ( isset( $changes[$key] ) ) {
+					$orderedChanges[$key] = $changes[$key];
+				}
+			}
+			$to = hash( 'sha256', json_encode( $ordered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+			$sources[$from] = $targets[$to] = true;
+			foreach ( self::selectedPages( $refs[$from]['pages'], $correction ) as $id => $page ) {
+				$actions[$id] ??= [ 'revision' => $page['revision'], 'rules' => [] ];
+				if ( $actions[$id]['revision'] !== $page['revision'] ) {
+					throw new RuntimeException( 'Conflicting snapshot revisions for one page.' );
+				}
+				$actions[$id]['rules'][$from] = [
+					'changes' => $orderedChanges, 'count' => $page['occurrences'],
+					'editable' => $page['editable_occurrences'], 'to' => $to,
+					'structure' => 'reviewed_metadata', 'clean_empty_metadata' => true,
+				];
+			}
+		}
+		if ( array_intersect_key( $sources, $targets ) ) {
+			throw new RuntimeException( 'Chained or cyclic plans are refused.' );
+		}
+		foreach ( $donorFields as $hash => $keys ) {
+			if ( array_intersect_key( $keys, $changedFields[$hash] ?? [] ) ) {
+				throw new RuntimeException( 'A donor field cannot be replaced in the same plan.' );
+			}
+		}
+		ksort( $actions, SORT_NUMERIC );
+		foreach ( $actions as &$action ) {
+			ksort( $action['rules'], SORT_STRING );
+		}
+		unset( $action );
+		return $actions;
+	}
+
+	/**
 	 * Compose observed editorial corrections with deterministic character
 	 * conversion on the CURRENT snapshot. An already-applied editorial
 	 * correction is not undone; pure typographic changes may become no-ops.
@@ -600,8 +778,8 @@ final class Reconciliation {
 	public static function rebaseKeyboardPlan(
 		array $original, string $originalDigest, array $oldPlan, array $current, string $currentDigest
 	): array {
-		if ( in_array( $oldPlan['type'] ?? null, [ self::STRUCTURE_PLAN, self::ENRICHMENT_PLAN ], true ) ) {
-			throw new RuntimeException( 'Structure and enrichment plans must be reviewed again against the new export.' );
+		if ( in_array( $oldPlan['type'] ?? null, [ self::STRUCTURE_PLAN, self::ENRICHMENT_PLAN, self::METADATA_PLAN ], true ) ) {
+			throw new RuntimeException( 'Structure, enrichment and reviewed metadata plans must be reviewed again against the new export.' );
 		}
 		self::plan( $original, $originalDigest, $oldPlan );
 		if ( $original['wiki'] !== $current['wiki'] || $original['language'] !== $current['language'] ||
