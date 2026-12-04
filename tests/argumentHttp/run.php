@@ -925,24 +925,25 @@ try {
 		'No proposal when no eligible parent exists' );
 
 	// Explicit native MovePage targets only; preserve IDs and ordinary pages.
+	$editorialEditor = loginEditor( 'ArgumentHttpEditorialEditor' );
 	$moveSource = 'WD editorial rename source';
 	$moveTarget = 'WD editorial renamed argument';
-	$before = revision( $moveSource, $editor );
-	moveArgument( $moveSource, $moveTarget . '.', $editor );
-	ensure( revision( $moveTarget, $editor )['pageid'] === $before['pageid'] &&
-		revision( $moveTarget . '.', $editor ) === null, 'Native argument rename corrects the destination on the server' );
+	$before = revision( $moveSource, $editorialEditor );
+	moveArgument( $moveSource, $moveTarget . '.', $editorialEditor );
+	ensure( revision( $moveTarget, $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( $moveTarget . '.', $editorialEditor ) === null, 'Native argument rename corrects the destination on the server' );
 	$debateSource = 'WD editorial debate move source';
 	$debateTarget = 'WD editorial renamed debate';
-	$before = revision( $debateSource, $editor );
-	moveArgument( $debateSource, $debateTarget . '.', $editor, true );
-	ensure( revision( $debateTarget, $editor )['pageid'] === $before['pageid'] &&
-		revision( $debateTarget . '.', $editor ) === null, 'Native debate rename also corrects the destination' );
-	moveArgument( $debateTarget, 'WD editorial abbreviations, etc.', $editor, true );
-	ensure( revision( 'WD editorial abbreviations, etc.', $editor )['pageid'] === $before['pageid'] &&
-		revision( 'WD editorial abbreviations, etc', $editor ) === null, 'A legitimate abbreviation survives MovePage' );
-	$ordinary = revision( 'WD ordinary rename source', $editor );
-	moveArgument( 'WD ordinary rename source', 'WD ordinary moved page.', $editor );
-	ensure( revision( 'WD ordinary moved page.', $editor )['pageid'] === $ordinary['pageid'],
+	$before = revision( $debateSource, $editorialEditor );
+	moveArgument( $debateSource, $debateTarget . '.', $editorialEditor, true );
+	ensure( revision( $debateTarget, $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( $debateTarget . '.', $editorialEditor ) === null, 'Native debate rename also corrects the destination' );
+	moveArgument( $debateTarget, 'WD editorial abbreviations, etc.', $editorialEditor, true );
+	ensure( revision( 'WD editorial abbreviations, etc.', $editorialEditor )['pageid'] === $before['pageid'] &&
+		revision( 'WD editorial abbreviations, etc', $editorialEditor ) === null, 'A legitimate abbreviation survives MovePage' );
+	$ordinary = revision( 'WD ordinary rename source', $editorialEditor );
+	moveArgument( 'WD ordinary rename source', 'WD ordinary moved page.', $editorialEditor );
+	ensure( revision( 'WD ordinary moved page.', $editorialEditor )['pageid'] === $ordinary['pageid'],
 		'Unrelated main-namespace pages are not normalized by the editorial move policy' );
 
 	// Explicit new debate FormEdit target, actual form fields and a real save.
@@ -950,17 +951,17 @@ try {
 	// localize its special-page name differently across installations.
 	$formEntry = [ 'title' => 'Special:FormEdit', 'form' => 'WD editorial debate form' ];
 	$newDebate = 'Zygomorphic editorial debate';
-	$initial = request( $formEntry + [ 'target' => $newDebate . '.' ], false, $editor );
+	$initial = request( $formEntry + [ 'target' => $newDebate . '.' ], false, $editorialEditor );
 	if ( in_array( $initial['status'], [ 302, 303 ], true ) ) {
 		$destination = redirectParams( $initial );
 		if ( !isset( $destination['wktitleoriginal'] ) ) {
-			$initial = request( $destination, false, $editor );
+			$initial = request( $destination, false, $editorialEditor );
 		}
 	}
 	$debateHandoff = redirectParams( $initial );
 	ensure( ( $debateHandoff['target'] ?? '' ) === $newDebate &&
 		( $debateHandoff['wktitleoriginal'] ?? '' ) === $newDebate . '.', 'Explicit new debate target is corrected before opening FormEdit' );
-	$debateForm = request( $debateHandoff, false, $editor );
+	$debateForm = request( $debateHandoff, false, $editorialEditor );
 	$debateDoc = document( $debateForm['body'] );
 	ensure( $debateForm['status'] === 200 && $debateDoc->query( '//*[@id="wk-title-period-notice"]' )->length === 1,
 		'New debate shows the same non-blocking correction notice' );
@@ -968,23 +969,23 @@ try {
 	$debateTemplate = $lang === 'fr' ? 'Débat' : 'Debate';
 	$debateField = $lang === 'fr' ? 'sujet' : 'topic';
 	$debateValues[$debateTemplate][$debateField] = 'Editorial subject';
-	$debateSave = request( $debateHandoff, false, $editor, $debateValues + [ 'wpSave' => '1' ] );
+	$debateSave = request( $debateHandoff, false, $editorialEditor, $debateValues + [ 'wpSave' => '1' ] );
 	ensure( in_array( $debateSave['status'], [ 200, 302, 303 ], true ) &&
-		revision( $newDebate, $editor ) !== null && revision( $newDebate . '.', $editor ) === null,
+		revision( $newDebate, $editorialEditor ) !== null && revision( $newDebate . '.', $editorialEditor ) === null,
 		'The actual debate form creates only the corrected page' );
-	$existing = revision( 'WD editorial existing debate.', $editor );
-	$existingForm = request( $formEntry + [ 'target' => 'WD editorial existing debate.' ], false, $editor );
+	$existing = revision( 'WD editorial existing debate.', $editorialEditor );
+	$existingForm = request( $formEntry + [ 'target' => 'WD editorial existing debate.' ], false, $editorialEditor );
 	if ( in_array( $existingForm['status'], [ 302, 303 ], true ) ) {
-		$existingForm = request( redirectParams( $existingForm ), false, $editor );
+		$existingForm = request( redirectParams( $existingForm ), false, $editorialEditor );
 	}
 	ensure( $existingForm['status'] === 200 &&
 		document( $existingForm['body'] )->query( '//form[@id="pfForm"]' )->length === 1 &&
-		revision( 'WD editorial existing debate.', $editor ) === $existing,
+		revision( 'WD editorial existing debate.', $editorialEditor ) === $existing,
 		'Ordinary edits of an existing dotted title keep the original identity' );
-	$before = revision( $newDebate, $editor );
-	$collision = request( $debateHandoff, false, $editor );
+	$before = revision( $newDebate, $editorialEditor );
+	$collision = request( $debateHandoff, false, $editorialEditor );
 	ensure( $collision['status'] === 200 && document( $collision['body'] )->query( '//form[@id="pfForm"]' )->length === 0 &&
-		revision( $newDebate, $editor ) === $before, 'A stale corrected creation cannot become an edit of an existing debate' );
+		revision( $newDebate, $editorialEditor ) === $before, 'A stale corrected creation cannot become an edit of an existing debate' );
 
 	echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine HTTP assertions (' . $lang . ")\n";
 } catch ( Throwable $error ) {

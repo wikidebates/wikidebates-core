@@ -30,6 +30,11 @@ $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
 $userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	// Keep the editorial punctuation moves within an independent user's
+	// native move rate limit. Do not relax MediaWiki's security limits.
+	$userNames[] = 'ArgumentHttpEditorialEditor';
+}
 if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// Keep the real browser moves separate from the HTTP rename rate limit.
 	$userNames[] = 'ArgumentHttpBrowserEditor';
