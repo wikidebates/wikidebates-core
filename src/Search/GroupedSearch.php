@@ -36,10 +36,17 @@ final class GroupedSearch {
 			$profile?->finish( 'cirrus.text', $started );
 		}
 		$profile?->count( 'lexical.received', count( $titles ) );
-		$items = [];
+		$records = [];
 		foreach ( $titles as $title ) {
 			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-			if ( !$record || $classifier->classify( $record ) !== $group ) {
+			if ( $record ) {
+				$records[] = $record;
+			}
+		}
+		$classifier->prepare( $records );
+		$items = [];
+		foreach ( $records as $record ) {
+			if ( $classifier->classify( $record ) !== $group ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -64,10 +71,17 @@ final class GroupedSearch {
 			$profile?->finish( 'cirrus.completion', $started );
 		}
 		$profile?->count( 'lexical.received', count( $titles ) );
-		$items = [];
+		$records = [];
 		foreach ( $titles as $title ) {
 			$record = $title instanceof Title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-			if ( !$record || $classifier->classify( $record ) !== 'arguments' ) {
+			if ( $record ) {
+				$records[] = $record;
+			}
+		}
+		$classifier->prepare( $records );
+		$items = [];
+		foreach ( $records as $record ) {
+			if ( $classifier->classify( $record ) !== 'arguments' ) {
 				continue;
 			}
 			$items[$record['id']] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
@@ -79,21 +93,32 @@ final class GroupedSearch {
 	/** At most 30 candidates, with shared per-request verification and original source ranks. */
 	private static function verifyDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
 		array $config, array $results, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
-		$verified = [];
+		$records = [];
+		foreach ( NativeSearchRanking::DEBATE_MODES as $mode ) {
+			foreach ( $results[$mode] as $candidate ) {
+				$id = $candidate['page_id'];
+				if ( array_key_exists( $id, $records ) ) {
+					continue;
+				}
+				$title = Title::newFromText( $candidate['title'], NS_MAIN );
+				$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
+				$records[$id] = $record && $record['id'] === $id &&
+					$record['revision'] === $candidate['revision_id'] && $record['title']->getText() === $candidate['title']
+					? $record : null;
+			}
+		}
+		$classifier->prepare( array_filter( $records ) );
 		$classified = [];
+		foreach ( $records as $id => $record ) {
+			$classified[$id] = $record && $classifier->classify( $record ) === 'debates'
+				? [ 'page_id' => $id, 'title' => $record['title']->getText(), 'url' => $record['title']->getLocalURL() ]
+				: null;
+		}
+		$verified = [];
 		foreach ( NativeSearchRanking::DEBATE_MODES as $mode ) {
 			$verified[$mode] = [];
 			foreach ( $results[$mode] as $offset => $candidate ) {
 				$id = $candidate['page_id'];
-				if ( !array_key_exists( $id, $classified ) ) {
-					$title = Title::newFromText( $candidate['title'], NS_MAIN );
-					$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-					$classified[$id] = $record && $record['id'] === $id &&
-						$record['revision'] === $candidate['revision_id'] && $record['title']->getText() === $candidate['title'] &&
-						$classifier->classify( $record ) === 'debates'
-						? [ 'page_id' => $id, 'title' => $record['title']->getText(), 'url' => $record['title']->getLocalURL() ]
-						: null;
-				}
 				if ( $classified[$id] !== null ) {
 					$verified[$mode][] = $classified[$id] + [ 'score' => $candidate['score'], 'rank' => $offset + 1 ];
 				}
@@ -105,15 +130,22 @@ final class GroupedSearch {
 	/** The existing argument snapshot contains titles, not revision-specific metadata. */
 	private static function verifyArguments( MediaWikiServices $services, IContextSource $context, $anonymous,
 		array $config, array $items, array &$checked, ?SearchProfile $profile, SearchPageClassifier $classifier ): array {
-		$result = [];
+		$records = [];
 		foreach ( $items as $offset => $candidate ) {
 			$title = Title::newFromText( $candidate['title'], NS_MAIN );
 			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
-			if ( !$record || $record['id'] !== $candidate['page_id'] ||
-				$record['title']->getText() !== $candidate['title'] ||
-				$classifier->classify( $record ) !== 'arguments' ) {
+			if ( $record && $record['id'] === $candidate['page_id'] &&
+				$record['title']->getText() === $candidate['title'] ) {
+				$records[$offset] = $record;
+			}
+		}
+		$classifier->prepare( $records );
+		$result = [];
+		foreach ( $records as $offset => $record ) {
+			if ( $classifier->classify( $record ) !== 'arguments' ) {
 				continue;
 			}
+			$candidate = $items[$offset];
 			$result[] = [ 'page_id' => $record['id'], 'title' => $record['title']->getText(),
 				'url' => $record['title']->getLocalURL(), 'score' => $candidate['score'], 'rank' => $offset + 1 ];
 		}
