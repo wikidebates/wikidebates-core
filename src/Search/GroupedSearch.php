@@ -161,7 +161,7 @@ final class GroupedSearch {
 	 */
 	public static function find( IContextSource $context, string $query, int $limit = 5,
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
-		?callable $argumentAudit = null, bool $experimentalArguments = false ): array {
+		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
 		}
@@ -181,6 +181,8 @@ final class GroupedSearch {
 		$lexical = [];
 		$audit = null;
 		$verifiedArguments = [];
+		$verifiedDebates = [];
+		$debateReceived = 0;
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
 			$native = $relaxed = [];
@@ -232,6 +234,8 @@ final class GroupedSearch {
 			if ( $use['debates'] && $semanticStatus === 'ok' ) {
 				try {
 					$verified = self::verifyDebates( $services, $context, $anonymous, $config, $debates, $checked );
+					$verifiedDebates = $verified;
+					$debateReceived = array_sum( array_map( 'count', $debates ) );
 					$groups['debates'] = NativeSearchRanking::rankDebates( $query, $lang,
 						$lexical['debates']['native'], $lexical['debates']['relaxed'], $verified, $limit );
 				} catch ( \Throwable ) {
@@ -300,6 +304,16 @@ final class GroupedSearch {
 				];
 			}
 			$argumentAudit( $diagnostic );
+		}
+		if ( $debateAudit !== null ) {
+			$debateAudit( [
+				'status' => $semanticStatus,
+				'lexical_complete' => $lexical['debates']['complete'],
+				'native' => $lexical['debates']['native'],
+				'relaxed' => $lexical['debates']['relaxed'],
+				'semantic' => $semanticStatus === 'ok' ? $verifiedDebates : [],
+				'semantic_received' => $debateReceived,
+			] );
 		}
 		return [ 'status' => $complete ? 'ok' : 'partial', 'semantic_status' => $semanticStatus,
 			'argument_semantic_status' => $argumentStatus ] + $groups;
