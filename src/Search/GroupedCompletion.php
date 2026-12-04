@@ -71,14 +71,13 @@ final class GroupedCompletion {
 	 * candidate; the canonical page and any alias must still be public/current.
 	 * Reuse the caller's per-request reads and classification cache when supplied.
 	 */
-	public static function findDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
-		array $config, string $language, string $query, int $limit, array &$checked,
-		?SearchProfile $profile = null, ?SearchPageClassifier $classifier = null ): array {
+	public static function appendDebates( MediaWikiServices $services, IContextSource $context, $anonymous,
+		array $config, string $language, string $query, int $limit, array &$checked, array &$groups,
+		?SearchProfile $profile = null, ?SearchPageClassifier $classifier = null ): void {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 || $limit > 10 ||
 			!DebateCompletion::supports( $query ) ) {
-			return [];
+			return;
 		}
-		$groups = [ 'debates' => [] ];
 		foreach ( DebateCompletion::rank( $query, self::catalog( $services, $language ) ) as $candidate ) {
 			if ( count( $groups['debates'] ) >= $limit ) {
 				break;
@@ -86,7 +85,11 @@ final class GroupedCompletion {
 			$title = Title::newFromText( $candidate['title'], NS_MAIN );
 			$record = $title ? PublicSearchPage::read( $services, $context, $anonymous, $title, $checked, $profile ) : null;
 			if ( !$record || $record['id'] !== $candidate['page_id'] ||
-				isset( $groups['debates'][$record['id']] ) || ( $classifier !== null ? $classifier->classify( $record ) : PublicSearchPage::classify( $record, $config ) ) !== 'debates' ) {
+				isset( $groups['debates'][$record['id']] ) ) {
+				continue;
+			}
+			$type = $classifier !== null ? $classifier->classify( $record ) : PublicSearchPage::classify( $record, $config );
+			if ( $type !== 'debates' ) {
 				continue;
 			}
 			if ( isset( $candidate['alias'] ) ) {
@@ -100,7 +103,6 @@ final class GroupedCompletion {
 			}
 			self::add( $groups, 'debates', $record, $limit );
 		}
-		return array_values( $groups['debates'] );
 	}
 
 	/** The explicit API and CLI use this service; it never hooks native traffic. */
@@ -116,9 +118,7 @@ final class GroupedCompletion {
 		$checked = [];
 		$complete = true;
 		try {
-			foreach ( self::findDebates( $services, $context, $anonymous, $config, $language, $query, $limit, $checked ) as $item ) {
-				$groups['debates'][$item['page_id']] = $item;
-			}
+			self::appendDebates( $services, $context, $anonymous, $config, $language, $query, $limit, $checked, $groups );
 		} catch ( \Throwable $e ) {
 			$complete = false;
 		}
