@@ -574,7 +574,7 @@ namespace {
 		check( $stage['ms'] >= 0, 'Nonnegative monotonic stage duration' );
 	}
 	// All experimental classification modes preserve the verified result and source calls.
-	foreach ( [ 'fast', 'fast-memo' ] as $mode ) {
+	foreach ( [ 'reference', 'fast', 'fast-memo' ] as $mode ) {
 		$services->textCalls = [];
 		$client->calls = [];
 		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
@@ -593,8 +593,64 @@ namespace {
 		$cacheHits = $optimizedCounters['page.classification_cache_hit'] ?? 0;
 		same( $optimizedStages['page.classify']['calls'], $optimizedCounters['page.classification_executed'] + $cacheHits,
 			'Count actual parses separately from classification cache hits' );
-		check( $mode === 'fast' ? $cacheHits === 0 : $cacheHits > 0, 'Only memoized mode reuses classification' );
+		check( $mode === 'fast-memo' ? $cacheHits > 0 : $cacheHits === 0, 'Only memoized mode reuses classification' );
 	}
+
+	// Source replay receives exactly the already verified V2 evidence.
+	$services->textCalls = [];
+	$client->calls = [];
+	$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+	$sources = null;
+	$audited = GroupedSearch::find( $context, $q, 5, $client, true, true, null, true, null, $profile,
+		'fast-memo', static function ( array $data ) use ( &$sources ) { $sources = $data; } );
+	same( $plain, $audited, 'Source observer leaves search result unchanged' );
+	same( $plainTextCalls, $services->textCalls, 'Source observer adds no lexical calls' );
+	same( $plainSocketCalls, $client->calls, 'Source observer adds no semantic calls' );
+	same( [ 'debates', 'arguments' ], array_keys( $sources ), 'Both source groups captured' );
+	same( 2, count( $sources['arguments']['semantic'] ), 'Only verified semantic argument rows' );
+	same( 3, array_sum( array_map( 'count', $sources['debates']['semantic'] ) ), 'Only verified semantic debate rows' );
+	$study = \MediaWiki\Extension\Wikidebates\Search\SearchRelaxationStudy::class;
+	$replayStages = $profile->snapshot()['stages'];
+	$replayed = $study::replay( $q, 'fr', $sources, $replayStages, 'reference' );
+	same( $plain['debates'], $replayed['debates'], 'Reference replay reproduces debate ranking' );
+	same( $plain['arguments'], $replayed['arguments'], 'Reference replay reproduces V2 argument ranking' );
+	foreach ( $study::MODES as $mode ) {
+		$replayed = $study::replay( $q, 'fr', $sources, $replayStages, $mode );
+		same( true, $replayed['comparable'], 'Empty relaxed sources do not change eligibility' );
+		same( $plain['debates'], $replayed['debates'], 'Empty relaxed source contributes no debate evidence' );
+		same( $plain['arguments'], $replayed['arguments'], 'Empty relaxed source contributes no argument evidence' );
+	}
+
+	// Omitting an exact title changes whether E5 is needed: do not fake a replay.
+	$replayQuery = 'énergie nucléaire';
+	$replaySources = [
+		'debates' => [
+			'native' => [], 'relaxed' => [ $entry( 81, $replayQuery ) ], 'complete' => true,
+			'semantic' => [], 'semantic_status' => 'skipped',
+		],
+		'arguments' => [
+			'native' => [], 'relaxed' => [], 'complete' => true, 'semantic' => [],
+			'semantic_status' => 'ok', 'completion' => [],
+		],
+	];
+	$syntheticStages = [ 'lexical.debates.relaxed' => [ 'calls' => 1, 'ms' => 12.5 ] ];
+	$replayed = $study::replay( $replayQuery, 'fr', $replaySources, $syntheticStages, 'no-relaxed-debates' );
+	same( false, $replayed['comparable'], 'Removed exact title requires fresh semantic evidence' );
+	same( [ 'debates' ], $replayed['changed_eligibility'], 'Report group with changed eligibility' );
+	same( [], $study::replay( $replayQuery, 'fr', $replaySources, $syntheticStages, 'empty-native' )['omitted_groups'],
+		'Keep relaxation if no native result in empty-native policy' );
+	$replaySources['debates']['relaxed'] = [ $entry( 82, 'Faut-il utiliser énergie nucléaire ?' ) ];
+	$replaySources['debates']['semantic_status'] = 'ok';
+	$replayed = $study::replay( $replayQuery, 'fr', $replaySources, $syntheticStages, 'reference' );
+	same( [ 82 ], array_column( $replayed['debates'], 'page_id' ), 'Relaxed title evidence is admitted by reference' );
+	$replayed = $study::replay( $replayQuery, 'fr', $replaySources, $syntheticStages, 'no-relaxed' );
+	same( [], $replayed['debates'], 'Replay detects lost results rather than assuming equivalence' );
+	same( 12.5, $replayed['gross_removed_ms'], 'Count measured omitted stage exactly once' );
+	$replaySources['debates']['native'] = [ $entry( 83, 'Un autre débat' ) ];
+	$replayed = $study::replay( $replayQuery, 'fr', $replaySources, $syntheticStages, 'empty-native' );
+	same( [ 'debates' ], $replayed['omitted_groups'], 'Skip relaxation only when a verified native hit exists' );
+	same( [ 83 ], array_column( $replayed['debates'], 'page_id' ), 'Retain native result after omitting relaxation' );
+	echo "OK: verified source replay, semantic eligibility, exact-title guard and relaxed evidence loss\n";
 
 	// Memoization includes negative classifications and is isolated by revision and request.
 	$config = [ 'debateTemplate' => 'Débat', 'argumentTemplate' => 'Argument' ];
