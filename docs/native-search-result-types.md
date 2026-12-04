@@ -2,8 +2,9 @@
 
 ## Scope and compatibility
 
-This first stage adds an opt-in CirrusSearch field, `wikidebates_type`.
-It deliberately does not enable filters, result labels or change ranking.
+This draft adds an opt-in CirrusSearch field, `wikidebates_type`, and an
+independently gated filter adapter. Neither is enabled by default; result
+labels and navigation are still to be implemented.
 The Farm currently pins CirrusSearch
 `3175dbb503462f4fb725dcf3cbaccc4ad6d3afe2` and uses MediaWiki 1.43.
 
@@ -39,15 +40,49 @@ documents may lack the new field; a migration must handle these caches
 and verify coverage after reindexing. A mapping update alone is insufficient.
 Do not clear unrelated caches or run a production reindex automatically.
 
+## Filter adapter (stage 2)
+
+The pinned CirrusSearch exposes immutable SearchQuery objects at the
+protected searchTextReal entry point. The adapter adds a native contextual
+term filter before the backend request, without modifying parsed text or
+rebuilding the search engine's ranking. It copies all query properties;
+CirrusSearch's forRewrittenQuery already preserves contextual filters.
+
+Do not change the default wgSearchType from CirrusSearch: its near-match
+and namespace-prefix hooks test that value literally. Instead, use a
+separate registered SearchMappings backend. On a disposable test wiki only,
+after the mapping and index are prepared, the adapter can be tested using:
+
+```php
+$wgSearchTypeAlternatives[] = 'WikidebatesTypedCirrusSearch';
+$wgWikidebatesNativeSearchTypeIndexEnabled = true;
+$wgWikidebatesNativeSearchTypeFiltersEnabled = true;
+```
+
+A filtered Special:Search URL includes both srbackend and wdtype, e.g.
+`srbackend=WikidebatesTypedCirrusSearch&wdtype=debate`.
+Only SpecialSearchSetupEngine configures the filter on that specific
+engine object. Grouped search, autocomplete and native go navigation
+retain their original backend. The ordinary native query is returned
+unchanged when there is no recognized filter. The Other filter matches
+only explicit other values, not missing/unknown fields.
+
+CirrusSearch deliberately treats all contextual filters as host-wiki-only;
+cross-wiki result searches remain unchanged on All and are not part of the
+filtered local list. This needs explicit verification in the integration lab.
+
+The native pagination and did-you-mean links carry wdtype via
+SpecialSearch::setExtraParam. The existing hybrid panel is only filtered
+at presentation time and is skipped for other. Advanced and profile forms
+still need navigation integration.
+
 ## Remaining stages
 
-- Extract the field for the native Special:Search engine only, using
-  `CirrusSearch::EXTRA_FIELDS_TO_EXTRACT` and result extension data.
-- Apply a filter before pagination and scoring, with the existing
-  namespaces and query syntax intact. Validate query rewrite, redirect
-  results, exact navigation, advanced search forms and interwiki handling.
-- Add native labels and filter navigation, and preserve the hybrid panel's
-  existing eligibility and verified ranking.
+- Render the extracted field from native result extension data as labels.
+- Validate the contextual filter before pagination and scoring, with
+  namespaces and syntax intact, including query rewrite, redirect results,
+  exact navigation, advanced search forms and interwiki handling.
+- Add filter navigation and preserve the selection in form and profile links.
 - Extend the real HTTP/browser suite for Vector and Minerva, FR and EN;
   add tests against real CirrusSearch, not only MediaWiki's fallback engine.
   Verify mapping, data updates, all-result coverage, pagination and

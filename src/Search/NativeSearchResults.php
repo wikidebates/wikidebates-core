@@ -39,6 +39,14 @@ final class NativeSearchResults {
 	public static function eligibleRequest( SpecialSearch $special, string $term ): bool {
 		$request = $special->getRequest();
 		$params = $request->getValues();
+		$type = NativeSearchTypeHooks::activeFilter( $special );
+		if ( $type === IndexedSearchType::OTHER ) {
+			return false;
+		}
+		if ( $type !== null && ( $params['srbackend'] ?? null ) === TypedCirrusSearch::BACKEND &&
+			( $params['wdtype'] ?? null ) === $type ) {
+			unset( $params['srbackend'], $params['wdtype'] );
+		}
 		$profile = $special->getProfile();
 		$defaults = $profile === 'advanced' && !array_key_exists( 'profile', $params )
 			? MediaWikiServices::getInstance()->getSearchEngineConfig()->defaultNamespaces()
@@ -72,12 +80,18 @@ final class NativeSearchResults {
 				$argumentsEnabled, $debatesEnabled, null, $rankingV2,
 				debateRelaxation: $rankingV2 ? 'deferred' : 'reference', debatePrefix: $rankingV2,
 				debateFocus: $rankingV2 );
-			if ( $result['status'] !== 'ok' || ( !$result['debates'] && !$result['arguments'] ) ) {
+			$groups = match ( NativeSearchTypeHooks::activeFilter( $special ) ) {
+				IndexedSearchType::DEBATE => [ 'debates' ],
+				IndexedSearchType::ARGUMENT => [ 'arguments' ],
+				default => [ 'debates', 'arguments' ],
+			};
+			if ( $result['status'] !== 'ok' ||
+				!array_filter( array_intersect_key( $result, array_flip( $groups ) ) ) ) {
 				return;
 			}
 			$html = Html::element( 'h2', [ 'id' => 'wk-native-search-heading' ],
 				$special->msg( 'wikidebates-native-search-selection' )->text() );
-			foreach ( [ 'debates', 'arguments' ] as $group ) {
+			foreach ( $groups as $group ) {
 				if ( !$result[$group] ) {
 					continue;
 				}

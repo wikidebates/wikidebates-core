@@ -20,7 +20,13 @@
 		"MediaWiki\\Extension\\WikidebatesLuaArchive\\": "lua-archive/src/"
 	},
 	"callback": "MediaWiki\\Extension\\Wikidebates\\Registration::onRegistration",
+	"SearchMappings": {
+		"WikidebatesTypedCirrusSearch": {
+			"class": "MediaWiki\\Extension\\Wikidebates\\Search\\TypedCirrusSearch"
+		}
+	},
 	"Hooks": {
+		"SpecialSearchSetupEngine": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchSetupEngine",
 		"SearchIndexFields": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchIndexFields",
 		"SearchDataForIndex2": "MediaWiki\\Extension\\Wikidebates\\Search\\IndexedSearchType::onSearchDataForIndex2",
 		"SpecialSearchResultsAppend": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchResults::onSpecialSearchResultsAppend",
@@ -757,6 +763,10 @@
 		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
+		},
+		"WikidebatesNativeSearchTypeFiltersEnabled": {
+			"value": false,
+			"description": "Enable the optional native Special:Search type filter adapter after verifying complete CirrusSearch index coverage. Requires the index flag and the explicitly configured alternative backend."
 		},
 		"WikidebatesNativeSearchTypeIndexEnabled": {
 			"value": false,
