@@ -780,6 +780,94 @@ namespace {
 	same( 1, $deferred['profile']['counters']['errors.lexical'], 'Failed rescue counted' );
 	echo "OK: deferred debate relaxation, argument isolation, semantic failure rescue and exact titles\n";
 
+	// Optional full-search prefix rescue shares the verified autocomplete catalogue.
+	$services->catalogFailure = false;
+	$services->resetCache();
+	$prefixHidden = $add( 601, 'Nucléaire invisible', '{{Débat}}', null, 1 );
+	$prefixDenied = $add( 602, 'Nucléaire Refusé', '{{Débat}}' );
+	$services->catalogRows[] = (object)[ 'page_id' => 601, 'page_title' => $prefixHidden->getDBkey() ];
+	$services->catalogRows[] = (object)[ 'page_id' => 602, 'page_title' => $prefixDenied->getDBkey() ];
+	$services->native = [ $arg ];
+	$client->nativeResponse = [ 'status' => 'ok', 'candidates' => $argRows, 'debate_status' => 'ok',
+		'results' => array_fill_keys( $modes, [] ) ];
+	$client->response = [ 'status' => 'ok', 'results' => array_fill_keys( $modes, [] ) ];
+	$client->argumentResponse = [ 'status' => 'ok', 'candidates' => $argRows ];
+	$preparePrefix = static function ( string $term ) use ( $services, $arg ): void {
+		$services->textResults = [
+			$term . ' incategory:"Débats"' => [],
+			$term . ' incategory:"Arguments"' => [ $arg ],
+		];
+		$relaxed = NativeSearchRanking::relaxedTerm( $term, 'fr' );
+		if ( $relaxed !== null ) {
+			$services->textResults[$relaxed . ' incategory:"Débats"'] = [];
+			$services->textResults[$relaxed . ' incategory:"Arguments"'] = [];
+		}
+	};
+	$runPrefix = static function ( string $term, bool $enabled ) use ( $context, $services, $client ): array {
+		$services->textCalls = [];
+		$client->calls = [];
+		$profile = new \MediaWiki\Extension\Wikidebates\Search\SearchProfile();
+		$sources = null;
+		$result = GroupedSearch::find( $context, $term, 5, $client, true, true, null, true, null, $profile,
+			'fast-memo', static function ( array $data ) use ( &$sources ) { $sources = $data; }, 'deferred', $enabled );
+		return [
+			'result' => $result, 'profile' => $profile->snapshot(), 'sources' => $sources,
+			'text' => $services->textCalls, 'socket' => $client->calls,
+		];
+	};
+	foreach ( [ 'nucl', 'ENERGIE nucl', 'atom' ] as $term ) {
+		$preparePrefix( $term );
+		$reference = $runPrefix( $term, false );
+		$candidate = $runPrefix( $term, true );
+		same( [], $reference['result']['debates'], 'Fixture has no native or semantic debate result' );
+		same( [ 1 ], array_column( $candidate['result']['debates'], 'page_id' ), 'Strict prefix or current alias recovers only public debate' );
+		$expected = $reference['result'];
+		$expected['debates'] = $candidate['result']['debates'];
+		same( $expected, $candidate['result'], 'Rescue changes only empty debate group' );
+		same( $reference['sources']['arguments'], $candidate['sources']['arguments'], 'Argument sources unchanged' );
+		same( $candidate['result']['debates'], $candidate['sources']['debates']['prefix'], 'Only verified prefix evidence recorded' );
+		same( $reference['text'], $candidate['text'], 'No added text search' );
+		same( $reference['socket'], $candidate['socket'], 'No added inference' );
+		same( 1, $candidate['profile']['counters']['prefix.recovered'], 'Record prefix rescue' );
+	}
+	foreach ( [ 'fissi', 'qzxvbn introuvable' ] as $term ) {
+		$preparePrefix( $term );
+		$reference = $runPrefix( $term, false );
+		$candidate = $runPrefix( $term, true );
+		same( $reference['result'], $candidate['result'], 'Stale alias and unrelated prefixes cannot enter' );
+		same( 1, $candidate['profile']['counters']['prefix.attempted'], 'Eligible prefix lookup attempted' );
+	}
+	$preparePrefix( 'nucl' );
+	$services->textResults['nucl incategory:"Débats"'] = [ $debate ];
+	$reference = $runPrefix( 'nucl', false );
+	$before = $services->dbReads;
+	$candidate = $runPrefix( 'nucl', true );
+	same( $reference['result'], $candidate['result'], 'Nonempty debate group is never reordered or extended' );
+	same( $before, $services->dbReads, 'No catalogue access when a debate already exists' );
+	check( !isset( $candidate['profile']['counters']['prefix.attempted'] ), 'No rescue for nonempty debate group' );
+
+	foreach ( [ 'ONU', 'Faut-il utiliser l’énergie nucléaire ?' ] as $term ) {
+		$preparePrefix( $term );
+		$reference = $runPrefix( $term, false );
+		$candidate = $runPrefix( $term, true );
+		same( $reference['result'], $candidate['result'], 'Short acronyms and questions keep reference policy' );
+		check( !isset( $candidate['profile']['counters']['prefix.attempted'] ), 'Unsupported prefix shape skips catalogue' );
+	}
+	$preparePrefix( 'nucl' );
+	$services->catalogFailure = true;
+	$services->resetCache();
+	$reference = $runPrefix( 'nucl', false );
+	$candidate = $runPrefix( 'nucl', true );
+	same( $reference['result'], $candidate['result'], 'Optional catalogue failure retains result and status' );
+	same( 1, $candidate['profile']['counters']['errors.debate_prefix'], 'Optional failure recorded' );
+	$services->catalogFailure = false;
+	$services->resetCache();
+	unset( $services->textResults['nucl incategory:"Débats"'] );
+	$candidate = $runPrefix( 'nucl', true );
+	same( 'partial', $candidate['result']['status'], 'Partial lexical result not concealed' );
+	check( !isset( $candidate['profile']['counters']['prefix.attempted'] ), 'No rescue for partial retrieval' );
+	echo "OK: strict debate prefix rescue, current aliases, permissions, no extra inference or CirrusSearch\n";
+
 	// New ranking remains explicitly opt-in for web requests.
 	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
 	foreach ( [ 'WikidebatesNativeSearchArgumentRankingV2Enabled', 'WikidebatesNativeSearchResultsEnabled',
