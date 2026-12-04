@@ -175,9 +175,13 @@ final class GroupedSearch {
 	public static function find( IContextSource $context, string $query, int $limit = 5,
 		?SemanticSearchClient $semanticClient = null, bool $semanticArguments = false, bool $semanticDebates = true,
 		?callable $argumentAudit = null, bool $experimentalArguments = false, ?callable $debateAudit = null,
-		?SearchProfile $profile = null, string $classificationMode = 'reference' ): array {
+		?SearchProfile $profile = null, string $classificationMode = 'fast-memo',
+		?callable $sourceAudit = null ): array {
 		if ( $experimentalArguments && $argumentAudit !== null ) {
 			throw new \InvalidArgumentException( 'V1 audit and V2 ranking must be run separately.' );
+		}
+		if ( $sourceAudit !== null && !$experimentalArguments ) {
+			throw new \InvalidArgumentException( 'Source replay requires V2 ranking.' );
 		}
 		$groups = [ 'debates' => [], 'arguments' => [] ];
 		$semanticStatus = $semanticClient === null || !$semanticDebates ? 'disabled' : 'skipped';
@@ -197,6 +201,7 @@ final class GroupedSearch {
 		$audit = null;
 		$verifiedArguments = [];
 		$verifiedDebates = [];
+		$completion = [];
 		$debateReceived = 0;
 		$relaxedTerm = NativeSearchRanking::relaxedTerm( $query, $lang );
 		foreach ( [ 'debates' => $lang === 'fr' ? 'Débats' : 'Debates', 'arguments' => 'Arguments' ] as $group => $category ) {
@@ -333,7 +338,6 @@ final class GroupedSearch {
 			}
 		}
 		if ( $experimentalArguments && $lexical['arguments']['complete'] ) {
-			$completion = [];
 			if ( NativeSearchRanking::supportsArgumentCompletion( $query ) ) {
 				try {
 					$started = $profile?->start();
@@ -387,6 +391,21 @@ final class GroupedSearch {
 				'relaxed' => $lexical['debates']['relaxed'],
 				'semantic' => $semanticStatus === 'ok' ? $verifiedDebates : [],
 				'semantic_received' => $debateReceived,
+			] );
+		}
+		// CLI-only replay evidence. All rows have passed the ordinary verification
+		// boundary, and callers cannot use the observer to change this result.
+		if ( $sourceAudit !== null ) {
+			$sourceAudit( [
+				'debates' => $lexical['debates'] + [
+					'semantic' => $semanticStatus === 'ok' ? $verifiedDebates : [],
+					'semantic_status' => $semanticStatus,
+				],
+				'arguments' => $lexical['arguments'] + [
+					'semantic' => $argumentStatus === 'ok' ? $verifiedArguments : [],
+					'semantic_status' => $argumentStatus,
+					'completion' => $completion,
+				],
 			] );
 		}
 		$profile?->count( 'page.checked_unique', count( $checked ) );
