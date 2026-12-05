@@ -32,6 +32,7 @@
 	"wikidebates-common-text-keywords-label-text": "<b>Keywords</b>: ",
 	"wikidebates-common-text-rename-link-label": "rename",
 	"wikidebates-common-text-list-conjunction-text": " and ",
+	"wikidebates-common-text-quoted-text": "“$1”",
 	"wikidebates-debate-progress-draft": "Draft",
 	"wikidebates-debate-progress-building": "Debate under construction",
 	"wikidebates-debate-progress-constructed": "Constructed debate",

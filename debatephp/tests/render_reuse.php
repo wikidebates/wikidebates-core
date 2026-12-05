@@ -232,4 +232,20 @@ foreach (['fr' => ['« ', ' »'], 'en' => ['“', '”']] as $language => [$open
 		}
 	}
 }
+// Both actual renderers must use the localized context message, not PHP literals.
+foreach ([ArgumentRenderer::class, \MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
+	$context = new class(['title' => 'Custom quotation wrapper', 'smw' => false, 'args' => [
+		'lang' => 'en', 'bibliography' => 'Author⟬Article⟬Work⟭'
+	]]) extends ArgumentTestContext {
+		public function message(string $domain, string $lang, string $key, ...$args): string {
+			if ($domain === 'Common.text' && $key === 'quoted_text') {
+				return '[[CUSTOM-START]]' . $args[0] . '[[CUSTOM-END]]';
+			}
+			return parent::message($domain, $lang, $key, ...$args);
+		}
+	};
+	$html = (new $class($context))->render();
+	check(str_contains($html, '[[CUSTOM-START]]Article[[CUSTOM-END]]'), 'Renderer honors shared localized quotation message');
+	$checks++;
+}
 echo "$checks renderer reuse assertions: language changes, text changes, side effects and cache lifetimes\n";

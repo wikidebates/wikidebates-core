@@ -32,6 +32,7 @@
 	"wikidebates-common-text-keywords-label-text": "Rendering message for Common.text.keywords_label_text. Keep wikitext/HTML structure. ",
 	"wikidebates-common-text-rename-link-label": "Rendering message for Common.text.rename_link_label. Keep wikitext/HTML structure. ",
 	"wikidebates-common-text-list-conjunction-text": "Rendering message for Common.text.list_conjunction_text. Keep wikitext/HTML structure. ",
+	"wikidebates-common-text-quoted-text": "Quotation marks around visible text in the content language. $1 is the unmodified article title (possibly a wikitext external link), quoted passage or displayed value. Preserve the placeholder and use the language's quotation marks and spacing.",
 	"wikidebates-debate-progress-draft": "Rendering message for Debate.progress.draft. Keep wikitext/HTML structure. ",
 	"wikidebates-debate-progress-building": "Rendering message for Debate.progress.building. Keep wikitext/HTML structure. ",
 	"wikidebates-debate-progress-constructed": "Rendering message for Debate.progress.constructed. Keep wikitext/HTML structure. ",
