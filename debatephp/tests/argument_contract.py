@@ -51,15 +51,26 @@ def verify(php):
 	assert retirement['format'] == 1 and retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
 	changes = retirement['argument_set']
 	assert len(changes) == 86 and set(changes) <= seen
+	quotation = json.loads(SNAPSHOT.with_name('quotation-typography-contract.json').read_text(encoding='utf-8'))
+	assert quotation['format'] == 1
+	quote_fields = quotation['argument_fields']
+	assert set(quote_fields) <= seen
+	differences = {}
 	for entry, row in zip(entries, actual, strict=True):
 		expected = dict(entry['expected'])
 		if entry['case']['name'] in changes:
 			expected['set'] = changes[entry['case']['name']]
+		name = entry['case']['name']
+		for field, (old, new) in quote_fields.get(name, {}).items():
+			assert field in {'text', 'preprocess', 'variables'} and expected[field] == old
+			expected[field] = new
 		result = row[0]
 		got = fingerprint({'text': result['text'], 'effects': result['frozen_effects']})
 		if got != expected:
-			diffs = sorted(key for key in got if got[key] != expected.get(key))
-			raise ValueError(entry['case']['name'] + ': changed output/effects: ' + ', '.join(diffs))
+			differences[name] = {key: [expected.get(key), got[key]] for key in got if got[key] != expected.get(key)}
+	if differences:
+		print('ARGUMENT_CONTRACT_DIFF ' + json.dumps(differences, ensure_ascii=False, sort_keys=True))
+		raise ValueError('Changed output/effects in ' + ', '.join(differences))
 	print(f'PASS: {len(corpus)} frozen Argument cases; HTML/JSON-LD, preprocessing, SMW reads/writes, SEO and variables')
 
 
