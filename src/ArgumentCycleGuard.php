@@ -45,6 +45,57 @@ final class ArgumentCycleGuard {
 		return $root !== null && $root['name'] === $config['argumentTemplate'];
 	}
 
+	/** A title can be encountered through several independent redirect chains. */
+	private static function observe( array &$observed, string $key, ?array $identity ): bool {
+		$key = 't:' . $key;
+		if ( array_key_exists( $key, $observed ) ) {
+			return $observed[$key] === $identity;
+		}
+		$observed[$key] = $identity;
+		return true;
+	}
+
+	/**
+	 * Recheck the public identities consulted during a successful traversal
+	 * in one primary read. This also covers intermediate redirects and
+	 * previously missing terminals, not only the argument revisions.
+	 * This is a drift check, not a transactional graph lock: it cannot
+	 * rule out later changes or a database transaction's older snapshot.
+	 */
+	private static function observationsMatch( array $observed ): bool {
+		if ( !$observed ) {
+			return true;
+		}
+		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+		$rows = $db->newSelectQueryBuilder()
+			->select( [ 'page_title', 'page_id', 'page_latest', 'rev_deleted' ] )
+			->from( 'page' )
+			->leftJoin( 'revision', null, [ 'rev_id = page_latest', 'rev_page = page_id' ] )
+			->where( [
+				'page_namespace' => NS_MAIN,
+				'page_title' => array_map( static fn( string $key ): string => substr( $key, 2 ),
+					array_keys( $observed ) ),
+			] )
+			->caller( __METHOD__ )->fetchResultSet();
+		foreach ( $rows as $row ) {
+			$key = 't:' . $row->page_title;
+			if ( ( $observed[$key] ?? null ) !== [
+				'id' => (int)$row->page_id, 'revision' => (int)$row->page_latest,
+			] || $row->rev_deleted === null || (int)$row->rev_deleted !== 0 ) {
+				return false;
+			}
+			unset( $observed[$key] );
+		}
+		// Missing observations must still be missing; any remaining
+		// existing observation means a title or page identity disappeared.
+		foreach ( $observed as $identity ) {
+			if ( $identity !== null ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Read-only reachability test for the effective proposed graph. Both roles
 	 * share one graph: changing a justification into an objection does not add
@@ -71,8 +122,9 @@ final class ArgumentCycleGuard {
 		}
 
 		$resolved = [];
+		$observed = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$edges ): array {
+		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$observed, &$edges ): array {
 			if ( ++$edges > self::MAX_EDGES ) {
 				return [ 'status' => 'budget' ];
 			}
@@ -88,9 +140,21 @@ final class ArgumentCycleGuard {
 				// Request the public trace contract: restricted revisions or
 				// redirects must not be used to establish a safe graph.
 				$trace = [];
-				$resolved[$key] = ArgumentCandidates::resolveArgument(
+				$item = ArgumentCandidates::resolveArgument(
 					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
 				);
+				foreach ( $trace as $step ) {
+					if ( !self::observe( $observed, $step['title'], [
+						'id' => $step['id'], 'revision' => $step['revision'],
+					] ) ) {
+						return [ 'status' => 'changed' ];
+					}
+				}
+				if ( $item['status'] === 'missing' &&
+					!self::observe( $observed, $item['title']->getDBkey(), null ) ) {
+					return [ 'status' => 'changed' ];
+				}
+				$resolved[$key] = $item;
 			}
 			return $resolved[$key];
 		};
@@ -108,8 +172,8 @@ final class ArgumentCycleGuard {
 		$oldIdentities = [];
 		foreach ( $old as $name ) {
 			$item = $resolve( $name );
-			if ( $item['status'] === 'budget' ) {
-				return 'budget';
+			if ( in_array( $item['status'], [ 'budget', 'changed' ], true ) ) {
+				return $item['status'];
 			}
 			$key = $identity( $item );
 			if ( $key !== null ) {
@@ -130,7 +194,7 @@ final class ArgumentCycleGuard {
 			if ( $item['status'] === 'argument' ) {
 				$pending[] = $item;
 			} elseif ( $item['status'] !== 'missing' ) {
-				return $item['status'] === 'budget' ? 'budget' : 'unverified';
+				return in_array( $item['status'], [ 'budget', 'changed' ], true ) ? $item['status'] : 'unverified';
 			}
 		}
 
@@ -157,11 +221,11 @@ final class ArgumentCycleGuard {
 				if ( $child['status'] === 'argument' ) {
 					$pending[] = $child;
 				} elseif ( $child['status'] !== 'missing' ) {
-					return $child['status'] === 'budget' ? 'budget' : 'unverified';
+					return in_array( $child['status'], [ 'budget', 'changed' ], true ) ? $child['status'] : 'unverified';
 				}
 			}
 		}
-		return 'ok';
+		return self::observationsMatch( $observed ) ? 'ok' : 'changed';
 	}
 
 	/** Native EditPage runs this on the merged text, including PageForms and action=edit. */
