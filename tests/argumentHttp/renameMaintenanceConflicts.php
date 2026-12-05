@@ -117,7 +117,7 @@ foreach ( array_values( $config['types'] ) as $index => $role ) {
 	same( 'saved', $result['status'], 'Section summary fixture saved' );
 	$revision = $lookup->getRevisionById( $result['new_revision'], IDBAccessObject::READ_LATEST );
 	$expected = '/* ' . $sections[$index] . ' */ ' . ( $lang === 'fr' ?
-		"Page renommée : « $second »" : "Page renamed: “$second”" );
+		"Page renommée : « $second »" : "Page renamed: “{$second}”" );
 	same( $expected, $revision->getComment()->text, 'Exact localized section and deduplicated canonical title' );
 	same( str_replace( [ "|page=$alias\n", "|page=$secondAlias\n" ], "|page=$second\n", $source ),
 		$record( $name )['text'], 'Summary change preserves the source rewrite contract' );
