@@ -50,8 +50,8 @@ function wdArgumentHttpSettings( $settings ): void {
 			'exception' => $root . '/exceptions.log',
 			'error' => $root . '/exceptions.log',
 		],
-		'WikidebatesReadingFragments' => false,
-		'WikidebatesReadingCacheDirectory' => false,
+		'WikidebatesReadingFragments' => $semantic,
+		'WikidebatesReadingCacheDirectory' => $root . '/reading-cache',
 		'WikidebatesCachePreparationDirectory' => false,
 	] );
 	wfLoadSkin( 'Vector' );

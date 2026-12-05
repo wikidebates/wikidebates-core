@@ -14,6 +14,9 @@ if ( !mkdir( $root, 0700 ) ) {
 	throw new RuntimeException( 'Cannot create private HTTP laboratory' );
 }
 file_put_contents( $root . '/.disposable', 'argument-http' );
+if ( !mkdir( $root . '/reading-cache', 0700 ) ) {
+	throw new RuntimeException( 'Cannot initialize private reading-cache lab directory' );
+}
 putenv( 'WD_ARGUMENT_HTTP_ROOT=' . $root );
 putenv( 'WD_ARGUMENT_HTTP_LANGUAGE=' . $lang );
 putenv( 'MW_INSTALL_PATH=' . $install );

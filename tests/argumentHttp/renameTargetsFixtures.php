@@ -26,6 +26,8 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	fsSave( $debate, '{{' . $config['debateTemplate'] .
 		$field( 0, $block( 0, $parent, $parent ) . "\n" . $block( 0, $child, $child ) ) .
 		$field( 1, $block( 1, $child, $child ) . "\n" . $block( 1, $alias, $child ) ) . "\n}}" );
+	fsSave( $prefix . ' custom debate', '{{' . $config['debateTemplate'] .
+		$field( 0, $block( 0, $alias, 'Contextual title' ) ) . "\n}}" );
 	fsFlush();
 	// Finish the initial graph in dependency order, as in the existing
 	// semantic fixtures. These are fixture edits, BEFORE the experiment.
