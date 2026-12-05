@@ -44,10 +44,28 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		foreach ( [ 0, 1, 2 ] as $i ) {
 			$combined[$i] = $block( $new, $new );
 		}
+		$combined[3] = $block( $new, 'Titre personnalisé' );
+		$combined[9] = $block( $new, "''" . $old . "''" );
 		$combinedPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		$technical = $combined;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$technical[$i] = $block( $new, $old );
+		}
+		$technicalPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true, false );
+		same( $prefix . implode( "\n", $technical ) . "\n" . $outside, $technicalPlan['text'],
+			"$lang/$child technical-only rewrite preserves all labels" );
+		same( 0, $technicalPlan['labelsChanged'], "$lang/$child no editorial change" );
+		same( 5, $technicalPlan['targetsChanged'], "$lang/$child all unambiguous targets rewritten" );
+		same( 3, $combinedPlan['labelsChanged'], "$lang/$child only exact explicit labels rewritten" );
+		foreach ( [ "|$page=$old", "|$page=$old|$label= " ] as $raw ) {
+			$source = $prefix . '{{' . $child . $raw . '}}}}';
+			same( str_replace( "|$page=$old", "|$page=$new", $source ),
+				ArgumentTitleUpdate::plan( $source, $old, $new, $config, $matches, true, false )['text'],
+				"$lang/$child absent or empty displayed title stays absent or empty" );
+		}
 		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
 			"$lang/$child experimental combined update preserves all unrelated bytes" );
-		same( 3, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
+		same( 5, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
 		$warning = $config['childWarningsParam'];
 		$withWarning = $prefix . '{{' . $child . "\n|$page =  $old \n|$label = $old \n|$warning=Warning {{Other}}\n}}" . "\n}}";
 		$expectedWarning = str_replace( [ "  $old \n", "= $old \n" ], [ "  $new \n", "= $new \n" ], $withWarning );

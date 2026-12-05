@@ -361,7 +361,10 @@ try {
 			'No follow-up proposal for a customized label' );
 		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
-		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
+		$customAfter = revision( $parentDebate, $editor );
+		ensure( $customAfter['revid'] !== $customBefore['revid'] &&
+			$customAfter['text'] === str_replace( "|page=$customOld\n", "|page=$customNew\n", $customBefore['text'] ),
+			'Custom parent target updated automatically, explicit title unchanged' );
 		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment
@@ -755,13 +758,15 @@ try {
 	$aliasName = 'WD HTTP rename alias parent';
 	$exactBlock = "|page=$oldName\n|$labelField=$oldName\n";
 	$correctedBlock = "|page=$newName\n|$labelField=$newName\n";
-	ensure( $after[$debateName]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) &&
+	ensure( $after[$debateName]['text'] === str_replace( "|page=$oldName\n|$labelField=A contextual label\n",
+			"|page=$newName\n|$labelField=A contextual label\n",
+			str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) ) &&
 		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
-		'All exact direct occurrences updated, while customized, unrelated and missing-page blocks stay byte-identical' );
+		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical' );
 	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved and replaced by the canonical target in the same revision' );
-	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
+	$summary = $lang === 'fr' ? "Actualisation du lien et du titre affiché : « {$newName} »" : "Updating the link and displayed title: “{$newName}”";
 	$expectedSections = [
 		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
 		$aliasName => 'Justifications',
@@ -775,15 +780,19 @@ try {
 			' expected=' . json_encode( $expectedSummary, JSON_UNESCAPED_UNICODE ) .
 			' actual=' . json_encode( $after[$name]['comment'], JSON_UNESCAPED_UNICODE ) );
 		ensure( $after[$name]['revid'] !== $before[$name]['revid'], 'The expected parent was edited: ' . $name );
-		if ( $name !== $aliasName ) {
+		if ( $name !== $aliasName && $name !== $debateName ) {
 			ensure( $after[$name]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$name]['text'] ),
 				'Role tracking changes only the intended title fields: ' . $name );
 		}
 	}
 	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
 	foreach ( array_slice( $parentNames, 2 ) as $name ) {
-		if ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
-			ensure( $after[$name] === $before[$name], 'Deselected or ineligible parent is unchanged: ' . $name );
+		if ( in_array( $name, [ 'WD HTTP rename deselected parent', 'WD HTTP rename custom parent' ], true ) ) {
+			ensure( $after[$name]['revid'] !== $before[$name]['revid'] &&
+				$after[$name]['text'] === str_replace( "|page=$oldName\n", "|page=$newName\n", $before[$name]['text'] ),
+				'Technical-only edit retains the explicit displayed title: ' . $name );
+		} elseif ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
+			ensure( $after[$name] === $before[$name], 'Ineligible parent is unchanged: ' . $name );
 		}
 	}
 	request( $postQuery, false, $editor, $values );
@@ -807,7 +816,10 @@ try {
 	ensure( $mobileApplied['status'] === 303 &&
 		str_replace( '_', ' ', redirectParams( $mobileApplied )['title'] ?? '' ) === $mobileNew,
 		'Empty selection returns directly to the argument' );
-	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore, 'Empty selection makes no edit' );
+	$mobileAfter = revision( 'WD HTTP rename mobile parent', $editor );
+	ensure( $mobileAfter['revid'] !== $mobileBefore['revid'] &&
+		$mobileAfter['text'] === str_replace( "|page=$mobileOld\n", "|page=$mobileNew\n", $mobileBefore['text'] ),
+		'Empty selection updates only the target' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';

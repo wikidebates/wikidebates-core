@@ -2,7 +2,7 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
-/** Byte-preserving, literal-only update of explicit argument labels. */
+/** Byte-preserving, literal-only update of argument targets and explicit labels. */
 final class ArgumentTitleUpdate {
 
 	/** Page names can contain sequences with a different meaning in wikitext. */
@@ -13,18 +13,18 @@ final class ArgumentTitleUpdate {
 	}
 
 	/**
-	 * Change only explicit labels equal to the old title, in literal child
-	 * templates in their corresponding parent relation fields.
+	 * Independently canonicalize a literal resolved page and optionally change
+	 * an explicit label equal to the old title. Never infer a missing target.
+	 * Ambiguous duplicate parameters remain untouched. An absent/empty label
+	 * stays absent/empty (the renderer naturally falls back to the page name).
 	 *
-	 * The caller resolves the explicit page parameter to the renamed page ID.
-	 * Missing, empty or duplicate page/label fields are never inferred.
-	 *
-	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
+	 * @return array{text:string,changed:int,customized:int,roles:list<string>,labelsChanged:int,targetsChanged:int}
 	 */
 	public static function plan(
-		string $text, string $old, string $new, array $config, callable $isTarget, bool $rewriteTarget = false
+		string $text, string $old, string $new, array $config, callable $isTarget, bool $rewriteTarget = false, bool $rewriteLabel = true
 	): array {
-		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [] ];
+		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [],
+			'labelsChanged' => 0, 'targetsChanged' => 0 ];
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
 			return $result;
 		}
@@ -61,9 +61,12 @@ final class ArgumentTitleUpdate {
 				}
 				$childParts = $child['parts'];
 				$childFields = self::fields( $childParts );
+				if ( $childFields === null ) {
+					continue;
+				}
 				$pages = $childFields[$config['childPageParam']] ?? [];
 				$labels = $childFields[$config['childDisplayTitleParam']] ?? [];
-				if ( count( $pages ) !== 1 || count( $labels ) !== 1 ) {
+				if ( count( $pages ) !== 1 || count( $labels ) > 1 || ( !$rewriteTarget && !$labels ) ) {
 					continue;
 				}
 				$pageIndex = array_key_first( $pages );
@@ -72,30 +75,23 @@ final class ArgumentTitleUpdate {
 					continue;
 				}
 				$labelIndex = array_key_first( $labels );
-				$labelPart = $childParts[$labelIndex];
-				$labelEq = $labels[$labelIndex];
-				$rawLabel = substr( $labelPart, $labelEq + 1 );
-				$label = trim( $rawLabel );
-				if ( $label !== $old ) {
-					if ( $label !== '' ) {
-						$result['customized']++;
-					}
+				$label = $labelIndex === null ? '' :
+					trim( substr( $childParts[$labelIndex], $labels[$labelIndex] + 1 ) );
+				if ( $label !== '' && $label !== $old ) {
+					$result['customized']++;
+				}
+				$changeLabel = $rewriteLabel && $label === $old;
+				$changeTarget = $rewriteTarget && $page !== $new;
+				if ( !$changeLabel && !$changeTarget ) {
 					continue;
 				}
-				$leading = strlen( $rawLabel ) - strlen( ltrim( $rawLabel ) );
-				$trailing = strlen( $rawLabel ) - strlen( rtrim( $rawLabel ) );
-				$childParts[$labelIndex] = substr( $labelPart, 0, $labelEq + 1 + $leading ) .
-					$new . ( $trailing ? substr( $rawLabel, -$trailing ) : '' );
-				// Experimental combined update: change the resolved target in the
-				// very same child block, retaining whitespace and unrelated bytes.
-				if ( $rewriteTarget && $page !== $new ) {
-					$pagePart = $childParts[$pageIndex];
-					$pageEq = $pages[$pageIndex];
-					$rawPage = substr( $pagePart, $pageEq + 1 );
-					$leadingPage = strlen( $rawPage ) - strlen( ltrim( $rawPage ) );
-					$trailingPage = strlen( $rawPage ) - strlen( rtrim( $rawPage ) );
-					$childParts[$pageIndex] = substr( $pagePart, 0, $pageEq + 1 + $leadingPage ) .
-						$new . ( $trailingPage ? substr( $rawPage, -$trailingPage ) : '' );
+				if ( $changeLabel ) {
+					$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $new );
+					$result['labelsChanged']++;
+				}
+				if ( $changeTarget ) {
+					$childParts[$pageIndex] = self::replaceValue( $childParts[$pageIndex], $pages[$pageIndex], $new );
+					$result['targetsChanged']++;
 				}
 				$pieces[] = substr( $value, $cursor, $child['start'] - $cursor );
 				$pieces[] = implode( '|', $childParts ) . '}}';
@@ -112,6 +108,13 @@ final class ArgumentTitleUpdate {
 			$result['text'] = implode( '|', $parts ) . '}}' . substr( $text, $root['end'] );
 		}
 		return $result;
+	}
+
+	private static function replaceValue( string $part, int $eq, string $new ): string {
+		$raw = substr( $part, $eq + 1 );
+		$leading = strlen( $raw ) - strlen( ltrim( $raw ) );
+		$trailing = strlen( $raw ) - strlen( rtrim( $raw ) );
+		return substr( $part, 0, $eq + 1 + $leading ) . $new . ( $trailing ? substr( $raw, -$trailing ) : '' );
 	}
 
 	/**

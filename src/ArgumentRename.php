@@ -21,9 +21,10 @@ use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDBAccessObject;
 
-/** Explicit editorial follow-up to a successful interactive page move. */
+/** Canonical target maintenance and optional editorial follow-up to an interactive move. */
 final class ArgumentRename {
 	private const SESSION_KEY = 'wikidebates-argument-rename';
+	private const PROPOSAL_VERSION = 2;
 	private const MAX_ALIASES = 100;
 	private const MAX_PARENTS = 200;
 	private const TTL = 1800;
@@ -65,6 +66,24 @@ final class ArgumentRename {
 				return;
 			}
 			$session = $context->getRequest()->getSession();
+			$session->set( self::SESSION_KEY, null );
+			// With no editorial decision to make, apply technical updates on
+			// the native POST itself. Keep native success output and report refusals.
+			if ( !self::editorialParents( $proposal ) ) {
+				$config = self::config();
+				$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
+				self::schedule( $context, $proposal, [], $config, $token,
+					static function ( array $result ) use ( $context ): void {
+						$context->getOutput()->addHTML( Html::element( 'p', [],
+							$context->msg( 'wikidebates-rename-title-updated', $result['updated'] )->text() ) );
+						if ( $result['skipped'] ) {
+							$context->getOutput()->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
+								$context->msg( 'wikidebates-rename-title-skipped', $result['skipped'] )->text() ) );
+						}
+					} );
+				return;
+			}
+			$proposal['version'] = self::PROPOSAL_VERSION;
 			$proposal['id'] = bin2hex( random_bytes( 16 ) );
 			$proposal['expires'] = time() + self::TTL;
 			$proposal['user'] = $context->getUser()->getId();
@@ -165,7 +184,7 @@ final class ArgumentRename {
 
 	private static function parent(
 		IContextSource $context, int $id, string $old, string $new, array $config, callable $resolve,
-		?int $expectedRevision = null
+		?int $expectedRevision = null, ?bool $withLabels = null
 	): ?array {
 		$services = MediaWikiServices::getInstance();
 		$page = $services->getWikiPageFactory()->newFromID( $id, IDBAccessObject::READ_LATEST );
@@ -188,12 +207,16 @@ final class ArgumentRename {
 			return null;
 		}
 		$text = $content->getText();
-		// A literal exact-match label necessarily contains the old title bytes.
-		if ( !str_contains( $text, $old ) ) {
-			return null;
+		$identity = [ 'title' => $title, 'revision' => $revision->getId() ];
+		// Old aliases and customized labels may not contain the old title at all.
+		if ( $withLabels !== null ) {
+			return ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true, $withLabels ) + $identity;
 		}
-		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true );
-		return $plan + [ 'title' => $title, 'revision' => $revision->getId() ];
+		$combined = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true, true );
+		$technical = $combined['labelsChanged']
+			? ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true, false )
+			: $combined;
+		return $identity + [ 'combined' => $combined, 'technical' => $technical ];
 	}
 
 	private static function snapshot( array $plan ): array {
@@ -201,6 +224,8 @@ final class ArgumentRename {
 			'title' => $plan['title']->getPrefixedText(),
 			'revision' => $plan['revision'],
 			'count' => $plan['changed'],
+			'labels' => $plan['labelsChanged'],
+			'targets' => $plan['targetsChanged'],
 			'hash' => hash( 'sha256', $plan['text'] ),
 		];
 	}
@@ -226,8 +251,13 @@ final class ArgumentRename {
 				continue;
 			}
 			$plan = self::parent( $context, $parentId, $old, $new, $config, $resolve );
-			if ( $plan && $plan['changed'] ) {
-				$parents[$parentId] = self::snapshot( $plan );
+			if ( $plan && $plan['combined']['changed'] ) {
+				$parents[$parentId] = [
+					'title' => $plan['title']->getPrefixedText(),
+					'count' => $plan['combined']['labelsChanged'],
+					'combined' => self::snapshot( $plan['combined'] + $plan ),
+					'technical' => self::snapshot( $plan['technical'] + $plan ),
+				];
 			}
 		}
 		uasort( $parents, static fn ( array $a, array $b ): int => strcmp( $a['title'], $b['title'] ) );
@@ -235,14 +265,21 @@ final class ArgumentRename {
 			'targets' => $candidates['targets'] ];
 	}
 
+	private static function editorialParents( array $proposal ): array {
+		return array_filter( $proposal['parents'], static fn ( array $parent ): bool => $parent['count'] > 0 );
+	}
+
 	private static function form( IContextSource $context, array $proposal ): string {
 		$msg = static fn ( string $key, ...$params ): string => $context->msg( 'wikidebates-rename-title-' . $key, ...$params )->text();
 		$token = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
-		$count = count( $proposal['parents'] );
+		$editorial = self::editorialParents( $proposal );
+		$count = count( $editorial );
 		$intro = $msg( 'intro', $count );
 		$items = [ new \OOUI\PanelLayout( [
 			'expanded' => false,
-			'content' => [ new \OOUI\HtmlSnippet( Html::element( 'p', [], $intro ) ) ],
+			'content' => [ new \OOUI\HtmlSnippet(
+				Html::element( 'p', [], $msg( 'technical-intro' ) ) . Html::element( 'p', [], $intro )
+			) ],
 		] ) ];
 		if ( $count > 1 ) {
 			$toggle = new \OOUI\ButtonInputWidget( [
@@ -256,7 +293,7 @@ final class ArgumentRename {
 			$toggle->toggle( false );
 			$items[] = new \OOUI\PanelLayout( [ 'expanded' => false, 'content' => [ $toggle ] ] );
 		}
-		foreach ( $proposal['parents'] as $id => $parent ) {
+		foreach ( $editorial as $id => $parent ) {
 			$label = $parent['title'];
 			if ( $parent['count'] > 1 ) {
 				$label .= ' ' . $msg( 'occurrences', $parent['count'] );
@@ -271,7 +308,6 @@ final class ArgumentRename {
 				[ 'label' => $label, 'align' => 'inline', 'classes' => [ 'wk-rename-parent' ] ]
 			);
 		}
-		$new = ArgumentCandidates::title( $proposal['new'] );
 		$items[] = new \OOUI\PanelLayout( [
 			'expanded' => false,
 			'classes' => [ 'wk-rename-actions' ],
@@ -279,11 +315,14 @@ final class ArgumentRename {
 				new \OOUI\ButtonInputWidget( [
 					'id' => 'wk-rename-submit',
 					'type' => 'submit',
-					'label' => $msg( 'submit-count', $count ),
+					'label' => $msg( 'submit' ),
 					'flags' => [ 'primary', 'progressive' ],
 				] ),
-				new \OOUI\ButtonWidget( [
-					'href' => $new->getLocalURL(),
+				new \OOUI\ButtonInputWidget( [
+					'id' => 'wk-rename-preserve-titles',
+					'type' => 'submit',
+					'name' => 'preserveTitles',
+					'value' => '1',
 					'label' => $msg( 'skip' ),
 					'framed' => false,
 				] ),
@@ -326,7 +365,8 @@ final class ArgumentRename {
 			return;
 		}
 		$proposal = $session->get( self::SESSION_KEY );
-		if ( !is_array( $proposal ) || !hash_equals( $proposal['id'], $request->getText( 'proposal' ) ) ||
+		if ( !is_array( $proposal ) || ( $proposal['version'] ?? null ) !== self::PROPOSAL_VERSION ||
+			!hash_equals( $proposal['id'], $request->getText( 'proposal' ) ) ||
 			$proposal['expires'] < time() || $proposal['user'] !== $user->getId() ||
 			$proposal['wiki'] !== WikiMap::getCurrentWikiId() ) {
 			$finish( null );
@@ -340,11 +380,11 @@ final class ArgumentRename {
 		$selected = [];
 		foreach ( $chosen as $id ) {
 			if ( !is_string( $id ) || !ctype_digit( $id ) || (string)(int)$id !== $id ||
-				(int)$id === $proposal['child'] || !isset( $proposal['parents'][(int)$id] ) ) {
+				(int)$id === $proposal['child'] || empty( $proposal['parents'][(int)$id]['count'] ) ) {
 				$finish( null );
 				return;
 			}
-			$selected[(int)$id] = $proposal['parents'][(int)$id];
+			$selected[(int)$id] = true;
 		}
 		// Reject obsolete own-name confirmations, including a form opened
 		// before deployment. This operation must never edit the moved page.
@@ -352,22 +392,41 @@ final class ArgumentRename {
 			$finish( null );
 			return;
 		}
+		$preserve = $request->getVal( 'preserveTitles', '' );
+		if ( !in_array( $preserve, [ '', '1' ], true ) ) {
+			$finish( null );
+			return;
+		}
 		// Single active proposal per session; a replay cannot offer new edits.
 		$session->set( self::SESSION_KEY, null );
-		$config = self::config();
-		$result = [ 'updated' => 0, 'skipped' => count( $selected ), 'new' => $proposal['new'] ];
-		if ( !$selected || $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
+		self::schedule( $context, $proposal, $preserve === '1' ? [] : $selected,
+			self::config(), $request->getText( 'wpEditToken' ), $finish );
+	}
+
+	private static function schedule(
+		IContextSource $context, array $proposal, array $selected, ?array $config, string $token, callable $finish
+	): void {
+		$plans = [];
+		foreach ( $proposal['parents'] as $id => $parent ) {
+			$withLabels = isset( $selected[$id] );
+			$snapshot = $parent[$withLabels ? 'combined' : 'technical'];
+			if ( $snapshot['count'] ) {
+				$plans[$id] = $snapshot + [ 'withLabels' => $withLabels ];
+			}
+		}
+		$result = [ 'updated' => 0, 'skipped' => count( $plans ), 'new' => $proposal['new'] ];
+		if ( !$plans || $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
 			$finish( $result );
 			return;
 		}
 
 		// Native deferred updates run after the main request transaction and
-		// before output. Each selected parent gets a fresh transaction round,
+		// before output. Each affected parent gets a fresh transaction round,
 		// rather than sharing a potentially old InnoDB read view with every
 		// preceding edit. MediaWiki owns commit, rollback and error logging.
 		$sources = [];
-		foreach ( $selected as $id => $snapshot ) {
-			self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $result, $sources );
+		foreach ( $plans as $id => $snapshot ) {
+			self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $token, $result, $sources );
 		}
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
 		DeferredUpdates::addCallableUpdate( static function () use ( $proposal, &$result, &$sources, $finish ): void {
@@ -382,12 +441,12 @@ final class ArgumentRename {
 
 	private static function scheduleSave(
 		IContextSource $context, int $id, array $snapshot, array $proposal, array $config,
-		array &$result, array &$sources, bool $firstAttempt = true
+		string $token, array &$result, array &$sources, bool $firstAttempt = true
 	): void {
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		DeferredUpdates::addCallableUpdate( static function () use (
-			$context, $id, $snapshot, $proposal, $config, &$result, &$sources, $firstAttempt
+			$context, $id, $snapshot, $proposal, $config, $token, &$result, &$sources, $firstAttempt
 		): void {
 			if ( !$firstAttempt ) {
 				// Discard only process-local title/link state after rollback.
@@ -395,14 +454,14 @@ final class ArgumentRename {
 				Title::clearCaches();
 			}
 			try {
-				$revisionId = self::save( $context, $id, $snapshot, $proposal, $config );
+				$revisionId = self::save( $context, $id, $snapshot, $proposal, $config, $token );
 			} catch ( DBQueryError $e ) {
 				// MariaDB snapshot isolation can abort the entire transaction
 				// at the initial page row lock, even for a page_touched change.
 				// Never retry a query in the failed transaction. Queue at most
 				// one fresh round, then let DeferredUpdates roll back this one.
 				if ( $firstAttempt && (int)$e->errno === 1020 && $e->fname === 'WikiPage::lockAndGetLatest' ) {
-					self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $result, $sources, false );
+					self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $token, $result, $sources, false );
 				}
 				throw $e;
 			}
@@ -435,9 +494,11 @@ final class ArgumentRename {
 			return null;
 		}
 		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
-		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve, $snapshot['revision'] );
+		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve,
+			$snapshot['revision'], $snapshot['withLabels'] );
 		if ( !$plan || $plan['title']->getPrefixedText() !== $snapshot['title'] ||
-			$plan['changed'] !== $snapshot['count'] ||
+			$plan['changed'] !== $snapshot['count'] || $plan['labelsChanged'] !== $snapshot['labels'] ||
+			$plan['targetsChanged'] !== $snapshot['targets'] ||
 			!hash_equals( $snapshot['hash'], hash( 'sha256', $plan['text'] ) ) ) {
 			return null;
 		}
@@ -448,7 +509,8 @@ final class ArgumentRename {
 	 * A multi-section edit has no single accurate section link.
 	 */
 	private static function editSummary( array $plan, string $new ): string {
-		$summary = wfMessage( 'wikidebates-rename-title-summary', $new )->inContentLanguage()->plain();
+		$key = $plan['targetsChanged'] ? ( $plan['labelsChanged'] ? 'summary-combined' : 'summary-target' ) : 'summary';
+		$summary = wfMessage( 'wikidebates-rename-title-' . $key, $new )->inContentLanguage()->plain();
 		if ( count( $plan['roles'] ) !== 1 ) {
 			return $summary;
 		}
@@ -465,7 +527,7 @@ final class ArgumentRename {
 
 	/** Standard edit API: no bypass of protection, filters, blocks or cache invalidation. */
 	private static function save(
-		IContextSource $context, int $id, array $snapshot, array $proposal, array $config
+		IContextSource $context, int $id, array $snapshot, array $proposal, array $config, string $token
 	): ?int {
 		$plan = self::freshPlan( $context, $id, $snapshot, $proposal, $config );
 		if ( $plan === null ) {
@@ -498,7 +560,7 @@ final class ArgumentRename {
 		$editContext->setRequest( new DerivativeRequest( $request, [
 			'action' => 'edit', 'pageid' => $id, 'baserevid' => $snapshot['revision'],
 			'text' => $plan['text'], 'nocreate' => 1, 'notminor' => 1, 'watchlist' => 'nochange',
-			'assert' => 'user', 'token' => $request->getText( 'wpEditToken' ),
+			'assert' => 'user', 'token' => $token,
 			'summary' => self::editSummary( $plan, $proposal['new'] ),
 		], true ) );
 		global $wgTitle, $wgRequest;

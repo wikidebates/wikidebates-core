@@ -32,7 +32,7 @@ final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
 			return;
 		}
 		$title = ArgumentCandidates::title( $result['new'] );
-		// A successful confirmation (including an empty selection) has no
+		// A successful confirmation (including technical-only edits) has no
 		// intermediate result page. Keep the report only if edits were refused.
 		if ( $title && $result['skipped'] === 0 ) {
 			$out->redirect( $title->getLocalURL(), '303' );
