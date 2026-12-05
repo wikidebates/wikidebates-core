@@ -80,7 +80,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphCoverage.php fr\nphp tests/argumentGraphCoverage.php en\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nphp tests/argumentGraphCoverage.php fr\nphp tests/argumentGraphCoverage.php en\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php"
 				},
 				{
 					"name": "Disposable MariaDB 11.8 via private socket",
@@ -91,7 +91,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nphp tests/argumentGraphDirtyJournal.php\nfor mode in baseline hooks sql-only hybrid dirty-sql; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nphp tests/argumentGraphDirtyJournal.php\nfor mode in baseline hooks sql-only hybrid dirty-sql; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
 				},
 				{
 					"name": "Retain coverage and write benchmarks",

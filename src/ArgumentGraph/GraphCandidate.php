@@ -9,6 +9,7 @@ use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Parser\ParserOutputLinkTypes;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -88,8 +89,12 @@ final class GraphCandidate {
 		return self::inspect( $title )['candidate'] ?? null;
 	}
 
-	/** No private parser, semantic read, page edit or cache publication. */
-	public static function inspect( Title $title ): array {
+	/**
+	 * Cache-only by default. Explicit maintenance can opt into a private
+	 * projection parse; never publish its ParserOutput or invoke a full
+	 * native renderer here. Other installed parser hooks still run normally.
+	 */
+	public static function inspect( Title $title, bool $parseMissing = false ): array {
 		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
 			$title->getFragment() !== '' || !$title->canExist() ) {
 			return [ 'status' => 'invalid-title' ];
@@ -116,17 +121,56 @@ final class GraphCandidate {
 		$options = ParserOptions::newFromAnon();
 		$options->setRenderReason( 'wikidebates-argument-map' );
 		$output = $services->getParserCache()->get( $page, $options );
-		if ( !$output || $output->expired( $identity['touched'] ) ||
-			$output->getCacheRevisionId() !== $identity['revisionId'] ) {
-			return [ 'status' => 'no-current-parser-output' ];
+		$result = self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
+		if ( !$parseMissing || $result['status'] === 'candidate' ) {
+			return $result;
+		}
+
+		// Avoid parsing a stale or newly hidden source. Use fresh anonymous
+		// options because the failed cache lookup may have used its options.
+		if ( AnonymousCacheSafety::forTitle( $title ) !== $identity ) {
+			return [ 'status' => 'changed-observation', 'origin' => 'none' ];
+		}
+		$options = ParserOptions::newFromAnon();
+		$options->setRenderReason( 'wikidebates-argument-map' );
+		try {
+			$output = ArgumentMapProjection::parse( $content->getText(), $title, $identity['revisionId'], $options );
+		} catch ( \InvalidArgumentException $e ) {
+			// A malformed native function invocation is not an empty list.
+			// Do not return source or exception text in aggregate reports.
+			return [ 'status' => 'projection-error', 'origin' => 'private-projection' ];
+		}
+		return self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection' );
+	}
+
+	private static function fromOutput( Title $title, array $identity, string $language, array $config,
+		ParserOptions $options, ParserOutput|false|null $output, string $origin ): array {
+		$observed = [ 'origin' => $origin ];
+		if ( !$output || $output->getCacheRevisionId() !== $identity['revisionId'] ) {
+			return [ 'status' => 'no-current-parser-output' ] + $observed;
+		}
+		$projection = ArgumentMapProjection::inspectOutput( $output );
+		if ( $origin === 'private-projection' && $projection['status'] !== 'candidate' ) {
+			// These are diagnostic outcomes ONLY. In particular a no-call
+			// output is not proof that this page has no argumentative role.
+			return [ 'status' => $projection['status'] ] + $observed;
+		}
+		if ( $output->expired( $identity['touched'] ) ) {
+			return [ 'status' => 'no-current-parser-output' ] + $observed;
 		}
 		$validUntil = (int)wfTimestamp( TS_UNIX, $output->getCacheTime() ) + $output->getCacheExpiry();
-		if ( $validUntil <= MWTimestamp::time() ) {
-			return [ 'status' => 'expired-parser-output' ];
+		if ( $validUntil <= MWTimestamp::time() || !$options->isSafeToCache( $output->getUsedOptions() ) ) {
+			return [ 'status' => 'expired-or-unsafe-parser-output' ] + $observed;
 		}
-		$projection = ArgumentMapProjection::fromOutput( $output );
 		if ( $projection['status'] !== 'candidate' ) {
-			return [ 'status' => 'projection-unavailable' ];
+			return [ 'status' => 'projection-unavailable' ] + $observed;
+		}
+
+		// A parser stopped by a resource limit may have produced just one
+		// native call even though further calls exist. Do not stage that
+		// partial observation. Keep this conservative for both origins.
+		if ( !self::withinParserLimits( $output ) ) {
+			return [ 'status' => 'parser-limit' ] + $observed;
 		}
 
 		// Track the identity of every transclusion, including missing templates.
@@ -151,7 +195,7 @@ final class GraphCandidate {
 			$actual = $observation['identity'] ?? null;
 			if ( !$actual || $actual['pageId'] !== $dependency['page'] ||
 				$actual['revisionId'] !== $dependency['revision'] ) {
-				return [ 'status' => 'dependency-changed' ];
+				return [ 'status' => 'dependency-changed' ] + $observed;
 			}
 			$dependency['fingerprint'] = $actual['fingerprint'];
 		}
@@ -159,13 +203,35 @@ final class GraphCandidate {
 		$rows = RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
 			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
 		if ( $rows === null ) {
-			return [ 'status' => 'invalid-projection' ];
+			return [ 'status' => 'invalid-projection' ] + $observed;
 		}
 		$candidate = new self( $title, $identity, $dependencies, $validUntil, $language, $rows['kind'], $rows['edges'] );
 		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
-			return [ 'status' => 'changed-observation' ];
+			return [ 'status' => 'changed-observation' ] + $observed;
 		}
-		return [ 'status' => 'candidate', 'candidate' => $candidate ];
+		return [ 'status' => 'candidate', 'candidate' => $candidate ] + $observed;
+	}
+
+	/** Reject exhausted core expansion limits, not ordinary article warnings. */
+	private static function withinParserLimits( ParserOutput $output ): bool {
+		$data = $output->getLimitReportData();
+		foreach ( [
+			'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
+			'limitreport-templateargumentsize', 'limitreport-expansiondepth',
+			'limitreport-expensivefunctioncount',
+		] as $key ) {
+			if ( isset( $data[$key] ) ) {
+				$pair = $data[$key];
+				if ( !is_array( $pair ) || count( $pair ) !== 2 ||
+					!is_numeric( $pair[0] ?? null ) || !is_numeric( $pair[1] ?? null ) ||
+					$pair[1] < 0 || $pair[0] < 0 ||
+					( $pair[1] > 0 && $pair[0] >= $pair[1] ) ||
+					( $pair[1] == 0 && $pair[0] > 0 ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/** Source/dependency fence. Not a global coverage fence. */

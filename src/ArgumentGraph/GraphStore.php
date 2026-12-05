@@ -123,7 +123,7 @@ final class GraphStore {
 	}
 
 	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
-	public static function inspectPage( int $id, bool $write = false ): array {
+	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -144,8 +144,10 @@ final class GraphStore {
 			default => 'inspect',
 		};
 		$candidate = null;
+		$origin = 'none';
 		if ( $status === 'inspect' ) {
-			$inspection = GraphCandidate::inspect( Title::makeTitle( NS_MAIN, $page->page_title ) );
+			$inspection = GraphCandidate::inspect( Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing );
+			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;
 			if ( $candidate && ( $candidate->identity['pageId'] !== $id ||
@@ -199,7 +201,7 @@ final class GraphStore {
 			$resolutions[$key] = ( $resolutions[$key] ?? 0 ) + 1;
 		}
 		return [
-			'status' => $status, 'storage_before' => $storage, 'write' => $writeResult,
+			'status' => $status, 'origin' => $origin, 'storage_before' => $storage, 'write' => $writeResult,
 			'edges' => count( $candidate?->edges ?? [] ), 'resolutions' => $resolutions,
 		];
 	}

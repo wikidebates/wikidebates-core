@@ -460,3 +460,38 @@ certification test. The result always has authoritative=false; an empty
 result cannot authorize a negative parent lookup in the live renderer.
 No SMW consumer is changed, and no new configuration or schema activation
 is introduced.
+
+
+## Explicit cold-projection staging
+
+The cache-only default is unchanged. AuditArgumentGraph now accepts
+--parse-missing with an explicit --limit of at most 500 pages (also in
+--pending mode). When a current cached candidate is unavailable, the
+staging reader uses the existing ArgumentMapProjection private parser
+on the current anonymous public wikitext revision. It uses the same
+source, transclusion and target checks as the cache-hit path, checks
+cache safety/expiry and conservatively rejects exhausted core parser
+limits. It reports the observation origin. Neither ParserCache nor
+the compact WAN map cache is populated by the staging reader.
+
+The detailed output inspector distinguishes no native call from
+multiple native calls without changing ArgumentMapProjection::fromOutput
+for its existing callers. Missing, nested and ambiguous projections
+remain unavailable, not certified empty state. A genuine zero-edge
+argument still has a candidate state. No-call pages are not yet
+classified as authoritative negatives, and parser limits, dynamic
+functions, permission/configuration changes, and input completeness
+still require a separate validation contract.
+
+The private parser intercepts argument/debate render functions and
+nested argument maps, so no native semantic annotations or native
+parent queries are produced by those callbacks. It never schedules a
+LinksUpdate or explicitly writes SMW data. Other installed parser hooks
+and parser functions can still execute normally; do not describe the
+opt-in as an unconditional guarantee of zero side effects for arbitrary
+extensions or wikitext. The existing map cache full-stack lifecycle tests
+cover its native-only SMW contract; the new isolated staging tests run
+without SMW and test actual current native projection expansion, graph
+writes only when requested, cache nonpublication, dependency changes,
+ambiguous/no-call outputs and hidden-source rejection in both languages.
+No runtime integration or automatic parsing of the whole wiki is added.

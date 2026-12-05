@@ -14,6 +14,7 @@ class AuditArgumentGraph extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
+		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
 		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
 		$this->addOption( 'pending-limit', 'Maximum journal identities in a targeted batch (default 100).', false, true );
@@ -29,8 +30,12 @@ class AuditArgumentGraph extends Maintenance {
 		$db = GraphStore::database();
 		$write = $this->hasOption( 'write' );
 		$installed = GraphStore::available( $db );
+		$parseMissing = $this->hasOption( 'parse-missing' );
+		if ( $parseMissing && ( !$this->hasOption( 'limit' ) || $this->number( 'limit', 0 ) > 500 ) ) {
+			$this->fatalError( '--parse-missing requires an explicit --limit between 1 and 500.' );
+		}
 		if ( $this->hasOption( 'pending' ) ) {
-			$this->inspectPending( $installed, $write, $language );
+			$this->inspectPending( $installed, $write, $language, $parseMissing );
 			return;
 		}
 		if ( $this->hasOption( 'pending-limit' ) ) {
@@ -50,12 +55,13 @@ class AuditArgumentGraph extends Maintenance {
 			$this->fatalError( 'Both experimental graph tables must already exist; no schema is created by this command.' );
 		}
 		$totals = [
-			'scanned' => 0, 'edges' => 0, 'status' => [], 'storage_before' => [],
+			'scanned' => 0, 'edges' => 0, 'status' => [], 'origin' => [], 'storage_before' => [],
 			'write' => [], 'resolutions' => [],
 		];
 		$header = [
 			'language' => $language, 'mode' => $write ? 'write-candidates' : 'audit',
 			'installed' => $installed, 'start_after' => $initialAfter, 'through' => $through,
+			'parse_missing' => $parseMissing,
 			'authoritative' => false,
 		];
 		$this->emit( [ 'event' => 'start' ] + $header );
@@ -68,10 +74,10 @@ class AuditArgumentGraph extends Maintenance {
 				break;
 			}
 			foreach ( $ids as $id ) {
-				$result = GraphStore::inspectPage( $id, $write );
+				$result = GraphStore::inspectPage( $id, $write, $parseMissing );
 				$totals['scanned']++;
 				$totals['edges'] += $result['edges'];
-				foreach ( [ 'status', 'storage_before', 'write' ] as $key ) {
+				foreach ( [ 'status', 'origin', 'storage_before', 'write' ] as $key ) {
 					$value = $result[$key];
 					$totals[$key][$value] = ( $totals[$key][$value] ?? 0 ) + 1;
 				}
@@ -102,7 +108,7 @@ class AuditArgumentGraph extends Maintenance {
 
 
 	/** Plan and optionally refresh a bounded set without draining the journal. */
-	private function inspectPending( bool $installed, bool $write, string $language ): void {
+	private function inspectPending( bool $installed, bool $write, string $language, bool $parseMissing ): void {
 		$services = MediaWikiServices::getInstance();
 		$db = GraphStore::database();
 		$limit = $this->number( 'pending-limit', 100 );
@@ -122,6 +128,7 @@ class AuditArgumentGraph extends Maintenance {
 		$header = [
 			'language' => $language, 'mode' => $write ? 'targeted-stage' : 'targeted-audit',
 			'journal_entries_observed' => count( $changes ), 'scope' => $plan['mode'],
+			'parse_missing' => $parseMissing,
 			'reason' => $plan['reason'], 'planned_sources' => count( $plan['sources'] ),
 			'planning_scan' => $plan['scanned'], 'journal_acknowledged' => 0,
 			'coverage_certified' => false,
@@ -131,11 +138,11 @@ class AuditArgumentGraph extends Maintenance {
 			$this->emit( [ 'event' => 'complete', 'requires_full_audit' => true, 'processed' => 0 ] + $header );
 			return;
 		}
-		$totals = [ 'processed' => 0, 'status' => [], 'write' => [], 'reasons' => [] ];
+		$totals = [ 'processed' => 0, 'status' => [], 'origin' => [], 'write' => [], 'reasons' => [] ];
 		foreach ( array_slice( $plan['sources'], 0, $sourceLimit, true ) as $id => $reasons ) {
-			$result = GraphStore::inspectPage( $id, $write );
+			$result = GraphStore::inspectPage( $id, $write, $parseMissing );
 			$totals['processed']++;
-			foreach ( [ 'status', 'write' ] as $key ) {
+			foreach ( [ 'status', 'origin', 'write' ] as $key ) {
 				$value = $result[$key];
 				$totals[$key][$value] = ( $totals[$key][$value] ?? 0 ) + 1;
 			}

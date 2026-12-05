@@ -1,0 +1,133 @@
+<?php
+
+/** Real private projection parse with no graph renderer or cache publication. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+foreach ( [ 'page', 'edge' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+$config = AutoParentLink::supportedConfig( $language );
+$user = User::newSystemUser( 'WD cold graph fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $commit ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph private projection fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	return $revision;
+};
+$template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+$save( $template, '{{#argument:render|lang=' . $language . '|justifications={{{fixture|}}}}}' );
+$target = Title::newFromText( 'WD cold graph child' );
+$child = $save( $target, '{{' . $config['argumentTemplate'] . '}}' );
+$list = Title::newFromText( 'Template:WD cold graph list' );
+$listRevision = $save( $list, 'WD cold graph child⟬Label⟬⟭WD cold graph missing⟬Missing label⟬⟭' );
+$subject = Title::newFromText( 'WD cold graph parent' );
+$source = '{{' . $config['argumentTemplate'] . '|fixture={{WD cold graph list}}}}';
+$revision = $save( $subject, $source );
+$id = $revision->getPageId();
+$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+$options = ParserOptions::newFromAnon();
+$options->setRenderReason( 'wikidebates-argument-map' );
+
+// Make the cold condition explicit independently of the save path's cache
+// policy. This is a private synthetic wiki and no production cache is touched.
+$cache = $services->getParserCache();
+$cache->deleteOptionsKey( $page );
+$commit();
+check( !$cache->get( $page, $options ), 'No current ParserCache entry before cold audit' );
+$before = [];
+foreach ( [ 'page', 'revision', 'slots', 'pagelinks', 'templatelinks', 'page_props', 'job' ] as $table ) {
+	$before[$table] = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $table )
+		->caller( __METHOD__ )->fetchField();
+}
+$normal = GraphStore::inspectPage( $id );
+same( 'no-current-parser-output', $normal['status'], 'Default audit never forces a parse' );
+$private = GraphCandidate::inspect( $subject, true );
+same( 'candidate', $private['status'], 'Cold private parse yields a real argument projection' );
+same( 'private-projection', $private['origin'], 'Cold parse origin reported' );
+$candidate = $private['candidate'];
+same( RelationRows::ARGUMENT, $candidate->kind, 'Argument kind from actual native callback' );
+same( 2, count( $candidate->edges ), 'Two expanded occurrences' );
+same( [ 'argument', 'missing' ], array_column( $candidate->edges, 'wage_resolution' ), 'Resolved and missing target preserved' );
+same( $child->getPageId(), $candidate->edges[0]['wage_child'], 'Actual existing child resolved' );
+$deps = array_column( $candidate->dependencies, 'revision' );
+check( in_array( $listRevision->getId(), $deps, true ), 'Transcluded argument list revision recorded' );
+check( !$cache->get( $page, $options ), 'Private projection never publishes to ParserCache' );
+$report = GraphStore::inspectPage( $id, false, true );
+same( 'not-requested', $report['write'], 'Private read-only audit does not stage' );
+same( 'private-projection', $report['origin'], 'Audit records actual origin' );
+same( 0, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::PAGES )
+	->caller( __METHOD__ )->fetchField(), 'No implicit graph write' );
+foreach ( $before as $table => $count ) {
+	same( $count, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $table )
+		->caller( __METHOD__ )->fetchField(), 'No new rows in ' . $table );
+}
+same( 'staged', GraphStore::inspectPage( $id, true, true )['write'], 'Explicit cold stage succeeds' );
+$commit();
+
+$save( $list, 'WD cold graph missing⟬New list⟬⟭' );
+check( !$candidate->sourceStillCurrent(), 'Old private observation invalidated by list dependency edit' );
+$fresh = GraphStore::inspectPage( $id, true, true );
+same( 'private-projection', $fresh['origin'], 'New projection built without full render cache' );
+same( 'staged', $fresh['write'], 'New expanded list replaces old edges' );
+same( 1, $fresh['edges'], 'Updated list has one edge' );
+$commit();
+
+// A genuinely empty argument still differs from a page on which no native
+// invocation was observed. Multiple calls and nested maps remain ambiguous.
+$cases = [
+	'empty' => [ '{{' . $config['argumentTemplate'] . '}}', 'candidate' ],
+	'plain' => [ 'Ordinary article without a native call.', 'no-native-call' ],
+	'multiple' => [ '{{' . $config['argumentTemplate'] . '}}{{' . $config['argumentTemplate'] . '}}', 'multiple-native-calls' ],
+	'nested' => [ '{{#argument:render|lang=' . $language . '|justifications={{#argumentmap:render|WD cold graph parent}}}}', 'nested-map' ],
+];
+foreach ( $cases as $name => [ $text, $expected ] ) {
+	$title = Title::newFromText( 'WD cold graph case ' . $name );
+	$rev = $save( $title, $text );
+	$record = $services->getPageStore()->getPageById( $rev->getPageId(), IDBAccessObject::READ_LATEST );
+	$cache->deleteOptionsKey( $record );
+	$commit();
+	$result = GraphStore::inspectPage( $rev->getPageId(), true, true );
+	same( $expected, $result['status'], 'Distinguish cold case ' . $name );
+	same( $name === 'empty' ? 'staged' : 'unavailable', $result['write'], 'Only a genuine projection can stage' );
+	same( 0, $result['edges'], 'No inferred edge' );
+	$commit();
+}
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_id' => $revision->getId() ], __METHOD__ );
+$commit();
+$hidden = GraphCandidate::inspect( $subject, true );
+same( 'not-public', $hidden['status'], 'Hidden source rejected before private parse' );
+check( !isset( $hidden['candidate'] ), 'No candidate for hidden source' );
+echo "OK: $language {$db->getType()} cold native projection, cache-only default, dependencies, empty versus ambiguous, visibility and no implicit storage\n";

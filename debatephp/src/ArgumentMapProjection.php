@@ -128,6 +128,14 @@ final class ArgumentMapProjection {
 		return $output;
 	}
 
+	/** Detailed staging diagnostic; the public map contract below is unchanged. */
+	public static function inspectOutput( ParserOutput $output ): array {
+		if ( $output->getExtensionData( self::MULTIPLE_KEY ) ) {
+			return [ 'status' => 'multiple-native-calls' ];
+		}
+		return $output->getExtensionData( self::DATA_KEY ) ?? [ 'status' => 'no-native-call' ];
+	}
+
 	public static function fromOutput(ParserOutput $output): array {
 		if ($output->getExtensionData(self::MULTIPLE_KEY)) {
 			return ['status' => 'multiple-or-no-native-call'];
