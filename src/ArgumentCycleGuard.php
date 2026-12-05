@@ -322,7 +322,6 @@ final class ArgumentCycleGuard {
 		if ( !$title || $title->getNamespace() !== NS_MAIN || !$content instanceof WikitextContent ) {
 			return true;
 		}
-		self::discard( $title );
 		$services = MediaWikiServices::getInstance();
 		$config = AutoParentLink::supportedConfig( $services->getContentLanguage()->getCode() );
 		$text = $content->getText();
@@ -330,6 +329,7 @@ final class ArgumentCycleGuard {
 			ArgumentAttachment::isGuardedEdit( $title, $text ) ) {
 			return true;
 		}
+		self::discard( $title );
 		$revision = $services->getRevisionLookup()->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
 		$previous = $revision?->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
 		if ( $revision && !$previous instanceof WikitextContent ) {
