@@ -83,45 +83,50 @@ final class GraphCandidate {
 		return [ 'status' => $state ] + $observed;
 	}
 
-	/** No private parser, semantic read, page edit or cache publication. */
+	/** Compatible convenience wrapper; diagnostics are provided by inspect(). */
 	public static function capture( Title $title ): ?self {
+		return self::inspect( $title )['candidate'] ?? null;
+	}
+
+	/** No private parser, semantic read, page edit or cache publication. */
+	public static function inspect( Title $title ): array {
 		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
 			$title->getFragment() !== '' || !$title->canExist() ) {
-			return null;
+			return [ 'status' => 'invalid-title' ];
 		}
 		$title = Title::makeTitle( NS_MAIN, $title->getDBkey() );
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$config = AutoParentLink::supportedConfig( $language );
 		if ( !$config ) {
-			return null;
+			return [ 'status' => 'unsupported-language' ];
 		}
 		$identity = AnonymousCacheSafety::forTitle( $title );
 		if ( !$identity ) {
-			return null;
+			return [ 'status' => 'not-public' ];
 		}
 		$page = $services->getPageStore()->getPageById( $identity['pageId'], IDBAccessObject::READ_LATEST );
 		if ( !$page || $page->getLatest() !== $identity['revisionId'] || $page->isRedirect() ) {
-			return null;
+			return [ 'status' => 'source-changed-or-redirect' ];
 		}
 		$content = self::publicContent( $identity['pageId'], $identity['revisionId'] );
 		if ( !$content || $content->isRedirect() ) {
-			return null;
+			return [ 'status' => 'not-current-wikitext' ];
 		}
 		$options = ParserOptions::newFromAnon();
 		$options->setRenderReason( 'wikidebates-argument-map' );
 		$output = $services->getParserCache()->get( $page, $options );
 		if ( !$output || $output->expired( $identity['touched'] ) ||
 			$output->getCacheRevisionId() !== $identity['revisionId'] ) {
-			return null;
+			return [ 'status' => 'no-current-parser-output' ];
 		}
 		$validUntil = (int)wfTimestamp( TS_UNIX, $output->getCacheTime() ) + $output->getCacheExpiry();
 		if ( $validUntil <= MWTimestamp::time() ) {
-			return null;
+			return [ 'status' => 'expired-parser-output' ];
 		}
 		$projection = ArgumentMapProjection::fromOutput( $output );
 		if ( $projection['status'] !== 'candidate' ) {
-			return null;
+			return [ 'status' => 'projection-unavailable' ];
 		}
 
 		// Track the identity of every transclusion, including missing templates.
@@ -146,7 +151,7 @@ final class GraphCandidate {
 			$actual = $observation['identity'] ?? null;
 			if ( !$actual || $actual['pageId'] !== $dependency['page'] ||
 				$actual['revisionId'] !== $dependency['revision'] ) {
-				return null;
+				return [ 'status' => 'dependency-changed' ];
 			}
 			$dependency['fingerprint'] = $actual['fingerprint'];
 		}
@@ -154,13 +159,16 @@ final class GraphCandidate {
 		$rows = RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
 			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
 		if ( $rows === null ) {
-			return null;
+			return [ 'status' => 'invalid-projection' ];
 		}
 		$candidate = new self( $title, $identity, $dependencies, $validUntil, $language, $rows['kind'], $rows['edges'] );
-		return $candidate->sourceStillCurrent() ? $candidate : null;
+		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
+			return [ 'status' => 'changed-observation' ];
+		}
+		return [ 'status' => 'candidate', 'candidate' => $candidate ];
 	}
 
-	/** Source/dependency fence only. Target and global coverage fences are future work. */
+	/** Source/dependency fence. Not a global coverage fence. */
 	public function sourceStillCurrent(): bool {
 		if ( $this->validUntil <= MWTimestamp::time() ||
 			AnonymousCacheSafety::forTitle( $this->title ) !== $this->identity ) {
@@ -177,5 +185,16 @@ final class GraphCandidate {
 			}
 		}
 		return true;
+	}
+
+	/** Recheck every consulted target identity, including absent titles and redirects. */
+	public function targetsStillCurrent(): bool {
+		$observations = RelationRows::targetObservations( $this->edges );
+		if ( $observations === null ) {
+			return false;
+		}
+		$titles = array_map( static fn ( array $entry ): Title =>
+			Title::makeTitle( NS_MAIN, $entry['title'] ), $observations );
+		return RelationRows::observationsMatch( $observations, AnonymousCacheSafety::forTitles( $titles ) );
 	}
 }

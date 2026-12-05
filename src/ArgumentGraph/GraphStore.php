@@ -9,7 +9,8 @@ use Wikimedia\Rdbms\IDatabase;
 
 /**
  * Staging-only writer. Deliberately not registered in the manifest, hooks,
- * renderer, API or maintenance entry points. Never serves candidate rows.
+ * renderer or API. The explicit maintenance command is the only non-test caller.
+ * Never serves candidate rows.
  */
 final class GraphStore {
 	public const PAGES = 'wk_argument_graph_page';
@@ -34,11 +35,11 @@ final class GraphStore {
 		return $candidate ? self::replace( $db, $candidate ) : 'unavailable';
 	}
 
-	private static function replace( IDatabase $db, GraphCandidate $candidate ): string {
+	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false ): string {
 		$id = $candidate->identity['pageId'];
 		$revision = $candidate->identity['revisionId'];
-		$hash = hash( 'sha256', json_encode( $candidate->edges, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash ): string {
+		$hash = self::edgeHash( $candidate->edges );
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair ): string {
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
 				->select( [ 'page_latest', 'page_namespace', 'page_title', 'page_touched', 'page_is_redirect', 'rev_deleted' ] )
@@ -49,37 +50,172 @@ final class GraphStore {
 				(int)$page->page_namespace !== NS_MAIN || (int)$page->page_is_redirect || (int)$page->rev_deleted !== 0 ||
 				$page->page_title !== $candidate->title->getDBkey() ||
 				(string)$page->page_touched !== $candidate->identity['touched'] ||
-				!$candidate->sourceStillCurrent() ) {
+				!$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
 				return 'stale';
 			}
-			$state = [
-				'wagp_page' => $id,
-				'wagp_revision' => $revision,
-				'wagp_title' => $candidate->title->getDBkey(),
-				'wagp_touched' => $candidate->identity['touched'],
-				'wagp_fingerprint' => $candidate->identity['fingerprint'],
-				'wagp_kind' => $candidate->kind,
-				'wagp_language' => $candidate->language,
-				'wagp_status' => 'candidate',
-				'wagp_format' => ArgumentMapProjection::DATA_KEY,
-				'wagp_valid_until' => $candidate->validUntil,
-				'wagp_dependencies' => json_encode( $candidate->dependencies, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),
-				'wagp_edges_hash' => $hash,
-			];
+			$state = self::candidateState( $candidate );
 			$oldHash = $db->newSelectQueryBuilder()->select( 'wagp_edges_hash' )
 				->from( self::PAGES )->where( [ 'wagp_page' => $id ] )
 				->forUpdate()->caller( __METHOD__ )->fetchField();
 			// Even a zero-edge projection has a state row. Missing state is not empty.
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
 			$db->insert( self::PAGES, $state, __METHOD__ );
-			if ( $oldHash !== $hash ) {
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id ) ) !== $hash );
+			if ( $rewrite ) {
 				$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
 				foreach ( array_chunk( $candidate->edges, 200 ) as $chunk ) {
 					$db->insert( self::EDGES, array_map( static fn ( array $row ): array =>
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
 			}
-			return $oldHash === $hash ? 'unchanged-edges' : 'staged';
+			return $rewrite ? 'staged' : 'unchanged-edges';
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	private static function edgeHash( array $edges ): string {
+		return hash( 'sha256', json_encode( $edges, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
+	}
+
+	private static function candidateState( GraphCandidate $candidate ): array {
+		return [
+			'wagp_page' => $candidate->identity['pageId'],
+			'wagp_revision' => $candidate->identity['revisionId'],
+			'wagp_title' => $candidate->title->getDBkey(),
+			'wagp_touched' => $candidate->identity['touched'],
+			'wagp_fingerprint' => $candidate->identity['fingerprint'],
+			'wagp_kind' => $candidate->kind,
+			'wagp_language' => $candidate->language,
+			'wagp_status' => 'candidate',
+			'wagp_format' => ArgumentMapProjection::DATA_KEY,
+			'wagp_valid_until' => $candidate->validUntil,
+			'wagp_dependencies' => json_encode( $candidate->dependencies, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),
+			'wagp_edges_hash' => self::edgeHash( $candidate->edges ),
+		];
+	}
+
+	/**
+	 * Diagnostic only. Read the actual ordered rows, not just the saved hash.
+	 * A matching hash with missing/altered rows must not mask corruption.
+	 */
+	private static function storedEdges( IDatabase $db, int $id ): array {
+		$rows = $db->newSelectQueryBuilder()->select( '*' )->from( self::EDGES )
+			->where( [ 'wage_parent' => $id ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+			->caller( __METHOD__ )->fetchResultSet();
+		$edges = [];
+		foreach ( $rows as $row ) {
+			$edges[] = [
+				'wage_type' => (int)$row->wage_type,
+				'wage_position' => (int)$row->wage_position,
+				'wage_target_raw' => $row->wage_target_raw,
+				'wage_target_title' => $row->wage_target_title,
+				'wage_target_page' => $row->wage_target_page === null ? null : (int)$row->wage_target_page,
+				'wage_target_revision' => $row->wage_target_revision === null ? null : (int)$row->wage_target_revision,
+				'wage_child' => $row->wage_child === null ? null : (int)$row->wage_child,
+				'wage_resolution' => $row->wage_resolution,
+				'wage_trace' => $row->wage_trace,
+			];
+		}
+		return $edges;
+	}
+
+	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
+	public static function inspectPage( int $id, bool $write = false ): array {
+		if ( $id < 1 ) {
+			throw new \InvalidArgumentException( 'Expected a positive page ID' );
+		}
+		$db = self::database();
+		$installed = self::available( $db );
+		if ( $write && !$installed ) {
+			throw new \RuntimeException( 'Staging tables not installed' );
+		}
+		$page = $db->newSelectQueryBuilder()
+			->select( [ 'page_title', 'page_namespace', 'page_latest', 'page_is_redirect', 'rev_deleted' ] )
+			->from( 'page' )->leftJoin( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
+			->where( [ 'page_id' => $id ] )->caller( __METHOD__ )->fetchRow();
+		$status = match ( true ) {
+			!$page => 'missing-source',
+			(int)$page->page_namespace !== NS_MAIN => 'outside-main',
+			(int)$page->page_is_redirect !== 0 => 'redirect-source',
+			!isset( $page->rev_deleted ) || (int)$page->rev_deleted !== 0 => 'not-public',
+			default => 'inspect',
+		};
+		$candidate = null;
+		if ( $status === 'inspect' ) {
+			$inspection = GraphCandidate::inspect( Title::makeTitle( NS_MAIN, $page->page_title ) );
+			$status = $inspection['status'];
+			$candidate = $inspection['candidate'] ?? null;
+			if ( $candidate && ( $candidate->identity['pageId'] !== $id ||
+				$candidate->identity['revisionId'] !== (int)$page->page_latest ) ) {
+				$status = 'changed-observation';
+				$candidate = null;
+			}
+		}
+		$storage = 'not-installed';
+		$writeResult = 'not-requested';
+		if ( $installed ) {
+			$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+				->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+			$storedEdges = self::storedEdges( $db, $id );
+			$storage = !$state ? ( $storedEdges ? 'orphan-edges' : 'absent' ) : 'unverified-existing';
+			if ( $state && $candidate ) {
+				$expected = self::candidateState( $candidate );
+				$matchesSource = true;
+				foreach ( $expected as $field => $value ) {
+					if ( $field === 'wagp_valid_until' || $field === 'wagp_edges_hash' ) {
+						continue;
+					}
+					$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
+					$matchesSource = $matchesSource && $actual === $value;
+				}
+				$storedHash = self::edgeHash( $storedEdges );
+				$storage = match ( true ) {
+					$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
+					!$matchesSource || (int)$state->wagp_valid_until <= \MediaWiki\Utils\MWTimestamp::time() => 'stale-state',
+					$storedHash !== $expected['wagp_edges_hash'] => 'changed-edges',
+					default => 'matching-candidate',
+				};
+			}
+			if ( $write ) {
+				if ( $candidate ) {
+					// Recheck actual edge content under the source lock if its
+					// stored digest claims it is unchanged.
+					$writeResult = self::replace( $db, $candidate, true );
+				} elseif ( in_array( $status, [ 'missing-source', 'outside-main', 'redirect-source', 'not-public' ], true ) ) {
+					$writeResult = self::discardExcluded( $db, $id );
+				} else {
+					// Cache absence is not proof of no relations. Never convert
+					// it to a valid empty page or overwrite an unknown snapshot.
+					$writeResult = 'unavailable';
+				}
+			}
+		}
+		$resolutions = [];
+		foreach ( $candidate?->edges ?? [] as $edge ) {
+			$key = $edge['wage_resolution'];
+			$resolutions[$key] = ( $resolutions[$key] ?? 0 ) + 1;
+		}
+		return [
+			'status' => $status, 'storage_before' => $storage, 'write' => $writeResult,
+			'edges' => count( $candidate?->edges ?? [] ), 'resolutions' => $resolutions,
+		];
+	}
+
+	/** Only remove a source that is still excluded under a primary page lock. */
+	private static function discardExcluded( IDatabase $db, int $id ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $id ): string {
+			$page = $db->newSelectQueryBuilder()
+				->select( [ 'page_title', 'page_namespace', 'page_is_redirect', 'rev_deleted' ] )
+				->from( 'page' )->leftJoin( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
+				->where( [ 'page_id' => $id ] )->forUpdate()->caller( __METHOD__ )->fetchRow();
+			if ( $page && (int)$page->page_namespace === NS_MAIN && !(int)$page->page_is_redirect &&
+				isset( $page->rev_deleted ) && (int)$page->rev_deleted === 0 ) {
+				// Do not purge a current public revision on a delayed negative
+				// observation (including an anonymous permission failure).
+				return 'unavailable';
+			}
+			$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
+			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
+			return 'excluded-cleared';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 }
