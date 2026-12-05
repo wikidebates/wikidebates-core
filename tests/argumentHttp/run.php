@@ -425,6 +425,9 @@ try {
 				'Actual attachment writes only the parent, not the existing child' );
 		}
 		require __DIR__ . '/renameTargets.php';
+		if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
+			require __DIR__ . '/renameActualRace.php';
+		}
 		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
 	}

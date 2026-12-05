@@ -13,6 +13,10 @@ if ( $wdArgumentDb === 'mariadb' ) {
 		throw new RuntimeException( 'Expected an empty disposable MariaDB schema' );
 	}
 	$isolation = $db->query( 'SELECT @@tx_isolation' )->fetchColumn();
+	$snapshotIsolation = (int)$db->query( 'SELECT @@innodb_snapshot_isolation' )->fetchColumn();
+	if ( $isolation !== 'REPEATABLE-READ' || $snapshotIsolation !== 1 ) {
+		throw new RuntimeException( 'Expected MariaDB REPEATABLE-READ with native snapshot isolation enabled' );
+	}
 	$schema = str_replace( [ '/*_*/', '/*$wgDBTableOptions*/' ], [ '', 'ENGINE=InnoDB, DEFAULT CHARSET=binary' ],
 		file_get_contents( $wdArgumentInstall . '/maintenance/tables-generated.sql' ) );
 	foreach ( preg_split( '/;\\s*(?:\\r?\\n|$)/', $schema ) as $statement ) {
@@ -20,7 +24,7 @@ if ( $wdArgumentDb === 'mariadb' ) {
 			$db->exec( $statement );
 		}
 	}
-	echo "Disposable MariaDB $version; isolation=$isolation\n";
+	echo "Disposable MariaDB $version; isolation=$isolation; innodb_snapshot_isolation=$snapshotIsolation\n";
 } else {
 	$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
 	$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
@@ -49,6 +53,9 @@ $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
 $userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( $wdArgumentDb === 'mariadb' ) {
+	$userNames[] = 'ArgumentHttpConflictEditor';
+}
 if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// Keep the editorial punctuation moves within an independent user's
 	// native move rate limit. Do not relax MediaWiki's security limits.
@@ -81,6 +88,22 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 	fsSave( 'WD HTTP failed link parent', '{{' . $config['debateTemplate'] . '}}' );
 	fsFlush();
 	require __DIR__ . '/renameTargetsFixtures.php';
+	if ( $wdArgumentDb === 'mariadb' ) {
+		$raceChild = 'WD actual rename race argument';
+		$raceMap = array_values( $config['types'] )[0];
+		$raceLabel = $config['childDisplayTitleParam'];
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Actual race fixture}}' );
+		fsFlush();
+		foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+			$display = $suffix === 'c persistent' ? 'Contextual title' : $raceChild;
+			fsSave( 'WD actual rename race ' . $suffix, '{{' . $config['debateTemplate'] .
+				"\n|" . $raceMap['parameter'] . '={{' . $raceMap['template'] .
+				"\n|page=$raceChild\n|$raceLabel=$display\n}}\n}}" );
+			fsFlush();
+		}
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Linked actual race fixture}}' );
+		fsFlush();
+	}
 	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
 	return;
 }
