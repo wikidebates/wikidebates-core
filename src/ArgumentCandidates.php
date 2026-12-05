@@ -100,7 +100,8 @@ final class ArgumentCandidates {
 			}
 			$record = self::read( $context, $title, $flags );
 			if ( $record === null ) {
-				return [ 'status' => $title->getArticleID( $flags ) === 0 ? 'missing' : 'invalid' ];
+				return $title->getArticleID( $flags ) === 0
+					? [ 'status' => 'missing', 'title' => $title ] : [ 'status' => 'invalid' ];
 			}
 			if ( $trace !== null ) {
 				if ( $record['revision']->getVisibility() !== 0 ) {
