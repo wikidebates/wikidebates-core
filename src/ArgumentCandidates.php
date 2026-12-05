@@ -82,18 +82,35 @@ final class ArgumentCandidates {
 	 * pages; the latter cannot be treated as proof of an acyclic graph.
 	 */
 	public static function resolveArgument(
-		IContextSource $context, Title $title, array $config, int $flags
+		IContextSource $context, Title $title, array $config, int $flags, ?array &$trace = null
 	): array {
 		$visited = [];
+		// The maintenance writer requests a public, revision-bound trace of
+		// the entire chain. Ordinary candidate lookups need no extra reads.
+		$services = $trace === null ? null : MediaWikiServices::getInstance();
+		$anonymous = $services?->getUserFactory()->newAnonymous();
 		for ( $i = 0; $i < 6; $i++ ) {
 			if ( isset( $visited[$title->getDBkey()] ) ||
 				!$context->getAuthority()->authorizeRead( 'read', $title ) ) {
 				return [ 'status' => 'invalid' ];
 			}
 			$visited[$title->getDBkey()] = true;
+			if ( $services && !$services->getPermissionManager()->userCan( 'read', $anonymous, $title ) ) {
+				return [ 'status' => 'invalid' ];
+			}
 			$record = self::read( $context, $title, $flags );
 			if ( $record === null ) {
 				return [ 'status' => $title->getArticleID( $flags ) === 0 ? 'missing' : 'invalid' ];
+			}
+			if ( $trace !== null ) {
+				if ( $record['revision']->getVisibility() !== 0 ) {
+					return [ 'status' => 'invalid' ];
+				}
+				$trace[] = [
+					'title' => $title->getDBkey(),
+					'id' => (int)$record['revision']->getPageId(),
+					'revision' => (int)$record['revision']->getId(),
+				];
 			}
 			$target = $record['content']->getRedirectTarget();
 			if ( $target !== null ) {

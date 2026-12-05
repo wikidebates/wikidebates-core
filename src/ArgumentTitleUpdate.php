@@ -23,11 +23,44 @@ final class ArgumentTitleUpdate {
 	public static function plan(
 		string $text, string $old, string $new, array $config, callable $isTarget, bool $rewriteTarget = false, bool $rewriteLabel = true
 	): array {
-		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [],
-			'labelsChanged' => 0, 'targetsChanged' => 0 ];
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
-			return $result;
+			return self::emptyPlan( $text );
 		}
+		return self::rewrite( $text, $config, static function ( string $page, string $label ) use (
+			$old, $new, $isTarget, $rewriteTarget, $rewriteLabel
+		): ?array {
+			if ( !$isTarget( $page ) ) {
+				return null;
+			}
+			return [
+				'page' => $rewriteTarget ? $new : $page,
+				'label' => $rewriteLabel && $label === $old ? $new : $label,
+				'customized' => $label !== '' && $label !== $old,
+			];
+		} );
+	}
+
+	/**
+	 * Maintenance only: replace any explicitly resolved redirect target,
+	 * without ever supplying a replacement label. One parse per parent,
+	 * even when several different arguments have been renamed.
+	 * The resolver returns a verified canonical title or null.
+	 */
+	public static function canonicalTargets( string $text, array $config, callable $resolve ): array {
+		return self::rewrite( $text, $config, static function ( string $page, string $label ) use ( $resolve ): ?array {
+			$target = $resolve( $page );
+			return is_string( $target ) && self::safeLabel( $target ) && $target !== $page ?
+				[ 'page' => $target, 'label' => $label, 'customized' => false ] : null;
+		} );
+	}
+
+	private static function emptyPlan( string $text ): array {
+		return [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [],
+			'labelsChanged' => 0, 'targetsChanged' => 0 ];
+	}
+
+	private static function rewrite( string $text, array $config, callable $transform ): array {
+		$result = self::emptyPlan( $text );
 		$root = TemplateSyntax::parse( $text );
 		if ( $root === null || $root['start'] !== 0 ) {
 			return $result;
@@ -66,31 +99,33 @@ final class ArgumentTitleUpdate {
 				}
 				$pages = $childFields[$config['childPageParam']] ?? [];
 				$labels = $childFields[$config['childDisplayTitleParam']] ?? [];
-				if ( count( $pages ) !== 1 || count( $labels ) > 1 || ( !$rewriteTarget && !$labels ) ) {
+				if ( count( $pages ) !== 1 || count( $labels ) > 1 ) {
 					continue;
 				}
 				$pageIndex = array_key_first( $pages );
 				$page = trim( substr( $childParts[$pageIndex], $pages[$pageIndex] + 1 ) );
-				if ( $page === '' || !self::safeLabel( $page ) || !$isTarget( $page ) ) {
+				if ( $page === '' || !self::safeLabel( $page ) ) {
 					continue;
 				}
 				$labelIndex = array_key_first( $labels );
 				$label = $labelIndex === null ? '' :
 					trim( substr( $childParts[$labelIndex], $labels[$labelIndex] + 1 ) );
-				if ( $label !== '' && $label !== $old ) {
-					$result['customized']++;
+				$replacement = $transform( $page, $label );
+				if ( $replacement === null ) {
+					continue;
 				}
-				$changeLabel = $rewriteLabel && $label === $old;
-				$changeTarget = $rewriteTarget && $page !== $new;
+				$result['customized'] += (int)$replacement['customized'];
+				$changeLabel = $labelIndex !== null && $replacement['label'] !== $label;
+				$changeTarget = $replacement['page'] !== $page;
 				if ( !$changeLabel && !$changeTarget ) {
 					continue;
 				}
 				if ( $changeLabel ) {
-					$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $new );
+					$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $replacement['label'] );
 					$result['labelsChanged']++;
 				}
 				if ( $changeTarget ) {
-					$childParts[$pageIndex] = self::replaceValue( $childParts[$pageIndex], $pages[$pageIndex], $new );
+					$childParts[$pageIndex] = self::replaceValue( $childParts[$pageIndex], $pages[$pageIndex], $replacement['page'] );
 					$result['targetsChanged']++;
 				}
 				$pieces[] = substr( $value, $cursor, $child['start'] - $cursor );

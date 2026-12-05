@@ -364,10 +364,8 @@ try {
 			'No follow-up proposal for a customized label' );
 		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
-		$customAfter = revision( $parentDebate, $editor );
-		ensure( $customAfter['revid'] !== $customBefore['revid'] &&
-			$customAfter['text'] === str_replace( "|page=$customOld\n", "|page=$customNew\n", $customBefore['text'] ),
-			'Custom parent target updated automatically, explicit title unchanged' );
+		ensure( revision( $parentDebate, $editor ) === $customBefore,
+			'Custom parent is untouched until daily maintenance' );
 		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment

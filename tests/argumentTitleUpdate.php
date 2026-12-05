@@ -56,6 +56,20 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 			"$lang/$child technical-only rewrite preserves all labels" );
 		same( 0, $technicalPlan['labelsChanged'], "$lang/$child no editorial change" );
 		same( 5, $technicalPlan['targetsChanged'], "$lang/$child all unambiguous targets rewritten" );
+		$daily = ArgumentTitleUpdate::canonicalTargets( $text, $config,
+			static fn ( string $page ): ?string => match ( $page ) {
+				$old => $new,
+				'Ancienne redirection' => 'Another canonical title',
+				default => null,
+			} );
+		$dailyExpected = $technical;
+		$dailyExpected[1] = $block( 'Another canonical title', $old );
+		same( $prefix . implode( "\n", $dailyExpected ) . "\n" . $outside, $daily['text'],
+			"$lang/$child maintenance changes several different targets without changing a label" );
+		same( 5, $daily['targetsChanged'], "$lang/$child maintenance counts literal targets" );
+		same( 0, $daily['labelsChanged'], "$lang/$child maintenance never changes labels" );
+		same( 0, ArgumentTitleUpdate::canonicalTargets( $daily['text'], $config,
+			static fn ( string $page ): ?string => null )['changed'], "$lang/$child maintenance is idempotent" );
 		same( 3, $combinedPlan['labelsChanged'], "$lang/$child only exact explicit labels rewritten" );
 		foreach ( [ "|$page=$old", "|$page=$old|$label= " ] as $raw ) {
 			$source = $prefix . '{{' . $child . $raw . '}}}}';
