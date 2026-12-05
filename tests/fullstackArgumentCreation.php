@@ -361,6 +361,144 @@ same( $after->getId(), $record( $parent )->getId(), 'Repeated special-page POST 
 
 echo "OK: real PageForms creation, concurrent title protection and unified special-page dispatch ($language)\n";
 
+// The global guard is tested with the real resolver and with a genuine
+// PageForms save of an embedded argument relation, not a JS-only check.
+$graphRole = array_keys( $config['types'] )[2];
+$graphOtherRole = array_keys( $config['types'] )[3];
+$graphParam = $config['types'][$graphRole]['parameter'];
+$graphOtherParam = $config['types'][$graphOtherRole]['parameter'];
+$graphField = static fn( string $role, string $target ): string =>
+	'|' . $config['types'][$role]['parameter'] . '={{' . $config['types'][$role]['template'] . '|page=' . $target . '}}';
+$graphText = static fn( string $fields = '' ): string => '{{' . $template . $fields . '}}';
+$graphA = Title::newFromText( 'WD cycle guard A' );
+$graphB = Title::newFromText( 'WD cycle guard B' );
+$graphC = Title::newFromText( 'WD cycle guard C' );
+$graphAlias = Title::newFromText( 'WD cycle guard alias' );
+$graphNew = Title::newFromText( 'WD cycle guard missing subject' );
+$graphMissingAlias = Title::newFromText( 'WD cycle guard missing alias' );
+$graphToMissing = Title::newFromText( 'WD cycle guard reaches missing subject' );
+$graphLeaf = Title::newFromText( 'WD cycle guard leaf' );
+$graphDynamic = Title::newFromText( 'WD cycle guard dynamic' );
+$save( $graphA, $graphText( '|' . $graphParam . '=' ) );
+$save( $graphB, $graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) );
+$save( $graphC, $graphText( $graphField( $graphRole, $graphB->getText() ) ) );
+$save( $graphAlias, '#REDIRECT [[' . $graphA->getText() . ']]' );
+$save( $graphMissingAlias, '#REDIRECT [[' . $graphNew->getText() . ']]' );
+$save( $graphToMissing, $graphText( $graphField( $graphRole, $graphMissingAlias->getText() ) ) );
+$save( $graphLeaf, $graphText() );
+$save( $graphDynamic, $graphText( '|' . $graphParam . '={{Unknown wrapper|page=WD cycle guard A}}' ) );
+$flush();
+$validateGraph = static fn( Title $subject, ?string $before, string $after ): string =>
+	\MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate( $context, $subject, $before, $after, $config );
+$blankGraph = $graphText();
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphA->getText() ) ) ), 'Direct self edge rejected' );
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphOtherRole, $graphAlias->getText() ) ) ), 'Redirect self edge rejected' );
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphC->getText() ) ) ), 'Indirect mixed-role cycle rejected' );
+same( 'cycle', $validateGraph( $graphNew, null,
+	$graphText( $graphField( $graphOtherRole, $graphToMissing->getText() ) ) ), 'Creating a missing target via an alias cannot close a cycle' );
+same( 'cycle', $validateGraph( $graphNew, null,
+	$graphText( $graphField( $graphRole, $graphNew->getText() ) ) ), 'New page cannot point to itself' );
+same( 'ok', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphLeaf->getText() ) ) ), 'Safe leaf edge accepted' );
+same( 'ok', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, 'WD cycle guard absent leaf' ) ) ), 'Missing unrelated leaf accepted' );
+same( 'unverified', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphDynamic->getText() ) ) ), 'Unknown descendant list is refused' );
+same( 'unverified', $validateGraph( $graphA, $blankGraph, $graphText( '|' . $graphParam . '={{Unknown}}' ) ),
+	'Unknown proposed list is refused' );
+same( 'ok', $validateGraph( $graphC,
+	$graphText( $graphField( $graphRole, $graphAlias->getText() ) ),
+	$graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) ), 'Canonicalization and role change preserve an edge' );
+same( 'ok', $validateGraph( $graphA, $graphText( $graphField( $graphRole, $graphC->getText() ) ),
+	$blankGraph ), 'Removing a problematic edge is always allowed' );
+$largeList = '';
+for ( $i = 0; $i < 251; $i++ ) {
+	$largeList .= '{{' . $graphRole . '|page=WD cycle guard absent ' . $i . '}}';
+}
+$largeGraph = '|' . $graphParam . '=' . $largeList;
+same( 'ok', $validateGraph( $graphA, $graphText( $largeGraph ),
+	$graphText( $largeGraph . '|' . $summaryField . '=Editorial change' ) ),
+	'An unchanged large graph does not consume the traversal budget' );
+same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
+	'Large new graphs fail closed with a distinct budget result' );
+
+// Use a separate fixture form with a real nested multiple-template relation.
+$graphForm = 'WD argument relation form';
+$save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
+	'<includeonly>{{{' . $graphParam . '|}}}</includeonly>' );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $graphRole ), '<includeonly>{{{page|}}}</includeonly>' );
+$save( Title::makeTitleSafe( PF_NS_FORM, $graphForm ),
+	"Relation fixture\n{{{for template|" . $template . "}}}\n" .
+	'<div>{{{field|' . $graphParam . "|holds template}}}</div>\n{{{end template}}}\n" .
+	'{{{for template|' . $graphRole . '|multiple|embed in field=' . $template . '[' . $graphParam . "]}}}\n" .
+	"<div>{{{field|page|input type=text}}}</div>\n{{{end template}}}\n{{{standard input|save}}}" );
+$graphFormSubject = Title::newFromText( 'WD cycle guard form subject' );
+$graphFormChild = Title::newFromText( 'WD cycle guard form child' );
+$save( $graphFormSubject, $graphText( $graphField( $graphRole, $graphLeaf->getText() ) ) );
+$save( $graphFormChild, $graphText( $graphField( $graphOtherRole, $graphFormSubject->getText() ) ) );
+$flush();
+$graphFormParams = [ 'form' => $graphForm, 'target' => $graphFormSubject->getText() ];
+$graphFormGet = $dispatch( $graphFormParams );
+$graphDom = new \DOMDocument();
+@$graphDom->loadHTML( '<?xml encoding="UTF-8">' . $graphFormGet['html'] );
+$graphXpath = new \DOMXPath( $graphDom );
+$graphInput = null;
+foreach ( $graphXpath->query( '//form[@id="pfForm"]//textarea[@name] | //form[@id="pfForm"]//input[@name]' ) as $node ) {
+	if ( preg_match( '/^' . preg_quote( $graphRole, '/' ) . '\[([0-9]+a)\]\[page\]$/u', $node->getAttribute( 'name' ), $m ) ) {
+		$graphInput = $m[1];
+		break;
+	}
+}
+check( $graphInput !== null, 'Real nested relation field was rendered' );
+$graphBefore = $record( $graphFormSubject );
+$graphPost = $graphFormParams + [
+	$graphRole => [ $graphInput => [ 'page' => $graphFormChild->getText() ] ],
+	'wpSave' => '1',
+	'wpEditToken' => ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString(),
+	'wpStarttime' => wfTimestampNow(),
+	'wpEdittime' => $graphBefore->getTimestamp(),
+	'editRevId' => (string)$graphBefore->getId(),
+	'wpUltimateParam' => '1',
+];
+$graphRejected = $dispatch( $graphPost, true );
+$flush();
+same( $graphBefore->getId(), $record( $graphFormSubject )->getId(), 'Cyclic PageForms POST cannot write a revision' );
+check( str_contains( html_entity_decode( strip_tags( $graphRejected['html'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+	wfMessage( 'wikidebates-argument-relation-cycle' )->text() ), 'PageForms shows the actual localized cycle error' );
+$graphFormGet = $dispatch( $graphFormParams );
+$graphPost[$graphRole][$graphInput]['page'] = 'WD cycle guard legitimate missing leaf';
+$graphPost['wpEditToken'] = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
+$graphAccepted = $dispatch( $graphPost, true );
+$flush();
+$graphAfter = $record( $graphFormSubject );
+check( $graphAfter->getId() !== $graphBefore->getId(), 'Non-circular PageForms POST is saved: ' .
+	substr( strip_tags( $graphAccepted['html'] ), 0, 1000 ) );
+same( [ 'WD cycle guard legitimate missing leaf' ], AutoParentLink::relationTargets(
+	$graphAfter->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config ), 'Actual form saved the expected safe edge' );
+
+// The low-level auto-parent save must also refuse a cycle, even if a new
+// child is created through a maintenance writer that bypasses EditPage.
+$autoParent = Title::newFromText( 'WD cycle guard automatic parent' );
+$autoChild = Title::newFromText( 'WD cycle guard automatic child' );
+$save( $autoParent, $graphText() );
+$flush();
+$autoBefore = $record( $autoParent );
+$save( $autoChild, $graphText( '|' . $config['initializationParam'] . '=' . $graphRole . '@' .
+	$autoBefore->getPageId() . $graphField( $graphOtherRole, $autoParent->getText() ) ) );
+$flush();
+same( $autoBefore->getId(), $record( $autoParent )->getId(), 'Automatic parent save cannot close a cycle' );
+$autoLeaf = Title::newFromText( 'WD cycle guard automatic safe child' );
+$save( $autoLeaf, $graphText( '|' . $config['initializationParam'] . '=' . $graphRole . '@' . $autoBefore->getPageId() ) );
+$flush();
+same( [ $autoLeaf->getText() ], AutoParentLink::relationTargets(
+	$record( $autoParent )->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config ),
+	'Safe automatic argument attachment still works' );
+echo "OK: bounded edit cycle guard, real PageForms POST and automatic argument edges ($language)\n";
+
+
 // Exercise the actual fork's embedded multiple-template bibliography fields.
 // The contract below comes from Wikidebia's four canonical FR/EN structures.
 $bibliographyConfig = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor::config( $language );
