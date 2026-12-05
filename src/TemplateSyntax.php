@@ -93,6 +93,12 @@ final class TemplateSyntax {
 			}
 			$pair = substr( $text, $i, 2 );
 			if ( $pair === '{{' ) {
+				// The documented escaped table opener is a literal { plus {{!}}.
+				// Keep {{{!}}} as a genuine triple-brace parameter.
+				if ( substr( $text, $i, 6 ) === '{{{!}}' && ( $text[$i + 6] ?? '' ) !== '}' ) {
+					$i++;
+					continue;
+				}
 				$width = strspn( $text, '{', $i );
 				if ( $width > 3 ) {
 					// Dynamic template names need the full MediaWiki preprocessor.
