@@ -1001,12 +1001,12 @@ namespace {
 	same( $reference['result'], $candidate['result'], 'Busy semantic service retains lexical fallback' );
 	echo "OK: focused debate selection, complete evidence and unchanged retrieval/fallbacks\n";
 
-	// New ranking remains explicitly opt-in for web requests.
+	// No web search feature is enabled by the default preset.
 	$manifest = json_decode( file_get_contents( dirname( __DIR__ ) . '/extension.json' ), true, 64, JSON_THROW_ON_ERROR );
 	foreach ( [ 'WikidebatesNativeSearchArgumentRankingV2Enabled', 'WikidebatesNativeSearchResultsEnabled',
 		'WikidebatesNativeSearchSemanticArgumentsEnabled', 'WikidebatesNativeSearchSemanticDebatesEnabled',
 		'WikidebatesNativeSearchEnabled' ] as $flag ) {
-		same( false, $manifest['config'][$flag]['value'], 'Search feature must remain opt-in: ' . $flag );
+		same( null, $manifest['config'][$flag]['value'], 'Search feature uses the selected preset: ' . $flag );
 	}
 
 	$eligible = static fn ( array $params = [], string $profile = 'default', array $ns = [ 0, 4, 2, 12 ],

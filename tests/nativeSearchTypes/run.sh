@@ -74,12 +74,9 @@ $wgCirrusSearchReplicas = '0-0';
 // A force-index operation still queues ElasticaWrite by default. Keep the
 // test cluster isolated as in upstream, and explicitly drain jobs below.
 $wgSearchType = 'CirrusSearch';
-$wgSearchTypeAlternatives[] = 'WikidebatesTypedCirrusSearch';
 $wgDisableSearchUpdate = !is_file( getenv( 'WD_CIRRUS_LAB' ) . '/updates' );
-$wgWikidebatesNativeSearchTypeIndexEnabled = is_file( getenv( 'WD_CIRRUS_LAB' ) . '/type-index' );
-$wgWikidebatesNativeSearchTypeFiltersEnabled = is_file( getenv( 'WD_CIRRUS_LAB' ) . '/filters' );
-$wgWikidebatesNativeSearchResultsEnabled = true;
-$wgWikidebatesNativeSearchArgumentRankingV2Enabled = true;
+$wgWikidebatesNativeSearchMode = is_file( getenv( 'WD_CIRRUS_LAB' ) . '/filters' ) ? 'full' :
+	( is_file( getenv( 'WD_CIRRUS_LAB' ) . '/type-index' ) ? 'indexing' : 'hybrid' );
 $wgWikidebatesNativeSearchSemanticDebatesEnabled = false;
 $wgWikidebatesNativeSearchSemanticArgumentsEnabled = false;
 $wgWikidebatesReadingFragments = false;
