@@ -1,0 +1,231 @@
+<?php
+
+/**
+ * Synthetic structural-coverage benchmark on real MW 1.43 schemas.
+ * The harness creates a new disposable SQLite or MariaDB database.
+ * Never use a production DB or exported page contents.
+ */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new RuntimeException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+check( !GraphStore::available( $db ), 'Fresh experimental database' );
+same( 0, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( 'page' )
+	->caller( __METHOD__ )->fetchField(), 'Synthetic fixture requires empty page table' );
+foreach ( [ 'page', 'edge' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+$large = $db->getType() === 'mysql';
+$sourceCount = $large ? ( $language === 'fr' ? 24318 : 7941 ) : 200;
+$totalCount = $large ? ( $language === 'fr' ? 33354 : 8883 ) : 250;
+$edgeCount = $large ? ( $language === 'fr' ? 26817 : 8920 ) : 220;
+$parentsWithEdges = $large ? ( $language === 'fr' ? 8185 : 3032 ) : 80;
+$offset = 100000;
+$now = time();
+$touched = gmdate( 'YmdHis', $now - 60 );
+$format = ArgumentMapProjection::DATA_KEY;
+$title = static fn ( int $id ): string => 'WD_graph_fixture_' . $id . '_' . str_repeat( 'title_', 10 );
+$flush = static function () use ( $services ): void {
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+};
+$pages = $revisions = $states = [];
+$insertBatch = static function () use ( $db, &$pages, &$revisions, &$states, $flush ): void {
+	foreach ( [ 'page' => $pages, 'revision' => $revisions, GraphStore::PAGES => $states ] as $table => $rows ) {
+		if ( $rows ) {
+			$db->insert( $table, $rows, __METHOD__ );
+		}
+	}
+	$pages = $revisions = $states = [];
+	$flush();
+};
+for ( $i = 1; $i <= $totalCount; $i++ ) {
+	$id = $offset + $i;
+	$source = $i <= $sourceCount;
+	$name = $title( $id );
+	$latest = $id * 3;
+	$pages[] = [
+		'page_id' => $id, 'page_namespace' => $source || $i % 2 === 0 ? NS_MAIN : NS_TEMPLATE,
+		'page_title' => $name, 'page_is_redirect' => !$source && $i % 2 === 0 ? 1 : 0,
+		'page_random' => ( $i % 997 ) / 997, 'page_touched' => $touched,
+		'page_latest' => $latest, 'page_len' => 1000, 'page_content_model' => 'wikitext',
+	];
+	// Arbitrary synthetic history depth; this is not a copy of the real revisions.
+	for ( $j = 0; $j < 3; $j++ ) {
+		$revisions[] = [
+			'rev_id' => $latest - $j, 'rev_page' => $id,
+			'rev_comment_id' => 0, 'rev_actor' => 0, 'rev_timestamp' => $touched,
+		];
+	}
+	if ( $source ) {
+		$states[] = [
+			'wagp_page' => $id, 'wagp_revision' => $latest, 'wagp_title' => $name,
+			'wagp_touched' => $touched, 'wagp_fingerprint' => hash( 'sha256', $name ),
+			'wagp_kind' => $i <= 200 && $large ? 1 : 2, 'wagp_language' => $language,
+			'wagp_status' => 'candidate', 'wagp_format' => $format, 'wagp_valid_until' => $now + 3600,
+			'wagp_dependencies' => json_encode( [
+				[ 'namespace' => NS_TEMPLATE, 'title' => 'Argument', 'page' => 1, 'revision' => 2,
+					'fingerprint' => str_repeat( 'a', 64 ) ],
+				[ 'namespace' => NS_TEMPLATE, 'title' => 'Justification', 'page' => 3, 'revision' => 4,
+					'fingerprint' => str_repeat( 'b', 64 ) ],
+			], JSON_THROW_ON_ERROR ),
+			'wagp_edges_hash' => hash( 'sha256', 'fixture-' . $id ),
+		];
+	}
+	if ( count( $pages ) === 100 ) {
+		$insertBatch();
+	}
+}
+$insertBatch();
+$edges = [];
+for ( $i = 0; $i < $edgeCount; $i++ ) {
+	$parent = $offset + 1 + ( $i % $parentsWithEdges );
+	$child = $offset + 1 + ( ( $i * 37 + 13 ) % $sourceCount );
+	$edges[] = [
+		'wage_parent' => $parent, 'wage_type' => 3,
+		'wage_position' => 1 + intdiv( $i, $parentsWithEdges ),
+		'wage_target_raw' => $title( $child ), 'wage_target_title' => $title( $child ),
+		'wage_target_page' => $child, 'wage_target_revision' => $child * 3,
+		'wage_child' => $child, 'wage_resolution' => 'argument', 'wage_trace' => null,
+	];
+	if ( count( $edges ) === 200 || $i === $edgeCount - 1 ) {
+		$db->insert( GraphStore::EDGES, $edges, __METHOD__ );
+		$edges = [];
+		$flush();
+	}
+}
+$clean = [ 'source_gap' => null, 'obsolete_state' => null, 'orphan_edge' => null, 'coverage_certified' => false ];
+$inspect = static fn (): array => GraphCoverage::inspect( $db, $language, $now );
+$sourceGap = static fn (): ?int => GraphCoverage::sourceGap( $db, $language, $now );
+$assertClean = static function () use ( $inspect, $clean ): void {
+	same( $clean, $inspect(), 'No structural discrepancy (never a certification)' );
+};
+$assertClean();
+$last = $offset + $sourceCount;
+$first = $offset + 1;
+$stateRow = static function ( int $id ) use ( $db ): array {
+	return (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+};
+$mutate = static function ( string $table, string $field, $new, $old, array $where,
+	string $expectedField, int $expected ) use ( $db, $inspect, $flush, $assertClean ): void {
+	$db->update( $table, [ $field => $new ], $where, __METHOD__ );
+	$flush();
+	same( $expected, $inspect()[$expectedField], "$table.$field is detected" );
+	$db->update( $table, [ $field => $old ], $where, __METHOD__ );
+	$flush();
+	$assertClean();
+};
+foreach ( [
+	[ 'page', 'page_latest', $last * 3 - 1, $last * 3, [ 'page_id' => $last ], 'source_gap', $last ],
+	[ 'page', 'page_title', 'Renamed_source', $title( $last ), [ 'page_id' => $last ], 'source_gap', $last ],
+	[ 'page', 'page_touched', gmdate( 'YmdHis', $now ), $touched, [ 'page_id' => $last ], 'source_gap', $last ],
+	[ 'page', 'page_content_model', 'json', 'wikitext', [ 'page_id' => $last ], 'source_gap', $last ],
+	[ 'page', 'page_content_model', null, 'wikitext', [ 'page_id' => $last ], 'source_gap', $last ],
+	[ 'page', 'page_is_redirect', 1, 0, [ 'page_id' => $last ], 'obsolete_state', $last ],
+	[ 'page', 'page_namespace', NS_TEMPLATE, NS_MAIN, [ 'page_id' => $last ], 'obsolete_state', $last ],
+	[ 'revision', 'rev_deleted', 1, 0, [ 'rev_id' => $last * 3 ], 'source_gap', $last ],
+	[ 'revision', 'rev_page', $last + 1, $last, [ 'rev_id' => $last * 3 ], 'source_gap', $last ],
+	[ GraphStore::PAGES, 'wagp_kind', 0, 2, [ 'wagp_page' => $last ], 'source_gap', $last ],
+	[ GraphStore::PAGES, 'wagp_status', 'unknown', 'candidate', [ 'wagp_page' => $last ], 'source_gap', $last ],
+	[ GraphStore::PAGES, 'wagp_format', 'obsolete-format', $format, [ 'wagp_page' => $last ], 'source_gap', $last ],
+	[ GraphStore::PAGES, 'wagp_language', 'de', $language, [ 'wagp_page' => $last ], 'source_gap', $last ],
+	[ GraphStore::PAGES, 'wagp_valid_until', $now, $now + 3600, [ 'wagp_page' => $last ], 'source_gap', $last ],
+] as $case ) {
+	$mutate( ...$case );
+}
+
+// A previously unobserved page may be a new parent even if no staged edge
+// anywhere points to it. Testing only the old reachable nodes misses it.
+$new = $offset + $totalCount + 1;
+$db->insert( 'page', [
+	'page_id' => $new, 'page_namespace' => NS_MAIN, 'page_title' => $title( $new ),
+	'page_is_redirect' => 0, 'page_random' => 0.1, 'page_touched' => $touched,
+	'page_latest' => $new * 3, 'page_len' => 100, 'page_content_model' => 'wikitext',
+], __METHOD__ );
+$db->insert( 'revision', [
+	'rev_id' => $new * 3, 'rev_page' => $new, 'rev_comment_id' => 0,
+	'rev_actor' => 0, 'rev_timestamp' => $touched,
+], __METHOD__ );
+$flush();
+same( $new, $sourceGap(), 'A new parent missing from all staged rows is detected' );
+$db->delete( 'page', [ 'page_id' => $new ], __METHOD__ );
+$db->delete( 'revision', [ 'rev_id' => $new * 3 ], __METHOD__ );
+$flush();
+$assertClean();
+
+$oldFirst = $stateRow( $first );
+$db->delete( GraphStore::PAGES, [ 'wagp_page' => $first ], __METHOD__ );
+$flush();
+same( $first, GraphCoverage::orphanEdge( $db ), 'Orphan edge is detected independently' );
+$db->insert( GraphStore::PAGES, $oldFirst, __METHOD__ );
+$flush();
+$assertClean();
+
+$measure = static function ( callable $read, $expected ) use ( $flush, $large ): array {
+	$times = [];
+	$warmup = 4;
+	$rounds = $large ? 30 : 8;
+	for ( $i = 0; $i < $warmup + $rounds; $i++ ) {
+		$flush();
+		$start = hrtime( true );
+		$result = $read();
+		$ms = ( hrtime( true ) - $start ) / 1e6;
+		same( $expected, $result, 'Measured query must return correct result' );
+		if ( $i >= $warmup ) {
+			$times[] = $ms;
+		}
+	}
+	sort( $times, SORT_NUMERIC );
+	return [
+		'n' => count( $times ),
+		'median_ms' => round( ( $times[intdiv( $rounds - 1, 2 )] + $times[intdiv( $rounds, 2 )] ) / 2, 4 ),
+		'p95_ms' => round( $times[(int)ceil( $rounds * .95 ) - 1], 4 ),
+		'max_ms' => round( max( $times ), 4 ),
+	];
+};
+$run = static function () use ( $db, $sourceGap, $inspect, $clean, $measure, $first, $last, $stateRow, $flush ): array {
+	$report = [
+		'complete_source_check' => $measure( $sourceGap, null ),
+		'complete_three_checks' => $measure( $inspect, $clean ),
+	];
+	foreach ( [ 'low_id_gap' => $first, 'high_id_gap' => $last ] as $label => $id ) {
+		$state = $stateRow( $id );
+		$db->delete( GraphStore::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
+		$flush();
+		$report[$label] = $measure( $sourceGap, $id );
+		$db->insert( GraphStore::PAGES, $state, __METHOD__ );
+		$flush();
+	}
+	return $report;
+};
+$result = [ 'baseline' => $run() ];
+if ( $large ) {
+	// Experiment only: a covering index might avoid reading page-state BLOBs.
+	// Do not ship this index in the staging schema until measured.
+	$table = $db->tableName( GraphStore::PAGES );
+	$db->query( "CREATE INDEX wagp_coverage_trial ON $table
+		(wagp_page, wagp_revision, wagp_title, wagp_touched, wagp_kind,
+		 wagp_language, wagp_status, wagp_format, wagp_valid_until)", __METHOD__ );
+	$flush();
+	$result['covering_index_trial'] = $run();
+	$db->query( "DROP INDEX wagp_coverage_trial ON $table", __METHOD__ );
+	$flush();
+}
+$assertClean();
+echo json_encode( [
+	'synthetic' => true, 'language' => $language, 'engine' => $db->getType(),
+	'pages' => $totalCount, 'nonredirect_main_sources' => $sourceCount,
+	'revisions' => 3 * $totalCount, 'edges' => $edgeCount,
+	'coverage_certified' => false, 'results' => $result,
+], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR ) . "\n";

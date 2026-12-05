@@ -106,3 +106,35 @@ the reader on the existing SMW path. A revision-only watermark is insufficient
 for moves, suppression, missing targets and dependency changes. Do not select
 an approach solely on the earlier traversal benchmark; measure the entire
 certified-read path and concurrent edit behavior first.
+
+
+## Structural coverage benchmark
+
+The diagnostic GraphCoverage class now starts from current main-namespace
+nonredirect pages and checks that every one has a current, unexpired state
+with matching page ID, revision, title, touched timestamp, language, kind and
+projection format, a present public-metadata revision and an explicit
+wikitext content model. A null content model is conservatively rejected
+until its default can be certified. Extra state for deleted, moved-out or
+redirect sources and edges without a source state have separate checks.
+The three statements are not an atomic graph read. They return only
+diagnostic gaps, never authority, and are not hooked into rendering.
+
+The synthetic CI workload uses the real MediaWiki 1.43 schema, the measured
+FR/EN source and edge counts, and arbitrary synthetic titles, history,
+dependencies and non-source distribution. It checks insertions, revision
+changes, moves, deletion visibility, content model, invalid state and expiry,
+and times complete and incomplete scans. It also compares a trial covering
+index in the disposable MariaDB database, not in the shipped schema. This
+does not measure production latency, target/dependency validation, actual
+nonargument classification, edge integrity, permission checks or a
+complete certified read. No production copy is involved.
+
+MW 1.43.12 PageUpdater.php schedules getAtomicSectionUpdate as a PRESEND
+deferred update after the primary edit transaction. PageSaveComplete runs
+inside that secondary update, after the derived data updates. It alone
+cannot invalidate a coverage seal atomically with the original edit.
+RevisionRecordInserted runs in RevisionStore during insertion, but is
+not alone proof of complete coverage of all mutations (moves, visibility,
+deletion, restore and dependency changes still matter). Avoid designing a
+fast path whose validity rests on the post-commit save hook alone.
