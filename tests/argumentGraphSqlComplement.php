@@ -3,8 +3,8 @@
 /**
  * Disposable MariaDB experiment ONLY. No runtime or maintenance installer.
  *
- * Supplement the three pre-commit PHP hooks with transactional invalidation
- * for page deletion and changes to existing revision identities/visibility.
+ * Supplement the experimental pre-commit PHP hooks with transactional
+ * capture of page identity/current revision and existing revision changes.
  * This deliberately does not claim coverage of every table or operation.
  */
 function installGraphSqlComplement( string $socket, string $database ): void {
@@ -33,32 +33,94 @@ function installGraphSqlComplement( string $socket, string $database ): void {
 		SELECT wagc_generation INTO next_generation FROM wk_argument_graph_change
 			WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0;
 		SQL;
+	// ImportableOldRevisionImporter can publish a new page_latest after
+	// RevisionRecordInserted, without RevisionFromEditComplete. Observe the
+	// actual page changes rather than an earlier revision insertion.
+	$record = static fn ( string $row ): string => "INSERT INTO wk_argument_graph_change
+		(wagc_namespace, wagc_title, wagc_page, wagc_generation)
+		VALUES ($row.page_namespace, $row.page_title, $row.page_id, next_generation)
+		ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);";
+	$old = $record( 'OLD' );
+	$new = $record( 'NEW' );
+	$connection->query( "CREATE TRIGGER wd_graph_lab_page_insert AFTER INSERT ON page
+		FOR EACH ROW BEGIN
+			DECLARE next_generation BIGINT UNSIGNED;
+			$invalidate
+			$new
+		END" );
+	$connection->query( "CREATE TRIGGER wd_graph_lab_page_update AFTER UPDATE ON page
+		FOR EACH ROW BEGIN
+			DECLARE next_generation BIGINT UNSIGNED;
+			IF NOT (OLD.page_latest <=> NEW.page_latest)
+				OR NOT (OLD.page_namespace <=> NEW.page_namespace)
+				OR NOT (OLD.page_title <=> NEW.page_title)
+				OR NOT (OLD.page_id <=> NEW.page_id)
+				OR NOT (OLD.page_touched <=> NEW.page_touched)
+				OR NOT (OLD.page_is_redirect <=> NEW.page_is_redirect)
+				OR NOT (OLD.page_content_model <=> NEW.page_content_model)
+				OR NOT (OLD.page_lang <=> NEW.page_lang) THEN
+				$invalidate
+				$old
+				IF NOT (OLD.page_namespace <=> NEW.page_namespace)
+					OR NOT (OLD.page_title <=> NEW.page_title)
+					OR NOT (OLD.page_id <=> NEW.page_id) THEN
+					$new
+				END IF;
+			END IF;
+		END" );
 	$connection->query( "CREATE TRIGGER wd_graph_lab_page_delete AFTER DELETE ON page
 		FOR EACH ROW BEGIN
 			DECLARE next_generation BIGINT UNSIGNED;
 			$invalidate
-			INSERT INTO wk_argument_graph_change
-				(wagc_namespace, wagc_title, wagc_page, wagc_generation)
-				VALUES (OLD.page_namespace, OLD.page_title, OLD.page_id, next_generation)
-				ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);
+			$old
 		END" );
 
-	// A revision row has no trustworthy old title. Use a conservative global
-	// revalidation marker rather than risk missing a parent or dependency.
-	// This also catches rev_page changes during history reassignment.
+	// Resolve a revision's page ID on the primary. A missing page or a
+	// reassigned identity still requires the conservative global marker.
+	// Even an ordinary revision metadata change is relevant to the
+	// existing AnonymousCacheSafety contract (all nonzero bits).
+	$global = "INSERT INTO wk_argument_graph_change
+		(wagc_namespace, wagc_title, wagc_page, wagc_generation)
+		VALUES (-2, '', 0, next_generation)
+		ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);";
+	$scope = static fn ( string $pageId ): string => "SELECT MAX(page_namespace), MAX(page_title)
+		INTO affected_namespace, affected_title FROM page WHERE page_id=$pageId;
+		IF affected_namespace IS NULL OR affected_title IS NULL THEN
+			$global
+		ELSE
+			INSERT INTO wk_argument_graph_change
+				(wagc_namespace, wagc_title, wagc_page, wagc_generation)
+				VALUES (affected_namespace, affected_title, $pageId, next_generation)
+				ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);
+		END IF;";
+	$updateScope = $scope( 'NEW.rev_page' );
+	$deleteScope = $scope( 'OLD.rev_page' );
 	$connection->query( "CREATE TRIGGER wd_graph_lab_revision_update AFTER UPDATE ON revision
 		FOR EACH ROW BEGIN
 			DECLARE next_generation BIGINT UNSIGNED;
+			DECLARE affected_namespace INT DEFAULT NULL;
+			DECLARE affected_title VARBINARY(255) DEFAULT NULL;
 			IF NOT (OLD.rev_deleted <=> NEW.rev_deleted)
 				OR NOT (OLD.rev_page <=> NEW.rev_page)
 				OR NOT (OLD.rev_id <=> NEW.rev_id)
 				OR NOT (OLD.rev_sha1 <=> NEW.rev_sha1) THEN
 				$invalidate
-				INSERT INTO wk_argument_graph_change
-					(wagc_namespace, wagc_title, wagc_page, wagc_generation)
-					VALUES (-2, '', 0, next_generation)
-					ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);
+				IF OLD.rev_page=NEW.rev_page AND OLD.rev_id=NEW.rev_id THEN
+					$updateScope
+				ELSE
+					$global
+				END IF;
 			END IF;
+		END" );
+	// Large asynchronous deletions may remove revisions in committed
+	// batches before the page row itself disappears.
+	$connection->query( "CREATE TRIGGER wd_graph_lab_revision_delete AFTER DELETE ON revision
+		FOR EACH ROW BEGIN
+			DECLARE next_generation BIGINT UNSIGNED;
+			DECLARE affected_namespace INT DEFAULT NULL;
+			DECLARE affected_title VARBINARY(255) DEFAULT NULL;
+			$invalidate
+			$deleteScope
 		END" );
 	$connection->close();
 }

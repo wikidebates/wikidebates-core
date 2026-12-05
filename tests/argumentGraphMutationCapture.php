@@ -60,7 +60,7 @@ if ( $complement ) {
 $hooks = $services->getHookContainer();
 $capture = new GraphMutationCapture( $db );
 $events = [];
-foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted' ] as $hook ) {
+foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted', 'ArticleMergeComplete' ] as $hook ) {
 	$hooks->register( $hook, [ $capture, 'on' . $hook ] );
 	$hooks->register( $hook, static function () use ( $db, &$events, $hook ): void {
 		$events[$hook][] = $db->trxLevel() > 0;
@@ -264,7 +264,7 @@ if ( $complement ) {
 	$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ],
 		[ 'rev_id' => $revisionId ], __METHOD__ );
 	check( !$matches(), 'Visibility trigger invalidates within source transaction' );
-	check( $hasIdentity( -2, '', 0 ), 'Unknown revision scope requires global revalidation' );
+	check( $hasIdentity( NS_MAIN, $finalTitle->getDBkey(), $restoredId ), 'Visibility change uses current page identity' );
 	$db->cancelAtomic( __METHOD__ );
 	$commit();
 	same( $generation, $observe()['generation'], 'Rolled-back visibility change restores generation' );
@@ -281,7 +281,7 @@ $status = $list->setVisibility( [
 check( $status->isOK() && $status->successCount === 1, 'Real revision visibility change succeeded' );
 $commit();
 if ( $complement ) {
-	$assertCapture( $generation, -2, '', 0 );
+	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
 	$assertCommitted( $restoredId, true, false, $revisionId, RevisionRecord::DELETED_COMMENT );
 } else {
 	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: visibility change has no captured pre-commit event' );
@@ -299,12 +299,89 @@ if ( $complement ) {
 	] );
 	check( $status->isOK() && $status->successCount === 1, 'Real revision visibility restoration succeeded' );
 	$commit();
-	$assertCapture( $generation, -2, '', 0 );
+	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
 	$assertCommitted( $restoredId, true, false, $revisionId, 0 );
 	$flush();
 }
 
-foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted' ] as $hook ) {
+
+// The real importer inserts revisions and changes page_latest separately.
+// No-updates mode is important for dump imports; this uses the core importer,
+// not a fake UPDATE or a manually dispatched hook.
+$import = static function ( Title $title, string $timestamp, string $text )
+	use ( $services, $user, $commit ): RevisionRecord {
+	$revision = new WikiRevision();
+	$revision->setTitle( $title );
+	$revision->setTimestamp( $timestamp );
+	$revision->setUsername( $user->getName() );
+	$revision->setComment( 'Graph import fixture' );
+	$revision->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	check( $services->getWikiRevisionOldRevisionImporterNoUpdates()->import( $revision ), 'Actual import succeeded' );
+	$commit();
+	$current = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::makeTitle( $title->getNamespace(), $title->getDBkey() ), 0, IDBAccessObject::READ_LATEST
+	);
+	check( $current instanceof RevisionRecord, 'Imported current revision exists' );
+	return $current;
+};
+$source = Title::newFromText( 'WD graph history source' );
+$destination = Title::newFromText( 'WD graph history destination' );
+$generation = $reset();
+$importedFirst = $import( $source, '20010101000000', 'Imported first revision' );
+if ( $complement ) {
+	$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedFirst->getPageId() );
+	$assertCommitted( $importedFirst->getPageId(), true, false );
+} else {
+	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: new import bypasses edit hook' );
+	$assertCommitted( $importedFirst->getPageId(), true, true );
+}
+$generation = $reset();
+$importedLatest = $import( $source, '20010103000000', 'Imported latest revision' );
+same( $importedFirst->getPageId(), $importedLatest->getPageId(), 'Import to existing page preserves ID' );
+check( $importedFirst->getId() !== $importedLatest->getId(), 'Import changes latest revision' );
+if ( $complement ) {
+	$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() );
+	$assertCommitted( $importedLatest->getPageId(), true, false );
+} else {
+	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: latest import bypasses edit hook' );
+	$assertCommitted( $importedLatest->getPageId(), true, true );
+}
+$reset();
+$destRevision = $import( $destination, '20010102000000', 'Destination revision' );
+$generation = $reset();
+$source = Title::makeTitle( NS_MAIN, $source->getDBkey() );
+$destination = Title::makeTitle( NS_MAIN, $destination->getDBkey() );
+$merge = $services->getMergeHistoryFactory()->newMergeHistory( $source, $destination, '20010101000000' );
+$status = $merge->merge( $user, 'Graph partial history merge fixture' );
+check( $status->isOK(), 'Real partial history merge succeeded' );
+same( 1, $merge->getMergedRevisionCount(), 'Only earlier source revision moved' );
+$commit();
+$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() );
+check( $hasIdentity( NS_MAIN, $destination->getDBkey(), $destRevision->getPageId() ),
+	'Both history identities captured before commit' );
+same( $destRevision->getPageId(), (int)$db->newSelectQueryBuilder()->select( 'rev_page' )->from( 'revision' )
+	->where( [ 'rev_id' => $importedFirst->getId() ] )->caller( __METHOD__ )->fetchField(),
+	'Actual historical revision now belongs to destination' );
+$assertCommitted( $importedLatest->getPageId(), true, false );
+$commit();
+
+// A revision can disappear before its page is deleted by a batch job.
+if ( $complement ) {
+	$generation = $reset();
+	$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	$db->delete( 'revision', [ 'rev_id' => $importedLatest->getId() ], __METHOD__ );
+	check( !$matches(), 'Current revision deletion invalidates without page deletion' );
+	check( $hasIdentity( NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() ),
+		'Partial deletion identifies the source' );
+	$db->cancelAtomic( __METHOD__ );
+	$commit();
+	same( $generation, $observe()['generation'], 'Partial deletion rollback restores generation' );
+	same( [], Journal::pending( $db ), 'Partial deletion rollback clears pending observation' );
+	$assertCommitted( $importedLatest->getPageId(), true, true, $importedLatest->getId(), 0 );
+	$commit();
+}
+
+foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted', 'ArticleMergeComplete' ] as $hook ) {
 	check( !empty( $events[$hook] ), 'Real operation exercised ' . $hook );
 	check( !in_array( false, $events[$hook], true ), "$hook ran in an active primary transaction" );
 }
@@ -315,9 +392,10 @@ echo json_encode( [
 	'engine' => $db->getType(),
 	'mode' => $mode,
 	'captured' => array_merge( [ 'create', 'edit', 'template-create', 'template-edit', 'move-redirect',
-		'move-no-redirect', 'redirect-retarget', 'undelete' ],
-		$complement ? [ 'delete', 'revision-visibility', 'revision-visibility-restore' ] : [] ),
-	'uncovered_in_test' => $complement ? [] : [ 'delete', 'revision-visibility' ],
+		'move-no-redirect', 'redirect-retarget', 'undelete', 'partial-history-merge' ],
+		$complement ? [ 'delete', 'revision-visibility', 'revision-visibility-restore',
+			'import-new', 'import-latest', 'partial-revision-delete-rollback' ] : [] ),
+	'uncovered_in_test' => $complement ? [] : [ 'delete', 'revision-visibility', 'import-new', 'import-latest' ],
 	'events' => array_map( 'count', $events ),
 	'production_coverage_certified' => false,
 ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR ) . "\n";

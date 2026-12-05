@@ -11,7 +11,7 @@ use Wikimedia\Rdbms\IDatabase;
  *
  * Not registered in extension.json. The isolated test explicitly attaches
  * the handlers. This is intentionally NOT comprehensive mutation coverage:
- * deletion, visibility, import/merge, slot changes and other paths still
+ * deletion, visibility, imports, slot changes and other paths still
  * require a proven write boundary. A late notification is not a seal.
  */
 final class GraphMutationCapture {
@@ -55,6 +55,23 @@ final class GraphMutationCapture {
 		$changes = [ self::identity( $title, $revision->getPageId() ) ];
 		if ( (int)$oldPageId > 0 && (int)$oldPageId !== $revision->getPageId() ) {
 			$changes[] = self::identity( $title, (int)$oldPageId );
+		}
+		GraphChangeJournal::record( $this->db, $changes );
+	}
+
+	/** MergeHistory calls this before ending its main atomic section. */
+	public function onArticleMergeComplete( LinkTarget $source, LinkTarget $destination ): void {
+		$changes = [];
+		foreach ( [ $source, $destination ] as $title ) {
+			$id = $this->db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+				->where( [ 'page_namespace' => $title->getNamespace(), 'page_title' => $title->getDBkey() ] )
+				->forUpdate()->caller( __METHOD__ )->fetchField();
+			if ( $id === false || (int)$id < 1 ) {
+				// A full merge can remove the source; never guess its identity.
+				GraphChangeJournal::invalidateAll( $this->db );
+				return;
+			}
+			$changes[] = self::identity( $title, (int)$id );
 		}
 		GraphChangeJournal::record( $this->db, $changes );
 	}

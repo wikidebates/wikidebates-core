@@ -258,3 +258,42 @@ block the originating edit, so availability must also be assessed before
 any decision to use this mechanism. No production schema or settings
 change, no core modification, and no trigger installation on the hosting
 server are part of this draft.
+
+
+## Import and history mutation follow-up
+
+Run 47578640356 passed the original SQLite and MariaDB hook-only fixtures,
+the two-trigger MariaDB complement, and the rollback checks. The initial
+software-tag fixture correction resolved the earlier rename failure.
+
+Core inspection at MediaWiki 1.43.12 shows an additional gap:
+ImportableOldRevisionImporter::import() calls insertRevisionOn() and only
+then updates page_latest. RevisionRecordInserted is called after
+RevisionStore's own atomic section and does not guarantee atomicity with
+the subsequent page publication, notably in maintenance processes.
+RevisionFromEditComplete is not called by this importer. A revision hook
+alone is therefore insufficient. The experiment adds page INSERT and
+UPDATE capture; UPDATE compares only the listed relevant identity,
+current revision, touched, redirect, content model and language fields
+(not link-update bookkeeping). It also adds revision DELETE capture to
+cover committed partial history removal before the page row disappears.
+
+For an existing revision's metadata or hash change without reassignment,
+the complement now records the corresponding page identity when it can
+be located, rather than always requesting global revalidation. Unknown
+page identity or revision reassignment remains a global change.
+ArticleMergeComplete is inside MergeHistory's atomic section and records
+both current names/IDs; a missing source or destination falls back to a
+global record. A real partial history merge and real no-updates imports
+into new/existing pages are exercised. Hook-only import gaps are retained
+as negative controls. The new tests also cover rollback of a current
+revision deletion before page deletion.
+
+There are now five disposable triggers in this experiment; none are
+installed or registered in production. In particular, page_touched
+changes during cache invalidation could create many extra journal
+entries, and per-revision deletion/merge could serialize on the control
+row. The overhead, batch behavior, lock ordering, privileges, and
+alternative capture designs still need evaluation. Do not equate this
+test coverage with full certification, particularly for direct
+slot/content updates, permissions/configuration and dependencies.
