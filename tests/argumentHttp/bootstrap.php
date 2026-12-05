@@ -81,6 +81,50 @@ function wdArgumentHttpSettings( $settings ): void {
 		};
 	}
 
+	// Probe the actual transaction after PageUpdater has inserted the source
+	// revision, but before MediaWiki commits it. A second connection must not
+	// acquire the consulted target row; an unrelated row stays available.
+	if ( PHP_SAPI === 'cli-server' && $semantic && $maria ) {
+		$GLOBALS['wgHooks']['RevisionFromEditComplete'][] = static function (
+			$page, $revision, $baseRevision, $user, $tags
+		) use ( $root ): void {
+			if ( $page->getTitle()->getText() !== 'WD HTTP cycle lock source' ) {
+				return;
+			}
+			$content = $revision->getContent( \MediaWiki\Revision\SlotRecord::MAIN );
+			if ( !$content instanceof \MediaWiki\Content\WikitextContent ||
+				!str_contains( $content->getText(), '|page=WD HTTP cycle lock target' ) ) {
+				return;
+			}
+			$probe = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+				'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+			$results = [];
+			foreach ( [ 'target', 'control' ] as $suffix ) {
+				$probe->beginTransaction();
+				try {
+					$query = $probe->prepare( 'SELECT page_id FROM page WHERE page_namespace = 0 AND page_title = ? FOR UPDATE NOWAIT' );
+					$query->execute( [ 'WD_HTTP_cycle_lock_' . $suffix ] );
+					if ( !$query->fetchColumn() ) {
+						throw new RuntimeException( 'Missing graph lock fixture' );
+					}
+					$results[$suffix] = 'available';
+				} catch ( PDOException $e ) {
+					if ( (int)( $e->errorInfo[1] ?? 0 ) !== 1205 ) {
+						throw $e;
+					}
+					$results[$suffix] = 'locked';
+				} finally {
+					if ( $probe->inTransaction() ) {
+						$probe->rollBack();
+					}
+				}
+			}
+			$results['native_transaction'] = \MediaWiki\MediaWikiServices::getInstance()
+				->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
+			file_put_contents( $root . '/graph-lock-probe.json', json_encode( $results, JSON_THROW_ON_ERROR ) );
+		};
+	}
+
 	// Real MariaDB race: a second committed connection changes page_touched
 	// after the native edit has established a repeatable-read snapshot and
 	// before PageUpdater locks the page row. No exception is fabricated.
