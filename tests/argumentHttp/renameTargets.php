@@ -38,6 +38,7 @@ $fragmentState = static function ( string $name ) use ( $root ): array {
 	clearstatcache();
 	return [ 'generation' => file_get_contents( $path ), 'files' => glob( dirname( $path ) . '/*.cache' ) ];
 };
+$dailyCases = [];
 foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	$prefix = 'WD rename target ' . $probe;
 	$old = $prefix . ' child';
@@ -54,7 +55,8 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	}
 	$original = revision( $old, $probeEditor );
 	$aliasBefore = revision( $alias, $probeEditor );
-	$steps = $probe === 'warm' ? [ ' corrected' => 'combined', ' final' => 'combined' ] : [ ' corrected' => 'combined' ];
+	$steps = $probe === 'warm' ? [ ' corrected' => 'combined', ' final' => 'combined',
+		' preserved' => 'ignored', ' later' => 'no-proposal' ] : [ ' corrected' => 'combined' ];
 	$display = $old;
 	foreach ( $steps as $suffix => $mode ) {
 		$new = $prefix . $suffix;
@@ -69,7 +71,7 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 		ensure( $movedChild['pageid'] === $original['pageid'] && $movedChild['text'] === $original['text'],
 			'Native rename retains child identity and content' );
 		$doc = document( $moved['body'] );
-		if ( $mode === 'automatic' ) {
+		if ( $mode === 'no-proposal' ) {
 			ensure( $doc->query( '//form[@id="wk-rename-form"]' )->length === 0,
 				'No editorial choice remains after preserving the previous displayed title' );
 			$destination = [ 'title' => $new ];
@@ -94,15 +96,18 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 				$cached = $fragmentState( $new );
 				ensure( !empty( $cached['generation'] ) && !empty( $cached['files'] ), 'Real fragment generation and file exist' );
 			}
-			if ( $mode === 'technical' ) {
-				$skip = $doc->query( '//form[@id="wk-rename-form"]//*[@href and contains(@class,"oo-ui-buttonElement-button")]' );
+			if ( $mode === 'ignored' ) {
+				$skip = $doc->query( '//form[@id="wk-rename-form"]//a[contains(@class,"oo-ui-buttonElement-button")]' );
 				ensure( $skip->length === 1, 'Original Skip link remains available' );
-				unset( $values['parents'] );
+				parse_str( (string)parse_url( $skip->item( 0 )->getAttribute( 'href' ), PHP_URL_QUERY ), $destination );
+				ensure( str_replace( '_', ' ', $destination['title'] ?? '' ) === $new,
+					'Skip is an ordinary link back to the argument, with no technical edit' );
+			} else {
+				$saved = request( $query, $mobile, $probeEditor, $values );
+				$destination = redirectParams( $saved );
+				ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $new,
+					'Parent edits return directly to moved argument: ' . $mode );
 			}
-			$saved = request( $query, $mobile, $probeEditor, $values );
-			$destination = redirectParams( $saved );
-			ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $new,
-				'Parent edits return directly to moved argument: ' . $mode );
 			if ( $cached && $mode === 'combined' ) {
 				$invalidated = $fragmentState( $new );
 				ensure( !empty( $invalidated['generation'] ) && $invalidated['generation'] !== $cached['generation'] &&
@@ -143,6 +148,11 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 		ensure( $child === $movedChild && $child['text'] === $original['text'], 'Combined rename never edits the child source' );
 		ensure( revision( $alias, $probeEditor ) === $aliasBefore &&
 			str_contains( revision( $old, $probeEditor )['text'], '#REDIRECT' ), 'Historical and native move redirects preserved' );
+		if ( $mode !== 'combined' ) {
+			echo 'Unselected parents untouched by interactive move: ' . $lang . ' / ' . $mode . "\n";
+			$old = $new;
+			continue;
+		}
 		$process = proc_open( [ PHP_BINARY, __DIR__ . '/renameTargetsSnapshot.php', $new, $debate, $parent ],
 			[ STDIN, [ 'pipe', 'w' ], STDERR ], $pipes );
 		ensure( is_resource( $process ), 'Read independent real SMW store' );
@@ -162,4 +172,10 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 		}
 		$old = $new;
 	}
+	$dailyCases[$probe] = [
+		'child' => $old, 'display' => $display, 'debate' => $debate, 'parent' => $parent,
+		'custom' => $customParent, 'alias' => $alias, 'aliasBefore' => $aliasBefore,
+	];
 }
+
+require __DIR__ . '/renameDailyMaintenance.php';

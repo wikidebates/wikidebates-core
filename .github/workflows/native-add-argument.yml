@@ -35,7 +35,8 @@
 				"src/SemanticCandidateRanking.php",
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
-				"maintenance/BenchmarkSemanticArguments.php"
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php"
 			]
 		},
 		"push": {
@@ -75,7 +76,8 @@
 				"src/SemanticCandidateRanking.php",
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
-				"maintenance/BenchmarkSemanticArguments.php"
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php"
 			]
 		},
 		"workflow_dispatch": {}
