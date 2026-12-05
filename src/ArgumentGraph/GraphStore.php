@@ -86,7 +86,8 @@ final class GraphStore {
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
-	private static function edgeHash( array $edges ): string {
+	/** Shared exact digest of ordered, typed stored edge rows. */
+	public static function edgeHash( array $edges ): string {
 		return hash( 'sha256', json_encode( $edges, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
 	}
 
@@ -121,19 +122,24 @@ final class GraphStore {
 		$rows = $query->fetchResultSet();
 		$edges = [];
 		foreach ( $rows as $row ) {
-			$edges[] = [
-				'wage_type' => (int)$row->wage_type,
-				'wage_position' => (int)$row->wage_position,
-				'wage_target_raw' => $row->wage_target_raw,
-				'wage_target_title' => $row->wage_target_title,
-				'wage_target_page' => $row->wage_target_page === null ? null : (int)$row->wage_target_page,
-				'wage_target_revision' => $row->wage_target_revision === null ? null : (int)$row->wage_target_revision,
-				'wage_child' => $row->wage_child === null ? null : (int)$row->wage_child,
-				'wage_resolution' => $row->wage_resolution,
-				'wage_trace' => $row->wage_trace,
-			];
+			$edges[] = self::edgeFromRow( $row );
 		}
 		return $edges;
+	}
+
+	/** Same field order and SQL-to-PHP types for staging and batch audits. */
+	public static function edgeFromRow( object $row ): array {
+		return [
+			'wage_type' => (int)$row->wage_type,
+			'wage_position' => (int)$row->wage_position,
+			'wage_target_raw' => $row->wage_target_raw,
+			'wage_target_title' => $row->wage_target_title,
+			'wage_target_page' => $row->wage_target_page === null ? null : (int)$row->wage_target_page,
+			'wage_target_revision' => $row->wage_target_revision === null ? null : (int)$row->wage_target_revision,
+			'wage_child' => $row->wage_child === null ? null : (int)$row->wage_child,
+			'wage_resolution' => $row->wage_resolution,
+			'wage_trace' => $row->wage_trace,
+		];
 	}
 
 	/**

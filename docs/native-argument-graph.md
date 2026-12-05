@@ -624,3 +624,46 @@ the large local campaign does not silently acknowledge them. No
 automatic job, live command for acknowledgement, trigger installation,
 schema registration, runtime graph reader or production activation is
 introduced.
+
+
+## Read-only stored evidence audit
+
+Run 47583920678 passed the real multi-transaction repair fixtures. The
+new GraphStoredAudit background validator reads staged states and
+ordered edge rows in batches (100 source IDs by default), verifies their
+digests using GraphStore's exact normalization, and deduplicates all
+observed source, transclusion and target names per batch before using
+the existing anonymous-primary visibility guard. It verifies source
+revision/touched/fingerprint, dependency IDs/revisions/fingerprints
+including missing dependencies, and every stored target identity in
+direct rows and redirect traces. Edge roles, positions, normalized raw
+titles, terminal IDs and staged endpoint kinds are checked independently
+of the digest. Unverified or nonterminating target resolutions are
+reported as blockers, not silently counted as absent arguments. Invalid
+unresolvable names and known missing targets remain distinct.
+
+The explicit --verify-stored mode of AuditArgumentGraph is read-only,
+does not force parsing, never acknowledges pending changes, does not
+publish a checkpoint, and reports aggregate counts without page titles
+or source content. It scans staged rows with bounded transactions and
+uses the existing structural checks from current core page/revision
+rows to detect unindexed sources, obsolete state and orphan edges. A
+partial scan, expired observation, dirty queue at either endpoint, or
+changed repair epoch prevents a clean observations-match report. That
+status is deliberately NOT coverage_certified. The batch has bounds on
+edge rows and distinct consulted names; exceeding them is a reported gap.
+The audit does not prove that the extraction itself captured every parser
+input, that a digest is authentic, that every source mutation is
+captured, or that the selected SQL-only triggers are installable. It
+does not reconstruct redirect paths from original content; it checks
+their stored identities/terminal consistency. Reads across batches are
+not one atomic snapshot. Global publication must bind a validated
+capture/configuration contract and expiry to the journal CAS; live
+authorization and cache invalidation remain separate work.
+
+The real bilingual fixtures exercise clean positive and negative states,
+red-link creation, a redirected target, stale revision visibility,
+corrupt metadata and edge rows (including a recomputed invalid digest),
+mismatched target kinds, expiry, unindexed source creation, unverified
+targets, partial scan and changes during the scan. No production schema,
+trigger, web caller or automatic maintenance is added.

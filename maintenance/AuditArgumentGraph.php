@@ -4,6 +4,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 
@@ -16,6 +17,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
+		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
 		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
 		$this->addOption( 'pending-limit', 'Maximum journal identities in a targeted batch (default 100).', false, true );
 		$this->addOption( 'after', 'Resume after this page ID (default 0).', false, true );
@@ -28,6 +30,29 @@ class AuditArgumentGraph extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$db = GraphStore::database();
+		if ( $this->hasOption( 'verify-stored' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--verify-stored cannot be combined with --' . $conflict );
+				}
+			}
+			$limit = $this->number( 'limit', 100000 );
+			$pause = $this->number( 'pause-ms', 250 );
+			if ( $limit < 1 || $pause > 60000 ) {
+				$this->fatalError( 'Invalid stored audit bounds.' );
+			}
+			// Dedicated read-only maintenance process. No caller-owned writes.
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			$this->emit( [ 'event' => 'start', 'mode' => 'verify-stored', 'language' => $language ] );
+			$result = GraphStoredAudit::run( $language, $limit, 100, function ( array $report ) use ( $pause ): void {
+				$this->emit( [ 'event' => 'progress' ] + $report );
+				if ( $pause > 0 ) {
+					usleep( $pause * 1000 );
+				}
+			} );
+			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-stored', 'language' => $language ] + $result );
+			return;
+		}
 		$write = $this->hasOption( 'write' );
 		$installed = GraphStore::available( $db );
 		$parseMissing = $this->hasOption( 'parse-missing' );

@@ -1,0 +1,220 @@
+<?php
+
+/** Actual stored evidence audit, with deliberate discrepancies. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+Journal::initialize( $db );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$flush();
+$user = User::newSystemUser( 'WD stored audit fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$config = AutoParentLink::supportedConfig( $language );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph stored audit fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	$flush();
+	return $revision;
+};
+$cold = static function ( int $id ) use ( $services, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+	$services->getParserCache()->deleteOptionsKey( $page );
+	$commit();
+};
+$template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+$templateRevision = $save( $template, '{{#argument:render|lang=' . $language . '|justifications={{{fixture|}}}}}' );
+$target = Title::newFromText( 'WD stored audit child' );
+$child = $save( $target, '{{' . $config['argumentTemplate'] . '}}' );
+$alias = Title::newFromText( 'WD stored audit alias' );
+$aliasRevision = $save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
+$missing = Title::newFromText( 'WD stored audit missing' );
+$parent = Title::newFromText( 'WD stored audit parent' );
+$parentSource = '{{' . $config['argumentTemplate'] . '|fixture=' .
+	$target->getPrefixedText() . '⟬Direct⟬⟭' . $alias->getPrefixedText() . '⟬Redirect⟬⟭' .
+	$missing->getPrefixedText() . '⟬Red link⟬⟭}}';
+$parentRevision = $save( $parent, $parentSource );
+$plain = Title::newFromText( 'WD stored audit plain' );
+$plainRevision = $save( $plain, 'Ordinary page' );
+$parentId = $parentRevision->getPageId();
+$childId = $child->getPageId();
+$stage = static function ( int $id ) use ( $cold, $commit ): void {
+	$cold( $id );
+	check( in_array( GraphStore::inspectPage( $id, true, true )['write'], [ 'staged', 'unchanged-edges' ], true ),
+		'Explicit stage succeeds' );
+	$commit();
+};
+foreach ( [ $childId, $parentId, $plainRevision->getPageId() ] as $id ) {
+	$stage( $id );
+}
+$run = static fn ( int $limit = 100000, ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, $limit, 2, $progress );
+$clean = static function () use ( $run ): array {
+	$result = $run();
+	same( 'observations-match', $result['status'], 'Stored evidence checks match' );
+	same( false, $result['coverage_certified'], 'Clean audit must not certify coverage' );
+	return $result;
+};
+$initial = $clean();
+same( 3, $initial['sources'], 'Every staged argument and plain page examined' );
+same( 3, $initial['edges'], 'Direct, redirect and red-link occurrences checked' );
+same( 0, $initial['issue_sources'], 'No discrepancy in initial fixture' );
+same( 'incomplete-scan', $run( 1 )['status'], 'Bounded partial scan cannot report success' );
+
+$batch = static function ( int $id ) use ( $language, $commit ): array {
+	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );
+	$commit();
+	return $result;
+};
+$state = static function ( int $id ) use ( $db, $commit ): array {
+	$row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	return $row;
+};
+$update = static function ( string $table, array $fields, array $where ) use ( $db, $commit ): void {
+	$db->update( $table, $fields, $where, __METHOD__ );
+	$commit();
+};
+$expectIssue = static function ( int $id, string $reason ) use ( $batch ): void {
+	$report = $batch( $id );
+	same( 1, $report['issues'][$reason] ?? 0, 'Expected stored issue: ' . $reason );
+};
+$original = $state( $parentId );
+$update( GraphStore::PAGES, [ 'wagp_fingerprint' => str_repeat( 'a', 64 ) ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'source-identity-changed' );
+$update( GraphStore::PAGES, [ 'wagp_fingerprint' => $original['wagp_fingerprint'] ], [ 'wagp_page' => $parentId ] );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => '{' ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'invalid-dependencies' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => $original['wagp_dependencies'] ], [ 'wagp_page' => $parentId ] );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => time() ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'expired-state' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => $original['wagp_valid_until'] ], [ 'wagp_page' => $parentId ] );
+
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ], [ 'rev_id' => $templateRevision->getId() ] );
+$expectIssue( $parentId, 'dependency-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $templateRevision->getId() ] );
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ], [ 'rev_id' => $aliasRevision->getId() ] );
+$expectIssue( $parentId, 'target-identity-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $aliasRevision->getId() ] );
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ], [ 'rev_id' => $child->getId() ] );
+$expectIssue( $parentId, 'target-identity-changed' );
+$expectIssue( $childId, 'source-identity-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $child->getId() ] );
+
+$childState = $state( $childId );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
+], [ 'wagp_page' => $childId ] );
+$expectIssue( $parentId, 'terminal-state-mismatch' );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => $childState['wagp_kind'], 'wagp_status' => $childState['wagp_status'],
+], [ 'wagp_page' => $childId ] );
+
+$first = [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 1 ];
+$update( GraphStore::EDGES, [ 'wage_child' => $plainRevision->getPageId() ], $first );
+$expectIssue( $parentId, 'edge-digest-mismatch' );
+$expectIssue( $parentId, 'invalid-edge-contract' );
+// Even a maliciously consistent digest cannot make a wrong terminal ID valid.
+$rows = [];
+foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $parentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+	->caller( __METHOD__ )->fetchResultSet() as $row ) {
+	$rows[] = GraphStore::edgeFromRow( $row );
+}
+$commit();
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $rows ) ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'invalid-edge-contract' );
+$update( GraphStore::EDGES, [ 'wage_child' => $childId ], $first );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+$clean();
+
+// New page not captured by an existing parent edge must still block the
+// all-source structural audit. A formerly red link must also be re-resolved.
+$created = $save( $missing, '{{' . $config['argumentTemplate'] . '}}' );
+$report = $run();
+same( true, $report['structural_gaps']['source_gap'], 'Unstaged new source discovered globally' );
+$expectIssue( $parentId, 'target-identity-changed' );
+$stage( $created->getPageId() );
+$stage( $parentId );
+$clean();
+
+// A literal nonargument endpoint is not yet a certified resolved absence.
+$unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|fixture=' .
+	$plain->getPrefixedText() . '⟬Unknown kind⟬⟭}}' );
+$stage( $parentId );
+$expectIssue( $parentId, 'unresolved-target-kind' );
+$save( $parent, $parentSource );
+$stage( $parentId );
+$clean();
+
+$identity = [ 'namespace' => NS_MAIN, 'title' => $parent->getDBkey(), 'page' => $parentId ];
+$record = static function () use ( $db, $identity, $commit ): void {
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $identity ] ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
+$record();
+same( 'journal-not-stable', $run()['status'], 'Existing dirty token vetoes clean report' );
+$drain = static function () use ( $db, $commit ): void {
+	$entries = Journal::pending( $db );
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
+		foreach ( $entries as $entry ) {
+			check( Journal::acknowledge( $db, $entry ), 'Fixture-only acknowledgement' );
+		}
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
+$drain();
+$clean();
+$changed = $run( 100000, static function ( array $report ) use ( $record ): void {
+	if ( $report['sources'] === 2 ) {
+		$record();
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'New dirty token during audit vetoes clean report' );
+$drain();
+$changed = $run( 100000, static function ( array $report ) use ( $stage, $parentId ): void {
+	if ( $report['sources'] === 2 ) {
+		$stage( $parentId );
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'Competing graph write during scan vetoes clean report' );
+$clean();
+same( false, Journal::matchesFence( $db, hash( 'sha256', 'synthetic' ), time() ),
+	'Read-only stored audit never publishes a checkpoint' );
+$commit();
+echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry and journal stability\n";
