@@ -41,6 +41,7 @@
 		],
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
+		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
 		"PageSaveComplete": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
