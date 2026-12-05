@@ -265,6 +265,31 @@ try {
 	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
 		'Creation of a previously missing target cannot introduce a cycle' );
 	ensure( revision( $cycleMissing, $editor ) === null, 'Refused creation leaves the target missing' );
+	if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
+		foreach ( [ 'source', 'target', 'control' ] as $suffix ) {
+			$created = $cycleEdit( 'WD HTTP cycle lock ' . $suffix,
+				'{{Argument|' . $cycleSummary . '=Independent lock fixture}}' );
+			ensure( ( $created['edit']['result'] ?? '' ) === 'Success', 'Create real MariaDB lock fixture ' . $suffix );
+		}
+		$source = revision( 'WD HTTP cycle lock source', $editor );
+		$linked = $cycleEdit( 'WD HTTP cycle lock source',
+			'{{Argument|justifications={{Justification|page=WD HTTP cycle lock target}}}}', $source['revid'] );
+		ensure( ( $linked['edit']['result'] ?? '' ) === 'Success',
+			'The safe real MariaDB graph edit succeeds: ' . json_encode( $linked ) );
+		$probe = json_decode( file_get_contents( $root . '/graph-lock-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
+		ensure( $probe === [ 'target' => 'locked', 'control' => 'available', 'native_transaction' => true ],
+			'Consulted row remains locked through revision insertion, unrelated row does not: ' . json_encode( $probe ) );
+		$connection = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+			'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+		$connection->beginTransaction();
+		try {
+			$released = $connection->query( "SELECT page_id FROM page WHERE page_namespace = 0 AND page_title = 'WD_HTTP_cycle_lock_target' FOR UPDATE NOWAIT" );
+			ensure( (int)$released->fetchColumn() > 0, 'Graph lock released at native commit' );
+		} finally {
+			$connection->rollBack();
+		}
+		echo "OK: independent MariaDB lock probe at native save and after commit ($lang)\n";
+	}
 	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
 
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
