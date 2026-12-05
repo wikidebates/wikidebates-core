@@ -224,6 +224,49 @@ try {
 			'Real Page Forms bibliography tokens on both skins' );
 	}
 	verifyFailedCreation( $lang, $editor );
+
+	// Real action=edit requests on all HTTP lab variants, including MariaDB
+	// with SMW. The new graph guard must refuse the revision, not just hide
+	// a UI control. Successful additions exercise the primary drift check.
+	$cycleToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $editor )['query']['tokens']['csrftoken'];
+	$cycleA = 'WD HTTP cycle guard first';
+	$cycleB = 'WD HTTP cycle guard second';
+	$cycleMissing = 'WD HTTP cycle guard absent';
+	$cycleSummary = $lang === 'fr' ? 'résumé' : 'summary';
+	$cycleJust = 'justifications';
+	$cycleObj = 'objections';
+	$cycleEdit = static function ( string $name, string $text, ?int $base = null ) use ( $editor, $cycleToken ): array {
+		$data = [
+			'action' => 'edit', 'title' => $name, 'text' => $text,
+			'token' => $cycleToken, 'errorformat' => 'raw',
+		];
+		if ( $base !== null ) {
+			$data['baserevid'] = $base;
+		}
+		$response = request( [ 'api' => 1, 'format' => 'json', 'formatversion' => 2 ],
+			false, $editor, $data );
+		ensure( $response['status'] === 200, 'Cycle fixture API responds normally' );
+		return json_decode( $response['body'], true, 512, JSON_THROW_ON_ERROR );
+	};
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleSummary . '=HTTP graph fixture}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create first argument through ordinary API' );
+	$cycleResult = $cycleEdit( $cycleB, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create verified ordinary argument edge' );
+	$cycleBefore = revision( $cycleA, $editor );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleB . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Real API returns the specific cycle error: ' . json_encode( $cycleResult ) );
+	ensure( revision( $cycleA, $editor ) === $cycleBefore, 'Cyclic API edit cannot change the page or revision' );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleMissing . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Safe missing target accepted by ordinary API' );
+	$cycleResult = $cycleEdit( $cycleMissing, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creation of a previously missing target cannot introduce a cycle' );
+	ensure( revision( $cycleMissing, $editor ) === null, 'Refused creation leaves the target missing' );
+	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
+
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
