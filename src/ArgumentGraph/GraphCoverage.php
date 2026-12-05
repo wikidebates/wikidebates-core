@@ -23,6 +23,11 @@ final class GraphCoverage {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid coverage language or time' );
 		}
+		$edges = $db->tableName( GraphStore::EDGES );
+		$positive = "(g.wagp_kind IN (1, 2) AND g.wagp_status=" . $db->addQuotes( 'candidate' ) . ')';
+		$negative = '(g.wagp_kind=0 AND g.wagp_status=' . $db->addQuotes( GraphCandidate::NO_CALL_STATUS ) .
+			' AND g.wagp_edges_hash=' . $db->addQuotes( hash( 'sha256', '[]' ) ) .
+			" AND NOT EXISTS (SELECT 1 FROM $edges AS e WHERE e.wage_parent=g.wagp_page))";
 		$gap = implode( ' OR ', [
 			'g.wagp_page IS NULL',
 			'p.page_latest <= 0',
@@ -34,9 +39,8 @@ final class GraphCoverage {
 			'g.wagp_revision <> p.page_latest',
 			'g.wagp_title <> p.page_title',
 			'g.wagp_touched <> p.page_touched',
-			'g.wagp_kind NOT IN (1, 2)',
+			"NOT ($positive OR $negative)",
 			'g.wagp_language <> ' . $db->addQuotes( $language ),
-			'g.wagp_status <> ' . $db->addQuotes( 'candidate' ),
 			'g.wagp_format <> ' . $db->addQuotes( ArgumentMapProjection::DATA_KEY ),
 			'g.wagp_valid_until <= ' . $db->addQuotes( $now ),
 		] );

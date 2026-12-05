@@ -14,6 +14,8 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -108,7 +110,8 @@ $commit();
 // invocation was observed. Multiple calls and nested maps remain ambiguous.
 $cases = [
 	'empty' => [ '{{' . $config['argumentTemplate'] . '}}', 'candidate' ],
-	'plain' => [ 'Ordinary article without a native call.', 'no-native-call' ],
+	'plain' => [ 'Ordinary article without a native call.', GraphCandidate::NO_CALL_STATUS ],
+	'plain-transclusion' => [ '{{WD cold graph absent wrapper}}', GraphCandidate::NO_CALL_STATUS ],
 	'multiple' => [ '{{' . $config['argumentTemplate'] . '}}{{' . $config['argumentTemplate'] . '}}', 'multiple-native-calls' ],
 	'nested' => [ '{{#argument:render|lang=' . $language . '|justifications={{#argumentmap:render|WD cold graph parent}}}}', 'nested-map' ],
 ];
@@ -120,10 +123,52 @@ foreach ( $cases as $name => [ $text, $expected ] ) {
 	$commit();
 	$result = GraphStore::inspectPage( $rev->getPageId(), true, true );
 	same( $expected, $result['status'], 'Distinguish cold case ' . $name );
-	same( $name === 'empty' ? 'staged' : 'unavailable', $result['write'], 'Only a genuine projection can stage' );
+	$staged = in_array( $name, [ 'empty', 'plain', 'plain-transclusion' ], true );
+	same( $staged ? 'staged' : 'unavailable', $result['write'], 'Only genuine positive or negative observations can stage' );
+	if ( $expected === GraphCandidate::NO_CALL_STATUS ) {
+		$negative = GraphCandidate::inspect( $title, true )['candidate'];
+		same( GraphCandidate::NO_NATIVE_CALL, $negative->kind, 'Negative kind distinct from a zero-edge argument' );
+		same( [], $negative->edges, 'Negative observation has no edges' );
+		same( 'unavailable', GraphTraversal::walk( $db, $rev->getPageId() )['status'],
+			'Negative observation cannot be traversed as an argument' );
+		if ( $name === 'plain-transclusion' ) {
+			$negativeDependency = $negative;
+			$negativeId = $rev->getPageId();
+		}
+	}
 	same( 0, $result['edges'], 'No inferred edge' );
 	$commit();
 }
+
+// The newly created dependency changes a previously nonargument page to a
+// genuine argument without editing its own source revision.
+$wrapper = Title::newFromText( 'Template:WD cold graph absent wrapper' );
+$wrapperRevision = $save( $wrapper, '{{#argument:render|lang=' . $language .
+	'|justifications=WD cold graph child⟬New wrapper argument⟬⟭}}' );
+check( !$negativeDependency->sourceStillCurrent(), 'Missing transclusion creation invalidates negative observation' );
+$plan = GraphRepairScope::plan( $db, [ [
+	'namespace' => NS_TEMPLATE, 'title' => $wrapper->getDBkey(), 'page' => $wrapperRevision->getPageId(),
+] ] );
+check( in_array( 'transclusion', $plan['sources'][$negativeId], true ), 'Negative source included in targeted repair' );
+$result = GraphStore::inspectPage( $negativeId, true, true );
+same( 'candidate', $result['status'], 'New wrapper creates real argumentative observation' );
+same( 1, $result['edges'], 'New positive relation indexed' );
+$commit();
+
+// Reverse transition: a current plain-text revision replaces the old
+// argument state and removes its outgoing relations, without claiming
+// that any old incoming relation is already reconciled.
+$save( $negativeDependency->title, 'Now an ordinary page.' );
+$record = $services->getPageStore()->getPageById( $negativeId, IDBAccessObject::READ_LATEST );
+$cache->deleteOptionsKey( $record );
+$commit();
+$result = GraphStore::inspectPage( $negativeId, true, true );
+same( GraphCandidate::NO_CALL_STATUS, $result['status'], 'Argument becomes negative observation' );
+same( 'staged', $result['write'], 'Previous outgoing edges replaced' );
+same( 0, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $negativeId ] )->caller( __METHOD__ )->fetchField(), 'No obsolete outgoing edge' );
+$commit();
+
 $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_id' => $revision->getId() ], __METHOD__ );
 $commit();

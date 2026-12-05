@@ -495,3 +495,43 @@ without SMW and test actual current native projection expansion, graph
 writes only when requested, cache nonpublication, dependency changes,
 ambiguous/no-call outputs and hidden-source rejection in both languages.
 No runtime integration or automatic parsing of the whole wiki is added.
+
+
+## Negative source observations and repeated transclusions
+
+Run 47582116855 failed on the repeated identical empty-argument template
+fixture. Core MW 1.43.12 PPTemplateFrame_Hash::cachedExpand caches an
+empty-argument template's expanded text. A second occurrence could reuse
+that text without executing the private projection callback again.
+The private native callbacks now mark their PPFrame volatile, which
+propagates through ancestor frames and prevents that expansion-cache reuse.
+This does not change ordinary native article callbacks or whole-page cache
+TTL. Graph capture additionally refuses a cached candidate with multiple
+recognizable direct native wrappers. That check is conservative, not a
+general proof about nested/dynamic invocations in historical cache entries.
+
+The new nonargument-candidate state (kind 0, distinct status) represents
+an observed absence of a native render invocation in a fresh private
+parse. It is not inferred from a missing cache entry or absent extension
+data in a historical ParserOutput. It requires current public source,
+valid expiry and cache options, core expansion-limit reports below their
+limits, current transclusion observations and no obvious expected native
+wrapper or legacy parser warning. It is still an observation, not proof
+of complete parser inputs or a final classification of a live page.
+The graph store retains an explicit negative state with no edges, including
+the transclusion fingerprints; targeted planning revisits it if a missing
+template is created or an existing dependency changes. Traversal rejects
+kind 0 as a subject or resolved argument endpoint. The structural coverage
+diagnostic accepts the distinct state only with the empty edge digest and
+no outgoing rows. It never certifies global coverage.
+
+Tests cover the original repeated identical transclusion failure, plain
+and templated negative observations, creation of a missing wrapper,
+transitions between negative and positive source kinds, and removal of
+obsolete outgoing edges. The existing pinned SMW 7.4.1 map workflow also
+runs the graph staging reader against its actual semantic store, checking
+stored values before/after explicit staging, queue state and cache
+nonpublication. This tests the specific native fixture; arbitrary parser
+extensions and semantic syntax still require separate assessment. No new
+production caller, schema update, trigger installation or configuration
+is introduced.

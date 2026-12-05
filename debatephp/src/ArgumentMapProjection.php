@@ -96,6 +96,10 @@ final class ArgumentMapProjection {
 		$parser->startExternalParse($title, $options, Parser::OT_HTML, true, $revisionId);
 		foreach (['argument' => 'Argument', 'debate' => 'Debate'] as $kind => $module) {
 			$parser->setFunctionHook($kind, static function(Parser $parser, $frame, array $nodes) use ($kind, $module): array {
+				// This callback records an observation as a side effect. Reusing an
+				// empty-frame transclusion expansion would hide repeated calls.
+				// Volatility propagates to ancestor frames, not the page cache TTL.
+				$frame->setVolatile();
 				$entry = isset($nodes[0]) ? trim($frame->expand($nodes[0]), NativeText::ASCII_WHITESPACE) : '';
 				if ($entry !== '' && $entry !== 'render') {
 					throw new \InvalidArgumentException('#' . $kind . ': expected render');

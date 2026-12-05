@@ -19,6 +19,9 @@ use Wikimedia\Rdbms\IDBAccessObject;
 
 /** An audit-only snapshot, not an authoritative or globally complete graph. */
 final class GraphCandidate {
+	public const NO_NATIVE_CALL = 0;
+	public const NO_CALL_STATUS = 'nonargument-candidate';
+
 	private function __construct(
 		public readonly Title $title,
 		public readonly array $identity,
@@ -118,10 +121,17 @@ final class GraphCandidate {
 		if ( !$content || $content->isRedirect() ) {
 			return [ 'status' => 'not-current-wikitext' ];
 		}
+		// Old ordinary ParserOutput entries may have reused an identical
+		// argument-template expansion. Refuse obvious repeated direct
+		// wrappers before accepting a cached candidate. This lexical check
+		// is not a proof about arbitrary nested or dynamic calls.
+		$nativeRoots = self::directNativeRoots( $content->getText(), $config );
 		$options = ParserOptions::newFromAnon();
 		$options->setRenderReason( 'wikidebates-argument-map' );
 		$output = $services->getParserCache()->get( $page, $options );
-		$result = self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
+		$result = $nativeRoots > 1 ?
+			[ 'status' => 'ambiguous-source', 'origin' => 'parser-cache' ] :
+			self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
 		if ( !$parseMissing || $result['status'] === 'candidate' ) {
 			return $result;
 		}
@@ -140,20 +150,44 @@ final class GraphCandidate {
 			// Do not return source or exception text in aggregate reports.
 			return [ 'status' => 'projection-error', 'origin' => 'private-projection' ];
 		}
-		return self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection' );
+		return self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection', $nativeRoots );
+	}
+
+	private static function directNativeRoots( string $source, array $config ): int {
+		$count = 0;
+		foreach ( TemplateSyntax::templates( $source ) as $template ) {
+			$name = $template['name'];
+			if ( preg_match( '/^#(?:argument|debate)\s*:/i', $name ) ) {
+				$count++;
+				continue;
+			}
+			$title = Title::newFromText( $name, NS_TEMPLATE );
+			if ( $title && !$title->isExternal() && $title->getNamespace() === NS_TEMPLATE &&
+				in_array( $title->getDBkey(), [ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ) {
+				$count++;
+			}
+		}
+		return $count;
 	}
 
 	private static function fromOutput( Title $title, array $identity, string $language, array $config,
-		ParserOptions $options, ParserOutput|false|null $output, string $origin ): array {
+		ParserOptions $options, ParserOutput|false|null $output, string $origin, int $nativeRoots = 0 ): array {
 		$observed = [ 'origin' => $origin ];
 		if ( !$output || $output->getCacheRevisionId() !== $identity['revisionId'] ) {
 			return [ 'status' => 'no-current-parser-output' ] + $observed;
 		}
 		$projection = ArgumentMapProjection::inspectOutput( $output );
-		if ( $origin === 'private-projection' && $projection['status'] !== 'candidate' ) {
-			// These are diagnostic outcomes ONLY. In particular a no-call
-			// output is not proof that this page has no argumentative role.
+		$negative = $origin === 'private-projection' && $projection['status'] === 'no-native-call';
+		if ( $origin === 'private-projection' && !$negative && $projection['status'] !== 'candidate' ) {
 			return [ 'status' => $projection['status'] ] + $observed;
+		}
+		// An intended native wrapper that did not actually execute cannot
+		// establish even a no-call observation (missing/changed template).
+		if ( $negative && ( $nativeRoots > 0 || $output->getWarnings() ) ) {
+			return [ 'status' => 'unverified-no-call' ] + $observed;
+		}
+		if ( $origin === 'private-projection' && $nativeRoots > 1 ) {
+			return [ 'status' => 'ambiguous-source' ] + $observed;
 		}
 		if ( $output->expired( $identity['touched'] ) ) {
 			return [ 'status' => 'no-current-parser-output' ] + $observed;
@@ -162,14 +196,14 @@ final class GraphCandidate {
 		if ( $validUntil <= MWTimestamp::time() || !$options->isSafeToCache( $output->getUsedOptions() ) ) {
 			return [ 'status' => 'expired-or-unsafe-parser-output' ] + $observed;
 		}
-		if ( $projection['status'] !== 'candidate' ) {
+		if ( !$negative && $projection['status'] !== 'candidate' ) {
 			return [ 'status' => 'projection-unavailable' ] + $observed;
 		}
 
 		// A parser stopped by a resource limit may have produced just one
 		// native call even though further calls exist. Do not stage that
 		// partial observation. Keep this conservative for both origins.
-		if ( !self::withinParserLimits( $output ) ) {
+		if ( !self::withinParserLimits( $output, $negative ) ) {
 			return [ 'status' => 'parser-limit' ] + $observed;
 		}
 
@@ -200,8 +234,9 @@ final class GraphCandidate {
 			$dependency['fingerprint'] = $actual['fingerprint'];
 		}
 		unset( $dependency );
-		$rows = RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
-			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+		$rows = $negative ? [ 'kind' => self::NO_NATIVE_CALL, 'edges' => [] ] :
+			RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
+				static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
 		if ( $rows === null ) {
 			return [ 'status' => 'invalid-projection' ] + $observed;
 		}
@@ -209,17 +244,20 @@ final class GraphCandidate {
 		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
 			return [ 'status' => 'changed-observation' ] + $observed;
 		}
-		return [ 'status' => 'candidate', 'candidate' => $candidate ] + $observed;
+		return [ 'status' => $negative ? self::NO_CALL_STATUS : 'candidate', 'candidate' => $candidate ] + $observed;
 	}
 
 	/** Reject exhausted core expansion limits, not ordinary article warnings. */
-	private static function withinParserLimits( ParserOutput $output ): bool {
+	private static function withinParserLimits( ParserOutput $output, bool $requireReports = false ): bool {
 		$data = $output->getLimitReportData();
 		foreach ( [
 			'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
 			'limitreport-templateargumentsize', 'limitreport-expansiondepth',
 			'limitreport-expensivefunctioncount',
 		] as $key ) {
+			if ( $requireReports && !isset( $data[$key] ) ) {
+				return false;
+			}
 			if ( isset( $data[$key] ) ) {
 				$pair = $data[$key];
 				if ( !is_array( $pair ) || count( $pair ) !== 2 ||

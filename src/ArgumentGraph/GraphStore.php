@@ -85,7 +85,7 @@ final class GraphStore {
 			'wagp_fingerprint' => $candidate->identity['fingerprint'],
 			'wagp_kind' => $candidate->kind,
 			'wagp_language' => $candidate->language,
-			'wagp_status' => 'candidate',
+			'wagp_status' => $candidate->kind === GraphCandidate::NO_NATIVE_CALL ? GraphCandidate::NO_CALL_STATUS : 'candidate',
 			'wagp_format' => ArgumentMapProjection::DATA_KEY,
 			'wagp_valid_until' => $candidate->validUntil,
 			'wagp_dependencies' => json_encode( $candidate->dependencies, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),

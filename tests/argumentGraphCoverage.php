@@ -14,6 +14,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
@@ -144,6 +145,33 @@ foreach ( [
 ] as $case ) {
 	$mutate( ...$case );
 }
+
+// A separately typed negative candidate covers a source structurally,
+// but must have the empty edge digest and no actual outgoing rows.
+$lastState = $stateRow( $last );
+$db->update( GraphStore::PAGES, [
+	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
+	'wagp_edges_hash' => hash( 'sha256', '[]' ),
+], [ 'wagp_page' => $last ], __METHOD__ );
+$flush();
+$assertClean();
+$mutate( GraphStore::PAGES, 'wagp_edges_hash', str_repeat( 'c', 64 ), hash( 'sha256', '[]' ),
+	[ 'wagp_page' => $last ], 'source_gap', $last );
+$db->insert( GraphStore::EDGES, [
+	'wage_parent' => $last, 'wage_type' => 3, 'wage_position' => 1,
+	'wage_target_raw' => 'Missing', 'wage_target_title' => 'Missing',
+	'wage_target_page' => null, 'wage_target_revision' => null, 'wage_child' => null,
+	'wage_resolution' => 'missing', 'wage_trace' => null,
+], __METHOD__ );
+$flush();
+same( $last, $sourceGap(), 'A negative state with an outgoing row is a gap' );
+$db->delete( GraphStore::EDGES, [ 'wage_parent' => $last ], __METHOD__ );
+$db->update( GraphStore::PAGES, [
+	'wagp_kind' => $lastState['wagp_kind'], 'wagp_status' => $lastState['wagp_status'],
+	'wagp_edges_hash' => $lastState['wagp_edges_hash'],
+], [ 'wagp_page' => $last ], __METHOD__ );
+$flush();
+$assertClean();
 
 // A previously unobserved page may be a new parent even if no staged edge
 // anywhere points to it. Testing only the old reachable nodes misses it.
