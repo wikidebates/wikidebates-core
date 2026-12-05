@@ -80,7 +80,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphCoverage.php fr\nphp tests/argumentGraphCoverage.php en"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphCoverage.php fr\nphp tests/argumentGraphCoverage.php en\nphp tests/argumentGraphJournal.php"
 				},
 				{
 					"name": "Disposable MariaDB 11.8 via private socket",
@@ -91,7 +91,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php"
 				},
 				{
 					"name": "Retain coverage benchmark",

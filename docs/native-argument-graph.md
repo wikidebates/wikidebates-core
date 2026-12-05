@@ -138,3 +138,61 @@ RevisionRecordInserted runs in RevisionStore during insertion, but is
 not alone proof of complete coverage of all mutations (moves, visibility,
 deletion, restore and dependency changes still matter). Avoid designing a
 fast path whose validity rests on the post-commit save hook alone.
+
+
+## Coverage decision and experimental change journal
+
+CI run 47506524288, MariaDB 11.8, 30 measured repetitions per case:
+
+| Median (ms) | FR | EN |
+| --- | ---: | ---: |
+| Full source anti-join | 66.8423 | 20.9847 |
+| All three structural checks | 113.8292 | 36.3140 |
+| Full source anti-join, trial covering index | 66.8486 | 21.0508 |
+| All three checks, trial covering index | 117.4806 | 37.1606 |
+
+These are synthetic same-scale measurements, not live render latency.
+Do not add the covering index; keep exhaustive checks for audit/recovery.
+A per-render full scan would remove the intended traversal benefit.
+
+The experimental third table wk_argument_graph_change holds a single
+generation control row (-1, empty title, zero page ID) and pending changed
+identities keyed by namespace, title and page ID. A single global record
+(-2, empty title, zero page ID) means complete revalidation. This is not a
+second copy of the graph; it coalesces outstanding work. Repeated changes
+advance the generation; renames record both names, and title reuse must
+retain both page IDs. An acknowledgement uses the exact observed generation
+and belongs in the same transaction as the successful repair. A failed
+transaction leaves the pending entry intact. A short compare-and-set
+checkpoint is possible only for the unchanged generation and empty queue;
+a checkpoint also records an expiry and contract fingerprint.
+
+The journal is dormant and not a production certificate. Its test fixture
+invokes record() explicitly in the source transaction, using real MediaWiki
+SQL and an independent MariaDB observer; this is NOT evidence that all
+MediaWiki mutations currently call it. The source and graph reader must
+eventually share a consistent primary snapshot, and checkpoint publication
+must follow actual validation, not just a drained queue. An epoch alone does
+not validate anonymous visibility, dependencies or dynamic parser inputs.
+No new runtime hooks, schema updater registration or configuration are added.
+
+Core hook audit (MediaWiki 1.43.12):
+- RevisionFromEditComplete is inside PageUpdater's main atomic section for
+  ordinary edits; PageMoveCompleting is explicitly pre-commit.
+- ArticleRevisionVisibilitySet is called by RevDelRevisionList's
+  doPostCommitUpdates, scheduled in RevDelList after the visibility changes.
+  PageSaveComplete is also deferred. These cannot be the sole invalidation
+  mechanism.
+- Import, merge, deletion/undeletion, template changes, slot changes and
+  alternative write paths require separate coverage proofs. In particular,
+  a successful journal transaction test must not be mistaken for proof of
+  hook coverage. A narrowly scoped database-side capture experiment may
+  close the atomicity gaps, but requires verification of database privileges,
+  maintenance compatibility and write costs. Do not install triggers or
+  patch MediaWiki core in production in this draft.
+
+Next: test actual mutation capture against MW operations and identify every
+uncovered path; choose a mechanism compatible with the hosting privileges.
+Keep a conservative global invalidation when the affected dependency set
+cannot be established. For efficient repairs, reverse lookup of dependency
+names and intermediate redirect names must be measured and implemented.
