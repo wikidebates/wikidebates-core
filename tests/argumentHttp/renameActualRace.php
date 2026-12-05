@@ -14,7 +14,7 @@ $raceMove = moveArgument( $raceOld, $raceNew, $raceEditor );
 $raceOwn = revision( $raceNew, $raceEditor );
 $raceDoc = document( $raceMove['body'] );
 $raceValues = formFields( $raceDoc, 'wk-rename-form' );
-ensure( count( $raceValues['parents'] ) === 3, 'Three editorial parents; one technical-only parent' );
+ensure( count( $raceValues['parents'] ) === 4, 'Four editorial parents' );
 $raceAction = $raceDoc->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 parse_str( (string)parse_url( $raceAction, PHP_URL_QUERY ), $raceQuery );
 $race = request( $raceQuery, false, $raceEditor, $raceValues );
@@ -34,7 +34,7 @@ ensure( str_contains( $exceptions, 'WikiPage::lockAndGetLatest' ) &&
 foreach ( $raceBefore as $name => $record ) {
 	$after = revision( $name, $raceEditor );
 	if ( str_ends_with( $name, 'c persistent' ) ) {
-		ensure( $after === $record, 'Repeated real conflict never changes the technical-only parent revision' );
+		ensure( $after === $record, 'Repeated real conflict never changes the selected parent revision' );
 	} else {
 		$expected = str_replace( [ "|page=$raceOld\n", "|$label=$raceOld\n" ],
 			[ "|page=$raceNew\n", "|$label=$raceNew\n" ], $record['text'] );

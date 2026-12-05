@@ -32,7 +32,7 @@ final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
 			return;
 		}
 		$title = ArgumentCandidates::title( $result['new'] );
-		// A successful confirmation (including technical-only edits) has no
+		// A successful confirmation (including an empty selection) has no
 		// intermediate result page. Keep the report only if edits were refused.
 		if ( $title && $result['skipped'] === 0 ) {
 			$out->redirect( $title->getLocalURL(), '303' );
@@ -40,14 +40,9 @@ final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
 		}
 		$out->addHTML( Html::element( 'p', [],
 			$this->msg( 'wikidebates-rename-title-updated', $result['updated'] )->text() ) );
-		$selectedSkipped = $result['skipped'] - $result['technicalSkipped'];
-		if ( $selectedSkipped ) {
+		if ( $result['skipped'] ) {
 			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
-				$this->msg( 'wikidebates-rename-title-skipped', $selectedSkipped )->text() ) );
-		}
-		if ( $result['technicalSkipped'] ) {
-			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
-				$this->msg( 'wikidebates-rename-title-technical-skipped', $result['technicalSkipped'] )->text() ) );
+				$this->msg( 'wikidebates-rename-title-skipped', $result['skipped'] )->text() ) );
 		}
 		if ( $title ) {
 			$out->addHTML( Html::rawElement( 'p', [], Html::element( 'a', [ 'href' => $title->getLocalURL() ],

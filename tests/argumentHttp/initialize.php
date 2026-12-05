@@ -14,8 +14,8 @@ if ( $wdArgumentDb === 'mariadb' ) {
 	}
 	$isolation = $db->query( 'SELECT @@tx_isolation' )->fetchColumn();
 	$snapshotIsolation = (int)$db->query( 'SELECT @@innodb_snapshot_isolation' )->fetchColumn();
-	if ( $isolation !== 'REPEATABLE-READ' || $snapshotIsolation !== 1 ) {
-		throw new RuntimeException( 'Expected MariaDB REPEATABLE-READ with native snapshot isolation enabled' );
+	if ( $isolation !== 'REPEATABLE-READ' ) {
+		throw new RuntimeException( 'Expected MariaDB REPEATABLE-READ' );
 	}
 	$schema = str_replace( [ '/*_*/', '/*$wgDBTableOptions*/' ], [ '', 'ENGINE=InnoDB, DEFAULT CHARSET=binary' ],
 		file_get_contents( $wdArgumentInstall . '/maintenance/tables-generated.sql' ) );
@@ -95,7 +95,7 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Actual race fixture}}' );
 		fsFlush();
 		foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
-			$display = $suffix === 'c persistent' ? 'Contextual title' : $raceChild;
+			$display = $raceChild;
 			fsSave( 'WD actual rename race ' . $suffix, '{{' . $config['debateTemplate'] .
 				"\n|" . $raceMap['parameter'] . '={{' . $raceMap['template'] .
 				"\n|page=$raceChild\n|$raceLabel=$display\n}}\n}}" );
@@ -189,12 +189,11 @@ $save( Title::newFromText( 'WD HTTP rename mixed parent' ),
 		$block( $roles[2], $renameOld, $renameOld ) . "\n|" . $roles[3]['parameter'] . "=\n" .
 		$block( $roles[3], $renameOld, $renameOld ) . "\n}}" );
 $save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
-// A custom-label parent through an alias can be technically eligible even
-// without containing the old title bytes. Its target must still be rechecked.
+// A reviewed alias can change target before the editorial confirmation.
 $retargetAlias = 'WD HTTP rename retarget alias';
 $save( Title::newFromText( $retargetAlias ), '#REDIRECT [[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename retarget parent' ),
-	$parentText( $roles[0], $block( $roles[0], $retargetAlias, 'A contextual label' ) ) );
+	$parentText( $roles[0], $block( $roles[0], $retargetAlias, $renameOld ) ) );
 $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),

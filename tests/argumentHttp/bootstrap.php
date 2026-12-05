@@ -100,6 +100,9 @@ function wdArgumentHttpSettings( $settings ): void {
 				return true;
 			}
 			$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+			// Limit strict snapshot isolation to the deliberate race, not
+			// fixture creation and unrelated native MediaWiki transactions.
+			$db->query( 'SET SESSION innodb_snapshot_isolation = ON', __METHOD__ );
 			$old = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_touched' ] )->from( 'page' )
 				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $title->getDBkey() ] )
 				->caller( __METHOD__ )->fetchRow();

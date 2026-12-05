@@ -720,13 +720,17 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-submit" and contains(@class,"oo-ui-flaggedElement-primary")' .
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
+	ensure( trim( $dom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages' ),
+		'Plural confirmation label has no number' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
-		'/input[@name="parents[]" and @checked]' )->length === 7,
+		'/input[@name="parents[]" and @checked]' )->length === 8,
 		'All offered parents use native selected checkboxes' );
 	$values = formFields( $dom, 'wk-rename-form' );
 	$ids = array_map( 'intval', $values['parents'] ?? [] );
 	sort( $ids );
-	$expectedIds = array_column( array_slice( $before, 0, 7 ), 'pageid' );
+	$expectedIds = array_merge( array_column( array_slice( $before, 0, 7 ), 'pageid' ),
+		[ $before['WD HTTP rename retarget parent']['pageid'] ] );
 	sort( $expectedIds );
 	ensure( $ids === $expectedIds, 'Only eligible explicit relations are offered; all are checked by default' );
 	$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
@@ -756,7 +760,7 @@ try {
 		'text' => '#REDIRECT [[WD HTTP rename unrelated argument]]',
 		'baserevid' => $aliasRecord['revid'], 'token' => $otherToken,
 	] );
-	ensure( $retarget['edit']['result'] === 'Success', 'Independent contributor changes a reviewed technical-only target' );
+	ensure( $retarget['edit']['result'] === 'Success', 'Independent contributor changes a reviewed redirect target' );
 	$deselectedId = $before['WD HTTP rename deselected parent']['pageid'];
 	$values['parents'] = array_values( array_filter( $values['parents'],
 		static fn ( $id ) => (int)$id !== $deselectedId ) );
@@ -801,14 +805,10 @@ try {
 	}
 	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
 	ensure( $after['WD HTTP rename retarget parent'] === $before['WD HTTP rename retarget parent'],
-		'An independently retargeted alias prevents even a technical-only rewrite' );
+		'An independently retargeted alias prevents a reviewed rewrite' );
 	foreach ( array_slice( $parentNames, 2 ) as $name ) {
-		if ( in_array( $name, [ 'WD HTTP rename deselected parent', 'WD HTTP rename custom parent' ], true ) ) {
-			ensure( $after[$name]['revid'] !== $before[$name]['revid'] &&
-				$after[$name]['text'] === str_replace( "|page=$oldName\n", "|page=$newName\n", $before[$name]['text'] ),
-				'Technical-only edit retains the explicit displayed title: ' . $name );
-		} elseif ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
-			ensure( $after[$name] === $before[$name], 'Ineligible parent is unchanged: ' . $name );
+		if ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
+			ensure( $after[$name] === $before[$name], 'Unselected or ineligible parent is unchanged until maintenance: ' . $name );
 		}
 	}
 	request( $postQuery, false, $editor, $values );
@@ -832,10 +832,11 @@ try {
 	ensure( $mobileApplied['status'] === 303 &&
 		str_replace( '_', ' ', redirectParams( $mobileApplied )['title'] ?? '' ) === $mobileNew,
 		'Empty selection returns directly to the argument' );
-	$mobileAfter = revision( 'WD HTTP rename mobile parent', $editor );
-	ensure( $mobileAfter['revid'] !== $mobileBefore['revid'] &&
-		$mobileAfter['text'] === str_replace( "|page=$mobileOld\n", "|page=$mobileNew\n", $mobileBefore['text'] ),
-		'Empty selection updates only the target' );
+	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore,
+		'Empty selection leaves the parent for maintenance' );
+	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour la page' : 'Update the page' ),
+		'Singular confirmation label has no number' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';

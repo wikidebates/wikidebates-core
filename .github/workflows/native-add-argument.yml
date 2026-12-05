@@ -91,7 +91,7 @@
 				{
 					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
 					"if": "matrix.database == 'mariadb'",
-					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 --innodb-snapshot-isolation=ON\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1"
+					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1"

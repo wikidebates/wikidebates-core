@@ -1,6 +1,6 @@
 <?php
 
-/** Combined, technical-only and automatic renames, with real semantic and reading caches. */
+/** Combined editorial renames and untouched unselected parents, with real caches. */
 $probeEditor = loginEditor( 'ArgumentHttpOtherEditor' );
 $assertProbe = static function ( array $view, string $debate, string $parent, string $stage ): void {
 	$dom = document( $view['body'] );
@@ -54,8 +54,7 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	}
 	$original = revision( $old, $probeEditor );
 	$aliasBefore = revision( $alias, $probeEditor );
-	$steps = $probe === 'warm' ? [ ' corrected' => 'combined', ' final' => 'combined',
-		' preserved' => 'technical', ' automatic' => 'automatic' ] : [ ' corrected' => 'combined' ];
+	$steps = $probe === 'warm' ? [ ' corrected' => 'combined', ' final' => 'combined' ] : [ ' corrected' => 'combined' ];
 	$display = $old;
 	foreach ( $steps as $suffix => $mode ) {
 		$new = $prefix . $suffix;
@@ -80,7 +79,7 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 			$expectedIds = [ $before[$debate]['pageid'], $before[$parent]['pageid'] ];
 			sort( $ids );
 			sort( $expectedIds );
-			ensure( $ids === $expectedIds, 'Only the two editorial parents offered; custom alias parent is technical-only' );
+			ensure( $ids === $expectedIds, 'Only the two editorial parents offered; custom alias parent waits for maintenance' );
 			$action = $doc->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 			parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
 			$cached = [];
@@ -96,15 +95,15 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 				ensure( !empty( $cached['generation'] ) && !empty( $cached['files'] ), 'Real fragment generation and file exist' );
 			}
 			if ( $mode === 'technical' ) {
-				$button = $doc->query( '//*[@id="wk-rename-preserve-titles"]//button[@name="preserveTitles" and @value="1"]' );
-				ensure( $button->length === 1, 'Preserve titles is a real POST button, not a bypassing GET link' );
-				$values['preserveTitles'] = '1';
+				$skip = $doc->query( '//form[@id="wk-rename-form"]//*[@href and contains(@class,"oo-ui-buttonElement-button")]' );
+				ensure( $skip->length === 1, 'Original Skip link remains available' );
+				unset( $values['parents'] );
 			}
 			$saved = request( $query, $mobile, $probeEditor, $values );
 			$destination = redirectParams( $saved );
 			ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $new,
 				'Parent edits return directly to moved argument: ' . $mode );
-			if ( $cached ) {
+			if ( $cached && $mode === 'combined' ) {
 				$invalidated = $fragmentState( $new );
 				ensure( !empty( $invalidated['generation'] ) && $invalidated['generation'] !== $cached['generation'] &&
 					!$invalidated['files'], 'Reading fragment invalidated before the first return: ' . $new );
@@ -126,10 +125,12 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 		}
 		foreach ( $before as $name => $record ) {
 			$after = revision( $name, $probeEditor );
-			$expected = str_replace( [ "|page=$old\n", "|page=$alias\n" ], "|page=$new\n", $record['text'] );
-			if ( $mode === 'combined' ) {
-				$expected = str_replace( "|page=$new\n|$label=$display\n", "|page=$new\n|$label=$new\n", $expected );
+			if ( $mode !== 'combined' || $name === $customParent ) {
+				ensure( $after === $record, 'Non-editorial parent remains unchanged: ' . $name . ' / ' . $mode );
+				continue;
 			}
+			$expected = str_replace( [ "|page=$old\n", "|page=$alias\n" ], "|page=$new\n", $record['text'] );
+			$expected = str_replace( "|page=$new\n|$label=$display\n", "|page=$new\n|$label=$new\n", $expected );
 			ensure( $after['text'] === $expected && $after['revid'] !== $record['revid'],
 				'Target and selected title updated byte-for-byte: ' . $name . ' / ' . $mode );
 			$history = jsonRequest( [
