@@ -2,9 +2,9 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
-use ExtensionRegistry;
 use MediaWiki\Extension\Wikidebates\Search\NativeSearchSettings;
 use MediaWiki\Extension\WikidebatesLuaArchive\ArchiveHooks;
+use MediaWiki\Registration\ExtensionRegistry;
 
 /** Resolve site defaults before MediaWiki initializes its services. */
 final class Registration {
