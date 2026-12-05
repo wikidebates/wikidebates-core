@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use CommentStoreComment;
 use MediaWiki\Content\ContentHandler;
 use MediaWiki\Content\TextContent;
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\MediaWikiServices;
@@ -324,6 +325,24 @@ class AutoParentLink {
 				return false;
 			}
 			$newParentText = $plan['text'];
+
+			// A new argument can already have descendants. The automatic
+			// PageUpdater write bypasses EditFilterMergedContent, so verify
+			// the implicit parent edge too, using the existing attachment
+			// contract and the exact revision about to be updated.
+			if ( $config['types'][$type]['order'] === 'argument' ) {
+				$context = new RequestContext();
+				$context->setUser( $services->getUserFactory()->newFromUserIdentity( $user ) );
+				$context->setTitle( $parentTitle );
+				$checked = ArgumentAttachment::prepare(
+					$context, $parentId, $type, $wikiPage->getId() . ':' . $revisionRecord->getId()
+				);
+				if ( $checked['status'] !== 'insert' || $checked['text'] !== $newParentText ||
+					$checked['parent']['revision']->getId() !== $parentRevision->getId() ) {
+					self::logProblem( 'Automatic argument edge refused: ' . $checked['status'] );
+					return false;
+				}
+			}
 
 			$newContent = ContentHandler::makeContent( $newParentText, $parentTitle );
 
