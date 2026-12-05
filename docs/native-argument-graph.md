@@ -667,3 +667,43 @@ corrupt metadata and edge rows (including a recomputed invalid digest),
 mismatched target kinds, expiry, unindexed source creation, unverified
 targets, partial scan and changes during the scan. No production schema,
 trigger, web caller or automatic maintenance is added.
+
+
+## Exceptional immutable-input changes: quarantine, not local repair
+
+Run 47584432213 passed the stored-evidence audit fixtures. Its revision
+identity/fingerprint observations assume immutable revision contents.
+MW 1.43.12 RevisionStore caches template slots and SqlBlobStore explicitly
+caches immutable blobs by address even with READ_LATEST. Direct SQL
+rewrites to slots/content/text can invalidate that assumption without
+changing page_latest or page_touched. Re-parsing against an unchanged
+revision ID after such an operation is not a sufficient safety measure.
+
+A disposable MariaDB fixture now demonstrates the gap: reassign the
+current main slot to another actual saved content row while keeping
+the page/current revision identity. The original five triggers miss
+the change and the stored-evidence audit may report observations-match.
+A fixture-only old fence also continues to match. The fixture restores
+the exact original content before installing an additional trial.
+
+The extended quarantine triggers write the existing global dirty token
+on exceptional current-slot insert/update/delete, current-revision
+reinsertion or immutable metadata rewrite, content/text/model/role
+UPDATE or DELETE, and restriction changes. They use the existing
+16-byte token and source transaction; no new table is added. Normal
+new revision, slot, content and blob insertion should not take the
+global path. The current-slot predicate uses the revision primary key
+and checks page_latest. The trial is conservative (historical or
+unreferenced content deletion also triggers global quarantine).
+Targeted repair refuses this marker: do NOT automatically clear it
+after a cache-backed parse or assume source IDs prove new bytes. A
+future recovery procedure needs a safe cache/content/configuration
+boundary and full rebuild. Tests cover actual old capture failure,
+commit/rollback, independent observer, exceptional mutation probes
+and normal saves. These extra triggers are never installed outside
+disposable tests. Their overhead and uncommon operation lock order
+are not yet measured. Concurrent slot publication, external blob
+stores, parser functions that consult non-template inputs, semantic
+queries, time-based data, extensions and authorization changes remain
+outside any claim of complete capture. In particular the trial is not
+a recommendation to install sixteen additional triggers on production.
