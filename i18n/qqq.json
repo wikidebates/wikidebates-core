@@ -518,5 +518,8 @@
 	"wikidebates-native-search-debate-item": "Short type label displayed under a debate autocomplete suggestion.",
 	"wikidebates-native-search-argument-item": "Short type label displayed under an argument autocomplete suggestion.",
 	"wikidebates-native-search-disabled": "Error returned by the grouped autocomplete API when the optional native-search pilot is disabled.",
-	"wikidebates-search-related": "Heading for the related keyword links."
+	"wikidebates-search-related": "Heading for the related keyword links.",
+	"wikidebates-argument-relation-cycle": "Error when a proposed edit introduces a directed cycle among arguments.",
+	"wikidebates-argument-relation-budget": "Error when the bounded argument relationship verification cannot finish.",
+	"wikidebates-argument-relation-unverified": "Error when the proposed new argument relationships cannot be verified safely."
 }
