@@ -289,6 +289,7 @@ try {
 			$connection->rollBack();
 		}
 		echo "OK: independent MariaDB lock probe at native save and after commit ($lang)\n";
+		require __DIR__ . '/cycleRace.php';
 	}
 	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
 
