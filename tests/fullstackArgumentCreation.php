@@ -425,6 +425,37 @@ same( 'ok', $validateGraph( $graphA, $graphText( $largeGraph ),
 same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
 	'Large new graphs fail closed with a distinct budget result' );
 
+// Check the actual primary-database observation contract, including the
+// existence of a formerly missing terminal and retargeted intermediate aliases.
+$matchObservations = new \ReflectionMethod(
+	\MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::class, 'observationsMatch'
+);
+$identityOf = static function ( Title $title ) use ( $record ): array {
+	$rev = $record( $title );
+	return [ 'id' => (int)$rev->getPageId(), 'revision' => (int)$rev->getId() ];
+};
+$missingIdentityTitle = Title::newFromText( 'WD cycle guard observed missing terminal' );
+$observed = [
+	't:' . $graphA->getDBkey() => $identityOf( $graphA ),
+	't:' . $graphAlias->getDBkey() => $identityOf( $graphAlias ),
+	't:' . $missingIdentityTitle->getDBkey() => null,
+];
+same( true, $matchObservations->invoke( null, $observed ), 'Unchanged revisions and absent terminal match the primary' );
+$save( $graphAlias, '#REDIRECT [[' . $graphLeaf->getText() . ']]' );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'Retargeted intermediate alias invalidates a verified traversal' );
+$observed['t:' . $graphAlias->getDBkey()] = $identityOf( $graphAlias );
+same( true, $matchObservations->invoke( null, $observed ), 'Fresh alias identity matches again' );
+$save( $missingIdentityTitle, $graphText() );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'Newly created missing terminal invalidates traversal' );
+$observed['t:' . $missingIdentityTitle->getDBkey()] = $identityOf( $missingIdentityTitle );
+$save( $graphA, $graphText( '|' . $summaryField . '=A new revision' ) );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'New source revision invalidates traversal' );
+$observed['t:' . $graphA->getDBkey()] = $identityOf( $graphA );
+same( true, $matchObservations->invoke( null, $observed ), 'Fresh identities match the primary' );
+
 // Use a separate fixture form with a real nested multiple-template relation.
 $graphForm = 'WD argument relation form';
 $save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
