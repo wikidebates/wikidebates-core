@@ -507,10 +507,10 @@ class DebateRenderer {
 		}
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$out[] = (', « [' . $link . ' ' . $article . '] »');
+				$out[] = (', ' . NativeText::quoted('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$out[] = (', « ' . $article . ' »');
+				$out[] = (', ' . NativeText::quoted($article, $lang));
 			}
 		}
 		if (($work !== '')) {

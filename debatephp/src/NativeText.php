@@ -18,6 +18,12 @@ final class NativeText {
 		$text = trim(preg_replace('/[\x09-\x0d ]+/', ' ', $text), self::ASCII_WHITESPACE);
 		return str_replace(['[', ']', '{', '}', '|', '#', '<', '>', '"'], '', str_replace(' ', '_', $text));
 	}
+	/** Wrap visible text in content-language quotation marks, without rewriting the text. */
+	public static function quoted(string $text, string $language): string {
+		return MessageCatalog::language($language) === 'fr'
+			? '« ' . $text . ' »'
+			: '“' . $text . '”';
+	}
 	public static function tooltip($value): string {
 		return strtr(self::field($value), ["'" => '’', '"' => '“']);
 	}

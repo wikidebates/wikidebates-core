@@ -189,10 +189,10 @@ class ArgumentRenderer {
 		$link = $item['link'];
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$out[] = (', « [' . $link . ' ' . $article . '] »');
+				$out[] = (', ' . NativeText::quoted('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$out[] = (', « ' . $article . ' »');
+				$out[] = (', ' . NativeText::quoted($article, $lang));
 			}
 		}
 		if (($work !== '')) {
@@ -859,7 +859,11 @@ class ArgumentRenderer {
 		$okText = sprintf($PF['init_ok_text'] ?? '%s', $parentPage);
 		$summary = $PF[$summaryKey];
 		if ($summary !== '') {
-			$summary .= ' : « ' . $title . ' »';
+			if ($lang === 'fr') {
+				$summary .= ' : ' . NativeText::quoted($title, $lang);
+			} else {
+				$summary = rtrim($summary, ' :') . ': ' . NativeText::quoted($title, $lang);
+			}
 		}
 		$params = ['form' => $formName, 'target' => $parentPage, 'query string' => $qs,
 			'link text' => $yesText, 'link type' => 'button', 'tooltip' => $yesTooltip, 'ok text' => $okText];
@@ -1179,7 +1183,7 @@ class ArgumentRenderer {
 				$warnHtml = ('<div>' . implode('', $b) . '</div>');
 			}
 		}
-		$bq = ('<blockquote data-wk-cite="' . (string)$idx . '">' . $warnHtml . '« ' . $quote . ' »' . '</blockquote>');
+		$bq = ('<blockquote data-wk-cite="' . (string)$idx . '">' . $warnHtml . NativeText::quoted($quote, $lang) . '</blockquote>');
 		$ref = [];
 		$ref[] = ('<div class="reference-citation" data-wk-cite="' . (string)$idx . '">');
 		if (($authors !== '')) {
@@ -1191,10 +1195,10 @@ class ArgumentRenderer {
 		}
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$ref[] = (', « [' . $link . ' ' . $article . '] »');
+				$ref[] = (', ' . NativeText::quoted('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$ref[] = (', « ' . $article . ' »');
+				$ref[] = (', ' . NativeText::quoted($article, $lang));
 			}
 		}
 		if (($work !== '')) {
