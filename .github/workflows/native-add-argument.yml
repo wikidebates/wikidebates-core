@@ -89,6 +89,11 @@
 			"timeout-minutes": 20,
 			"steps": [
 				{
+					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
+					"if": "matrix.database == 'mariadb'",
+					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1"
+				},
+				{
 					"uses": "actions/checkout@v7.0.1"
 				},
 				{
@@ -234,6 +239,11 @@
 						"WD_ARGUMENT_HTTP_DB": "mariadb"
 					},
 					"run": "php tests/argumentHttp/run.php \"${{ matrix.language }}\""
+				},
+				{
+					"name": "Stop disposable MariaDB service",
+					"if": "always() && matrix.database == 'mariadb'",
+					"run": "docker rm -f wd-argument-http-db || true"
 				}
 			],
 			"strategy": {
@@ -255,22 +265,7 @@
 					]
 				}
 			},
-			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}",
-			"services": {
-				"mariadb": {
-					"image": "mariadb:11.4",
-					"env": {
-						"MARIADB_ROOT_PASSWORD": "disposable-root",
-						"MARIADB_DATABASE": "wd_argument_http",
-						"MARIADB_USER": "wd_argument_http",
-						"MARIADB_PASSWORD": "disposable-argument-http"
-					},
-					"ports": [
-						"3307:3306"
-					],
-					"options": "--health-cmd='healthcheck.sh --connect --innodb_initialized' --health-interval=10s --health-timeout=5s --health-retries=12"
-				}
-			}
+			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}"
 		}
 	}
 }

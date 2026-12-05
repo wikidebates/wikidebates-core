@@ -48,6 +48,11 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
 			"$lang/$child experimental combined update preserves all unrelated bytes" );
 		same( 3, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
+		$warning = $config['childWarningsParam'];
+		$withWarning = $prefix . '{{' . $child . "\n|$page =  $old \n|$label = $old \n|$warning=Warning {{Other}}\n}}" . "\n}}";
+		$expectedWarning = str_replace( [ "  $old \n", "= $old \n" ], [ "  $new \n", "= $new \n" ], $withWarning );
+		same( $expectedWarning, ArgumentTitleUpdate::plan( $withWarning, $old, $new, $config, $matches, true )['text'],
+			"$lang/$child combined update preserves warning and surrounding whitespace" );
 		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
 		same( $expected, $plan['text'], "$lang/$child preserves all unrelated bytes" );
 		same( 3, $plan['changed'], "$lang/$child all explicit occurrences" );

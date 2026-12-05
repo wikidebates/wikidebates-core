@@ -38,6 +38,10 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 			$before[$name] = revision( $name, $probeEditor );
 		}
 		$moved = moveArgument( $old, $new, $probeEditor, $mobile );
+		// Native MovePage records a null revision; the follow-up must not add another.
+		$movedChild = revision( $new, $probeEditor );
+		ensure( $movedChild['pageid'] === $original['pageid'] && $movedChild['text'] === $original['text'],
+			'Native rename retains child identity and content' );
 		$doc = document( $moved['body'] );
 		$values = formFields( $doc, 'wk-rename-form' );
 		$ids = array_map( 'intval', $values['parents'] ?? [] );
@@ -73,8 +77,7 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 				'Exactly one revision for both relations and both parameters: ' . $name );
 		}
 		$child = revision( $new, $probeEditor );
-		ensure( $child['pageid'] === $original['pageid'] && $child['revid'] === $original['revid'] &&
-			$child['text'] === $original['text'], 'Combined rename never edits the child source' );
+		ensure( $child === $movedChild && $child['text'] === $original['text'], 'Combined rename never edits the child source' );
 		ensure( revision( $alias, $probeEditor ) === $aliasBefore &&
 			str_contains( revision( $old, $probeEditor )['text'], '#REDIRECT' ), 'Historical and native move redirects preserved' );
 		$process = proc_open( [ PHP_BINARY, __DIR__ . '/renameTargetsSnapshot.php', $new, $debate, $parent ],
