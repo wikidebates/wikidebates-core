@@ -448,15 +448,19 @@ final class ArgumentRename {
 		return $plan;
 	}
 
+	private static function editSummary( array $plan, string $new ): string {
+		$summary = wfMessage( 'wikidebates-rename-title-summary', $new )->inContentLanguage()->plain();
+		return self::sectionedSummary( $plan['roles'], $summary );
+	}
+
 	/** Use the rendered section title, in the wiki's content language.
 	 * A multi-section edit has no single accurate section link.
 	 */
-	private static function editSummary( array $plan, string $new ): string {
-		$summary = wfMessage( 'wikidebates-rename-title-summary', $new )->inContentLanguage()->plain();
-		if ( count( $plan['roles'] ) !== 1 ) {
+	public static function sectionedSummary( array $roles, string $summary ): string {
+		if ( count( $roles ) !== 1 ) {
 			return $summary;
 		}
-		$key = match ( $plan['roles'][0] ) {
+		$key = match ( $roles[0] ) {
 			'Argument pour', 'Pro argument' => 'wikidebates-debate-text-args-pro-title',
 			'Argument contre', 'Con argument' => 'wikidebates-debate-text-args-con-title',
 			'Justification' => 'wikidebates-common-labels-justifications-label',

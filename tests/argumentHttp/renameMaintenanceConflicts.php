@@ -88,3 +88,38 @@ same( str_replace( "|page=$alias\n", "|page=$second\n", $modified ), $record( $p
 	'New plan retains independent edit, custom label, warning and nonargument link' );
 check( $runner->plan( $before['id'] ) === null, 'Re-running cannot rewrite a canonical target or a nonargument link' );
 echo "Maintenance stale parent and retargeted alias protections verified ($lang)\n";
+
+// One renamed argument, including repeated aliases, in each actual section.
+// Inspect the committed native revision comment, not a formatted preview.
+$secondAlias = 'WD maintenance conflict second alias';
+fsSave( $secondAlias, '#REDIRECT [[' . $second . ']]' );
+fsFlush();
+$sections = $lang === 'fr' ?
+	[ 'Arguments « pour »', 'Arguments « contre »', 'Justifications', 'Objections' ] :
+	[ 'Pros', 'Cons', 'Justifications', 'Objections' ];
+foreach ( array_values( $config['types'] ) as $index => $role ) {
+	$name = 'WD maintenance summary role ' . $index;
+	$prefix = '{{' . $role['parentTemplate'];
+	if ( $role['parentTemplate'] === $config['argumentTemplate'] ) {
+		$prefix .= '|' . $summary . '=Summary fixture';
+	}
+	$relation = static fn ( string $target ): string => '{{' . $role['template'] .
+		"\n|page=$target\n|$label=Contextual title\n}}";
+	$source = $prefix . "\n|" . $role['parameter'] . "=\n" .
+		$relation( $alias ) . "\n" . $relation( $secondAlias ) . "\n}}";
+	fsSave( $name, $source );
+	fsFlush();
+	$before = $record( $name );
+	$plan = $runner->plan( $before['id'] );
+	check( $plan && $plan['count'] === 2, 'Two aliases to the same argument are planned' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$result = $runner->apply( $plan );
+	same( 'saved', $result['status'], 'Section summary fixture saved' );
+	$revision = $lookup->getRevisionById( $result['new_revision'], IDBAccessObject::READ_LATEST );
+	$expected = '/* ' . $sections[$index] . ' */ ' . ( $lang === 'fr' ?
+		"La page a été renommée : « $second »" : "The page was renamed: “$second”" );
+	same( $expected, $revision->getComment()->text, 'Exact localized section and deduplicated canonical title' );
+	same( str_replace( [ "|page=$alias\n", "|page=$secondAlias\n" ], "|page=$second\n", $source ),
+		$record( $name )['text'], 'Summary change preserves the source rewrite contract' );
+}
+echo "Maintenance summaries verified for all four sections ($lang)\n";

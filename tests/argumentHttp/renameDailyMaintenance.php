@@ -27,6 +27,7 @@ $maintenance = static function ( array $options = [], bool $success = true ) use
 };
 $beforeDaily = [];
 $expectedDaily = [];
+$expectedComments = [];
 $warmCache = [];
 $own = [];
 $redirects = [];
@@ -41,6 +42,15 @@ foreach ( $dailyCases as $probe => $case ) {
 		$name = $case[$kind];
 		$record = revision( $name, $probeEditor );
 		$beforeDaily[$name] = $record;
+		if ( $kind === 'custom' ) {
+			$expectedComments[$name] = $lang === 'fr' ?
+				"/* Arguments « pour » */ Les pages ont été renommées : « $child », « $prefix other canonical »" :
+				"/* Pros */ The pages were renamed: “$child”, “$prefix other canonical”";
+		} else {
+			// Several sections, but only one distinct renamed argument.
+			$expectedComments[$name] = $lang === 'fr' ?
+				"La page a été renommée : « $child »" : "The page was renamed: “$child”";
+		}
 		$expectedDaily[$name] = str_replace(
 			[ "|page=" . $case['display'] . "\n", "|page=" . $case['alias'] . "\n", "|page=$prefix other alias\n" ],
 			[ "|page=$child\n", "|page=$child\n", "|page=$prefix other canonical\n" ],
@@ -85,6 +95,9 @@ foreach ( $beforeDaily as $name => $record ) {
 	}
 	ensure( $after['text'] === $expectedDaily[$name] && $after['revid'] !== $record['revid'] &&
 		in_array( $record['pageid'], $writtenIds, true ), 'Maintenance preserves every non-target byte: ' . $name );
+	ensure( $after['comment'] === $expectedComments[$name],
+		'Localized daily edit summary: ' . $name . ' / expected=' . $expectedComments[$name] .
+		' / actual=' . $after['comment'] );
 	$history = jsonRequest( [
 		'action' => 'query', 'prop' => 'revisions', 'titles' => $name, 'rvprop' => 'ids', 'rvlimit' => 2,
 	], $probeEditor )['query']['pages'][0]['revisions'];
