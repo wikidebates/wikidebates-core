@@ -16,6 +16,7 @@ use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
@@ -49,7 +50,7 @@ $save = static function ( Title $title, string $text ) use ( $services, $user, $
 	return $services->getRevisionLookup()->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
 };
 $argumentTemplate = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
-$save( $argumentTemplate, 'Graph template version one' );
+$templateRevision = $save( $argumentTemplate, 'Graph template version one' );
 $child = Title::newFromText( 'WD graph child' );
 $alias = Title::newFromText( 'WD graph alias' );
 $parent = Title::newFromText( 'WD graph parent' );
@@ -106,6 +107,20 @@ same( $childRevision->getPageId(), (int)$edges[1]->wage_child, 'Alias resolves t
 same( $aliasRevision->getPageId(), (int)$edges[1]->wage_target_page, 'Alias retains actual direct ID' );
 same( $childRevision->getId(), (int)$edges[0]->wage_target_revision, 'Direct resolution records revision' );
 
+$planFor = static fn ( Title $title, int $id ): array => GraphRepairScope::plan( $db, [
+	[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'page' => $id ],
+] );
+$plan = $planFor( $child, $childRevision->getPageId() );
+same( 'targeted', $plan['mode'], 'Child change uses stored observations' );
+check( in_array( 'target', $plan['sources'][$parentId], true ) &&
+	in_array( 'redirect-chain', $plan['sources'][$parentId], true ) &&
+	in_array( 'resolved-child', $plan['sources'][$parentId], true ), 'All direct and redirected child references found' );
+$plan = $planFor( $argumentTemplate, $templateRevision->getPageId() );
+check( in_array( 'transclusion', $plan['sources'][$parentId], true ), 'Template change includes dependent source' );
+same( 'full', GraphRepairScope::plan( $db, [ [ 'namespace' => -2, 'title' => '', 'page' => 0 ] ] )['mode'],
+	'Global change never silently narrowed' );
+same( [], GraphRepairScope::plan( $db, [] )['sources'], 'No pending entries does not plan a full scan' );
+
 // A missing reverse parent cannot be inferred from the existing rows.
 $other = Title::newFromText( 'WD graph new uncaptured parent' );
 $otherRevision = $save( $other, '{{' . $config['argumentTemplate'] . '}}' );
@@ -119,6 +134,9 @@ same( 'matching-candidate', GraphStore::inspectPage( $parentId )['storage_before
 // Detect a new target for a formerly red link without changing the source.
 $missingTitle = Title::newFromText( 'WD graph missing' );
 $newChild = $save( $missingTitle, '{{' . $config['argumentTemplate'] . '}}' );
+$plan = $planFor( $missingTitle, $newChild->getPageId() );
+check( in_array( 'target', $plan['sources'][$parentId], true ), 'Creation of a red-link target includes its parent' );
+check( isset( $plan['sources'][$newChild->getPageId()] ), 'New source included even without a staged row' );
 check( !$candidate->targetsStillCurrent(), 'Creation invalidates the previously missing target observation' );
 $afterCreation = GraphCandidate::capture( $parent );
 check( $afterCreation !== null, 'Candidate rebuilt with the newly created target' );
@@ -128,6 +146,8 @@ same( 'staged', GraphStore::inspectPage( $parentId, true )['write'], 'Explicit r
 
 // Intermediate redirect changes are visible even when the parent is unchanged.
 $save( $alias, '#REDIRECT [[' . $missingTitle->getPrefixedText() . ']]' );
+$plan = $planFor( $alias, $aliasRevision->getPageId() );
+check( in_array( 'redirect-chain', $plan['sources'][$parentId], true ), 'Changed alias includes its parent' );
 check( !$afterCreation->targetsStillCurrent(), 'Redirect revision invalidates the recorded chain' );
 same( 'changed-edges', GraphStore::inspectPage( $parentId )['storage_before'], 'Redirect retargeting detected' );
 same( 'staged', GraphStore::inspectPage( $parentId, true )['write'], 'Changed redirect reconciled' );

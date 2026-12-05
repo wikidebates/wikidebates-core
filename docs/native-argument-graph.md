@@ -375,3 +375,48 @@ mutations, and a global dirty key can contend. The real repair protocol,
 source/dependency validation, lock order, fail-closed read boundary,
 non-SQL inputs and privilege/upgrade handling remain to be designed and
 tested. The synthetic checkpoint function does not validate any graph.
+
+
+## Decentralized journal decision and targeted staging
+
+Run 47580344440 passed the decentralized token and transaction tests.
+Median milliseconds (same-run synthetic comparison):
+
+| Mode | Create including deferred | Edit including deferred | 1000 touched | 1000 visibility |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 12.1001 | 12.2939 | 2.4334 | 2.3432 |
+| Central SQL | 13.6583 | 12.3871 | 71.8278 | 94.4809 |
+| Dirty SQL | 12.2383 | 13.4729 | 19.1001 | 46.8810 |
+
+The dirty SQL mode also allowed the second independent page update to
+complete before the first transaction committed. Select the decentralized
+journal as the working design; do not treat these non-randomized synthetic
+benchmarks as actual production throughput. The dirty token DDL and
+triggers are still confined to the disposable test helper.
+
+GraphRepairScope now identifies staged sources to revisit for a bounded
+journal batch. It retains old IDs and consults current names/IDs to account
+for rename, deletion and title reuse. It scans compact stored source
+dependencies and direct/redirected target observations once per batch,
+including missing names and intermediate redirect identities. It does not
+use pagelinks or templatelinks as the authoritative reverse index. The scans
+are background-only and bounded (100000 states and 250000 edge rows);
+an invalid observation, unknown/global change or scan budget requires
+full audit. No extra SQL dependency table is introduced. This is a
+candidate scope; it cannot detect dependencies that were never observed.
+
+The existing AuditArgumentGraph command accepts --pending (read-only by
+default), --pending-limit (1..500 identities, default 100) and --limit
+(maximum sources inspected, default 100 in this mode). Explicit --write
+refreshes these candidates using the existing per-source transactional
+staging service. It commits planning before inspection and each source
+before proceeding; it does not hold a batch of locks during parsing.
+It reports aggregate counts, a truncated-scope flag and any full-audit
+requirement. This mode NEVER acknowledges journal entries or publishes a
+checkpoint, even after a successful staging pass: the complete repair
+protocol, capture of all inputs and authoritative source classification
+are still missing. Repeated bounded runs may revisit the same entries.
+No automatic maintenance job, new setting or production trigger is added.
+Tests exercise real staged projections in both languages and synthetic
+missing-template, intermediate-redirect, rename, name-reuse and corrupt
+observation cases on the actual SQLite and MariaDB schemas.

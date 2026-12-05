@@ -1,6 +1,8 @@
 <?php
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
@@ -13,6 +15,8 @@ class AuditArgumentGraph extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
+		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
+		$this->addOption( 'pending-limit', 'Maximum journal identities in a targeted batch (default 100).', false, true );
 		$this->addOption( 'after', 'Resume after this page ID (default 0).', false, true );
 		$this->addOption( 'through', 'Reuse a previous inventory upper bound for a resumed scan.', false, true );
 		$this->addOption( 'limit', 'Maximum number of IDs inspected (default all within the bound).', false, true );
@@ -25,6 +29,13 @@ class AuditArgumentGraph extends Maintenance {
 		$db = GraphStore::database();
 		$write = $this->hasOption( 'write' );
 		$installed = GraphStore::available( $db );
+		if ( $this->hasOption( 'pending' ) ) {
+			$this->inspectPending( $installed, $write, $language );
+			return;
+		}
+		if ( $this->hasOption( 'pending-limit' ) ) {
+			$this->fatalError( '--pending-limit requires --pending.' );
+		}
 		$after = $this->number( 'after', 0 );
 		$initialAfter = $after;
 		$limit = $this->number( 'limit', PHP_INT_MAX );
@@ -86,6 +97,62 @@ class AuditArgumentGraph extends Maintenance {
 			'event' => 'complete', 'resume_after' => $after, 'exhausted_bound' => $exhausted,
 			'current_upper_bound' => GraphInventory::upperBound( $db, $installed ),
 			'coverage_certified' => false,
+		] + $header + $totals );
+	}
+
+
+	/** Plan and optionally refresh a bounded set without draining the journal. */
+	private function inspectPending( bool $installed, bool $write, string $language ): void {
+		$services = MediaWikiServices::getInstance();
+		$db = GraphStore::database();
+		$limit = $this->number( 'pending-limit', 100 );
+		$sourceLimit = $this->number( 'limit', 100 );
+		$pause = $this->number( 'pause-ms', 250 );
+		if ( !$installed || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ||
+			$limit < 1 || $limit > 500 || $sourceLimit < 1 || $pause > 60000 ||
+			$this->hasOption( 'after' ) || $this->hasOption( 'through' ) ||
+			AutoParentLink::supportedConfig( $language ) === null ) {
+			$this->fatalError( 'Targeted inspection requires all experimental tables and valid bounds; no --after or --through.' );
+		}
+		$changes = GraphChangeJournal::pending( $db, $limit );
+		$plan = GraphRepairScope::plan( $db, $changes );
+		// No source lock spans the planning scan. Never use its old snapshot
+		// for current-revision checks in the subsequent per-source repairs.
+		$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$header = [
+			'language' => $language, 'mode' => $write ? 'targeted-stage' : 'targeted-audit',
+			'journal_entries_observed' => count( $changes ), 'scope' => $plan['mode'],
+			'reason' => $plan['reason'], 'planned_sources' => count( $plan['sources'] ),
+			'planning_scan' => $plan['scanned'], 'journal_acknowledged' => 0,
+			'coverage_certified' => false,
+		];
+		$this->emit( [ 'event' => 'start' ] + $header );
+		if ( $plan['mode'] !== 'targeted' ) {
+			$this->emit( [ 'event' => 'complete', 'requires_full_audit' => true, 'processed' => 0 ] + $header );
+			return;
+		}
+		$totals = [ 'processed' => 0, 'status' => [], 'write' => [], 'reasons' => [] ];
+		foreach ( array_slice( $plan['sources'], 0, $sourceLimit, true ) as $id => $reasons ) {
+			$result = GraphStore::inspectPage( $id, $write );
+			$totals['processed']++;
+			foreach ( [ 'status', 'write' ] as $key ) {
+				$value = $result[$key];
+				$totals[$key][$value] = ( $totals[$key][$value] ?? 0 ) + 1;
+			}
+			foreach ( $reasons as $reason ) {
+				$totals['reasons'][$reason] = ( $totals['reasons'][$reason] ?? 0 ) + 1;
+			}
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			if ( $totals['processed'] % 100 === 0 ) {
+				$this->emit( [ 'event' => 'progress' ] + $header + $totals );
+				if ( $pause > 0 ) {
+					usleep( $pause * 1000 );
+				}
+			}
+		}
+		$this->emit( [
+			'event' => 'complete', 'requires_full_audit' => false,
+			'truncated_scope' => $totals['processed'] < count( $plan['sources'] ),
 		] + $header + $totals );
 	}
 
