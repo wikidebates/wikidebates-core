@@ -456,6 +456,51 @@ same( false, $matchObservations->invoke( null, $observed ), 'New source revision
 $observed['t:' . $graphA->getDBkey()] = $identityOf( $graphA );
 same( true, $matchObservations->invoke( null, $observed ), 'Fresh identities match the primary' );
 
+// Carry the exact read proof through the actual PageUpdater hook. A stale
+// descendant or post-PST target set must not write a revision even though
+// the earlier reachability check succeeded.
+$proofSource = $record( $graphA );
+$proofText = $graphText( $graphField( $graphRole, $graphLeaf->getText() ) );
+$proof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphA, $proofSource->getContent( SlotRecord::MAIN )->getText(), $proofText, $config, $proof
+), 'Safe graph yields a read proof' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Proof bound to the exact source revision and proposed targets' );
+$save( $graphLeaf, $graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) );
+$flush();
+$tryProofSave = static function ( Title $title, string $text ) use ( $factory, $user ): bool {
+	$updater = $factory->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph proof fixture' ) );
+	return $updater->wasSuccessful();
+};
+check( !$tryProofSave( $graphA, $proofText ), 'Late native save rejects a descendant changed after verification' );
+$flush();
+same( $proofSource->getId(), $record( $graphA )->getId(), 'Rejected stale proof cannot create a revision' );
+$save( $graphLeaf, $graphText() );
+$flush();
+$proof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphA, $proofSource->getContent( SlotRecord::MAIN )->getText(), $proofText, $config, $proof
+), 'Fresh safe proof after repair' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Stage fresh proof' );
+check( !$tryProofSave( $graphA, $graphText( $graphField( $graphRole, $graphC->getText() ) ) ),
+	'Actual native content cannot substitute a different target after validation' );
+$flush();
+same( $proofSource->getId(), $record( $graphA )->getId(), 'Different post-validation relation does not change the source' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Stage the exact unchanged proof' );
+check( $tryProofSave( $graphA, $proofText ), 'Exact verified graph can be saved through PageUpdater' );
+$flush();
+same( [ $graphLeaf->getText() ], AutoParentLink::relationTargets(
+	$record( $graphA )->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config
+), 'Final save persists only the verified target' );
+
 // Use a separate fixture form with a real nested multiple-template relation.
 $graphForm = 'WD argument relation form';
 $save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
