@@ -18,6 +18,13 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class ArgumentAttachment {
 	private const MAX_NODES = 250;
 	private const MAX_EDGES = 1500;
+	private static ?array $guardedEdit = null;
+
+	/** The scoped native edit filter already rechecks this exact plan. */
+	public static function isGuardedEdit( \MediaWiki\Title\Title $title, string $text ): bool {
+		return self::$guardedEdit !== null && self::$guardedEdit['title']->equals( $title ) &&
+			self::$guardedEdit['text'] === $text;
+	}
 
 	public static function selection( string $value ): ?array {
 		if ( !preg_match( '/^([1-9][0-9]*):([1-9][0-9]*)$/D', $value, $matches ) ) {
@@ -239,6 +246,8 @@ final class ArgumentAttachment {
 			global $wgTitle, $wgRequest;
 			$oldTitle = $wgTitle;
 			$oldRequest = $wgRequest;
+			$oldGuardedEdit = self::$guardedEdit;
+			self::$guardedEdit = [ 'title' => $parentTitle, 'text' => $plan['text'] ];
 			try {
 				$api = new ApiMain( $editContext, true, true );
 				$api->execute();
@@ -254,6 +263,7 @@ final class ArgumentAttachment {
 			} finally {
 				$wgTitle = $oldTitle;
 				$wgRequest = $oldRequest;
+				self::$guardedEdit = $oldGuardedEdit;
 				$guard = null;
 			}
 		} finally {
