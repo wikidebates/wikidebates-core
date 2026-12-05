@@ -15,6 +15,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class ArgumentCycleGuard {
 	private const MAX_TITLES = 250;
 	private const MAX_EDGES = 1500;
+	private static array $pending = [];
 
 	private static function targets( string $text, array $config ): ?array {
 		$targets = [];
@@ -55,19 +56,32 @@ final class ArgumentCycleGuard {
 		return true;
 	}
 
+	/** Capture every revision traversed by a local redirect resolution. */
+	public static function observeResolution( array &$observed, array $item, array $trace ): bool {
+		foreach ( $trace as $step ) {
+			if ( !self::observe( $observed, $step['title'], [
+				'id' => $step['id'], 'revision' => $step['revision'],
+			] ) ) {
+				return false;
+			}
+		}
+		return $item['status'] !== 'missing' || self::observe( $observed, $item['title']->getDBkey(), null );
+	}
+
 	/**
 	 * Recheck the public identities consulted during a successful traversal
 	 * in one primary read. This also covers intermediate redirects and
 	 * previously missing terminals, not only the argument revisions.
-	 * This is a drift check, not a transactional graph lock: it cannot
-	 * rule out later changes or a database transaction's older snapshot.
+	 * The early check may use a snapshot; the optional final locking read
+	 * is used at the native save boundary. Missing-key locking depends on
+	 * the database engine and isolation level.
 	 */
-	private static function observationsMatch( array $observed ): bool {
+	private static function observationsMatch( array $observed, bool $lock = false ): bool {
 		if ( !$observed ) {
 			return true;
 		}
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-		$rows = $db->newSelectQueryBuilder()
+		$query = $db->newSelectQueryBuilder()
 			->select( [ 'page_title', 'page_id', 'page_latest', 'rev_deleted' ] )
 			->from( 'page' )
 			->leftJoin( 'revision', null, [ 'rev_id = page_latest', 'rev_page = page_id' ] )
@@ -76,7 +90,17 @@ final class ArgumentCycleGuard {
 				'page_title' => array_map( static fn( string $key ): string => substr( $key, 2 ),
 					array_keys( $observed ) ),
 			] )
-			->caller( __METHOD__ )->fetchResultSet();
+			->caller( __METHOD__ );
+		if ( $lock ) {
+			// A locking read sees current InnoDB rows even in an older
+			// repeatable-read snapshot. Keep the locks in the native write
+			// transaction; do not commit or open an independent transaction.
+			if ( !$db->trxLevel() ) {
+				return false;
+			}
+			$query->orderBy( 'page_title' )->forUpdate();
+		}
+		$rows = $query->fetchResultSet();
 		foreach ( $rows as $row ) {
 			$key = 't:' . $row->page_title;
 			if ( ( $observed[$key] ?? null ) !== [
@@ -102,11 +126,12 @@ final class ArgumentCycleGuard {
 	 * a new directed edge. Missing leaves are allowed, but a missing leaf with
 	 * the edited page's title (including via a redirect) is a cycle on creation.
 	 *
-	 * This check is bounded and fail-closed for new edges. It does not claim
-	 * global serialization against concurrent edits, moves or low-level writers.
+	 * This check is bounded and fail-closed for new edges. The read set may
+	 * be passed to the final save hook for transaction-bound verification.
 	 */
 	public static function validate(
-		IContextSource $context, Title $subject, ?string $before, string $after, array $config
+		IContextSource $context, Title $subject, ?string $before, string $after, array $config,
+		?array &$proof = null
 	): string {
 		if ( $subject->getNamespace() !== NS_MAIN || $after === $before || !self::isArgument( $after, $config ) ) {
 			return 'ok';
@@ -143,15 +168,7 @@ final class ArgumentCycleGuard {
 				$item = ArgumentCandidates::resolveArgument(
 					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
 				);
-				foreach ( $trace as $step ) {
-					if ( !self::observe( $observed, $step['title'], [
-						'id' => $step['id'], 'revision' => $step['revision'],
-					] ) ) {
-						return [ 'status' => 'changed' ];
-					}
-				}
-				if ( $item['status'] === 'missing' &&
-					!self::observe( $observed, $item['title']->getDBkey(), null ) ) {
+				if ( !self::observeResolution( $observed, $item, $trace ) ) {
 					return [ 'status' => 'changed' ];
 				}
 				$resolved[$key] = $item;
@@ -225,7 +242,78 @@ final class ArgumentCycleGuard {
 				}
 			}
 		}
-		return self::observationsMatch( $observed ) ? 'ok' : 'changed';
+		if ( !self::observationsMatch( $observed ) ) {
+			return 'changed';
+		}
+		if ( $proof !== null ) {
+			$proof = $observed;
+		}
+		return 'ok';
+	}
+
+	/** Discard a proof if its native write was not reached. */
+	public static function discard( Title $title ): void {
+		unset( self::$pending[$title->getDBkey()] );
+	}
+
+	/**
+	 * Bind the successful reachability check to the intended source revision
+	 * and relation set. It is request-local and consumed only once.
+	 */
+	public static function stage(
+		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed
+	): bool {
+		self::discard( $title );
+		$targets = self::targets( $text, $config );
+		if ( $targets === null ) {
+			return false;
+		}
+		if ( $observed && !self::observe( $observed, $title->getDBkey(), $previous ? [
+			'id' => (int)$previous->getPageId(), 'revision' => (int)$previous->getId(),
+		] : null ) ) {
+			return false;
+		}
+		self::$pending[$title->getDBkey()] = [
+			'base' => (int)( $previous?->getId() ?? 0 ),
+			'config' => $config,
+			'targets' => $targets,
+			'observed' => $observed,
+		];
+		return true;
+	}
+
+	/**
+	 * PageUpdater calls this on the actual post-PST revision immediately
+	 * before writing. Lock only the read set of a graph-changing edit, not
+	 * every argument in the wiki. Existing page locks are transaction-bound
+	 * and released by MediaWiki. Low-level writers without a staged proof
+	 * retain their existing contract.
+	 */
+	public static function onMultiContentSave( $rendered, $user, $summary, $flags, $status ): bool {
+		$revision = $rendered->getRevision();
+		$title = Title::castFromLinkTarget( $revision->getPageAsLinkTarget() );
+		if ( !$title || $title->getNamespace() !== NS_MAIN ||
+			!isset( self::$pending[$title->getDBkey()] ) ) {
+			return true;
+		}
+		$proof = self::$pending[$title->getDBkey()];
+		self::discard( $title );
+		$content = $revision->getContent( SlotRecord::MAIN );
+		$actual = $content instanceof WikitextContent
+			? self::targets( $content->getText(), $proof['config'] ) : null;
+		// A null edit retains the old revision ID rather than its parent ID.
+		$base = (int)( $revision->getId() ?: $revision->getParentId() );
+		// CLI callers may deliberately use autocommit. The native web path
+		// must have an active transaction for the locks to protect the save.
+		$lock = PHP_SAPI !== 'cli' ||
+			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
+		if ( $actual === null || $actual != $proof['targets'] || $base !== $proof['base'] ||
+			!self::observationsMatch( $proof['observed'], $lock ) ) {
+			$status->fatal( 'wikidebates-argument-relation-changed' );
+			$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
+			return false;
+		}
+		return true;
 	}
 
 	/** Native EditPage runs this on the merged text, including PageForms and action=edit. */
@@ -234,6 +322,7 @@ final class ArgumentCycleGuard {
 		if ( !$title || $title->getNamespace() !== NS_MAIN || !$content instanceof WikitextContent ) {
 			return true;
 		}
+		self::discard( $title );
 		$services = MediaWikiServices::getInstance();
 		$config = AutoParentLink::supportedConfig( $services->getContentLanguage()->getCode() );
 		$text = $content->getText();
@@ -246,10 +335,14 @@ final class ArgumentCycleGuard {
 		if ( $revision && !$previous instanceof WikitextContent ) {
 			$result = 'unverified';
 		} else {
-			$result = self::validate( $context, $title, $previous?->getText(), $text, $config );
-		}
-		if ( $result === 'ok' ) {
-			return true;
+			$proof = [];
+			$result = self::validate( $context, $title, $previous?->getText(), $text, $config, $proof );
+			if ( $result === 'ok' ) {
+				if ( self::stage( $title, $revision, $text, $config, $proof ) ) {
+					return true;
+				}
+				$result = 'changed';
+			}
 		}
 		$status->fatal( 'wikidebates-argument-relation-' . $result );
 		$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
