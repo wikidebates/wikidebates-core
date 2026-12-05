@@ -2,8 +2,9 @@
 
 /** Transaction and concurrent-observer tests on the disposable MW database only. */
 require __DIR__ . '/mediawikiEnvironment.php';
+require_once __DIR__ . '/argumentGraphCentralJournal.php';
 
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCentralJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;

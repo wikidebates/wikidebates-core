@@ -5,193 +5,189 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
- * Experimental transactional journal and generation fence.
- *
- * A checkpoint proves only that no RECORDED mutation intervened after a
- * caller's validation. It does NOT prove that the graph is complete or that
- * every mutation is recorded. No production hook or renderer calls this
- * class. Initial validation and mutation capture remain separate obligations.
+ * Staging-only decentralized journal. Dirty source identities carry unique
+ * tokens; only graph writes and acknowledgements advance the repair epoch.
+ * The checkpoint primitives do not establish coverage or authorize rendering.
  */
 final class GraphChangeJournal {
 	public const TABLE = 'wk_argument_graph_change';
 	private const CONTROL = [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ];
-	private const GLOBAL_CHANGE = [ 'namespace' => -2, 'title' => '', 'page' => 0 ];
 
-	/** Explicit initialization of an empty experimental journal. Never resets a generation. */
 	public static function initialize( IDatabase $db ): void {
 		$db->insert( self::TABLE, self::CONTROL + [
 			'wagc_generation' => 1,
 			'wagc_checkpoint' => null,
 			'wagc_valid_until' => 0,
 			'wagc_contract' => null,
+			'wagc_token' => null,
 		], __METHOD__, [ 'IGNORE' ] );
-	}
-
-	private static function control( IDatabase $db, bool $lock = false ): ?object {
-		$query = $db->newSelectQueryBuilder()
-			->select( [ 'wagc_generation', 'wagc_checkpoint', 'wagc_valid_until', 'wagc_contract' ] )
-			->from( self::TABLE )->where( self::CONTROL )->caller( __METHOD__ );
-		if ( $lock ) {
-			$query->forUpdate();
-		}
-		return $query->fetchRow() ?: null;
 	}
 
 	private static function requireTransaction( IDatabase $db ): void {
 		if ( !$db->trxLevel() ) {
-			throw new \LogicException( 'The journal must participate in the originating primary transaction' );
+			throw new \LogicException( 'Expected originating primary transaction' );
 		}
 	}
 
-	/** Record both old and new names for a move. Keep old IDs even if a title is reused. */
-	public static function record( IDatabase $db, array $changes ): int {
-		if ( !$changes || count( $changes ) > 500 ) {
-			throw new \InvalidArgumentException( 'Expected a bounded nonempty change list' );
+	private static function identity( array $entry ): array {
+		$namespace = $entry['namespace'] ?? null;
+		$title = $entry['title'] ?? null;
+		$page = $entry['page'] ?? null;
+		if ( !( $namespace === -2 && $title === '' && $page === 0 ) &&
+			( !is_int( $namespace ) || $namespace < 0 ||
+				!is_string( $title ) || $title === '' || strlen( $title ) > 255 ||
+				str_contains( $title, "\0" ) || preg_match( '//u', $title ) !== 1 ||
+				!is_int( $page ) || $page < 1 ) ) {
+			throw new \InvalidArgumentException( 'Invalid dirty identity' );
 		}
-		foreach ( $changes as $change ) {
-			if ( !is_int( $change['namespace'] ?? null ) || $change['namespace'] < 0 ||
-				!is_string( $change['title'] ?? null ) || $change['title'] === '' ||
-				strlen( $change['title'] ) > 255 || str_contains( $change['title'], "\0" ) ||
-				!is_int( $change['page'] ?? null ) || $change['page'] < 1 ) {
-				throw new \InvalidArgumentException( 'Invalid changed page identity' );
-			}
-		}
-		return self::recordRows( $db, $changes );
+		return [ 'wagc_namespace' => $namespace, 'wagc_title' => $title, 'wagc_page' => $page ];
 	}
 
-	/** A change without a trustworthy local scope requires a complete revalidation. */
-	public static function invalidateAll( IDatabase $db ): int {
-		return self::recordRows( $db, [ self::GLOBAL_CHANGE ] );
-	}
-
-	private static function recordRows( IDatabase $db, array $changes ): int {
+	/** Same transaction as the source mutation. No common control-row lock. */
+	public static function record( IDatabase $db, array $changes ): void {
 		self::requireTransaction( $db );
-		$control = self::control( $db, true );
-		if ( !$control ) {
-			throw new \RuntimeException( 'Missing graph journal control row' );
+		if ( !$changes || count( $changes ) > 500 ) {
+			throw new \InvalidArgumentException( 'Expected bounded nonempty changes' );
 		}
-		$previous = (int)$control->wagc_generation;
-		if ( $previous < 1 || $previous === PHP_INT_MAX ) {
-			throw new \RuntimeException( 'Invalid graph journal generation' );
-		}
-		$generation = $previous + 1;
-		$db->update( self::TABLE, [
-			'wagc_generation' => $generation,
-			'wagc_checkpoint' => null,
-			'wagc_valid_until' => 0,
-			'wagc_contract' => null,
-		], self::CONTROL, __METHOD__ );
 		$keys = [];
-		foreach ( $changes as $change ) {
-			$key = [
-				'wagc_namespace' => $change['namespace'],
-				'wagc_title' => $change['title'],
-				'wagc_page' => $change['page'],
-			];
+		foreach ( $changes as $entry ) {
+			$key = self::identity( $entry );
 			$keys[serialize( $key )] = $key;
 		}
+		ksort( $keys, SORT_STRING );
 		foreach ( $keys as $key ) {
+			$token = $db->encodeBlob( random_bytes( 16 ) );
 			$db->upsert( self::TABLE, $key + [
-				'wagc_generation' => $generation,
+				'wagc_generation' => 0,
 				'wagc_checkpoint' => null,
 				'wagc_valid_until' => 0,
 				'wagc_contract' => null,
-			], [ array_keys( $key ) ], [ 'wagc_generation' => $generation ], __METHOD__ );
+				'wagc_token' => $token,
+			], [ array_keys( $key ) ], [
+				'wagc_generation' => 0,
+				'wagc_token' => $token,
+			], __METHOD__ );
 		}
-		return $generation;
 	}
 
-	/**
-	 * A nonlocking observation; callers must supply a consistent primary read
-	 * boundary if they subsequently read graph rows. This method alone is NOT
-	 * a read authorization or proof of coverage.
-	 */
-	public static function observe( IDatabase $db ): ?array {
-		$row = self::control( $db );
-		return $row ? [
-			'generation' => (int)$row->wagc_generation,
-			'checkpoint' => $row->wagc_checkpoint === null ? null : (int)$row->wagc_checkpoint,
-			'valid_until' => (int)$row->wagc_valid_until,
-			'contract' => $row->wagc_contract,
-		] : null;
+	public static function invalidateAll( IDatabase $db ): void {
+		self::record( $db, [ [ 'namespace' => -2, 'title' => '', 'page' => 0 ] ] );
 	}
 
-	/** Bounded queue, ordered by identity; global changes sort first. */
+	/** Epoch of graph repairs, not of source edits. Missing control fails closed. */
+	public static function epoch( IDatabase $db, bool $lock = false ): int {
+		$query = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( self::TABLE )
+			->where( self::CONTROL )->caller( __METHOD__ );
+		if ( $lock ) {
+			self::requireTransaction( $db );
+			$query->forUpdate();
+		}
+		$epoch = (int)$query->fetchField();
+		if ( $epoch < 1 || $epoch === PHP_INT_MAX ) {
+			throw new \RuntimeException( 'Missing or invalid graph repair epoch' );
+		}
+		return $epoch;
+	}
+
+	/** Call under the control lock, in the same transaction as the graph write. */
+	public static function advance( IDatabase $db, int $epoch ): void {
+		self::requireTransaction( $db );
+		if ( $epoch < 1 || $epoch === PHP_INT_MAX ) {
+			throw new \InvalidArgumentException( 'Invalid repair epoch' );
+		}
+		$db->update( self::TABLE, [
+			'wagc_generation' => $epoch + 1,
+			'wagc_checkpoint' => null,
+			'wagc_valid_until' => 0,
+			'wagc_contract' => null,
+		], self::CONTROL + [ 'wagc_generation' => $epoch ], __METHOD__ );
+		if ( $db->affectedRows() !== 1 ) {
+			throw new \RuntimeException( 'Concurrent or invalid graph repair epoch' );
+		}
+	}
+
 	public static function pending( IDatabase $db, int $limit = 100 ): array {
 		if ( $limit < 1 || $limit > 500 ) {
 			throw new \InvalidArgumentException( 'Invalid journal batch size' );
 		}
 		$rows = $db->newSelectQueryBuilder()
-			->select( [ 'wagc_namespace', 'wagc_title', 'wagc_page', 'wagc_generation' ] )
+			->select( [ 'wagc_namespace', 'wagc_title', 'wagc_page', 'wagc_generation', 'wagc_token' ] )
 			->from( self::TABLE )->where( 'wagc_namespace <> -1' )
 			->orderBy( [ 'wagc_namespace', 'wagc_title', 'wagc_page' ] )
 			->limit( $limit )->caller( __METHOD__ )->fetchResultSet();
 		$result = [];
 		foreach ( $rows as $row ) {
-			$result[] = [
+			$token = $row->wagc_token === null ? '' : $db->decodeBlob( $row->wagc_token );
+			if ( (int)$row->wagc_generation !== 0 || !is_string( $token ) || strlen( $token ) !== 16 ) {
+				throw new \RuntimeException( 'Legacy or invalid dirty journal entry; full audit required' );
+			}
+			$entry = [
 				'namespace' => (int)$row->wagc_namespace, 'title' => $row->wagc_title,
-				'page' => (int)$row->wagc_page, 'generation' => (int)$row->wagc_generation,
+				'page' => (int)$row->wagc_page, 'token' => bin2hex( $token ),
 			];
+			self::identity( $entry );
+			$result[] = $entry;
 		}
 		return $result;
 	}
 
-	/**
-	 * The future worker must call this in the SAME transaction as successful
-	 * graph reconciliation. A delayed worker cannot delete a newer entry.
-	 * For a global change, reconciliation means a complete revalidation.
-	 */
+	/** Conditional acknowledgement; a false return must abort the whole repair. */
 	public static function acknowledge( IDatabase $db, array $entry ): bool {
-		self::requireTransaction( $db );
-		if ( $entry['namespace'] === -1 || $entry['generation'] < 1 ) {
-			throw new \InvalidArgumentException( 'Invalid acknowledgement' );
+		$key = self::identity( $entry );
+		$token = $entry['token'] ?? null;
+		if ( !is_string( $token ) || !preg_match( '/^[0-9a-f]{32}$/D', $token ) ) {
+			throw new \InvalidArgumentException( 'Invalid dirty token' );
 		}
-		$db->delete( self::TABLE, [
-			'wagc_namespace' => $entry['namespace'],
-			'wagc_title' => $entry['title'],
-			'wagc_page' => $entry['page'],
-			'wagc_generation' => $entry['generation'],
+		$epoch = self::epoch( $db, true );
+		$db->delete( self::TABLE, $key + [
+			'wagc_generation' => 0, 'wagc_token' => $db->encodeBlob( hex2bin( $token ) ),
 		], __METHOD__ );
-		return $db->affectedRows() === 1;
+		if ( $db->affectedRows() !== 1 ) {
+			return false;
+		}
+		self::advance( $db, $epoch );
+		return true;
 	}
 
-	/**
-	 * Experimental CAS for a completed validation, not a validation itself.
-	 * No production caller is allowed until every source/dependency/target
-	 * and mutation path is covered. Lock only for the short publication step,
-	 * never across the full scan. Use a fresh primary transaction.
-	 */
-	public static function checkpoint( IDatabase $db, int $generation, string $contract,
+	/** Synthetic checkpoint CAS; no live validation or publication caller. */
+	public static function checkpoint( IDatabase $db, int $epoch, string $contract,
 		int $validUntil, int $now ): bool {
-		if ( $generation < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
+		if ( $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$now < 1 || $validUntil <= $now ) {
 			throw new \InvalidArgumentException( 'Invalid experimental checkpoint' );
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $generation, $contract, $validUntil ): bool {
-			$control = self::control( $db, true );
-			if ( !$control || (int)$control->wagc_generation !== $generation ) {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch, $contract, $validUntil ): bool {
+			if ( self::epoch( $db, true ) !== $epoch ) {
 				return false;
 			}
-			// A locking/current read is required here: a prior consistent
-			// snapshot could miss journal entries from a newer transaction.
-			$pending = $db->newSelectQueryBuilder()->select( 'wagc_generation' )
-				->from( self::TABLE )->where( 'wagc_namespace <> -1' )
-				->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField();
+			$pending = $db->newSelectQueryBuilder()->select( 'wagc_page' )->from( self::TABLE )
+				->where( 'wagc_namespace <> -1' )->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField();
 			if ( $pending !== false ) {
 				return false;
 			}
 			$db->update( self::TABLE, [
-				'wagc_checkpoint' => $generation, 'wagc_valid_until' => $validUntil,
-				'wagc_contract' => $contract,
+				'wagc_checkpoint' => $epoch, 'wagc_valid_until' => $validUntil, 'wagc_contract' => $contract,
 			], self::CONTROL, __METHOD__ );
 			return true;
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
-	/** Deliberately named as a fence test, not graph readiness. */
-	public static function matchesCheckpoint( ?array $state, string $contract, int $now ): bool {
-		return $state !== null && $state['generation'] > 0 &&
-			$state['checkpoint'] === $state['generation'] &&
-			$state['valid_until'] > $now && $state['contract'] === $contract;
+	/**
+	 * Single-statement fence observation, not graph readiness. A future
+	 * reader must also share this snapshot with the graph and prove coverage.
+	 */
+	public static function matchesFence( IDatabase $db, string $contract, int $now ): bool {
+		if ( $now < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			throw new \InvalidArgumentException( 'Invalid fence observation' );
+		}
+		$table = $db->tableName( self::TABLE );
+		$value = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( self::TABLE )
+			->where( self::CONTROL + [ 'wagc_contract' => $contract ] )
+			->andWhere( [
+				'wagc_generation > 0', 'wagc_checkpoint = wagc_generation',
+				'wagc_valid_until > ' . $db->addQuotes( $now ),
+				"NOT EXISTS (SELECT 1 FROM $table AS pending WHERE pending.wagc_namespace<>-1)",
+			] )->caller( __METHOD__ )->fetchField();
+		return $value !== false;
 	}
 }

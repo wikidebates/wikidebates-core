@@ -5,12 +5,14 @@
  * Only the disposable wiki from mediawikiEnvironment.php gets these hooks.
  */
 require __DIR__ . '/mediawikiEnvironment.php';
+require_once __DIR__ . '/argumentGraphCentralJournal.php';
+require_once __DIR__ . '/argumentGraphCentralCapture.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCentralJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMutationCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;

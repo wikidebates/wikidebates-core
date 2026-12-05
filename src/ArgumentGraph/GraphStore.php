@@ -35,11 +35,24 @@ final class GraphStore {
 		return $candidate ? self::replace( $db, $candidate ) : 'unavailable';
 	}
 
+	/** Every staged write, even outside a batch, invalidates a journal checkpoint. */
+	private static function lockRepairEpoch( IDatabase $db ): ?int {
+		return $db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ?
+			GraphChangeJournal::epoch( $db, true ) : null;
+	}
+
+	private static function noteWrite( IDatabase $db, ?int $epoch ): void {
+		if ( $epoch !== null ) {
+			GraphChangeJournal::advance( $db, $epoch );
+		}
+	}
+
 	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false ): string {
 		$id = $candidate->identity['pageId'];
 		$revision = $candidate->identity['revisionId'];
 		$hash = self::edgeHash( $candidate->edges );
 		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair ): string {
+			$epoch = self::lockRepairEpoch( $db );
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
 				->select( [ 'page_latest', 'page_namespace', 'page_title', 'page_touched', 'page_is_redirect', 'rev_deleted' ] )
@@ -68,6 +81,7 @@ final class GraphStore {
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
 			}
+			self::noteWrite( $db, $epoch );
 			return $rewrite ? 'staged' : 'unchanged-edges';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
@@ -122,16 +136,15 @@ final class GraphStore {
 		return $edges;
 	}
 
-	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
-	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false ): array {
+	/**
+	 * Prepare a candidate before acquiring graph writer locks. Used by the
+	 * explicit maintenance audit and the experimental bounded repair batch.
+	 */
+	public static function preparePage( int $id, bool $parseMissing = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
 		$db = self::database();
-		$installed = self::available( $db );
-		if ( $write && !$installed ) {
-			throw new \RuntimeException( 'Staging tables not installed' );
-		}
 		$page = $db->newSelectQueryBuilder()
 			->select( [ 'page_title', 'page_namespace', 'page_latest', 'page_is_redirect', 'rev_deleted' ] )
 			->from( 'page' )->leftJoin( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
@@ -156,6 +169,40 @@ final class GraphStore {
 				$candidate = null;
 			}
 		}
+		return [ 'id' => $id, 'status' => $status, 'origin' => $origin, 'candidate' => $candidate ];
+	}
+
+	/** A prepared exclusion is only actionable after the existing locked recheck. */
+	public static function actionable( array $prepared ): bool {
+		return $prepared['candidate'] instanceof GraphCandidate ||
+			in_array( $prepared['status'], [ 'missing-source', 'outside-main', 'redirect-source', 'not-public' ], true );
+	}
+
+	/** Internal staging API; a caller must not acknowledge on failure. */
+	public static function applyPrepared( array $prepared ): string {
+		$db = self::database();
+		$id = $prepared['id'];
+		$candidate = $prepared['candidate'];
+		if ( $candidate instanceof GraphCandidate && $candidate->identity['pageId'] === $id ) {
+			return self::replace( $db, $candidate, true );
+		}
+		if ( $candidate === null && self::actionable( $prepared ) ) {
+			return self::discardExcluded( $db, $id );
+		}
+		return 'unavailable';
+	}
+
+	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
+	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false ): array {
+		$db = self::database();
+		$installed = self::available( $db );
+		if ( $write && !$installed ) {
+			throw new \RuntimeException( 'Staging tables not installed' );
+		}
+		$prepared = self::preparePage( $id, $parseMissing );
+		$status = $prepared['status'];
+		$origin = $prepared['origin'];
+		$candidate = $prepared['candidate'];
 		$storage = 'not-installed';
 		$writeResult = 'not-requested';
 		if ( $installed ) {
@@ -182,17 +229,7 @@ final class GraphStore {
 				};
 			}
 			if ( $write ) {
-				if ( $candidate ) {
-					// Recheck actual edge content under the source lock if its
-					// stored digest claims it is unchanged.
-					$writeResult = self::replace( $db, $candidate, true );
-				} elseif ( in_array( $status, [ 'missing-source', 'outside-main', 'redirect-source', 'not-public' ], true ) ) {
-					$writeResult = self::discardExcluded( $db, $id );
-				} else {
-					// Cache absence is not proof of no relations. Never convert
-					// it to a valid empty page or overwrite an unknown snapshot.
-					$writeResult = 'unavailable';
-				}
+				$writeResult = self::applyPrepared( $prepared );
 			}
 		}
 		$resolutions = [];
@@ -209,6 +246,7 @@ final class GraphStore {
 	/** Only remove a source that is still excluded under a primary page lock. */
 	private static function discardExcluded( IDatabase $db, int $id ): string {
 		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $id ): string {
+			$epoch = self::lockRepairEpoch( $db );
 			$page = $db->newSelectQueryBuilder()
 				->select( [ 'page_title', 'page_namespace', 'page_is_redirect', 'rev_deleted' ] )
 				->from( 'page' )->leftJoin( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
@@ -221,6 +259,7 @@ final class GraphStore {
 			}
 			$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
+			self::noteWrite( $db, $epoch );
 			return 'excluded-cleared';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}

@@ -6,5 +6,6 @@ CREATE TABLE /*_*/wk_argument_graph_change (
 	wagc_checkpoint INTEGER NULL,
 	wagc_valid_until INTEGER NOT NULL DEFAULT 0,
 	wagc_contract TEXT NULL,
+	wagc_token BLOB NULL,
 	PRIMARY KEY (wagc_namespace, wagc_title, wagc_page)
 );

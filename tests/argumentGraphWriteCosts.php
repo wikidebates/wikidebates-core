@@ -13,11 +13,13 @@ if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB
 	throw new RuntimeException( 'Benchmark requires an explicitly disposable MariaDB socket' );
 }
 require __DIR__ . '/mediawikiEnvironment.php';
+require_once __DIR__ . '/argumentGraphCentralJournal.php';
+require_once __DIR__ . '/argumentGraphCentralCapture.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCentralJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMutationCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;

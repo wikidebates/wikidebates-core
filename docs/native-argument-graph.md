@@ -535,3 +535,48 @@ nonpublication. This tests the specific native fixture; arbitrary parser
 extensions and semantic syntax still require separate assessment. No new
 production caller, schema update, trigger installation or configuration
 is introduced.
+
+
+## Decentralized repair batch integration
+
+All eight workflows for b96400c passed, including the cold/negative
+projection and real SMW fixtures. The decentralized token scheme now
+has a single staging implementation in GraphChangeJournal and the
+experimental schema includes the 16-byte token. The previous centralized
+journal and its PHP capture handlers are retained only in tests as
+historical controls for the comparative benchmarks. They are no longer
+under src/. No migration from a production graph schema is necessary
+because these tables have never been registered for production installation.
+
+GraphStore separates candidate preparation from application. Every
+explicit graph write (even unchanged-edge state refresh or exclusion)
+locks and advances the repair epoch when the journal exists, atomically
+invalidating the old checkpoint. This matters even when no dirty
+source token is being acknowledged. The control lock is acquired before
+source locks; mutations in the selected SQL-only scheme still do not
+acquire the control lock. Missing control fails closed.
+
+GraphRepairBatch plans a bounded set (1..100 identities/sources, default
+25), prepares current candidates before writer locks, and requires a
+fresh primary transaction for apply. The private batch object records
+the observed epoch and exact tokens. Apply locks the control row,
+rejects a changed epoch, rechecks and replaces every source using
+GraphStore, then acknowledges the exact tokens. A failed source or
+changed token aborts the entire cancellable atomic section, including
+earlier graph writes and acknowledgements. Database errors propagate;
+a future worker needs bounded deadlock/lock-timeout retry. New changes
+outside the batch remain pending. Large/global/ambiguous scopes are not
+silently narrowed and require other handling. No checkpoint is published.
+
+The real FR/EN fixtures exercise red-link creation, staging of both
+endpoints, independent MariaDB visibility, outer rollback and retry,
+late-token conflict after earlier writes, intervening explicit graph
+staging, scope bounds and ambiguous/global gaps. The MariaDB fixture
+uses the disposable dirty-token triggers; SQLite uses its real edit
+event to record tokens in the source transaction, not comprehensive
+SQLite capture. The existing maintenance --pending remains diagnostic
+and never acknowledges; only these tests apply a repair batch. This
+is a candidate reconciliation protocol, not an authoritative reader.
+Complete dependency/input and permissions coverage, initial/full
+validation, repair of large scopes, expiry policy, SQL privilege and
+trigger compatibility, and live consumer parity are still outstanding.

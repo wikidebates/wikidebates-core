@@ -40,7 +40,6 @@ function installGraphSqlComplement( string $socket, string $database, bool $dirt
 	$tokenValue = '';
 	$onDuplicate = 'wagc_generation=VALUES(wagc_generation)';
 	if ( $dirtyOnly ) {
-		$connection->query( 'ALTER TABLE wk_argument_graph_change ADD wagc_token BINARY(16) NULL' );
 		$invalidate = 'SET next_generation=0;';
 		$columns .= ', wagc_token';
 		$tokenValue = ", UNHEX(REPLACE(UUID(),'-',''))";

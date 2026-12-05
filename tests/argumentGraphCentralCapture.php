@@ -6,6 +6,8 @@ use MediaWiki\Linker\LinkTarget;
 use MediaWiki\Revision\RevisionRecord;
 use Wikimedia\Rdbms\IDatabase;
 
+require_once __DIR__ . '/argumentGraphCentralJournal.php';
+
 /**
  * Experimental capture of core operations with pre-commit hooks in MW 1.43.
  *
@@ -30,7 +32,7 @@ final class GraphMutationCapture {
 	public function onRevisionFromEditComplete(
 		$wikiPage, RevisionRecord $revision, $originalRevId, $user, array &$tags
 	): void {
-		GraphChangeJournal::record( $this->db, [
+		GraphCentralJournal::record( $this->db, [
 			self::identity( $revision->getPageAsLinkTarget(), $revision->getPageId() ),
 		] );
 	}
@@ -46,7 +48,7 @@ final class GraphMutationCapture {
 		if ( (int)$redirectId > 0 ) {
 			$changes[] = self::identity( $old, (int)$redirectId );
 		}
-		GraphChangeJournal::record( $this->db, $changes );
+		GraphCentralJournal::record( $this->db, $changes );
 	}
 
 	/** UndeletePage inserts restored revisions inside its main atomic section. */
@@ -56,7 +58,7 @@ final class GraphMutationCapture {
 		if ( (int)$oldPageId > 0 && (int)$oldPageId !== $revision->getPageId() ) {
 			$changes[] = self::identity( $title, (int)$oldPageId );
 		}
-		GraphChangeJournal::record( $this->db, $changes );
+		GraphCentralJournal::record( $this->db, $changes );
 	}
 
 	/** MergeHistory calls this before ending its main atomic section. */
@@ -68,11 +70,11 @@ final class GraphMutationCapture {
 				->forUpdate()->caller( __METHOD__ )->fetchField();
 			if ( $id === false || (int)$id < 1 ) {
 				// A full merge can remove the source; never guess its identity.
-				GraphChangeJournal::invalidateAll( $this->db );
+				GraphCentralJournal::invalidateAll( $this->db );
 				return;
 			}
 			$changes[] = self::identity( $title, (int)$id );
 		}
-		GraphChangeJournal::record( $this->db, $changes );
+		GraphCentralJournal::record( $this->db, $changes );
 	}
 }
