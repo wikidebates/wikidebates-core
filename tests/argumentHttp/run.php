@@ -678,7 +678,7 @@ try {
 		'WD HTTP rename debate parent', 'WD HTTP rename alias parent', 'WD HTTP rename deselected parent',
 		'WD HTTP rename stale parent', 'WD HTTP rename con parent', 'WD HTTP rename objection parent',
 		'WD HTTP rename mixed parent', 'WD HTTP rename custom parent', 'WD HTTP rename malformed parent',
-		'WD HTTP rename ordinary backlink',
+		'WD HTTP rename ordinary backlink', 'WD HTTP rename retarget parent',
 	];
 	$before = [];
 	foreach ( $parentNames as $name ) {
@@ -749,6 +749,14 @@ try {
 	] );
 	ensure( $otherEdit['edit']['result'] === 'Success', 'Independent contributor changes one offered parent' );
 	$stale = revision( $staleName, $other );
+	$otherToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $other )['query']['tokens']['csrftoken'];
+	$aliasRecord = revision( 'WD HTTP rename retarget alias', $other );
+	$retarget = jsonRequest( [], $other, [
+		'action' => 'edit', 'title' => 'WD HTTP rename retarget alias',
+		'text' => '#REDIRECT [[WD HTTP rename unrelated argument]]',
+		'baserevid' => $aliasRecord['revid'], 'token' => $otherToken,
+	] );
+	ensure( $retarget['edit']['result'] === 'Success', 'Independent contributor changes a reviewed technical-only target' );
 	$deselectedId = $before['WD HTTP rename deselected parent']['pageid'];
 	$values['parents'] = array_values( array_filter( $values['parents'],
 		static fn ( $id ) => (int)$id !== $deselectedId ) );
@@ -792,6 +800,8 @@ try {
 		}
 	}
 	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
+	ensure( $after['WD HTTP rename retarget parent'] === $before['WD HTTP rename retarget parent'],
+		'An independently retargeted alias prevents even a technical-only rewrite' );
 	foreach ( array_slice( $parentNames, 2 ) as $name ) {
 		if ( in_array( $name, [ 'WD HTTP rename deselected parent', 'WD HTTP rename custom parent' ], true ) ) {
 			ensure( $after[$name]['revid'] !== $before[$name]['revid'] &&

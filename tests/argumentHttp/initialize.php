@@ -189,6 +189,12 @@ $save( Title::newFromText( 'WD HTTP rename mixed parent' ),
 		$block( $roles[2], $renameOld, $renameOld ) . "\n|" . $roles[3]['parameter'] . "=\n" .
 		$block( $roles[3], $renameOld, $renameOld ) . "\n}}" );
 $save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
+// A custom-label parent through an alias can be technically eligible even
+// without containing the old title bytes. Its target must still be rechecked.
+$retargetAlias = 'WD HTTP rename retarget alias';
+$save( Title::newFromText( $retargetAlias ), '#REDIRECT [[' . $renameOld . ']]' );
+$save( Title::newFromText( 'WD HTTP rename retarget parent' ),
+	$parentText( $roles[0], $block( $roles[0], $retargetAlias, 'A contextual label' ) ) );
 $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),
