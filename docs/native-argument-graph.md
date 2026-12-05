@@ -196,3 +196,31 @@ uncovered path; choose a mechanism compatible with the hosting privileges.
 Keep a conservative global invalidation when the affected dependency set
 cannot be established. For efficient repairs, reverse lookup of dependency
 names and intermediate redirect names must be measured and implemented.
+
+
+## Real MediaWiki mutation-capture experiment
+
+GraphMutationCapture implements three handlers for RevisionFromEditComplete,
+PageMoveCompleting and RevisionUndeleted. They use the actual revision or
+move identity, never just a cached title lookup, and the same primary
+database connection as the core transaction. All namespaces are included
+because transclusions can originate outside the template namespace. A move
+records old and new names, including the independent new redirect ID when
+present. A restore retains both old and restored page identities if they
+differ. The journal requires an active primary transaction.
+
+The test explicitly registers these handlers in its disposable MediaWiki
+instance, then exercises PageUpdater, MovePage, DeletePage, UndeletePage and
+RevisionDeleter. It checks committed data and the invalidation generation
+before running the normal deferred updates, with an independent MariaDB
+connection where available. It intentionally includes negative controls:
+real deletion and revision metadata suppression currently lack a capture
+in these three handlers. A still-matching *synthetic* checkpoint after
+either operation demonstrates why this implementation is not sufficient
+for production. It is not a runtime reader or permission decision.
+
+No production hook registration, SQL trigger, schema updater registration,
+or new configuration is shipped by this increment. Import and history
+merge, alternative mutation paths, dependencies and consistent reading
+remain unproven. Do not remove the SMW fallback or activate a checkpoint
+on the basis of these tests alone.

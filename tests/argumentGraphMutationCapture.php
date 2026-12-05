@@ -1,0 +1,250 @@
+<?php
+
+/**
+ * Exercise real MediaWiki commands, not manually synthesized journal calls.
+ * Only the disposable wiki from mediawikiEnvironment.php gets these hooks.
+ */
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMutationCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
+Journal::initialize( $db );
+$commit = static function () use ( $services ): void {
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+};
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$flush();
+$hooks = $services->getHookContainer();
+$capture = new GraphMutationCapture( $db );
+$events = [];
+foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted' ] as $hook ) {
+	$hooks->register( $hook, [ $capture, 'on' . $hook ] );
+	$hooks->register( $hook, static function () use ( $db, &$events, $hook ): void {
+		$events[$hook][] = $db->trxLevel() > 0;
+	} );
+}
+// Observe these late hooks but do not pretend they supply pre-commit coverage.
+foreach ( [ 'PageSaveComplete', 'PageDeleteComplete', 'PageUndeleteComplete', 'ArticleRevisionVisibilitySet' ] as $hook ) {
+	$hooks->register( $hook, static function () use ( &$events, $hook ): void {
+		$events[$hook][] = true;
+	} );
+}
+$user = User::newSystemUser( 'WD mutation fixture', [ 'steal' => false ] );
+check( $user !== null, 'Test author exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
+RequestContext::getMain()->setUser( $user );
+$flush();
+
+$now = time();
+$contract = hash( 'sha256', 'synthetic mutation capture fixture' );
+$observe = static fn (): ?array => Journal::observe( $db );
+$matches = static fn (): bool => Journal::matchesCheckpoint( $observe(), $contract, $now );
+$reset = static function () use ( $db, $flush, $commit, $observe, $matches, $contract, $now ): int {
+	// Test harness only. A real reconciler must repair the affected graph
+	// and validate coverage before acknowledging or recording a checkpoint.
+	$flush();
+	$entries = Journal::pending( $db, 500 );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
+		foreach ( $entries as $entry ) {
+			check( Journal::acknowledge( $db, $entry ), 'Fixture acknowledges exact observation' );
+		}
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$generation = $observe()['generation'];
+	$commit();
+	check( Journal::checkpoint( $db, $generation, $contract, $now + 3600, $now ), 'Fixture checkpoint recorded' );
+	$commit();
+	check( $matches(), 'Fixture checkpoint current' );
+	$commit();
+	return $generation;
+};
+$save = static function ( Title $title, string $text ) use ( $services, $user, $commit ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph mutation fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Fixture revision returned' );
+	$commit();
+	return $revision;
+};
+$hasIdentity = static function ( int $namespace, string $title, int $page ) use ( $db ): bool {
+	foreach ( Journal::pending( $db, 500 ) as $entry ) {
+		if ( $entry['namespace'] === $namespace && $entry['title'] === $title && $entry['page'] === $page ) {
+			return true;
+		}
+	}
+	return false;
+};
+$assertCapture = static function ( int $generation, int $namespace, string $title, int $id )
+	use ( $observe, $matches, $hasIdentity, $commit ): void {
+	check( $observe()['generation'] > $generation, 'Real mutation advanced generation' );
+	check( !$matches(), 'Real committed mutation invalidated checkpoint' );
+	check( $hasIdentity( $namespace, $title, $id ), 'Affected title and page identity recorded' );
+	$commit();
+};
+
+// An independent MariaDB observer confirms the committed primary state.
+// In SQLite, the same assertions use the actual primary after the commit.
+$observer = $db->getType() === 'mysql' ? new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ) : null;
+$assertCommitted = static function ( int $id, bool $exists, bool $clean, ?int $revisionId = null, ?int $deleted = null )
+	use ( $observer, $db, $matches, $contract, $now ): void {
+	same( $clean, $matches(), 'Primary journal checkpoint state' );
+	if ( $observer === null ) {
+		$row = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+			->where( [ 'page_id' => $id ] )->caller( __METHOD__ )->fetchField();
+		same( $exists, $row !== false, 'Committed source existence' );
+		if ( $revisionId !== null ) {
+			same( $deleted, (int)$db->newSelectQueryBuilder()->select( 'rev_deleted' )->from( 'revision' )
+				->where( [ 'rev_id' => $revisionId ] )->caller( __METHOD__ )->fetchField(), 'Committed visibility' );
+		}
+		return;
+	}
+	$table = $db->tableName( Journal::TABLE );
+	$row = $observer->query( "SELECT wagc_generation, wagc_checkpoint, wagc_contract, wagc_valid_until
+		FROM $table WHERE wagc_namespace=-1" )->fetch_assoc();
+	$state = [
+		'generation' => (int)$row['wagc_generation'],
+		'checkpoint' => $row['wagc_checkpoint'] === null ? null : (int)$row['wagc_checkpoint'],
+		'contract' => $row['wagc_contract'], 'valid_until' => (int)$row['wagc_valid_until'],
+	];
+	same( $clean, Journal::matchesCheckpoint( $state, $contract, $now ), 'Other connection sees committed checkpoint state' );
+	same( $exists ? 1 : 0, (int)$observer->query( "SELECT COUNT(*) AS n FROM page WHERE page_id=$id" )->fetch_assoc()['n'],
+		'Other connection sees committed source existence' );
+	if ( $revisionId !== null ) {
+		same( $deleted, (int)$observer->query( "SELECT rev_deleted FROM revision WHERE rev_id=$revisionId" )->fetch_assoc()['rev_deleted'],
+			'Other connection sees committed revision visibility' );
+	}
+};
+
+$generation = $reset();
+$parent = Title::newFromText( 'WD graph mutation parent' );
+$first = $save( $parent, 'Initial graph fixture' );
+$id = $first->getPageId();
+$assertCapture( $generation, NS_MAIN, $parent->getDBkey(), $id );
+$assertCommitted( $id, true, false );
+$generation = $reset();
+$second = $save( $parent, 'Changed graph fixture' );
+same( $id, $second->getPageId(), 'Edit preserves page ID' );
+$assertCapture( $generation, NS_MAIN, $parent->getDBkey(), $id );
+$assertCommitted( $id, true, false );
+
+$generation = $reset();
+$template = Title::newFromText( 'Template:WD graph mutation template' );
+$templateRevision = $save( $template, 'Template fixture' );
+$assertCapture( $generation, NS_TEMPLATE, $template->getDBkey(), $templateRevision->getPageId() );
+$generation = $reset();
+$templateRevision = $save( $template, 'Updated template fixture' );
+$assertCapture( $generation, NS_TEMPLATE, $template->getDBkey(), $templateRevision->getPageId() );
+
+$generation = $reset();
+$moved = Title::newFromText( 'WD graph mutation renamed' );
+$status = $services->getMovePageFactory()->newMovePage( $parent, $moved )->move( $user, 'Fixture move', true );
+check( $status->isOK(), 'Real move with redirect succeeded' );
+$commit();
+$assertCapture( $generation, NS_MAIN, $moved->getDBkey(), $id );
+check( $hasIdentity( NS_MAIN, $parent->getDBkey(), $id ), 'Old name of moved page recorded' );
+$redirectId = (int)$db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+	->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $parent->getDBkey(), 'page_is_redirect' => 1 ] )
+	->caller( __METHOD__ )->fetchField();
+check( $redirectId > 0 && $redirectId !== $id, 'Move created an independent redirect' );
+check( $hasIdentity( NS_MAIN, $parent->getDBkey(), $redirectId ), 'New redirect identity recorded' );
+$assertCommitted( $id, true, false );
+
+$generation = $reset();
+$finalTitle = Title::newFromText( 'WD graph mutation final' );
+$status = $services->getMovePageFactory()->newMovePage( $moved, $finalTitle )->move( $user, 'Fixture move without redirect', false );
+check( $status->isOK(), 'Real move without redirect succeeded' );
+$commit();
+$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $id );
+check( $hasIdentity( NS_MAIN, $moved->getDBkey(), $id ), 'Vanished old name recorded' );
+same( false, $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+	->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $moved->getDBkey() ] )
+	->caller( __METHOD__ )->fetchField(), 'Move left no redirect' );
+
+$generation = $reset();
+$alias = Title::makeTitle( NS_MAIN, $parent->getDBkey() );
+$aliasRevision = $save( $alias, '#REDIRECT [[' . $finalTitle->getPrefixedText() . ']]' );
+same( $redirectId, $aliasRevision->getPageId(), 'Retargeting preserves redirect ID' );
+$assertCapture( $generation, NS_MAIN, $alias->getDBkey(), $redirectId );
+
+// Known negative control: a real delete is NOT covered by the three
+// registered pre-commit handlers. Never certify a deployment on this basis.
+$generation = $reset();
+$wikiPage = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ) );
+$status = $services->getDeletePageFactory()->newDeletePage( $wikiPage, $user )
+	->forceImmediate( true )->deleteUnsafe( 'Fixture delete' );
+check( $status->isOK(), 'Real deletion succeeded' );
+$commit();
+same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: deletion has no captured pre-commit event' );
+$assertCommitted( $id, false, true );
+$flush();
+check( !empty( $events['PageDeleteComplete'] ), 'Late delete hook observed' );
+
+$generation = $reset();
+$restoring = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ) );
+$status = $services->getUndeletePageFactory()->newUndeletePage( $restoring, $user )->undeleteUnsafe( 'Fixture restore' );
+check( $status->isOK(), 'Real undelete succeeded' );
+$commit();
+$restored = $services->getRevisionLookup()->getRevisionByTitle(
+	Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ), 0, IDBAccessObject::READ_LATEST
+);
+check( $restored instanceof RevisionRecord, 'Restored revision exists' );
+$restoredId = $restored->getPageId();
+$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
+$assertCommitted( $restoredId, true, false );
+
+// Real RevisionDeleter operation: hiding only the latest comment is allowed;
+// hiding current revision text would be rejected by core. Our current
+// AnonymousCacheSafety contract rejects every nonzero visibility bit.
+$generation = $reset();
+$revisionId = $restored->getId();
+$page = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ) );
+$list = RevisionDeleter::createList( 'revision', RequestContext::getMain(), $page, [ $revisionId ] );
+$status = $list->setVisibility( [
+	'value' => [ RevisionRecord::DELETED_COMMENT => 1 ],
+	'comment' => 'Fixture hide revision comment',
+] );
+check( $status->isOK() && $status->successCount === 1, 'Real revision visibility change succeeded' );
+$commit();
+same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: visibility change has no captured pre-commit event' );
+$assertCommitted( $restoredId, true, true, $revisionId, RevisionRecord::DELETED_COMMENT );
+$flush();
+check( !empty( $events['ArticleRevisionVisibilitySet'] ), 'Late visibility hook observed' );
+
+foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted' ] as $hook ) {
+	check( !empty( $events[$hook] ), 'Real operation exercised ' . $hook );
+	check( !in_array( false, $events[$hook], true ), "$hook ran in an active primary transaction" );
+}
+if ( $observer !== null ) {
+	$observer->close();
+}
+echo json_encode( [
+	'engine' => $db->getType(),
+	'captured' => [ 'create', 'edit', 'template-create', 'template-edit', 'move-redirect',
+		'move-no-redirect', 'redirect-retarget', 'undelete' ],
+	'uncovered' => [ 'delete', 'revision-visibility' ],
+	'events' => array_map( 'count', $events ),
+	'production_coverage_certified' => false,
+], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR ) . "\n";
