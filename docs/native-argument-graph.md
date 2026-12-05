@@ -297,3 +297,36 @@ row. The overhead, batch behavior, lock ordering, privileges, and
 alternative capture designs still need evaluation. Do not equate this
 test coverage with full certification, particularly for direct
 slot/content updates, permissions/configuration and dependencies.
+
+
+## Capture redundancy and write-cost experiment
+
+Run 47579002179 passed the real no-updates imports, partial history merge,
+scoped visibility changes and partial revision deletion rollback on the
+disposable fixtures. The remaining five-trigger design is deliberately
+experimental. The three capture configurations now have functional tests:
+hooks alone (with its explicit negative controls), SQL complement plus
+hooks, and SQL alone. In SQL-only mode a history reassignment must record
+the global marker; it need not also reproduce the hook's two local keys.
+
+The MariaDB write-cost fixture measures baseline, hooks, SQL-only and hybrid
+on fresh synthetic databases with the same core schema and workload. For
+each mode it performs 80 real creations and 80 real edits (10 warmups each),
+with save-call and post-deferred-update timings, pending queue sizes and
+generation advances. This is not a full Wikidebates/SMW save benchmark.
+It also times committed SQL batches of 1,000 touched timestamps,
+link-update timestamps (negative control), and visibility changes, with
+12 measured iterations after two warmups. This deliberately distinguishes
+capture cost from the as-yet unimplemented reconciliation cost. The raw
+bulk fixture has no slot content and is never read as wiki content.
+
+A separate two-connection probe holds a write to one page open and observes
+a concurrent update of a different page. With generation-row capture those
+otherwise independent writes can contend; the probe reports readiness
+before the first commit and validates both pending identities, not actual
+site throughput. All modes include the same dormant journal table.
+The benchmark does not establish optimal concurrency, lock ordering,
+complete capture of slots/content or authorization changes, or the real
+overhead on the hosting server. No trigger installer or runtime hook is
+introduced. Use the results to decide whether redundant capture is useful,
+and whether a less contended publication protocol is needed.

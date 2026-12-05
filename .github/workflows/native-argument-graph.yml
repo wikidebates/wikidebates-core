@@ -91,15 +91,15 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nfor mode in baseline hooks sql-only hybrid; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
 				},
 				{
-					"name": "Retain coverage benchmark",
+					"name": "Retain coverage and write benchmarks",
 					"uses": "actions/upload-artifact@v7.0.2",
 					"if": "${{ always() }}",
 					"with": {
-						"name": "argument-graph-coverage",
-						"path": "/tmp/wd-graph-coverage-*.json",
+						"name": "argument-graph-benchmarks",
+						"path": "/tmp/wd-graph-coverage-*.json\n/tmp/wd-graph-write-*.json",
 						"if-no-files-found": "warn"
 					}
 				},

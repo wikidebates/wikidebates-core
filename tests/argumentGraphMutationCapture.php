@@ -22,10 +22,11 @@ use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 $mode = $argv[1] ?? 'hooks';
-if ( !in_array( $mode, [ 'hooks', 'sql-complement' ], true ) ) {
-	throw new RuntimeException( 'Expected hooks or sql-complement' );
+if ( !in_array( $mode, [ 'hooks', 'sql-complement', 'sql-only' ], true ) ) {
+	throw new RuntimeException( 'Expected hooks, sql-complement or sql-only' );
 }
-$complement = $mode === 'sql-complement';
+$complement = $mode !== 'hooks';
+$useHooks = $mode !== 'sql-only';
 $services = MediaWikiServices::getInstance();
 $db = GraphStore::database();
 if ( $complement && $db->getType() !== 'mysql' ) {
@@ -61,7 +62,9 @@ $hooks = $services->getHookContainer();
 $capture = new GraphMutationCapture( $db );
 $events = [];
 foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted', 'ArticleMergeComplete' ] as $hook ) {
-	$hooks->register( $hook, [ $capture, 'on' . $hook ] );
+	if ( $useHooks ) {
+		$hooks->register( $hook, [ $capture, 'on' . $hook ] );
+	}
 	$hooks->register( $hook, static function () use ( $db, &$events, $hook ): void {
 		$events[$hook][] = $db->trxLevel() > 0;
 	} );
@@ -356,9 +359,16 @@ $status = $merge->merge( $user, 'Graph partial history merge fixture' );
 check( $status->isOK(), 'Real partial history merge succeeded' );
 same( 1, $merge->getMergedRevisionCount(), 'Only earlier source revision moved' );
 $commit();
-$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() );
-check( $hasIdentity( NS_MAIN, $destination->getDBkey(), $destRevision->getPageId() ),
-	'Both history identities captured before commit' );
+if ( $useHooks ) {
+	$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() );
+	check( $hasIdentity( NS_MAIN, $destination->getDBkey(), $destRevision->getPageId() ),
+		'Both history identities captured before commit' );
+} else {
+	// The revision reassignment trigger records an explicit global gap.
+	// page_touched can be unchanged if the operation is in the same second;
+	// do not require a more precise identity than the actual capture offers.
+	$assertCapture( $generation, -2, '', 0 );
+}
 same( $destRevision->getPageId(), (int)$db->newSelectQueryBuilder()->select( 'rev_page' )->from( 'revision' )
 	->where( [ 'rev_id' => $importedFirst->getId() ] )->caller( __METHOD__ )->fetchField(),
 	'Actual historical revision now belongs to destination' );
