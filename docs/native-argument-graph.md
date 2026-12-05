@@ -420,3 +420,43 @@ No automatic maintenance job, new setting or production trigger is added.
 Tests exercise real staged projections in both languages and synthetic
 missing-template, intermediate-redirect, rename, name-reuse and corrupt
 observation cases on the actual SQLite and MariaDB schemas.
+
+
+## Native traversal of candidate rows
+
+GraphTraversal implements a single indexed direct-neighbor statement and
+one recursive CTE plus deterministic PHP BFS for complete candidate
+walks in either direction. The recursive set contains only IDs and uses
+UNION (distinct), so cycles do not generate unbounded path enumeration.
+The outer query returns all resolved outgoing edges in the chosen
+direction, including an endpoint not present in the recursive set.
+Missing/invalid state, an invalid resolved edge, an incomplete closure,
+or a row-budget overflow returns unavailable instead of partial paths.
+SQL errors propagate. The diagnostic row budget is 100000 returned
+rows, not a bound on SQL work. Runtime query time limits, the read
+snapshot/permission boundary and fallback are separate future work.
+
+Direct neighbors are distinct within each of the four roles, preserving
+the fact that a parent can appear in both roles. Raw occurrence order
+remains in the stored edges. The upward walk reports all reachable
+debates and shortest distances, then chooses a shortest path for every
+root at most three edges away; if none is nearby it chooses the nearest
+root, breaking a distance tie by canonical title text (spaces rather
+than DB-key underscores). BFS chooses equal-length paths by ascending
+numeric neighbor ID. The output root order is numeric ID; neither this
+order nor the equal-length path tie is claimed identical to SMW's
+first-seen order. A debate subject has a zero-distance path to itself.
+Cycle membership means a nonempty return path to the subject, not merely
+a cycle somewhere in its ancestry. Unresolved target rows are retained
+in storage and not traversed as resolved edges.
+
+Tests run against both real MW database adapters, with an independent
+repeated-edge-relaxation oracle for all bidirectional distances, direct
+roles and cycle membership in a fixed-seed synthetic graph. Explicit
+fixtures cover nearby/deep roots, canonical title ties, alternate paths,
+duplicates, red links, missing state, invalid roles and row-budget
+failure. These are diagnostics, not a live graph equivalence or
+certification test. The result always has authoritative=false; an empty
+result cannot authorize a negative parent lookup in the live renderer.
+No SMW consumer is changed, and no new configuration or schema activation
+is introduced.
