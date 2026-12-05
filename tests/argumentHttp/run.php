@@ -362,6 +362,7 @@ try {
 		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
 		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
+		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment
 		// POST and follow the redirect with no reload or intervening purge.

@@ -9,6 +9,14 @@ $assertProbe = static function ( array $view, string $debate, string $parent, st
 		foreach ( [ 'is-pro', 'is-against' ] as $kind ) {
 			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
 				$kind . '")]//a[@title="' . $name . '"]';
+			if ( $dom->query( $xpath )->length === 0 ) {
+				$banners = [];
+				foreach ( $dom->query( '//div[contains(@class,"bandeau-en-tete")]' ) as $banner ) {
+					$banners[] = [ $banner->getAttribute( 'class' ), trim( $banner->textContent ) ];
+				}
+				fwrite( STDERR, 'Actual parent banners (' . $stage . '): ' .
+					json_encode( $banners, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n" );
+			}
 			ensure( $dom->query( $xpath )->length > 0, 'Combined rename banner: ' . $stage . ' / ' . $name . ' / ' . $kind );
 		}
 	}
