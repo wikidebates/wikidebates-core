@@ -14,6 +14,9 @@ if ( !mkdir( $root, 0700 ) ) {
 	throw new RuntimeException( 'Cannot create private HTTP laboratory' );
 }
 file_put_contents( $root . '/.disposable', 'argument-http' );
+if ( !mkdir( $root . '/reading-cache', 0700 ) ) {
+	throw new RuntimeException( 'Cannot initialize private reading-cache lab directory' );
+}
 putenv( 'WD_ARGUMENT_HTTP_ROOT=' . $root );
 putenv( 'WD_ARGUMENT_HTTP_LANGUAGE=' . $lang );
 putenv( 'MW_INSTALL_PATH=' . $install );
@@ -340,8 +343,8 @@ try {
 		foreach ( $before as $parent => $record ) {
 			$after = revision( $parent, $editor );
 			ensure( $after['revid'] !== $record['revid'] &&
-				$after['text'] === str_replace( "|$labelField=$oldName", "|$labelField=$newName", $record['text'] ),
-				'Real SMW rename updates only the exact displayed title: ' . $parent );
+				$after['text'] === str_replace( "|page=$oldName\n|$labelField=$oldName", "|page=$newName\n|$labelField=$newName", $record['text'] ),
+				'Real SMW rename updates the exact displayed title and target: ' . $parent );
 		}
 		// A customized displayed title must not be changed, and the move
 		// still needs the same native semantic/cache treatment.
@@ -361,7 +364,9 @@ try {
 			'No follow-up proposal for a customized label' );
 		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
 			[ $parentDebate ], 'customized label native move' );
-		ensure( revision( $parentDebate, $editor ) === $customBefore, 'Custom parent content and revision unchanged' );
+		ensure( revision( $parentDebate, $editor ) === $customBefore,
+			'Custom parent is untouched until daily maintenance' );
+		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment
 		// POST and follow the redirect with no reload or intervening purge.
@@ -416,6 +421,10 @@ try {
 			ensure( revision( $childName, $editor ) === $child &&
 				revision( $parentName, $editor )['revid'] !== $parent['revid'],
 				'Actual attachment writes only the parent, not the existing child' );
+		}
+		require __DIR__ . '/renameTargets.php';
+		if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
+			require __DIR__ . '/renameActualRace.php';
 		}
 		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
@@ -667,7 +676,7 @@ try {
 		'WD HTTP rename debate parent', 'WD HTTP rename alias parent', 'WD HTTP rename deselected parent',
 		'WD HTTP rename stale parent', 'WD HTTP rename con parent', 'WD HTTP rename objection parent',
 		'WD HTTP rename mixed parent', 'WD HTTP rename custom parent', 'WD HTTP rename malformed parent',
-		'WD HTTP rename ordinary backlink',
+		'WD HTTP rename ordinary backlink', 'WD HTTP rename retarget parent',
 	];
 	$before = [];
 	foreach ( $parentNames as $name ) {
@@ -709,13 +718,17 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-submit" and contains(@class,"oo-ui-flaggedElement-primary")' .
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
+	ensure( trim( $dom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages' ),
+		'Plural confirmation label has no number' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
-		'/input[@name="parents[]" and @checked]' )->length === 7,
+		'/input[@name="parents[]" and @checked]' )->length === 8,
 		'All offered parents use native selected checkboxes' );
 	$values = formFields( $dom, 'wk-rename-form' );
 	$ids = array_map( 'intval', $values['parents'] ?? [] );
 	sort( $ids );
-	$expectedIds = array_column( array_slice( $before, 0, 7 ), 'pageid' );
+	$expectedIds = array_merge( array_column( array_slice( $before, 0, 7 ), 'pageid' ),
+		[ $before['WD HTTP rename retarget parent']['pageid'] ] );
 	sort( $expectedIds );
 	ensure( $ids === $expectedIds, 'Only eligible explicit relations are offered; all are checked by default' );
 	$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
@@ -738,6 +751,14 @@ try {
 	] );
 	ensure( $otherEdit['edit']['result'] === 'Success', 'Independent contributor changes one offered parent' );
 	$stale = revision( $staleName, $other );
+	$otherToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $other )['query']['tokens']['csrftoken'];
+	$aliasRecord = revision( 'WD HTTP rename retarget alias', $other );
+	$retarget = jsonRequest( [], $other, [
+		'action' => 'edit', 'title' => 'WD HTTP rename retarget alias',
+		'text' => '#REDIRECT [[WD HTTP rename unrelated argument]]',
+		'baserevid' => $aliasRecord['revid'], 'token' => $otherToken,
+	] );
+	ensure( $retarget['edit']['result'] === 'Success', 'Independent contributor changes a reviewed redirect target' );
 	$deselectedId = $before['WD HTTP rename deselected parent']['pageid'];
 	$values['parents'] = array_values( array_filter( $values['parents'],
 		static fn ( $id ) => (int)$id !== $deselectedId ) );
@@ -752,13 +773,15 @@ try {
 	$debateName = 'WD HTTP rename debate parent';
 	$aliasName = 'WD HTTP rename alias parent';
 	$exactBlock = "|page=$oldName\n|$labelField=$oldName\n";
-	$correctedBlock = "|page=$oldName\n|$labelField=$newName\n";
-	ensure( $after[$debateName]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) &&
+	$correctedBlock = "|page=$newName\n|$labelField=$newName\n";
+	ensure( $after[$debateName]['text'] === str_replace( "|page=$oldName\n|$labelField=A contextual label\n",
+			"|page=$newName\n|$labelField=A contextual label\n",
+			str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) ) &&
 		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
-		'All exact direct occurrences updated, while customized, unrelated and missing-page blocks stay byte-identical' );
-	ensure( $after[$aliasName]['text'] === str_replace( "|$labelField=$oldName\n", "|$labelField=$newName\n", $before[$aliasName]['text'] ) &&
+		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical' );
+	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
-		'Explicit alias is resolved to the moved argument, without changing its link' );
+		'Explicit alias is resolved and replaced by the canonical target in the same revision' );
 	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
 	$expectedSections = [
 		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
@@ -773,15 +796,17 @@ try {
 			' expected=' . json_encode( $expectedSummary, JSON_UNESCAPED_UNICODE ) .
 			' actual=' . json_encode( $after[$name]['comment'], JSON_UNESCAPED_UNICODE ) );
 		ensure( $after[$name]['revid'] !== $before[$name]['revid'], 'The expected parent was edited: ' . $name );
-		if ( $name !== $aliasName ) {
+		if ( $name !== $aliasName && $name !== $debateName ) {
 			ensure( $after[$name]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$name]['text'] ),
 				'Role tracking changes only the intended title fields: ' . $name );
 		}
 	}
 	ensure( $after[$staleName] === $stale, 'Concurrent parent edit is never overwritten or merged' );
+	ensure( $after['WD HTTP rename retarget parent'] === $before['WD HTTP rename retarget parent'],
+		'An independently retargeted alias prevents a reviewed rewrite' );
 	foreach ( array_slice( $parentNames, 2 ) as $name ) {
 		if ( $name !== $staleName && !array_key_exists( $name, $expectedSections ) ) {
-			ensure( $after[$name] === $before[$name], 'Deselected or ineligible parent is unchanged: ' . $name );
+			ensure( $after[$name] === $before[$name], 'Unselected or ineligible parent is unchanged until maintenance: ' . $name );
 		}
 	}
 	request( $postQuery, false, $editor, $values );
@@ -805,7 +830,11 @@ try {
 	ensure( $mobileApplied['status'] === 303 &&
 		str_replace( '_', ' ', redirectParams( $mobileApplied )['title'] ?? '' ) === $mobileNew,
 		'Empty selection returns directly to the argument' );
-	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore, 'Empty selection makes no edit' );
+	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore,
+		'Empty selection leaves the parent for maintenance' );
+	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour la page' : 'Update the page' ),
+		'Singular confirmation label has no number' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';
@@ -841,9 +870,9 @@ try {
 		'One injected snapshot error retries once and still redirects normally' );
 	$successAfter = revision( $successParent, $editor );
 	ensure( $successAfter['text'] === str_replace(
-		"|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
+		"|page=$successOld\n|$labelField=$successOld\n", "|page=$successNew\n|$labelField=$successNew\n", $successBefore['text'] ) &&
 		$successAfter['revid'] !== $successBefore['revid'],
-		'Only the displayed title changes, not the name or link' );
+		'Target and displayed title change, but the explicit name remains untouched' );
 	ensure( revision( $successNew, $editor ) === $ownBefore,
 		'No additional revision of the renamed argument, even with an exact name field' );
 	foreach ( [ 'only', 'custom' ] as $case ) {
@@ -906,7 +935,7 @@ try {
 		if ( str_ends_with( $name, 'c persistent' ) ) {
 			ensure( $after === $record, 'Repeated snapshot conflict leaves parent untouched' );
 		} else {
-			ensure( $after['text'] === str_replace( "|$labelField=$retryOld\n", "|$labelField=$retryNew\n", $record['text'] ) &&
+			ensure( $after['text'] === str_replace( "|page=$retryOld\n|$labelField=$retryOld\n", "|page=$retryNew\n|$labelField=$retryNew\n", $record['text'] ) &&
 				$after['revid'] !== $record['revid'], 'Independent parent committed: ' . $name );
 			$history = jsonRequest( [
 				'action' => 'query', 'prop' => 'revisions', 'titles' => $name, 'rvprop' => 'ids', 'rvlimit' => 2,

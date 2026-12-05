@@ -40,6 +40,51 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$list[1] = $block( 'Ancienne redirection', $new );
 		$list[2] = $block( $old, $new );
 		$expected = $prefix . implode( "\n", $list ) . "\n" . $outside;
+		$combined = $list;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$combined[$i] = $block( $new, $new );
+		}
+		$combined[3] = $block( $new, 'Titre personnalisé' );
+		$combined[9] = $block( $new, "''" . $old . "''" );
+		$combinedPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		$technical = $combined;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$technical[$i] = $block( $new, $old );
+		}
+		$technicalPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true, false );
+		same( $prefix . implode( "\n", $technical ) . "\n" . $outside, $technicalPlan['text'],
+			"$lang/$child technical-only rewrite preserves all labels" );
+		same( 0, $technicalPlan['labelsChanged'], "$lang/$child no editorial change" );
+		same( 5, $technicalPlan['targetsChanged'], "$lang/$child all unambiguous targets rewritten" );
+		$daily = ArgumentTitleUpdate::canonicalTargets( $text, $config,
+			static fn ( string $page ): ?string => match ( $page ) {
+				$old => $new,
+				'Ancienne redirection' => 'Another canonical title',
+				default => null,
+			} );
+		$dailyExpected = $technical;
+		$dailyExpected[1] = $block( 'Another canonical title', $old );
+		same( $prefix . implode( "\n", $dailyExpected ) . "\n" . $outside, $daily['text'],
+			"$lang/$child maintenance changes several different targets without changing a label" );
+		same( 5, $daily['targetsChanged'], "$lang/$child maintenance counts literal targets" );
+		same( 0, $daily['labelsChanged'], "$lang/$child maintenance never changes labels" );
+		same( 0, ArgumentTitleUpdate::canonicalTargets( $daily['text'], $config,
+			static fn ( string $page ): ?string => null )['changed'], "$lang/$child maintenance is idempotent" );
+		same( 3, $combinedPlan['labelsChanged'], "$lang/$child only exact explicit labels rewritten" );
+		foreach ( [ "|$page=$old", "|$page=$old|$label= " ] as $raw ) {
+			$source = $prefix . '{{' . $child . $raw . '}}}}';
+			same( str_replace( "|$page=$old", "|$page=$new", $source ),
+				ArgumentTitleUpdate::plan( $source, $old, $new, $config, $matches, true, false )['text'],
+				"$lang/$child absent or empty displayed title stays absent or empty" );
+		}
+		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
+			"$lang/$child experimental combined update preserves all unrelated bytes" );
+		same( 5, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
+		$warning = $config['childWarningsParam'];
+		$withWarning = $prefix . '{{' . $child . "\n|$page =  $old \n|$label = $old \n|$warning=Warning {{Other}}\n}}" . "\n}}";
+		$expectedWarning = str_replace( [ "  $old \n", "= $old \n" ], [ "  $new \n", "= $new \n" ], $withWarning );
+		same( $expectedWarning, ArgumentTitleUpdate::plan( $withWarning, $old, $new, $config, $matches, true )['text'],
+			"$lang/$child combined update preserves warning and surrounding whitespace" );
 		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
 		same( $expected, $plan['text'], "$lang/$child preserves all unrelated bytes" );
 		same( 3, $plan['changed'], "$lang/$child all explicit occurrences" );

@@ -35,7 +35,8 @@
 				"src/SemanticCandidateRanking.php",
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
-				"maintenance/BenchmarkSemanticArguments.php"
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php"
 			]
 		},
 		"push": {
@@ -75,7 +76,8 @@
 				"src/SemanticCandidateRanking.php",
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
-				"maintenance/BenchmarkSemanticArguments.php"
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -89,20 +91,26 @@
 			"timeout-minutes": 20,
 			"steps": [
 				{
+					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
+					"if": "matrix.database == 'mariadb'",
+					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1"
+				},
+				{
 					"uses": "actions/checkout@v7.0.1"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
 					"with": {
 						"php-version": "8.4",
-						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl, mysqli, pdo_mysql",
 						"coverage": "none",
 						"tools": "composer"
 					}
 				},
 				{
 					"name": "Test bounded candidate partition, validation and fallback on PHP 8.4",
-					"run": "php -l src/SpecialAddArgument.php\nphp -l src/ApiArgumentCandidates.php\nphp -l maintenance/BenchmarkSemanticArguments.php\nphp tests/semanticCandidates.php"
+					"run": "php -l src/SpecialAddArgument.php\nphp -l src/ApiArgumentCandidates.php\nphp -l maintenance/BenchmarkSemanticArguments.php\nphp tests/semanticCandidates.php",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",
@@ -168,7 +176,8 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en"
+					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"uses": "actions/setup-node@v7.1.0",
@@ -176,15 +185,18 @@
 						"node-version": "22",
 						"cache": "npm",
 						"cache-dependency-path": "tests/package-lock.json"
-					}
+					},
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Install locked browser dependencies",
-					"run": "npm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "npm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Exercise live suggestion disclosure and both skin layouts",
-					"run": "node --test tests/js/add-argument.test.cjs\nCHROMIUM_PATH=\"$(node -p \"require('./tests/node_modules/playwright-core').chromium.executablePath()\")\" node --test tests/browser/add-argument.test.cjs"
+					"run": "node --test tests/js/add-argument.test.cjs\nCHROMIUM_PATH=\"$(node -p \"require('./tests/node_modules/playwright-core').chromium.executablePath()\")\" node --test tests/browser/add-argument.test.cjs",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
@@ -192,14 +204,16 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
 						"WD_MOVE_TITLE_BROWSER": "1"
 					},
-					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Verify first view before asynchronous indexing in both languages",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/fullstackArgumentCreationSemantic.php fr\nphp tests/fullstackArgumentCreationSemantic.php en"
+					"run": "php tests/fullstackArgumentCreationSemantic.php fr\nphp tests/fullstackArgumentCreationSemantic.php en",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Follow the actual FormEdit redirect with real SMW, no browser reload",
@@ -207,16 +221,53 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
 						"WD_ARGUMENT_HTTP_SEMANTIC": "1"
 					},
-					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Audit existing-argument inheritance and failed initialization with real SMW",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/auditArgumentAttachmentSemantic.php fr\nphp tests/auditArgumentAttachmentSemantic.php en"
+					"run": "php tests/auditArgumentAttachmentSemantic.php fr\nphp tests/auditArgumentAttachmentSemantic.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Real SMW HTTP creation and combined rename on disposable MariaDB",
+					"if": "matrix.database == 'mariadb'",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_ARGUMENT_HTTP_SEMANTIC": "1",
+						"WD_ARGUMENT_HTTP_DB": "mariadb"
+					},
+					"run": "php tests/argumentHttp/run.php \"${{ matrix.language }}\""
+				},
+				{
+					"name": "Stop disposable MariaDB service",
+					"if": "always() && matrix.database == 'mariadb'",
+					"run": "docker rm -f wd-argument-http-db || true"
 				}
-			]
+			],
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"include": [
+						{
+							"database": "sqlite",
+							"language": "both"
+						},
+						{
+							"database": "mariadb",
+							"language": "fr"
+						},
+						{
+							"database": "mariadb",
+							"language": "en"
+						}
+					]
+				}
+			},
+			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}"
 		}
 	}
 }

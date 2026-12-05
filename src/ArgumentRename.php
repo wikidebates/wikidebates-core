@@ -24,6 +24,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** Explicit editorial follow-up to a successful interactive page move. */
 final class ArgumentRename {
 	private const SESSION_KEY = 'wikidebates-argument-rename';
+	private const PROPOSAL_VERSION = 3;
 	private const MAX_ALIASES = 100;
 	private const MAX_PARENTS = 200;
 	private const TTL = 1800;
@@ -65,6 +66,7 @@ final class ArgumentRename {
 				return;
 			}
 			$session = $context->getRequest()->getSession();
+			$proposal['version'] = self::PROPOSAL_VERSION;
 			$proposal['id'] = bin2hex( random_bytes( 16 ) );
 			$proposal['expires'] = time() + self::TTL;
 			$proposal['user'] = $context->getUser()->getId();
@@ -192,15 +194,17 @@ final class ArgumentRename {
 		if ( !str_contains( $text, $old ) ) {
 			return null;
 		}
-		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve );
-		return $plan + [ 'title' => $title, 'revision' => $revision->getId() ];
+		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true );
+		// Only a real editorial change is offered here. Any remaining targets
+		// are canonicalized separately by maintenance, not by a page view.
+		return $plan['labelsChanged'] ? $plan + [ 'title' => $title, 'revision' => $revision->getId() ] : null;
 	}
 
 	private static function snapshot( array $plan ): array {
 		return [
 			'title' => $plan['title']->getPrefixedText(),
 			'revision' => $plan['revision'],
-			'count' => $plan['changed'],
+			'count' => $plan['labelsChanged'],
 			'hash' => hash( 'sha256', $plan['text'] ),
 		];
 	}
@@ -326,7 +330,7 @@ final class ArgumentRename {
 			return;
 		}
 		$proposal = $session->get( self::SESSION_KEY );
-		if ( !is_array( $proposal ) || !hash_equals( $proposal['id'], $request->getText( 'proposal' ) ) ||
+		if ( !is_array( $proposal ) || ( $proposal['version'] ?? null ) !== self::PROPOSAL_VERSION || !hash_equals( $proposal['id'], $request->getText( 'proposal' ) ) ||
 			$proposal['expires'] < time() || $proposal['user'] !== $user->getId() ||
 			$proposal['wiki'] !== WikiMap::getCurrentWikiId() ) {
 			$finish( null );
@@ -437,7 +441,7 @@ final class ArgumentRename {
 		$resolve = self::resolver( $context, $config, $proposal['child'], $proposal['new'], $proposal['targets'] );
 		$plan = self::parent( $context, $id, $proposal['old'], $proposal['new'], $config, $resolve, $snapshot['revision'] );
 		if ( !$plan || $plan['title']->getPrefixedText() !== $snapshot['title'] ||
-			$plan['changed'] !== $snapshot['count'] ||
+			$plan['labelsChanged'] !== $snapshot['count'] ||
 			!hash_equals( $snapshot['hash'], hash( 'sha256', $plan['text'] ) ) ) {
 			return null;
 		}
