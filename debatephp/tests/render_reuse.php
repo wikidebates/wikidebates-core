@@ -204,7 +204,7 @@ foreach (['fr' => ['« ', ' »'], 'en' => ['“', '”']] as $language => [$open
 		$reference($linkedArticle, $url), $reference($plainArticle, ''),
 		$reference('', '', $book)
 	]);
-	foreach ([ArgumentRenderer::class, \\MediaWiki\\Extension\\DebatePHP\\DebateRenderer::class] as $class) {
+	foreach ([ArgumentRenderer::class, \MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
 		$args = ['lang' => $language, 'bibliography' => $bibliography];
 		if ($class === ArgumentRenderer::class) {
 			$args['quotes'] = implode('⟬⟬⟬', [
