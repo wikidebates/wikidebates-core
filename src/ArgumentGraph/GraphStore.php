@@ -41,11 +41,12 @@ final class GraphStore {
 		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash ): string {
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
-				->select( [ 'page_latest', 'page_namespace', 'page_title', 'page_touched', 'page_is_redirect' ] )
-				->from( 'page' )->where( [ 'page_id' => $id ] )
+				->select( [ 'page_latest', 'page_namespace', 'page_title', 'page_touched', 'page_is_redirect', 'rev_deleted' ] )
+				->from( 'page' )->join( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
+				->where( [ 'page_id' => $id ] )
 				->forUpdate()->caller( __METHOD__ )->fetchRow();
 			if ( !$page || (int)$page->page_latest !== $revision ||
-				(int)$page->page_namespace !== NS_MAIN || (int)$page->page_is_redirect ||
+				(int)$page->page_namespace !== NS_MAIN || (int)$page->page_is_redirect || (int)$page->rev_deleted !== 0 ||
 				$page->page_title !== $candidate->title->getDBkey() ||
 				(string)$page->page_touched !== $candidate->identity['touched'] ||
 				!$candidate->sourceStillCurrent() ) {
@@ -67,7 +68,7 @@ final class GraphStore {
 			];
 			$oldHash = $db->newSelectQueryBuilder()->select( 'wagp_edges_hash' )
 				->from( self::PAGES )->where( [ 'wagp_page' => $id ] )
-				->caller( __METHOD__ )->fetchField();
+				->forUpdate()->caller( __METHOD__ )->fetchField();
 			// Even a zero-edge projection has a state row. Missing state is not empty.
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
 			$db->insert( self::PAGES, $state, __METHOD__ );
