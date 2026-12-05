@@ -7,7 +7,7 @@
  * capture of page identity/current revision and existing revision changes.
  * This deliberately does not claim coverage of every table or operation.
  */
-function installGraphSqlComplement( string $socket, string $database ): void {
+function installGraphSqlComplement( string $socket, string $database, bool $dirtyOnly = false ): void {
 	checkIsolatedSocket( $socket );
 	if ( !preg_match( '/^wd_isolated_[0-9a-f]{16}$/D', $database ) ) {
 		throw new RuntimeException( 'Expected the disposable graph test database' );
@@ -33,13 +33,26 @@ function installGraphSqlComplement( string $socket, string $database ): void {
 		SELECT wagc_generation INTO next_generation FROM wk_argument_graph_change
 			WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0;
 		SQL;
+	// Trial only: the control generation becomes a repair epoch. Source
+	// mutations write a new token to the affected identity, without locking
+	// the shared control row. Dirty rows themselves veto the read gate.
+	$columns = 'wagc_namespace, wagc_title, wagc_page, wagc_generation';
+	$tokenValue = '';
+	$onDuplicate = 'wagc_generation=VALUES(wagc_generation)';
+	if ( $dirtyOnly ) {
+		$connection->query( 'ALTER TABLE wk_argument_graph_change ADD wagc_token BINARY(16) NULL' );
+		$invalidate = 'SET next_generation=0;';
+		$columns .= ', wagc_token';
+		$tokenValue = ", UNHEX(REPLACE(UUID(),'-',''))";
+		$onDuplicate = 'wagc_token=VALUES(wagc_token)';
+	}
 	// ImportableOldRevisionImporter can publish a new page_latest after
 	// RevisionRecordInserted, without RevisionFromEditComplete. Observe the
 	// actual page changes rather than an earlier revision insertion.
 	$record = static fn ( string $row ): string => "INSERT INTO wk_argument_graph_change
-		(wagc_namespace, wagc_title, wagc_page, wagc_generation)
-		VALUES ($row.page_namespace, $row.page_title, $row.page_id, next_generation)
-		ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);";
+		($columns)
+		VALUES ($row.page_namespace, $row.page_title, $row.page_id, next_generation$tokenValue)
+		ON DUPLICATE KEY UPDATE $onDuplicate;";
 	$old = $record( 'OLD' );
 	$new = $record( 'NEW' );
 	$connection->query( "CREATE TRIGGER wd_graph_lab_page_insert AFTER INSERT ON page
@@ -80,18 +93,18 @@ function installGraphSqlComplement( string $socket, string $database ): void {
 	// Even an ordinary revision metadata change is relevant to the
 	// existing AnonymousCacheSafety contract (all nonzero bits).
 	$global = "INSERT INTO wk_argument_graph_change
-		(wagc_namespace, wagc_title, wagc_page, wagc_generation)
-		VALUES (-2, '', 0, next_generation)
-		ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);";
+		($columns)
+		VALUES (-2, '', 0, next_generation$tokenValue)
+		ON DUPLICATE KEY UPDATE $onDuplicate;";
 	$scope = static fn ( string $pageId ): string => "SELECT MAX(page_namespace), MAX(page_title)
 		INTO affected_namespace, affected_title FROM page WHERE page_id=$pageId;
 		IF affected_namespace IS NULL OR affected_title IS NULL THEN
 			$global
 		ELSE
 			INSERT INTO wk_argument_graph_change
-				(wagc_namespace, wagc_title, wagc_page, wagc_generation)
-				VALUES (affected_namespace, affected_title, $pageId, next_generation)
-				ON DUPLICATE KEY UPDATE wagc_generation=VALUES(wagc_generation);
+				($columns)
+				VALUES (affected_namespace, affected_title, $pageId, next_generation$tokenValue)
+				ON DUPLICATE KEY UPDATE $onDuplicate;
 		END IF;";
 	$updateScope = $scope( 'NEW.rev_page' );
 	$deleteScope = $scope( 'OLD.rev_page' );

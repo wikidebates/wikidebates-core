@@ -6,8 +6,8 @@
  * All page contents and titles are synthetic.
  */
 $mode = $argv[1] ?? '';
-if ( !in_array( $mode, [ 'baseline', 'hooks', 'sql-only', 'hybrid' ], true ) ) {
-	throw new InvalidArgumentException( 'Expected baseline, hooks, sql-only or hybrid' );
+if ( !in_array( $mode, [ 'baseline', 'hooks', 'sql-only', 'hybrid', 'dirty-sql' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected baseline, hooks, sql-only, hybrid or dirty-sql' );
 }
 if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
 	throw new RuntimeException( 'Benchmark requires an explicitly disposable MariaDB socket' );
@@ -106,9 +106,9 @@ foreach ( array_chunk( $revisions, 100 ) as $chunk ) {
 	$db->insert( 'revision', $chunk, __METHOD__ );
 }
 $flush();
-if ( $mode === 'sql-only' || $mode === 'hybrid' ) {
+if ( in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) ) {
 	require __DIR__ . '/argumentGraphSqlComplement.php';
-	installGraphSqlComplement( $testSocket, $testDatabase );
+	installGraphSqlComplement( $testSocket, $testDatabase, $mode === 'dirty-sql' );
 }
 if ( $mode === 'hooks' || $mode === 'hybrid' ) {
 	$capture = new GraphMutationCapture( $db );
@@ -138,6 +138,7 @@ $server = $connection->query( 'SELECT VERSION() AS version,
 $saveCosts = [];
 foreach ( [ 'create', 'edit' ] as $operation ) {
 	$primary = $total = $advances = [];
+	$tokens = [];
 	$reset();
 	for ( $i = 0; $i < 80; $i++ ) {
 		$before = $state();
@@ -149,7 +150,18 @@ foreach ( [ 'create', 'edit' ] as $operation ) {
 		$result = $save( $title, "Synthetic $operation iteration $i with fixed fixture text" );
 		$after = $state();
 		$delta = $after['generation'] - $before['generation'];
-		check( $mode === 'baseline' ? $delta === 0 : $delta > 0, 'Expected journal behavior for actual save' );
+		if ( $mode === 'dirty-sql' ) {
+			same( 0, $delta, 'No shared generation write for a save' );
+			$id = $result['id'];
+			$row = $connection->query( "SELECT HEX(wagc_token) AS token FROM wk_argument_graph_change
+				WHERE wagc_namespace=0 AND wagc_page=$id" )->fetch_assoc();
+			$token = $row['token'] ?? null;
+			check( is_string( $token ) && strlen( $token ) === 32 &&
+				$token !== ( $tokens[$id] ?? null ), 'Every actual save gets a new identity token' );
+			$tokens[$id] = $token;
+		} else {
+			check( $mode === 'baseline' ? $delta === 0 : $delta > 0, 'Expected journal behavior for actual save' );
+		}
 		if ( $i >= 10 ) {
 			$primary[] = $result['primary_ms'];
 			$total[] = $result['total_ms'];
@@ -187,12 +199,14 @@ foreach ( [
 		$connection->commit();
 		$elapsed = ( hrtime( true ) - $start ) / 1e6;
 		$after = $state();
-		$expected = ( $mode === 'sql-only' || $mode === 'hybrid' ) && $operation !== 'links_updated_1000' ? $bulkCount : 0;
-		same( $expected, $after['generation'] - $before['generation'], 'Exact bulk capture count' );
+		$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) &&
+			$operation !== 'links_updated_1000' ? $bulkCount : 0;
+		$expectedAdvance = $mode === 'dirty-sql' ? 0 : $expected;
+		same( $expectedAdvance, $after['generation'] - $before['generation'], 'Exact bulk generation advance count' );
 		same( $expected, $after['pending'], 'Coalesced bulk identities' );
 		if ( $i >= 2 ) {
 			$times[] = $elapsed;
-			$advances[] = $expected;
+			$advances[] = $expectedAdvance;
 			$pending[] = $after['pending'];
 		}
 	}
@@ -205,7 +219,8 @@ foreach ( [
 // Contention probe: independent transactions on two DIFFERENT page rows.
 // Hold the first transaction open while the second statement executes.
 // The shared generation row can serialize writes which otherwise do not
-// conflict. This is a deliberately held-lock test, not a throughput estimate.
+// conflict. The dirty-only trial must not need that lock. This is a
+// deliberately held-lock test, not a throughput estimate.
 $reset();
 $other = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $other->query( 'SET SESSION innodb_lock_wait_timeout=5' );
@@ -227,9 +242,12 @@ if ( $readyBeforeCommit === 0 ) {
 	check( mysqli_poll( $read, $error, $reject, 5, 0 ) === 1, 'Second mutation completes after first commit' );
 }
 check( $other->reap_async_query() === true, 'Second independent write succeeded' );
+if ( $mode === 'dirty-sql' ) {
+	check( $readyBeforeCommit > 0, 'Independent identity does not wait on a shared generation row' );
+}
 $other->commit();
 $other->close();
-$expected = $mode === 'sql-only' || $mode === 'hybrid' ? 2 : 0;
+$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) ? 2 : 0;
 same( $expected, $state()['pending'], 'Both distinct changes retained when capture applies' );
 $connection->close();
 echo json_encode( [

@@ -330,3 +330,48 @@ complete capture of slots/content or authorization changes, or the real
 overhead on the hosting server. No trigger installer or runtime hook is
 introduced. Use the results to decide whether redundant capture is useful,
 and whether a less contended publication protocol is needed.
+
+
+## Write results and decentralized journal trial
+
+Run 47579585220 passed all three workflows and the SQL-only mutation
+fixture. The latter covers the tested operations without redundant PHP
+capture; this is not a proof of all mutation paths.
+
+Median milliseconds, synthetic MediaWiki/MariaDB 11.8.10, PHP 8.4.28:
+
+| Mode | Create including deferred | Edit including deferred | 1000 touched | 1000 links-updated | 1000 visibility |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 8.3793 | 8.0115 | 1.5546 | 1.5486 | 1.4833 |
+| Hooks | 8.6407 | 8.6727 | 1.5764 | 1.5610 | 1.5096 |
+| SQL | 8.6495 | 8.1554 | 23.0351 | 4.3083 | 31.8216 |
+| Hybrid | 9.1704 | 8.3839 | 23.1656 | 4.3044 | 31.8805 |
+
+SQL-only and hybrid blocked a second independent page mutation during
+the held-transaction contention probe. The hook-only bulk probe does not
+exercise its control-row lock, so it is not evidence that hooked saves
+avoid contention. Ordinary save costs exclude SMW and repair costs.
+
+The next trial reuses the journal table in disposable tests, adding a
+16-byte token for each dirty identity. The SQL capture updates only that
+identity, not the global generation. A fresh UUID token prevents an old
+worker from deleting a later observation, including after the row was
+deleted/reinserted. The control generation becomes a repair epoch:
+successful token-conditional acknowledgement must share the graph repair
+transaction and advances the epoch, invalidating the old checkpoint.
+A checkpoint CAS verifies the repair epoch and an empty pending queue
+using locking current reads. A reader must use both the matching
+checkpoint and NOT EXISTS pending in a single consistent primary
+snapshot shared with graph rows. A matching checkpoint alone is unsafe.
+Even an empty queue after repair does not authorize an old checkpoint.
+
+The fixture tests rollback, visibility of the dirty veto in an independent
+connection, repeatable-read snapshot consistency, stale acknowledgements,
+ABA, repair epoch publication, and held transactions on different page
+identities. The additional dirty-sql write mode measures the same workloads.
+This is a test-only design, not a new installed table or runtime reader.
+It still serializes short repair/publication transactions and same-identity
+mutations, and a global dirty key can contend. The real repair protocol,
+source/dependency validation, lock order, fail-closed read boundary,
+non-SQL inputs and privilege/upgrade handling remain to be designed and
+tested. The synthetic checkpoint function does not validate any graph.
