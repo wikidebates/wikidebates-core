@@ -13,7 +13,8 @@
 				"src/AutoParentLink.php",
 				"src/TemplateSyntax.php",
 				"extension.json",
-				".github/workflows/native-argument-graph.yml"
+				".github/workflows/native-argument-graph.yml",
+				"maintenance/AuditArgumentGraph.php"
 			]
 		},
 		"push": {
@@ -31,7 +32,8 @@
 				"src/AutoParentLink.php",
 				"src/TemplateSyntax.php",
 				"extension.json",
-				".github/workflows/native-argument-graph.yml"
+				".github/workflows/native-argument-graph.yml",
+				"maintenance/AuditArgumentGraph.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -58,7 +60,7 @@
 				},
 				{
 					"name": "Lint new graph code and run pure contract tests",
-					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php"
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php"
 				},
 				{
 					"name": "MediaWiki 1.43.12",

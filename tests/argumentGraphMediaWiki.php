@@ -15,6 +15,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
@@ -105,6 +106,37 @@ same( $childRevision->getPageId(), (int)$edges[1]->wage_child, 'Alias resolves t
 same( $aliasRevision->getPageId(), (int)$edges[1]->wage_target_page, 'Alias retains actual direct ID' );
 same( $childRevision->getId(), (int)$edges[0]->wage_target_revision, 'Direct resolution records revision' );
 
+// A missing reverse parent cannot be inferred from the existing rows.
+$other = Title::newFromText( 'WD graph new uncaptured parent' );
+$otherRevision = $save( $other, '{{' . $config['argumentTemplate'] . '}}' );
+$otherId = $otherRevision->getPageId();
+$inventory = GraphInventory::nextIds( $db, true, 0, GraphInventory::upperBound( $db, true ), 100 );
+check( in_array( $otherId, $inventory, true ), 'Inventory includes new parents absent from graph state' );
+same( 'absent', GraphStore::inspectPage( $otherId )['storage_before'], 'An uncaptured source is not an empty source' );
+same( 1, $count( GraphStore::PAGES ), 'Read-only inspection never inserts a state' );
+same( 'matching-candidate', GraphStore::inspectPage( $parentId )['storage_before'], 'Actual staged rows match current candidate' );
+
+// Detect a new target for a formerly red link without changing the source.
+$missingTitle = Title::newFromText( 'WD graph missing' );
+$newChild = $save( $missingTitle, '{{' . $config['argumentTemplate'] . '}}' );
+check( !$candidate->targetsStillCurrent(), 'Creation invalidates the previously missing target observation' );
+$afterCreation = GraphCandidate::capture( $parent );
+check( $afterCreation !== null, 'Candidate rebuilt with the newly created target' );
+same( $newChild->getPageId(), $afterCreation->edges[3]['wage_child'], 'Former red link resolved' );
+same( 'changed-edges', GraphStore::inspectPage( $parentId )['storage_before'], 'Audit detects old red-link state' );
+same( 'staged', GraphStore::inspectPage( $parentId, true )['write'], 'Explicit reconciliation resolves red link' );
+
+// Intermediate redirect changes are visible even when the parent is unchanged.
+$save( $alias, '#REDIRECT [[' . $missingTitle->getPrefixedText() . ']]' );
+check( !$afterCreation->targetsStillCurrent(), 'Redirect revision invalidates the recorded chain' );
+same( 'changed-edges', GraphStore::inspectPage( $parentId )['storage_before'], 'Redirect retargeting detected' );
+same( 'staged', GraphStore::inspectPage( $parentId, true )['write'], 'Changed redirect reconciled' );
+$db->delete( GraphStore::EDGES, [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 1 ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( 'corrupt-edges', GraphStore::inspectPage( $parentId )['storage_before'], 'Missing row detected despite unchanged digest' );
+same( 'staged', GraphStore::inspectPage( $parentId, true )['write'], 'Explicit reconciliation repairs missing row' );
+same( 5, $count( GraphStore::EDGES ), 'All original positions restored' );
+
 // The old snapshot must not be certified after a template edit.
 $save( $argumentTemplate, 'Graph template version two' );
 check( !$candidate->sourceStillCurrent(), 'Dependency edit invalidates old snapshot' );
@@ -138,4 +170,20 @@ $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_id' => $parentRevision->getId() ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( 'unavailable', GraphStore::stage( $parent ), 'Hidden source cannot be staged' );
+same( 'unverified-existing', GraphStore::inspectPage( $parentId )['storage_before'], 'Read-only audit does not mutate hidden-source rows' );
+same( 'excluded-cleared', GraphStore::inspectPage( $parentId, true )['write'], 'Explicit cleanup of hidden source' );
+same( 0, $count( GraphStore::PAGES ), 'Hidden source state removed' );
+
+// Include and remove orphan edges even without a source state row.
+$orphan = 1000000;
+$db->insert( GraphStore::EDGES, [ 'wage_parent' => $orphan, 'wage_type' => 3,
+	'wage_position' => 1, 'wage_target_raw' => 'Absent', 'wage_target_title' => 'Absent',
+	'wage_target_page' => null, 'wage_target_revision' => null, 'wage_child' => null,
+	'wage_resolution' => 'missing', 'wage_trace' => null ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( $orphan, GraphInventory::upperBound( $db, true ), 'Orphan included in upper bound' );
+same( [ $orphan ], GraphInventory::nextIds( $db, true, $orphan - 1, $orphan, 1 ), 'Keyset includes orphan edge' );
+same( 'orphan-edges', GraphStore::inspectPage( $orphan )['storage_before'], 'Orphan recognized by audit' );
+same( 'excluded-cleared', GraphStore::inspectPage( $orphan, true )['write'], 'Orphan removed only by explicit reconciliation' );
+same( 0, $count( GraphStore::EDGES ), 'No remaining orphan edges' );
 echo "OK: $language {$db->getType()} real cache, source revisions, dependency fence, visibility and transactional staging\n";

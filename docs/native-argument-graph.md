@@ -1,9 +1,9 @@
 # Native argument graph: staging foundation
 
-This is the first implementation increment, not a cutover. No renderer,
-API, runtime hook, schema updater registration, new setting, cron entry or
-maintenance entry point is introduced in this increment. Nothing calls
-the writer on ordinary wiki requests. SMW remains unchanged.
+This is a staging implementation, not a cutover. No renderer, API, runtime
+hook, schema updater registration, new setting or cron entry is introduced.
+The explicit maintenance command is read-only unless --write is supplied.
+Nothing calls the writer on ordinary wiki requests. SMW remains unchanged.
 
 ## Physical contract
 
@@ -22,22 +22,26 @@ public identity, projection format, expiry and template dependencies.
 A present zero-edge candidate is different from absent coverage.
 The staging writer serializes replacements with the source page lock
 and revalidates the source/dependencies. An unchanged edge payload avoids
-rewriting edges. It does not repair arbitrary existing index corruption.
+rewriting edges. Explicit reconciliation also hashes the actual stored rows and repairs missing
+or changed rows when a current candidate is available.
 No automatic reparse is attempted on cache misses.
 
 ## Required before any consumer can read this index
 
 - Use the existing native projection on trusted current anonymous parser
-  outputs; add explicit, bounded backfill and reconciliation (including
-  nonargument pages, missing coverage and ambiguous projections).
+  outputs; extend the bounded audit/backfill with a proven negative-source
+  classification and safe extraction on cache misses. Ambiguous projections
+  currently remain unavailable.
 - Replace conservative target classification with a jointly certified
   resolution model, including intermediate redirect identity and visibility.
-  Recheck negative resolutions and target changes. This increment records
-  observations; its source fence is not a target or global coverage fence.
+  Consulted target identities (including missing destinations and intermediate
+  redirects) are now rechecked in batches before staging, but literal target
+  kind is still only a candidate, and this is not an atomic global fence.
 - Handle save, move (both names and redirects), delete, restore, revision
   visibility, import/merge, template/dependency changes and recovery from
-  interrupted workers. Old candidate rows after an unavailable refresh
-  are not authoritative; cleanup/invalidation must be implemented.
+  interrupted workers. Explicit reconciliation clears proven excluded source
+  rows and orphan edges. Old candidate rows after an unavailable refresh are
+  not authoritative; event-driven cleanup/invalidation remains to implement.
 - Establish a database-consistent coverage barrier before trusting an
   empty reverse query. Validating only returned parents misses absent new
   parents. Deferred work alone cannot guarantee this. Design the barrier
@@ -55,3 +59,50 @@ No automatic reparse is attempted on cache misses.
 This first increment ships MySQL/MariaDB and SQLite staging DDL. Other
 database adapters and schema-updater integration are deliberately deferred.
 No copy of the production wiki is required; CI uses synthetic fixtures.
+
+
+## Explicit audit and reconciliation
+
+`maintenance/AuditArgumentGraph.php` uses keyset batches of at most 100
+IDs. It merges the inventory of namespace-zero pages with existing state and
+edge source IDs, so a deleted or moved-out page or an orphan edge does not
+vanish from the audit. It records counts only, never titles or source text.
+It commits between batches; writes, when explicitly requested, commit per
+source to avoid retaining a batch of page locks.
+
+Options: --after, --through, --limit and --pause-ms (default 250). The start
+record contains the upper bound; progress records contain the resume cursor.
+The default audit works even if neither staging table exists. --write requires
+both preinstalled tables and only touches those tables. No schema update,
+private reparse, page edit or SMW update is initiated. No automatic deployment
+or production run is intended by this draft.
+
+A full traversal of the bounded inventory is **not** a global certification:
+new sources can appear, pages can change or move between batches, a cache can
+expire and a template or target can change after an observation. Results always
+report authoritative=false and coverage_certified=false. Cache absence, absent
+state, unverified kind and missing source are distinct. An unavailable
+projection must never be treated as an empty graph. A current public but
+unavailable source retains any old candidate rows for diagnosis.
+
+## Proposed runtime coverage gate (not implemented)
+
+Before using native parents, establish a consistent primary-DB read boundary
+for both source completeness and traversal. A left anti-join from current
+main-namespace pages to their certified state is a candidate baseline:
+check current revision, title, visibility, content model, projection format
+and expiry. In particular, a new page without state must block certification.
+A simple anti-join cannot alone check template or redirect dependencies or
+prove a nonargument classification. Measure its cost before using it on a
+render path.
+
+The faster alternative is a durable dirty marker plus an initial coverage seal.
+For this alternative, every mutation that can affect the graph must invalidate
+the seal in the same committed write boundary; an after-commit job is suitable
+for repair but cannot be the only freshness barrier. Confirm actual MW 1.43
+hook timing for save, move, delete, restore, revision visibility and import.
+A missed hook, failed worker, template change or expired candidate must leave
+the reader on the existing SMW path. A revision-only watermark is insufficient
+for moves, suppression, missing targets and dependency changes. Do not select
+an approach solely on the earlier traversal benchmark; measure the entire
+certified-read path and concurrent edit behavior first.

@@ -60,7 +60,7 @@ final class GraphStore {
 			// Even a zero-edge projection has a state row. Missing state is not empty.
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
 			$db->insert( self::PAGES, $state, __METHOD__ );
-			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id ) ) !== $hash );
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id, true ) ) !== $hash );
 			if ( $rewrite ) {
 				$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
 				foreach ( array_chunk( $candidate->edges, 200 ) as $chunk ) {
@@ -97,10 +97,14 @@ final class GraphStore {
 	 * Diagnostic only. Read the actual ordered rows, not just the saved hash.
 	 * A matching hash with missing/altered rows must not mask corruption.
 	 */
-	private static function storedEdges( IDatabase $db, int $id ): array {
-		$rows = $db->newSelectQueryBuilder()->select( '*' )->from( self::EDGES )
+	private static function storedEdges( IDatabase $db, int $id, bool $lock = false ): array {
+		$query = $db->newSelectQueryBuilder()->select( '*' )->from( self::EDGES )
 			->where( [ 'wage_parent' => $id ] )->orderBy( [ 'wage_type', 'wage_position' ] )
-			->caller( __METHOD__ )->fetchResultSet();
+			->caller( __METHOD__ );
+		if ( $lock ) {
+			$query->forUpdate();
+		}
+		$rows = $query->fetchResultSet();
 		$edges = [];
 		foreach ( $rows as $row ) {
 			$edges[] = [

@@ -62,6 +62,25 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		same( null, RelationRows::build( array_replace( $data, [ 'left' => [ 1 => $data['left'][0] ] ] ),
 			$language, $normalize, $lookup ), 'Reject non-list projection' );
 		same( null, RelationRows::build( $data, 'de', $normalize, $lookup ), 'Unsupported language rejected' );
+		$observations = RelationRows::targetObservations( $edges );
+		check( $observations !== null, 'Every direct and redirected observation reconstructible' );
+		same( count( $calls ), count( $observations ), 'All consulted names checked once' );
+		$current = array_map( static fn ( array $entry ): array => [
+			'status' => $entry['status'],
+			'identity' => [ 'pageId' => $entry['id'], 'revisionId' => $entry['revision'] ],
+		], $observations );
+		check( RelationRows::observationsMatch( $observations, $current ), 'Same target observations accepted' );
+		foreach ( $observations as $index => $entry ) {
+			$changed = $current;
+			$changed[$index] = $entry['status'] === 'public' ?
+				[ 'status' => 'public', 'identity' => [ 'pageId' => $entry['id'], 'revisionId' => $entry['revision'] + 1 ] ] :
+				[ 'status' => 'public', 'identity' => [ 'pageId' => 123, 'revisionId' => 456 ] ];
+			check( !RelationRows::observationsMatch( $observations, $changed ), 'Every consulted identity is required' );
+		}
+		$contradictory = $edges[0];
+		$contradictory['wage_target_revision']++;
+		same( null, RelationRows::targetObservations( [ ...$edges, $contradictory ] ),
+			'Reject conflicting observations of the same target' );
 		$db = new PDO( 'sqlite::memory:' );
 		foreach ( [ 'page', 'edge' ] as $table ) {
 			$db->exec( file_get_contents( dirname( __DIR__ ) . "/sql/sqlite/argument-graph-$table.sql" ) );
