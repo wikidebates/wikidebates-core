@@ -780,7 +780,7 @@ try {
 	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved and replaced by the canonical target in the same revision' );
-	$summary = $lang === 'fr' ? "Actualisation du lien et du titre affiché : « {$newName} »" : "Updating the link and displayed title: “{$newName}”";
+	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
 	$expectedSections = [
 		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
 		$aliasName => 'Justifications',

@@ -40,9 +40,14 @@ final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
 		}
 		$out->addHTML( Html::element( 'p', [],
 			$this->msg( 'wikidebates-rename-title-updated', $result['updated'] )->text() ) );
-		if ( $result['skipped'] ) {
+		$selectedSkipped = $result['skipped'] - $result['technicalSkipped'];
+		if ( $selectedSkipped ) {
 			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
-				$this->msg( 'wikidebates-rename-title-skipped', $result['skipped'] )->text() ) );
+				$this->msg( 'wikidebates-rename-title-skipped', $selectedSkipped )->text() ) );
+		}
+		if ( $result['technicalSkipped'] ) {
+			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
+				$this->msg( 'wikidebates-rename-title-technical-skipped', $result['technicalSkipped'] )->text() ) );
 		}
 		if ( $title ) {
 			$out->addHTML( Html::rawElement( 'p', [], Html::element( 'a', [ 'href' => $title->getLocalURL() ],

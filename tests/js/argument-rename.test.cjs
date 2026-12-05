@@ -23,7 +23,7 @@ for ( const count of [ 1, 3 ] ) {
 		const toggle = form.querySelector( '#wk-rename-toggle' );
 		env.run( 'modules/features/argumentRename.js' );
 		assert.equal( button.disabled, false );
-		assert.equal( label.textContent, 'Update' );
+		assert.equal( label.textContent, 'wikidebates-rename-title-submit-count ' + count );
 		assert.ok( button.querySelector( '.oo-ui-iconElement-icon' ) );
 		if ( toggle ) {
 			assert.ok( !toggle.classList.contains( 'oo-ui-element-hidden' ) );
@@ -33,20 +33,20 @@ for ( const count of [ 1, 3 ] ) {
 			boxes[0].checked = false;
 			boxes[0].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
 		}
-		assert.equal( button.disabled, false );
-		assert.equal( submit.getAttribute( 'aria-disabled' ), null );
-		assert.ok( submit.classList.contains( 'oo-ui-widget-enabled' ) );
-		assert.equal( label.textContent, 'Update' );
+		assert.equal( button.disabled, true );
+		assert.equal( submit.getAttribute( 'aria-disabled' ), 'true' );
+		assert.ok( submit.classList.contains( 'oo-ui-widget-disabled' ) );
+		assert.equal( label.textContent, 'wikidebates-rename-title-submit-count 0' );
 		boxes[0].checked = true;
 		boxes[0].dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
 		assert.equal( button.disabled, false );
 		assert.equal( submit.getAttribute( 'aria-disabled' ), null );
 		assert.ok( submit.classList.contains( 'oo-ui-widget-enabled' ) );
-		assert.equal( label.textContent, 'Update' );
+		assert.equal( label.textContent, 'wikidebates-rename-title-submit-count 1' );
 		if ( toggle ) {
 			toggle.querySelector( 'button' ).click();
 			assert.ok( boxes.every( box => box.checked ) );
-			assert.equal( label.textContent, 'Update' );
+			assert.equal( label.textContent, 'wikidebates-rename-title-submit-count ' + count );
 		}
 	} );
 }

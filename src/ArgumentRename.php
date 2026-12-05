@@ -78,7 +78,7 @@ final class ArgumentRename {
 							$context->msg( 'wikidebates-rename-title-updated', $result['updated'] )->text() ) );
 						if ( $result['skipped'] ) {
 							$context->getOutput()->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
-								$context->msg( 'wikidebates-rename-title-skipped', $result['skipped'] )->text() ) );
+								$context->msg( 'wikidebates-rename-title-technical-skipped', $result['skipped'] )->text() ) );
 						}
 					} );
 				return;
@@ -275,10 +275,13 @@ final class ArgumentRename {
 		$editorial = self::editorialParents( $proposal );
 		$count = count( $editorial );
 		$intro = $msg( 'intro', $count );
+		$hasTechnical = (bool)array_filter( $proposal['parents'],
+			static fn ( array $parent ): bool => $parent['technical']['count'] > 0 );
 		$items = [ new \OOUI\PanelLayout( [
 			'expanded' => false,
 			'content' => [ new \OOUI\HtmlSnippet(
-				Html::element( 'p', [], $msg( 'technical-intro' ) ) . Html::element( 'p', [], $intro )
+				( $hasTechnical ? Html::element( 'p', [], $msg( 'technical-intro' ) ) : '' ) .
+					Html::element( 'p', [], $intro )
 			) ],
 		] ) ];
 		if ( $count > 1 ) {
@@ -315,7 +318,7 @@ final class ArgumentRename {
 				new \OOUI\ButtonInputWidget( [
 					'id' => 'wk-rename-submit',
 					'type' => 'submit',
-					'label' => $msg( 'submit' ),
+					'label' => $msg( 'submit-count', $count ),
 					'flags' => [ 'primary', 'progressive' ],
 				] ),
 				new \OOUI\ButtonInputWidget( [
@@ -414,7 +417,8 @@ final class ArgumentRename {
 				$plans[$id] = $snapshot + [ 'withLabels' => $withLabels ];
 			}
 		}
-		$result = [ 'updated' => 0, 'skipped' => count( $plans ), 'new' => $proposal['new'] ];
+		$result = [ 'updated' => 0, 'skipped' => count( $plans ), 'new' => $proposal['new'],
+			'technicalSkipped' => count( array_filter( $plans, static fn ( array $plan ): bool => !$plan['withLabels'] ) ) ];
 		if ( !$plans || $config === null || MediaWikiServices::getInstance()->getReadOnlyMode()->isReadOnly() ) {
 			$finish( $result );
 			return;
@@ -476,6 +480,9 @@ final class ArgumentRename {
 				): void {
 					$result['updated']++;
 					$result['skipped']--;
+					if ( !$snapshot['withLabels'] ) {
+						$result['technicalSkipped']--;
+					}
 					$sources[] = [
 						'title' => Title::newFromText( $snapshot['title'] ),
 						'id' => $id,
@@ -509,7 +516,7 @@ final class ArgumentRename {
 	 * A multi-section edit has no single accurate section link.
 	 */
 	private static function editSummary( array $plan, string $new ): string {
-		$key = $plan['targetsChanged'] ? ( $plan['labelsChanged'] ? 'summary-combined' : 'summary-target' ) : 'summary';
+		$key = $plan['labelsChanged'] ? 'summary' : 'summary-target';
 		$summary = wfMessage( 'wikidebates-rename-title-' . $key, $new )->inContentLanguage()->plain();
 		if ( count( $plan['roles'] ) !== 1 ) {
 			return $summary;
