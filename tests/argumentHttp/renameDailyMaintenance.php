@@ -44,12 +44,12 @@ foreach ( $dailyCases as $probe => $case ) {
 		$beforeDaily[$name] = $record;
 		if ( $kind === 'custom' ) {
 			$expectedComments[$name] = $lang === 'fr' ?
-				"/* Arguments « pour » */ Les pages ont été renommées : « $child », « $prefix other canonical »" :
-				"/* Pros */ The pages were renamed: “$child”, “$prefix other canonical”";
+				"/* Arguments « pour » */ Pages renommées : « $child », « $prefix other canonical »" :
+				"/* Pros */ Pages renamed: “$child”, “$prefix other canonical”";
 		} else {
 			// Several sections, but only one distinct renamed argument.
 			$expectedComments[$name] = $lang === 'fr' ?
-				"La page a été renommée : « $child »" : "The page was renamed: “$child”";
+				"Page renommée : « $child »" : "Page renamed: “$child”";
 		}
 		$expectedDaily[$name] = str_replace(
 			[ "|page=" . $case['display'] . "\n", "|page=" . $case['alias'] . "\n", "|page=$prefix other alias\n" ],
