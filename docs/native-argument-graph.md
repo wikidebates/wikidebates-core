@@ -224,3 +224,37 @@ or new configuration is shipped by this increment. Import and history
 merge, alternative mutation paths, dependencies and consistent reading
 remain unproven. Do not remove the SMW fallback or activate a checkpoint
 on the basis of these tests alone.
+
+
+## Complementary MariaDB capture experiment
+
+Run 47578189917 confirmed all eight hook-covered operations on SQLite,
+including the two expected negative controls. Its MariaDB fixture stopped
+during the first redirect-producing move with error 1020 in core's
+ChangeTagsStore::updateTags pre-commit count update for mw-new-redirect.
+The test's bare schema omitted initial software-tag definitions; the
+fixture now pre-seeds the three redirect tags before the test transactions.
+This is a test-only fix to validate, not a production MediaWiki patch.
+
+A second disposable MariaDB run supplements the PHP hooks with two
+test-only triggers: AFTER DELETE on page (record the old identity) and
+AFTER UPDATE on revision (global revalidation if identity, visibility,
+page association or content hash changes). The generation change and the
+pending record use the same transaction as the core mutation. Tests verify
+real deletion, hiding and restoring revision metadata, plus rollback of
+a source deletion and of a visibility change. The original hook-only
+negative controls remain intact. The helper is deliberately placed in
+tests/, guarded by the randomly named disposable database and private
+socket checks; there is no deployable trigger installer.
+
+This experiment does not yet choose triggers for production. It still
+does not establish coverage for all slot/content changes, import/merge,
+dependency changes, alternate write paths or changing permissions.
+A global invalidation for revision updates is conservative and may be
+expensive to reconcile; scoped capture and costs must be measured.
+TRIGGER privileges and behavior across upgrades/restores and replication
+are deployment prerequisites, not assumptions. A trigger failure could
+block the originating edit, so availability must also be assessed before
+any decision to use this mechanism. No production schema or settings
+change, no core modification, and no trigger installation on the hosting
+server are part of this draft.

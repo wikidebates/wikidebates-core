@@ -91,7 +91,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php"
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement"
 				},
 				{
 					"name": "Retain coverage benchmark",

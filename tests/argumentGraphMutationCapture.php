@@ -21,8 +21,16 @@ use MediaWiki\User\User;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 
+$mode = $argv[1] ?? 'hooks';
+if ( !in_array( $mode, [ 'hooks', 'sql-complement' ], true ) ) {
+	throw new RuntimeException( 'Expected hooks or sql-complement' );
+}
+$complement = $mode === 'sql-complement';
 $services = MediaWikiServices::getInstance();
 $db = GraphStore::database();
+if ( $complement && $db->getType() !== 'mysql' ) {
+	throw new RuntimeException( 'SQL complement experiment requires disposable MariaDB' );
+}
 $db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
 Journal::initialize( $db );
 $commit = static function () use ( $services ): void {
@@ -34,6 +42,21 @@ $flush = static function () use ( $commit ): void {
 	$commit();
 };
 $flush();
+// The bare tables-generated.sql fixture has no initial software-tag rows.
+// Seed the three redirect tags before the move transaction. Otherwise core
+// can allocate a new tag on another connection and fail at the pre-commit
+// change_tag_def count update (MariaDB error 1020). Do not alter core's
+// transaction isolation or suppress the actual tagging behavior.
+foreach ( [ 'mw-new-redirect', 'mw-changed-redirect-target', 'mw-removed-redirect' ] as $tag ) {
+	$db->insert( 'change_tag_def', [
+		'ctd_name' => $tag, 'ctd_user_defined' => 0, 'ctd_count' => 0,
+	], __METHOD__, [ 'IGNORE' ] );
+}
+$commit();
+if ( $complement ) {
+	require __DIR__ . '/argumentGraphSqlComplement.php';
+	installGraphSqlComplement( $testSocket, $testDatabase );
+}
 $hooks = $services->getHookContainer();
 $capture = new GraphMutationCapture( $db );
 $events = [];
@@ -189,16 +212,32 @@ $aliasRevision = $save( $alias, '#REDIRECT [[' . $finalTitle->getPrefixedText() 
 same( $redirectId, $aliasRevision->getPageId(), 'Retargeting preserves redirect ID' );
 $assertCapture( $generation, NS_MAIN, $alias->getDBkey(), $redirectId );
 
-// Known negative control: a real delete is NOT covered by the three
-// registered pre-commit handlers. Never certify a deployment on this basis.
+// Compare the known hook-only gap with an explicit database-side complement.
 $generation = $reset();
+if ( $complement ) {
+	$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	$db->delete( 'page', [ 'page_id' => $id ], __METHOD__ );
+	check( !$matches(), 'Delete trigger invalidates within source transaction' );
+	check( $hasIdentity( NS_MAIN, $finalTitle->getDBkey(), $id ), 'Deleted identity is recorded before commit' );
+	$db->cancelAtomic( __METHOD__ );
+	$commit();
+	same( $generation, $observe()['generation'], 'Rolled-back delete also rolls back the generation' );
+	same( [], Journal::pending( $db ), 'Rolled-back delete leaves no pending entry' );
+	$assertCommitted( $id, true, true );
+	$commit();
+}
 $wikiPage = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ) );
 $status = $services->getDeletePageFactory()->newDeletePage( $wikiPage, $user )
 	->forceImmediate( true )->deleteUnsafe( 'Fixture delete' );
 check( $status->isOK(), 'Real deletion succeeded' );
 $commit();
-same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: deletion has no captured pre-commit event' );
-$assertCommitted( $id, false, true );
+if ( $complement ) {
+	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $id );
+	$assertCommitted( $id, false, false );
+} else {
+	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: deletion has no captured pre-commit event' );
+	$assertCommitted( $id, false, true );
+}
 $flush();
 check( !empty( $events['PageDeleteComplete'] ), 'Late delete hook observed' );
 
@@ -220,6 +259,19 @@ $assertCommitted( $restoredId, true, false );
 // AnonymousCacheSafety contract rejects every nonzero visibility bit.
 $generation = $reset();
 $revisionId = $restored->getId();
+if ( $complement ) {
+	$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ],
+		[ 'rev_id' => $revisionId ], __METHOD__ );
+	check( !$matches(), 'Visibility trigger invalidates within source transaction' );
+	check( $hasIdentity( -2, '', 0 ), 'Unknown revision scope requires global revalidation' );
+	$db->cancelAtomic( __METHOD__ );
+	$commit();
+	same( $generation, $observe()['generation'], 'Rolled-back visibility change restores generation' );
+	same( [], Journal::pending( $db ), 'Rolled-back visibility change leaves no pending entry' );
+	$assertCommitted( $restoredId, true, true, $revisionId, 0 );
+	$commit();
+}
 $page = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $finalTitle->getDBkey() ) );
 $list = RevisionDeleter::createList( 'revision', RequestContext::getMain(), $page, [ $revisionId ] );
 $status = $list->setVisibility( [
@@ -228,10 +280,29 @@ $status = $list->setVisibility( [
 ] );
 check( $status->isOK() && $status->successCount === 1, 'Real revision visibility change succeeded' );
 $commit();
-same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: visibility change has no captured pre-commit event' );
-$assertCommitted( $restoredId, true, true, $revisionId, RevisionRecord::DELETED_COMMENT );
+if ( $complement ) {
+	$assertCapture( $generation, -2, '', 0 );
+	$assertCommitted( $restoredId, true, false, $revisionId, RevisionRecord::DELETED_COMMENT );
+} else {
+	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: visibility change has no captured pre-commit event' );
+	$assertCommitted( $restoredId, true, true, $revisionId, RevisionRecord::DELETED_COMMENT );
+}
 $flush();
 check( !empty( $events['ArticleRevisionVisibilitySet'] ), 'Late visibility hook observed' );
+
+if ( $complement ) {
+	$generation = $reset();
+	$list = RevisionDeleter::createList( 'revision', RequestContext::getMain(), $page, [ $revisionId ] );
+	$status = $list->setVisibility( [
+		'value' => [ RevisionRecord::DELETED_COMMENT => 0 ],
+		'comment' => 'Fixture restore revision comment',
+	] );
+	check( $status->isOK() && $status->successCount === 1, 'Real revision visibility restoration succeeded' );
+	$commit();
+	$assertCapture( $generation, -2, '', 0 );
+	$assertCommitted( $restoredId, true, false, $revisionId, 0 );
+	$flush();
+}
 
 foreach ( [ 'RevisionFromEditComplete', 'PageMoveCompleting', 'RevisionUndeleted' ] as $hook ) {
 	check( !empty( $events[$hook] ), 'Real operation exercised ' . $hook );
@@ -242,9 +313,11 @@ if ( $observer !== null ) {
 }
 echo json_encode( [
 	'engine' => $db->getType(),
-	'captured' => [ 'create', 'edit', 'template-create', 'template-edit', 'move-redirect',
+	'mode' => $mode,
+	'captured' => array_merge( [ 'create', 'edit', 'template-create', 'template-edit', 'move-redirect',
 		'move-no-redirect', 'redirect-retarget', 'undelete' ],
-	'uncovered' => [ 'delete', 'revision-visibility' ],
+		$complement ? [ 'delete', 'revision-visibility', 'revision-visibility-restore' ] : [] ),
+	'uncovered_in_test' => $complement ? [] : [ 'delete', 'revision-visibility' ],
 	'events' => array_map( 'count', $events ),
 	'production_coverage_certified' => false,
 ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR ) . "\n";
