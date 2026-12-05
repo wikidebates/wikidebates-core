@@ -51,6 +51,7 @@ foreach ( $dailyCases as $probe => $case ) {
 	ensure( $fragment( $child )['source'] === 'fragment-cache', 'Warm fragment before independent maintenance' );
 	$warmCache[$child] = $fragmentState( $child );
 }
+$maintenance( [ '--expected-wiki=wrong_wiki', '--write' ], false );
 $preview = $maintenance();
 $previewIds = array_column( array_filter( $preview, static fn ( array $event ): bool => $event['type'] === 'preview' ), 'id' );
 foreach ( $beforeDaily as $name => $record ) {
@@ -96,4 +97,9 @@ foreach ( $own + $redirects as $name => $record ) {
 $again = $maintenance( [ '--write' ] );
 ensure( !array_filter( $again, static fn ( array $event ): bool => $event['type'] === 'result' ),
 	'Second daily run makes no edits' );
+$fullAudit = $maintenance( [ '--all-pages' ] );
+ensure( !array_filter( $fullAudit, static fn ( array $event ): bool => $event['type'] === 'preview' ),
+	'Full audit detects no remaining eligible literal relation in the disposable wiki' );
+$conflicts = proc_open( [ PHP_BINARY, __DIR__ . '/renameMaintenanceConflicts.php' ], [ STDIN, STDOUT, STDERR ], $pipes );
+ensure( is_resource( $conflicts ) && proc_close( $conflicts ) === 0, 'Independent maintenance rejects stale parent and target plans' );
 echo "Independent maintenance verified: dry-run, canonical targets, custom labels, warnings, multiple targets, one revision, first views and idempotence ($lang)\n";
