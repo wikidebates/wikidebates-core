@@ -40,7 +40,9 @@ final class ArgumentAttachment {
 	 * Read a fresh, bounded graph and prepare the exact parent transformation.
 	 * No edits or side effects. An unverified branch fails closed.
 	 */
-	public static function prepare( IContextSource $context, int $parentId, string $type, string $selection ): array {
+	public static function prepare(
+		IContextSource $context, int $parentId, string $type, string $selection, ?array &$proof = null
+	): array {
 		$selected = self::selection( $selection );
 		if ( $selected === null ) {
 			return [ 'status' => 'invalid-child' ];
@@ -56,9 +58,13 @@ final class ArgumentAttachment {
 			return [ 'status' => 'invalid-child' ];
 		}
 		$config = $parent['config'];
+		$trace = $proof === null ? null : [];
 		$child = ArgumentCandidates::resolveArgument(
-			$context, $page->getTitle(), $config, IDBAccessObject::READ_LATEST
+			$context, $page->getTitle(), $config, IDBAccessObject::READ_LATEST, $trace
 		);
+		if ( $proof !== null && !ArgumentCycleGuard::observeResolution( $proof, $child, $trace ) ) {
+			return [ 'status' => 'graph-unverified' ];
+		}
 		if ( $child['status'] !== 'argument' || $child['revision']->getPageId() !== $childId ||
 			$child['revision']->getId() !== $childRev ) {
 			return [ 'status' => 'invalid-child' ];
@@ -84,7 +90,7 @@ final class ArgumentAttachment {
 		// aliases and missing leaves. Limit work before making further DB reads.
 		$resolved = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$edges ): array {
+		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$edges, &$proof ): array {
 			$title = ArgumentCandidates::title( $name );
 			if ( !$title || ++$edges > self::MAX_EDGES ) {
 				return [ 'status' => 'invalid' ];
@@ -94,9 +100,14 @@ final class ArgumentAttachment {
 				if ( count( $resolved ) >= self::MAX_NODES ) {
 					return [ 'status' => 'invalid' ];
 				}
-				$resolved[$key] = ArgumentCandidates::resolveArgument(
-					$context, $title, $config, IDBAccessObject::READ_LATEST
+				$trace = $proof === null ? null : [];
+				$item = ArgumentCandidates::resolveArgument(
+					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
 				);
+				if ( $proof !== null && !ArgumentCycleGuard::observeResolution( $proof, $item, $trace ) ) {
+					return [ 'status' => 'invalid' ];
+				}
+				$resolved[$key] = $item;
 			}
 			return $resolved[$key];
 		};
@@ -214,10 +225,14 @@ final class ArgumentAttachment {
 					if ( !$editContext->getTitle()->equals( $parentTitle ) ) {
 						return true;
 					}
-					$fresh = self::prepare( $context, $parentId, $type, $selection );
+					$proof = $plan['parent']['config']['types'][$type]['order'] === 'argument' ? [] : null;
+					$fresh = self::prepare( $context, $parentId, $type, $selection, $proof );
 					if ( !$content instanceof WikitextContent || $fresh['status'] !== 'insert' ||
 						$fresh['parent']['revision']->getId() !== $baseId ||
-						$fresh['text'] !== $plan['text'] || $content->getText() !== $plan['text'] ) {
+						$fresh['text'] !== $plan['text'] || $content->getText() !== $plan['text'] ||
+						( $proof !== null && !ArgumentCycleGuard::stage(
+							$parentTitle, $fresh['parent']['revision'], $fresh['text'], $fresh['parent']['config'], $proof
+						) ) ) {
 						$status->fatal( 'wikidebates-addargument-conflict' );
 						$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
 						return false;
@@ -263,6 +278,7 @@ final class ArgumentAttachment {
 			} finally {
 				$wgTitle = $oldTitle;
 				$wgRequest = $oldRequest;
+				ArgumentCycleGuard::discard( $parentTitle );
 				self::$guardedEdit = $oldGuardedEdit;
 				$guard = null;
 			}
