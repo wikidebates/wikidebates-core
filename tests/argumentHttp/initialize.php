@@ -4,8 +4,27 @@ require __DIR__ . '/bootstrap.php';
 if ( PHP_SAPI !== 'cli' || file_exists( $wdArgumentLab . '/wd_argument_http.sqlite' ) ) {
 	throw new RuntimeException( 'Refusing to initialize an existing database or non-CLI request' );
 }
-$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
-$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+if ( $wdArgumentDb === 'mariadb' ) {
+	// Fixed loopback CI service and an empty disposable schema only.
+	$db = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+		'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+	$version = $db->query( 'SELECT VERSION()' )->fetchColumn();
+	if ( !str_contains( $version, 'MariaDB' ) || $db->query( 'SHOW TABLES' )->fetchColumn() !== false ) {
+		throw new RuntimeException( 'Expected an empty disposable MariaDB schema' );
+	}
+	$isolation = $db->query( 'SELECT @@tx_isolation' )->fetchColumn();
+	$schema = str_replace( [ '/*_*/', '/*$wgDBTableOptions*/' ], [ '', 'ENGINE=InnoDB, DEFAULT CHARSET=binary' ],
+		file_get_contents( $wdArgumentInstall . '/maintenance/tables-generated.sql' ) );
+	foreach ( preg_split( '/;\\s*(?:\\r?\\n|$)/', $schema ) as $statement ) {
+		if ( trim( $statement ) !== '' ) {
+			$db->exec( $statement );
+		}
+	}
+	echo "Disposable MariaDB $version; isolation=$isolation\n";
+} else {
+	$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
+	$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+}
 $db = null;
 define( 'MEDIAWIKI', true );
 define( 'MW_ENTRY_POINT', 'cli' );
@@ -61,6 +80,7 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n{{{standard input|save}}}" );
 	fsSave( 'WD HTTP failed link parent', '{{' . $config['debateTemplate'] . '}}' );
 	fsFlush();
+	require __DIR__ . '/renameTargetsFixtures.php';
 	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
 	return;
 }

@@ -340,8 +340,8 @@ try {
 		foreach ( $before as $parent => $record ) {
 			$after = revision( $parent, $editor );
 			ensure( $after['revid'] !== $record['revid'] &&
-				$after['text'] === str_replace( "|$labelField=$oldName", "|$labelField=$newName", $record['text'] ),
-				'Real SMW rename updates only the exact displayed title: ' . $parent );
+				$after['text'] === str_replace( "|page=$oldName\n|$labelField=$oldName", "|page=$newName\n|$labelField=$newName", $record['text'] ),
+				'Real SMW rename updates the exact displayed title and target: ' . $parent );
 		}
 		// A customized displayed title must not be changed, and the move
 		// still needs the same native semantic/cache treatment.
@@ -417,6 +417,7 @@ try {
 				revision( $parentName, $editor )['revid'] !== $parent['revid'],
 				'Actual attachment writes only the parent, not the existing child' );
 		}
+		require __DIR__ . '/renameTargets.php';
 		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
 	}
@@ -752,13 +753,13 @@ try {
 	$debateName = 'WD HTTP rename debate parent';
 	$aliasName = 'WD HTTP rename alias parent';
 	$exactBlock = "|page=$oldName\n|$labelField=$oldName\n";
-	$correctedBlock = "|page=$oldName\n|$labelField=$newName\n";
+	$correctedBlock = "|page=$newName\n|$labelField=$newName\n";
 	ensure( $after[$debateName]['text'] === str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) &&
 		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
 		'All exact direct occurrences updated, while customized, unrelated and missing-page blocks stay byte-identical' );
-	ensure( $after[$aliasName]['text'] === str_replace( "|$labelField=$oldName\n", "|$labelField=$newName\n", $before[$aliasName]['text'] ) &&
+	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
-		'Explicit alias is resolved to the moved argument, without changing its link' );
+		'Explicit alias is resolved and replaced by the canonical target in the same revision' );
 	$summary = $lang === 'fr' ? "Renommage d’un titre affiché : « {$newName} »" : "Renaming a displayed title: “{$newName}”";
 	$expectedSections = [
 		$debateName => $lang === 'fr' ? 'Arguments « pour »' : 'Pros',
@@ -841,9 +842,9 @@ try {
 		'One injected snapshot error retries once and still redirects normally' );
 	$successAfter = revision( $successParent, $editor );
 	ensure( $successAfter['text'] === str_replace(
-		"|$labelField=$successOld\n", "|$labelField=$successNew\n", $successBefore['text'] ) &&
+		"|page=$successOld\n|$labelField=$successOld\n", "|page=$successNew\n|$labelField=$successNew\n", $successBefore['text'] ) &&
 		$successAfter['revid'] !== $successBefore['revid'],
-		'Only the displayed title changes, not the name or link' );
+		'Target and displayed title change, but the explicit name remains untouched' );
 	ensure( revision( $successNew, $editor ) === $ownBefore,
 		'No additional revision of the renamed argument, even with an exact name field' );
 	foreach ( [ 'only', 'custom' ] as $case ) {
@@ -906,7 +907,7 @@ try {
 		if ( str_ends_with( $name, 'c persistent' ) ) {
 			ensure( $after === $record, 'Repeated snapshot conflict leaves parent untouched' );
 		} else {
-			ensure( $after['text'] === str_replace( "|$labelField=$retryOld\n", "|$labelField=$retryNew\n", $record['text'] ) &&
+			ensure( $after['text'] === str_replace( "|page=$retryOld\n|$labelField=$retryOld\n", "|page=$retryNew\n|$labelField=$retryNew\n", $record['text'] ) &&
 				$after['revid'] !== $record['revid'], 'Independent parent committed: ' . $name );
 			$history = jsonRequest( [
 				'action' => 'query', 'prop' => 'revisions', 'titles' => $name, 'rvprop' => 'ids', 'rvlimit' => 2,

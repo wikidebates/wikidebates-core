@@ -22,7 +22,7 @@ final class ArgumentTitleUpdate {
 	 * @return array{text:string,changed:int,customized:int,roles:list<string>}
 	 */
 	public static function plan(
-		string $text, string $old, string $new, array $config, callable $isTarget
+		string $text, string $old, string $new, array $config, callable $isTarget, bool $rewriteTarget = false
 	): array {
 		$result = [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [] ];
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
@@ -86,6 +86,17 @@ final class ArgumentTitleUpdate {
 				$trailing = strlen( $rawLabel ) - strlen( rtrim( $rawLabel ) );
 				$childParts[$labelIndex] = substr( $labelPart, 0, $labelEq + 1 + $leading ) .
 					$new . ( $trailing ? substr( $rawLabel, -$trailing ) : '' );
+				// Experimental combined update: change the resolved target in the
+				// very same child block, retaining whitespace and unrelated bytes.
+				if ( $rewriteTarget && $page !== $new ) {
+					$pagePart = $childParts[$pageIndex];
+					$pageEq = $pages[$pageIndex];
+					$rawPage = substr( $pagePart, $pageEq + 1 );
+					$leadingPage = strlen( $rawPage ) - strlen( ltrim( $rawPage ) );
+					$trailingPage = strlen( $rawPage ) - strlen( rtrim( $rawPage ) );
+					$childParts[$pageIndex] = substr( $pagePart, 0, $pageEq + 1 + $leadingPage ) .
+						$new . ( $trailingPage ? substr( $rawPage, -$trailingPage ) : '' );
+				}
 				$pieces[] = substr( $value, $cursor, $child['start'] - $cursor );
 				$pieces[] = implode( '|', $childParts ) . '}}';
 				$cursor = $child['end'];

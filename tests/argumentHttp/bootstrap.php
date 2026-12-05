@@ -11,19 +11,29 @@ if ( !$wdArgumentLab || !str_starts_with( basename( $wdArgumentLab ), 'wd-argume
 	throw new RuntimeException( 'Only a disposable MediaWiki HTTP lab without site settings is supported' );
 }
 
+$wdArgumentDb = getenv( 'WD_ARGUMENT_HTTP_DB' ) ?: 'sqlite';
+if ( !in_array( $wdArgumentDb, [ 'sqlite', 'mariadb' ], true ) ||
+	( $wdArgumentDb === 'mariadb' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) ) {
+	throw new RuntimeException( 'Only SQLite or the isolated semantic MariaDB service is supported' );
+}
+
 define( 'MW_CONFIG_CALLBACK', 'wdArgumentHttpSettings' );
 function wdArgumentHttpSettings( $settings ): void {
 	$root = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
 	$semantic = getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1';
+	$maria = getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb';
 	$settings->overrideConfigValues( [
 		'Server' => 'http://127.0.0.1:8080',
 		'ScriptPath' => '',
 		'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => 'Disposable AddArgument lab',
 		'LanguageCode' => getenv( 'WD_ARGUMENT_HTTP_LANGUAGE' ),
-		'DBtype' => 'sqlite',
+		'DBtype' => $maria ? 'mysql' : 'sqlite',
 		'DBname' => 'wd_argument_http',
-		'DBserver' => '',
+		'DBserver' => $maria ? '127.0.0.1:3307' : '',
+		'DBuser' => $maria ? 'wd_argument_http' : '',
+		'DBpassword' => $maria ? 'disposable-argument-http' : '',
+		'DBTableOptions' => 'ENGINE=InnoDB, DEFAULT CHARSET=binary',
 		'SQLiteDataDir' => $root,
 		'SecretKey' => 'disposable-addargument-test-only',
 		'CacheDirectory' => $root,

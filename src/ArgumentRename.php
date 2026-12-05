@@ -192,7 +192,7 @@ final class ArgumentRename {
 		if ( !str_contains( $text, $old ) ) {
 			return null;
 		}
-		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve );
+		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true );
 		return $plan + [ 'title' => $title, 'revision' => $revision->getId() ];
 	}
 

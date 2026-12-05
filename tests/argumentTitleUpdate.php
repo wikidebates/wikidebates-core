@@ -40,6 +40,14 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$list[1] = $block( 'Ancienne redirection', $new );
 		$list[2] = $block( $old, $new );
 		$expected = $prefix . implode( "\n", $list ) . "\n" . $outside;
+		$combined = $list;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$combined[$i] = $block( $new, $new );
+		}
+		$combinedPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
+			"$lang/$child experimental combined update preserves all unrelated bytes" );
+		same( 3, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
 		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
 		same( $expected, $plan['text'], "$lang/$child preserves all unrelated bytes" );
 		same( 3, $plan['changed'], "$lang/$child all explicit occurrences" );
