@@ -1,0 +1,162 @@
+<?php
+
+/**
+ * Disposable experiment: dirty-identity tokens, one-statement read gate,
+ * and repair epoch. No production certification or runtime integration.
+ */
+if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
+	throw new RuntimeException( 'Requires disposable MariaDB' );
+}
+require __DIR__ . '/mediawikiEnvironment.php';
+require __DIR__ . '/argumentGraphSqlComplement.php';
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\MediaWikiServices;
+
+$db = GraphStore::database();
+same( 'mysql', $db->getType(), 'MariaDB adapter' );
+$db->sourceFile( dirname( __DIR__ ) . '/sql/mysql/argument-graph-change.sql' );
+Journal::initialize( $db );
+$commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$commit();
+$a = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+$b = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+$a->query( "INSERT INTO page (page_id,page_namespace,page_title,page_random,page_touched,page_latest,page_len,page_content_model)
+	VALUES (1,0,'Fixture_A',0.1,'20010101000000',1,10,'wikitext'),
+		(2,0,'Fixture_B',0.2,'20010101000000',2,10,'wikitext')" );
+installGraphSqlComplement( $testSocket, $testDatabase, true );
+$contract = hash( 'sha256', 'synthetic dirty journal experiment' );
+$now = time();
+$until = $now + 3600;
+$publish = static function ( int $epoch ) use ( $db, $commit, $contract, $now, $until ): bool {
+	// Same publication CAS as the old journal: the control generation now
+	// changes on repair, not on source edits. Only the fixture supplies
+	// synthetic validation; real validation is NOT implemented here.
+	$result = Journal::checkpoint( $db, $epoch, $contract, $until, $now );
+	$commit();
+	return $result;
+};
+$gate = static function ( mysqli $c ) use ( $contract, $now ): bool {
+	// One consistent statement; a generation match by itself is insufficient.
+	// A future graph read must use the SAME primary snapshot as this check.
+	$result = $c->query( "SELECT 1 FROM wk_argument_graph_change AS control
+		WHERE control.wagc_namespace=-1 AND control.wagc_title='' AND control.wagc_page=0
+		AND control.wagc_checkpoint=control.wagc_generation
+		AND control.wagc_valid_until>$now AND control.wagc_contract='$contract'
+		AND NOT EXISTS (SELECT 1 FROM wk_argument_graph_change AS pending WHERE pending.wagc_namespace<>-1)" );
+	return $result->num_rows === 1;
+};
+$epoch = static fn ( mysqli $c ): int => (int)$c->query( "SELECT wagc_generation FROM wk_argument_graph_change
+	WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0" )->fetch_assoc()['wagc_generation'];
+$token = static fn ( mysqli $c, int $id ): ?string => $c->query(
+	"SELECT HEX(wagc_token) AS token FROM wk_argument_graph_change WHERE wagc_namespace=0 AND wagc_page=$id"
+)->fetch_assoc()['token'] ?? null;
+$touch = static function ( mysqli $c, int $id ): void {
+	$c->query( "UPDATE page SET page_touched=IF(page_touched='20010101000000','20010102000000','20010101000000')
+		WHERE page_id=$id" );
+};
+$ack = static function ( mysqli $c, int $id, string $observed ): bool {
+	if ( !preg_match( '/^[0-9A-F]{32}$/D', $observed ) ) {
+		throw new InvalidArgumentException( 'Invalid trial token' );
+	}
+	// Short repair publication: always lock control before the queue key.
+	// In the real worker, successful graph repair must share this transaction.
+	// Never acknowledge an identity using only its name, ID, or a resettable
+	// per-row integer: a later delete/reinsert must have a different token.
+	$c->query( "SELECT wagc_generation FROM wk_argument_graph_change
+		WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0 FOR UPDATE" );
+	$c->query( "DELETE FROM wk_argument_graph_change WHERE wagc_namespace=0 AND wagc_page=$id
+		AND wagc_token=UNHEX('$observed')" );
+	if ( $c->affected_rows !== 1 ) {
+		return false;
+	}
+	$c->query( "UPDATE wk_argument_graph_change SET wagc_generation=wagc_generation+1,
+		wagc_checkpoint=NULL,wagc_valid_until=0,wagc_contract=NULL
+		WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0" );
+	return true;
+};
+check( !$gate( $a ), 'No automatic certification' );
+check( $publish( 1 ), 'Fixture validation checkpoint' );
+check( $gate( $a ), 'Empty queue and matching checkpoint' );
+
+$a->begin_transaction();
+$touch( $a, 1 );
+check( !$gate( $a ), 'Writer sees its own dirty row' );
+check( $gate( $b ), 'Uncommitted source and dirty row invisible together' );
+$a->rollback();
+check( $gate( $a ) && $gate( $b ), 'Rollback preserves checkpoint and clears dirty row' );
+
+// A reader with an explicit repeatable-read snapshot observes the old
+// committed source and the old gate together, never a mixed pair.
+$b->query( 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ' );
+$b->begin_transaction();
+check( $gate( $b ), 'Reader snapshot starts clean' );
+$touch( $a, 1 );
+check( !$gate( $a ), 'Committed dirty record vetoes existing checkpoint' );
+same( 1, $epoch( $a ), 'Source write does not touch repair epoch' );
+check( $gate( $b ), 'Old reader snapshot remains internally consistent' );
+same( '20010101000000', $b->query( 'SELECT page_touched FROM page WHERE page_id=1' )->fetch_assoc()['page_touched'],
+	'Old reader sees the matching old source' );
+$b->commit();
+check( !$gate( $b ), 'New snapshot detects dirty identity' );
+check( !$publish( 1 ), 'Checkpoint cannot publish with pending changes' );
+
+$first = $token( $a, 1 );
+check( is_string( $first ), 'First observed token' );
+$touch( $a, 1 );
+$second = $token( $a, 1 );
+check( $first !== $second, 'Second edit replaces token for same identity' );
+$a->begin_transaction();
+check( !$ack( $a, 1, $first ), 'Delayed repair cannot remove newer change' );
+$a->commit();
+same( $second, $token( $a, 1 ), 'New token retained' );
+$a->begin_transaction();
+check( $ack( $a, 1, $second ), 'Exact token can be acknowledged in fixture repair' );
+$a->rollback();
+same( $second, $token( $a, 1 ), 'Repair rollback retains token' );
+same( 1, $epoch( $a ), 'Repair rollback preserves epoch' );
+$a->begin_transaction();
+check( $ack( $a, 1, $second ), 'Fixture repair commits' );
+$a->commit();
+same( null, $token( $a, 1 ), 'Acknowledged identity removed' );
+same( 2, $epoch( $a ), 'Only repair advances epoch' );
+check( !$gate( $a ), 'Drained queue alone cannot authorize a read' );
+check( !$publish( 1 ), 'Older validation cannot publish after repair' );
+check( $publish( 2 ), 'Fixture revalidation checkpoint' );
+check( $gate( $a ), 'Current validation authorizes fixture snapshot' );
+
+// ABA regression: an identity is removed and then recreated. A token held
+// by an earlier worker must not be valid for the newly inserted row.
+$touch( $a, 1 );
+$third = $token( $a, 1 );
+check( $third !== $second, 'Reinserted identity has fresh token' );
+$a->begin_transaction();
+check( !$ack( $a, 1, $second ), 'No ABA acknowledgement after deletion/reinsertion' );
+$a->commit();
+
+// Distinct pages can now be modified concurrently without taking the same
+// control lock. Use an actual held transaction and two independent clients.
+$a->begin_transaction();
+$touch( $a, 1 );
+$b->query( 'SET SESSION innodb_lock_wait_timeout=5' );
+$b->begin_transaction();
+$b->query( "UPDATE page SET page_touched='20010103000000' WHERE page_id=2", MYSQLI_ASYNC );
+$read = [ $b ];
+$error = $reject = [];
+$ready = mysqli_poll( $read, $error, $reject, 1, 0 );
+$a->commit();
+if ( $ready === 0 ) {
+	$read = [ $b ];
+	$error = $reject = [];
+	mysqli_poll( $read, $error, $reject, 5, 0 );
+}
+check( $b->reap_async_query() === true, 'Both independent statements succeed' );
+$b->commit();
+same( 1, $ready, 'Second independent write ready before first commit' );
+check( $token( $a, 1 ) !== null && $token( $a, 2 ) !== null, 'Both dirty identities survive' );
+same( 2, $epoch( $a ), 'No global generation write by distinct source changes' );
+check( !$gate( $a ), 'Pending changes still veto read gate' );
+$a->close();
+$b->close();
+echo "OK: dirty identity tokens, atomic veto, snapshot consistency, stale repair rejection, rollback, ABA, publication CAS and independent source writes\n";

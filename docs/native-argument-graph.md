@@ -1,0 +1,422 @@
+# Native argument graph: staging foundation
+
+This is a staging implementation, not a cutover. No renderer, API, runtime
+hook, schema updater registration, new setting or cron entry is introduced.
+The explicit maintenance command is read-only unless --write is supplied.
+Nothing calls the writer on ordinary wiki requests. SMW remains unchanged.
+
+## Physical contract
+
+Two wiki-local tables follow the compact benchmark layout. Relation types:
+1 pro, 2 con, 3 justification, 4 objection. Page kinds: 1 debate, 2 argument.
+Position is one-based within a role. Duplicates are retained. The edge
+stores the projected page target, not its displayed label; this is not
+necessarily the exact literal field in the source. Literal/source audit
+evidence remains a separate concern. Titles use local MediaWiki DB keys.
+Missing, invalid, inaccessible, wrong-kind, unresolved and redirect
+observations are not silently promoted to arguments. Direct observations
+need no JSON trace; redirect chains retain their consulted identities.
+
+The page row ties the candidate to a revision, title, touched timestamp,
+public identity, projection format, expiry and template dependencies.
+A present zero-edge candidate is different from absent coverage.
+The staging writer serializes replacements with the source page lock
+and revalidates the source/dependencies. An unchanged edge payload avoids
+rewriting edges. Explicit reconciliation also hashes the actual stored rows and repairs missing
+or changed rows when a current candidate is available.
+No automatic reparse is attempted on cache misses.
+
+## Required before any consumer can read this index
+
+- Use the existing native projection on trusted current anonymous parser
+  outputs; extend the bounded audit/backfill with a proven negative-source
+  classification and safe extraction on cache misses. Ambiguous projections
+  currently remain unavailable.
+- Replace conservative target classification with a jointly certified
+  resolution model, including intermediate redirect identity and visibility.
+  Consulted target identities (including missing destinations and intermediate
+  redirects) are now rechecked in batches before staging, but literal target
+  kind is still only a candidate, and this is not an atomic global fence.
+- Handle save, move (both names and redirects), delete, restore, revision
+  visibility, import/merge, template/dependency changes and recovery from
+  interrupted workers. Explicit reconciliation clears proven excluded source
+  rows and orphan edges. Old candidate rows after an unavailable refresh are
+  not authoritative; event-driven cleanup/invalidation remains to implement.
+- Establish a database-consistent coverage barrier before trusting an
+  empty reverse query. Validating only returned parents misses absent new
+  parents. Deferred work alone cannot guarantee this. Design the barrier
+  and concurrent reads/writes before enabling any native reader; fall back
+  to SMW while the graph is incomplete. Do not silently drop uncertain rows.
+- Port the benchmark's deduplicated recursive CTE plus deterministic PHP
+  BFS, including cycle guards, root selection and path tie comparisons.
+- Preserve the existing page-owned HTML cache contract. Review descendant
+  render freshness separately: existing regression tests explicitly
+  prohibit reintroducing indiscriminate dependent-page semantic purges.
+- Validate on MediaWiki 1.43/PHP 8.4 with MariaDB and concurrent edits.
+  Audit all consumers, compare contemporaneous graphs and SMW queries,
+  measure end-to-end rendering/save costs and only then plan the cutover.
+
+This first increment ships MySQL/MariaDB and SQLite staging DDL. Other
+database adapters and schema-updater integration are deliberately deferred.
+No copy of the production wiki is required; CI uses synthetic fixtures.
+
+
+## Explicit audit and reconciliation
+
+`maintenance/AuditArgumentGraph.php` uses keyset batches of at most 100
+IDs. It merges the inventory of namespace-zero pages with existing state and
+edge source IDs, so a deleted or moved-out page or an orphan edge does not
+vanish from the audit. It records counts only, never titles or source text.
+It commits between batches; writes, when explicitly requested, commit per
+source to avoid retaining a batch of page locks.
+
+Options: --after, --through, --limit and --pause-ms (default 250). The start
+record contains the upper bound; progress records contain the resume cursor.
+The default audit works even if neither staging table exists. --write requires
+both preinstalled tables and only touches those tables. No schema update,
+private reparse, page edit or SMW update is initiated. No automatic deployment
+or production run is intended by this draft.
+
+A full traversal of the bounded inventory is **not** a global certification:
+new sources can appear, pages can change or move between batches, a cache can
+expire and a template or target can change after an observation. Results always
+report authoritative=false and coverage_certified=false. Cache absence, absent
+state, unverified kind and missing source are distinct. An unavailable
+projection must never be treated as an empty graph. A current public but
+unavailable source retains any old candidate rows for diagnosis.
+
+## Proposed runtime coverage gate (not implemented)
+
+Before using native parents, establish a consistent primary-DB read boundary
+for both source completeness and traversal. A left anti-join from current
+main-namespace pages to their certified state is a candidate baseline:
+check current revision, title, visibility, content model, projection format
+and expiry. In particular, a new page without state must block certification.
+A simple anti-join cannot alone check template or redirect dependencies or
+prove a nonargument classification. Measure its cost before using it on a
+render path.
+
+The faster alternative is a durable dirty marker plus an initial coverage seal.
+For this alternative, every mutation that can affect the graph must invalidate
+the seal in the same committed write boundary; an after-commit job is suitable
+for repair but cannot be the only freshness barrier. Confirm actual MW 1.43
+hook timing for save, move, delete, restore, revision visibility and import.
+A missed hook, failed worker, template change or expired candidate must leave
+the reader on the existing SMW path. A revision-only watermark is insufficient
+for moves, suppression, missing targets and dependency changes. Do not select
+an approach solely on the earlier traversal benchmark; measure the entire
+certified-read path and concurrent edit behavior first.
+
+
+## Structural coverage benchmark
+
+The diagnostic GraphCoverage class now starts from current main-namespace
+nonredirect pages and checks that every one has a current, unexpired state
+with matching page ID, revision, title, touched timestamp, language, kind and
+projection format, a present public-metadata revision and an explicit
+wikitext content model. A null content model is conservatively rejected
+until its default can be certified. Extra state for deleted, moved-out or
+redirect sources and edges without a source state have separate checks.
+The three statements are not an atomic graph read. They return only
+diagnostic gaps, never authority, and are not hooked into rendering.
+
+The synthetic CI workload uses the real MediaWiki 1.43 schema, the measured
+FR/EN source and edge counts, and arbitrary synthetic titles, history,
+dependencies and non-source distribution. It checks insertions, revision
+changes, moves, deletion visibility, content model, invalid state and expiry,
+and times complete and incomplete scans. It also compares a trial covering
+index in the disposable MariaDB database, not in the shipped schema. This
+does not measure production latency, target/dependency validation, actual
+nonargument classification, edge integrity, permission checks or a
+complete certified read. No production copy is involved.
+
+MW 1.43.12 PageUpdater.php schedules getAtomicSectionUpdate as a PRESEND
+deferred update after the primary edit transaction. PageSaveComplete runs
+inside that secondary update, after the derived data updates. It alone
+cannot invalidate a coverage seal atomically with the original edit.
+RevisionRecordInserted runs in RevisionStore during insertion, but is
+not alone proof of complete coverage of all mutations (moves, visibility,
+deletion, restore and dependency changes still matter). Avoid designing a
+fast path whose validity rests on the post-commit save hook alone.
+
+
+## Coverage decision and experimental change journal
+
+CI run 47506524288, MariaDB 11.8, 30 measured repetitions per case:
+
+| Median (ms) | FR | EN |
+| --- | ---: | ---: |
+| Full source anti-join | 66.8423 | 20.9847 |
+| All three structural checks | 113.8292 | 36.3140 |
+| Full source anti-join, trial covering index | 66.8486 | 21.0508 |
+| All three checks, trial covering index | 117.4806 | 37.1606 |
+
+These are synthetic same-scale measurements, not live render latency.
+Do not add the covering index; keep exhaustive checks for audit/recovery.
+A per-render full scan would remove the intended traversal benefit.
+
+The experimental third table wk_argument_graph_change holds a single
+generation control row (-1, empty title, zero page ID) and pending changed
+identities keyed by namespace, title and page ID. A single global record
+(-2, empty title, zero page ID) means complete revalidation. This is not a
+second copy of the graph; it coalesces outstanding work. Repeated changes
+advance the generation; renames record both names, and title reuse must
+retain both page IDs. An acknowledgement uses the exact observed generation
+and belongs in the same transaction as the successful repair. A failed
+transaction leaves the pending entry intact. A short compare-and-set
+checkpoint is possible only for the unchanged generation and empty queue;
+a checkpoint also records an expiry and contract fingerprint.
+
+The journal is dormant and not a production certificate. Its test fixture
+invokes record() explicitly in the source transaction, using real MediaWiki
+SQL and an independent MariaDB observer; this is NOT evidence that all
+MediaWiki mutations currently call it. The source and graph reader must
+eventually share a consistent primary snapshot, and checkpoint publication
+must follow actual validation, not just a drained queue. An epoch alone does
+not validate anonymous visibility, dependencies or dynamic parser inputs.
+No new runtime hooks, schema updater registration or configuration are added.
+
+Core hook audit (MediaWiki 1.43.12):
+- RevisionFromEditComplete is inside PageUpdater's main atomic section for
+  ordinary edits; PageMoveCompleting is explicitly pre-commit.
+- ArticleRevisionVisibilitySet is called by RevDelRevisionList's
+  doPostCommitUpdates, scheduled in RevDelList after the visibility changes.
+  PageSaveComplete is also deferred. These cannot be the sole invalidation
+  mechanism.
+- Import, merge, deletion/undeletion, template changes, slot changes and
+  alternative write paths require separate coverage proofs. In particular,
+  a successful journal transaction test must not be mistaken for proof of
+  hook coverage. A narrowly scoped database-side capture experiment may
+  close the atomicity gaps, but requires verification of database privileges,
+  maintenance compatibility and write costs. Do not install triggers or
+  patch MediaWiki core in production in this draft.
+
+Next: test actual mutation capture against MW operations and identify every
+uncovered path; choose a mechanism compatible with the hosting privileges.
+Keep a conservative global invalidation when the affected dependency set
+cannot be established. For efficient repairs, reverse lookup of dependency
+names and intermediate redirect names must be measured and implemented.
+
+
+## Real MediaWiki mutation-capture experiment
+
+GraphMutationCapture implements three handlers for RevisionFromEditComplete,
+PageMoveCompleting and RevisionUndeleted. They use the actual revision or
+move identity, never just a cached title lookup, and the same primary
+database connection as the core transaction. All namespaces are included
+because transclusions can originate outside the template namespace. A move
+records old and new names, including the independent new redirect ID when
+present. A restore retains both old and restored page identities if they
+differ. The journal requires an active primary transaction.
+
+The test explicitly registers these handlers in its disposable MediaWiki
+instance, then exercises PageUpdater, MovePage, DeletePage, UndeletePage and
+RevisionDeleter. It checks committed data and the invalidation generation
+before running the normal deferred updates, with an independent MariaDB
+connection where available. It intentionally includes negative controls:
+real deletion and revision metadata suppression currently lack a capture
+in these three handlers. A still-matching *synthetic* checkpoint after
+either operation demonstrates why this implementation is not sufficient
+for production. It is not a runtime reader or permission decision.
+
+No production hook registration, SQL trigger, schema updater registration,
+or new configuration is shipped by this increment. Import and history
+merge, alternative mutation paths, dependencies and consistent reading
+remain unproven. Do not remove the SMW fallback or activate a checkpoint
+on the basis of these tests alone.
+
+
+## Complementary MariaDB capture experiment
+
+Run 47578189917 confirmed all eight hook-covered operations on SQLite,
+including the two expected negative controls. Its MariaDB fixture stopped
+during the first redirect-producing move with error 1020 in core's
+ChangeTagsStore::updateTags pre-commit count update for mw-new-redirect.
+The test's bare schema omitted initial software-tag definitions; the
+fixture now pre-seeds the three redirect tags before the test transactions.
+This is a test-only fix to validate, not a production MediaWiki patch.
+
+A second disposable MariaDB run supplements the PHP hooks with two
+test-only triggers: AFTER DELETE on page (record the old identity) and
+AFTER UPDATE on revision (global revalidation if identity, visibility,
+page association or content hash changes). The generation change and the
+pending record use the same transaction as the core mutation. Tests verify
+real deletion, hiding and restoring revision metadata, plus rollback of
+a source deletion and of a visibility change. The original hook-only
+negative controls remain intact. The helper is deliberately placed in
+tests/, guarded by the randomly named disposable database and private
+socket checks; there is no deployable trigger installer.
+
+This experiment does not yet choose triggers for production. It still
+does not establish coverage for all slot/content changes, import/merge,
+dependency changes, alternate write paths or changing permissions.
+A global invalidation for revision updates is conservative and may be
+expensive to reconcile; scoped capture and costs must be measured.
+TRIGGER privileges and behavior across upgrades/restores and replication
+are deployment prerequisites, not assumptions. A trigger failure could
+block the originating edit, so availability must also be assessed before
+any decision to use this mechanism. No production schema or settings
+change, no core modification, and no trigger installation on the hosting
+server are part of this draft.
+
+
+## Import and history mutation follow-up
+
+Run 47578640356 passed the original SQLite and MariaDB hook-only fixtures,
+the two-trigger MariaDB complement, and the rollback checks. The initial
+software-tag fixture correction resolved the earlier rename failure.
+
+Core inspection at MediaWiki 1.43.12 shows an additional gap:
+ImportableOldRevisionImporter::import() calls insertRevisionOn() and only
+then updates page_latest. RevisionRecordInserted is called after
+RevisionStore's own atomic section and does not guarantee atomicity with
+the subsequent page publication, notably in maintenance processes.
+RevisionFromEditComplete is not called by this importer. A revision hook
+alone is therefore insufficient. The experiment adds page INSERT and
+UPDATE capture; UPDATE compares only the listed relevant identity,
+current revision, touched, redirect, content model and language fields
+(not link-update bookkeeping). It also adds revision DELETE capture to
+cover committed partial history removal before the page row disappears.
+
+For an existing revision's metadata or hash change without reassignment,
+the complement now records the corresponding page identity when it can
+be located, rather than always requesting global revalidation. Unknown
+page identity or revision reassignment remains a global change.
+ArticleMergeComplete is inside MergeHistory's atomic section and records
+both current names/IDs; a missing source or destination falls back to a
+global record. A real partial history merge and real no-updates imports
+into new/existing pages are exercised. Hook-only import gaps are retained
+as negative controls. The new tests also cover rollback of a current
+revision deletion before page deletion.
+
+There are now five disposable triggers in this experiment; none are
+installed or registered in production. In particular, page_touched
+changes during cache invalidation could create many extra journal
+entries, and per-revision deletion/merge could serialize on the control
+row. The overhead, batch behavior, lock ordering, privileges, and
+alternative capture designs still need evaluation. Do not equate this
+test coverage with full certification, particularly for direct
+slot/content updates, permissions/configuration and dependencies.
+
+
+## Capture redundancy and write-cost experiment
+
+Run 47579002179 passed the real no-updates imports, partial history merge,
+scoped visibility changes and partial revision deletion rollback on the
+disposable fixtures. The remaining five-trigger design is deliberately
+experimental. The three capture configurations now have functional tests:
+hooks alone (with its explicit negative controls), SQL complement plus
+hooks, and SQL alone. In SQL-only mode a history reassignment must record
+the global marker; it need not also reproduce the hook's two local keys.
+
+The MariaDB write-cost fixture measures baseline, hooks, SQL-only and hybrid
+on fresh synthetic databases with the same core schema and workload. For
+each mode it performs 80 real creations and 80 real edits (10 warmups each),
+with save-call and post-deferred-update timings, pending queue sizes and
+generation advances. This is not a full Wikidebates/SMW save benchmark.
+It also times committed SQL batches of 1,000 touched timestamps,
+link-update timestamps (negative control), and visibility changes, with
+12 measured iterations after two warmups. This deliberately distinguishes
+capture cost from the as-yet unimplemented reconciliation cost. The raw
+bulk fixture has no slot content and is never read as wiki content.
+
+A separate two-connection probe holds a write to one page open and observes
+a concurrent update of a different page. With generation-row capture those
+otherwise independent writes can contend; the probe reports readiness
+before the first commit and validates both pending identities, not actual
+site throughput. All modes include the same dormant journal table.
+The benchmark does not establish optimal concurrency, lock ordering,
+complete capture of slots/content or authorization changes, or the real
+overhead on the hosting server. No trigger installer or runtime hook is
+introduced. Use the results to decide whether redundant capture is useful,
+and whether a less contended publication protocol is needed.
+
+
+## Write results and decentralized journal trial
+
+Run 47579585220 passed all three workflows and the SQL-only mutation
+fixture. The latter covers the tested operations without redundant PHP
+capture; this is not a proof of all mutation paths.
+
+Median milliseconds, synthetic MediaWiki/MariaDB 11.8.10, PHP 8.4.28:
+
+| Mode | Create including deferred | Edit including deferred | 1000 touched | 1000 links-updated | 1000 visibility |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 8.3793 | 8.0115 | 1.5546 | 1.5486 | 1.4833 |
+| Hooks | 8.6407 | 8.6727 | 1.5764 | 1.5610 | 1.5096 |
+| SQL | 8.6495 | 8.1554 | 23.0351 | 4.3083 | 31.8216 |
+| Hybrid | 9.1704 | 8.3839 | 23.1656 | 4.3044 | 31.8805 |
+
+SQL-only and hybrid blocked a second independent page mutation during
+the held-transaction contention probe. The hook-only bulk probe does not
+exercise its control-row lock, so it is not evidence that hooked saves
+avoid contention. Ordinary save costs exclude SMW and repair costs.
+
+The next trial reuses the journal table in disposable tests, adding a
+16-byte token for each dirty identity. The SQL capture updates only that
+identity, not the global generation. A fresh UUID token prevents an old
+worker from deleting a later observation, including after the row was
+deleted/reinserted. The control generation becomes a repair epoch:
+successful token-conditional acknowledgement must share the graph repair
+transaction and advances the epoch, invalidating the old checkpoint.
+A checkpoint CAS verifies the repair epoch and an empty pending queue
+using locking current reads. A reader must use both the matching
+checkpoint and NOT EXISTS pending in a single consistent primary
+snapshot shared with graph rows. A matching checkpoint alone is unsafe.
+Even an empty queue after repair does not authorize an old checkpoint.
+
+The fixture tests rollback, visibility of the dirty veto in an independent
+connection, repeatable-read snapshot consistency, stale acknowledgements,
+ABA, repair epoch publication, and held transactions on different page
+identities. The additional dirty-sql write mode measures the same workloads.
+This is a test-only design, not a new installed table or runtime reader.
+It still serializes short repair/publication transactions and same-identity
+mutations, and a global dirty key can contend. The real repair protocol,
+source/dependency validation, lock order, fail-closed read boundary,
+non-SQL inputs and privilege/upgrade handling remain to be designed and
+tested. The synthetic checkpoint function does not validate any graph.
+
+
+## Decentralized journal decision and targeted staging
+
+Run 47580344440 passed the decentralized token and transaction tests.
+Median milliseconds (same-run synthetic comparison):
+
+| Mode | Create including deferred | Edit including deferred | 1000 touched | 1000 visibility |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 12.1001 | 12.2939 | 2.4334 | 2.3432 |
+| Central SQL | 13.6583 | 12.3871 | 71.8278 | 94.4809 |
+| Dirty SQL | 12.2383 | 13.4729 | 19.1001 | 46.8810 |
+
+The dirty SQL mode also allowed the second independent page update to
+complete before the first transaction committed. Select the decentralized
+journal as the working design; do not treat these non-randomized synthetic
+benchmarks as actual production throughput. The dirty token DDL and
+triggers are still confined to the disposable test helper.
+
+GraphRepairScope now identifies staged sources to revisit for a bounded
+journal batch. It retains old IDs and consults current names/IDs to account
+for rename, deletion and title reuse. It scans compact stored source
+dependencies and direct/redirected target observations once per batch,
+including missing names and intermediate redirect identities. It does not
+use pagelinks or templatelinks as the authoritative reverse index. The scans
+are background-only and bounded (100000 states and 250000 edge rows);
+an invalid observation, unknown/global change or scan budget requires
+full audit. No extra SQL dependency table is introduced. This is a
+candidate scope; it cannot detect dependencies that were never observed.
+
+The existing AuditArgumentGraph command accepts --pending (read-only by
+default), --pending-limit (1..500 identities, default 100) and --limit
+(maximum sources inspected, default 100 in this mode). Explicit --write
+refreshes these candidates using the existing per-source transactional
+staging service. It commits planning before inspection and each source
+before proceeding; it does not hold a batch of locks during parsing.
+It reports aggregate counts, a truncated-scope flag and any full-audit
+requirement. This mode NEVER acknowledges journal entries or publishes a
+checkpoint, even after a successful staging pass: the complete repair
+protocol, capture of all inputs and authoritative source classification
+are still missing. Repeated bounded runs may revisit the same entries.
+No automatic maintenance job, new setting or production trigger is added.
+Tests exercise real staged projections in both languages and synthetic
+missing-template, intermediate-redirect, rename, name-reuse and corrupt
+observation cases on the actual SQLite and MariaDB schemas.
