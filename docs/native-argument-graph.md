@@ -580,3 +580,47 @@ is a candidate reconciliation protocol, not an authoritative reader.
 Complete dependency/input and permissions coverage, initial/full
 validation, repair of large scopes, expiry policy, SQL privilege and
 trigger compatibility, and live consumer parity are still outstanding.
+
+
+## Bounded multi-transaction repair of large local scopes
+
+All eight workflows for 8f038a1 passed. A single atomic 25-source batch
+is suitable for ordinary edits but not for a shared template with
+thousands of dependents. GraphRepairBatch::runCampaign keeps the
+complete original local scope and exact tokens in memory, prepares at
+most 1..100 source candidates at a time (default 25), and commits each
+bounded write transaction before preparing the next. No writer lock is
+held across parsing or progress reporting. This method owns primary
+commit boundaries and must start in a dedicated maintenance process
+outside any caller transaction. A chunk budget (default 1000, max 10000)
+bounds a campaign. The previous single-batch interface remains available.
+
+Only the final transaction removes the originally observed tokens.
+Intermediate chunks deliberately leave the entire dirty subset pending,
+so they cannot open a read fence. The campaign carries forward its own
+epoch observed inside each committed write transaction, not a later
+unlocked epoch which could belong to another writer. It aborts early if
+that epoch or any observed token has changed, and the final exact token
+deletes remain the transactional guard. Newly queued unrelated entries
+are not acknowledged. An unavailable source, chunk budget, competing
+repair or interruption leaves all original tokens pending; previously
+committed candidate repairs are not rolled back. A retry plans again
+from durable journal/state, with no persisted cursor or unsafe assumption
+that an old partial scope is still valid. Repeating work on interruption
+is a deliberate tradeoff for avoiding a fourth table or resumable-plan
+schema at this stage. Large scopes may still be expensive or starve under
+frequent edits, and repair may leave earlier observations expired; no
+checkpoint is published.
+
+The real FR/EN fixtures now include a shared template used by seven
+argument pages, with actual changed serialized relation lists and
+three-source write chunks. They check a forced stop after one commit,
+durable pending work, successful replan, a replaced token between
+chunks, an intervening explicit graph writer, an unrelated new token
+that remains pending, refusal of a caller-owned transaction, and the
+global-scope fallback. SQLite and MariaDB use their existing test capture
+schemes. Unknown/global changes remain reserved for complete validation;
+the large local campaign does not silently acknowledge them. No
+automatic job, live command for acknowledgement, trigger installation,
+schema registration, runtime graph reader or production activation is
+introduced.

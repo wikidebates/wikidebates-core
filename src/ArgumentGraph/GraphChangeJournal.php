@@ -131,6 +131,31 @@ final class GraphChangeJournal {
 		return $result;
 	}
 
+	/**
+	 * Cheap nonlocking early-abort check for an observed batch. A newly
+	 * inserted unrelated identity does not invalidate this exact subset.
+	 * Final acknowledgement still MUST compare tokens in the write transaction.
+	 */
+	public static function matchesEntries( IDatabase $db, array $entries ): bool {
+		if ( !$entries || count( $entries ) > 100 ) {
+			throw new \InvalidArgumentException( 'Expected bounded nonempty dirty batch' );
+		}
+		$conditions = [];
+		foreach ( $entries as $entry ) {
+			$token = $entry['token'] ?? null;
+			if ( !is_string( $token ) || !preg_match( '/^[0-9a-f]{32}$/D', $token ) ) {
+				throw new \InvalidArgumentException( 'Invalid dirty token' );
+			}
+			$conditions[] = $db->makeList( self::identity( $entry ) + [
+				'wagc_generation' => 0, 'wagc_token' => $db->encodeBlob( hex2bin( $token ) ),
+			], IDatabase::LIST_AND );
+		}
+		$count = $db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( self::TABLE )
+			->where( $db->makeList( $conditions, IDatabase::LIST_OR ) )
+			->caller( __METHOD__ )->fetchField();
+		return (int)$count === count( $entries );
+	}
+
 	/** Conditional acknowledgement; a false return must abort the whole repair. */
 	public static function acknowledge( IDatabase $db, array $entry ): bool {
 		$key = self::identity( $entry );

@@ -205,6 +205,118 @@ same( 'reconciled-candidates', $plan['batch']->apply()['status'], 'Latest plan c
 $commit();
 same( [], Journal::pending( $db ), 'Retry drains only current tokens' );
 $commit();
+// Real shared-template fanout: bounded staging must not acknowledge the
+// template until every planned source has been repaired. This exercises
+// several independently committed chunks on both engines.
+$list = Title::newFromText( 'Template:WD repair shared list' );
+$oldList = $target->getPrefixedText() . '⟬Existing child⟬⟭';
+$newList = 'WD repair shared missing⟬Missing child⟬⟭';
+$listRevision = $save( $list, $oldList );
+$fanout = [];
+for ( $i = 0; $i < 7; $i++ ) {
+	$source = Title::newFromText( 'WD repair shared source ' . $i );
+	$rev = $save( $source, '{{' . $config['argumentTemplate'] . '|fixture={{WD repair shared list}}}}' );
+	$fanout[] = $rev->getPageId();
+	$cold( $rev->getPageId() );
+	same( 'staged', GraphStore::inspectPage( $rev->getPageId(), true, true )['write'],
+		'Initial shared projection staged' );
+	$commit();
+}
+$campaign = static fn ( int $maxChunks = 100, ?callable $progress = null ): array =>
+	GraphRepairBatch::runCampaign( 100, 3, true, $maxChunks, $progress );
+$fanoutCount = static function ( string $resolution ) use ( $db, $fanout, $commit ): int {
+	$count = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::EDGES )
+		->where( [ 'wage_parent' => $fanout, 'wage_resolution' => $resolution ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	return $count;
+};
+same( 'reconciled-candidates', $campaign()['status'], 'Drain initial shared source creations' );
+same( 7, $fanoutCount( 'argument' ), 'All seven old relations resolve' );
+$save( $list, $newList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$partial = $campaign( 1 );
+same( 'incomplete-campaign', $partial['status'], 'Chunk budget intentionally stops a large scope' );
+same( 1, $partial['committed_chunks'], 'Only one write transaction committed' );
+same( 3, $partial['processed_sources'], 'Exactly three source IDs in the first chunk' );
+same( 0, $partial['acknowledged'], 'No token removed in intermediate chunk' );
+$resolved = $fanoutCount( 'missing' );
+check( $resolved > 0 && $resolved < 7, 'Partial graph changes persist without clearing dirty work' );
+check( Journal::pending( $db ) !== [], 'Interrupted campaign remains pending' );
+$commit();
+same( 'reconciled-candidates', $campaign()['status'], 'Fresh campaign restarts from durable journal' );
+same( 7, $fanoutCount( 'missing' ), 'Every shared source now reflects changed template' );
+same( [], Journal::pending( $db ), 'Only completed campaign drains original tokens' );
+$commit();
+
+// Replacing one token between committed chunks must stop the old campaign,
+// without rolling back earlier committed repairs or erasing the new token.
+$listRevision = $save( $list, $oldList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$listIdentity = $identity( $list, $listRevision->getPageId() );
+$late = $campaign( 100, static function ( array $report ) use ( $record, $listIdentity ): void {
+	if ( $report['committed_chunks'] === 1 ) {
+		$record( [ $listIdentity ] );
+	}
+} );
+same( 'superseded-token', $late['status'], 'New dirty token stops multi-transaction repair' );
+same( 1, $late['committed_chunks'], 'Earlier transaction remains committed' );
+same( 0, $late['acknowledged'], 'Superseded campaign acknowledges nothing' );
+same( 'reconciled-candidates', $campaign()['status'], 'Newest token can be processed on retry' );
+same( 7, $fanoutCount( 'argument' ), 'All relations restored after retry' );
+
+// An unrelated graph writer invalidates the plan through the repair epoch.
+$save( $list, $newList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$competing = $campaign( 100, static function ( array $report ) use ( $parentId, $commit ): void {
+	if ( $report['committed_chunks'] === 1 ) {
+		same( 'unchanged-edges', GraphStore::inspectPage( $parentId, true, true )['write'],
+			'Competing explicit writer advances the repair epoch' );
+		$commit();
+	}
+} );
+same( 'superseded-epoch', $competing['status'], 'Campaign never adopts another writer epoch' );
+same( 0, $competing['acknowledged'], 'Competing writer cannot cause early acknowledgement' );
+same( 'reconciled-candidates', $campaign()['status'], 'Replan after competing graph write' );
+same( 7, $fanoutCount( 'missing' ), 'Latest scope reconciled' );
+
+// A newly queued unrelated source must remain pending, rather than forcing
+// an unnecessary restart or accidentally being removed by the campaign.
+$save( $list, $oldList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$unrelated = $identity( $parent, $parentId );
+$additional = $campaign( 100, static function ( array $report ) use ( $record, $unrelated ): void {
+	if ( $report['committed_chunks'] === 1 ) {
+		$record( [ $unrelated ] );
+	}
+} );
+same( 'reconciled-candidates', $additional['status'], 'Unrelated new token does not abort observed scope' );
+same( 7, $fanoutCount( 'argument' ), 'Original scope complete' );
+$remaining = Journal::pending( $db );
+same( 1, count( $remaining ), 'Only unrelated new identity remains' );
+same( $parentId, $remaining[0]['page'], 'New identity not accidentally acknowledged' );
+$commit();
+same( 'reconciled-candidates', $campaign()['status'], 'Separate campaign reconciles unrelated identity' );
+same( [], Journal::pending( $db ), 'No remaining work' );
+$commit();
+$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+try {
+	$campaign();
+	throw new RuntimeException( 'Campaign accepted an active caller transaction' );
+} catch ( LogicException $e ) {
+	check( str_contains( $e->getMessage(), 'fresh dedicated' ), 'Campaign rejects a caller-owned transaction' );
+} finally {
+	$db->cancelAtomic( __METHOD__ );
+	$commit();
+}
+
 $ambiguous = Title::newFromText( 'WD repair batch ambiguous' );
 $ambiguousRevision = $save( $ambiguous, '{{' . $config['argumentTemplate'] . '}}{{' . $config['argumentTemplate'] . '}}' );
 $cold( $ambiguousRevision->getPageId() );
@@ -215,7 +327,8 @@ $commit();
 $db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
 $commit();
 same( 'full-audit-required', $prepare()['status'], 'Global change cannot be acknowledged by targeted worker' );
+same( 'full-audit-required', $campaign()['status'], 'Large campaign also refuses unknown global scope' );
 if ( $observer !== null ) {
 	$observer->close();
 }
-echo "OK: $language {$db->getType()} real staged repair batch, atomic graph+token commit, rollback, stale token, epoch, bounded and global fallback\n";
+echo "OK: $language {$db->getType()} real staged repair batch, atomic graph+token commit, rollback, stale token, epoch, multi-chunk fanout, interrupted retry, late and unrelated tokens, bounded and global fallback\n";
