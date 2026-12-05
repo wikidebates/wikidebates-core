@@ -17,6 +17,7 @@ use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\Wikidebates\ArgumentCreation;
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Request\FauxRequest;
@@ -33,6 +34,63 @@ check( defined( 'PF_NS_FORM' ), 'Real PageForms namespace registered' );
 $factory = $services->getWikiPageFactory();
 $lookup = $services->getRevisionLookup();
 $config = AutoParentLink::supportedConfig( $language );
+
+// Escaped table openers occur in real FR argument summaries. Compare the
+// narrow byte-preserving scanner to MediaWiki's own preprocessor, not to
+// a second implementation of brace matching.
+( static function () use ( $services, $config, $language ): void {
+	$table = "{{{!}} class=\"wikitable\"\n! Heading\n{{!}}-\n{{!}} Cell\n{{!}}}\n";
+	$parser = $services->getParserFactory()->create();
+	$parser->parse( 'Fixture', Title::newFromText( 'WD escaped table fixture' ), ParserOptions::newFromAnon() );
+	$preprocessor = $parser->getPreprocessor();
+	foreach ( [ [ $table, 4, 0 ], [ '{{{!}}}', 0, 1 ] ] as [ $value, $templates, $arguments ] ) {
+		$source = '{{Argument|summary=' . $value . '|objections={{Objection|page=Child}}}}';
+		$roots = $preprocessor->preprocessToObj( $source )->getChildrenOfType( 'template' );
+		same( 1, $roots->getLength(), 'Native preprocessor recognizes one outer template' );
+		$parts = $roots->item( 0 )->getChildrenOfType( 'part' );
+		same( 2, $parts->getLength(), 'Native preprocessor keeps the relation outside the summary' );
+		$node = $parts->item( 0 )->splitArg()['value'];
+		same( $templates, $node->getChildrenOfType( 'template' )->getLength(), 'Native nested templates' );
+		same( $arguments, $node->getChildrenOfType( 'tplarg' )->getLength(), 'Native triple-brace parameters' );
+	}
+	foreach ( $config['types'] as $role => $map ) {
+		$field = $map['order'] === 'debate' ? 'introduction' : ( $language === 'fr' ? 'résumé' : 'summary' );
+		$child = '{{' . $map['template'] . '|page=Child}}';
+		$relation = $map['parameter'] . '=' . $child . "\n";
+		foreach ( [ $table, '{{{!}}}', '{{{value|fallback}}}', '<!-- {{{!}} -->' . $table,
+			'<nowiki>{{{!}}</nowiki>', '{{Wrapper|value=' . $table . '}}',
+			'{{{value|' . $table . '}}}', "{{{!}} class{{=}}wikitable\n{{!}}}\n" ] as $value ) {
+			$prefix = '{{' . $map['parentTemplate'] . "\n";
+			$summary = $field . '=' . $value . "\n";
+			$source = $prefix . '|' . $summary . '|' . $relation . '}}';
+			$expected = [ 'start' => 0, 'end' => strlen( $source ),
+				'parts' => [ $prefix, $summary, $relation ], 'name' => $map['parentTemplate'] ];
+			foreach ( [ false, true ] as $fast ) {
+				same( $expected, TemplateSyntax::parse( $source, $fast ), 'Exact table/parameter boundaries: ' . $role );
+			}
+			same( strlen( $field ), TemplateSyntax::equalsOffset( $summary ), 'Named parameter remains literal' );
+			same( [ 'Child' ], AutoParentLink::relationTargets( $source, $role, $config ), 'Obtain actual child: ' . $role );
+			$plan = AutoParentLink::planLink( $source, 'Another child', $role, $config );
+			same( 'insert', $plan['status'], 'Plan attachment after table' );
+			$block = '{{' . $map['template'] . "\n|page=Another child\n|" .
+				$config['childDisplayTitleParam'] . "=Another child\n}}";
+			same( $prefix . '|' . $summary . '|' . $map['parameter'] . '=' . $child . "\n" . $block . "\n}}",
+				$plan['text'], 'Only the relation list changes, preserving the table byte for byte' );
+		}
+		$invalid = '{{' . $map['parentTemplate'] . '|' . $map['parameter'] . '=' .
+			'{{' . $map['template'] . '|page={{{!}}}}}}}';
+		same( null, AutoParentLink::relationTargets( $invalid, $role, $config ), 'Dynamic targets remain refused' );
+		foreach ( [ '{{{{!}}', '{{{unclosed}}', '{{Wrapper|value=unfinished', '{{{value|unfinished}}' ] as $bad ) {
+			$source = '{{' . $map['parentTemplate'] . '|' . $field . '=' . $bad . '|' . $relation . '}}';
+			foreach ( [ false, true ] as $fast ) {
+				same( null, TemplateSyntax::parse( $source, $fast ), 'Other ambiguous braces remain refused' );
+			}
+		}
+	}
+	same( null, TemplateSyntax::literalTemplates( $table ), 'A table is not a literal relation list' );
+	echo "OK: escaped table opener, native preprocessor parity and byte-preserving relation edits\n";
+} )();
+
 $type = array_key_first( $config['types'] );
 $template = $config['argumentTemplate'];
 $field = $config['orderArgument'][1];

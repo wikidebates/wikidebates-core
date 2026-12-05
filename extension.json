@@ -773,33 +773,37 @@
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
+		"WikidebatesNativeSearchMode": {
+			"value": "native",
+			"description": "Search preset: native (default), hybrid, indexing (requires prepared mapping), full (requires audited coverage). Explicit legacy flags override the preset. The semantic socket remains separately configured."
+		},
 		"WikidebatesNativeSearchTypeFiltersEnabled": {
-			"value": false,
-			"description": "Enable the optional native Special:Search type filter adapter after verifying complete CirrusSearch index coverage. Requires the index flag and the explicitly configured alternative backend."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for filters; null uses the mode. Enable only after verifying complete CirrusSearch index coverage."
 		},
 		"WikidebatesNativeSearchTypeIndexEnabled": {
-			"value": false,
-			"description": "Prepare the Wikidebates page type field in CirrusSearch. Disabled until an explicit index migration; does not enable filters or change search ranking."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for indexing; null uses the mode. Prepare the mapping before enabling."
 		},
 		"WikidebatesNativeSearchArgumentRankingV2Enabled": {
-			"value": false,
-			"description": "Select the evaluated V2 grouped first-page search, including verified argument completion without the V1 parent bonus, deferred debate relaxation when semantic retrieval succeeds, and strict debate prefix rescue. Independent of semantic service availability; disabled by default."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for V2 ranking; null uses the mode."
 		},
 		"WikidebatesNativeSearchSemanticArgumentsEnabled": {
-			"value": false,
-			"description": "Enrich the optional grouped full-search arguments using the existing title-vector index and bounded direct-debate context. Does not change duplicate detection."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for semantic argument enrichment; null uses the mode."
 		},
 		"WikidebatesNativeSearchSemanticDebatesEnabled": {
-			"value": false,
-			"description": "Enrich the optional grouped full-search debate selection through the existing private semantic socket. Off by default; no effect on completion or duplicate suggestions."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for semantic debate enrichment; null uses the mode."
 		},
 		"WikidebatesNativeSearchResultsEnabled": {
-			"value": false,
-			"description": "Show an optional grouped selection on the first ordinary Special:Search page. Native results, pagination and duplicate detection remain unchanged."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for the supplementary first-page panel; null uses the mode."
 		},
 		"WikidebatesNativeSearchEnabled": {
-			"value": false,
-			"description": "Enable the optional grouped autocomplete API. Native search and duplicate detection are unchanged."
+			"value": null,
+			"description": "Legacy explicit override of NativeSearchMode for grouped autocomplete; null uses the mode."
 		},
 		"WikidebatesSemanticSearchSocket": {
 			"value": false,
