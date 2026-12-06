@@ -1255,3 +1255,55 @@ multiple indexed queries may cost more than a CTE on long thin paths.
 Keep the CTE for full traversals/breadcrumbs, and choose a reachability
 strategy only after representative measurements. No new index,
 configuration, table, runtime cycle guard or deployment.
+
+
+## Forced private projection for verification and rebuild preparation
+
+Workflow 47676514666 passed the adaptive reachability fixtures on
+SQLite and MariaDB: per adapter 96 exact and 288 bounded comparisons,
+including 94 unavailable bounded results, with no incorrect
+determinate result. On the synthetic 601-node star, median gated
+full-down vs adaptive milliseconds were 2.5147/0.2598 (FR) and
+2.5999/0.2625 (EN) for disjoint endpoints, and 2.4555/0.2637
+(FR), 2.6401/0.2701 (EN) for an actual leaf. The four-node chain
+favored the CTE (0.1968/0.5554 FR; 0.1972/0.5706 EN). These are
+SQL/PHP experiments at representative table cardinalities, not a
+real-graph or HTTP benchmark. Preserve both algorithms.
+
+The cache-first candidate inspector previously accepted a usable
+ParserCache hit even with parseMissing enabled. That is useful for
+low-cost staging but cannot independently test a structurally
+consistent cache-derived omission. GraphCandidate::inspect and the
+existing GraphStore prepare/inspect boundary now allow an explicit
+private projection even if ParserCache would have supplied a
+candidate. The default and parseMissing fallback are unchanged.
+No ParserCache lookup/deletion/publication is performed by this
+explicit private path; other installed parser hooks can still run.
+
+AuditArgumentGraph --fresh-projection uses this mode, with the
+existing explicit 1..500 page bound, resume cursor, report totals
+and optional candidate write. It is mutually exclusive with
+--parse-missing and does not change --verify-stored or model-only
+audits. The default remains read-only. Report headers distinguish
+forced projection from fallback. Neither targeted nor inventory
+mode acknowledges dirty entries or publishes a checkpoint.
+
+The bilingual adapter fixture seeds a real current ParserCache
+entry with actual source/dependency metadata but missing native
+relations, stages it, and shows that a cache-first audit agrees
+with the wrong SQL rows. The forced projection recovers the actual
+ordered relations and detects the mismatch without changing either
+store. An explicit fresh write repairs only staged SQL. Also seed
+a false cached positive on an ordinary article and recover its
+actual private negative classification. This exercises the
+existing real MW parser and graph comparison rather than building
+another extractor. These are deliberately injected cache errors,
+not evidence that current production ParserCache is corrupted.
+
+This mode bypasses only ParserCache, not revision/slot/blob,
+template-content, WAN or process caches. It is NOT sufficient
+recovery from arbitrary in-place immutable-input changes. The
+global quarantine marker must remain until an independently
+established content/cache boundary, exhaustive rebuild, validation
+and mutation fence are available. No change to public rendering,
+SMW integration, graph authority, schema or runtime configuration.

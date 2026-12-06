@@ -98,6 +98,49 @@ foreach ( $before as $table => $count ) {
 same( 'staged', GraphStore::inspectPage( $id, true, true )['write'], 'Explicit cold stage succeeds' );
 $commit();
 
+// A current ParserCache entry can have correct source/dependency metadata
+// yet omit a native relation. Seed a deliberately incorrect projection
+// with genuine parse metadata; the normal cache-first path accepts it.
+// This fixture writes ParserCache explicitly, not the audit method.
+$seedWrongCache = static function ( Title $title, RevisionRecord $revision, string $text, array $projection )
+	use ( $services, $cache, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $revision->getPageId(), IDBAccessObject::READ_LATEST );
+	$options = ParserOptions::newFromAnon();
+	$options->setRenderReason( 'wikidebates-argument-map' );
+	$output = ArgumentMapProjection::parse( $text, $title, $revision->getId(), $options );
+	$output->setExtensionData( ArgumentMapProjection::DATA_KEY, [ 'status' => 'candidate', 'data' => $projection ] );
+	$cache->save( $output, $page, $options );
+	$commit();
+	$hit = $cache->get( $page, $options );
+	check( $hit && ArgumentMapProjection::fromOutput( $hit )['data'] === $projection,
+		'Fixture really installed incorrect current cache entry' );
+};
+$wrong = ArgumentMapProjection::compact( 'argument', $language, [], [] );
+$seedWrongCache( $subject, $revision, $source, $wrong );
+$cached = GraphStore::inspectPage( $id, true, true );
+same( 'parser-cache', $cached['origin'], 'Cache-first mode accepts current cached observation' );
+same( 0, $cached['edges'], 'Incorrect cached projection omits both actual relations' );
+same( 'staged', $cached['write'], 'Fixture simulates staging from a misleading cache entry' );
+$commit();
+same( 'matching-candidate', GraphStore::inspectPage( $id )['storage_before'], 'Cache-backed audit agrees with wrong stored rows' );
+$forced = GraphStore::inspectPage( $id, false, false, true );
+same( 'private-projection', $forced['origin'], 'Explicit private mode bypasses a usable cache hit' );
+same( 'candidate', $forced['status'], 'Actual relation projection reconstructed' );
+same( 2, $forced['edges'], 'Both actual occurrences recovered' );
+same( 'changed-edges', $forced['storage_before'], 'Fresh audit detects internally coherent missing relations' );
+same( 'not-requested', $forced['write'], 'Fresh audit is read-only unless explicitly asked to write' );
+$commit();
+same( 0, GraphStore::inspectPage( $id )['edges'], 'Fresh audit does not replace ParserCache' );
+same( 'matching-candidate', GraphStore::inspectPage( $id )['storage_before'], 'Fresh audit did not repair SQL implicitly' );
+$repaired = GraphStore::inspectPage( $id, true, false, true );
+same( 'staged', $repaired['write'], 'Explicit fresh staging repairs wrong stored edges' );
+$commit();
+same( 'matching-candidate', GraphStore::inspectPage( $id, false, false, true )['storage_before'],
+	'Fresh independent observation agrees after explicit repair' );
+same( 0, GraphStore::inspectPage( $id )['edges'], 'Fresh repair leaves wrong shared cache intact too' );
+$cache->deleteOptionsKey( $page );
+$commit();
+
 $save( $list, 'WD cold graph missing⟬New list⟬⟭' );
 check( !$candidate->sourceStillCurrent(), 'Old private observation invalidated by list dependency edit' );
 $fresh = GraphStore::inspectPage( $id, true, true );
@@ -131,6 +174,21 @@ foreach ( $cases as $name => [ $text, $expected ] ) {
 		same( [], $negative->edges, 'Negative observation has no edges' );
 		same( 'unavailable', GraphTraversal::walk( $db, $rev->getPageId() )['status'],
 			'Negative observation cannot be traversed as an argument' );
+		if ( $name === 'plain' ) {
+			// A false positive in ParserCache must not obscure a real
+			// negative observation when the fresh mode is requested.
+			$seedWrongCache( $title, $rev, $text, $wrong );
+			$positive = GraphStore::inspectPage( $rev->getPageId(), true, true );
+			same( 'candidate', $positive['status'], 'Misleading positive cache accepted by cache-first mode' );
+			$commit();
+			$forcedNegative = GraphStore::inspectPage( $rev->getPageId(), true, false, true );
+			same( 'private-projection', $forcedNegative['origin'], 'Fresh negative bypassed cache' );
+			same( GraphCandidate::NO_CALL_STATUS, $forcedNegative['status'], 'Actual nonargument recovered' );
+			same( 'unchanged-edges', $forcedNegative['write'], 'Empty edges retained but classification corrected' );
+			$commit();
+			same( 'matching-candidate', GraphStore::inspectPage( $rev->getPageId(), false, false, true )['storage_before'],
+				'Fresh negative state verified after repair' );
+		}
 		if ( $name === 'plain-transclusion' ) {
 			$negativeDependency = $negative;
 			$negativeId = $rev->getPageId();

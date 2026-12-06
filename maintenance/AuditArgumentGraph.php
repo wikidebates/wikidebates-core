@@ -17,6 +17,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
+		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache; requires explicit --limit <= 500. Does not bypass immutable-content caches or certify coverage.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
@@ -38,7 +39,7 @@ class AuditArgumentGraph extends Maintenance {
 			$this->fatalError( '--literal-evidence requires --verify-stored.' );
 		}
 		if ( $this->hasOption( 'verify-model-contract' ) ) {
-			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through', 'limit', 'verify-stored' ] as $conflict ) {
+			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit', 'after', 'through', 'limit', 'verify-stored' ] as $conflict ) {
 				if ( $this->hasOption( $conflict ) ) {
 					$this->fatalError( '--verify-model-contract cannot be combined with --' . $conflict );
 				}
@@ -49,7 +50,7 @@ class AuditArgumentGraph extends Maintenance {
 			return;
 		}
 		if ( $this->hasOption( 'verify-stored' ) ) {
-			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
+			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
 				if ( $this->hasOption( $conflict ) ) {
 					$this->fatalError( '--verify-stored cannot be combined with --' . $conflict );
 				}
@@ -74,11 +75,16 @@ class AuditArgumentGraph extends Maintenance {
 		$write = $this->hasOption( 'write' );
 		$installed = GraphStore::available( $db );
 		$parseMissing = $this->hasOption( 'parse-missing' );
-		if ( $parseMissing && ( !$this->hasOption( 'limit' ) || $this->number( 'limit', 0 ) > 500 ) ) {
-			$this->fatalError( '--parse-missing requires an explicit --limit between 1 and 500.' );
+		$freshProjection = $this->hasOption( 'fresh-projection' );
+		if ( $parseMissing && $freshProjection ) {
+			$this->fatalError( 'Choose either --parse-missing or --fresh-projection.' );
+		}
+		if ( ( $parseMissing || $freshProjection ) &&
+			( !$this->hasOption( 'limit' ) || $this->number( 'limit', 0 ) < 1 || $this->number( 'limit', 0 ) > 500 ) ) {
+			$this->fatalError( 'Private projection requires an explicit --limit between 1 and 500.' );
 		}
 		if ( $this->hasOption( 'pending' ) ) {
-			$this->inspectPending( $installed, $write, $language, $parseMissing );
+			$this->inspectPending( $installed, $write, $language, $parseMissing, $freshProjection );
 			return;
 		}
 		if ( $this->hasOption( 'pending-limit' ) ) {
@@ -104,7 +110,7 @@ class AuditArgumentGraph extends Maintenance {
 		$header = [
 			'language' => $language, 'mode' => $write ? 'write-candidates' : 'audit',
 			'installed' => $installed, 'start_after' => $initialAfter, 'through' => $through,
-			'parse_missing' => $parseMissing,
+			'parse_missing' => $parseMissing, 'fresh_projection' => $freshProjection,
 			'authoritative' => false,
 		];
 		$this->emit( [ 'event' => 'start' ] + $header );
@@ -117,7 +123,7 @@ class AuditArgumentGraph extends Maintenance {
 				break;
 			}
 			foreach ( $ids as $id ) {
-				$result = GraphStore::inspectPage( $id, $write, $parseMissing );
+				$result = GraphStore::inspectPage( $id, $write, $parseMissing, $freshProjection );
 				$totals['scanned']++;
 				$totals['edges'] += $result['edges'];
 				foreach ( [ 'status', 'origin', 'storage_before', 'write' ] as $key ) {
@@ -151,7 +157,8 @@ class AuditArgumentGraph extends Maintenance {
 
 
 	/** Plan and optionally refresh a bounded set without draining the journal. */
-	private function inspectPending( bool $installed, bool $write, string $language, bool $parseMissing ): void {
+	private function inspectPending( bool $installed, bool $write, string $language, bool $parseMissing,
+		bool $freshProjection ): void {
 		$services = MediaWikiServices::getInstance();
 		$db = GraphStore::database();
 		$limit = $this->number( 'pending-limit', 100 );
@@ -171,7 +178,7 @@ class AuditArgumentGraph extends Maintenance {
 		$header = [
 			'language' => $language, 'mode' => $write ? 'targeted-stage' : 'targeted-audit',
 			'journal_entries_observed' => count( $changes ), 'scope' => $plan['mode'],
-			'parse_missing' => $parseMissing,
+			'parse_missing' => $parseMissing, 'fresh_projection' => $freshProjection,
 			'reason' => $plan['reason'], 'planned_sources' => count( $plan['sources'] ),
 			'planning_scan' => $plan['scanned'], 'journal_acknowledged' => 0,
 			'coverage_certified' => false,
@@ -183,7 +190,7 @@ class AuditArgumentGraph extends Maintenance {
 		}
 		$totals = [ 'processed' => 0, 'status' => [], 'origin' => [], 'write' => [], 'reasons' => [] ];
 		foreach ( array_slice( $plan['sources'], 0, $sourceLimit, true ) as $id => $reasons ) {
-			$result = GraphStore::inspectPage( $id, $write, $parseMissing );
+			$result = GraphStore::inspectPage( $id, $write, $parseMissing, $freshProjection );
 			$totals['processed']++;
 			foreach ( [ 'status', 'origin', 'write' ] as $key ) {
 				$value = $result[$key];

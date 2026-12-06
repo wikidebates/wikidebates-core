@@ -146,7 +146,7 @@ final class GraphStore {
 	 * Prepare a candidate before acquiring graph writer locks. Used by the
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
-	public static function preparePage( int $id, bool $parseMissing = false ): array {
+	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -165,7 +165,8 @@ final class GraphStore {
 		$candidate = null;
 		$origin = 'none';
 		if ( $status === 'inspect' ) {
-			$inspection = GraphCandidate::inspect( Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing );
+			$inspection = GraphCandidate::inspect(
+				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;
@@ -199,13 +200,14 @@ final class GraphStore {
 	}
 
 	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
-	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false ): array {
+	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false,
+		bool $forcePrivate = false ): array {
 		$db = self::database();
 		$installed = self::available( $db );
 		if ( $write && !$installed ) {
 			throw new \RuntimeException( 'Staging tables not installed' );
 		}
-		$prepared = self::preparePage( $id, $parseMissing );
+		$prepared = self::preparePage( $id, $parseMissing, $forcePrivate );
 		$status = $prepared['status'];
 		$origin = $prepared['origin'];
 		$candidate = $prepared['candidate'];

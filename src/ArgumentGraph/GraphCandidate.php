@@ -94,10 +94,12 @@ final class GraphCandidate {
 
 	/**
 	 * Cache-only by default. Explicit maintenance can opt into a private
-	 * projection parse; never publish its ParserOutput or invoke a full
-	 * native renderer here. Other installed parser hooks still run normally.
+	 * projection parse; forcePrivate explicitly skips even a usable
+	 * ParserCache entry. Neither mode publishes its ParserOutput or invokes
+	 * a full native renderer here. Other installed parser hooks still run
+	 * normally. This does NOT bypass revision/blob/template caches.
 	 */
-	public static function inspect( Title $title, bool $parseMissing = false ): array {
+	public static function inspect( Title $title, bool $parseMissing = false, bool $forcePrivate = false ): array {
 		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
 			$title->getFragment() !== '' || !$title->canExist() ) {
 			return [ 'status' => 'invalid-title' ];
@@ -126,14 +128,16 @@ final class GraphCandidate {
 		// wrappers before accepting a cached candidate. This lexical check
 		// is not a proof about arbitrary nested or dynamic calls.
 		$nativeRoots = self::directNativeRoots( $content->getText(), $config );
-		$options = ParserOptions::newFromAnon();
-		$options->setRenderReason( 'wikidebates-argument-map' );
-		$output = $services->getParserCache()->get( $page, $options );
-		$result = $nativeRoots > 1 ?
-			[ 'status' => 'ambiguous-source', 'origin' => 'parser-cache' ] :
-			self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
-		if ( !$parseMissing || $result['status'] === 'candidate' ) {
-			return $result;
+		if ( !$forcePrivate ) {
+			$options = ParserOptions::newFromAnon();
+			$options->setRenderReason( 'wikidebates-argument-map' );
+			$output = $services->getParserCache()->get( $page, $options );
+			$result = $nativeRoots > 1 ?
+				[ 'status' => 'ambiguous-source', 'origin' => 'parser-cache' ] :
+				self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
+			if ( !$parseMissing || $result['status'] === 'candidate' ) {
+				return $result;
+			}
 		}
 
 		// Avoid parsing a stale or newly hidden source. Use fresh anonymous
