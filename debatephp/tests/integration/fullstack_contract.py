@@ -69,25 +69,39 @@ def own_form_id(url, page_id):
 
 def html_contract(html, page_id):
 	events = []
+	source = html_key(html)
+	# MediaWiki generates the heading anchor and its TOC target from the
+	# renamed text. Only these exact, related DOM events may be projected.
+	has_assessment = any(e[0] == 'open' and e[1] == 'h2' and
+		'wk-icon-selfeval' in (dict(e[2]).get('class') or '').split() for e in source)
 	assessment_heading = False
-	for event in html_key(html):
+	assessment_toc_link = False
+	assessment_toc_text = False
+	for event in source:
 		if event[0] == 'open':
-			if event[1] == 'h2':
-				assessment_heading = 'wk-icon-selfeval' in (dict(event[2]).get('class') or '').split()
+			tag, attrs = event[1:]
+			classes = (dict(attrs).get('class') or '').split()
+			if tag == 'h2':
+				assessment_heading = 'wk-icon-selfeval' in classes
+			if assessment_heading and tag == 'span' and 'mw-headline' in classes:
+				attrs = [(k, 'Testez-vous' if k == 'id' and v == 'Situez-vous' else v) for k, v in attrs]
+			if has_assessment and tag == 'a' and dict(attrs).get('href') == '#Situez-vous':
+				assessment_toc_link = True
+				attrs = [(k, '#Testez-vous' if k == 'href' else v) for k, v in attrs]
+			if assessment_toc_link and tag == 'span' and 'toctext' in classes:
+				assessment_toc_text = True
+			attrs = [(k, own_form_id(v, page_id) if k in ('href', 'data-href') else v) for k, v in attrs]
+			event = ('open', tag, attrs)
 		elif event == ('close', 'h2'):
 			assessment_heading = False
-		elif assessment_heading and event[0] == 'text':
+		elif event == ('close', 'a'):
+			assessment_toc_link = assessment_toc_text = False
+		elif (assessment_heading or assessment_toc_text) and event[0] == 'text':
 			label = event[1].strip()
 			if label == 'Testez-vous':
 				raise ValueError('Obsolete French assessment heading')
 			if label == 'Situez-vous':
-				# Expected-only projection inside the actual assessment heading.
-				# All DOM structure and all other text stay under the old hashes.
 				event = ('text', event[1].replace('Situez-vous', 'Testez-vous', 1))
-		if event[0] == 'open':
-			tag, attrs = event[1:]
-			attrs = [(k, own_form_id(v, page_id) if k in ('href', 'data-href') else v) for k, v in attrs]
-			event = ('open', tag, attrs)
 		events.append(event)
 	return events
 
@@ -257,6 +271,10 @@ def self_test():
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
 	assert html_contract('<h2 class="wk-icon-selfeval"><span>Situez-vous</span></h2>',31) == html_key('<h2 class="wk-icon-selfeval"><span>Testez-vous</span></h2>')
 	assert html_contract('<h2>Situez-vous</h2><p>Situez-vous</p>',31) == html_key('<h2>Situez-vous</h2><p>Situez-vous</p>')
+	section = '<a href="#Situez-vous"><span class="toctext">Situez-vous</span></a><h2 class="wk-icon-selfeval"><span class="mw-headline" id="Situez-vous">Situez-vous</span></h2>'
+	assert html_contract(section,31) == html_key(section.replace('Situez-vous','Testez-vous'))
+	link = '<a href="#Situez-vous">Situez-vous</a>'
+	assert html_contract(link,31) == html_key(link)
 	try:
 		html_contract('<h2 class="wk-icon-selfeval">Testez-vous</h2>',31)
 	except ValueError:

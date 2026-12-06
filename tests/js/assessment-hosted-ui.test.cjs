@@ -60,7 +60,7 @@ for(const skin of ['vector-2022','minerva']){
         const data={origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fictitious debate'};
         const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,window.mw);
         const opener=block.querySelector('button');
-        assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(requests.length,0);
+        assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
         async function open(){
@@ -130,7 +130,7 @@ for(const skin of ['vector-2022','minerva']){
             assert.ok(panel(),'Click inside must not close');
             panel().click();
         }else window.Wikidebates.wkCloseReadingMode();
-        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');
+        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
         await open();
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         btn(player.next).click();

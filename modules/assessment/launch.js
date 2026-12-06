@@ -30,7 +30,7 @@ function attach(root,env,m,player,reader,mw){
     arrow.className='wk-btn__icon';arrow.setAttribute('aria-hidden','true');
     caption.className='wk-btn__label';
     toggle.append(arrow,caption);
-    toggle.type='button';toggle.classList.add('cdx-button','wk-assessment-start');toggle.setAttribute('aria-expanded','false');
+    toggle.type='button';toggle.classList.add('cdx-button','wk-assessment-start');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label',label);
     status.setAttribute('role','status');host.className='wk-assessment-host';
     old.replaceWith(toggle,status);
     block.classList.add('wk-debate-assessment-launch');mounted.add(heading);
@@ -67,6 +67,7 @@ function attach(root,env,m,player,reader,mw){
                     if(controller)controller.suspend();
                     toggle.setAttribute('aria-expanded','false');
                     caption.textContent=controller?m.resume:label;
+                    toggle.setAttribute('aria-label',caption.textContent);
                 }
             });
             if(!ok)throw new Error('Unable to open activity');
