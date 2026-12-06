@@ -63,7 +63,8 @@ final class GraphRepairBatch {
 		foreach ( $ids as $id ) {
 			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate );
 			if ( !GraphStore::actionable( $source ) ) {
-				return [ 'status' => 'unavailable-source', 'reason' => $source['status'] ];
+				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
+					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
 			}
 			$prepared[] = $source;
 		}

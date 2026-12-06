@@ -168,6 +168,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 	}
 
 	private function runtimePreflight( string $language ): array {
+		if ( MediaWikiServices::getInstance()->getMainConfig()->get( 'EnableParserLimitReporting' ) !== true ) {
+			throw new RuntimeException( 'Private projection requires EnableParserLimitReporting=true before installation' );
+		}
 		$runtime = GraphValidationContext::runtime();
 		$models = GraphLiteralEvidence::inspectModels( $language );
 		if ( $runtime['status'] !== 'runtime-observed' || $models['status'] !== 'compatible-models' ) {
@@ -234,6 +237,11 @@ class RunArgumentGraphCampaign extends Maintenance {
 						$source = GraphStore::preparePage( $id, false, true );
 						$this->commit();
 						if ( !GraphStore::actionable( $source ) && $source['status'] !== 'changed-observation' ) {
+							// Export only the fixed diagnostic codes, never titles or source text.
+							$this->emit( 'rebuild-source-unavailable', [
+								'source_id' => $id, 'status' => $source['status'],
+								'parser_limit_issues' => $source['parser_limit_issues'] ?? [],
+							] );
 							throw new RuntimeException( 'Unresolved reconstruction source ' . $id . ': ' . $source['status'] );
 						}
 						$this->installation->assertLock();

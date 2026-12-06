@@ -24,7 +24,11 @@ $wdGraphReturnedSettings = require $wdGraphBaseSettings;
 if ( defined( 'MW_SETUP_CALLBACK' ) ) {
 	throw new RuntimeException( 'Base settings already define MW_SETUP_CALLBACK; use an explicitly reviewed private config' );
 }
-function wdGraphReplaceManifest(): void {
+function wdGraphReplaceManifest( $settings ): void {
+	// The hosting farm disables limit reports for web requests. Private
+	// projections require all five counters, without raising any limit.
+	// Apply after the ordinary/farm settings, before parser initialization.
+	$settings->overrideConfigValue( 'EnableParserLimitReporting', true );
 	$registry = ExtensionRegistry::getInstance();
 	$queue = array_keys( $registry->getQueue() );
 	$manifest = realpath( dirname( __DIR__ ) . '/extension.json' );
