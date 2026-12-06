@@ -2314,3 +2314,71 @@ aggregate. Do not relax GraphSnapshot, context validation, staged
 evidence or any future certificate contract. This is diagnostic
 compatibility, not a deployment attestation or proof of parser
 semantics. The real hosting versions still need to be observed.
+
+
+### Real lexical inventory and exceptional-source review (2026-12-06)
+
+All eight workflows for e249868 and 4d00558 passed, including
+the native graph integration run 47693330815. The detached
+inventory and bounded review collected in
+wd-graph-syntax-review.F2oGZCPp.zip independently report:
+
+| | FR | EN |
+| --- | ---: | ---: |
+| Main namespace pages | 29207 | 8655 |
+| Main redirects | 4889 | 409 |
+| Main nonredirect sources | 24318 | 8246 |
+| Recognized literal relation shape | 24301 | 8242 |
+| Unclassified root | 17 | 4 |
+| Recognized root with unwitnessed relation shape | 0 | 0 |
+| Template nonredirect sources | 68 | 39 |
+| Template redirects | 7 | 8 |
+
+Both inventories exhausted their reported bounds (39052 / 10437),
+all 143 collected source SHA-256 digests match, all five installed
+runtime source digests agree between languages, and all 12 model
+identity/revision/digest observations match the corresponding
+collected sources. Both six-model contracts are compatible. In
+each wiki only the two expected direct native renderer wrappers
+contain a literal #argument or #debate invocation in the collected
+template namespace. The four relation serializers have no
+conditional forwarding. No recognized main relation field contains
+a detected function, magic variable or extension tag; the only
+observed marker there is ordinary brace syntax.
+
+The two FR unclassified native wrappers contain duplicate,
+byte-identical nonrelation parameters: page 27964 revision 253591
+has six introduction blocks, and page 34883 revision 263609 has
+two interlanguage blocks. An offline removal of earlier identical
+blocks leaves the last block and every other byte unchanged.
+This removes five / one duplicates, 11130 / 139 bytes respectively,
+and retains all 20 debate relation occurrences / the argument's
+empty relation lists. Neither page has been edited. Preserve the
+strict duplicate-parameter refusal rather than complicating the
+literal witness. Tests now exercise these two structural cases
+with synthetic contents before and after the proposed cleanup.
+The other 15 FR / 4 EN unclassified sources are legacy/plain,
+empty or auxiliary pages, including one English Debate wrapper
+on FR and four old English text debates using Argument for /
+Argument against / Objection markers rather than the native
+Debate wrapper. The English aliases redirect to the local
+serializers. They are NOT automatically certified negatives.
+Their actual private parse and exact dependency identities
+must still be checked. The earlier 15 / 4 no-native-call counts
+match these cardinalities, not necessarily their identities or
+revisions.
+
+Do not build an arbitrary function-hook interceptor solely for
+this corpus: prioritize the narrow, independently reviewed
+literal source/model contract, real render/private parse parity
+and explicit refusal for unknown sources. Other fields can
+contain markup, magic variables and transclusions, and the
+template namespace includes semantic queries and dynamic
+auxiliary models. Lexical absence in a relation field does not
+prove absence of arbitrary execution, dependency side effects
+or mutation of ParserOutput; missing titles, other namespaces,
+permissions, external inputs and runtime changes remain
+separate obligations. The review was not a stable whole-wiki
+transaction, SQL byte witness or final certificate. No source
+changes, new tables/triggers/configuration, activation or #310
+change.

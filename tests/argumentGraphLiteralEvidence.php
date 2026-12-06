@@ -122,3 +122,21 @@ same( null, $variant->invoke( null, 'src/TemplateSyntax.php', $hash, str_repeat(
 same( null, $variant->invoke( null, 'src/TemplateSyntax.php', false, $reviewed ), 'Missing checkout file refused' );
 same( null, $variant->invoke( null, 'src/TemplateSyntax.php', $hash, false ), 'Unreadable installed file refused' );
 echo "OK: exact diagnostic source binding, path-specific reviewed variant and unknown version refusal\n";
+
+
+// Actual corpus exception shapes: identical duplicate nonrelation fields
+// must not be silently accepted by the independent literal witness.
+$intro = '|introduction={{Sous-partie|titre=Definition|contenu=Example}}';
+$lists = '|arguments-pour={{Argument pour|page=Target A}}|arguments-contre={{Argument contre|page=Target B}}';
+same( null, Literal::project( '{{Débat' . str_repeat( $intro, 6 ) . $lists . '}}', 'fr' ),
+	'Even identical repeated introduction fields are ambiguous' );
+$clean = Literal::project( '{{Débat' . $intro . $lists . '}}', 'fr' );
+same( [ 'Target A' ], array_column( $clean['left'], 'page' ), 'Single introduction leaves pro relation' );
+same( [ 'Target B' ], array_column( $clean['right'], 'page' ), 'Single introduction leaves con relation' );
+$interlanguage = '|interlangue={{Lien interlangue|langue=en|page=Example}}';
+same( null, Literal::project( '{{Argument' . $interlanguage . $interlanguage . '}}', 'fr' ),
+	'Even identical repeated interlanguage fields are ambiguous' );
+$clean = Literal::project( '{{Argument' . $interlanguage . '}}', 'fr' );
+same( [], $clean['left'], 'Single interlanguage field leaves empty justifications' );
+same( [], $clean['right'], 'Single interlanguage field leaves empty objections' );
+echo "OK: duplicate nonrelation fields remain refused; cleaned source shapes retain relation lists\n";
