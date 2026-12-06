@@ -27,7 +27,7 @@
 				},
 				{
 					"name": "Lint and test lexical audit",
-					"run": "php -l maintenance/AuditRetiringSemanticProperties.php\nphp -l maintenance/RetiringSemanticPropertySignals.php\nphp tests/retiringSemanticPropertySignals.php"
+					"run": "php -l maintenance/AuditRetiringSemanticProperties.php\nphp -l maintenance/RetiringSemanticPropertySignals.php\nphp tests/retiringSemanticPropertySignals.php\nphp -l maintenance/ReviewRetiringSemanticProperties.php"
 				},
 				{
 					"name": "Find direct source references in current extension",
