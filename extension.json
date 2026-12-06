@@ -917,12 +917,6 @@
 			],
 			"codexStyleOnly": true
 		},
-		"ext.wikidebates.assessment.advice.icon": {
-			"class": "MediaWiki\\ResourceLoader\\OOUIIconPackModule",
-			"icons": [
-				"lightbulb"
-			]
-		},
 		"ext.wikidebates.assessment.launch": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"packageFiles": [
@@ -1020,8 +1014,7 @@
 				"ext.wikidebates.assessment.model",
 				"ext.wikidebates.assessment.backup",
 				"ext.wikidebates.assessment.player",
-				"ext.wikidebates.assessment.button.styles",
-				"ext.wikidebates.assessment.advice.icon"
+				"ext.wikidebates.assessment.button.styles"
 			]
 		}
 	},

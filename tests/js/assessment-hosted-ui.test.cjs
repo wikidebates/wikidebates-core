@@ -47,7 +47,7 @@ for(const skin of ['vector-2022','minerva']){
         run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
         run('modules/features/view.ns0.js');
         const launch=load('launch.js'),reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Error',retry:'Retry',open:'Open',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
-        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error'};
+        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error',adviceIconUrl:'/wiki/Special:FilePath/Conseil.svg'};
         const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/en.json'),'utf8'));
         const player={};
         for(const [key,value] of Object.entries(catalog)){
@@ -74,13 +74,21 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
-        const icon=panel().querySelector('.wk-assessment-advice-icon.oo-ui-icon-lightbulb');
+        const icon=panel().querySelector('img.wk-assessment-advice-icon.nomobile');
         assert.equal(icon.getAttribute('aria-hidden'),'true');
+        assert.equal(icon.getAttribute('src'),m.adviceIconUrl);
+        assert.equal(icon.alt,'');assert.equal(icon.width,45);
+        const argumentTitle=panel().querySelector('.wk-assessment-argument-title');
+        assert.equal(argumentTitle.textContent,'Fixture A');
+        assert.equal(argumentTitle.querySelector('a'),null);
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
         assert.ok(btn(player.reset).hidden);
-        assert.ok(panel().querySelector('.wk-assessment-privacy').textContent.includes('Prompt'));
+        assert.ok(block.textContent.includes(player.local));
+        assert.ok(!panel().textContent.includes(player.local));
+        assert.ok(!panel().textContent.includes('Prompt'));
+        assert.ok(!panel().textContent.includes(player.progress));
         assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum represents/);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button.cdx-button--size-large.cdx-button--action-progressive').length,9);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button--weight-primary').length,9);

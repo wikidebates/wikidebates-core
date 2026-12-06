@@ -55,8 +55,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     };
     const choice=hosted?buttonChoices:labelSelect;
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
-    const title=el('h2',data.title),notice=el('p',hosted?(displayPrompt||data.prompt)+' '+m.local:m.local),progress=el('p');
-    if(hosted){title.className='wk-assessment-debate-title';notice.className='wk-assessment-privacy';progress.className='wk-assessment-progress';}
+    const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
+    if(hosted)title.className='wk-assessment-debate-title';
     progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
     const reset=button(m.reset,()=>{
@@ -67,7 +67,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     });
     if(hosted){
         reset.classList.add('cdx-button--action-destructive','cdx-button--weight-quiet');
-        panel.append(title,notice,progress,body,actions);
+        panel.append(title,body,actions);
     }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
     const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
     if(personal){
@@ -107,9 +107,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';}
         const argumentTitle=el(hosted?'h2':'h4');
         if(hosted){sideClass(argumentTitle,a.side);argumentTitle.classList.add('wk-assessment-argument-title');}
-        if(hosted&&a.page&&reader&&reader.linkFor){
-            const link=reader.linkFor(a.page,a.label);link.setAttribute('data-wk-activity-link','');argumentTitle.append(link);
-        }else argumentTitle.textContent=a.label;
+        argumentTitle.textContent=a.label;
         body.append(argumentTitle);
         let loaded=!a.page;
         const fragmentHost=el('div');
@@ -125,13 +123,20 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             const evaluate=el('h2',m.evaluate);evaluate.className='wk-assessment-evaluate';fs.append(evaluate);
             if(index===0){
                 const advice=el('div');advice.className='wk-assessment-advice boite-info';
-                const icon=el('span');icon.className='wk-assessment-advice-icon oo-ui-icon-lightbulb';
-                icon.setAttribute('aria-hidden','true');
+                // Original illustration from Modèle:Autoévaluation, revision 235534.
+                // Use the local wiki file route, not a copied SVG or remote host.
+                if(options.adviceIconUrl){
+                    const icon=el('img');icon.className='wk-assessment-advice-icon nomobile';
+                    icon.alt='';icon.width=45;icon.setAttribute('aria-hidden','true');
+                    icon.addEventListener('error',()=>icon.remove());
+                    icon.src=options.adviceIconUrl;
+                    advice.append(icon);
+                }
                 const copy=el('div');copy.className='wk-assessment-advice-copy';
                 copy.append(el('p',m.adviceIntro));
                 const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
                 copy.append(list,emphasis('p',m.advice3),el('p',m.advice4));
-                advice.append(icon,copy);
+                advice.append(copy);
                 fs.append(advice);
             }
         }else fs.append(el('legend',m.foundation));
