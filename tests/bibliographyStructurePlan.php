@@ -71,7 +71,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 			same( [ 'authors' => 'Ada Test' ] + $afterFields[$id] + [ 'date' => '2000' ],
 				$record['fields'], 'Expected title movements with all other fields preserved' );
 			same( $action['rules'][$hashes[$id]]['to'], $record['hash'], 'Exact new metadata identity' );
-			$tail = strstr( $texts[$id], '|' . $authorName . '=' );
+			$tail = strstr( $texts[$id], '|page=42|' );
 			check( str_ends_with( $rewritten['text'], $tail ), 'Quote, link fragment, page and unrelated bytes untouched' );
 			$report['pages'][] = [ 'id' => $id, 'status' => 'ready', 'revision' => $action['revision'],
 				'rules' => $action['rules'], 'occurrences' => 1,

@@ -39,8 +39,8 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	same( 100, $actions[1]['revision'], 'Frozen source revision' );
 	$preview = Reconciliation::rewrite( $source, 'fr', $actions[1]['rules'] );
 	$expected = str_replace(
-		[ "{{Citation\n|", '|auteurs= E. Durkheim ', '|édition=PUF' ],
-		[ "{{Citation\n|lieu=Paris\n|", '|auteurs= Émile Durkheim ', '|édition=Presses universitaires de France' ],
+		[ '|date=1960', '|auteurs= E. Durkheim ', '|édition=PUF' ],
+		[ "|lieu=Paris\n|date=1960", '|auteurs= Émile Durkheim ', '|édition=Presses universitaires de France' ],
 		$source
 	);
 	same( $expected, $preview['text'], 'Only exact metadata and one missing field changed byte-for-byte' );
@@ -66,7 +66,7 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 	$es = ReferenceExtractor::scan( $en, 'en' )['occurrences'][0];
 	$er = [ $es['hash'] => [ 'changes' => [ 'authors' => 'Ada Lovelace', 'publisher' => 'Press' ],
 		'count' => 1, 'editable' => 1 ] ];
-	same( '{{Argument|quotes={{Quote|publisher=Press|authors=Ada Lovelace|work=Book|issue=4|quote={{Other|x=y}}|page=7|date=2000}}}}',
+	same( '{{Argument|quotes={{Quote|authors=Ada Lovelace|work=Book|issue=4|quote={{Other|x=y}}|page=7|publisher=Press|date=2000}}}}',
 		Reconciliation::rewrite( $en, 'en', $er )['text'], 'EN preserves issue, page and nested excerpt' );
 
 	// Date equivalence is deliberately narrow; no inference of precision.
@@ -76,6 +76,14 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 		[ '04 mars 2022', 'fr', '2022-03-04' ],
 		[ '05/05/2021', 'fr', '2021-05-05' ],
 		[ '1 février 1935', 'fr', '1935-02-01' ],
+		[ '1er février 1935', 'fr', '1935-02-01' ],
+		[ '08-10-2021', 'fr', '2021-10-08' ],
+		[ '08-10-2021', 'en', null ],
+		[ '2021/10/08', 'fr', '2021-10-08' ],
+		[ '2021/10/08', 'en', '2021-10-08' ],
+		[ '29-02-2021', 'fr', null ],
+		[ '2er juin 2021', 'fr', null ],
+		[ '2021/02/29', 'en', null ],
 		[ 'March 29, 2025', 'en', '2025-03-29' ],
 		[ '29 March 2025', 'en', '2025-03-29' ],
 		[ '28/12/2021', 'en', '2021-12-28' ],
@@ -234,4 +242,63 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 			$actual, 'Read-only audit matches current extractor on historical snapshot' );
 	}
 	echo "OK: bibliography export, candidate groups, snapshot-bound plans and byte-preserving preview\n";
+})();
+
+(static function (): void {
+	$format = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceFormatting::class;
+	$text = "{{Argument\n|citations={{Citation\n|citation=Extrait {{Lien|page=Exemple}}\n|ouvrage=Ouvrage\n|page=p. 169\n|date=08/10/2021\n|lien=https://example.test/book#page=169\n}}\n}}";
+	$records = [];
+	$scan = ReferenceExtractor::scan( $text, 'fr' );
+	$ref = $scan['occurrences'][0];
+	Reconciliation::addPage( $records, $scan, 1, 100 );
+	$snapshot = [ 'version' => 1, 'wiki' => 'fr-test', 'language' => 'fr', 'sample' => false,
+		'references' => Reconciliation::finish( $records ) ];
+	$digest = str_repeat( 'a', 64 );
+	$proof = [ 'kind' => 'date_equivalence', 'note' => 'Same full day' ];
+	$plan = [ 'version' => 1, 'type' => Reconciliation::METADATA_PLAN, 'wiki' => 'fr-test',
+		'snapshot_sha256' => $digest, 'corrections' => [ [
+			'from' => $ref['hash'], 'reason' => 'Reviewed formatting',
+			'changes' => [ 'date' => '8 octobre 2021', 'publisher' => 'Press' ],
+			'evidence' => [ 'date' => $proof, 'publisher' => [
+				'kind' => 'external', 'url' => 'https://example.test/book', 'note' => 'Edition verified'
+			] ],
+		] ] ];
+	$actions = Reconciliation::plan( $snapshot, $digest, $plan );
+	$expected = str_replace( [ '|page=p. 169', '|date=08/10/2021' ],
+		[ '|page=169', "|édition=Press\n|date=8 octobre 2021" ], $text );
+	same( $expected, Reconciliation::rewrite( $text, 'fr', $actions[1]['rules'] )['text'],
+		'Canonical insertion, equivalent date, simple pagination and protected excerpt' );
+	same( 'Complétion des références bibliographiques',
+		$format::summary( $scan['occurrences'], $actions[1]['rules'], 'fr' ), 'Summary of missing metadata' );
+	$bad = $plan;
+	$bad['corrections'][0]['changes']['date'] = '08-10-2021';
+	$badActions = Reconciliation::plan( $snapshot, $digest, $bad );
+	rejects( static fn () => Reconciliation::rewrite( $text, 'fr', $badActions[1]['rules'] ),
+		'Do not emit French day-first hyphen dates even when the day is equivalent' );
+	foreach ( [ '9 octobre 2021', 'octobre 2021', '2021' ] as $value ) {
+		$bad = $plan;
+		$bad['corrections'][0]['changes']['date'] = $value;
+		rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ),
+			'Date equivalence cannot invent a day or change precision' );
+	}
+	$bad = $plan;
+	$bad['corrections'][0]['evidence']['publisher'] = $proof;
+	rejects( static fn () => Reconciliation::plan( $snapshot, $digest, $bad ),
+		'Date evidence cannot authorize a different field' );
+	foreach ( [ 'p. 169' => '169', 'pp. 169–172' => '169-172', 'p. XII' => 'p. XII',
+		'p. 169 et suivantes' => 'p. 169 et suivantes', '172-169' => '172-169' ] as $input => $output ) {
+		same( $output, $format::page( $input ), 'Only simple literal pagination normalized' );
+	}
+	same( [ '{{Bibliographical reference', 'authors=A', 'work=W', 'location=L', 'page=5', 'publisher=P' ],
+		$format::insert( [ '{{Bibliographical reference', 'authors=A', 'work=W', 'location=L', 'page=5' ],
+			[ 'publisher' => 'P' ], 'en', false ), 'Bibliography order is distinct from quote order' );
+	$unknown = [ '{{Citation', 'date=08-10-2021', 'custom={{X}}', 'citation=Y', 'page=p. 169' ];
+	$tidied = $format::tidy( $unknown, 'fr', true );
+	same( [ '{{Citation', 'date=08/10/2021', 'custom={{X}}', 'citation=Y', 'page=169' ],
+		$tidied['parts'], 'Unknown fields remain in place' );
+	check( $tidied['order_refused'], 'Unknown fields prevent automatic reordering' );
+	same( 'Harmonisation des références bibliographiques',
+		$format::summary( $scan['occurrences'], [ $ref['hash'] => [ 'changes' => [ 'date' => '8 octobre 2021' ] ] ], 'fr' ),
+		'Equivalent date summary does not claim a factual correction' );
+	echo "OK: bibliography formatting, canonical insertion, dates and summaries\n";
 })();
