@@ -574,6 +574,77 @@ same( [ $autoLeaf->getText() ], AutoParentLink::relationTargets(
 	'Safe automatic argument attachment still works' );
 echo "OK: bounded edit cycle guard, real PageForms POST and automatic argument edges ($language)\n";
 
+// The prospective destination name matters on a move even though the moved
+// page ID is unchanged. This test-only veto is NOT registered in production;
+// the current guard has no transaction-certified move contract.
+$moveSource = Title::newFromText( 'WD cycle move source' );
+$moveTarget = Title::newFromText( 'WD cycle move missing destination' );
+$moveSourceText = $graphText( $graphField( $graphRole, $moveTarget->getText() ) );
+$save( $moveSource, $moveSourceText );
+$flush();
+$moveBefore = $record( $moveSource );
+same( null, $record( $moveTarget ), 'Prospective move destination is missing' );
+same( 'cycle', $validateGraph( $moveTarget, null, $moveSourceText ),
+	'Prospective move turns an existing missing target into a self-edge' );
+$moveHookCalls = 0;
+$moveVeto = $services->getHookContainer()->scopedRegister( 'TitleMove',
+	static function ( $old, $new, $user, $reason, $status ) use (
+		$moveSource, $moveTarget, $moveSourceText, $validateGraph, &$moveHookCalls
+	): bool {
+		if ( $old->equals( $moveSource ) && $new->equals( $moveTarget ) ) {
+			$moveHookCalls++;
+			if ( $validateGraph( $new, null, $moveSourceText ) === 'cycle' ) {
+				$status->fatal( 'wikidebates-argument-relation-cycle' );
+				return false;
+			}
+		}
+		return true;
+	} );
+try {
+	$blockedMove = $services->getMovePageFactory()->newMovePage( $moveSource, $moveTarget )
+		->move( $user, 'Disposable move veto fixture', true );
+	check( !$blockedMove->isOK() && $blockedMove->hasMessage( 'wikidebates-argument-relation-cycle' ),
+		'Native TitleMove veto stops a prospective circular rename' );
+	same( 1, $moveHookCalls, 'Test-only move veto called once' );
+	$flush();
+	same( $moveBefore->getId(), $record( $moveSource )->getId(), 'Refused move preserves source revision' );
+	same( null, $record( $moveTarget ), 'Refused move does not create destination' );
+} finally {
+	$moveVeto = null;
+}
+
+// Negative control: the actual move path is still outside the deployed-hook
+// proposal. Demonstrate the gap and repair the disposable fixture afterwards.
+$unguardedMove = $services->getMovePageFactory()->newMovePage( $moveSource, $moveTarget )
+	->move( $user, 'Disposable current move coverage gap', true );
+check( $unguardedMove->isOK(), 'Unregistered move guard is an explicit negative control' );
+$flush();
+$moveTarget = Title::newFromText( $moveTarget->getText() );
+$movedRevision = $record( $moveTarget );
+same( $moveBefore->getPageId(), $movedRevision->getPageId(), 'Native move preserves page identity' );
+same( [ $moveTarget->getText() ], AutoParentLink::relationTargets(
+	$movedRevision->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config
+), 'Negative control creates a self-target under the new name' );
+$save( $moveTarget, $graphText() );
+$flush();
+
+// Also exercise an indirect path through an alias of a missing destination.
+$indirectMove = Title::newFromText( 'WD cycle indirect move source' );
+$indirectDestination = Title::newFromText( 'WD cycle indirect move destination' );
+$indirectAlias = Title::newFromText( 'WD cycle indirect move alias' );
+$indirectChild = Title::newFromText( 'WD cycle indirect move child' );
+$save( $indirectAlias, '#REDIRECT [[' . $indirectDestination->getText() . ']]' );
+$save( $indirectChild, $graphText( $graphField( $graphOtherRole, $indirectAlias->getText() ) ) );
+$indirectText = $graphText( $graphField( $graphRole, $indirectChild->getText() ) );
+$save( $indirectMove, $indirectText );
+$flush();
+same( 'cycle', $validateGraph( $indirectDestination, null, $indirectText ),
+	'Prospective move reaches the new title through an intermediate alias' );
+same( 'ok', $validateGraph( Title::newFromText( 'WD cycle safe move destination' ), null, $indirectText ),
+	'The same argument may safely move to an unrelated title' );
+echo "OK: prospective native move veto and explicit current move coverage gap ($language)\n";
+
+
 
 // Exercise the actual fork's embedded multiple-template bibliography fields.
 // The contract below comes from Wikidebia's four canonical FR/EN structures.

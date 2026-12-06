@@ -5,7 +5,8 @@ require __DIR__ . '/bootstrap.php';
 
 if ( PHP_SAPI !== 'cli' || $wdArgumentDb !== 'mariadb' ||
 	getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ||
-	!in_array( $argv[1] ?? '', [ 'first', 'second' ], true ) ) {
+	!in_array( $argv[1] ?? '', [ 'first', 'second' ], true ) ||
+	!in_array( $argv[2] ?? '', [ 'OFF', 'ON' ], true ) ) {
 	throw new RuntimeException( 'Only the disposable MariaDB cycle race is supported' );
 }
 
@@ -24,20 +25,23 @@ use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\IDatabase;
 
 $side = $argv[1];
+$mode = $argv[2];
+$stem = 'WD HTTP cycle race ' . strtolower( $mode ) . ' ';
 $other = $side === 'first' ? 'second' : 'first';
-$prefix = $wdArgumentLab . '/cycle-race-' . $side;
+$prefix = $wdArgumentLab . '/cycle-race-' . strtolower( $mode ) . '-' . $side;
 $services = MediaWikiServices::getInstance();
 $db = $services->getConnectionProvider()->getPrimaryDatabase();
 $lb = $services->getDBLoadBalancerFactory();
 $user = $services->getUserFactory()->newFromName(
 	$side === 'first' ? 'ArgumentHttpEditor' : 'ArgumentHttpOtherEditor'
 );
-$subject = Title::newFromText( 'WD HTTP cycle race ' . $side );
-$target = Title::newFromText( 'WD HTTP cycle race ' . $other );
+$subject = Title::newFromText( $stem . $side );
+$target = Title::newFromText( $stem . $other );
 if ( !$user || !$user->isRegistered() || !$subject || !$target ) {
 	throw new RuntimeException( 'Missing disposable race fixture' );
 }
@@ -46,7 +50,7 @@ $context = new RequestContext();
 $context->setUser( $user );
 $context->setTitle( $subject );
 $lb->commitPrimaryChanges( __METHOD__ );
-$db->query( 'SET SESSION innodb_snapshot_isolation = OFF', __METHOD__ );
+$db->query( 'SET SESSION innodb_snapshot_isolation = ' . $mode, __METHOD__ );
 $db->query( 'SET SESSION innodb_lock_wait_timeout = 5', __METHOD__ );
 if ( $db->trxLevel() ) {
 	throw new RuntimeException( 'Race requires a fresh transaction' );
@@ -87,28 +91,51 @@ try {
 	if ( $stillObserved !== $snapshot || !$db->trxLevel() ) {
 		throw new RuntimeException( 'Repeatable-read snapshot was not retained' );
 	}
-	$updater = $services->getWikiPageFactory()->newFromTitle( $subject )->newPageUpdater( $user );
-	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
-	$saved = $updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Disposable reciprocal cycle test' ) );
-	$status = $updater->getStatus();
-	$result = [
-		'success' => $updater->wasSuccessful() && $updater->wasRevisionCreated(),
-		'graph_changed' => $status->hasMessage( 'wikidebates-argument-relation-changed' ),
+	// Strict snapshot isolation may abort a current locking read with the
+	// native 1020 error instead of returning the changed row. The disposable
+	// outer transaction owns rollback; never swallow that error in a save hook.
+	try {
+		$updater = $services->getWikiPageFactory()->newFromTitle( $subject )->newPageUpdater( $user );
+		$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+		$saved = $updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Disposable reciprocal cycle test' ) );
+		$status = $updater->getStatus();
+		$result = [
+			'success' => $updater->wasSuccessful() && $updater->wasRevisionCreated(),
+			'graph_changed' => $status->hasMessage( 'wikidebates-argument-relation-changed' ),
+			'db_conflict' => null,
+			'db_conflict_origin' => null,
+			'new_revision' => $saved?->getId(),
+		];
+		$db->endAtomic( __METHOD__ );
+		$section = null;
+		$lb->commitPrimaryChanges( __METHOD__ );
+		DeferredUpdates::doUpdates();
+		$lb->commitPrimaryChanges( __METHOD__ );
+	} catch ( DBQueryError $e ) {
+		if ( $mode !== 'ON' || $side !== 'second' || (int)$e->errno !== 1020 ) {
+			throw $e;
+		}
+		$lb->rollbackPrimaryChanges( __METHOD__ );
+		$section = null;
+		$result = [
+			'success' => false,
+			'graph_changed' => false,
+			'db_conflict' => 1020,
+			'db_conflict_origin' => $e->fname,
+			'new_revision' => null,
+		];
+	}
+	$result += [
 		'base' => $previous->getId(),
-		'new_revision' => $saved?->getId(),
 		'snapshot_target_before' => $snapshot,
 		'snapshot_target_after' => $stillObserved,
+		'snapshot_mode' => $mode,
 	];
-	$db->endAtomic( __METHOD__ );
-	$section = null;
-	$lb->commitPrimaryChanges( __METHOD__ );
-	DeferredUpdates::doUpdates();
-	$lb->commitPrimaryChanges( __METHOD__ );
 	file_put_contents( $prefix . '.result', json_encode( $result, JSON_THROW_ON_ERROR ) );
 	echo json_encode( $result, JSON_THROW_ON_ERROR ) . "\n";
 } finally {
 	ArgumentCycleGuard::discard( $subject );
 	if ( $section !== null ) {
-		$db->cancelAtomic( __METHOD__, $section );
+		$lb->rollbackPrimaryChanges( __METHOD__ );
 	}
 }
