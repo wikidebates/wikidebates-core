@@ -9,6 +9,6 @@
 .wde-personal-backup input { display: block; max-width: 100%; box-sizing: border-box; font: inherit; }
 
 .wde-debate-launch { margin-block: 1em; padding: 1em; border: 1px solid var(--border-color-base, #a2a9b1); border-radius: .5em; }
-.wde-debate-launch > button { font: inherit; min-height: 44px; padding: .5em; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .25em; }
-.wde-debate-launch > button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.wde-debate-launch > button:not(.cdx-button) { font: inherit; min-height: 44px; padding: .5em; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .25em; }
+.wde-debate-launch > button:not(.cdx-button):focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
 .wde-debate-launch [hidden] { display: none !important; }

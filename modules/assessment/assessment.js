@@ -9,7 +9,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const revisions=new Map();
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
-    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('mw-ui-button');b.addEventListener('click',fn);return b;};
+    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',fn);return b;};
     // Only the historical triple-apostrophe emphasis convention is recognized.
     // Everything else (including any HTML-like text) remains a literal text node.
     function emphasis(tag,message){
@@ -37,18 +37,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const row=el('fieldset'),legend=el('legend',label),group=el('div');
         group.className='wk-assessment-choices';row.append(legend,group);
         const buttons=choices.map(([v,l])=>{
-            const b=button(l,()=>onChange(String(v)));b.classList.add('wk-assessment-choice');
-            const wrapper=el('span');wrapper.append(b);group.append(wrapper);return [v,b,wrapper];
+            const b=button(l,()=>onChange(String(v)));
+            b.classList.add('wk-assessment-choice','cdx-button--action-progressive');
+            group.append(b);return [v,b];
         });
         function setValue(value){
-            buttons.forEach(([v,b,wrapper])=>{
+            buttons.forEach(([v,b])=>{
                 const selected=value!==null&&String(value)===String(v);
                 b.setAttribute('aria-pressed',String(selected));
-                b.classList.toggle('mw-ui-progressive',selected);
-                for(const node of [b,wrapper]){
-                    node.classList.toggle('bouton-selectionne',selected);
-                    node.classList.toggle('bouton-non-selectionne',!selected);
-                }
+                // The native normal/primary variants express the historic inverse selection.
+                b.classList.toggle('cdx-button--weight-primary',!selected);
             });
         }
         setValue(value);
@@ -215,7 +213,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             if(hosted){
                 li.className='wk-assessment-detail-row';
                 const content=el('div'),action=button(data.arguments[i].label,()=>{index=i;render(true);});
-                action.className='wk-assessment-review-link';
+                action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
                 content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
                 if(row.importance!==null){
                     content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));

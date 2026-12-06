@@ -910,6 +910,13 @@
 				"ext.wikidebates.assessment.model"
 			]
 		},
+		"ext.wikidebates.assessment.button.styles": {
+			"class": "MediaWiki\\ResourceLoader\\CodexModule",
+			"codexComponents": [
+				"CdxButton"
+			],
+			"codexStyleOnly": true
+		},
 		"ext.wikidebates.assessment.launch": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"packageFiles": [
@@ -1007,7 +1014,7 @@
 				"ext.wikidebates.assessment.model",
 				"ext.wikidebates.assessment.backup",
 				"ext.wikidebates.assessment.player",
-				"mediawiki.ui.button"
+				"ext.wikidebates.assessment.button.styles"
 			]
 		}
 	},

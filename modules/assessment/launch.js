@@ -21,7 +21,7 @@ function attach(root,env,m,player,reader,personal,mw){
     let data;
     try{data=definition.build(content,env);}catch(_){block.append(el('p',m.unavailable));insert();return block;}
     const toggle=el('button',m.start),status=el('p'),host=el('div');
-    toggle.type='button';toggle.classList.add('mw-ui-button');toggle.setAttribute('aria-expanded','false');
+    toggle.type='button';toggle.classList.add('cdx-button','cdx-button--size-large','cdx-button--action-progressive','cdx-button--weight-primary');toggle.setAttribute('aria-expanded','false');
     status.setAttribute('role','status');host.className='wk-assessment-host';
     let controller=null,pending=false,opened=false;
     toggle.addEventListener('click',async()=>{

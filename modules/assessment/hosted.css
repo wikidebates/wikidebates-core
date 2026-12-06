@@ -6,45 +6,27 @@
 .wk-assessment-hosted legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
 .wk-assessment-hosted .wk-assessment-choices,
 .wk-assessment-hosted .wde-assessment-actions { display: flex; flex-wrap: wrap; gap: .5em; }
-.wk-assessment-hosted .wk-assessment-choices > span { display: inline-flex; max-width: 100%; }
-.wk-assessment-hosted button { font: inherit; max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
-.wk-assessment-hosted button.mw-ui-button { margin: 0; min-height: 44px; max-width: 100%; }
-/* Reproduce the historical public wiki styles (MediaWiki:Common.css,
-   revision 281019) on local, non-submitting HTML buttons rather than
-   reintroducing the Page Forms autoedit widget. Native UI interaction rules
-   must not replace either color pair or interpolate through low contrast. */
-#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button {
-    --wk-assessment-accent: var(--color-progressive, #36c);
-    --wk-assessment-surface: var(--background-color-base, #fff);
-    transition: none;
-    box-sizing: border-box;
-    border: 1px solid var(--wk-assessment-accent);
-    background-color: var(--wk-assessment-accent);
-    color: var(--wk-assessment-surface);
-    padding: .546875em 1em;
-    font-weight: bold;
-    cursor: pointer;
+/* Let MediaWiki's CdxButton own typography, padding, colors, focus and
+   disabled states. Only constrain wrapping inside the reading panel. */
+.wk-assessment-hosted .cdx-button,
+.wde-debate-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+/* Native hover tokens in MW 1.43 can fall below 4.5:1 on the progressive
+   variants. Reuse the native active tokens for hover, only on the choices. */
+.wk-assessment-hosted .wk-assessment-choices {
+    --background-color-progressive--hover: var(--background-color-progressive--active, #233566);
+    --color-progressive--hover: var(--color-progressive--active, #233566);
+    --border-color-progressive--hover: var(--border-color-progressive--active, #233566);
 }
-#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
-    border: 3px solid currentColor;
-    background-color: var(--wk-assessment-surface);
-    color: var(--wk-assessment-accent);
-    padding: calc(.546875em - 2px) calc(1em - 2px);
-}
-#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button:disabled {
-    cursor: default;
-}
-@media (forced-colors: active) {
-    #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button {
-        border-color: ButtonText; background: ButtonFace; color: ButtonText;
-    }
-    #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
-        border: 3px solid Highlight; background: Highlight; color: HighlightText;
-    }
+.wk-assessment-hosted .wk-assessment-choice { transition: none; }
+/* Wikidebates' only button-specific decoration: a thicker selected border.
+   Preserve Codex's own disabled colors and add a distinct keyboard outline
+   so selection cannot be mistaken for focus. */
+.wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"] { border-width: 3px; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"]:enabled { border-color: currentColor; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"]:focus-visible {
+    outline: 2px solid currentColor; outline-offset: 2px;
 }
 .skin-minerva #wk-reading-mode[data-wk-reading-activity] #wk-reading-content { scroll-padding-block-start: 64px; }
-.wk-assessment-hosted button:focus-visible { outline: 3px solid var(--color-progressive,currentColor); outline-offset: 3px; }
-.wk-assessment-hosted button:disabled { opacity: .55; }
 .wk-assessment-hosted [hidden] { display: none !important; }
 .wk-assessment-hosted .wk-assessment-banner {
     font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
@@ -86,5 +68,4 @@
 }
 .wk-assessment-hosted .wk-assessment-point-mark.is-pro { color: #02a68f; }
 .wk-assessment-hosted .wk-assessment-point-mark.is-con { color: #d92343; }
-.wk-assessment-hosted .wk-assessment-review-link { border: 0; padding: 0; min-height: 44px; background: transparent; color: var(--color-progressive,#36c); text-align: start; cursor: pointer; }
-.wk-assessment-hosted .wk-assessment-review-link:hover { text-decoration: underline; }
+.wk-assessment-hosted .wk-assessment-review-link { justify-content: flex-start; text-align: start; }
