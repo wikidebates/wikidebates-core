@@ -55,7 +55,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     };
     const choice=hosted?buttonChoices:labelSelect;
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
-    const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
+    const title=el('h2',data.title),notice=el('p',hosted?(displayPrompt||data.prompt)+' '+m.local:m.local),progress=el('p');
     if(hosted){title.className='wk-assessment-debate-title';notice.className='wk-assessment-privacy';progress.className='wk-assessment-progress';}
     progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
@@ -65,7 +65,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         state.clear();revisions.clear();revisionNotice.textContent='';index=0;render(true);
     });
-    panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
+    if(hosted){
+        reset.classList.add('cdx-button--action-destructive','cdx-button--weight-quiet');
+        panel.append(title,notice,progress,body,actions);
+    }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
     const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
     if(personal){
         personalController=personal.attach(panel,data,{
@@ -90,7 +93,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             }
         });
     }
-    function updateProgress(){progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;}
+    function updateProgress(){
+        progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;
+        if(hosted)reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
+    }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
     function render(focus=false){
         view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
@@ -119,9 +125,13 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             const evaluate=el('h2',m.evaluate);evaluate.className='wk-assessment-evaluate';fs.append(evaluate);
             if(index===0){
                 const advice=el('div');advice.className='wk-assessment-advice boite-info';
-                advice.append(el('p',m.adviceIntro));
+                const icon=el('span');icon.className='wk-assessment-advice-icon oo-ui-icon-lightbulb';
+                icon.setAttribute('aria-hidden','true');
+                const copy=el('div');copy.className='wk-assessment-advice-copy';
+                copy.append(el('p',m.adviceIntro));
                 const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
-                advice.append(list,emphasis('p',m.advice3),el('p',m.advice4));
+                copy.append(list,emphasis('p',m.advice3),el('p',m.advice4));
+                advice.append(icon,copy);
                 fs.append(advice);
             }
         }else fs.append(el('legend',m.foundation));
@@ -153,12 +163,22 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         const next=button(index===data.arguments.length-1?m.results:m.next,advance);
         actions.append(previous,next);
+        if(hosted){
+            previous.classList.add('cdx-button--weight-quiet');
+            next.classList.add('cdx-button--weight-quiet');
+            actions.append(reset);
+        }
         function update(){
             const active=needsImportance(state.read(a.id).foundation);
             foundation.setDisabled(!loaded);
             importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
             next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
             updateProgress();
+            if(hosted){
+                previous.hidden=previous.disabled;
+                next.hidden=next.disabled;
+                actions.hidden=previous.hidden&&next.hidden&&reset.hidden;
+            }
         }
         update();
         if(a.page){
@@ -240,7 +260,14 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }else{
             const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
         }
-        actions.append(button(m.back,()=>{index=0;render(true);}));if(focus)h.focus();
+        const back=button(m.back,()=>{index=0;render(true);});
+        actions.append(back);
+        if(hosted){
+            back.classList.add('cdx-button--weight-quiet');
+            actions.append(reset);
+            actions.hidden=false;
+        }
+        if(focus)h.focus();
     }
     host.replaceChildren(panel);render();
     return {resume(){if(view==='summary')renderSummary(false);else render(false);},

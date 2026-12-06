@@ -73,7 +73,14 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
         assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
-        assert.ok(panel().querySelector('.wk-assessment-advice.boite-info strong'));
+        assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
+        const icon=panel().querySelector('.wk-assessment-advice-icon.oo-ui-icon-lightbulb');
+        assert.equal(icon.getAttribute('aria-hidden'),'true');
+        assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
+        assert.ok(btn(player.previous).hidden);
+        assert.ok(btn(player.next).hidden);
+        assert.ok(btn(player.reset).hidden);
+        assert.ok(panel().querySelector('.wk-assessment-privacy').textContent.includes('Prompt'));
         assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum represents/);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button.cdx-button--size-large.cdx-button--action-progressive').length,9);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button--weight-primary').length,9);
@@ -86,6 +93,9 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.important).closest('fieldset').hidden);
         btn(player.founded).click();
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
+        assert.equal(btn(player.reset).hidden,false);
+        assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
         assert.ok(!btn(player.founded).classList.contains('cdx-button--weight-primary'));
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
@@ -114,6 +124,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelectorAll('.wk-assessment-detail-list').length,2);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-pro').length,8);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-con').length,0);
+        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
+        assert.ok(panel().querySelector('.wde-assessment-actions').contains(btn(player.reset)));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
         assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
