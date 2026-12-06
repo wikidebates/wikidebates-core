@@ -31,8 +31,8 @@ $b = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $a->query( "INSERT INTO page (page_id,page_namespace,page_title,page_random,page_touched,page_latest,page_len,page_content_model)
 	VALUES (1,0,'Fixture_A',0.1,'20010101000000',1,10,'wikitext'),
 		(2,0,'Fixture_B',0.2,'20010101000000',2,10,'wikitext')" );
-$a->query( "INSERT INTO revision (rev_id,rev_page,rev_comment_id,rev_actor,rev_timestamp)
-	VALUES (1,1,0,0,'20010101000000'),(2,2,0,0,'20010101000000')" );
+$a->query( "INSERT INTO revision (rev_id,rev_page,rev_comment_id,rev_actor,rev_timestamp,rev_deleted)
+	VALUES (1,1,0,0,'20010101000000',0),(2,2,0,0,'20010101000000',0)" );
 installGraphSqlComplement( $testSocket, $testDatabase, true );
 $contract = hash( 'sha256', 'synthetic dirty journal experiment' );
 $now = time();
@@ -180,6 +180,36 @@ $drainFixture = static function () use ( $db, $commit ): void {
 };
 $drainFixture();
 check( $publish( $epoch( $a ) ), 'Synthetic baseline before rename race' );
+
+// Establish the revision trigger independently before introducing the
+// stale snapshot. A fresh third connection distinguishes a failed
+// capture from an unexpectedly retained observer snapshot.
+$observer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+$observer->autocommit( true );
+$revisionState = static function ( mysqli $c ): ?array {
+	$row = $c->query( 'SELECT rev_id,rev_page,rev_deleted FROM revision WHERE rev_id=1' )->fetch_assoc();
+	return $row === null ? null : array_map( 'intval', $row );
+};
+$dirtyRows = static fn ( mysqli $c ): array => $c->query(
+	'SELECT wagc_namespace,wagc_title,wagc_page,HEX(wagc_token) AS token
+	FROM wk_argument_graph_change WHERE wagc_namespace<>-1 ORDER BY wagc_namespace,wagc_title,wagc_page'
+)->fetch_all( MYSQLI_ASSOC );
+same( [ 'rev_id' => 1, 'rev_page' => 1, 'rev_deleted' => 0 ], $revisionState( $observer ),
+	'Actual revision fixture exists with explicit public metadata' );
+check( $gate( $observer ), 'Fresh observer sees the baseline' );
+$b->begin_transaction();
+$b->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1 AND rev_page=1 AND rev_deleted=0' );
+same( 1, $b->affected_rows, 'Ordinary revision visibility probe changed one actual row' );
+echo json_encode( [
+	'experiment' => 'revision-visibility-before-rename',
+	'writer_revision' => $revisionState( $b ), 'writer_pending' => $dirtyRows( $b ),
+	'observer_revision' => $revisionState( $observer ), 'observer_pending' => $dirtyRows( $observer ),
+], JSON_THROW_ON_ERROR ) . "\n";
+check( !$gate( $b ) && $gate( $observer ), 'Ordinary revision trigger is transactional before rename' );
+$b->rollback();
+same( 0, $revisionState( $observer )['rev_deleted'], 'Probe rollback restores revision visibility' );
+same( [], $dirtyRows( $observer ), 'Probe rollback restores empty journal' );
+check( $gate( $observer ), 'Probe rollback preserves checkpoint' );
 $pageName = static fn ( mysqli $c ): string => $c->query(
 	'SELECT page_title FROM page WHERE page_id=1'
 )->fetch_assoc()['page_title'];
@@ -227,10 +257,28 @@ check( $gate( $a ), 'No remaining rename token to help the later revision captur
 // may observe an old title or a current title (server read semantics).
 // The stable page ID must be sufficient in EITHER case. A conservative
 // global marker would also be safe, but is unnecessary for this fixture.
-$b->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1' );
-check( $gate( $a ), 'Uncommitted revision mutation still invisible' );
+$b->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1 AND rev_page=1 AND rev_deleted=0' );
+$changed = $b->affected_rows;
+echo json_encode( [
+	'experiment' => 'late-revision-before-commit', 'affected_rows' => $changed,
+	'writer_revision' => $revisionState( $b ), 'writer_pending' => $dirtyRows( $b ),
+	'writer_gate' => $gate( $b ), 'observer_revision' => $revisionState( $observer ),
+	'observer_pending' => $dirtyRows( $observer ), 'observer_gate' => $gate( $observer ),
+], JSON_THROW_ON_ERROR ) . "\n";
+same( 1, $changed, 'Late revision mutation actually changes one current revision' );
+same( 2, $revisionState( $b )['rev_deleted'], 'Writer sees changed metadata' );
+check( !$gate( $b ), 'Writer sees its own revision dirty token' );
+check( $gate( $a ) && $gate( $observer ), 'Uncommitted revision mutation still invisible' );
 $b->commit();
-check( !$gate( $a ), 'Late revision mutation closes newly published baseline' );
+echo json_encode( [
+	'experiment' => 'late-revision-after-commit',
+	'observer_revision' => $revisionState( $observer ), 'observer_pending' => $dirtyRows( $observer ),
+	'observer_gate' => $gate( $observer ), 'original_observer_gate' => $gate( $a ),
+	'original_observer_pending' => $dirtyRows( $a ),
+], JSON_THROW_ON_ERROR ) . "\n";
+same( 2, $revisionState( $observer )['rev_deleted'], 'Independent observer sees actual committed revision change' );
+check( !$gate( $observer ), 'Late revision mutation closes newly published baseline for fresh observer' );
+check( !$gate( $a ), 'Late revision mutation closes newly published baseline for original observer' );
 $entries = Journal::pending( $db );
 same( 1, count( $entries ), 'One late revision token, not old move tokens' );
 same( 1, $entries[0]['page'], 'Late capture retains stable page ID' );
@@ -266,6 +314,7 @@ $b->rollback();
 check( $gate( $a ) && $gate( $b ), 'Revision delete rollback preserves baseline' );
 same( 1, (int)$a->query( 'SELECT COUNT(*) AS n FROM revision WHERE rev_id=1' )->fetch_assoc()['n'],
 	'Rolled-back deletion retains actual revision' );
+$observer->close();
 $a->close();
 $b->close();
 echo "OK: dirty identity tokens, atomic veto, snapshot consistency, stale repair rejection, rollback, ABA, publication CAS, independent source writes and late revision after rename\n";

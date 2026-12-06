@@ -1020,3 +1020,40 @@ requires one. In particular do not introduce a page-row locking lookup
 inside a revision trigger merely to obtain a fresher name: that could
 change the edit lock order and increase deadlock risk. No production
 schema, configuration, consumer or worker is added.
+
+
+## Rename-race diagnostic and scope-planning benchmark
+
+Workflow 47674734646 passed SQLite but the MariaDB dirty-journal race
+stopped at "Late revision mutation closes newly published baseline".
+This is not a successful concurrency proof. The first fixture did not
+record the affected-row count, the actual revision state or the token
+at the failed boundary. The revised test explicitly seeds public
+revision metadata, first checks a rollback-only revision mutation
+without a rename, then measures the actual late mutation, writer
+token and fresh autocommit observer before and after commit. All
+original safety assertions remain; a missing capture is a failure, not
+an accepted outcome. Do not select a trigger fix before establishing
+which boundary failed.
+
+The existing FR/EN cardinality fixture now also measures the actual
+GraphRepairScope::plan implementation, including the SQL reads and
+PHP validation of the complete stored observation set. Cases cover
+one unreferenced identity, one ordinary source, 25 simultaneous
+sources, a previously missing destination, an intermediate redirect
+and a shared template affecting the whole synthetic inventory. Every
+measured call must return the independently computed complete source
+ID set. Report median/p95/max, number of identities, affected sources,
+scanned states/edges/traces and PHP peak-memory increase for one
+additional isolated measurement. MariaDB uses 30 measured repetitions
+after four warmups; SQLite uses its small fixture. The extra two
+edge rows are removed before the later read-fence measurements.
+
+These are scope-planning costs, not parsing/reindexing times or a
+production latency claim. The existing synthetic cardinalities match
+the historical export but there are only two dependency observations
+per state, one synthetic redirect trace, and no real wiki content.
+The shared-template case is a worst-case fanout on these inputs.
+No new index, schema, runtime optimization or fourth table is chosen
+before these measurements. Actual dependency distributions and the
+cost of applying the affected repairs still need measurement.

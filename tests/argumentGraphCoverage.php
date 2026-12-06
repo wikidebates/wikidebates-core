@@ -15,6 +15,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
@@ -252,6 +253,99 @@ if ( $large ) {
 	$db->query( "DROP INDEX wagp_coverage_trial ON $table", __METHOD__ );
 	$flush();
 }
+$assertClean();
+
+// Measure the actual background scope planner at the same cardinality.
+// Two synthetic observed template dependencies per source; the number
+// of dependencies on real pages is not claimed to match this fixture.
+// Build the expected sources independently from the fixture's generation
+// formula, rather than using a first call to the measured planner as
+// the oracle. The extra rows exercise missing names and nested aliases.
+$redName = 'WD_graph_planning_missing';
+$aliasName = 'WD_graph_planning_alias';
+$middleName = 'WD_graph_planning_intermediate';
+$redId = $offset + $totalCount + 100;
+$aliasId = $redId + 1;
+$middleId = $redId + 2;
+$extraEdges = [
+	[
+		'wage_parent' => $last, 'wage_type' => 3, 'wage_position' => 1,
+		'wage_target_raw' => $redName, 'wage_target_title' => $redName,
+		'wage_target_page' => null, 'wage_target_revision' => null,
+		'wage_child' => null, 'wage_resolution' => 'missing', 'wage_trace' => null,
+	],
+	[
+		'wage_parent' => $last, 'wage_type' => 3, 'wage_position' => 2,
+		'wage_target_raw' => $aliasName, 'wage_target_title' => $aliasName,
+		'wage_target_page' => $aliasId, 'wage_target_revision' => $aliasId * 3,
+		'wage_child' => $first, 'wage_resolution' => 'argument',
+		'wage_trace' => json_encode( [
+			[ 'title' => $aliasName, 'id' => $aliasId, 'revision' => $aliasId * 3, 'status' => 'redirect' ],
+			[ 'title' => $middleName, 'id' => $middleId, 'revision' => $middleId * 3, 'status' => 'redirect' ],
+			[ 'title' => $title( $first ), 'id' => $first, 'revision' => $first * 3, 'status' => 'argument' ],
+		], JSON_THROW_ON_ERROR ),
+	],
+];
+$db->insert( GraphStore::EDGES, $extraEdges, __METHOD__ );
+$flush();
+$change = static fn ( int $id, string $name, int $namespace = NS_MAIN ): array =>
+	[ 'namespace' => $namespace, 'title' => $name, 'page' => $id ];
+$expectedFor = static function ( array $ids ) use ( $offset, $edgeCount, $parentsWithEdges, $sourceCount, $first, $last ): array {
+	$wanted = array_fill_keys( $ids, true );
+	$set = $wanted;
+	for ( $i = 0; $i < $edgeCount; $i++ ) {
+		$parent = $offset + 1 + ( $i % $parentsWithEdges );
+		$child = $offset + 1 + ( ( $i * 37 + 13 ) % $sourceCount );
+		if ( isset( $wanted[$child] ) ) {
+			$set[$parent] = true;
+		}
+	}
+	if ( isset( $wanted[$first] ) ) {
+		$set[$last] = true;
+	}
+	ksort( $set, SORT_NUMERIC );
+	return array_keys( $set );
+};
+$batchIds = range( $first, $first + 24 );
+$cases = [
+	'unreferenced-identity' => [ [ $change( $redId + 3, 'WD_graph_planning_unreferenced' ) ], [ $redId + 3 ] ],
+	'ordinary-source' => [ [ $change( $first, $title( $first ) ) ], $expectedFor( [ $first ] ) ],
+	'batch-25-sources' => [
+		array_map( static fn ( int $id ): array => $change( $id, $title( $id ) ), $batchIds ),
+		$expectedFor( $batchIds ),
+	],
+	'formerly-missing-target' => [ [ $change( $redId, $redName ) ], [ $last, $redId ] ],
+	'intermediate-redirect' => [ [ $change( $middleId, $middleName ) ], [ $last, $middleId ] ],
+	'shared-template' => [ [ $change( 1, 'Argument', NS_TEMPLATE ) ], array_merge( [ 1 ], range( $first, $last ) ) ],
+];
+$scan = [ 'states' => $sourceCount, 'edges' => $edgeCount + 2, 'redirect_traces' => 1 ];
+foreach ( $cases as $label => [ $changes, $expectedIds ] ) {
+	$plan = static fn (): array => GraphRepairScope::plan( $db, $changes );
+	$read = static function () use ( $plan, $scan ): array {
+		$actual = $plan();
+		same( 'targeted', $actual['mode'], 'Measured plan must remain targeted' );
+		same( $scan, $actual['scanned'], 'Measured plan scans complete bounded observation set' );
+		return array_keys( $actual['sources'] );
+	};
+	$timing = $measure( $read, $expectedIds );
+	$flush();
+	$baseMemory = memory_get_usage();
+	memory_reset_peak_usage();
+	$actual = $read();
+	$extraPeak = max( 0, memory_get_peak_usage() - $baseMemory );
+	same( $expectedIds, $actual, 'Memory measurement also returns independent expected scope' );
+	unset( $actual );
+	$result['repair_scope'][$label] = $timing + [
+		'dirty_identities' => count( $changes ), 'affected_sources' => count( $expectedIds ),
+		'scanned' => $scan, 'php_peak_delta_bytes' => $extraPeak,
+	];
+}
+$result['repair_scope_fixture'] = [
+	'dependencies_per_state' => 2, 'dependency_observations' => 2 * $sourceCount,
+	'extra_edges' => 2, 'scope_planning_only' => true,
+];
+$db->delete( GraphStore::EDGES, [ 'wage_parent' => $last, 'wage_position' => [ 1, 2 ] ], __METHOD__ );
+$flush();
 $assertClean();
 
 // The previous structural fixture deliberately has some debate states
