@@ -39,8 +39,10 @@ final class GraphSnapshotBenchmark {
 			$names[] = $db->addQuotes( $raw );
 		}
 		$in = implode( ',', $names );
-		return (int)$db->query( "SELECT COUNT(*) AS n FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($in)", __METHOD__ )->fetchRow()->n;
+		$row = $db->query( "SELECT COUNT(*) AS n FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($in)", __METHOD__ )->fetchObject();
+		self::check( $row !== false, 'Permanent table metadata unavailable' );
+		return (int)$row->n;
 	}
 
 	/**
@@ -88,8 +90,8 @@ final class GraphSnapshotBenchmark {
 		$started = hrtime( true );
 		try {
 			$server = $db->query( 'SELECT VERSION() AS version, @@GLOBAL.log_bin AS binlog,
-				DATABASE() AS selected_database, CONNECTION_ID() AS session_id', __METHOD__ )->fetchRow();
-			self::check( str_contains( strtolower( $server->version ), 'mariadb' ) &&
+				DATABASE() AS selected_database, CONNECTION_ID() AS session_id', __METHOD__ )->fetchObject();
+			self::check( $server !== false && str_contains( strtolower( $server->version ), 'mariadb' ) &&
 				(int)$server->binlog === 0 && $server->selected_database === $parameters['dbname'],
 				'Expected selected MariaDB database with binary logging disabled' );
 			$session = (int)$server->session_id;
@@ -110,8 +112,8 @@ final class GraphSnapshotBenchmark {
 			$db->begin( __METHOD__ );
 			$result = self::measurePrepared( $db, $paths, $limit, static fn () => $db->commit( __METHOD__ ),
 				$started, true, $language, $pauseMs );
-			$end = $db->query( 'SELECT CONNECTION_ID() AS session_id', __METHOD__ )->fetchRow();
-			self::same( $session, (int)$end->session_id, 'Benchmark session changed' );
+			$end = $db->query( 'SELECT CONNECTION_ID() AS session_id', __METHOD__ )->fetchObject();
+			self::check( $end !== false && $session === (int)$end->session_id, 'Benchmark session changed' );
 			$result['server_version'] = $server->version;
 			$result['session_only'] = true;
 		} finally {
@@ -166,7 +168,7 @@ final class GraphSnapshotBenchmark {
 		// No intermediate PDO SQLite file. Every stream is checked by the
 		// same reader used by the standalone loader, with the final series
 		// boundary verified before any measurement checkpoint is installed.
-		// A failed read aborts this disposable process and drops its database.
+		// A failed read aborts the disposable test or closes the temporary session.
 		$report = GraphSnapshot::visitSeries( $paths, static function ( array $state, array $rows )
 			use ( &$nodes, &$arguments, &$adjacency, &$resolutions, &$dependencyCounts, &$edgeCount, $append ): void {
 			$id = $state['wagp_page'];
@@ -210,8 +212,8 @@ final class GraphSnapshotBenchmark {
 			->caller( __METHOD__ )->fetchField(), 'All states copied to measured adapter' );
 		Journal::initialize( $db );
 		$commit();
-		// Artificial fence for measuring the exact gated queries in a disposable
-		// database. NEVER a coverage claim; historical expiries stay unmodified.
+		// Artificial fence in disposable or session-local tables only.
+		// NEVER a coverage claim; historical expiries stay unmodified.
 		$contract = hash( 'sha256', 'offline benchmark only:' . $report['stream_sha256'] );
 		$now = time();
 		$epoch = Journal::epoch( $db );

@@ -1806,3 +1806,13 @@ unchanged after successful, corrupted-stream and wrong-language
 trials. Do not upload the hosting streams to GitHub. Start with
 a bounded local run only after CI passes; no #310 change or
 merge/deployment.
+
+
+Review the exact MW 1.43 result wrapper contract: raw query
+fetchRow returns an array; fetchObject returns an object. Use
+fetchObject and check false for the standalone metadata checks.
+The populated MariaDB fixture additionally runs the actual
+maintenance script with a private generated test configuration,
+DB_NONE initialization, --temporary-only and two input ranges.
+This tests command-line argument binding and the real entry
+point, not only the shared benchmark class.

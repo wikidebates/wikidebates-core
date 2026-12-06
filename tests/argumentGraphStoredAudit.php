@@ -296,6 +296,38 @@ if ( $db->getType() === 'mysql' ) {
 	same( true, $host['session_only'], 'Hosting entry point has dedicated session' );
 	same( 0, $host['permanent_graph_tables'], 'No persistent tables created in populated database' );
 	same( $session['snapshot'], $host['snapshot'], 'Same detached evidence despite populated original graph' );
+	// Exercise the actual maintenance script and DB_NONE bootstrap, not
+	// only its shared PHP method. The configuration is a private fixture.
+	$cliConfig = $temporary . '/BenchmarkSettings.php';
+	$settings = [
+		'Server' => 'https://example.test', 'ScriptPath' => '/w', 'Sitename' => 'Graph benchmark fixture',
+		'LanguageCode' => $language, 'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $testSocket,
+		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $testDatabase,
+		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_NONE, 'ParserCacheType' => CACHE_NONE,
+		'CacheDirectory' => $temporary, 'SecretKey' => 'isolated-benchmark-settings',
+		'UseDatabaseMessages' => false, 'JobRunRate' => 0, 'ReadOnly' => 'Detached benchmark',
+	];
+	$settingsCode = "<?php\n";
+	foreach ( $settings as $key => $value ) {
+		$settingsCode .= '$wg' . $key . ' = ' . var_export( $value, true ) . ";\n";
+	}
+	$settingsCode .= "wfLoadExtension( 'Wikidebates', " . var_export( dirname( __DIR__ ) . '/extension.json', true ) . " );\n";
+	file_put_contents( $cliConfig, $settingsCode );
+	chmod( $cliConfig, 0600 );
+	$process = proc_open( [ PHP_BINARY, dirname( __DIR__ ) . '/maintenance/BenchmarkArgumentGraph.php',
+		'--conf=' . $cliConfig, '--temporary-only', '--pairs=2', '--pause-ms=0', $firstShard, $secondShard ],
+		[ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
+	check( is_resource( $process ), 'Start actual maintenance command' );
+	fclose( $pipes[0] );
+	$output = stream_get_contents( $pipes[1] );
+	fclose( $pipes[1] );
+	$errors = stream_get_contents( $pipes[2] );
+	fclose( $pipes[2] );
+	same( 0, proc_close( $process ), 'CLI benchmark fixture: ' . $errors . $output );
+	$cliResult = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+	same( $host['snapshot'], $cliResult['snapshot'], 'Maintenance argument and configuration binding verified' );
+	same( true, $cliResult['session_only'], 'Maintenance uses standalone session' );
+	same( 0, $cliResult['permanent_graph_tables'], 'Maintenance created no permanent tables' );
 	$reject( static fn () => GraphSnapshotBenchmark::temporary( $services->getMainConfig(),
 		[ $firstShard, $truncated ], 2, $language, 0 ), 'Corrupt series must abort temporary session' );
 	$reject( static fn () => GraphSnapshotBenchmark::temporary( $services->getMainConfig(),

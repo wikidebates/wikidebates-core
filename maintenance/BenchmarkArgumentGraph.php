@@ -58,7 +58,7 @@ class BenchmarkArgumentGraph extends Maintenance {
 			$this->output( json_encode( $result, JSON_THROW_ON_ERROR ) . "\n" );
 		} catch ( Throwable $e ) {
 			// Avoid printing SQL values, paths or connection details from DB
-			// exceptions. Known fixed validation messages may be reported.
+			// exceptions. Do not emit exception text from arbitrary hooks.
 			$this->fatalError( 'Benchmark stopped (' . get_class( $e ) . ', code ' . (int)$e->getCode() . ').' );
 		}
 	}
