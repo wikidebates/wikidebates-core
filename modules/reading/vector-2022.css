@@ -36,14 +36,8 @@ html.wk-reading-active .mw-footer-container {
 	min-height: 100%;
 }
 
-/* Only keep the activity's scroll surface in the viewport. The common
-   reading styles and site styles own its colors, widths and padding. */
-#wk-reading-mode[data-wk-reading-activity] {
-	position: fixed;
-	bottom: 0;
-	height: auto;
-}
-
+/* The activity uses the same absolute positioning, containing block and
+   horizontal geometry as ordinary reading. Only stretch its scroll panel. */
 #wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
 	flex: 1;
 }
