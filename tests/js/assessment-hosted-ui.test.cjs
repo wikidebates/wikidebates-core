@@ -47,7 +47,7 @@ for(const skin of ['vector-2022','minerva']){
         run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
         run('modules/features/view.ns0.js');
         const launch=load('launch.js'),reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Error',retry:'Retry',open:'Open',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
-        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error'};
+        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error',adviceIconUrl:'/wiki/Special:FilePath/Conseil.svg'};
         const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/en.json'),'utf8'));
         const player={};
         for(const [key,value] of Object.entries(catalog)){
@@ -73,7 +73,26 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
         assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
-        assert.ok(panel().querySelector('.wk-assessment-advice.boite-info strong'));
+        assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
+        const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
+        if(skin==='minerva')assert.equal(icon,null);
+        else{
+            assert.equal(icon.getAttribute('aria-hidden'),'true');
+            assert.equal(icon.getAttribute('src'),m.adviceIconUrl);
+            assert.equal(icon.alt,'');assert.equal(icon.width,45);
+            assert.equal(icon.referrerPolicy,'no-referrer');
+        }
+        const argumentTitle=panel().querySelector('.wk-assessment-argument-title');
+        assert.equal(argumentTitle.textContent,'Fixture A');
+        assert.equal(argumentTitle.querySelector('a'),null);
+        assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
+        assert.ok(btn(player.previous).hidden);
+        assert.ok(btn(player.next).hidden);
+        assert.ok(btn(player.reset).hidden);
+        assert.ok(block.textContent.includes(m.notice));
+        assert.ok(!panel().textContent.includes(player.local));
+        assert.ok(!panel().textContent.includes('Prompt'));
+        assert.ok(!panel().textContent.includes(player.progress));
         assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum represents/);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button.cdx-button--size-large.cdx-button--action-progressive').length,9);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button--weight-primary').length,9);
@@ -86,6 +105,9 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.important).closest('fieldset').hidden);
         btn(player.founded).click();
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
+        assert.equal(btn(player.reset).hidden,false);
+        assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
         assert.ok(!btn(player.founded).classList.contains('cdx-button--weight-primary'));
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
@@ -114,6 +136,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelectorAll('.wk-assessment-detail-list').length,2);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-pro').length,8);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-con').length,0);
+        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
+        assert.ok(panel().querySelector('.wde-assessment-actions').contains(btn(player.reset)));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
         assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));

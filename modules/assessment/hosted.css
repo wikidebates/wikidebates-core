@@ -1,7 +1,5 @@
 .wk-assessment-hosted { overflow-wrap: anywhere; }
 .wk-assessment-hosted .wk-assessment-debate-title { margin-block: .7em .35em; }
-.wk-assessment-hosted .wk-assessment-privacy,
-.wk-assessment-hosted .wk-assessment-progress { font-size: 90%; }
 .wk-assessment-hosted fieldset { border: 0; padding: 0; margin: 1.5em 0 1em; min-width: 0; }
 .wk-assessment-hosted legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
 .wk-assessment-hosted .wk-assessment-choices,
@@ -10,13 +8,15 @@
    disabled states. Only constrain wrapping inside the reading panel. */
 .wk-assessment-hosted .cdx-button,
 .wde-debate-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-/* Native hover tokens in MW 1.43 can fall below 4.5:1 on the progressive
-   variants. Reuse the native active tokens for hover, only on the choices. */
+/* Preserve the native palette. The upstream light hover tokens can fall
+   below 4.5:1; use the corresponding native active tokens for hover. */
 .wk-assessment-hosted .wk-assessment-choices {
     --background-color-progressive--hover: var(--background-color-progressive--active, #233566);
     --color-progressive--hover: var(--color-progressive--active, #233566);
     --border-color-progressive--hover: var(--border-color-progressive--active, #233566);
 }
+.wk-assessment-hosted .wde-assessment-actions { margin-block: .75em; }
+.wk-assessment-hosted .wde-personal-backup:not([open]) { border: 0; padding: 0; }
 .wk-assessment-hosted .wk-assessment-choice { transition: none; }
 /* Wikidebates' only button-specific decoration: a thicker selected border.
    Preserve Codex's own disabled colors and add a distinct keyboard outline
@@ -45,8 +45,14 @@
     padding-inline-start: calc(19px + .5em);
 }
 .wk-assessment-hosted .wk-assessment-evaluate { margin-block-start: 1.5em; }
-.wk-assessment-hosted .wk-assessment-advice { box-sizing: border-box; padding: .75em; margin-block: .75em 1em; }
-.wk-assessment-hosted .wk-assessment-advice p:last-child { margin-block-end: 0; }
+.wk-assessment-hosted .wk-assessment-advice {
+    display: flex; align-items: center; gap: clamp(.65em, 2vw, 2em);
+    box-sizing: border-box; margin-block: .75em 1em;
+}
+.wk-assessment-hosted .wk-assessment-advice-icon { flex: 0 0 auto; width: 45px; height: auto; }
+.wk-assessment-hosted .wk-assessment-advice-copy { min-width: 0; flex: 1; }
+.wk-assessment-hosted .wk-assessment-advice-copy > p:first-child { margin-block-start: 0; }
+.wk-assessment-hosted .wk-assessment-advice-copy > p:last-child { margin-block-end: 0; }
 .wk-assessment-hosted .wk-assessment-summary-title { margin-block: 1em .5em; }
 .wk-assessment-share { width: min(300px, 85%); aspect-ratio: 1; margin: 1em auto; border-radius: 50%; background: conic-gradient(#02a68f 0 var(--wk-assessment-pro-share), #d92343 var(--wk-assessment-pro-share) 100%); }
 .wk-assessment-hosted .wk-assessment-result { font-size: 125%; font-weight: bold; }

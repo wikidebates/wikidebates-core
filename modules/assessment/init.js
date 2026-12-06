@@ -15,6 +15,8 @@ player.hostedDetails=mw.message('wk-assessment-hosted-details').text();
 player.sideHeading=side=>mw.message('wk-assessment-hosted-side',side).text();
 player.pointCount=weight=>mw.message('wk-assessment-hosted-pointcount',weight).text();
 const m=Object.fromEntries(['start','resume','notice','unavailable','prompt'].map(k=>[k,mw.message('wk-assessment-debate-'+k).text()]));
+// File resolution, including shared repositories, belongs to MediaWiki.
+m.adviceIconUrl=mw.util.getUrl('Special:FilePath/Conseil.svg');
 m.title=mw.message('wk-assessment-hosted-title').text();m.error=mw.message('wk-assessment-hosted-error').text();
 const reading=Object.fromEntries(['loading','error','retry','open','cachemiss','cacheunavailable'].map(k=>[k,mw.message('wk-assessment-reading-'+k).text()]));
 const reader=native.createReader(mw,document,reading);

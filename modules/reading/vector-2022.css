@@ -35,3 +35,24 @@ html.wk-reading-active .mw-footer-container {
 #wk-reading-mode .wk-reading-panel.is-loading {
 	min-height: 100%;
 }
+
+/* An activity has no reading breadcrumb/sidebar. Keep its surface in the
+   viewport even when focusing a control scrolls the underlying document.
+   Ordinary argument reading retains its existing layout. */
+#wk-reading-mode[data-wk-reading-activity] {
+	position: fixed;
+	inset: 0;
+	height: auto;
+	background: var( --background-color-base, #fff );
+}
+
+#wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
+	flex: 1;
+	margin-inline: auto;
+}
+
+/* Same limited content width as Vector 2022's 948px / 16px Less token.
+   Respect Vector's unlimited-width preference. */
+.skin-vector-2022:not( .vector-feature-limited-width-clientpref-0 ):not( .vector-feature-limited-width-content-disabled ) #wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
+	max-width: 59.25rem;
+}
