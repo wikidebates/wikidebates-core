@@ -126,12 +126,52 @@ final class GraphRepairBatch {
 		}
 		foreach ( $this->prepared as $source ) {
 			$candidate = $source['candidate'];
+			// A physically deleted source has no projection to reconstruct.
+			// Its exclusion must be rechecked under the writer lock AFTER
+			// all affected parents have been repaired. Other exclusions,
+			// especially hidden or unavailable content, are not absence proof.
+			if ( $candidate === null && $source['status'] === 'missing-source' ) {
+				continue;
+			}
 			// A current ParserCache hit may omit resource reports and
 			// transclusions. Only freshly reconstructed candidates may
 			// carry the experimental baseline; still not a coverage proof.
 			if ( $source['origin'] !== 'private-projection' ||
 				!$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Independent post-write checks for the narrow missing-page case.
+	 * Caller holds the repair epoch and the source locks taken by
+	 * applyPrepared. Do not equate missing projection, nonpublic content,
+	 * or a changed redirect with a physically absent page.
+	 */
+	private static function missingSourcesMatch( IDatabase $db, array $ids ): bool {
+		if ( !$ids ) {
+			return true;
+		}
+		if ( $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+			->where( [ 'page_id' => $ids ] )->limit( 1 )->forUpdate()
+			->caller( __METHOD__ )->fetchField() !== false ) {
+			return false;
+		}
+		// The control lock excludes other staged graph writers. Check
+		// both directions: no state/outgoing rows and no resolved edge
+		// to an absent ID. Unresolved name observations must be retained
+		// and checked by the existing audit of affected candidate parents.
+		foreach ( [
+			[ GraphStore::PAGES, 'wagp_page' ],
+			[ GraphStore::EDGES, 'wage_parent' ],
+			[ GraphStore::EDGES, 'wage_child' ],
+		] as [ $table, $field ] ) {
+			if ( $db->newSelectQueryBuilder()->select( $field )->from( $table )
+				->where( [ $field => $ids ] )->limit( 1 )->forUpdate()
+				->caller( __METHOD__ )->fetchField() !== false ) {
 				return false;
 			}
 		}
@@ -171,15 +211,30 @@ final class GraphRepairBatch {
 				$until = null;
 				if ( $baselineUntil !== null ) {
 					$models = GraphLiteralEvidence::inspectModels( $renewal['language'] );
-					$ids = array_column( $this->prepared, 'id' );
-					$evidence = $models['status'] === 'compatible-models' ?
-						GraphStoredAudit::inspectBatch( $ids, $renewal['language'], MWTimestamp::time(), true ) : null;
-					if ( $evidence === null || $evidence['status'] !== 'observations-match' ||
-						( $evidence['literal']['agrees'] ?? 0 ) !== count( $ids ) ||
-						$evidence['min_valid_until'] === null ) {
+					$ids = $missing = [];
+					foreach ( $this->prepared as $source ) {
+						if ( $source['candidate'] instanceof GraphCandidate ) {
+							$ids[] = $source['id'];
+						} else {
+							$missing[] = $source['id'];
+						}
+					}
+					if ( $models['status'] !== 'compatible-models' || !self::missingSourcesMatch( $db, $missing ) ) {
 						$renewalStatus = 'incomplete-evidence';
+					} elseif ( !$ids ) {
+						// No remaining source was affected (e.g. deleting
+						// an isolated argument). Preserve, never extend, the
+						// existing expiry; do not fabricate a negative row.
+						$until = $baselineUntil;
 					} else {
-						$until = min( $baselineUntil, $evidence['min_valid_until'] );
+						$evidence = GraphStoredAudit::inspectBatch( $ids, $renewal['language'], MWTimestamp::time(), true );
+						if ( $evidence['status'] !== 'observations-match' ||
+							( $evidence['literal']['agrees'] ?? 0 ) !== count( $ids ) ||
+							$evidence['min_valid_until'] === null ) {
+							$renewalStatus = 'incomplete-evidence';
+						} else {
+							$until = min( $baselineUntil, $evidence['min_valid_until'] );
+						}
 					}
 				}
 				if ( $final ) {

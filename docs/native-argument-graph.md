@@ -1955,3 +1955,50 @@ This is raw SQL using the selected triggers, not concurrent PageUpdater
 requests. Actual conflicting saves, core lock ordering and restore/import
 concurrency still require testing. No new runtime class, table, trigger
 or setting; do not install or activate any graph on hosting.
+
+
+## Actual full-capture mutation results and bounded deletion renewal
+
+Run 47688580482 for 75a526c passed. The two real MediaWiki
+dirty-sql-full mutation trials report identical FR/EN journal
+scope. Local create/edit/template edit, retarget, delete, restore,
+new/latest import, visibility hide/restore and selected restore
+each produce one dirty identity; moves with/without redirect
+produce three/two. Historical-only import produces zero; historical-
+only restoration produces one. Partial history merge produces
+three including the global marker. Ordinary deletion and
+restoration do not trigger global quarantine. The four page-first
+distinct-page append probes (both languages, snapshot isolation
+OFF/ON) complete the second sequence while the first is held,
+with no global marker, both transactions rolled back. This is
+not yet a concurrent actual PageUpdater workload.
+
+Capture scope is not the same as the ability to preserve an
+already validated checkpoint. Previously the experimental renewal
+rejected all excluded sources, even a physically deleted page.
+Permit the narrow missing-source case in the existing local
+batch (at most 25 prepared sources, no transclusion fanout or
+nonmain changes). After applying all prepared writes under the
+repair epoch, verify the page ID is still absent under a current
+locking read, and check no source state, outgoing edge or
+resolved incoming edge for that ID remains. Candidate parents
+must still have freshly prepared projections and independent
+literal evidence, including retained unresolved name observations.
+No invented zero-edge state for a deleted page. For an
+exclusion-only batch, preserve but do not extend the existing
+deadline, and still check actual model definitions. Exact token
+acknowledgement and final pending gate are unchanged. A missing
+projection, nonpublic page or changed redirect is NOT sufficient
+absence evidence; those exclusions remain unsupported for renewal.
+
+Reuse the actual MW renewal fixture, with all 21 capture triggers
+on MariaDB, manual exclusion tokens only for SQLite. Exercise
+delete of a referenced argument, retained red link, rolled-back
+repair and retry, actual restore and re-resolution, stale deletion
+preparation after restoration, and deletion of an isolated
+argument. Verify no dangling resolved edge, no current source
+erased, exact deadline and committed gate. These remain synthetic
+checkpoint tests, not initial certification or production
+activation. New assertions await CI. Alias/redirect exclusions,
+namespace transitions, hidden sources, broad transclusion and
+global changes remain outside this narrow renewal contract.

@@ -135,6 +135,8 @@ check( $fence(), 'Initial synthetic baseline is readable' );
 if ( $db->getType() === 'mysql' ) {
 	require __DIR__ . '/argumentGraphSqlComplement.php';
 	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	require __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
 } else {
 	$services->getHookContainer()->register( 'RevisionFromEditComplete',
 		static function ( $page, RevisionRecord $revision ) use ( $db ): void {
@@ -191,6 +193,106 @@ $result = $renew();
 same( 'carried-forward', $result['renewal'], 'Repeated local renewal succeeds' );
 same( $expiry, $result['valid_until'], 'Repeated edit cannot extend the original deadline' );
 check( $fence(), 'Renewal avoids whole-wiki revalidation for this fixture' );
+
+// A real page deletion is locally captured by the complete SQL
+// contract. On SQLite only, explicitly record the affected identity
+// after the real operation: this tests the repair, not SQL capture.
+$delete = static function ( Title $title, int $id ) use ( $services, $user, $db, $flush, $record ): void {
+	$page = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $title->getPrefixedText() ) );
+	$status = $services->getDeletePageFactory()->newDeletePage( $page, $user )
+		->forceImmediate( true )->deleteUnsafe( 'Graph renewal deletion fixture' );
+	check( $status->isOK(), 'Actual deletion succeeded' );
+	$flush();
+	Title::clearCaches();
+	if ( $db->getType() === 'sqlite' ) {
+		$record( $title, $id );
+	}
+};
+$restore = static function ( Title $title, int $id ) use ( $services, $user, $db, $flush, $record ): void {
+	$page = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $title->getPrefixedText() ) );
+	$status = $services->getUndeletePageFactory()->newUndeletePage( $page, $user )
+		->undeleteUnsafe( 'Graph renewal restoration fixture' );
+	check( $status->isOK(), 'Actual restoration succeeded' );
+	$flush();
+	Title::clearCaches();
+	$revision = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::newFromText( $title->getPrefixedText() ), 0, IDBAccessObject::READ_LATEST
+	);
+	check( $revision instanceof RevisionRecord, 'Restored public revision exists' );
+	same( $id, $revision->getPageId(), 'Fixture restores original page ID' );
+	$flush();
+	if ( $db->getType() === 'sqlite' ) {
+		$record( $title, $id );
+	}
+};
+$assertAbsent = static function ( int $id ) use ( $db, $commit ): void {
+	foreach ( [ [ 'page', 'page_id' ], [ GraphStore::PAGES, 'wagp_page' ],
+		[ GraphStore::EDGES, 'wage_parent' ], [ GraphStore::EDGES, 'wage_child' ] ] as [ $table, $field ] ) {
+		same( false, $db->newSelectQueryBuilder()->select( $field )->from( $table )
+			->where( [ $field => $id ] )->limit( 1 )->caller( __METHOD__ )->fetchField(),
+			'No absent page identity or dangling resolved edge: ' . $table . '.' . $field );
+	}
+	$commit();
+};
+$delete( $childTitle, $childId );
+check( !$fence(), 'Deletion vetoes old baseline before repair' );
+$plan = $prepare();
+$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+same( 'carried-forward', $result['renewal'], 'Locally repaired physical deletion can carry baseline' );
+same( $expiry, $result['valid_until'], 'Deletion cannot extend original deadline' );
+same( 1, $result['writes']['excluded-cleared'], 'Deleted state and outgoing edges cleared' );
+if ( $observer !== null ) {
+	check( !$observerGate(), 'Independent reader cannot see uncommitted deletion repair' );
+}
+$db->cancelAtomic( __METHOD__ );
+$commit();
+check( !$fence(), 'Rollback retains deletion token' );
+same( 'argument', $edge(), 'Rollback restores pre-deletion relation rows' );
+$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'carried-forward', $result['renewal'], 'Retry completes bounded deletion repair' );
+same( 'missing', $edge(), 'Parent relation becomes a red link, not an omitted relation' );
+$assertAbsent( $childId );
+check( $fence(), 'Experimental gate opens after deletion reconciliation' );
+$walk = GraphTraversal::walk( $db, $parentId, 'down', 100000, $contract, time() );
+same( 'candidate', $walk['status'], 'Remaining parent is readable as observation' );
+check( !isset( $walk['nodes'][$childId] ), 'No removed child in resolved traversal' );
+$commit();
+
+$restore( $childTitle, $childId );
+check( !$fence(), 'Restoration vetoes deletion observation' );
+same( 'carried-forward', $renew()['renewal'], 'Restored source and parent rebuilt locally' );
+same( 'argument', $edge(), 'Red link resolved again after restoration' );
+check( $fence(), 'Baseline preserved across both operations' );
+
+// An old missing-source plan must not clear a source which has already
+// returned. Capture tokens also change, but a stale exclusion itself
+// must be rejected before it can delete a current public source state.
+$delete( $childTitle, $childId );
+$staleDeletion = $prepare();
+$restore( $childTitle, $childId );
+$stale = $staleDeletion->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'unavailable-source', $stale['status'], 'Delayed deletion plan refuses restored current source' );
+same( 0, $stale['acknowledged'], 'No dirty token acknowledged by stale deletion' );
+check( !$fence(), 'Failed stale repair keeps the gate closed' );
+same( 'carried-forward', $renew()['renewal'], 'Fresh restoration plan repairs and retains baseline' );
+same( 'argument', $edge(), 'Parent edge stays resolved' );
+
+// Also test an exclusion-only batch, where no candidate parser
+// output or new expiry exists. Never invent a new checkpoint.
+$isolatedTitle = Title::newFromText( 'WD incremental isolated deletion' );
+$isolated = $save( $isolatedTitle, '{{Argument}}' );
+same( 'carried-forward', $renew()['renewal'], 'Independent argument staged and audited' );
+$delete( $isolatedTitle, $isolated->getPageId() );
+$result = $renew();
+same( 'carried-forward', $result['renewal'], 'Exclusion-only repair preserves existing baseline' );
+same( 1, $result['sources'], 'No unrelated source reparsed for isolated deletion' );
+same( $expiry, $result['valid_until'], 'No invented expiry for absence' );
+$assertAbsent( $isolated->getPageId() );
+check( $fence(), 'Isolated deletion complete' );
+echo "OK: $language {$db->getType()} deletion and restoration renewal, exact absence, red links, rollback and stale exclusion rejection\n";
 
 // A real unrelated creation after planning keeps the gate closed,
 // but should not force another whole-wiki validation.
