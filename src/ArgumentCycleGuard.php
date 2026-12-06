@@ -46,6 +46,29 @@ final class ArgumentCycleGuard {
 		return $root !== null && $root['name'] === $config['argumentTemplate'];
 	}
 
+	/**
+	 * Treat a local redirect as one prospective outgoing edge. Retargeting
+	 * it can redirect an incoming argument edge even when no argument page
+	 * is edited. Non-main/fragment/external redirects are outside the
+	 * literal argument resolver's graph.
+	 */
+	private static function shape( string $text, array $config ): ?array {
+		$redirect = ( new WikitextContent( $text ) )->getRedirectTarget();
+		if ( $redirect !== null ) {
+			if ( $redirect->isExternal() || $redirect->getNamespace() !== NS_MAIN ||
+				$redirect->getFragment() !== '' ) {
+				return [ 'kind' => 'other', 'targets' => [] ];
+			}
+			$name = $redirect->getText();
+			return [ 'kind' => 'redirect', 'targets' => [ 't:' . $name => $name ] ];
+		}
+		if ( !self::isArgument( $text, $config ) ) {
+			return [ 'kind' => 'other', 'targets' => [] ];
+		}
+		$targets = self::targets( $text, $config );
+		return $targets === null ? null : [ 'kind' => 'argument', 'targets' => $targets ];
+	}
+
 	/** A title can be encountered through several independent redirect chains. */
 	private static function observe( array &$observed, string $key, ?array $identity ): bool {
 		$key = 't:' . $key;
@@ -133,15 +156,19 @@ final class ArgumentCycleGuard {
 		IContextSource $context, Title $subject, ?string $before, string $after, array $config,
 		?array &$proof = null
 	): string {
-		if ( $subject->getNamespace() !== NS_MAIN || $after === $before || !self::isArgument( $after, $config ) ) {
+		if ( $subject->getNamespace() !== NS_MAIN || $after === $before ) {
 			return 'ok';
 		}
-		$new = self::targets( $after, $config );
-		if ( $new === null ) {
+		$newShape = self::shape( $after, $config );
+		if ( $newShape === null ) {
 			return 'unverified';
 		}
-		$old = $before === null ? [] : ( self::targets( $before, $config ) ?? [] );
-		$added = array_diff_key( $new, $old );
+		if ( $newShape['kind'] === 'other' ) {
+			return 'ok';
+		}
+		$oldShape = $before === null ? null : self::shape( $before, $config );
+		$old = $oldShape !== null && $oldShape['kind'] === $newShape['kind'] ? $oldShape['targets'] : [];
+		$added = array_diff_key( $newShape['targets'], $old );
 		if ( !$added ) {
 			return 'ok';
 		}
@@ -149,13 +176,16 @@ final class ArgumentCycleGuard {
 		$resolved = [];
 		$observed = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$observed, &$edges ): array {
+		$resolve = static function ( string $name ) use ( $context, $subject, $config, &$resolved, &$observed, &$edges ): array {
 			if ( ++$edges > self::MAX_EDGES ) {
 				return [ 'status' => 'budget' ];
 			}
 			$title = ArgumentCandidates::title( $name );
 			if ( !$title ) {
 				return [ 'status' => 'invalid' ];
+			}
+			if ( $title->equals( $subject ) ) {
+				return [ 'status' => 'subject' ];
 			}
 			$key = 't:' . $title->getDBkey();
 			if ( !isset( $resolved[$key] ) ) {
@@ -166,8 +196,16 @@ final class ArgumentCycleGuard {
 				// redirects must not be used to establish a safe graph.
 				$trace = [];
 				$item = ArgumentCandidates::resolveArgument(
-					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
+					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace, true
 				);
+				// Stop at the edited identity, even when it is currently a
+				// redirect to a different argument. Its proposed outgoing
+				// edge replaces the old one; resolving through it would
+				// inspect the wrong (pre-edit) graph.
+				if ( in_array( $subject->getDBkey(), array_column( $trace, 'title' ), true ) ||
+					( $item['title'] ?? null )?->equals( $subject ) ) {
+					return [ 'status' => 'subject' ];
+				}
 				if ( !self::observeResolution( $observed, $item, $trace ) ) {
 					return [ 'status' => 'changed' ];
 				}
@@ -177,7 +215,7 @@ final class ArgumentCycleGuard {
 		};
 		$identity = static function ( array $record ): ?string {
 			return match ( $record['status'] ) {
-				'argument' => 'p:' . $record['revision']->getPageId(),
+				'argument', 'nonargument' => 'p:' . $record['revision']->getPageId(),
 				'missing' => 't:' . $record['title']->getDBkey(),
 				default => null,
 			};
@@ -200,17 +238,17 @@ final class ArgumentCycleGuard {
 		$pending = [];
 		foreach ( $added as $name ) {
 			$item = $resolve( $name );
+			if ( $item['status'] === 'subject' ) {
+				return 'cycle';
+			}
 			$key = $identity( $item );
 			if ( $key !== null && isset( $oldIdentities[$key] ) ) {
 				continue;
 			}
-			if ( ArgumentCandidates::title( $name )?->equals( $subject ) ||
-				( $item['title'] ?? null )?->equals( $subject ) ) {
-				return 'cycle';
-			}
 			if ( $item['status'] === 'argument' ) {
 				$pending[] = $item;
-			} elseif ( $item['status'] !== 'missing' ) {
+			} elseif ( $item['status'] !== 'missing' &&
+				!( $newShape['kind'] === 'redirect' && $item['status'] === 'nonargument' ) ) {
 				return in_array( $item['status'], [ 'budget', 'changed' ], true ) ? $item['status'] : 'unverified';
 			}
 		}
@@ -228,11 +266,8 @@ final class ArgumentCycleGuard {
 				return 'unverified';
 			}
 			foreach ( $targets as $name ) {
-				if ( ArgumentCandidates::title( $name )?->equals( $subject ) ) {
-					return 'cycle';
-				}
 				$child = $resolve( $name );
-				if ( ( $child['title'] ?? null )?->equals( $subject ) ) {
+				if ( $child['status'] === 'subject' ) {
 					return 'cycle';
 				}
 				if ( $child['status'] === 'argument' ) {
@@ -264,8 +299,8 @@ final class ArgumentCycleGuard {
 		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed
 	): bool {
 		self::discard( $title );
-		$targets = self::targets( $text, $config );
-		if ( $targets === null ) {
+		$shape = self::shape( $text, $config );
+		if ( $shape === null ) {
 			return false;
 		}
 		if ( $observed && !self::observe( $observed, $title->getDBkey(), $previous ? [
@@ -276,7 +311,7 @@ final class ArgumentCycleGuard {
 		self::$pending[$title->getDBkey()] = [
 			'base' => (int)( $previous?->getId() ?? 0 ),
 			'config' => $config,
-			'targets' => $targets,
+			'shape' => $shape,
 			'observed' => $observed,
 		];
 		return true;
@@ -300,14 +335,14 @@ final class ArgumentCycleGuard {
 		self::discard( $title );
 		$content = $revision->getContent( SlotRecord::MAIN );
 		$actual = $content instanceof WikitextContent
-			? self::targets( $content->getText(), $proof['config'] ) : null;
+			? self::shape( $content->getText(), $proof['config'] ) : null;
 		// A null edit retains the old revision ID rather than its parent ID.
 		$base = (int)( $revision->getId() ?: $revision->getParentId() );
 		// CLI callers may deliberately use autocommit. The native web path
 		// must have an active transaction for the locks to protect the save.
 		$lock = PHP_SAPI !== 'cli' ||
 			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
-		if ( $actual === null || $actual != $proof['targets'] || $base !== $proof['base'] ||
+		if ( $actual === null || $actual != $proof['shape'] || $base !== $proof['base'] ||
 			!self::observationsMatch( $proof['observed'], $lock ) ) {
 			$status->fatal( 'wikidebates-argument-relation-changed' );
 			$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
@@ -325,7 +360,7 @@ final class ArgumentCycleGuard {
 		$services = MediaWikiServices::getInstance();
 		$config = AutoParentLink::supportedConfig( $services->getContentLanguage()->getCode() );
 		$text = $content->getText();
-		if ( $config === null || !self::isArgument( $text, $config ) ||
+		if ( $config === null || ( !$content->isRedirect() && !self::isArgument( $text, $config ) ) ||
 			ArgumentAttachment::isGuardedEdit( $title, $text ) ) {
 			return true;
 		}
