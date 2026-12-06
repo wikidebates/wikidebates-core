@@ -119,8 +119,25 @@ final class ArgumentTargetMaintenance {
 			'new_hash' => hash( 'sha256', $rewrite['text'] ),
 			'text' => $rewrite['text'],
 			'count' => $rewrite['targetsChanged'],
+			'roles' => $rewrite['roles'],
 			'targets' => $targets,
 		];
+	}
+
+	/** Summarize the distinct canonical destinations, not the old aliases. */
+	private static function editSummary( array $plan ): string {
+		$titles = [];
+		foreach ( $plan['targets'] as $chain ) {
+			$child = end( $chain );
+			$titles[$child['id']] = Title::makeTitle( NS_MAIN, $child['title'] )->getText();
+		}
+		sort( $titles, SORT_STRING );
+		$quoted = array_map( static fn ( string $title ): string =>
+			wfMessage( 'wikidebates-argument-target-maintenance-summary-title', $title )->inContentLanguage()->plain(),
+			$titles );
+		$summary = wfMessage( 'wikidebates-argument-target-maintenance-summary', count( $titles ) )
+			->rawParams( implode( ', ', $quoted ) )->inContentLanguage()->text();
+		return ArgumentRename::sectionedSummary( $plan['roles'], $summary );
 	}
 
 	/** One independent native CAS edit. Never merge a stale plan. */
@@ -162,7 +179,7 @@ final class ArgumentTargetMaintenance {
 			}
 			// The exact parent and all touched alias/target revision rows are
 			// locked by the fresh plan. PageUpdater still performs its native CAS.
-			$summary = wfMessage( 'wikidebates-argument-target-maintenance-summary' )->inContentLanguage()->plain();
+			$summary = self::editSummary( $plan );
 			$saved = $updater->saveRevision( CommentStoreComment::newUnsavedComment( $summary ), $flags );
 			if ( !$saved || !$updater->wasSuccessful() || !$updater->wasRevisionCreated() ) {
 				$factory->rollbackPrimaryChanges( __METHOD__ );
