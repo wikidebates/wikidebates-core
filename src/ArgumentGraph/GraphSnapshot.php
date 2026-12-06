@@ -217,13 +217,13 @@ final class GraphSnapshot {
 	}
 
 	/**
-	 * Only an isolated SQLite file. Never connect to the source wiki.
-	 * Verify format, range/order, row shape, counts and exact stream/edge
-	 * digests. These are transfer-integrity checks, not semantic validity.
-	 * Preserve unresolved occurrences and the original expiry; do not
-	 * invent missing nodes, repair rows or publish a journal checkpoint.
+	 * Shared transfer-integrity reader, without a database dependency.
+	 * The callback receives validated rows BEFORE the footer is verified.
+	 * Callers must stage only in a reversible or disposable destination
+	 * and discard everything on any exception or inconsistent series.
+	 * Neither the stream digest nor a complete range proves coverage.
 	 */
-	public static function loadSqlite( string $source, string $destination ): array {
+	public static function visit( string $source, callable $visit ): array {
 		if ( !str_starts_with( $source, '/' ) || !is_file( $source ) ) {
 			throw new \InvalidArgumentException( 'Expected a local input file' );
 		}
@@ -231,8 +231,6 @@ final class GraphSnapshot {
 		if ( !$input ) {
 			throw new \RuntimeException( 'Unable to read snapshot' );
 		}
-		$db = null;
-		$created = false;
 		try {
 			$first = self::readLine( $input );
 			$header = $first[0] ?? [];
@@ -245,27 +243,6 @@ final class GraphSnapshot {
 				is_int( $header['through'] ?? null ) && $header['through'] >= $header['start_after'] &&
 				is_int( $header['limit'] ?? null ) && $header['limit'] >= 1 && $header['limit'] <= self::MAX_SOURCES,
 				'header' );
-			$out = self::newFile( $destination );
-			fclose( $out );
-			$created = true;
-			$db = new \PDO( 'sqlite:' . $destination, null, null, [ \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION ] );
-			$db->beginTransaction();
-			foreach ( [ 'page', 'edge', 'change' ] as $table ) {
-				$sql = file_get_contents( dirname( __DIR__, 2 ) . "/sql/sqlite/argument-graph-$table.sql" );
-				if ( $sql === false ) {
-					throw new \RuntimeException( 'Cannot read graph schema' );
-				}
-				$db->exec( $sql );
-			}
-			$db->exec( "INSERT INTO wk_argument_graph_change
-				(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_valid_until)
-				VALUES (-1,'',0,1,0)" );
-			$statement = static function ( string $table, array $fields ) use ( $db ): \PDOStatement {
-				return $db->prepare( 'INSERT INTO ' . $table . ' (' . implode( ',', $fields ) . ') VALUES (' .
-					implode( ',', array_fill( 0, count( $fields ), '?' ) ) . ')' );
-			};
-			$stateInsert = $statement( GraphStore::PAGES, self::STATE_FIELDS );
-			$edgeInsert = $statement( GraphStore::EDGES, [ 'wage_parent', ...self::EDGE_FIELDS ] );
 			$hash = hash_init( 'sha256' );
 			hash_update( $hash, $first[1] );
 			$last = $header['start_after'];
@@ -315,10 +292,7 @@ final class GraphSnapshot {
 				}
 				self::requireRecord( GraphStore::edgeHash( $rows ) === $state['wagp_edges_hash'] &&
 					RelationRows::targetObservations( $rows ) !== null, 'edge digest or observations' );
-				$stateInsert->execute( array_values( $state ) );
-				foreach ( $rows as $edge ) {
-					$edgeInsert->execute( [ $id, ...array_values( $edge ) ] );
-				}
+				$visit( $state, $rows );
 				$last = $id;
 				$edges += count( $rows );
 				$dependencies += count( $deps );
@@ -335,25 +309,104 @@ final class GraphSnapshot {
 				$footer['scanned'] <= $header['limit'] && is_int( $footer['resume_after'] ?? null ) &&
 				$footer['resume_after'] >= $last && $footer['resume_after'] <= $header['through'] &&
 				is_bool( $footer['exhausted_bound'] ?? null ), 'missing or inconsistent completion record' );
-			$db->commit();
 			return [
 				'status' => 'loaded-observations', 'language' => $header['language'],
 				'sources' => $sources, 'edges' => $edges, 'dependencies' => $dependencies,
 				'exhausted_bound' => $footer['exhausted_bound'], 'scanned' => $footer['scanned'],
+				'start_after' => $header['start_after'], 'through' => $header['through'],
 				'stream_sha256' => $computed, 'coverage_certified' => false, 'authoritative' => false,
 			];
+		} finally {
+			fclose( $input );
+		}
+	}
+
+	/**
+	 * Visit explicitly ordered, contiguous ranges of one language.
+	 * A one-file partial observation is useful diagnostically; multiple
+	 * shards must each exhaust their declared bound. Never infer missing
+	 * page states from counts or stitch overlapping ranges.
+	 */
+	public static function visitSeries( array $paths, callable $visit ): array {
+		if ( !array_is_list( $paths ) || !$paths || count( $paths ) > 32 ) {
+			throw new \InvalidArgumentException( 'Expected 1..32 ordered observation streams' );
+		}
+		$result = null;
+		$hashes = [];
+		$last = null;
+		foreach ( $paths as $path ) {
+			$part = self::visit( $path, $visit );
+			if ( count( $paths ) > 1 ) {
+				self::requireRecord( $part['exhausted_bound'] &&
+					( $last === null || ( $part['start_after'] === $last &&
+						$part['language'] === $result['language'] ) ), 'incomplete, overlapping or mixed-language series' );
+			}
+			$last = $part['through'];
+			$hashes[] = $part['stream_sha256'];
+			if ( $result === null ) {
+				$result = $part;
+			} else {
+				foreach ( [ 'sources', 'edges', 'dependencies', 'scanned' ] as $field ) {
+					$result[$field] += $part[$field];
+				}
+				$result['through'] = $part['through'];
+				self::requireRecord( $result['scanned'] <= self::MAX_SOURCES, 'series exceeds observation budget' );
+			}
+		}
+		$result['streams'] = count( $hashes );
+		if ( count( $hashes ) > 1 ) {
+			$result['stream_sha256'] = hash( 'sha256', implode( '', $hashes ) );
+		}
+		return $result;
+	}
+
+	/**
+	 * Only an isolated SQLite file. Never connect to the source wiki.
+	 * All stream and edge verification is shared with the adapter trial.
+	 * No checkpoint is published; rollback/remove the new file on error.
+	 */
+	public static function loadSqlite( string $source, string $destination ): array {
+		$db = null;
+		$created = false;
+		try {
+			$out = self::newFile( $destination );
+			fclose( $out );
+			$created = true;
+			$db = new \PDO( 'sqlite:' . $destination, null, null, [ \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION ] );
+			$db->beginTransaction();
+			foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+				$sql = file_get_contents( dirname( __DIR__, 2 ) . "/sql/sqlite/argument-graph-$table.sql" );
+				if ( $sql === false ) {
+					throw new \RuntimeException( 'Cannot read graph schema' );
+				}
+				$db->exec( $sql );
+			}
+			$db->exec( "INSERT INTO wk_argument_graph_change
+				(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_valid_until)
+				VALUES (-1,'',0,1,0)" );
+			$statement = static function ( string $table, array $fields ) use ( $db ): \PDOStatement {
+				return $db->prepare( 'INSERT INTO ' . $table . ' (' . implode( ',', $fields ) . ') VALUES (' .
+					implode( ',', array_fill( 0, count( $fields ), '?' ) ) . ')' );
+			};
+			$stateInsert = $statement( GraphStore::PAGES, self::STATE_FIELDS );
+			$edgeInsert = $statement( GraphStore::EDGES, [ 'wage_parent', ...self::EDGE_FIELDS ] );
+			$result = self::visit( $source, static function ( array $state, array $rows ) use ( $stateInsert, $edgeInsert ): void {
+				$stateInsert->execute( array_values( $state ) );
+				foreach ( $rows as $edge ) {
+					$edgeInsert->execute( [ $state['wagp_page'], ...array_values( $edge ) ] );
+				}
+			} );
+			$db->commit();
+			return $result;
 		} catch ( \Throwable $e ) {
 			if ( $db !== null && $db->inTransaction() ) {
 				$db->rollBack();
 			}
 			$db = null;
 			if ( $created ) {
-				// Only the new destination of this invocation is removed.
 				unlink( $destination );
 			}
 			throw $e;
-		} finally {
-			fclose( $input );
 		}
 	}
 }

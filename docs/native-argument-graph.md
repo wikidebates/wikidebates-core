@@ -1693,3 +1693,66 @@ relations editorially and re-audit after any approved correction.
 
 No live graph installation, no authority publication and no
 change to #310 in this step.
+
+
+## Actual topology SQLite queries and multi-stream adapter trial
+
+On the provided fresh.tar.gz (SHA-256
+2e0dbbc3a829a33d90ed1f015e3cd1c8ce9b757a06fca84266bc2f552635c8f2),
+rechecked all eleven stream digests and each ordered edge digest.
+The follow-up log identifies 15/4 ordinary pages without complete
+row payloads; do not fabricate these states for the benchmark.
+No resolved edge terminates at an absent/wrong-kind state. An
+in-memory SQLite trial of the equivalent fenced SQL, with Python
+row/edge and closure validation and independent stack oracle, ran
+three methods per pair, 4,500 pairs per language. All 26,980
+determinate results agree; 20 FR adaptive searches hit the bound,
+zero EN. No false negative or positive. Sampling used Python seed
+308, not the PHP randomizer; uniform/large-child/known-path
+strata can overlap. These are local in-process timings, not PHP,
+MediaWiki adapter, MariaDB or HTTP measurements. Artificial
+measurement fence, original observation rows unmodified.
+
+Median/p95 milliseconds (all calls), full down / full up / adaptive:
+
+FR uniform: .01144/.19229, .02801/1.70495, .03187/.12798.
+FR large child: .40298/10.90104, .03821/1.78617, .10032/.94592.
+FR known path: .02961/1.68141, .04276/2.76193, .02807/.26498.
+EN uniform: .01042/.12165, .02652/.17282, .02818/.11087.
+EN large child: .11510/2.46322, .02939/.17561, .08194/.34351.
+EN known path: .02784/.53089, .03865/.34828, .02200/.11331.
+
+The cheapest method is workload-dependent; retain both full
+directions and bounded adaptive search. In particular a cheap
+single-statement inverse traversal can beat many individually
+small round trips. Do not select production behavior from these
+SQLite results alone.
+
+The supplied exports are eleven independent streams, not one
+file, and hosting failed the PDO SQLite import. Extract the existing
+GraphSnapshot transfer validation into visit/visitSeries. The
+standalone SQLite loader and direct adapter benchmark now share
+one validator; callback rows are only provisional until the final
+footer and complete series are checked. Series accepts 1..32
+explicit paths in order, same language and contiguous exhausted
+ranges for multiple files, total at most 100,000 inspected pages.
+No fabricated missing states or implicit checkpoint. The actual
+adapter benchmark now inserts the rows directly in bounded batches
+and verifies the whole series before an artificial benchmark fence.
+No intermediate SQLite import required by this reader. The test
+harness still requires PDO SQLite; do not run it on hosting.
+
+In the existing explicitly disposable MariaDB test harness ONLY,
+try the actual three DDL definitions with TEMPORARY and InnoDB,
+same indexes and traversal methods, same input series and oracle.
+The independent connection checks no permanent graph tables exist.
+The new paired fixture requires identical graph work and availability
+to the ordinary-table trial, and verifies rejected incomplete,
+reversed and overlapping input ranges. Whether the exact queries
+with several references to one temporary table work under MariaDB
+must be demonstrated by CI, not presumed. Temporary-table timings
+might differ from ordinary InnoDB tables. No hosting temporary
+tables or production connection permitted by this test, no export
+upload to GitHub. Need a reviewed separate session-only runner or
+an isolated MariaDB instance for actual real-topology timings.
+No new runtime settings, permanent schema, checkpoint or #310 change.

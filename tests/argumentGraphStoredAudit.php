@@ -209,18 +209,44 @@ $partial = GraphSnapshot::export( $temporary . '/partial.jsonl', 0, null, 1, tru
 same( false, $partial['summary']['exhausted_bound'], 'Partial range explicitly reported' );
 same( false, GraphSnapshot::loadSqlite( $temporary . '/partial.jsonl', $temporary . '/partial.sqlite' )['exhausted_bound'],
 	'Partial observations can be inspected but remain partial' );
+// Exercise exact ordered series validation, including a target whose
+// source state is in a later shard. Use the same visitor as the loader.
+$firstShard = $temporary . '/first.jsonl';
+$secondShard = $temporary . '/second.jsonl';
+GraphSnapshot::export( $firstShard, 0, $childId, 100000, true, 0 );
+GraphSnapshot::export( $secondShard, $childId, null, 100000, true, 0 );
+$visited = [];
+$series = GraphSnapshot::visitSeries( [ $firstShard, $secondShard ],
+	static function ( array $state, array $rows ) use ( &$visited ): void {
+		$visited[$state['wagp_page']] = count( $rows );
+	} );
+same( 2, $series['streams'], 'Two independently verified contiguous shards' );
+same( 3, $series['sources'], 'All observed states across shards' );
+same( 3, $series['edges'], 'All occurrences across shards' );
+same( 3, count( $visited ), 'Every source visited once' );
+$noop = static function ( array $state, array $rows ): void {};
+$reject( static fn () => GraphSnapshot::visitSeries( [ $secondShard, $firstShard ], $noop ), 'Reversed ranges rejected' );
+$reject( static fn () => GraphSnapshot::visitSeries( [ $firstShard, $firstShard ], $noop ), 'Overlapping ranges rejected' );
+$reject( static fn () => GraphSnapshot::visitSeries( [ $temporary . '/partial.jsonl', $secondShard ], $noop ),
+	'Incomplete first range rejected' );
+
 // Run the actual detached benchmark in a separate disposable database.
 // No SQL from the benchmark is executed in this source fixture.
-$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphSnapshotBenchmark.php', $path, '2' ],
-	[ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
-check( is_resource( $process ), 'Start isolated benchmark process' );
-fclose( $pipes[0] );
-$output = stream_get_contents( $pipes[1] );
-fclose( $pipes[1] );
-$errors = stream_get_contents( $pipes[2] );
-fclose( $pipes[2] );
-same( 0, proc_close( $process ), 'Detached benchmark child: ' . $errors );
-$measured = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+$runBenchmark = static function ( array $args ): array {
+	$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphSnapshotBenchmark.php', ...$args ],
+		[ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
+	check( is_resource( $process ), 'Start isolated benchmark process' );
+	fclose( $pipes[0] );
+	$output = stream_get_contents( $pipes[1] );
+	fclose( $pipes[1] );
+	$errors = stream_get_contents( $pipes[2] );
+	fclose( $pipes[2] );
+	same( 0, proc_close( $process ), 'Detached benchmark child: ' . $errors );
+	return json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+};
+$measured = $runBenchmark( [ $firstShard, '2', $secondShard ] );
+same( 2, $measured['snapshot']['streams'], 'Measured adapter loaded both validated streams directly' );
+same( 0, $measured['dangling_or_wrong_kind_occurrences'], 'Endpoint in another shard not counted missing' );
 same( 'measured-observations', $measured['status'], 'Round-trip benchmark actually measured the fixture' );
 same( $db->getType(), $measured['adapter'], 'Measured actual adapter' );
 same( 2, $measured['strata']['uniform']['pairs'], 'Both distinct argument pairs sampled' );
@@ -231,6 +257,22 @@ foreach ( $measured['strata']['uniform']['methods'] as $name => $metrics ) {
 	same( [], $metrics['unavailable'], "Complete tiny fixture for $name" );
 }
 same( false, $measured['coverage_certified'], 'Offline benchmark cannot certify source coverage' );
+if ( $db->getType() === 'mysql' ) {
+	$session = $runBenchmark( [ '--temporary', $firstShard, '2', $secondShard ] );
+	same( true, $session['temporary_tables'], 'Actual InnoDB temporary-table trial' );
+	same( 0, $session['permanent_graph_tables'], 'No persistent graph tables in temporary trial' );
+	same( $measured['snapshot'], $session['snapshot'], 'Same rows and original digest in both trials' );
+	foreach ( $measured['strata'] as $label => $stratum ) {
+		same( $stratum['oracle'], $session['strata'][$label]['oracle'], 'Same oracle workload' );
+		foreach ( $stratum['methods'] as $method => $metrics ) {
+			$other = $session['strata'][$label]['methods'][$method];
+			same( $metrics['determinate_ms']['n'], $other['determinate_ms']['n'], 'Same determinate count' );
+			same( $metrics['unavailable'], $other['unavailable'], 'Same availability' );
+			same( $metrics['expanded_or_returned_nodes'], $other['expanded_or_returned_nodes'], 'Same graph work' );
+		}
+	}
+	echo "OK: $language MariaDB actual temporary-table traversal, same oracle and work, no permanent graph tables\n";
+}
 same( $beforeEpoch, Journal::epoch( $db ), 'Separate benchmark did not change original wiki' );
 $commit();
 echo "OK: $language {$db->getType()} detached graph observation export/import, private files, exact edges, no checkpoint, transfer integrity and offline benchmark\n";
