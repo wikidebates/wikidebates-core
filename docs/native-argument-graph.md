@@ -2428,3 +2428,63 @@ snapshot. This preflight does not certify coverage or activate
 readers. The eventual final clean-epoch boundary, capture contract
 and residual non-template runtime inputs remain obligations. No
 new schema, settings, trigger, or change to #310 in this step.
+
+
+### Complete real source-evidence rehearsal after cleanup (2026-12-06)
+
+All eight workflows for 9b8cfb6 passed (native integration run
+47701221598). The actual hosting archive
+wd-graph-source-evidence.l65uhnit.zip has SHA-256
+c9187c35f47b439535675a3c900becc85dd2912bb356ffd6ff9f6061ab451ec6
+and exit status zero. Independently validate all four stream hashes,
+strictly increasing unique page IDs, aggregates and terminal tuples.
+Both 100-page pilots are identical to the corresponding full-run
+records. The four reports use the same reviewed plan and nine runtime
+file hashes, including the private projection and installed variant.
+The two exact cleaned FR revision IDs and source digests match.
+
+| Metric | FR | EN |
+| --- | ---: | ---: |
+| Main sources scanned | 29207 | 8655 |
+| Literal agreement | 24303 | 8242 |
+| Arguments | 24097 | 8213 |
+| Debates | 206 | 29 |
+| Reviewed no-call observations | 15 | 4 |
+| Redirect observations | 4889 | 409 |
+| Ordered relation occurrences | 26788 | 9609 |
+| Argument resolutions | 26662 | 9536 |
+| Missing resolutions | 126 | 72 |
+| Invalid resolutions | 0 | 1 |
+| Distinct terminal tuples per source, matching inventory | 26652 | 9527 |
+| Distinct terminal tuples per source, revision mismatch | 3 | 0 |
+| SQL input agreement observations | 108227 | 37765 |
+| Template fetch calls | 52299 | 19579 |
+| Individual unresolved sources | 0 | 0 |
+| Full-run elapsed seconds | 1142.334 | 199.654 |
+
+Both scans exhausted their bounds; start and end count and upper
+bound agree, as do the model contracts at entry and exit. All 19
+negative sources match their previously reviewed identities and
+content digests; no new negative and no positive without a literal
+witness. All reported SQL checks agree. The reported storage totals
+count repeated observations, not distinct revisions. The three
+FR cross-source disagreements are revision-only: parent IDs 1919
+and 28860 saw target 33814 at revision 275702 but its inventory
+record is 289751; parent 34441 saw target 6019 at 289729 but its
+inventory record is 289487. These are compatible with concurrent
+editing, not demonstrated graph corruption or missing relations.
+No terminal kind or missing-in-inventory mismatch. The same kind
+does not establish the same source revision. Terminal tuples are
+deduplicated per source, so their counts differ from edge counts.
+The EN invalid occurrence belongs to source 8733 revision 33459.
+Retain it and the 198 missing-target occurrences in the relation
+inventory; do not silently turn unresolved targets into child IDs.
+
+Do not rerun this long unlocked scan just to obtain a zero-mismatch
+report. The next limited diagnostic should reobserve those five
+FR sources and the EN invalid occurrence, and inspect actual SQL
+capture metadata before deciding how to test the staging schema.
+Only a capture-backed coherent scan and final transactional
+boundary can establish an initial SQL coverage gate. Deployment
+and non-template parser/runtime inputs remain separate proof
+obligations. No authority or production DDL has been issued.
