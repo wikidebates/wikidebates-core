@@ -1012,7 +1012,6 @@
 				"mediawiki.util",
 				"jquery",
 				"ext.wikidebates.assessment.model",
-				"ext.wikidebates.assessment.backup",
 				"ext.wikidebates.assessment.player",
 				"ext.wikidebates.assessment.button.styles"
 			]

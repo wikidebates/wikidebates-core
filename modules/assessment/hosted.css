@@ -7,7 +7,7 @@
 /* Let MediaWiki's CdxButton own typography, padding, colors, focus and
    disabled states. Only constrain wrapping inside the reading panel. */
 .wk-assessment-hosted .cdx-button,
-.wde-debate-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 /* Preserve the native palette. The upstream light hover tokens can fall
    below 4.5:1; use the corresponding native active tokens for hover. */
 .wk-assessment-hosted .wk-assessment-choices {
@@ -16,7 +16,6 @@
     --border-color-progressive--hover: var(--border-color-progressive--active, #233566);
 }
 .wk-assessment-hosted .wde-assessment-actions { margin-block: .75em; }
-.wk-assessment-hosted .wde-personal-backup:not([open]) { border: 0; padding: 0; }
 .wk-assessment-hosted .wk-assessment-choice { transition: none; }
 /* Wikidebates' only button-specific decoration: a thicker selected border.
    Preserve Codex's own disabled colors and add a distinct keyboard outline

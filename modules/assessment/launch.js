@@ -9,20 +9,40 @@ function skinModule(skin){
     if(['vector','vector-2022'].includes(skin))return 'ext.wikidebates.reading.ui.vector';
     return null;
 }
-function attach(root,env,m,player,reader,personal,mw){
+function attach(root,env,m,player,reader,mw){
     const found=definition.locate(root);
     if(!found||mounted.has(found.heading))return null;
     const {heading,content}=found,d=heading.ownerDocument;
     const el=(tag,text)=>{const n=d.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-    const block=el('section');block.className='wde-debate-launch';
+    // Reuse the one existing historical box, including its original messages.
+    // The fallback recognises the precise old launcher in still-cached HTML.
     const insertion=heading.parentElement.classList.contains('mw-heading')?heading.parentElement:heading;
     const mobileBody=followingMobileBody(insertion);
-    function insert(){if(mobileBody)mobileBody.prepend(block);else insertion.after(block);mounted.add(heading);}
-    let data;
-    try{data=definition.build(content,env);}catch(_){block.append(el('p',m.unavailable));insert();return block;}
-    const toggle=el('button',m.start),status=el('p'),host=el('div');
-    toggle.type='button';toggle.classList.add('cdx-button','cdx-button--size-large','cdx-button--action-progressive','cdx-button--weight-primary');toggle.setAttribute('aria-expanded','false');
+    const candidates=mobileBody?Array.from(mobileBody.children):[insertion.nextElementSibling];
+    const boxes=candidates.filter(n=>n&&n.matches('.boite-info.navigation-not-searchable.noprint')&&content.contains(n));
+    if(boxes.length!==1)return null;
+    const block=boxes[0];
+    const starts=Array.from(block.querySelectorAll('.wk-assessment-start-placeholder,.wk-btn.wk-auto-id'));
+    if(starts.length!==1)return null;
+    const old=starts[0],label=old.querySelector('.wk-btn__label')?.textContent.trim()||m.start;
+    const toggle=el('button'),status=el('p'),host=el('div');
+    const arrow=el('span','➜'),caption=el('span',label);
+    arrow.className='wk-btn__icon';arrow.setAttribute('aria-hidden','true');
+    caption.className='wk-btn__label';
+    toggle.append(arrow,caption);
+    toggle.type='button';toggle.classList.add('cdx-button','wk-assessment-start');toggle.setAttribute('aria-expanded','false');
     status.setAttribute('role','status');host.className='wk-assessment-host';
+    old.replaceWith(toggle,status);
+    block.classList.add('wk-debate-assessment-launch');mounted.add(heading);
+    // Keep headings/collapse controls intact on cached pages.
+    const walker=d.createTreeWalker(heading,4);
+    for(let n=walker.nextNode();n;n=walker.nextNode()){
+        if(n.nodeValue.trim()==='Testez-vous')n.nodeValue=n.nodeValue.replace('Testez-vous','Situez-vous');
+    }
+    let data;
+    try{data=definition.build(content,env);}catch(_){
+        toggle.disabled=true;status.textContent=m.unavailable;return block;
+    }
     let controller=null,pending=false,opened=false;
     toggle.addEventListener('click',async()=>{
         if(pending||opened)return;
@@ -40,13 +60,13 @@ function attach(root,env,m,player,reader,personal,mw){
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
-                    else controller=assessment.mount(host,data,player,reader,personal,m.prompt,{hosted:true,adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined});
+                    else controller=assessment.mount(host,data,player,reader,null,m.prompt,{hosted:true,adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined});
                 },
                 onClose(){
                     opened=false;
                     if(controller)controller.suspend();
                     toggle.setAttribute('aria-expanded','false');
-                    toggle.textContent=controller?m.resume:m.start;
+                    caption.textContent=controller?m.resume:label;
                 }
             });
             if(!ok)throw new Error('Unable to open activity');
@@ -54,6 +74,6 @@ function attach(root,env,m,player,reader,personal,mw){
         }catch(_){status.textContent=m.error;}
         finally{pending=false;toggle.removeAttribute('aria-busy');}
     });
-    block.append(el('p',m.notice),toggle,status);insert();return block;
+    return block;
 }
 module.exports={attach,skinModule};
