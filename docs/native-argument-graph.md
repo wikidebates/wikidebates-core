@@ -2002,3 +2002,48 @@ checkpoint tests, not initial certification or production
 activation. New assertions await CI. Alias/redirect exclusions,
 namespace transitions, hidden sources, broad transclusion and
 global changes remain outside this narrow renewal contract.
+
+
+## Bounded public redirect exclusions and real rename reconciliation
+
+Deletion renewal (a2299ce) passed the two SQLite integration
+fixtures; MariaDB was still in progress at the start of this
+extension. No production certificate has been issued.
+
+Ordinary moves, redirect retargeting and conversion of a literal
+argument to a redirect can be a targeted scope (actual mutation
+capture from 75a526c), but a page_is_redirect flag alone is not a
+sufficient reason to retain even an experimental baseline. Extend
+the existing missingSourcesMatch into excludedSourcesMatch. After
+all staged writes and under the existing control and source locks,
+use one current locking query for the bounded excluded IDs. Require
+exact physical absence for missing-source; for redirect-source,
+require an existing main-namespace public wikitext revision and
+matching current anonymous identity, touched time and revision.
+Reuse GraphStoredAudit::redirectDestination, the independent actual
+revision witness previously used for intermediate hops. Only an
+ordinary local main-namespace redirect without a fragment is a
+supported exclusion. Do not trust the redirect table, a cached
+Title destination or a fabricated trace. No new parser, table,
+index or configuration. Continue to require no excluded source
+state/outgoing rows or resolved incoming edge to an excluded ID;
+the literal audit of remaining sources verifies name occurrences,
+redirect hops and terminal kinds. All exact token, epoch and expiry
+checks remain. Nonpublic, outside-main, malformed/unwitnessed
+redirects and dynamic/unverified candidates cannot renew.
+
+Actual MediaWiki renewal fixture: seed the existing software tags
+before moves (as in the mutation capture fixture). Add an argument
+with a parent referencing its current title and a missing future
+title in different roles. Move with redirect, then without redirect,
+retarget the resulting broken alias, convert the argument into a
+second redirect, and convert it back while an older exclusion is
+prepared. Verify actual IDs, raw literal names, all consulted hops,
+missing terminal, graph vertex removal, stale repair rejection and
+unchanged original deadline. Check an unreferenced non-main redirect
+as a negative control of the exclusion witness itself. SQLite records
+the move identities explicitly; the MariaDB test uses the complete
+capture contract. This is a bounded carry-forward trial; no new
+initial validator, automatic repair or #310 change. Broad template
+fanout, visibility changes and namespace transitions remain separate
+obligations. Await the actual test outcomes.

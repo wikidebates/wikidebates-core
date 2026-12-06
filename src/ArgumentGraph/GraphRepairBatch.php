@@ -2,7 +2,9 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
 use MediaWiki\Utils\MWTimestamp;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -126,11 +128,10 @@ final class GraphRepairBatch {
 		}
 		foreach ( $this->prepared as $source ) {
 			$candidate = $source['candidate'];
-			// A physically deleted source has no projection to reconstruct.
-			// Its exclusion must be rechecked under the writer lock AFTER
-			// all affected parents have been repaired. Other exclusions,
-			// especially hidden or unavailable content, are not absence proof.
-			if ( $candidate === null && $source['status'] === 'missing-source' ) {
+			// Physical absence and a real public redirect are the two
+			// narrow exclusions eligible for the post-write witness.
+			// A hidden, unavailable or outside-main source is not proof.
+			if ( $candidate === null && in_array( $source['status'], [ 'missing-source', 'redirect-source' ], true ) ) {
 				continue;
 			}
 			// A current ParserCache hit may omit resource reports and
@@ -146,24 +147,55 @@ final class GraphRepairBatch {
 	}
 
 	/**
-	 * Independent post-write checks for the narrow missing-page case.
-	 * Caller holds the repair epoch and the source locks taken by
-	 * applyPrepared. Do not equate missing projection, nonpublic content,
-	 * or a changed redirect with a physically absent page.
+	 * Independent post-write checks for bounded exclusions. The caller
+	 * holds the repair epoch and the source locks taken by applyPrepared.
+	 * Check the actual current row and revision, not a redirect flag
+	 * alone. Reuse the audit's redirect witness rather than trusting a
+	 * cached redirect target or the staged trace.
 	 */
-	private static function missingSourcesMatch( IDatabase $db, array $ids ): bool {
-		if ( !$ids ) {
+	private static function excludedSourcesMatch( IDatabase $db, array $expected ): bool {
+		if ( !$expected ) {
 			return true;
 		}
-		if ( $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
-			->where( [ 'page_id' => $ids ] )->limit( 1 )->forUpdate()
-			->caller( __METHOD__ )->fetchField() !== false ) {
-			return false;
+		$ids = array_keys( $expected );
+		$pages = $titles = [];
+		foreach ( $db->newSelectQueryBuilder()
+			->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
+				'page_touched', 'page_is_redirect', 'page_content_model', 'rev_deleted' ] )
+			->from( 'page' )->leftJoin( 'revision', null, 'rev_id=page_latest AND rev_page=page_id' )
+			->where( [ 'page_id' => $ids ] )->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$id = (int)$row->page_id;
+			if ( $expected[$id] !== 'redirect-source' ||
+				(int)$row->page_namespace !== NS_MAIN || !(int)$row->page_is_redirect ||
+				$row->page_content_model !== 'wikitext' || (int)$row->page_latest < 1 ||
+				!isset( $row->rev_deleted ) || (int)$row->rev_deleted !== 0 ) {
+				return false;
+			}
+			$title = Title::makeTitle( NS_MAIN, $row->page_title );
+			if ( !$title->canExist() || $title->getDBkey() !== $row->page_title ) {
+				return false;
+			}
+			$pages[$id] = $row;
+			$titles[$id] = $title;
 		}
-		// The control lock excludes other staged graph writers. Check
-		// both directions: no state/outgoing rows and no resolved edge
-		// to an absent ID. Unresolved name observations must be retained
-		// and checked by the existing audit of affected candidate parents.
+		$public = AnonymousCacheSafety::forTitles( $titles );
+		foreach ( $expected as $id => $status ) {
+			if ( $status === 'missing-source' && !isset( $pages[$id] ) ) {
+				continue;
+			}
+			$page = $pages[$id] ?? null;
+			$identity = $public[$id]['identity'] ?? null;
+			if ( $status !== 'redirect-source' || !$page || !$identity ||
+				$identity['pageId'] !== $id || $identity['revisionId'] !== (int)$page->page_latest ||
+				$identity['touched'] !== (string)$page->page_touched ||
+				GraphStoredAudit::redirectDestination( $id, (int)$page->page_latest ) === null ) {
+				return false;
+			}
+		}
+		// No excluded identity may retain source state, outgoing rows,
+		// or a resolved incoming edge. References to its name or redirect
+		// trace are NOT erased: the affected parents' existing independent
+		// audit verifies each literal target, hop and terminal state.
 		foreach ( [
 			[ GraphStore::PAGES, 'wagp_page' ],
 			[ GraphStore::EDGES, 'wage_parent' ],
@@ -211,15 +243,15 @@ final class GraphRepairBatch {
 				$until = null;
 				if ( $baselineUntil !== null ) {
 					$models = GraphLiteralEvidence::inspectModels( $renewal['language'] );
-					$ids = $missing = [];
+					$ids = $excluded = [];
 					foreach ( $this->prepared as $source ) {
 						if ( $source['candidate'] instanceof GraphCandidate ) {
 							$ids[] = $source['id'];
 						} else {
-							$missing[] = $source['id'];
+							$excluded[$source['id']] = $source['status'];
 						}
 					}
-					if ( $models['status'] !== 'compatible-models' || !self::missingSourcesMatch( $db, $missing ) ) {
+					if ( $models['status'] !== 'compatible-models' || !self::excludedSourcesMatch( $db, $excluded ) ) {
 						$renewalStatus = 'incomplete-evidence';
 					} elseif ( !$ids ) {
 						// No remaining source was affected (e.g. deleting

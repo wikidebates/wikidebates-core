@@ -12,6 +12,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -45,6 +46,16 @@ $flush = static function () use ( $commit ): void {
 $flush();
 $user = User::newSystemUser( 'WD incremental fence fixture', [ 'steal' => false ] );
 check( $user !== null, 'Fixture user exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
+RequestContext::getMain()->setUser( $user );
+// The minimal core schema has no redirect change-tag rows. Seed them
+// before any save/move, as in the actual mutation capture suite.
+foreach ( [ 'mw-new-redirect', 'mw-changed-redirect-target', 'mw-removed-redirect' ] as $tag ) {
+	$db->insert( 'change_tag_def', [
+		'ctd_name' => $tag, 'ctd_user_defined' => 0, 'ctd_count' => 0,
+	], __METHOD__, [ 'IGNORE' ] );
+}
+$flush();
 $config = AutoParentLink::supportedConfig( $language );
 $save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
 	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
@@ -294,6 +305,130 @@ $assertAbsent( $isolated->getPageId() );
 check( $fence(), 'Isolated deletion complete' );
 echo "OK: $language {$db->getType()} deletion and restoration renewal, exact absence, red links, rollback and stale exclusion rejection\n";
 
+// A separate literal parent links to an existing argument AND to the
+// future move destination. This exercises the missing-name fanout as
+// well as the old identity and newly created redirect. All mutations
+// use the real MediaWiki APIs. SQLite records move identities manually
+// (the actual transactional capture is the MariaDB trial).
+$moveFrom = Title::newFromText( 'WD renewal move original' );
+$moveTo = Title::newFromText( 'WD renewal move renamed' );
+$moveFinal = Title::newFromText( 'WD renewal move final' );
+$alternate = Title::newFromText( 'WD renewal alternate' );
+$moveParent = Title::newFromText( 'WD renewal move parent' );
+$moving = $save( $moveFrom, '{{Argument}}' )->getPageId();
+$alternative = $save( $alternate, '{{Argument}}' )->getPageId();
+$moveParentId = $save( $moveParent,
+	'{{Argument|justifications={{Justification|page=WD renewal move original}}' .
+	'}}' )->getPageId();
+same( 'carried-forward', $renew()['renewal'], 'Seed move fixture with current observations' );
+// Keep the future destination as a second role/occurrence. No link
+// rewriting is performed by this graph repair.
+$save( $moveParent, '{{Argument|justifications={{Justification|page=WD renewal move original}}' .
+	'|objections={{Objection|page=WD renewal move renamed}}}}' );
+same( 'carried-forward', $renew()['renewal'], 'Seed red destination reference' );
+$moveEdges = static function () use ( $db, $moveParentId, $commit ): array {
+	$rows = [];
+	foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+		->where( [ 'wage_parent' => $moveParentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+		->caller( __METHOD__ )->fetchResultSet() as $row ) {
+		$rows[] = GraphStore::edgeFromRow( $row );
+	}
+	$commit();
+	return $rows;
+};
+$assertNoVertex = static function ( int $id ) use ( $db, $commit ): void {
+	foreach ( [ [ GraphStore::PAGES, 'wagp_page' ], [ GraphStore::EDGES, 'wage_parent' ],
+		[ GraphStore::EDGES, 'wage_child' ] ] as [ $table, $field ] ) {
+		same( false, $db->newSelectQueryBuilder()->select( $field )->from( $table )
+			->where( [ $field => $id ] )->limit( 1 )->caller( __METHOD__ )->fetchField(),
+			'Redirect identity is not a resolved graph vertex' );
+	}
+	$commit();
+};
+$move = static function ( Title $from, Title $to, int $id, bool $keepRedirect )
+	use ( $services, $user, $db, $flush, $record, $commit ): ?int {
+	$from = Title::makeTitle( NS_MAIN, $from->getDBkey() );
+	$to = Title::makeTitle( NS_MAIN, $to->getDBkey() );
+	$status = $services->getMovePageFactory()->newMovePage( $from, $to )->move( $user,
+		'Graph renewal move fixture', $keepRedirect );
+	check( $status->isOK(), 'Actual MediaWiki move succeeded' );
+	$flush();
+	Title::clearCaches();
+	$old = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+		->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $from->getDBkey() ] )
+		->caller( __METHOD__ )->fetchField();
+	$commit();
+	$alias = $old === false ? null : (int)$old;
+	check( $keepRedirect ? ( $alias !== null && $alias !== $id ) : $alias === null,
+		'Actual old title disposition' );
+	if ( $db->getType() === 'sqlite' ) {
+		$record( $from, $id );
+		$record( $to, $id );
+		if ( $alias !== null ) {
+			$record( $from, $alias );
+		}
+	}
+	return $alias;
+};
+$before = $moveEdges();
+same( [ 'argument', 'missing' ], array_column( $before, 'wage_resolution' ), 'Existing child and missing destination' );
+$alias = $move( $moveFrom, $moveTo, $moving, true );
+check( !$fence(), 'Move with redirect invalidates existing observation' );
+$result = $renew();
+same( 'carried-forward', $result['renewal'], 'Rename with redirect repaired locally' );
+same( $expiry, $result['valid_until'], 'Rename never extends expiry' );
+$edges = $moveEdges();
+same( [ $moving, $moving ], array_column( $edges, 'wage_child' ), 'Both original and future names resolve to moved ID' );
+same( array_column( $before, 'wage_target_raw' ), array_column( $edges, 'wage_target_raw' ),
+	'Original literal names preserved, not silently rewritten' );
+$trace = json_decode( $edges[0]['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+same( [ $alias, $moving ], array_column( $trace, 'id' ), 'Real redirect hop and actual terminal ID' );
+$assertNoVertex( $alias );
+check( $fence(), 'Both resolved observations checked before reopening' );
+
+$move( $moveTo, $moveFinal, $moving, false );
+check( !$fence(), 'Move without redirect invalidates both prior names' );
+same( 'carried-forward', $renew()['renewal'], 'Rename without redirect repaired locally' );
+$edges = $moveEdges();
+same( [ 'broken-redirect', 'missing' ], array_column( $edges, 'wage_resolution' ),
+	'Old alias becomes broken and direct reference becomes red' );
+same( [ null, null ], array_column( $edges, 'wage_child' ), 'No stale resolved ID after no-redirect move' );
+$trace = json_decode( $edges[0]['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+same( [ $moveFrom->getDBkey(), $moveTo->getDBkey() ], array_column( $trace, 'title' ),
+	'Broken redirect retains missing terminal name' );
+check( $fence(), 'Broken redirect is a witnessed, not unknown, observation' );
+
+$aliasRevision = $save( Title::newFromText( $moveFrom->getPrefixedText() ),
+	'#REDIRECT [[WD renewal move final]]' );
+same( $alias, $aliasRevision->getPageId(), 'Retarget real redirect without replacing ID' );
+same( 'carried-forward', $renew()['renewal'], 'Retargeted alias reconciled' );
+same( [ $moving, null ], array_column( $moveEdges(), 'wage_child' ), 'Alias resolves again' );
+$save( Title::newFromText( $moveFinal->getPrefixedText() ), '#REDIRECT [[WD renewal alternate]]' );
+same( 'carried-forward', $renew()['renewal'], 'Argument converted into a public redirect' );
+$edges = $moveEdges();
+same( [ $alternative, null ], array_column( $edges, 'wage_child' ), 'Chain follows new terminal argument' );
+$trace = json_decode( $edges[0]['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+same( [ $alias, $moving, $alternative ], array_column( $trace, 'id' ), 'Every redirect in the actual chain checked' );
+$assertNoVertex( $moving );
+$assertNoVertex( $alias );
+check( $fence(), 'Conversion clears old state and retains all consulted names' );
+
+// A redirect converted to a real argument after preparation cannot be
+// cleared by the obsolete exclusion. The new revision also supersedes
+// the exact dirty token; keep the gate closed until a new repair.
+$record( $moveFinal, $moving );
+$staleRedirect = $prepare();
+$save( Title::newFromText( $moveFinal->getPrefixedText() ), '{{Argument}}' );
+$result = $staleRedirect->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'unavailable-source', $result['status'], 'Stale redirect exclusion cannot remove live argument' );
+same( 0, $result['acknowledged'], 'No stale token acknowledged' );
+check( !$fence(), 'Stale exclusion leaves pending work' );
+same( 'carried-forward', $renew()['renewal'], 'Fresh conversion back to argument repaired' );
+same( [ $moving, null ], array_column( $moveEdges(), 'wage_child' ), 'Original alias now resolves to restored argument' );
+check( $fence(), 'Both directions repaired and verified' );
+echo "OK: $language {$db->getType()} experimental rename/redirect renewal, red names, chain retarget, conversion and stale exclusion rejection\n";
+
 // A real unrelated creation after planning keeps the gate closed,
 // but should not force another whole-wiki validation.
 $record( $parentTitle, $parentId );
@@ -402,6 +537,17 @@ $publish();
 $record( $template, $templateRevision->getPageId() );
 same( 'unsupported-scope', $renew()['renewal'], 'Shared template scope deliberately cannot carry forward' );
 check( !$fence(), 'Template repair requires independent revalidation' );
+
+// A redirect flag alone cannot carry the existing baseline. Use an
+// unreferenced redirect outside the main namespace so the exclusion
+// witness, rather than a candidate parent's edge audit, must reject it.
+$publish();
+$invalidRedirect = Title::newFromText( 'WD renewal nonlocal redirect' );
+$save( $invalidRedirect, '#REDIRECT [[Template:Argument]]' );
+$result = $renew();
+same( 'incomplete-evidence', $result['renewal'], 'Non-main redirect is not a supported exclusion witness' );
+check( !$fence(), 'Unwitnessed redirect cannot reopen the gate' );
+echo "OK: $language {$db->getType()} unsupported redirect exclusion veto\n";
 
 // A late global marker is never a resumable ordinary token. Keep it
 // pending, invalidate the old baseline, and reject initial publication.

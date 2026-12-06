@@ -29,7 +29,7 @@ final class GraphStoredAudit {
 	 * The caller has already checked the current anonymous identity.
 	 * No parse or shared parser-cache publication is needed.
 	 */
-	private static function redirectDestination( int $id, int $revision ): ?string {
+	public static function redirectDestination( int $id, int $revision ): ?string {
 		$record = MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionById(
 			$revision, IDBAccessObject::READ_LATEST
 		);
