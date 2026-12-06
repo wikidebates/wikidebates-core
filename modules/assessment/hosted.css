@@ -47,7 +47,7 @@
 .wk-assessment-hosted .wk-assessment-evaluate { margin-block-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-advice { box-sizing: border-box; padding: .75em; margin-block: .75em 1em; }
 .wk-assessment-hosted .wk-assessment-advice p:last-child { margin-block-end: 0; }
-.wk-assessment-hosted .wk-assessment-summary-title { margin-block: 1em .5em; border-bottom: 1px solid var(--border-color-base,#e7e7e7); }
+.wk-assessment-hosted .wk-assessment-summary-title { margin-block: 1em .5em; }
 .wk-assessment-share { width: min(300px, 85%); aspect-ratio: 1; margin: 1em auto; border-radius: 50%; background: conic-gradient(#02a68f 0 var(--wk-assessment-pro-share), #d92343 var(--wk-assessment-pro-share) 100%); }
 .wk-assessment-hosted .wk-assessment-result { font-size: 125%; font-weight: bold; }
 .wk-assessment-hosted .wk-assessment-result::before { content: ''; display: inline-block; inline-size: .75em; block-size: .75em; margin-inline-end: .45em; border: 1px solid currentColor; border-radius: .15em; vertical-align: baseline; }

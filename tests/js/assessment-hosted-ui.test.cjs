@@ -106,7 +106,11 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
-        assert.ok(panel().querySelector('h2.wk-assessment-summary-title'));
+        const summaryTitle=panel().querySelector('h2.wk-assessment-summary-title');
+        assert.ok(summaryTitle);
+        assert.equal(D.activeElement,summaryTitle);
+        assert.equal(panel().querySelector('.wk-assessment-result--pro').textContent,player.pro+' : 8 points (100 %)');
+        assert.equal(panel().querySelector('.wk-assessment-result--con').textContent,player.con+' : 0 points (0 %)');
         assert.equal(panel().querySelectorAll('.wk-assessment-detail-list').length,2);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-pro').length,8);
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-con').length,0);

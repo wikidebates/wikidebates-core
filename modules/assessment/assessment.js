@@ -194,7 +194,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(new Set(data.arguments.map(a=>a.side)).size===1)body.append(el('p',m.oneSide));
         for(const side of ['pro','con']){
             const value=result.totals[side],pct=result.percentages;
-            const label=el('p',m[side]+' : '+value+' '+m.points.toLowerCase()+(pct?' ('+pct[side]+' %)':''));
+            const count=hosted?m.pointCount(value):value+' '+m.points.toLowerCase();
+            const label=el('p',m[side]+' : '+count+(pct?' ('+pct[side]+' %)':''));
             if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
             body.append(label);
             if(pct){
