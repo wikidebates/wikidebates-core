@@ -18,6 +18,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshotBenchmark;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
@@ -271,6 +272,41 @@ if ( $db->getType() === 'mysql' ) {
 			same( $metrics['expanded_or_returned_nodes'], $other['expanded_or_returned_nodes'], 'Same graph work' );
 		}
 	}
+	// Exercise the exact hosting entry point against a database which
+	// ALREADY has populated ordinary graph tables and real wiki pages.
+	// Use a distinct connection, a random prefix and only detached rows.
+	$countsBefore = [];
+	foreach ( [ 'page', 'revision', GraphStore::PAGES, GraphStore::EDGES, Journal::TABLE ] as $table ) {
+		$countsBefore[$table] = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $table )
+			->caller( __METHOD__ )->fetchField();
+	}
+	$commit();
+	$permanentRows = static function () use ( $db, $commit ): string {
+		$rows = [];
+		foreach ( [ GraphStore::PAGES => 'wagp_page', GraphStore::EDGES => [ 'wage_parent', 'wage_type', 'wage_position' ],
+			Journal::TABLE => [ 'wagc_namespace', 'wagc_title', 'wagc_page' ] ] as $table => $order ) {
+			$rows[$table] = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )->from( $table )
+				->orderBy( $order )->caller( __METHOD__ )->fetchResultSet() );
+		}
+		$commit();
+		return hash( 'sha256', serialize( $rows ) );
+	};
+	$originalGraph = $permanentRows();
+	$host = GraphSnapshotBenchmark::temporary( $services->getMainConfig(), [ $firstShard, $secondShard ], 2, $language, 0 );
+	same( true, $host['session_only'], 'Hosting entry point has dedicated session' );
+	same( 0, $host['permanent_graph_tables'], 'No persistent tables created in populated database' );
+	same( $session['snapshot'], $host['snapshot'], 'Same detached evidence despite populated original graph' );
+	$reject( static fn () => GraphSnapshotBenchmark::temporary( $services->getMainConfig(),
+		[ $firstShard, $truncated ], 2, $language, 0 ), 'Corrupt series must abort temporary session' );
+	$reject( static fn () => GraphSnapshotBenchmark::temporary( $services->getMainConfig(),
+		[ $firstShard, $secondShard ], 2, $language === 'fr' ? 'en' : 'fr', 0 ), 'Wrong wiki language refused' );
+	same( $originalGraph, $permanentRows(), 'Success and failed trials leave actual permanent graph unchanged' );
+	foreach ( $countsBefore as $table => $count ) {
+		same( $count, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $table )
+			->caller( __METHOD__ )->fetchField(), 'Permanent row count unchanged for ' . $table );
+	}
+	$commit();
+	echo "OK: $language MariaDB dedicated prefixed temporary session in populated wiki, exact source graph unchanged after success and failure\n";
 	echo "OK: $language MariaDB actual temporary-table traversal, same oracle and work, no permanent graph tables\n";
 }
 same( $beforeEpoch, Journal::epoch( $db ), 'Separate benchmark did not change original wiki' );

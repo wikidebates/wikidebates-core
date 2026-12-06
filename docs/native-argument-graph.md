@@ -1756,3 +1756,53 @@ tables or production connection permitted by this test, no export
 upload to GitHub. Need a reviewed separate session-only runner or
 an isolated MariaDB instance for actual real-topology timings.
 No new runtime settings, permanent schema, checkpoint or #310 change.
+
+
+## Hosting session-only benchmark (no permanent graph installation)
+
+Workflow 47686382833 passed the direct multi-stream reader, all
+four real-adapter fixtures and both temporary-table MariaDB 11.8
+trials. In each language the actual temporary-table queries had
+identical oracle outcomes and graph work to ordinary-table queries;
+an independent connection observed no permanent graph tables.
+
+Factor the measurement body into GraphSnapshotBenchmark, reused
+by the disposable harness and BenchmarkArgumentGraph.php. The
+ordinary-table DDL remains in the disposable test entry point
+only. The new maintenance command requires --temporary-only,
+absolute ordered input paths, and an explicit bounded workload
+(500 pairs per stratum by default). It declares DB_NONE; its
+execution uses a new standalone MW DatabaseFactory connection,
+not the load-balanced primary handle, no source parser, no
+source table queries or credentials printed. The supplied private
+CLI bootstrap still runs ordinary MediaWiki initialization.
+
+Accept only the simple single-server MariaDB configuration,
+nonpersistent connection, exact configured database, disabled
+binary logging and a new random 96-bit table-name prefix; verify
+the actual table mapping and absence of matching permanent
+tables. Reject unsupported configuration rather than guess a
+server or switch connection settings. CREATE TEMPORARY TABLE only,
+from the existing three graph schemas with InnoDB and the same
+indexes, no permanent fallback. All row insertion and artificial
+measurement checkpoints are bound to those unique identifiers.
+Session statement and lock timeouts of five seconds, bounded
+900-second loop budget, optional import and pair-batch pauses.
+Keep observation expiry fields, verify original stream digests
+and range continuity and expected language before measuring.
+Check session identity again before closing, rollback any pending
+transaction and close on all paths. A fresh independent connection
+checks for persistent generated names after successful completion.
+No new tables or settings on the source wiki, no graph cache,
+no authority or cycle decision. Temporary storage and queries
+still impose load on the server and require CREATE TEMPORARY
+TABLES privilege. The temporary-table optimizer/cache costs may
+differ from persistent InnoDB table costs.
+
+Bilingual fixture calls the exact hosting entry point also in
+the populated isolated wiki with its ordinary graph tables
+already present, verifies permanent graph row digest and counts
+unchanged after successful, corrupted-stream and wrong-language
+trials. Do not upload the hosting streams to GitHub. Start with
+a bounded local run only after CI passes; no #310 change or
+merge/deployment.
