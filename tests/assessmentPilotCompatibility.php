@@ -46,11 +46,15 @@ namespace {
         [ [ $enabled => true, $titles => [ $pilot, false ] ] + $legacy, false, 'Malformed Core list does not fall back' ],
         [ [ $enabled => true, $titles => [ 'Other' ] ] + $legacy, false, 'Core title selection wins' ],
         [ [ $enabled => 1, $titles => [ $pilot ] ] + $legacy, false, 'Malformed Core flag' ],
+        [ [ $enabled => true, $titles => null ], true, 'Explicit Core global', true ],
+        [ [ $enabled => false, $titles => null ] + $legacy, false, 'Global disable wins' ],
+        [ [ $enabled => null, $titles => null ] + $legacy, false, 'Partial global fails closed' ],
     ];
-    foreach ( $cases as [ $overrides, $expected, $label ] ) {
+    foreach ( $cases as $case ) {
+        [ $overrides, $expected, $label ] = $case;
         $config = new FixtureConfig( $overrides + $defaults );
         if ( Hooks::configuredPilotAllows( $config, $pilot ) !== $expected ||
-            Hooks::configuredPilotAllows( $config, 'Unlisted' ) ) {
+            Hooks::configuredPilotAllows( $config, 'Unlisted' ) !== ( $case[3] ?? false ) ) {
             throw new \RuntimeException( $label );
         }
     }

@@ -996,7 +996,13 @@ class DebateRenderer {
 			$f_debat = $this->L($lang, 'text', 'self_eval_debate_field');
 			$box = [];
 			$box[] = ('<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' . $this->L($lang, 'text', 'self_eval_title') . '</h2>');
-			$startBtn = $this->wkAddDataGetButton($this->L($lang, 'forms', 'self_eval_home_title'), $target, $this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'), [($ns . '[' . $f_debat . ']') => $pv['rawTitle']]);
+			if ($this->context instanceof DebateAssessmentContext && $this->context->usesPrivateAssessment()) {
+				// Wikitext-safe inert placeholder: never expose the legacy write path.
+				$startBtn = '<div class="wk-assessment-start-placeholder"><span class="wk-btn__label">' .
+					$this->L($lang, 'text', 'self_eval_start_label') . '</span></div>';
+			} else {
+				$startBtn = $this->wkAddDataGetButton($this->L($lang, 'forms', 'self_eval_home_title'), $target, $this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'), [($ns . '[' . $f_debat . ']') => $pv['rawTitle']]);
+			}
 			$box[] = ('<div class="boite-info navigation-not-searchable noprint">' . $this->L($lang, 'text', 'self_eval_blurb') . $startBtn . '</div>');
 			$pieces[] = implode('', $box);
 		}

@@ -229,6 +229,18 @@ foreach ($cases as $case) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}
+			// The authorized French section rename is the only title delta.
+			// Compare the exact historical heading bytes, not a global string
+			// substitution. Timed runs and the actual renderer stay untouched.
+			if (isset($result['text']) && $case['module'] === 'Debate') {
+				$prefix = '<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">';
+				$oldHeading = $prefix . 'Testez-vous</h2>';
+				$newHeading = $prefix . 'Situez-vous</h2>';
+				if ($root === realpath(dirname(__DIR__, 2)) && str_contains($result['text'], $oldHeading)) {
+					throw new RuntimeException('Obsolete French assessment heading');
+				}
+				$result['text'] = str_replace($newHeading, $oldHeading, $result['text']);
+			}
 			$hashes = [];
 			foreach ($result as $key => $value) {
 				$hashes[$key] = hash('sha256', serialize($value));
