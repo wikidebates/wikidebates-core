@@ -197,23 +197,51 @@ final class GraphChangeJournal {
 	/** Experimental checkpoint CAS; no production validation or publication caller. */
 	public static function checkpoint( IDatabase $db, int $epoch, string $contract,
 		int $validUntil, int $now ): bool {
+		return self::storeCheckpoint( $db, $epoch, $contract, $validUntil, $now, false ) === 'carried-forward';
+	}
+
+	/**
+	 * Test-only continuation of an already observed baseline after a
+	 * completely audited local repair and exact acknowledgements. Unlike
+	 * initial publication, remaining ordinary tokens do not destroy the
+	 * baseline. They still veto EVERY fenced read. Global quarantine
+	 * cannot carry forward. The caller must bound the deadline by the
+	 * original baseline and all newly verified observations.
+	 */
+	public static function carryForward( IDatabase $db, int $epoch, string $contract,
+		int $validUntil, int $now ): string {
+		self::requireTransaction( $db );
+		return self::storeCheckpoint( $db, $epoch, $contract, $validUntil, $now, true );
+	}
+
+	private static function storeCheckpoint( IDatabase $db, int $epoch, string $contract,
+		int $validUntil, int $now, bool $allowPending ): string {
 		if ( $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$now < 1 || $validUntil <= $now ) {
 			throw new \InvalidArgumentException( 'Invalid experimental checkpoint' );
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch, $contract, $validUntil ): bool {
+		return $db->doAtomicSection( __METHOD__, static function () use (
+			$db, $epoch, $contract, $validUntil, $allowPending
+		): string {
 			if ( self::epoch( $db, true ) !== $epoch ) {
-				return false;
+				return 'superseded-epoch';
 			}
-			$pending = $db->newSelectQueryBuilder()->select( 'wagc_page' )->from( self::TABLE )
-				->where( 'wagc_namespace <> -1' )->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField();
-			if ( $pending !== false ) {
-				return false;
+			// A locking read avoids relying on the earlier consistent read
+			// snapshot. Sort the signed namespace so global quarantine (-2)
+			// is detected even if other ordinary entries remain.
+			$pending = $db->newSelectQueryBuilder()->select( 'wagc_namespace' )->from( self::TABLE )
+				->where( 'wagc_namespace <> -1' )->orderBy( 'wagc_namespace' )->limit( 1 )
+				->forUpdate()->caller( __METHOD__ )->fetchField();
+			if ( $pending !== false && (int)$pending < 0 ) {
+				return 'global-pending';
+			}
+			if ( $pending !== false && !$allowPending ) {
+				return 'pending';
 			}
 			$db->update( self::TABLE, [
 				'wagc_checkpoint' => $epoch, 'wagc_valid_until' => $validUntil, 'wagc_contract' => $contract,
 			], self::CONTROL, __METHOD__ );
-			return true;
+			return $pending === false ? 'carried-forward' : 'retained-pending';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 

@@ -891,3 +891,45 @@ draft optimization according to the actual query plans and timings;
 do not assume that forcing an index is universally beneficial on
 large connected components. No new runtime caller, publication or
 production activation is introduced.
+
+
+## Read-fence trial results and incremental baseline retention
+
+Workflow 47673096803 passed all graph fixtures on SQLite and MariaDB.
+In the paired MariaDB trial, the English synthetic isolated upward
+gated walk fell from 2.6510 to 0.3358 ms median, and its four-node
+upward chain from 5.8447 to 0.4429 ms. EXPLAIN shows a full outer edge
+scan (estimated 8,923 rows) for the old plan and an indexed lookup for
+the new one. The French optimizer already chose indexed joins in the
+paired trial (gated chain 0.3573 vs 0.3473 ms). Retain the frontier-first
+plan; larger connected components still need measurement.
+
+Previously any remaining ordinary dirty token after a fully audited
+local batch destroyed the baseline, so two overlapping ordinary edits
+could unnecessarily require a new global audit. The experimental
+renewal now carries the bounded baseline through multiple separately
+validated batches. The same checkpoint field represents a retained
+baseline, not a readable graph, whenever the journal is nonempty.
+The read predicate is unchanged: EVERY fenced read must still see an
+empty dirty journal in the same SQL statement. Exact-token deletion,
+repair epoch and the original minimum expiry are unchanged. Only the
+explicit experimental renewal path can retain a baseline; normal
+staging or unverified reconciliation clears it.
+
+Initial checkpoint publication still requires an empty queue. The
+continuation method uses a locking pending observation and rejects
+a global/negative namespace marker even if other tokens coexist. A
+superseded token aborts the repair; unsupported scope, evidence failure,
+expiry or contract mismatch cannot carry a baseline. No first baseline
+is created by a local repair. A retained deadline may only shorten.
+This is conditional on complete initial coverage and mutation capture;
+no actual production certificate is introduced.
+
+The renewal fixture adds a real unrelated argument creation after
+planning, a two-identity queue processed one identity at a time,
+non-renewing repair as a negative control, and late global quarantine
+alongside an ordinary token. It checks the dirty veto after commit and
+on a separate MariaDB connection, and exact original expiry. The
+25-source bound, positive literal witness requirement, and refusal
+of shared-template scopes remain deliberate. No extra table, parameter,
+runtime reader or automatic worker is added.

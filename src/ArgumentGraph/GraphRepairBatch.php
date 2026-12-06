@@ -191,12 +191,13 @@ final class GraphRepairBatch {
 					if ( $until <= $now ) {
 						$renewalStatus = 'expired-during-repair';
 					} else {
-						// The CAS uses a locking pending check. If another
-						// identity arrived, keep candidate repairs but no
-						// checkpoint. Exact-token conflicts abort everything.
-						$renewalStatus = GraphChangeJournal::checkpoint(
+						// Keep the verified baseline through multiple local
+						// batches, even if ordinary tokens remain. Reads
+						// still require an empty journal. Global quarantine
+						// or an incomplete batch cannot carry it forward.
+						$renewalStatus = GraphChangeJournal::carryForward(
 							$db, $epoch, $renewal['contract'], $until, $now
-						) ? 'carried-forward' : 'pending-or-superseded';
+						);
 					}
 				}
 				return [
@@ -209,7 +210,8 @@ final class GraphRepairBatch {
 					'epoch' => $epoch,
 					'coverage_certified' => false,
 				] + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
-					'valid_until' => $renewalStatus === 'carried-forward' ? $until : null ] );
+					'valid_until' => in_array( $renewalStatus, [ 'carried-forward', 'retained-pending' ], true ) ?
+						$until : null ] );
 			}, IDatabase::ATOMIC_CANCELABLE );
 		} catch ( GraphRepairAbort $e ) {
 			return [ 'status' => $e->getMessage(), 'acknowledged' => 0, 'coverage_certified' => false ] +

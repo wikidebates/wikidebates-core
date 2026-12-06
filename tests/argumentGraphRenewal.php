@@ -109,8 +109,8 @@ $edge = static function () use ( $db, $parentId, $commit ): string {
 	$commit();
 	return $value;
 };
-$prepare = static function () use ( $commit ): GraphRepairBatch {
-	$plan = GraphRepairBatch::prepare( 25, 25, true );
+$prepare = static function ( int $identityLimit = 25 ) use ( $commit ): GraphRepairBatch {
+	$plan = GraphRepairBatch::prepare( $identityLimit, 25, true );
 	$commit();
 	same( 'prepared', $plan['status'], 'Complete bounded repair prepared' );
 	return $plan['batch'];
@@ -190,15 +190,58 @@ same( 'carried-forward', $result['renewal'], 'Repeated local renewal succeeds' )
 same( $expiry, $result['valid_until'], 'Repeated edit cannot extend the original deadline' );
 check( $fence(), 'Renewal avoids whole-wiki revalidation for this fixture' );
 
-// A second independently queued identity is not silently discarded.
+// A real unrelated creation after planning keeps the gate closed,
+// but should not force another whole-wiki validation.
 $record( $parentTitle, $parentId );
 $plan = $prepare();
-$record( $childTitle, $childId );
+$otherTitle = Title::newFromText( 'WD incremental independent' );
+$other = $save( $otherTitle, '{{Argument}}' );
+$otherId = $other->getPageId();
+$cold( $otherId );
 $result = $plan->applyWithExperimentalRenewal( $contract, $language );
+same( 'retained-pending', $result['renewal'], 'Validated repair retains baseline behind dirty gate' );
+same( $expiry, $result['valid_until'], 'Retention preserves original deadline' );
+check( !Journal::matchesFence( $db, $contract, time() ), 'Writer gate closed while new token remains' );
 $commit();
-same( 'pending-or-superseded', $result['renewal'], 'New unrelated token prevents renewal' );
-check( !$fence(), 'Remaining pending work vetoes graph' );
-same( 'no-valid-baseline', $renew()['renewal'], 'Draining the queue cannot create a new baseline' );
+check( !$fence(), 'Remaining pending work vetoes graph after commit' );
+if ( $observer !== null ) {
+	check( !$observerGate(), 'Independent reader cannot observe retained dirty baseline' );
+}
+$walk = GraphTraversal::walk( $db, $childId, 'up', 100000, $contract, time() );
+same( false, $walk['fence_matched'], 'Recursive reader also vetoed while baseline retained' );
+$commit();
+$result = $renew();
+same( 'carried-forward', $result['renewal'], 'Auditing remaining real creation opens existing baseline' );
+same( $expiry, $result['valid_until'], 'Second batch cannot extend deadline' );
+check( $fence(), 'All pending work validated, gate open' );
+if ( $observer !== null ) {
+	check( $observerGate(), 'Independent reader sees complete final batch' );
+}
+
+// More entries than the identity budget: exact subset only, then resume.
+$record( $parentTitle, $parentId );
+$record( $otherTitle, $otherId );
+$result = $prepare( 1 )->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'retained-pending', $result['renewal'], 'Bounded subset retains baseline' );
+same( 1, $result['acknowledged'], 'Only exact observed subset acknowledged' );
+check( !$fence(), 'Second identity still blocks reads' );
+same( 'carried-forward', $renew()['renewal'], 'Second validated subset restores gate' );
+check( $fence(), 'Both bounded batches validated' );
+
+// A non-renewing repair must destroy even a retained baseline; later
+// draining the queue must not invent a fresh one.
+$record( $parentTitle, $parentId );
+$record( $otherTitle, $otherId );
+$result = $prepare( 1 )->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'retained-pending', $result['renewal'], 'Retain baseline for negative control' );
+$result = $prepare()->apply();
+$commit();
+same( 'reconciled-candidates', $result['status'], 'Ordinary repair drains remaining work' );
+check( !$fence(), 'Ordinary repair did not certify empty queue' );
+$record( $parentTitle, $parentId );
+same( 'no-valid-baseline', $renew()['renewal'], 'No baseline to resume after unverified repair' );
 check( !$fence(), 'Empty queue not a proof of coverage' );
 
 // An expired or different contract cannot be carried forward.
@@ -226,7 +269,27 @@ $publish();
 $record( $template, $templateRevision->getPageId() );
 same( 'unsupported-scope', $renew()['renewal'], 'Shared template scope deliberately cannot carry forward' );
 check( !$fence(), 'Template repair requires independent revalidation' );
+
+// A late global marker is never a resumable ordinary token. Keep it
+// pending, invalidate the old baseline, and reject initial publication.
+$publish();
+$record( $parentTitle, $parentId );
+$plan = $prepare();
+$record( $otherTitle, $otherId );
+$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'global-pending', $result['renewal'], 'Global quarantine prevents baseline retention' );
+same( null, $result['valid_until'], 'No retained expiry after global quarantine' );
+check( !$fence(), 'Global marker vetoes read' );
+$pending = Journal::pending( $db );
+same( [ -2, NS_MAIN ], array_column( $pending, 'namespace' ), 'Global and unrelated tokens both remain' );
+$epoch = Journal::epoch( $db );
+$commit();
+check( !Journal::checkpoint( $db, $epoch, $contract, $expiry, time() ), 'Initial publication rejects dirty queue' );
+$commit();
 if ( $observer !== null ) {
 	$observer->close();
 }
-echo "OK: $language {$db->getType()} experimental incremental checkpoint, real red-link repair, atomic rollback, original expiry, repeated repair, pending/contract/expiry/unknown/template vetoes\n";
+echo "OK: $language {$db->getType()} experimental incremental checkpoint, real red-link repair, atomic rollback, original expiry, repeated repair, retained pending batches, contract/expiry/unknown/template/global vetoes\n";
