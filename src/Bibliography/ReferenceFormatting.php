@@ -32,6 +32,8 @@ final class ReferenceFormatting {
 			'~\b(?:préf\.|préface|postface|présentation|traduction)\s*(?:de\b|d[\'’]|par\b|:)|' .
 			'\b(?:foreword|preface|afterword|introduction|translation)\s*(?:by\b|:)|' .
 			'\b(?:préfac[ée]e?|traduit(?:e)?)\s+par\b|\b(?:translated|edited)\s+by\b|' .
+			'\btraduction\h+(?=(?-i:\p{Lu}))|\b(?:illustrated\s+by|illustrations?\s+(?:de|par))\b|' .
+			'\b(?:cité\s+par|quoted\s+by)\b|\(\h*selon\b|' .
 			'\bsous\s+la\s+direction\s+de\b|\(\s*(?:dir\.?|eds?\.?|éds?\.?|editors?|direction|coord\.?)\s*\)|' .
 			'(?:^|[,\s;])(?:et\s+al\.?|et\s+autres)\s*$|' .
 			'(?:^|[,;]\h*)(?:Dr\.?|Docteur|Prof\.|Professeur)\h+(?=\p{Lu})~iu',

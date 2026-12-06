@@ -12,6 +12,7 @@ async function environment( html = '', config = {} ) {
 	await new Promise( ( resolve ) => window.addEventListener( 'load', resolve, { once: true } ) );
 	const $ = jquery( window );
 	window.requestAnimationFrame = ( fn ) => window.setTimeout( fn, 0 );
+	window.cancelAnimationFrame = ( id ) => window.clearTimeout( id );
 	window.$ = window.jQuery = $;
 	const hooks = new Map();
 	const loads = [];
