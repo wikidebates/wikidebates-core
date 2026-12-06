@@ -79,14 +79,22 @@ foreach ( [ 'page', 'revision', 'slots', 'pagelinks', 'templatelinks', 'page_pro
 // Inventory the real public source and model without a projection parse.
 // The subject deliberately uses a dynamic wrapper outside the recognized
 // relation fields; lexical scopes are not a proof of forwarding semantics.
+$commit();
 $inventory = GraphSyntaxInventory::run( $language, $id - 1, $id, 1, 0 );
 same( 1, $inventory['scanned'], 'Bounded source inventory' );
 same( 1, $inventory['status']['main']['inspected'], 'Real public source inspected' );
 same( 1, $inventory['marker_pages']['main']['other-fields']['brace-syntax'], 'Transclusion in other field counted' );
 same( false, $inventory['coverage_certified'], 'Inventory never certifies graph' );
 check( !$cache->get( $page, $options ), 'Inventory does not publish ParserCache' );
+$commit();
 $inventory = GraphSyntaxInventory::run( $language, $listRevision->getPageId() - 1, $listRevision->getPageId(), 1, 0 );
 same( 1, $inventory['status']['template']['inspected'], 'Template namespace inventoried too' );
+$wrapperId = $template->getArticleID();
+check( $wrapperId > 0, 'Actual wrapper identity available' );
+$commit();
+$inventory = GraphSyntaxInventory::run( $language, $wrapperId - 1, $wrapperId, 1, 0 );
+same( 1, $inventory['marker_pages']['template']['all']['function:argument'], 'Actual installed native function alias recognized' );
+same( 1, $inventory['marker_pages']['template']['all']['parameter-or-computed-name'], 'Actual template parameter marker recognized' );
 $normal = GraphStore::inspectPage( $id );
 same( 'no-current-parser-output', $normal['status'], 'Default audit never forces a parse' );
 $private = GraphCandidate::inspect( $subject, true );
