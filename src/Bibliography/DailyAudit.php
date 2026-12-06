@@ -63,6 +63,20 @@ final class DailyAudit {
 		}
 
 		$findings = [];
+		// A possible author separator is a review signal for one identity,
+		// not evidence of equivalent references or of multiple authors.
+		// Check both languages: imported references may retain foreign credits.
+		// Conjunctions in corporate names are intentional false positives.
+		foreach ( $references as $record ) {
+			$authors = $record['fields']['authors'] ?? '';
+			if ( preg_match( '/(?:\h+(?:et|and|avec|with)\h+|\h+&|&\h+|;)/iu', $authors ) !== 1 ) {
+				continue;
+			}
+			$kind = 'possible_author_separator';
+			$hash = $record['hash'];
+			$id = hash( 'sha256', $kind . ':' . $hash );
+			$findings[$id] = [ 'id' => $id, 'kind' => $kind, 'hashes' => [ $hash ] ];
+		}
 		$specific = [];
 		$add = static function ( string $kind, array $hashes ) use ( &$findings, &$specific ): void {
 			$hashes = array_values( array_unique( $hashes ) );
