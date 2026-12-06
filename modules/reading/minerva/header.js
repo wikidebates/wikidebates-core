@@ -128,6 +128,10 @@
 			h1.insertBefore( close, h1.firstChild );
 		}
 
+		// A hosted activity has no current argument in the reader's navigation state.
+		// Native edit controls inside its fragment are preserved; never create a dummy menu.
+		if ( ui.root && ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return h1;
+
 		var actions = h1.querySelector( '.wk-reading-h1__actions' );
 		if ( !actions ) {
 			actions = D.createElement( 'div' );

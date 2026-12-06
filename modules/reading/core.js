@@ -11,6 +11,7 @@
 	var wkArgEmbedCache = new Map();
 	var wkReadingCacheMeasurement = null;
 	var wkReadingReturnFocus = null;
+	var wkReadingActivity = null;
 
 	var WK_READING = {
 		enabled: true,
@@ -536,6 +537,84 @@
 		return html ? ( wkReadingExtractFragment( html ) || '' ) : '';
 	}
 
+	// The native fragment insertion is shared by the reader and hosted activities.
+	function wkReadingSetFragmentHtml( target, fragment ) {
+		target.innerHTML = fragment;
+		// The reader has its own scrolling surface, not MobileFrontend's page
+		// section controller. The same fragment must be readable from either
+		// the canonical public cache or the authenticated parser.
+		target.querySelectorAll( 'section[id^="mf-section-"], div[id^="mf-section-"]' ).forEach( function ( section ) {
+			if ( !/^mf-section-[0-9]+$/.test( section.id ) ||
+				!( section.classList.contains( section.id ) || section.classList.contains( 'collapsible-block' ) ||
+					section.classList.contains( 'mf-collapsible-content' ) ) ) return;
+			while ( section.firstChild ) section.parentNode.insertBefore( section.firstChild, section );
+			section.remove();
+		} );
+		target.querySelectorAll( 'h2.section-heading, h3.section-heading, h4.section-heading, ' +
+			'h5.section-heading, h6.section-heading, .mw-heading.section-heading' ).forEach( function ( heading ) {
+			var action = heading.getAttribute( 'onclick' );
+			if ( action && /^mfTempOpenSection[(][0-9]+[)];?$/.test( action.trim() ) ) heading.removeAttribute( 'onclick' );
+			heading.classList.remove( 'section-heading', 'in-block', 'open-block' );
+			Array.from( heading.children ).forEach( function ( child ) {
+				if ( child.matches( 'span.indicator.mf-icon' ) ) child.remove();
+			} );
+		} );
+	}
+
+	function wkReadingActivityLinks( root ) {
+		// These are ordinary links, including native editing actions. No nested reader.
+		root.querySelectorAll( '.argument-title a[href], .argument-title--map a[href], ' +
+			'a.bouton-modifier[href], .bouton-modifier a[href], ' +
+			'a.wk-adddata-editlink[href], .wk-adddata-editlink a[href], .mw-editsection a[href], ' +
+			'a.wk-adddata-link[href], .wk-adddata-link a[href], ' +
+			'a[data-wk-activity-link][href]' ).forEach( function ( link ) {
+			var href = link.getAttribute( 'href' );
+			if ( !href || href.charAt( 0 ) === '#' ) return;
+			try {
+				var url = new URL( href, W.location.href );
+				if ( url.origin !== W.location.origin || !/^https?:$/.test( url.protocol ) ) return;
+				link.target = '_blank';
+				link.relList.add( 'noopener', 'noreferrer' );
+			} catch ( e ) {}
+		} );
+	}
+
+	// Only native, server-rendered reading fragments may be passed here; never
+	// participant responses or arbitrary imported HTML. Keep the same renderer.
+	function wkReadingRenderActivityFragment( target, fragment ) {
+		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ||
+			typeof fragment !== 'string' || !fragment.trim() ) return false;
+		wkReadingSetFragmentHtml( target, fragment );
+		wkReadingActivityLinks( target );
+		return true;
+	}
+
+	function wkReadingLoadActivityFragment( argPage, retry ) {
+		if ( !wkReadingActivity || typeof argPage !== 'string' || !argPage.trim() ) {
+			return Promise.reject( new Error( 'reading-activity-unavailable' ) );
+		}
+		var params = wkReadingBuildParseRequestParams( argPage );
+		var cacheKey = WK.wkPageParseCache.key( params );
+		if ( retry ) WK.wkPageParseCache.remove( cacheKey );
+		return Promise.resolve( WK.wkParsePage( params, { maxAge: 60000 } ) ).then( function ( data ) {
+			var meta = data && data.reading;
+			if ( meta && meta.source === 'deferred-no-html' ) throw new Error( 'cache-miss' );
+			if ( !meta ) throw new Error( 'cache-api-unavailable' );
+			if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
+				typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
+				typeof meta.title !== 'string' || !meta.title.trim() ||
+				!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
+				!Number.isSafeInteger( meta.revid ) || meta.revid < 1 ) {
+				throw new Error( 'invalid-reading-response' );
+			}
+			var fragment = wkReadingFragmentFromData( data );
+			// Update an already cached reader fragment if it exists. Do not populate
+			// the reader's unbounded fragment store merely by taking an assessment.
+			if ( wkArgEmbedCache.has( cacheKey ) ) wkArgEmbedCache.set( cacheKey, fragment );
+			return { html: fragment, title: meta.title, pageid: meta.pageid, revid: meta.revid };
+		} );
+	}
+
 	function wkReadingInjectFragment( ui, cacheKey, fragment ) {
 		if ( !ui || !ui.content || !fragment ) return;
 
@@ -543,7 +622,7 @@
 		// change while the request is pending. Fragments remain without eviction.
 		wkArgEmbedCache.set( cacheKey, fragment );
 
-		ui.content.innerHTML = fragment;
+		wkReadingSetFragmentHtml( ui.content, fragment );
 
 		if ( UI.prependH1 ) UI.prependH1( ui, WK_READING.state.chain );
 
@@ -833,6 +912,10 @@
 		if ( !WK.wkOnce( 'wk:reading:back' ) ) return;
 
 		W.addEventListener( 'popstate', function ( e ) {
+			if ( wkReadingActivity ) {
+				wkCloseReadingMode( { fromPop: true } );
+				return;
+			}
 			if ( WK_READING.state._wkHistorySkipNextPop ) {
 				WK_READING.state._wkHistorySkipNextPop = 0;
 				wkReadingHistoryResetSession();
@@ -857,8 +940,36 @@
 		}, true );
 	}
 
+	// Reuse the current skin adapter, scroll trap and close/focus lifecycle.
+	// An activity owns its content and session; the reader owns only the surface.
+	function wkOpenReadingActivity( options ) {
+		if ( !options || typeof options.mount !== 'function' ||
+			typeof options.title !== 'string' || !UI.ensureUi || wkReadingActivity ||
+			D.documentElement.classList.contains( 'wk-reading-active' ) ||
+			D.getElementById( 'wk-reading-mode' ) || WK_READING.state._wkHistorySkipNextPop ) return false;
+		var previousFocus = D.activeElement;
+		var ui = UI.ensureUi( { activity: true, title: options.title } );
+		if ( !ui || !ui.root || !ui.content ) return false;
+		wkReadingReturnFocus = previousFocus !== D.body ? previousFocus : null;
+		wkReadingActivity = { root: ui.root, onClose: options.onClose };
+		wkReadingSetActive( true );
+		wkReadingBindScrollTrap( ui );
+		ui.content.tabIndex = -1;
+		ui.content.setAttribute( 'role', 'region' );
+		ui.content.setAttribute( 'aria-label', options.title );
+		try {
+			options.mount( ui.content );
+			wkReadingActivityLinks( ui.content );
+			WK.readingActions.focus( ui.content );
+			return true;
+		} catch ( e ) {
+			wkCloseReadingMode( { fromPop: true } );
+			return false;
+		}
+	}
+
 	function wkOpenReadingModeFromPageTitle( argPage, chainOpt, options ) {
-		if ( !WK_READING.enabled ) return;
+		if ( !WK_READING.enabled || wkReadingActivity ) return;
 		if ( !UI.ensureUi ) return;
 
 		var previousFocus = D.activeElement;
@@ -951,7 +1062,7 @@
 	}
 
 	function wkOpenReadingModeFromTitleEl( titleEl ) {
-		if ( !titleEl ) return;
+		if ( !titleEl || wkReadingActivity ) return;
 
 		var ownArg = titleEl.closest ? titleEl.closest( '.argument' ) : null;
 		if ( ownArg && ownArg.classList.contains( 'level-1' ) ) {
@@ -999,9 +1110,11 @@
 	wkReadingHistoryBindBack();
 
 	function wkCloseReadingMode( options ) {
+		var activity = wkReadingActivity;
+		wkReadingActivity = null;
 		var fromPop = !!( options && options.fromPop );
 		var shouldReturnToDebate = false;
-		var historyStep = Number( WK_READING.state._wkHistoryStep ) || 0;
+		var historyStep = activity ? 0 : ( Number( WK_READING.state._wkHistoryStep ) || 0 );
 
 		/*	Une fermeture volontaire quitte toute la session de lecture d’un coup.	*/
 		try {
@@ -1020,7 +1133,7 @@
 
 		WK_READING.state._wkOpenSeq = ( WK_READING.state._wkOpenSeq || 0 ) + 1;
 		WK_READING.state._wkCurrentPage = '';
-		WK.wkCancelPagePrefetch();
+		if ( !activity ) WK.wkCancelPagePrefetch();
 		wkReadingSetActive( false );
 
 		try {
@@ -1032,6 +1145,9 @@
 			}
 		} catch ( e2 ) {}
 
+		if ( activity && typeof activity.onClose === 'function' ) {
+			try { activity.onClose(); } catch ( e3 ) {}
+		}
 		WK.readingActions.focus( wkReadingReturnFocus );
 		wkReadingReturnFocus = null;
 
@@ -1076,6 +1192,10 @@
 	WK.wkCloseReadingMode = wkCloseReadingMode;
 
 	WK.wkReadingRenderStack = wkReadingRenderStack;
+	WK.wkOpenReadingActivity = wkOpenReadingActivity;
+	WK.wkReadingRenderActivityFragment = wkReadingRenderActivityFragment;
+	WK.wkReadingLoadActivityFragment = wkReadingLoadActivityFragment;
+	WK.wkReadingActivityLinks = wkReadingActivityLinks;
 
 	W.WK_READING = WK_READING;
 	W.wkOpenReadingModeFromTitleEl = wkOpenReadingModeFromTitleEl;

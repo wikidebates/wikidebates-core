@@ -44,7 +44,7 @@
 		return D.querySelector( '.mw-page-container' ) || D.body;
 	}
 
-	function ensureUi() {
+	function ensureUi( options ) {
 		var body = D.querySelector( '#bodyContent' );
 		if ( !body ) return null;
 
@@ -62,6 +62,8 @@
 
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
+		var activity = !!( options && options.activity );
+		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
 		panel.className = 'wk-reading-panel';
@@ -97,11 +99,11 @@
 		left.appendChild( stack );
 		left.appendChild( siblings );
 
-		var pinned = wkReadingGetVectorPinnedContainer();
+		var pinned = activity ? null : wkReadingGetVectorPinnedContainer();
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
-		} else {
+		} else if ( !activity ) {
 			panel.appendChild( left );
 		}
 

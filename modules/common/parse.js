@@ -29,6 +29,8 @@
 	var WK_MAP_CACHE_TTL_MS = 60000;
 	var wkParsePumping = false;
 	var wkPageParseCache = new Map();
+	// Metadata only; keep the existing response LRU as the sole response cache.
+	var wkPageParseStoredAt = new WeakMap();
 	var wkPageParseInFlight = new Map();
 	var wkPageParseQueue = [];
 	var wkPageParseActive = 0;
@@ -128,7 +130,11 @@
 	function wkParsePage( params, options ) {
 		var key = wkPageParseKey( params );
 		var cached = wkCacheGetLRU( wkPageParseCache, key );
-		if ( cached !== null ) return jQuery.Deferred().resolve( cached ).promise();
+		var maxAge = options && options.maxAge;
+		if ( cached !== null && ( typeof maxAge !== 'number' ||
+			( wkPageParseStoredAt.has( cached ) && Date.now() - wkPageParseStoredAt.get( cached ) < maxAge ) ) ) {
+			return jQuery.Deferred().resolve( cached ).promise();
+		}
 		var prefetch = !!( options && options.prefetch );
 		var job = wkPageParseInFlight.get( key );
 		if ( job ) {
@@ -159,6 +165,7 @@
 			var data = args[ 0 ];
 			if ( success ) {
 				if ( data && ( data.parse || data.reading ) ) {
+					wkPageParseStoredAt.set( data, Date.now() );
 					wkCacheSetLRU( wkPageParseCache, WK_PAGE_PARSE_CACHE_MAX, job.key, data );
 				}
 				job.deferred.resolveWith( context, args );

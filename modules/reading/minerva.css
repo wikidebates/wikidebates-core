@@ -279,3 +279,8 @@
 #wk-reading-content h2 {
   font-size: var(--wk-reading-h2-size) !important;
 }
+
+/* Hosted reading activity: the fixed header is shared, without the reader's sheet. */
+#wk-reading-mode[data-wk-reading-activity] #wk-reading-content {
+	padding-top: 56px;
+}

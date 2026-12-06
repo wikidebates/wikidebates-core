@@ -1,0 +1,214 @@
+'use strict';
+const model=require('ext.wikidebates.assessment.model');
+const {validate,needsImportance,points,shares,session,foundationValues,importanceValues,exact}=model;
+let serial=0;
+function mount(host, definition, m, reader, personal, displayPrompt, options={}) {
+    const hosted=options.hosted===true;
+    const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
+    let index=0, labelSerial=0, view='argument', personalController=null;
+    const revisions=new Map();
+    const prefix='wde-assessment-'+(++serial)+'-';
+    const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
+    const button=(label,fn)=>{const b=el('button',label);b.type='button';b.addEventListener('click',fn);return b;};
+    const labelSelect=(label,choices,value,onChange)=>{
+        const row=el('div'),caption=el('label',label),select=el('select');
+        do{select.id=prefix+'field-'+(++labelSerial);}while(d.getElementById(select.id));
+        caption.htmlFor=select.id;select.setAttribute('autocomplete','off');
+        const empty=el('option',m.choose);empty.value='';select.append(empty);
+        choices.forEach(([v,l])=>{const o=el('option',l);o.value=String(v);select.append(o);});
+        select.value=value===null?'':String(value);
+        select.addEventListener('change',()=>onChange(select.value));
+        row.append(caption,select);return {row,setValue:v=>{select.value=v===null?'':String(v);},setDisabled:v=>{select.disabled=v;},focusFirst:()=>select.focus()};
+    };
+    const buttonChoices=(label,choices,value,onChange)=>{
+        const row=el('fieldset'),legend=el('legend',label),group=el('div');
+        group.className='wk-assessment-choices';row.append(legend,group);
+        const buttons=choices.map(([v,l])=>{
+            const b=button(l,()=>onChange(String(v)));b.className='wk-assessment-choice';
+            group.append(b);return [v,b];
+        });
+        function setValue(value){
+            buttons.forEach(([v,b])=>{
+                const selected=value!==null&&String(value)===String(v);
+                b.setAttribute('aria-pressed',String(selected));
+                b.classList.toggle('bouton-selectionne',selected);
+                b.classList.toggle('bouton-non-selectionne',!selected);
+            });
+        }
+        setValue(value);
+        return {row,setValue,setDisabled:disabled=>buttons.forEach(([,b])=>{b.disabled=disabled;}),
+            focusFirst:()=>((buttons.find(([,b])=>b.getAttribute('aria-pressed')==='true')||buttons[0])[1]).focus()};
+    };
+    const choice=hosted?buttonChoices:labelSelect;
+    const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
+    const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
+    progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
+    const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
+    const reset=button(m.reset,()=>{
+        if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
+            if(!d.defaultView.confirm(m.confirm))return;
+        }
+        state.clear();revisions.clear();revisionNotice.textContent='';index=0;render(true);
+    });
+    panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
+    const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
+    if(personal){
+        personalController=personal.attach(panel,data,{
+            snapshot:()=>({rows:state.snapshot(),revisions:Array.from(revisions,([id,rev])=>({id,...rev}))}),
+            restore(saved){
+                if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||saved.revisions.length>data.arguments.length||
+                    !Array.isArray(saved.rows))throw new Error('Invalid saved progress');
+                const incoming=new Map();
+                for(const r of saved.revisions){
+                    if(!exact(r,['id','pageid','revid'])||!data.arguments.some(a=>a.id===r.id&&a.page)||incoming.has(r.id)||
+                        !Number.isSafeInteger(r.pageid)||r.pageid<1||!Number.isSafeInteger(r.revid)||r.revid<1)throw new Error('Invalid saved revision');
+                    incoming.set(r.id,{pageid:r.pageid,revid:r.revid});
+                }
+                for(const a of data.arguments.filter(a=>a.page)){
+                    const row=saved.rows.find(r=>r&&r.id===a.id);
+                    if(row&&row.foundation!==null&&!incoming.has(a.id))throw new Error('Missing saved revision');
+                }
+                // Validate the whole replacement before mutating the current session.
+                state.restore(saved.rows);
+                revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
+                revisionNotice.textContent='';index=0;render(true);
+            }
+        });
+    }
+    function updateProgress(){progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;}
+    const heading=(label,focus)=>{const h=el('h3',label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
+    function render(focus=false){
+        view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
+        const a=data.arguments[index],s=state.read(a.id);
+        const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
+        const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
+            m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false);
+        if(hosted)h.className='wk-assessment-banner';
+        const argumentTitle=el('h4');
+        if(hosted&&a.page&&reader&&reader.linkFor){
+            const link=reader.linkFor(a.page,a.label);link.setAttribute('data-wk-activity-link','');argumentTitle.append(link);
+        }else argumentTitle.textContent=a.label;
+        body.append(argumentTitle);
+        let loaded=!a.page;
+        const fragmentHost=el('div');
+        if(a.page)body.append(fragmentHost);
+        else body.append(el('p',a.summary));
+        for(const kind of a.page?[]:['justifications','objections']){
+            if(!a[kind].length)continue;
+            const details=el('details'),list=el('ul');details.append(el('summary',m[kind]));
+            a[kind].forEach(reason=>list.append(el('li',reason)));details.append(list);body.append(details);
+        }
+        const fs=el(hosted?'div':'fieldset');
+        if(hosted){
+            fs.append(el('h3',m.evaluate));
+            if(index===0){
+                const advice=el('div');advice.className='wk-assessment-advice';
+                advice.append(el('p',m.adviceIntro));
+                const list=el('ol');list.append(el('li',m.advice1),el('li',m.advice2));advice.append(list,el('p',m.advice3));
+                fs.append(advice);
+            }
+        }else fs.append(el('legend',m.foundation));
+        const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,v=>{
+            if(hosted&&!loaded)return;
+            state.setFoundation(a.id,v||null);
+            foundation.setValue(state.read(a.id).foundation);
+            importance.setValue(state.read(a.id).importance);
+            update();
+            if(hosted){
+                if(!needsImportance(state.read(a.id).foundation))advance();
+                else importance.focusFirst();
+            }
+        });
+        const importance=choice(hosted?m.step2:m.importance,importanceValues.map((v,i)=>[v,m[['none','little','some','important','very'][i]]]),
+            s.importance,v=>{
+                if(hosted&&(!loaded||!needsImportance(state.read(a.id).foundation)))return;
+                state.setImportance(a.id,v===''?null:Number(v));importance.setValue(state.read(a.id).importance);update();
+                if(hosted)advance();
+            });
+        fs.append(foundation.row,importance.row);body.append(fs);
+        const previous=button(m.previous,()=>{index--;render(true);});previous.disabled=index===0;
+        function advance(){
+            if(!state.complete(a.id)||(hosted&&!loaded))return;
+            if(index===data.arguments.length-1){
+                if(state.summary())renderSummary();
+                else if(hosted){index=data.arguments.findIndex(arg=>!state.complete(arg.id));if(index>=0)render(true);}
+            }else{index++;render(true);}
+        }
+        const next=button(index===data.arguments.length-1?m.results:m.next,advance);
+        actions.append(previous,next);
+        function update(){
+            const active=needsImportance(state.read(a.id).foundation);
+            foundation.setDisabled(!loaded);
+            importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
+            next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
+            updateProgress();
+        }
+        update();
+        if(a.page){
+            if(reader)reader.display(fragmentHost,a.page,[],meta=>{
+                const previous=revisions.get(a.id);
+                if(previous&&(previous.pageid!==meta.pageid||previous.revid!==meta.revid)){
+                    state.clearArgument(a.id);
+                    foundation.setValue(null);importance.setValue(null);
+                    revisionNotice.textContent=m.revised||'';
+                }
+                revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
+                loaded=true;update();
+            });
+            else fragmentHost.append(el('p',a.page));
+        }
+        if(focus)h.focus();
+    }
+    function renderSummary(focus=true){
+        const result=state.summary();if(!result)return;
+        view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
+        const h=heading(hosted?m.summary:m.weights,false);
+        if(hosted){
+            body.append(el('p',m.weights));
+            if(result.percentages){
+                const share=el('div');share.className='wk-assessment-share';share.setAttribute('role','img');
+                const value=100*result.totals.pro/(result.totals.pro+result.totals.con);
+                share.style.setProperty('--wk-assessment-pro-share',value+'%');
+                share.setAttribute('aria-label',m.pro+' : '+result.percentages.pro+' %; '+m.con+' : '+result.percentages.con+' %');
+                body.append(share);
+            }
+        }
+        if(new Set(data.arguments.map(a=>a.side)).size===1)body.append(el('p',m.oneSide));
+        for(const side of ['pro','con']){
+            const value=result.totals[side],pct=result.percentages;
+            const label=el('p',m[side]+' : '+value+' '+m.points.toLowerCase()+(pct?' ('+pct[side]+' %)':''));
+            if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
+            body.append(label);
+            if(pct){
+                const meter=el('meter');meter.min=0;meter.max=100;meter.value=pct[side];
+                meter.setAttribute('aria-label',m[side]+' : '+pct[side]+' %');body.append(meter);
+            }
+        }
+        if(!result.percentages)body.append(el('p',m.noWeight));
+        else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
+        body.append(el('p',m.rounding),el('h4',m.details));
+        const details=(row,i)=>{
+            const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
+                (row.importance===null?m.notApplicable:m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]])+
+                '; '+m.points+' : '+row.weight;
+            if(hosted)li.append(button(data.arguments[i].label,()=>{index=i;render(true);}),d.createTextNode(' — '+description));
+            else li.textContent=data.arguments[i].label+' — '+description;
+            return li;
+        };
+        if(hosted){
+            for(const side of ['pro','con']){
+                const rows=result.rows.map((row,i)=>({row,i})).filter(x=>x.row.side===side).sort((a,b)=>b.row.weight-a.row.weight);
+                if(!rows.length)continue;
+                const ul=el('ul');rows.forEach(({row,i})=>ul.append(details(row,i)));
+                body.append(el('h4',m[side]),ul);
+            }
+        }else{
+            const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
+        }
+        actions.append(button(m.back,()=>{index=0;render(true);}));if(focus)h.focus();
+    }
+    host.replaceChildren(panel);render();
+    return {resume(){if(view==='summary')renderSummary(false);else render(false);},
+        suspend(){if(personalController&&personalController.suspend)personalController.suspend();}};
+}
+module.exports={validate,needsImportance,points,shares,session,mount};
