@@ -56,6 +56,58 @@ use MediaWiki\Extension\Wikidebates\Bibliography\DailyAudit;
 		'New incomplete reference with strong document evidence is tracked daily' );
 	same( 0, DailyAudit::report( array_merge( $records, [ $partial, $complete ] ), 'fr-test', 'fr', $next )
 		['statistics']['new_or_changed_findings'], 'Complementary alerts follow existing daily delta semantics' );
+	// Single-identity alerts use the same delta semantics as groups.
+	$separators = [
+		'Daniel Howard-Snyder et Paul K. Moser',
+		'Rachel Niland and Finiki Nearchou',
+		'Le Figaro avec AFP',
+		'Ada Test with Ben Test',
+		'Ada Test & Ben Test',
+		'Ada Test; Ben Test',
+		'Organisation de coopération et de développement économiques',
+	];
+	$canonical = [ 'Daniel Howard-Snyder, Paul K. Moser', 'R&D Institute', 'Jan van der Meer' ];
+	$fixtures = [];
+	foreach ( array_merge( $separators, $canonical ) as $i => $authors ) {
+		$fixtures[] = $ref( [ 'authors' => $authors, 'work' => 'Fixture ' . $i ] );
+	}
+	$expected = array_column( array_slice( $fixtures, 0, count( $separators ) ), 'hash' );
+	sort( $expected, SORT_STRING );
+	foreach ( [ 'fr', 'en' ] as $language ) {
+		$report = DailyAudit::report( $fixtures, $language . '-separator-test', $language );
+		$actual = [];
+		$details = array_column( $report['references'], null, 'hash' );
+		foreach ( $report['new_or_changed_findings'] as $finding ) {
+			if ( $finding['kind'] !== 'possible_author_separator' ) {
+				continue;
+			}
+			same( 1, count( $finding['hashes'] ), 'Separator finding has exactly one identity' );
+			$actual[] = $finding['hashes'][0];
+		}
+		sort( $actual, SORT_STRING );
+		same( $expected, $actual, 'Both languages report only possible separator candidates' );
+		foreach ( $fixtures as $fixture ) {
+			same( $fixture['fields'], $details[$fixture['hash']]['fields'], 'Review signals never rewrite author names' );
+		}
+		same( count( $expected ), $report['statistics']['by_kind']['possible_author_separator']['current'],
+			'Count individual separator findings' );
+		$delta = DailyAudit::report( array_reverse( $fixtures ), $language . '-separator-test', $language, $report );
+		same( 0, $delta['statistics']['by_kind']['possible_author_separator']['new_or_changed'],
+			'Unchanged separator findings are not reported again' );
+		$without = array_slice( $fixtures, 1 );
+		$removed = DailyAudit::report( $without, $language . '-separator-test', $language, $report );
+		$returned = DailyAudit::report( $fixtures, $language . '-separator-test', $language, $removed );
+		same( 1, $returned['statistics']['by_kind']['possible_author_separator']['new_or_changed'],
+			'Reintroduced separator finding is reported again' );
+		$legacy = $report;
+		$legacy['current_finding_ids'] = array_values( array_diff(
+			$legacy['current_finding_ids'],
+			array_map( static fn ( string $hash ): string => hash( 'sha256', 'possible_author_separator:' . $hash ), $expected )
+		) );
+		$upgraded = DailyAudit::report( $fixtures, $language . '-separator-test', $language, $legacy );
+		same( count( $expected ), $upgraded['statistics']['by_kind']['possible_author_separator']['new_or_changed'],
+			'New category reports existing candidates when using a legacy baseline' );
+	}
 	$bad = $first;
 	$bad['current_hashes'][] = $bad['current_hashes'][0];
 	rejects( static fn () => DailyAudit::report( $records, 'fr-test', 'fr', $bad ),
