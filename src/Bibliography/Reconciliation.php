@@ -911,6 +911,9 @@ final class Reconciliation {
 				if ( $key === 'link' || !isset( $config['fields'][$key] ) ) {
 					throw new RuntimeException( 'Forbidden field.' );
 				}
+				if ( $key === 'authors' && ReferenceFormatting::hasAuthorAnnotations( $value ) ) {
+					throw new RuntimeException( 'The author field must contain names only, without secondary credits or role labels.' );
+				}
 				if ( $key === 'date' && ReferenceFormatting::forbiddenDate( $value, $language ) ) {
 					throw new RuntimeException( 'French numeric date must not be written with day-first hyphens; prepare a new plan.' );
 				}

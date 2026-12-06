@@ -646,3 +646,20 @@ nouveau précontrôle après toute mise à jour du moteur de réconciliation.
 Les résumés publics distinguent complétion, correction et harmonisation.
 L'empreinte d'approbation reste dans le journal technique. Les modifications
 sont marquées comme robot uniquement si le compte dispose du droit `bot`.
+
+## Noms des auteurs : uniquement la liste des noms
+
+Les paramètres `auteurs` et `authors` ne contiennent que les noms des auteurs,
+individuels ou collectifs, effectivement responsables de l'ouvrage ou de
+l'article. Pour un ouvrage collectif, conserver les noms des responsables
+crédités sans l'indication de rôle (`dir.`, `ed.`, `eds.`). Les préfaciers,
+postfaciers, traducteurs et autres intervenants secondaires ne sont pas ajoutés
+à la liste du seul fait de ce rôle. Ne pas déplacer leurs mentions vers un autre
+champ. Les titres professionnels et les marques comme `et al.` ne sont pas des
+noms ; une attribution incomplète doit être vérifiée, sans inventer des auteurs.
+
+La préparation des complétions et l'écriture des corrections automatiques
+refusent les annotations explicites de rôle. Ce contrôle n'essaie pas de deviner
+si un nom non étiqueté est celui d'un auteur, d'un traducteur ou d'un préfacier.
+Les corrections anciennes et les formulaires manuels ne sont pas réécrits par
+ce garde-fou ; une campagne distincte corrige les données existantes.
