@@ -1,0 +1,308 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
+use MediaWiki\Extension\Wikidebates\TemplateSyntax;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Parser\ParserOutputLinkTypes;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\Utils\MWTimestamp;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+/** An audit-only snapshot, not an authoritative or globally complete graph. */
+final class GraphCandidate {
+	public const NO_NATIVE_CALL = 0;
+	public const NO_CALL_STATUS = 'nonargument-candidate';
+
+	private function __construct(
+		public readonly Title $title,
+		public readonly array $identity,
+		public readonly array $dependencies,
+		public readonly int $validUntil,
+		public readonly string $language,
+		public readonly int $kind,
+		public readonly array $edges
+	) {
+	}
+
+	public static function normalize( string $raw ): ?string {
+		$title = Title::newFromText( $raw );
+		return $title && $title->getNamespace() === NS_MAIN && !$title->isExternal() &&
+			$title->getFragment() === '' && $title->canExist() ? $title->getDBkey() : null;
+	}
+
+	private static function publicContent( int $id, int $revisionId ): ?WikitextContent {
+		$revision = MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionById(
+			$revisionId, IDBAccessObject::READ_LATEST
+		);
+		if ( !$revision || $revision->getPageId() !== $id || $revision->getVisibility() !== 0 ) {
+			return null;
+		}
+		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+		return $content instanceof WikitextContent ? $content : null;
+	}
+
+	/** Read-only conservative target classification. Dynamic pages stay unverified. */
+	private static function lookupTarget( string $key, array $config ): array {
+		$title = Title::makeTitle( NS_MAIN, $key );
+		$current = AnonymousCacheSafety::forTitles( [ $title ] )[0];
+		if ( $current['status'] === 'missing' ) {
+			return [ 'status' => 'missing' ];
+		}
+		if ( $current['status'] !== 'public' ) {
+			return [ 'status' => 'unverified' ];
+		}
+		$id = $current['identity']['pageId'];
+		$revision = $current['identity']['revisionId'];
+		$observed = [ 'id' => $id, 'revision' => $revision ];
+		$content = self::publicContent( $id, $revision );
+		if ( !$content ) {
+			return [ 'status' => 'unverified' ] + $observed;
+		}
+		if ( $content->isRedirect() ) {
+			$target = $content->getRedirectTarget();
+			return [
+				'status' => 'redirect',
+				'redirect' => $target && $target->getNamespace() === NS_MAIN && !$target->isExternal() &&
+					$target->getFragment() === '' && $target->canExist() ? $target->getDBkey() : null,
+			] + $observed;
+		}
+		$template = TemplateSyntax::parse( $content->getText() );
+		$state = 'unverified';
+		if ( $template && $template['start'] === 0 ) {
+			$state = match ( $template['name'] ) {
+				$config['argumentTemplate'] => 'argument',
+				$config['debateTemplate'] => 'wrong-kind',
+				default => 'unverified',
+			};
+		}
+		return [ 'status' => $state ] + $observed;
+	}
+
+	/** Compatible convenience wrapper; diagnostics are provided by inspect(). */
+	public static function capture( Title $title ): ?self {
+		return self::inspect( $title )['candidate'] ?? null;
+	}
+
+	/**
+	 * Cache-only by default. Explicit maintenance can opt into a private
+	 * projection parse; forcePrivate explicitly skips even a usable
+	 * ParserCache entry. Neither mode publishes its ParserOutput or invokes
+	 * a full native renderer here. Other installed parser hooks still run
+	 * normally. This does NOT bypass revision/blob/template caches.
+	 */
+	public static function inspect( Title $title, bool $parseMissing = false, bool $forcePrivate = false ): array {
+		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+			$title->getFragment() !== '' || !$title->canExist() ) {
+			return [ 'status' => 'invalid-title' ];
+		}
+		$title = Title::makeTitle( NS_MAIN, $title->getDBkey() );
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$config = AutoParentLink::supportedConfig( $language );
+		if ( !$config ) {
+			return [ 'status' => 'unsupported-language' ];
+		}
+		$identity = AnonymousCacheSafety::forTitle( $title );
+		if ( !$identity ) {
+			return [ 'status' => 'not-public' ];
+		}
+		$page = $services->getPageStore()->getPageById( $identity['pageId'], IDBAccessObject::READ_LATEST );
+		if ( !$page || $page->getLatest() !== $identity['revisionId'] || $page->isRedirect() ) {
+			return [ 'status' => 'source-changed-or-redirect' ];
+		}
+		$content = self::publicContent( $identity['pageId'], $identity['revisionId'] );
+		if ( !$content || $content->isRedirect() ) {
+			return [ 'status' => 'not-current-wikitext' ];
+		}
+		// Old ordinary ParserOutput entries may have reused an identical
+		// argument-template expansion. Refuse obvious repeated direct
+		// wrappers before accepting a cached candidate. This lexical check
+		// is not a proof about arbitrary nested or dynamic calls.
+		$nativeRoots = self::directNativeRoots( $content->getText(), $config );
+		if ( !$forcePrivate ) {
+			$options = ParserOptions::newFromAnon();
+			$options->setRenderReason( 'wikidebates-argument-map' );
+			$output = $services->getParserCache()->get( $page, $options );
+			$result = $nativeRoots > 1 ?
+				[ 'status' => 'ambiguous-source', 'origin' => 'parser-cache' ] :
+				self::fromOutput( $title, $identity, $language, $config, $options, $output, 'parser-cache' );
+			if ( !$parseMissing || $result['status'] === 'candidate' ) {
+				return $result;
+			}
+		}
+
+		// Avoid parsing a stale or newly hidden source. Use fresh anonymous
+		// options because the failed cache lookup may have used its options.
+		if ( AnonymousCacheSafety::forTitle( $title ) !== $identity ) {
+			return [ 'status' => 'changed-observation', 'origin' => 'none' ];
+		}
+		$options = ParserOptions::newFromAnon();
+		$options->setRenderReason( 'wikidebates-argument-map' );
+		try {
+			$output = ArgumentMapProjection::parse( $content->getText(), $title, $identity['revisionId'], $options );
+		} catch ( \InvalidArgumentException $e ) {
+			// A malformed native function invocation is not an empty list.
+			// Do not return source or exception text in aggregate reports.
+			return [ 'status' => 'projection-error', 'origin' => 'private-projection' ];
+		}
+		return self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection', $nativeRoots );
+	}
+
+	private static function directNativeRoots( string $source, array $config ): int {
+		$count = 0;
+		foreach ( TemplateSyntax::templates( $source ) as $template ) {
+			$name = $template['name'];
+			if ( preg_match( '/^#(?:argument|debate)\s*:/i', $name ) ) {
+				$count++;
+				continue;
+			}
+			$title = Title::newFromText( $name, NS_TEMPLATE );
+			if ( $title && !$title->isExternal() && $title->getNamespace() === NS_TEMPLATE &&
+				in_array( $title->getDBkey(), [ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ) {
+				$count++;
+			}
+		}
+		return $count;
+	}
+
+	private static function fromOutput( Title $title, array $identity, string $language, array $config,
+		ParserOptions $options, ParserOutput|false|null $output, string $origin, int $nativeRoots = 0 ): array {
+		$observed = [ 'origin' => $origin ];
+		if ( !$output || $output->getCacheRevisionId() !== $identity['revisionId'] ) {
+			return [ 'status' => 'no-current-parser-output' ] + $observed;
+		}
+		$projection = ArgumentMapProjection::inspectOutput( $output );
+		$negative = $origin === 'private-projection' && $projection['status'] === 'no-native-call';
+		if ( $origin === 'private-projection' && !$negative && $projection['status'] !== 'candidate' ) {
+			return [ 'status' => $projection['status'] ] + $observed;
+		}
+		// An intended native wrapper that did not actually execute cannot
+		// establish even a no-call observation (missing/changed template).
+		if ( $negative && ( $nativeRoots > 0 || $output->getWarnings() ) ) {
+			return [ 'status' => 'unverified-no-call' ] + $observed;
+		}
+		if ( $origin === 'private-projection' && $nativeRoots > 1 ) {
+			return [ 'status' => 'ambiguous-source' ] + $observed;
+		}
+		if ( $output->expired( $identity['touched'] ) ) {
+			return [ 'status' => 'no-current-parser-output' ] + $observed;
+		}
+		$validUntil = (int)wfTimestamp( TS_UNIX, $output->getCacheTime() ) + $output->getCacheExpiry();
+		if ( $validUntil <= MWTimestamp::time() || !$options->isSafeToCache( $output->getUsedOptions() ) ) {
+			return [ 'status' => 'expired-or-unsafe-parser-output' ] + $observed;
+		}
+		if ( !$negative && $projection['status'] !== 'candidate' ) {
+			return [ 'status' => 'projection-unavailable' ] + $observed;
+		}
+
+		// A parser stopped by a resource limit may have produced just one
+		// native call even though further calls exist. Do not stage that
+		// partial observation. Keep this conservative for both origins.
+		if ( !self::withinParserLimits( $output, $negative ) ) {
+			return [ 'status' => 'parser-limit' ] + $observed;
+		}
+
+		// Track the identity of every transclusion, including missing templates.
+		$dependencies = [];
+		$titles = [];
+		foreach ( $output->getLinkList( ParserOutputLinkTypes::TEMPLATE ) as $entry ) {
+			$link = $entry['link'];
+			$titles[] = Title::makeTitle( $link->getNamespace(), $link->getDBkey() );
+			$dependencies[] = [
+				'namespace' => $link->getNamespace(), 'title' => $link->getDBkey(),
+				'page' => (int)$entry['pageid'], 'revision' => (int)$entry['revid'],
+			];
+		}
+		$current = AnonymousCacheSafety::forTitles( $titles );
+		foreach ( $dependencies as $i => &$dependency ) {
+			$observation = $current[$i];
+			if ( $dependency['page'] === 0 && $dependency['revision'] === 0 &&
+				$observation['status'] === 'missing' ) {
+				$dependency['fingerprint'] = 'missing';
+				continue;
+			}
+			$actual = $observation['identity'] ?? null;
+			if ( !$actual || $actual['pageId'] !== $dependency['page'] ||
+				$actual['revisionId'] !== $dependency['revision'] ) {
+				return [ 'status' => 'dependency-changed' ] + $observed;
+			}
+			$dependency['fingerprint'] = $actual['fingerprint'];
+		}
+		unset( $dependency );
+		$rows = $negative ? [ 'kind' => self::NO_NATIVE_CALL, 'edges' => [] ] :
+			RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
+				static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+		if ( $rows === null ) {
+			return [ 'status' => 'invalid-projection' ] + $observed;
+		}
+		$candidate = new self( $title, $identity, $dependencies, $validUntil, $language, $rows['kind'], $rows['edges'] );
+		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
+			return [ 'status' => 'changed-observation' ] + $observed;
+		}
+		return [ 'status' => $negative ? self::NO_CALL_STATUS : 'candidate', 'candidate' => $candidate ] + $observed;
+	}
+
+	/** Reject exhausted core expansion limits, not ordinary article warnings. */
+	private static function withinParserLimits( ParserOutput $output, bool $requireReports = false ): bool {
+		$data = $output->getLimitReportData();
+		foreach ( [
+			'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
+			'limitreport-templateargumentsize', 'limitreport-expansiondepth',
+			'limitreport-expensivefunctioncount',
+		] as $key ) {
+			if ( $requireReports && !isset( $data[$key] ) ) {
+				return false;
+			}
+			if ( isset( $data[$key] ) ) {
+				$pair = $data[$key];
+				if ( !is_array( $pair ) || count( $pair ) !== 2 ||
+					!is_numeric( $pair[0] ?? null ) || !is_numeric( $pair[1] ?? null ) ||
+					$pair[1] < 0 || $pair[0] < 0 ||
+					( $pair[1] > 0 && $pair[0] >= $pair[1] ) ||
+					( $pair[1] == 0 && $pair[0] > 0 ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Source/dependency fence. Not a global coverage fence. */
+	public function sourceStillCurrent(): bool {
+		if ( $this->validUntil <= MWTimestamp::time() ||
+			AnonymousCacheSafety::forTitle( $this->title ) !== $this->identity ) {
+			return false;
+		}
+		$titles = array_map( static fn ( array $dep ): Title =>
+			Title::makeTitle( $dep['namespace'], $dep['title'] ), $this->dependencies );
+		$current = AnonymousCacheSafety::forTitles( $titles );
+		foreach ( $this->dependencies as $i => $dependency ) {
+			$actual = $current[$i]['status'] === 'missing' ? 'missing' :
+				( $current[$i]['identity']['fingerprint'] ?? null );
+			if ( $actual !== $dependency['fingerprint'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Recheck every consulted target identity, including absent titles and redirects. */
+	public function targetsStillCurrent(): bool {
+		$observations = RelationRows::targetObservations( $this->edges );
+		if ( $observations === null ) {
+			return false;
+		}
+		$titles = array_map( static fn ( array $entry ): Title =>
+			Title::makeTitle( NS_MAIN, $entry['title'] ), $observations );
+		return RelationRows::observationsMatch( $observations, AnonymousCacheSafety::forTitles( $titles ) );
+	}
+}

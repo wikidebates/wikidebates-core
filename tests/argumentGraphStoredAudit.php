@@ -1,0 +1,555 @@
+<?php
+
+/** Actual stored evidence audit, with deliberate discrepancies. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+Journal::initialize( $db );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$flush();
+$user = User::newSystemUser( 'WD stored audit fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$config = AutoParentLink::supportedConfig( $language );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph stored audit fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	$flush();
+	return $revision;
+};
+$cold = static function ( int $id ) use ( $services, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+	$services->getParserCache()->deleteOptionsKey( $page );
+	$commit();
+};
+$template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+$wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
+	$body . '</includeonly>';
+$argumentModel = $wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' );
+$templateRevision = $save( $template, $argumentModel );
+$debate = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+$pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+$con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
+$debateModel = $wrap( '{{#debate:render|pro-arguments={{{' . $pro . '|}}}|con-arguments={{{' . $con . '|}}}}}' );
+$save( $debate, $debateModel );
+$childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '|}}}⟬{{{' .
+	$config['childWarningsParam'] . '|}}}⟭' );
+foreach ( $config['types'] as $type ) {
+	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$models = GraphLiteralEvidence::inspectModels( $language );
+same( 'compatible-models', $models['status'], 'Six current public models verified by structure' );
+same( 6, count( $models['models'] ), 'Every actual relation model checked' );
+$commit();
+$target = Title::newFromText( 'WD stored audit child' );
+$child = $save( $target, '{{' . $config['argumentTemplate'] . '}}' );
+$alias = Title::newFromText( 'WD stored audit alias' );
+$aliasRevision = $save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
+$missing = Title::newFromText( 'WD stored audit missing' );
+$parent = Title::newFromText( 'WD stored audit parent' );
+$parentSource = '{{' . $config['argumentTemplate'] . '|justifications=' .
+	$target->getPrefixedText() . '⟬Direct⟬⟭' . $alias->getPrefixedText() . '⟬Redirect⟬⟭' .
+	$missing->getPrefixedText() . '⟬Red link⟬⟭}}';
+$parentRevision = $save( $parent, $parentSource );
+$plain = Title::newFromText( 'WD stored audit plain' );
+$plainRevision = $save( $plain, 'Ordinary page' );
+$parentId = $parentRevision->getPageId();
+$childId = $child->getPageId();
+$stage = static function ( int $id ) use ( $cold, $commit ): void {
+	$cold( $id );
+	check( in_array( GraphStore::inspectPage( $id, true, true )['write'], [ 'staged', 'unchanged-edges' ], true ),
+		'Explicit stage succeeds' );
+	$commit();
+};
+foreach ( [ $childId, $parentId, $plainRevision->getPageId() ] as $id ) {
+	$stage( $id );
+}
+$run = static fn ( int $limit = 100000, ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, $limit, 2, $progress );
+$clean = static function () use ( $run ): array {
+	$result = $run();
+	same( 'observations-match', $result['status'], 'Stored evidence checks match' );
+	same( false, $result['coverage_certified'], 'Clean audit must not certify coverage' );
+	return $result;
+};
+$initial = $clean();
+same( 3, $initial['sources'], 'Every staged argument and plain page examined' );
+same( 3, $initial['edges'], 'Direct, redirect and red-link occurrences checked' );
+same( 0, $initial['issue_sources'], 'No discrepancy in initial fixture' );
+same( 1, $initial['redirect_revisions_checked'], 'Actual public redirect revision independently checked' );
+same( 'incomplete-scan', $run( 1 )['status'], 'Bounded partial scan cannot report success' );
+$runLiteral = static fn ( ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, 100000, 2, $progress, true );
+$literal = $runLiteral();
+same( 'observations-match', $literal['status'], 'Actual models and native rows agree with literal witness' );
+same( 2, $literal['literal']['agrees'], 'Both argumentative sources agree' );
+same( 1, $literal['literal']['nonliteral-or-unknown'], 'Ordinary page remains outside literal witness' );
+same( 1, $literal['literal_sources_without_agreement'], 'A clean audit does not prove all literal sources' );
+same( [ 'nonargument' => 1 ], $literal['literal_unwitnessed_by_kind'], 'Distinguish unknown negative sources' );
+same( false, $literal['coverage_certified'], 'Independent comparison still not a coverage proof' );
+$runFresh = static fn ( int $limit = 100000, ?callable $progress = null, bool $literal = true ): array =>
+	GraphStoredAudit::run( $language, $limit, 2, $progress, $literal, true );
+$fresh = $runFresh();
+same( 'observations-match', $fresh['status'], 'Fresh combined audit agrees on all staged sources' );
+same( true, $fresh['fresh_enabled'], 'Explicit fresh mode reported' );
+same( [ 'matching-candidate' => 3 ], $fresh['fresh'], 'Both positive and negative sources reconstructed' );
+same( [ 'argument' => 2, 'nonargument' => 1 ], $fresh['fresh_matched_by_kind'], 'Negative source independently re-observed from private parse' );
+same( 0, $fresh['fresh_sources_without_agreement'], 'Every staged source matched a fresh observation' );
+same( 1, $fresh['literal_sources_without_agreement'], 'Fresh evidence is not a literal witness' );
+same( false, $fresh['coverage_certified'], 'Combined audit still cannot certify capture and runtime contract' );
+same( 'incomplete-scan', $runFresh( 1 )['status'], 'Fresh partial scan is not a complete report' );
+
+// Round-trip actual candidate rows into a graph-only file. The source
+// wiki stays unchanged and no graph checkpoint is created.
+$beforeEpoch = Journal::epoch( $db );
+$commit();
+GraphSnapshot::bindExportCode();
+$path = $temporary . '/detached.jsonl';
+$file = $temporary . '/detached.sqlite';
+$export = GraphSnapshot::export( $path, 0, null, 100000, true, 0 );
+same( 0600, fileperms( $path ) & 0777, 'Snapshot private by default' );
+same( 4, $export['summary']['scanned'], 'Inventory includes redirect source' );
+same( 3, $export['summary']['exported'], 'Both positive and negative candidate states exported' );
+same( 3, $export['summary']['edges'], 'Direct, redirect and missing occurrence retained' );
+same( 1, $export['summary']['status']['redirect-source'], 'Excluded redirect counted' );
+same( true, $export['summary']['exhausted_bound'], 'Bound exhausted, not a certificate' );
+same( false, $export['summary']['coverage_certified'], 'Export cannot certify coverage' );
+$loaded = GraphSnapshot::loadSqlite( $path, $file );
+same( 0600, fileperms( $file ) & 0777, 'Detached database private' );
+same( 3, $loaded['sources'], 'All observed source states loaded' );
+same( 3, $loaded['edges'], 'All occurrences loaded' );
+same( $export['summary']['dependencies'], $loaded['dependencies'], 'Actual dependency distribution retained' );
+same( false, $loaded['coverage_certified'], 'Detached database is never a certificate' );
+$offline = new PDO( 'sqlite:' . $file );
+same( 3, (int)$offline->query( 'SELECT COUNT(*) FROM wk_argument_graph_page' )->fetchColumn(), 'Exact state count' );
+same( 0, (int)$offline->query( 'SELECT COUNT(*) FROM wk_argument_graph_change WHERE wagc_checkpoint IS NOT NULL' )->fetchColumn(),
+	'No detached checkpoint' );
+same( 0, (int)$offline->query( "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('page','revision','text')" )->fetchColumn(),
+	'No MediaWiki content tables in detached file' );
+$offlineRows = $offline->query( 'SELECT * FROM wk_argument_graph_edge ORDER BY wage_parent,wage_type,wage_position' )->fetchAll( PDO::FETCH_OBJ );
+$actualRows = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->caller( __METHOD__ )->fetchResultSet();
+$canonical = static function ( iterable $rows ): array {
+	$result = [];
+	foreach ( $rows as $row ) {
+		$result[] = [ 'wage_parent' => (int)$row->wage_parent ] + GraphStore::edgeFromRow( $row );
+	}
+	return $result;
+};
+same( $canonical( $actualRows ), $canonical( $offlineRows ), 'Detached rows equal original native staging rows' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Export and import did not write original graph' );
+$commit();
+$offline = null;
+
+$reject = static function ( callable $call, string $message ): void {
+	try {
+		$call();
+	} catch ( RuntimeException | UnexpectedValueException | JsonException | InvalidArgumentException $e ) {
+		return;
+	}
+	throw new RuntimeException( $message );
+};
+$originalBytes = file_get_contents( $path );
+$reject( static fn () => GraphSnapshot::export( $path, 0, null, 1, false, 0 ), 'Existing export must not be overwritten' );
+same( $originalBytes, file_get_contents( $path ), 'Original export preserved' );
+$reject( static fn () => GraphSnapshot::loadSqlite( $path, $file ), 'Existing database must not be overwritten' );
+$truncated = $temporary . '/truncated.jsonl';
+file_put_contents( $truncated, substr( $originalBytes, 0, -30 ) );
+$failed = $temporary . '/failed.sqlite';
+$reject( static fn () => GraphSnapshot::loadSqlite( $truncated, $failed ), 'Interrupted export must not load' );
+check( !file_exists( $failed ), 'Failed import leaves no partial database' );
+$modified = $temporary . '/modified.jsonl';
+$lines = explode( "\n", trim( $originalBytes ) );
+$record = json_decode( $lines[1], true, 512, JSON_THROW_ON_ERROR );
+$record['state']['wagp_title'] .= '_altered';
+$lines[1] = json_encode( $record, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR );
+file_put_contents( $modified, implode( "\n", $lines ) . "\n" );
+$reject( static fn () => GraphSnapshot::loadSqlite( $modified, $failed ), 'Changed row must invalidate stream digest' );
+check( !file_exists( $failed ), 'Tampered import leaves no partial database' );
+$partial = GraphSnapshot::export( $temporary . '/partial.jsonl', 0, null, 1, true, 0 );
+same( false, $partial['summary']['exhausted_bound'], 'Partial range explicitly reported' );
+same( false, GraphSnapshot::loadSqlite( $temporary . '/partial.jsonl', $temporary . '/partial.sqlite' )['exhausted_bound'],
+	'Partial observations can be inspected but remain partial' );
+// Run the actual detached benchmark in a separate disposable database.
+// No SQL from the benchmark is executed in this source fixture.
+$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphSnapshotBenchmark.php', $path, '2' ],
+	[ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
+check( is_resource( $process ), 'Start isolated benchmark process' );
+fclose( $pipes[0] );
+$output = stream_get_contents( $pipes[1] );
+fclose( $pipes[1] );
+$errors = stream_get_contents( $pipes[2] );
+fclose( $pipes[2] );
+same( 0, proc_close( $process ), 'Detached benchmark child: ' . $errors );
+$measured = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+same( 'measured-observations', $measured['status'], 'Round-trip benchmark actually measured the fixture' );
+same( $db->getType(), $measured['adapter'], 'Measured actual adapter' );
+same( 2, $measured['strata']['uniform']['pairs'], 'Both distinct argument pairs sampled' );
+same( [ 'path' => 1, 'no_path' => 1 ], $measured['strata']['uniform']['oracle'], 'Both known outcomes measured' );
+same( 1, $measured['strata']['known-path']['pairs'], 'Known positive path sampled' );
+foreach ( $measured['strata']['uniform']['methods'] as $name => $metrics ) {
+	same( 2, $metrics['determinate_ms']['n'], "Both outcomes verified for $name" );
+	same( [], $metrics['unavailable'], "Complete tiny fixture for $name" );
+}
+same( false, $measured['coverage_certified'], 'Offline benchmark cannot certify source coverage' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Separate benchmark did not change original wiki' );
+$commit();
+echo "OK: $language {$db->getType()} detached graph observation export/import, private files, exact edges, no checkpoint, transfer integrity and offline benchmark\n";
+
+$batch = static function ( int $id ) use ( $language, $commit ): array {
+	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );
+	$commit();
+	return $result;
+};
+$state = static function ( int $id ) use ( $db, $commit ): array {
+	$row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	return $row;
+};
+$update = static function ( string $table, array $fields, array $where ) use ( $db, $commit ): void {
+	$db->update( $table, $fields, $where, __METHOD__ );
+	$commit();
+};
+$expectIssue = static function ( int $id, string $reason ) use ( $batch ): void {
+	$report = $batch( $id );
+	same( 1, $report['issues'][$reason] ?? 0, 'Expected stored issue: ' . $reason );
+};
+$original = $state( $parentId );
+
+// Every LISTED dependency can be current while an entire dependency
+// observation is omitted. Literal fields cannot independently witness
+// the complete transclusion inventory. The fresh comparison must.
+check( count( json_decode( $original['wagp_dependencies'], true, 512, JSON_THROW_ON_ERROR ) ) > 0,
+	'Fixture really depends on a template' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => '[]' ], [ 'wagp_page' => $parentId ] );
+same( 'observations-match', $runLiteral()['status'], 'Omitted dependency escapes listed-identity and literal checks' );
+$fresh = $runFresh();
+same( 'discrepancies', $fresh['status'], 'Fresh parse detects missing dependency' );
+same( [ 'fresh-stale-state' => 1 ], $fresh['issues'], 'Missing dependency is a state discrepancy' );
+same( 1, $fresh['fresh_sources_without_agreement'], 'One source without fresh agreement' );
+same( '[]', $state( $parentId )['wagp_dependencies'], 'Audit did not repair omitted dependency' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => $original['wagp_dependencies'] ], [ 'wagp_page' => $parentId ] );
+
+// Ordinary pages are a necessary part of coverage. A false positive
+// zero-edge argument can pass the previous audit because its source
+// lacks a literal witness. A fresh no-call must disagree.
+$plainId = $plainRevision->getPageId();
+$plainState = $state( $plainId );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => RelationRows::ARGUMENT, 'wagp_status' => 'candidate',
+], [ 'wagp_page' => $plainId ] );
+same( 'observations-match', $runLiteral()['status'], 'False positive on plain page escapes prior checks' );
+$fresh = $runFresh();
+same( 'discrepancies', $fresh['status'], 'Fresh parse detects false classification' );
+same( [ 'fresh-stale-state' => 1 ], $fresh['issues'], 'Classification mismatch reported' );
+same( 1, $fresh['fresh_sources_without_agreement'], 'False positive not counted as matching' );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => $plainState['wagp_kind'], 'wagp_status' => $plainState['wagp_status'],
+], [ 'wagp_page' => $plainId ] );
+same( 'observations-match', $runFresh()['status'], 'Restored source and dependency observations agree' );
+
+// Removing a final relation and recomputing the hash can defeat an
+// identity/digest-only check. The independent literal witness detects it.
+$allRows = [];
+foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $parentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+	->caller( __METHOD__ )->fetchResultSet() as $row ) {
+	$allRows[] = GraphStore::edgeFromRow( $row );
+}
+$commit();
+$lastRow = array_pop( $allRows );
+$db->delete( GraphStore::EDGES, [
+	'wage_parent' => $parentId, 'wage_type' => $lastRow['wage_type'], 'wage_position' => $lastRow['wage_position'],
+], __METHOD__ );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $allRows ) ], [ 'wagp_page' => $parentId ] );
+$clean();
+$literal = $runLiteral();
+same( 'discrepancies', $literal['status'], 'Literal audit detects plausible incomplete graph' );
+same( 1, $literal['issues']['literal-different'], 'Missing last occurrence detected independently of digest' );
+$fresh = $runFresh();
+same( 1, $fresh['issues']['fresh-changed-edges'], 'Fresh projection also detects missing occurrence' );
+same( 1, $fresh['issues']['literal-different'], 'Combined audit preserves independent literal evidence' );
+same( 1, $fresh['issue_sources'], 'A source with both discrepancies counted once' );
+$db->insert( GraphStore::EDGES, [ 'wage_parent' => $parentId ] + $lastRow, __METHOD__ );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+same( 'observations-match', $runLiteral()['status'], 'Restored exact rows agree' );
+
+// All consulted identities can be correct even if the alleged redirect
+// path is wrong. Replace its terminal with the real missing name while
+// preserving the initial target and recomputing the complete edge hash.
+// Neither the literal initial-target witness nor the digest detects this.
+$exactRows = array_merge( $allRows, [ $lastRow ] );
+$redirectIndex = 1;
+$redirectRow = $exactRows[$redirectIndex];
+$trace = json_decode( $redirectRow['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+same( 2, count( $trace ), 'Fixture contains one actual redirect hop' );
+$trace[1] = [ 'title' => $missing->getDBkey(), 'id' => null, 'revision' => null, 'status' => 'missing' ];
+$forgedRows = $exactRows;
+$forgedRows[$redirectIndex] = array_replace( $redirectRow, [
+	'wage_child' => null, 'wage_resolution' => 'broken-redirect',
+	'wage_trace' => json_encode( $trace, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),
+] );
+$redirectKey = [
+	'wage_parent' => $parentId, 'wage_type' => $redirectRow['wage_type'],
+	'wage_position' => $redirectRow['wage_position'],
+];
+$update( GraphStore::EDGES, $forgedRows[$redirectIndex], $redirectKey );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $forgedRows ) ], [ 'wagp_page' => $parentId ] );
+$forged = $runLiteral();
+same( 'discrepancies', $forged['status'], 'False redirect path cannot pass the literal audit' );
+same( [ 'redirect-path-mismatch' => 1 ], $forged['issues'], 'Only independent path witness detects forged terminal' );
+same( 2, $forged['literal']['agrees'], 'Initial literal targets and ordered occurrences remain identical' );
+$update( GraphStore::EDGES, $redirectRow, $redirectKey );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+$clean();
+
+$update( GraphStore::PAGES, [ 'wagp_fingerprint' => str_repeat( 'a', 64 ) ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'source-identity-changed' );
+$update( GraphStore::PAGES, [ 'wagp_fingerprint' => $original['wagp_fingerprint'] ], [ 'wagp_page' => $parentId ] );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => '{' ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'invalid-dependencies' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => $original['wagp_dependencies'] ], [ 'wagp_page' => $parentId ] );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => time() ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'expired-state' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => $original['wagp_valid_until'] ], [ 'wagp_page' => $parentId ] );
+
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ], [ 'rev_id' => $templateRevision->getId() ] );
+$expectIssue( $parentId, 'dependency-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $templateRevision->getId() ] );
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_COMMENT ], [ 'rev_id' => $aliasRevision->getId() ] );
+$expectIssue( $parentId, 'target-identity-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $aliasRevision->getId() ] );
+$update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ], [ 'rev_id' => $child->getId() ] );
+$expectIssue( $parentId, 'target-identity-changed' );
+$expectIssue( $childId, 'source-identity-changed' );
+$update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $child->getId() ] );
+
+$childState = $state( $childId );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
+], [ 'wagp_page' => $childId ] );
+$expectIssue( $parentId, 'terminal-state-mismatch' );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => $childState['wagp_kind'], 'wagp_status' => $childState['wagp_status'],
+], [ 'wagp_page' => $childId ] );
+
+$first = [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 1 ];
+$update( GraphStore::EDGES, [ 'wage_child' => $plainRevision->getPageId() ], $first );
+$expectIssue( $parentId, 'edge-digest-mismatch' );
+$expectIssue( $parentId, 'invalid-edge-contract' );
+// Even a maliciously consistent digest cannot make a wrong terminal ID valid.
+$rows = [];
+foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $parentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+	->caller( __METHOD__ )->fetchResultSet() as $row ) {
+	$rows[] = GraphStore::edgeFromRow( $row );
+}
+$commit();
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $rows ) ], [ 'wagp_page' => $parentId ] );
+$expectIssue( $parentId, 'invalid-edge-contract' );
+$update( GraphStore::EDGES, [ 'wage_child' => $childId ], $first );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+$clean();
+
+// New page not captured by an existing parent edge must still block the
+// all-source structural audit. A formerly red link must also be re-resolved.
+$created = $save( $missing, '{{' . $config['argumentTemplate'] . '}}' );
+$report = $run();
+same( true, $report['structural_gaps']['source_gap'], 'Unstaged new source discovered globally' );
+$expectIssue( $parentId, 'target-identity-changed' );
+$stage( $created->getPageId() );
+$stage( $parentId );
+$clean();
+
+// A literal nonargument endpoint is not yet a certified resolved absence.
+$unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|justifications=' .
+	$plain->getPrefixedText() . '⟬Unknown kind⟬⟭}}' );
+$stage( $parentId );
+$expectIssue( $parentId, 'unresolved-target-kind' );
+$save( $parent, $parentSource );
+$stage( $parentId );
+$clean();
+
+$identity = [ 'namespace' => NS_MAIN, 'title' => $parent->getDBkey(), 'page' => $parentId ];
+$record = static function () use ( $db, $identity, $commit ): void {
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $identity ] ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
+$record();
+same( 'journal-not-stable', $run()['status'], 'Existing dirty token vetoes clean report' );
+same( 'journal-not-stable', $runFresh()['status'], 'Fresh scan cannot bypass dirty journal' );
+$drain = static function () use ( $db, $commit ): void {
+	$entries = Journal::pending( $db );
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
+		foreach ( $entries as $entry ) {
+			check( Journal::acknowledge( $db, $entry ), 'Fixture-only acknowledgement' );
+		}
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
+$drain();
+$clean();
+$changed = $run( 100000, static function ( array $report ) use ( $record ): void {
+	if ( $report['sources'] === 2 ) {
+		$record();
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'New dirty token during audit vetoes clean report' );
+$drain();
+$changed = $run( 100000, static function ( array $report ) use ( $stage, $parentId ): void {
+	if ( $report['sources'] === 2 ) {
+		$stage( $parentId );
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'Competing graph write during scan vetoes clean report' );
+$clean();
+$changed = $runFresh( 100000, static function ( array $report ) use ( $stage, $parentId ): void {
+	if ( $report['sources'] === 2 ) {
+		$stage( $parentId );
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'Competing graph write also vetoes combined fresh scan' );
+same( 'observations-match', $runFresh()['status'], 'New full fresh scan agrees' );
+same( false, Journal::matchesFence( $db, hash( 'sha256', 'synthetic' ), time() ),
+	'Read-only stored audit never publishes a checkpoint' );
+$commit();
+// A real broken redirect must remain distinct from a forged path.
+$broken = Title::newFromText( 'WD stored audit never created' );
+$save( $alias, '#REDIRECT [[' . $broken->getPrefixedText() . ']]' );
+$stage( $parentId );
+$report = $runLiteral();
+same( 'observations-match', $report['status'], 'Actual hop to missing terminal is valid evidence' );
+same( 1, $report['redirect_revisions_checked'], 'Broken redirect revision checked from source' );
+$save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
+$stage( $parentId );
+$clean();
+
+// Observe actual runtime metadata in both adapters. Changing a
+// parser setting without any page or graph write must change its digest.
+$runtime = GraphValidationContext::runtime();
+same( 'runtime-observed', $runtime['status'], 'Runtime evidence available: ' . json_encode( $runtime, JSON_THROW_ON_ERROR ) );
+same( false, $runtime['contract_certified'], 'Runtime observation is not certification' );
+same( $runtime, GraphValidationContext::runtime(), 'Repeated runtime observation stable' );
+$depth = $GLOBALS['wgMaxTemplateDepth'];
+try {
+	$GLOBALS['wgMaxTemplateDepth'] = $depth + 1;
+	$modified = GraphValidationContext::runtime();
+	same( 'runtime-observed', $modified['status'], 'Changed configuration remains observable' );
+	check( $runtime['runtime_sha256'] !== $modified['runtime_sha256'], 'Parser setting change affects context' );
+	check( $runtime['parts']['settings_sha256'] !== $modified['parts']['settings_sha256'], 'Configuration change isolated' );
+} finally {
+	$GLOBALS['wgMaxTemplateDepth'] = $depth;
+}
+same( $runtime, GraphValidationContext::runtime(), 'Original parser setting restored' );
+
+// A read permission change is a distinct source of invalidation even
+// if source revision IDs, graph epoch and current journal are unchanged.
+$permissions = $GLOBALS['wgGroupPermissions'];
+try {
+	$GLOBALS['wgGroupPermissions']['*']['read'] = !( $permissions['*']['read'] ?? false );
+	check( $runtime['runtime_sha256'] !== GraphValidationContext::runtime()['runtime_sha256'],
+		'Anonymous read permission change affects context' );
+} finally {
+	$GLOBALS['wgGroupPermissions'] = $permissions;
+}
+same( $runtime, GraphValidationContext::runtime(), 'Original permission configuration restored' );
+
+// Run the combined full audit on actual installed capture definitions.
+// These are only disposable databases and the audit cannot publish.
+$runBound = static fn ( ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, 100000, 2, $progress, true, true, true );
+same( 'context-unavailable', $runBound()['status'], 'No installed capture means no context-bound result' );
+if ( $db->getType() === 'mysql' ) {
+	require_once __DIR__ . '/argumentGraphSqlComplement.php';
+	require_once __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
+	$bound = $runBound();
+	same( 'observations-match', $bound['status'], 'Full context-bound audit agrees: ' . json_encode( $bound, JSON_THROW_ON_ERROR ) );
+	same( true, $bound['context_stable'], 'Both context observations agree' );
+	same( 21, $bound['context_start']['capture']['matched_triggers'], 'Actual capture definitions included' );
+	same( false, $bound['coverage_certified'], 'Complete evidence observation is still not authority' );
+	try {
+		$changedContext = $runBound( static function ( array $report ) use ( $depth ): void {
+			if ( $report['sources'] === 2 ) {
+				$GLOBALS['wgMaxTemplateDepth'] = $depth + 1;
+			}
+		} );
+		same( 'context-changed', $changedContext['status'], 'Setting changed between audit batches' );
+		same( true, $changedContext['journal_stable'], 'Journal cannot witness process configuration changes' );
+		same( false, $changedContext['context_stable'], 'Different context digest vetoes agreement' );
+	} finally {
+		$GLOBALS['wgMaxTemplateDepth'] = $depth;
+	}
+	$conn = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$name = 'wd_graph_lab_page_insert';
+	$changedCapture = $runBound( static function ( array $report ) use ( $conn, $name ): void {
+		if ( $report['sources'] === 2 ) {
+			check( $conn->query( "DROP TRIGGER $name" ) === true, 'Drop fixture capture during scan' );
+		}
+	} );
+	same( 'context-changed', $changedCapture['status'], 'Missing capture at end vetoes full audit' );
+	same( true, $changedCapture['journal_stable'], 'DDL did not write journal' );
+	check( $conn->query( GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] ) ) === true,
+		'Restore disposable trigger' );
+	same( 'observations-match', $runBound()['status'], 'Restored environment permits new observation' );
+	// The older model-change tests below use manual journal recording.
+	foreach ( GraphSqlCapture::expected() as $name => $definition ) {
+		check( $conn->query( "DROP TRIGGER $name" ) === true, 'Remove fixture capture' );
+	}
+	$conn->close();
+}
+echo "OK: $language {$db->getType()} observed runtime contract, configuration and permission changes, bound audit eligibility\n";
+
+// A definition can change without directly editing any argument source.
+// Even a documentation-only change during the audit invalidates the
+// observed model identity. A changed relation field is refused outright.
+$changed = $runLiteral( static function ( array $report ) use ( $save, $template, $argumentModel ): void {
+	if ( $report['sources'] === 2 ) {
+		$save( $template, str_replace( 'Fixture documentation', 'Updated documentation', $argumentModel ) );
+	}
+} );
+same( 'model-contract-changed', $changed['status'], 'Model identity changed during literal audit' );
+$save( $template, str_replace( 'justifications={{{justifications|}}}', 'justifications={{{other|}}}', $argumentModel ) );
+same( 'unavailable-models', $runLiteral()['status'], 'Different current relation forwarding blocks literal audit' );
+echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability, actual redirect path, literal model witness and complete fresh projection comparison\n";

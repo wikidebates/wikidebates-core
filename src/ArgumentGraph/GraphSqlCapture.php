@@ -1,0 +1,306 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Shared definitions of the tested SQL capture experiment and read-only
+ * metadata comparison. No installer, runtime hook or authority certificate.
+ * Names and table references are deliberately unprefixed lab names.
+ */
+final class GraphSqlCapture {
+	/** The legacy central-generation variant is retained for comparison only. */
+	public static function complement( bool $dirtyOnly = true ): array {
+		$definitions = [];
+		// The control-row increment and dirty entry share the originating
+		// InnoDB transaction. If the journal is unavailable, the mutation fails;
+		// it must not silently commit while retaining a matching checkpoint.
+		$invalidate = <<<'SQL'
+			UPDATE wk_argument_graph_change
+				SET wagc_generation=wagc_generation+1, wagc_checkpoint=NULL,
+					wagc_valid_until=0, wagc_contract=NULL
+				WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0;
+			IF ROW_COUNT() <> 1 THEN
+				SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Missing graph journal control row';
+			END IF;
+			SELECT wagc_generation INTO next_generation FROM wk_argument_graph_change
+				WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0;
+			SQL;
+		// Trial only: the control generation becomes a repair epoch. Source
+		// mutations write a new token to the affected identity, without locking
+		// the shared control row. Dirty rows themselves veto the read gate.
+		$columns = 'wagc_namespace, wagc_title, wagc_page, wagc_generation';
+		$tokenValue = '';
+		$onDuplicate = 'wagc_generation=VALUES(wagc_generation)';
+		if ( $dirtyOnly ) {
+			$invalidate = 'SET next_generation=0;';
+			$columns .= ', wagc_token';
+			$tokenValue = ", UNHEX(REPLACE(UUID(),'-',''))";
+			$onDuplicate = 'wagc_token=VALUES(wagc_token)';
+		}
+		// ImportableOldRevisionImporter can publish a new page_latest after
+		// RevisionRecordInserted, without RevisionFromEditComplete. Observe the
+		// actual page changes rather than an earlier revision insertion.
+		$record = static fn ( string $row ): string => "INSERT INTO wk_argument_graph_change
+			($columns)
+			VALUES ($row.page_namespace, $row.page_title, $row.page_id, next_generation$tokenValue)
+			ON DUPLICATE KEY UPDATE $onDuplicate;";
+		$old = $record( 'OLD' );
+		$new = $record( 'NEW' );
+		$definitions['wd_graph_lab_page_insert'] = [ 'table' => 'page', 'event' => 'INSERT', 'body' => "BEGIN
+				DECLARE next_generation BIGINT UNSIGNED;
+				$invalidate
+				$new
+			END" ];
+		$definitions['wd_graph_lab_page_update'] = [ 'table' => 'page', 'event' => 'UPDATE', 'body' => "BEGIN
+				DECLARE next_generation BIGINT UNSIGNED;
+				IF NOT (OLD.page_latest <=> NEW.page_latest)
+					OR NOT (OLD.page_namespace <=> NEW.page_namespace)
+					OR NOT (OLD.page_title <=> NEW.page_title)
+					OR NOT (OLD.page_id <=> NEW.page_id)
+					OR NOT (OLD.page_touched <=> NEW.page_touched)
+					OR NOT (OLD.page_is_redirect <=> NEW.page_is_redirect)
+					OR NOT (OLD.page_content_model <=> NEW.page_content_model)
+					OR NOT (OLD.page_lang <=> NEW.page_lang) THEN
+					$invalidate
+					$old
+					IF NOT (OLD.page_namespace <=> NEW.page_namespace)
+						OR NOT (OLD.page_title <=> NEW.page_title)
+						OR NOT (OLD.page_id <=> NEW.page_id) THEN
+						$new
+					END IF;
+				END IF;
+			END" ];
+		$definitions['wd_graph_lab_page_delete'] = [ 'table' => 'page', 'event' => 'DELETE', 'body' => "BEGIN
+				DECLARE next_generation BIGINT UNSIGNED;
+				$invalidate
+				$old
+			END" ];
+
+		// Resolve a revision's page ID on the primary. A missing page or a
+		// reassigned identity still requires the conservative global marker.
+		// Even an ordinary revision metadata change is relevant to the
+		// existing AnonymousCacheSafety contract (all nonzero bits).
+		$global = "INSERT INTO wk_argument_graph_change
+			($columns)
+			VALUES (-2, '', 0, next_generation$tokenValue)
+			ON DUPLICATE KEY UPDATE $onDuplicate;";
+		$scope = static fn ( string $pageId ): string => "SELECT MAX(page_namespace), MAX(page_title)
+			INTO affected_namespace, affected_title FROM page WHERE page_id=$pageId;
+			IF affected_namespace IS NULL OR affected_title IS NULL THEN
+				$global
+			ELSE
+				INSERT INTO wk_argument_graph_change
+					($columns)
+					VALUES (affected_namespace, affected_title, $pageId, next_generation$tokenValue)
+					ON DUPLICATE KEY UPDATE $onDuplicate;
+			END IF;";
+		$updateScope = $scope( 'NEW.rev_page' );
+		$deleteScope = $scope( 'OLD.rev_page' );
+		$definitions['wd_graph_lab_revision_update'] = [ 'table' => 'revision', 'event' => 'UPDATE', 'body' => "BEGIN
+				DECLARE next_generation BIGINT UNSIGNED;
+				DECLARE affected_namespace INT DEFAULT NULL;
+				DECLARE affected_title VARBINARY(255) DEFAULT NULL;
+				IF NOT (OLD.rev_deleted <=> NEW.rev_deleted)
+					OR NOT (OLD.rev_page <=> NEW.rev_page)
+					OR NOT (OLD.rev_id <=> NEW.rev_id)
+					OR NOT (OLD.rev_sha1 <=> NEW.rev_sha1) THEN
+					$invalidate
+					IF OLD.rev_page=NEW.rev_page AND OLD.rev_id=NEW.rev_id THEN
+						$updateScope
+					ELSE
+						$global
+					END IF;
+				END IF;
+			END" ];
+		// Large asynchronous deletions may remove revisions in committed
+		// batches before the page row itself disappears.
+		$definitions['wd_graph_lab_revision_delete'] = [ 'table' => 'revision', 'event' => 'DELETE', 'body' => "BEGIN
+				DECLARE next_generation BIGINT UNSIGNED;
+				DECLARE affected_namespace INT DEFAULT NULL;
+				DECLARE affected_title VARBINARY(255) DEFAULT NULL;
+				$invalidate
+				$deleteScope
+			END" ];
+		return $definitions;
+	}
+
+	public static function quarantine(): array {
+		$definitions = [];
+		$dirty = "INSERT INTO wk_argument_graph_change
+			(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_token)
+			VALUES (-2,'',0,0,UNHEX(REPLACE(UUID(),'-','')))
+			ON DUPLICATE KEY UPDATE wagc_generation=0,wagc_token=VALUES(wagc_token);";
+		$create = static function ( string $table, string $event, ?string $condition = null )
+			use ( &$definitions, $dirty ): void {
+			// All identifiers and SQL expressions come from the fixed lists below.
+			$name = 'wd_graph_quarantine_' . $table . '_' . strtolower( $event );
+			$body = $condition === null ? $dirty : "IF $condition THEN $dirty END IF;";
+			$definitions[$name] = [ 'table' => $table, 'event' => $event, 'body' => "BEGIN $body END" ];
+		};
+		$currentSlot = static fn ( string $row ): string =>
+			"EXISTS (SELECT 1 FROM revision AS r JOIN page AS p ON p.page_id=r.rev_page
+				AND p.page_latest=r.rev_id WHERE r.rev_id=$row.slot_revision_id)";
+		// Normal save: slot inserted for a new revision before page_latest is
+		// published. The existing page triggers capture publication. Changing
+		// a slot already in use is different: cached immutable data is suspect.
+		$create( 'slots', 'INSERT', $currentSlot( 'NEW' ) );
+		$create( 'slots', 'DELETE', $currentSlot( 'OLD' ) );
+		$create( 'slots', 'UPDATE', '(' . $currentSlot( 'OLD' ) . ' OR ' . $currentSlot( 'NEW' ) .
+			') AND (NOT (OLD.slot_revision_id <=> NEW.slot_revision_id)
+				OR NOT (OLD.slot_role_id <=> NEW.slot_role_id)
+				OR NOT (OLD.slot_content_id <=> NEW.slot_content_id)
+				OR NOT (OLD.slot_origin <=> NEW.slot_origin))' );
+
+		// Repairing/reinserting a missing current revision or rewriting its
+		// immutable metadata is not the ordinary new-revision path.
+		$create( 'revision', 'INSERT', 'EXISTS (SELECT 1 FROM page WHERE page_id=NEW.rev_page AND page_latest=NEW.rev_id)' );
+		$create( 'revision', 'UPDATE', '(EXISTS (SELECT 1 FROM page WHERE page_id=OLD.rev_page AND page_latest=OLD.rev_id)
+			OR EXISTS (SELECT 1 FROM page WHERE page_id=NEW.rev_page AND page_latest=NEW.rev_id))
+			AND (NOT (OLD.rev_sha1 <=> NEW.rev_sha1)
+				OR NOT (OLD.rev_timestamp <=> NEW.rev_timestamp)
+				OR NOT (OLD.rev_actor <=> NEW.rev_actor)
+				OR NOT (OLD.rev_comment_id <=> NEW.rev_comment_id)
+				OR NOT (OLD.rev_parent_id <=> NEW.rev_parent_id)
+				OR NOT (OLD.rev_len <=> NEW.rev_len)
+				OR NOT (OLD.rev_minor_edit <=> NEW.rev_minor_edit))' );
+
+		// No reverse content-ID index in core. Rare destructive/in-place
+		// operations conservatively quarantine the whole graph. Appending
+		// immutable blobs/content and name-table entries does not do so.
+		// This deliberately also catches historical/unreferenced row removal.
+		foreach ( [ 'content', 'text', 'slot_roles', 'content_models' ] as $table ) {
+			$create( $table, 'UPDATE' );
+			$create( $table, 'DELETE' );
+		}
+		// Core restrictions normally affect editing rather than read access.
+		// Custom permission hooks may use them, so treat changes as unknown.
+		foreach ( [ 'INSERT', 'UPDATE', 'DELETE' ] as $event ) {
+			$create( 'page_restrictions', $event );
+		}
+		return $definitions;
+	}
+
+	/** Selected experimental definitions; not the legacy generation design. */
+	public static function expected(): array {
+		return self::complement() + self::quarantine();
+	}
+
+	/** Only disposable test helpers execute these statements. */
+	public static function statement( string $name, array $definition ): string {
+		if ( !preg_match( '/\A[a-z0-9_]{1,64}\z/D', $name ) ||
+			!preg_match( '/\A[a-z0-9_]{1,64}\z/D', $definition['table'] ) ||
+			!in_array( $definition['event'], [ 'INSERT', 'UPDATE', 'DELETE' ], true ) ) {
+			throw new \InvalidArgumentException( 'Invalid experimental trigger identifier' );
+		}
+		return "CREATE TRIGGER $name AFTER {$definition['event']} ON {$definition['table']}
+			FOR EACH ROW {$definition['body']}";
+	}
+
+	private static function body( string $sql ): string {
+		// Exact comparison apart from leading/trailing whitespace and CRLF.
+		// Do not collapse internal whitespace or rewrite quoted SQL literals.
+		return trim( str_replace( "\r\n", "\n", $sql ) );
+	}
+
+	/**
+	 * Compare the actual MariaDB metadata to the exact disposable definitions.
+	 * Includes extra visible triggers on covered tables, storage engines
+	 * and a digest of execution context. No raw definer, SQL or database
+	 * identifier is returned. Metadata visibility, privileges, schema
+	 * columns, DDL exclusion and all mutation paths are separate obligations.
+	 */
+	public static function inspect( IDatabase $db ): array {
+		$unavailable = [ 'status' => 'unsupported-database', 'capture_certified' => false ];
+		if ( $db->getType() !== 'mysql' ) {
+			return $unavailable;
+		}
+		$expected = self::expected();
+		ksort( $expected, SORT_STRING );
+		$tables = array_values( array_unique( [
+			...array_column( $expected, 'table' ), GraphStore::PAGES, GraphStore::EDGES, GraphChangeJournal::TABLE,
+		] ) );
+		sort( $tables, SORT_STRING );
+		foreach ( $tables as $table ) {
+			if ( $db->tableName( $table, 'raw' ) !== $table ) {
+				return [ 'status' => 'unsupported-table-mapping', 'capture_certified' => false ];
+			}
+		}
+		$database = $db->getDBname();
+		if ( !$database ) {
+			return [ 'status' => 'database-unavailable', 'capture_certified' => false ];
+		}
+		$server = $db->query( 'SELECT VERSION() AS server_version, DATABASE() AS selected_database',
+			__METHOD__ )->fetchRow();
+		$server = (array)$server;
+		if ( ( $server['selected_database'] ?? null ) !== $database ||
+			!str_contains( strtolower( $server['server_version'] ?? '' ), 'mariadb' ) ) {
+			return $unavailable;
+		}
+		$quotedDatabase = $db->addQuotes( $database );
+		$quotedTables = implode( ',', array_map( static fn ( string $name ): string => $db->addQuotes( $name ), $tables ) );
+		$quotedNames = implode( ',', array_map( static fn ( string $name ): string => $db->addQuotes( $name ),
+			array_keys( $expected ) ) );
+		$engines = [];
+		foreach ( $db->query( "SELECT TABLE_NAME AS table_name, ENGINE AS storage_engine
+			FROM information_schema.TABLES WHERE TABLE_SCHEMA=$quotedDatabase AND TABLE_NAME IN ($quotedTables)",
+			__METHOD__ ) as $row ) {
+			$engines[$row->table_name] = strtoupper( $row->storage_engine ?? '' );
+		}
+		ksort( $engines, SORT_STRING );
+		$nontransactional = [];
+		foreach ( $tables as $table ) {
+			if ( ( $engines[$table] ?? null ) !== 'INNODB' ) {
+				$nontransactional[] = $table;
+			}
+		}
+		$observed = [];
+		foreach ( $db->query( "SELECT TRIGGER_NAME AS trigger_name,
+			EVENT_OBJECT_SCHEMA AS object_schema, EVENT_OBJECT_TABLE AS object_table,
+			EVENT_MANIPULATION AS event_name, ACTION_TIMING AS action_timing,
+			ACTION_ORIENTATION AS action_orientation, ACTION_STATEMENT AS action_statement,
+			ACTION_ORDER AS action_order, SQL_MODE AS sql_mode, DEFINER AS definer,
+			CHARACTER_SET_CLIENT AS client_charset, COLLATION_CONNECTION AS connection_collation,
+			DATABASE_COLLATION AS database_collation
+			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=$quotedDatabase
+				AND (EVENT_OBJECT_TABLE IN ($quotedTables) OR TRIGGER_NAME IN ($quotedNames))",
+			__METHOD__ ) as $row ) {
+			$entry = (array)$row;
+			$entry['action_statement'] = self::body( $entry['action_statement'] ?? '' );
+			$entry['action_order'] = (int)$entry['action_order'];
+			$observed[$row->trigger_name] = $entry;
+		}
+		ksort( $observed, SORT_STRING );
+		$missing = $different = [];
+		$matched = 0;
+		foreach ( $expected as $name => $definition ) {
+			$row = $observed[$name] ?? null;
+			if ( $row === null ) {
+				$missing[] = $name;
+				continue;
+			}
+			if ( $row['object_schema'] !== $database || $row['object_table'] !== $definition['table'] ||
+				$row['event_name'] !== $definition['event'] || $row['action_timing'] !== 'AFTER' ||
+				$row['action_orientation'] !== 'ROW' || $row['action_statement'] !== self::body( $definition['body'] ) ||
+				$row['action_order'] < 1 || !$row['definer'] || !$row['client_charset'] ||
+				!$row['connection_collation'] || !$row['database_collation'] || $row['sql_mode'] === null ) {
+				$different[] = $name;
+				continue;
+			}
+			$matched++;
+		}
+		$unexpected = count( array_diff_key( $observed, $expected ) );
+		return [
+			'status' => $missing || $different || $unexpected || $nontransactional ?
+				'metadata-different' : 'metadata-match',
+			'expected_triggers' => count( $expected ), 'matched_triggers' => $matched,
+			'missing_triggers' => $missing, 'different_triggers' => $different,
+			'unexpected_visible_triggers' => $unexpected, 'missing_or_non_innodb_tables' => $nontransactional,
+			'metadata_sha256' => hash( 'sha256', json_encode( [
+				$server, $engines, $observed,
+			], JSON_THROW_ON_ERROR ) ),
+			'capture_certified' => false,
+		];
+	}
+}
