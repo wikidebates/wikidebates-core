@@ -33,6 +33,8 @@ $db = ReferenceIndex::database();
 check( !ReferenceIndex::available( $db ), 'Export independent of autocomplete index' );
 $user = User::newSystemUser( 'WD reconciliation fixture', [ 'steal' => false ] );
 check( $user !== null, 'Test author exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'bot' );
+check( $services->getPermissionManager()->userHasRight( $user, 'bot' ), 'Fixture bot right granted' );
 $factory = $services->getWikiPageFactory();
 $lookup = $services->getRevisionLookup();
 $save = static function ( string $name, string $text ) use ( $user, $factory, $lookup, $services ): RevisionRecord {
@@ -184,6 +186,11 @@ try {
 	same( $user->getId(), $current->getUser()->getId(), 'Existing actor credited' );
 	same( $target, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact preview persisted, including quotation and page' );
 	same( $events[2]['new_revision'], $current->getId(), 'Journal contains saved revision' );
+	same( $language === 'fr' ? 'Correction des références bibliographiques' : 'Correction of bibliographic references',
+		$current->getComment()->text, 'Localized public edit summary without technical digest' );
+	same( 1, (int)$db->newSelectQueryBuilder()->select( 'rc_bot' )->from( 'recentchanges' )
+		->where( [ 'rc_this_oldid' => $current->getId() ] )->caller( __METHOD__ )->fetchField(),
+		'Native recentchanges bot flag follows the existing bot right' );
 	$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
 		->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $first->getPageId() ] )
 		->caller( __METHOD__ )->fetchRow();
@@ -259,15 +266,12 @@ try {
 	$articleSource = str_replace( 'Le Suicide', 'Fixture Journal', $source );
 	$articleSource = str_replace( '}}}}', '|' . $linkName . '=https://example.test/news#section}}}}', $articleSource );
 	$bookSource = str_replace( $workName . '=Le Suicide', 'article=«Fixture book»|' . $workName . '=Fixture Press', $source );
-	$articleExpected = str_replace( '|auteurs=', '|article=Fixture story|auteurs=', $articleSource );
-	if ( $language === 'en' ) {
-		$articleExpected = str_replace( '|authors=', '|article=Fixture story|authors=', $articleSource );
-	}
+	$articleExpected = str_replace( '|' . $workName . '=', '|article=Fixture story|' . $workName . '=', $articleSource );
 	$bookExpected = str_replace( [
-		'|' . ( $language === 'fr' ? 'auteurs' : 'authors' ) . '=',
+		'|date=1960',
 		'article=«Fixture book»|' . $workName . '=Fixture Press',
 	], [
-		'|' . $publisherName . '=Fixture Press|' . ( $language === 'fr' ? 'auteurs' : 'authors' ) . '=',
+		'|' . $publisherName . '=Fixture Press|date=1960',
 		$workName . '=«Fixture book»',
 	], $bookSource );
 	$structureArticle = $save( 'WD reconciliation structure article', $articleSource );
@@ -397,8 +401,8 @@ try {
 	$metadataA = str_replace( 'date=1960', 'date=1960|' . $publisherName . '=', $metadataBase );
 	$metadataB = str_replace( $authorName . '=E. Durkheim|', $workName . '=Fixture Journal|', $metadataBase );
 	$metadataAExpected = str_replace(
-		[ '|' . $authorName . '=', '|' . $publisherName . '=' ],
-		[ '|' . $workName . '=Fixture Journal|' . $authorName . '=', '' ], $metadataA
+		[ '|date=1960', '|' . $publisherName . '=' ],
+		[ '|' . $workName . '=Fixture Journal|date=1960', '' ], $metadataA
 	);
 	$metadataBExpected = str_replace( '|' . $workName . '=', '|' . $authorName . '=E. Durkheim|' . $workName . '=', $metadataB );
 	$metadataRevisionA = $save( 'WD reconciliation metadata A', $metadataA );

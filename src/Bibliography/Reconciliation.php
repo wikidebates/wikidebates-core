@@ -5,6 +5,11 @@ namespace MediaWiki\Extension\Wikidebates\Bibliography;
 use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use RuntimeException;
 
+// Also load the formatter in standalone preview and test worktrees.
+if ( !class_exists( ReferenceFormatting::class, false ) ) {
+	require_once __DIR__ . '/ReferenceFormatting.php';
+}
+
 /**
  * Offline reconciliation. A candidate is not an equivalence decision.
  * The current wiki content is still authoritative.
@@ -663,6 +668,14 @@ final class Reconciliation {
 					}
 					$donorFields[$donor][$key] = true;
 					$donors[$donor] = $refs[$donor]['fields'];
+				} elseif ( ( $proof['kind'] ?? null ) === 'date_equivalence' ) {
+					// No bibliographic fact is supplied: both literals must prove the same day.
+					if ( $key !== 'date' || $old === null ||
+						array_diff_key( $proof, array_flip( [ 'kind', 'note' ] ) ) ||
+						( $day = ReferenceExtractor::dateKey( $old, $language ) ) === null ||
+						$day !== ReferenceExtractor::dateKey( $value, $language ) ) {
+						throw new RuntimeException( 'Date equivalence requires the same unambiguous full calendar day.' );
+					}
 				} elseif ( ( $proof['kind'] ?? null ) === 'external' ) {
 					$url = $proof['url'] ?? null;
 					if ( array_diff_key( $proof, array_flip( [ 'kind', 'url', 'note' ] ) ) ||
@@ -898,6 +911,9 @@ final class Reconciliation {
 				if ( $key === 'link' || !isset( $config['fields'][$key] ) ) {
 					throw new RuntimeException( 'Forbidden field.' );
 				}
+				if ( $key === 'date' && ReferenceFormatting::forbiddenDate( $value, $language ) ) {
+					throw new RuntimeException( 'French numeric date must not be written with day-first hyphens; prepare a new plan.' );
+				}
 				$changes[$config['fields'][$key][0]] = $value;
 			}
 			foreach ( $parts as $index => $part ) {
@@ -929,16 +945,14 @@ final class Reconciliation {
 						$spacing[1] . $changes[$key] . $spacing[3] );
 				unset( $changes[$key] );
 			}
-			// Insert missing fields before the first existing parameter.
-			// Never change an unrelated parameter's leading/trailing bytes.
-			$insert = [];
-			$multiline = str_ends_with( $parts[0], "\n" );
-			foreach ( $changes as $name => $value ) {
-				if ( $value !== '' ) {
-					$insert[] = $name . '=' . $value . ( $multiline ? "\n" : '' );
-				}
+			// Insert missing fields at their template-specific canonical position.
+			$isQuote = $record['slot'] === ( $language === 'fr' ? 'citations' : 'quotes' );
+			$parts = ReferenceFormatting::insert( $parts, $changes, $language, $isQuote );
+			// Normalize simple page prefixes only on an occurrence that already has
+			// an approved metadata change. Preview hashes cover the exact result.
+			if ( $rule['changes'] && $parts !== $record['template']['parts'] ) {
+				$parts = ReferenceFormatting::tidy( $parts, $language, $isQuote, false, false )['parts'];
 			}
-			array_splice( $parts, 1, 0, $insert );
 			$replacement = implode( '|', $parts ) . '}}';
 			$original = substr( $text, $record['start'], $record['end'] - $record['start'] );
 			if ( $original !== implode( '|', $record['template']['parts'] ) . '}}' ) {
