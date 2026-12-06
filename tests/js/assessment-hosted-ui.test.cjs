@@ -54,7 +54,7 @@ for(const skin of ['vector-2022','minerva']){
             if(key.startsWith('wk-assessment-'))player[key.slice('wk-assessment-'.length)]=value;
             if(key.startsWith('wk-assessment-hosted-'))player[key.slice('wk-assessment-hosted-'.length)]=value;
         }
-        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable});
+        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>n+' points'});
         const data={origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fictitious debate'};
         const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,null,window.mw);
         const opener=block.querySelector('button');
@@ -70,6 +70,12 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelectorAll('select').length,0);
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
+        assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
+        assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
+        assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
+        assert.ok(panel().querySelector('.wk-assessment-advice.boite-info strong'));
+        assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum represents/);
+        assert.equal(panel().querySelectorAll('button.wk-assessment-choice.mw-ui-button').length,9);
         for(const link of panel().querySelectorAll('.argument-title a, .wk-adddata-link a')){
             assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'));
             const click=$.Event('click');$(link).trigger(click);assert.equal(click.isDefaultPrevented(),false);
@@ -78,6 +84,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.important).closest('fieldset').hidden);
         btn(player.founded).click();
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.ok(btn(player.founded).classList.contains('mw-ui-progressive'));
+        assert.ok(btn(player.founded).parentElement.classList.contains('bouton-selectionne'));
         assert.equal(btn(player.important).closest('fieldset').hidden,false);
         btn(player.important).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious B')&&!btn(player.unknown).disabled);
@@ -95,6 +103,13 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
+        assert.ok(panel().querySelector('h2.wk-assessment-summary-title'));
+        assert.equal(panel().querySelectorAll('.wk-assessment-detail-list').length,2);
+        assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-pro').length,8);
+        assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-con').length,0);
+        assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
+        assert.ok(panel().querySelector('.wk-assessment-review-link'));
+        assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,2);
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
         assert.equal(D.querySelectorAll('#wk-reading-mode').length,1);

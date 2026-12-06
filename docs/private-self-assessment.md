@@ -1,6 +1,6 @@
 # Autoévaluation privée des débats
 
-Statut : candidat à valider en laboratoire. Aucun déploiement implicite.
+Statut : fonctionnalité pilote intégrée à Core. Aucun déploiement ou élargissement implicite.
 
 ## Architecture
 
@@ -13,13 +13,15 @@ Les modules `ext.wikidebates.assessment.model`, `ext.wikidebates.assessment.play
 L'installation de Core seul ne déclenche pas l'autoévaluation. Les deux valeurs par défaut sont :
 
 ```php
-$wgWikidebatesDebateAssessmentEnabled = false;
+$wgWikidebatesDebateAssessmentEnabled = null;
 $wgWikidebatesDebateAssessmentPilotTitles = [];
 ```
 
-En laboratoire uniquement, après validation du pilote, remplacer false par true et fournir des clés DB de débats fictifs explicitement sélectionnés (espaces remplacés par des underscores). Une liste vide ou invalide n'autorise aucun titre. Le lanceur est limité aux révisions courantes de débats non brouillons, en espace principal et aux skins pris en charge.
+La valeur null signifie « aucune décision Core explicite ». Avec la liste Core vide, un ancien paramétrage Exercises explicitement activé et contenant une liste non vide de titres DB valides est reconnu, afin de préserver les seuls pilotes existants lors de la migration. Une ancienne liste null (activation globale), vide ou invalide n'autorise aucun titre. Un false explicite Core interdit toujours le repli. Tout paramétrage Core explicite prévaut sur Exercises ; une configuration Core partielle n'active rien. Cette compatibilité n'introduit aucune dépendance d'installation vers Exercises.
 
-Lors d'un passage depuis WikidebatesExercises, maintenir l'ancien lanceur de débat désactivé ; ne pas activer les deux. L'extension d'exercices déclaratifs et la réparation de lecture historique restent indépendantes. Les configurations de namespace, les modèles historiques et les réponses existantes ne sont pas modifiés. Le transfert final du modèle commun vers Core comme source unique reste une opération distincte.
+Pour une nouvelle activation, après recette du pilote, définir le drapeau Core à true et fournir les clés DB exactes des débats explicitement sélectionnés (espaces remplacés par des underscores). Une liste vide ou invalide n'autorise aucun titre. Le lanceur est limité aux révisions courantes de débats non brouillons, en espace principal et aux skins pris en charge.
+
+Lors d'un passage depuis WikidebatesExercises, maintenir l'ancien lanceur de débat désactivé ; ne pas activer les deux. L'extension d'exercices déclaratifs et la réparation de lecture historique restent indépendantes. Les configurations de namespace, les modèles historiques et les réponses existantes ne sont pas modifiés. Exercises utilise le modèle, le lecteur et la sauvegarde communs de Core depuis sa version 0.7.0-alpha.
 
 Pour désactiver le pilote, remettre le drapeau à false et vider la liste. Une activation ou désactivation sur un wiki utilisant le cache de pages complet requiert une invalidation contrôlée des seuls titres concernés. Aucune purge de production automatique. L'état local d'une session déjà ouverte peut persister jusqu'à la fermeture ou au rechargement de la page.
 
@@ -34,3 +36,7 @@ La mise en service n'autorise pas la lecture, la conversion ou la publication de
 ## Recette exigée avant publication
 
 Vérifier sur une installation MediaWiki 1.43.12 isolée : ResourceLoader réel, Vector, Minerva (y compris le fork exact de la ferme), permissions, cache, ouverture des liens, thème clair/sombre, clavier et mobile, reprise et erreurs, révisions et sauvegardes. Contrôler que les réponses ne provoquent aucune écriture de page et que les exercices déclaratifs continuent de fonctionner. Ne pas considérer une fixture DOM seule comme une recette complète.
+
+## Présentation
+
+Le questionnaire hébergé reprend les structures techniques du modèle historique (révision 235534) : bandeau avec icône native, titres d'argument avec leur côté, deux groupes de boutons MediaWiki locaux, conseils avec emphases, graphique de 300 px maximum et résultats détaillés triés par points, avec marques de poids. Les intitulés de bilan restent neutres : aucune étiquette attribuée à une personne, aucun enregistrement des réponses. Le style repose sur les classes natives de Wikidébats et le module de boutons MediaWiki, pas sur les mécanismes historiques d'écriture. La fidélité des icônes et des règles CSS propres au wiki et au fork privé de Minerva doit encore être confirmée sur le site. Les tests utilisent uniquement des données fictives.

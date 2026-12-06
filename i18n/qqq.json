@@ -589,8 +589,13 @@
 	"wk-assessment-hosted-step1": "Legend for the foundation question.",
 	"wk-assessment-hosted-step2": "Legend for the importance question.",
 	"wk-assessment-hosted-adviceintro": "Introduction to the assessment instructions.",
-	"wk-assessment-hosted-advice1": "Instruction explaining how to assess the foundation of an argument.",
-	"wk-assessment-hosted-advice2": "Instruction explaining how to assess the importance of an argument.",
-	"wk-assessment-hosted-advice3": "Clarification that importance and foundation are independent.",
-	"wk-assessment-hosted-summary": "Heading of the private results."
+	"wk-assessment-hosted-advice1": "First instruction. Triple apostrophes delimit strong emphasis; rendered as text and safe strong nodes, never parsed as HTML.",
+	"wk-assessment-hosted-advice2": "Second instruction. Triple apostrophes delimit strong emphasis.",
+	"wk-assessment-hosted-advice3": "Clarification of independence of foundation and importance. Triple apostrophes delimit strong emphasis.",
+	"wk-assessment-hosted-summary": "Heading of the private results.",
+	"wk-assessment-hosted-advice4": "Final instruction explaining the meaning of the sum of assigned weights, without classifying the participant.",
+	"wk-assessment-hosted-details": "Heading of detailed assessment results.",
+	"wk-assessment-hosted-formula": "Historical points formula. Triple apostrophes delimit strong emphasis.",
+	"wk-assessment-hosted-side": "Heading of a group of results. $1 is the localized side (for/against).",
+	"wk-assessment-hosted-pointcount": "Number of points assigned to an argument. $1 is the numeric weight."
 }

@@ -589,8 +589,13 @@
 	"wk-assessment-hosted-step1": "1. Pour moi, cet argument est :",
 	"wk-assessment-hosted-step2": "2. Pour moi, cet argument est :",
 	"wk-assessment-hosted-adviceintro": "Veuillez déterminer, pour l'argument ci-dessus :",
-	"wk-assessment-hosted-advice1": "s'il est fondé (vrai, correct, exact), discutable (incertain, insatisfaisant, pas sûr) ou infondé (fondé sur des erreurs de raisonnement ou des faits inexistants ou trop incertains) ;",
-	"wk-assessment-hosted-advice2": "s'il n'est pas important (il ne compte pas dans le débat), peu important (il n'apporte pas grand-chose), assez important (il faut en tenir compte), important (il pèse un poids certain dans la délibération) ou très important (décisif).",
-	"wk-assessment-hosted-advice3": "Précisons qu'un argument faux peut être important (s'il était vrai, il serait décisif dans la discussion) et qu'un argument bien fondé peut être négligeable (il est vrai mais n'a pas beaucoup d'importance dans le débat).",
-	"wk-assessment-hosted-summary": "Bilan"
+	"wk-assessment-hosted-advice1": "s'il est '''fondé''' (vrai, correct, exact), '''discutable''' (incertain, insatisfaisant, pas sûr) ou '''infondé''' (fondé sur des erreurs de raisonnement ou des faits inexistants ou trop incertains) ;",
+	"wk-assessment-hosted-advice2": "s'il n'est '''pas important''' (il ne compte pas dans le débat), '''peu important''' (il n'apporte pas grand-chose), '''assez important''' (il faut en tenir compte), '''important''' (il pèse un poids certain dans la délibération) ou '''très important''' (décisif).",
+	"wk-assessment-hosted-advice3": "Précisons qu''''un argument faux peut être important''' (s'il était vrai, il serait décisif dans la discussion) et qu''''un argument bien fondé peut être négligeable''' (il est vrai mais n'a pas beaucoup d'importance dans le débat).",
+	"wk-assessment-hosted-summary": "Bilan",
+	"wk-assessment-hosted-advice4": "En pondérant chaque argument selon son bienfondé et son importance, vous lui affecterez un certain poids. Leur somme permet de représenter les poids que vous avez attribués aux arguments du débat.",
+	"wk-assessment-hosted-details": "Résultats détaillés",
+	"wk-assessment-hosted-formula": "Pour chaque argument, le nombre de points est le résultat de l'opération : '''coefficient de bienfondé × coefficient d'importance'''.",
+	"wk-assessment-hosted-side": "Arguments « $1 »",
+	"wk-assessment-hosted-pointcount": "$1 points"
 }
