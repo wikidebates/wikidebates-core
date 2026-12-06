@@ -69,7 +69,21 @@ def own_form_id(url, page_id):
 
 def html_contract(html, page_id):
 	events = []
+	assessment_heading = False
 	for event in html_key(html):
+		if event[0] == 'open':
+			if event[1] == 'h2':
+				assessment_heading = 'wk-icon-selfeval' in (dict(event[2]).get('class') or '').split()
+		elif event == ('close', 'h2'):
+			assessment_heading = False
+		elif assessment_heading and event[0] == 'text':
+			label = event[1].strip()
+			if label == 'Testez-vous':
+				raise ValueError('Obsolete French assessment heading')
+			if label == 'Situez-vous':
+				# Expected-only projection inside the actual assessment heading.
+				# All DOM structure and all other text stay under the old hashes.
+				event = ('text', event[1].replace('Situez-vous', 'Testez-vous', 1))
 		if event[0] == 'open':
 			tag, attrs = event[1:]
 			attrs = [(k, own_form_id(v, page_id) if k in ('href', 'data-href') else v) for k, v in attrs]
@@ -241,6 +255,14 @@ def self_test():
 		else:
 			raise AssertionError('Retired side author property not rejected')
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
+	assert html_contract('<h2 class="wk-icon-selfeval"><span>Situez-vous</span></h2>',31) == html_key('<h2 class="wk-icon-selfeval"><span>Testez-vous</span></h2>')
+	assert html_contract('<h2>Situez-vous</h2><p>Situez-vous</p>',31) == html_key('<h2>Situez-vous</h2><p>Situez-vous</p>')
+	try:
+		html_contract('<h2 class="wk-icon-selfeval">Testez-vous</h2>',31)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Obsolete assessment heading accepted')
 
 
 if __name__ == '__main__':
