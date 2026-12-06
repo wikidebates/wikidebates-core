@@ -965,6 +965,7 @@ class DebateRenderer {
 		$maps = $this->computeArgumentMapsFromArgs($args, $lang);
 		if ($this->context instanceof MediaWikiContext) {
 			$this->context->recordArgumentMap('debate', $lang, $maps['pro']['items'], $maps['con']['items']);
+			$this->context->recordDebateTopic( NativeText::field( $args['topic'] ?? null ) );
 		}
 		$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'debates') . ']]');
 		if (($args['topic'] ?? null) !== null && ($args['topic'] ?? null) !== false && trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
