@@ -74,10 +74,14 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
-        const icon=panel().querySelector('img.wk-assessment-advice-icon.nomobile');
-        assert.equal(icon.getAttribute('aria-hidden'),'true');
-        assert.equal(icon.getAttribute('src'),m.adviceIconUrl);
-        assert.equal(icon.alt,'');assert.equal(icon.width,45);
+        const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
+        if(skin==='minerva')assert.equal(icon,null);
+        else{
+            assert.equal(icon.getAttribute('aria-hidden'),'true');
+            assert.equal(icon.getAttribute('src'),m.adviceIconUrl);
+            assert.equal(icon.alt,'');assert.equal(icon.width,45);
+            assert.equal(icon.referrerPolicy,'no-referrer');
+        }
         const argumentTitle=panel().querySelector('.wk-assessment-argument-title');
         assert.equal(argumentTitle.textContent,'Fixture A');
         assert.equal(argumentTitle.querySelector('a'),null);
@@ -85,7 +89,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
         assert.ok(btn(player.reset).hidden);
-        assert.ok(block.textContent.includes(player.local));
+        assert.ok(block.textContent.includes(m.notice));
         assert.ok(!panel().textContent.includes(player.local));
         assert.ok(!panel().textContent.includes('Prompt'));
         assert.ok(!panel().textContent.includes(player.progress));

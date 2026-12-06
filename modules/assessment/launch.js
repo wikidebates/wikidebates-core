@@ -40,7 +40,7 @@ function attach(root,env,m,player,reader,personal,mw){
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
-                    else controller=assessment.mount(host,data,player,reader,personal,m.prompt,{hosted:true,adviceIconUrl:m.adviceIconUrl});
+                    else controller=assessment.mount(host,data,player,reader,personal,m.prompt,{hosted:true,adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined});
                 },
                 onClose(){
                     opened=false;
@@ -54,6 +54,6 @@ function attach(root,env,m,player,reader,personal,mw){
         }catch(_){status.textContent=m.error;}
         finally{pending=false;toggle.removeAttribute('aria-busy');}
     });
-    block.append(el('p',player.local),toggle,status);insert();return block;
+    block.append(el('p',m.notice),toggle,status);insert();return block;
 }
 module.exports={attach,skinModule};
