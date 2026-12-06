@@ -265,6 +265,67 @@ try {
 	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
 		'Creation of a previously missing target cannot introduce a cycle' );
 	ensure( revision( $cycleMissing, $editor ) === null, 'Refused creation leaves the target missing' );
+	// Retargeting an alias changes the effective graph without editing an
+	// argument. Exercise this with actual saved revisions, including an
+	// intermediate redirect and a previously missing destination.
+	$aliasA = 'WD HTTP cycle redirect source';
+	$aliasB = 'WD HTTP cycle redirect old target';
+	$aliasC = 'WD HTTP cycle redirect safe target';
+	$aliasName = 'WD HTTP cycle redirect alias';
+	$aliasIntermediate = 'WD HTTP cycle redirect intermediate';
+	$aliasMissing = 'WD HTTP cycle redirect missing alias';
+	$aliasOrdinary = 'WD HTTP cycle redirect ordinary terminal';
+	$aliasInitial = [
+		$aliasB => '{{Argument}}',
+		$aliasC => '{{Argument}}',
+		$aliasOrdinary => 'Ordinary public content, not an argument.',
+		$aliasName => '#REDIRECT [[' . $aliasB . ']]',
+		$aliasIntermediate => '#REDIRECT [[' . $aliasName . ']]',
+		$aliasA => '{{Argument|justifications={{Justification|page=' . $aliasIntermediate . '}}' .
+			'{{Justification|page=' . $aliasMissing . '}}}}',
+	];
+	foreach ( $aliasInitial as $name => $sourceText ) {
+		$created = $cycleEdit( $name, $sourceText );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Create ordinary redirect fixture: ' . $name . ' ' . json_encode( $created ) );
+	}
+	$aliasBefore = revision( $aliasName, $editor );
+	$aliasSourceBefore = revision( $aliasA, $editor );
+	foreach ( [
+		'#REDIRECT [[' . $aliasA . ']]',
+		'{{Argument|objections={{Objection|page=' . $aliasA . '}}}}',
+	] as $cycleText ) {
+		$rejected = $cycleEdit( $aliasName, $cycleText, $aliasBefore['revid'] );
+		ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+			'Redirect retarget or conversion to argument cannot close a cycle through an intermediate alias: ' .
+			json_encode( $rejected ) );
+		ensure( revision( $aliasName, $editor ) === $aliasBefore,
+			'Refused alias change preserves its exact previous revision' );
+	}
+	$rejected = $cycleEdit( $aliasMissing, '#REDIRECT [[' . $aliasA . ']]' );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creating a redirect at a missing argument target cannot create a cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasMissing, $editor ) === null, 'Refused alias creation leaves the title absent' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasBefore['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Safe retarget to an argument is accepted' );
+	$aliasCurrent = revision( $aliasName, $editor );
+	ensure( $aliasCurrent['revid'] !== $aliasBefore['revid'], 'Safe redirect change creates its own revision' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasOrdinary . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success',
+		'Retargeting to ordinary public content is not treated as an argument cycle: ' . json_encode( $accepted ) );
+	ensure( revision( $aliasA, $editor ) === $aliasSourceBefore, 'Alias edits do not rewrite the referencing argument' );
+	// Restore the valid argument terminal to keep the graph usable for
+	// subsequent fixture renders.
+	$aliasCurrent = revision( $aliasName, $editor );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Restore the legitimate argument terminal' );
+	$aliasTarget = revision( $aliasC, $editor );
+	$rejected = $cycleEdit( $aliasC, '#REDIRECT [[' . $aliasA . ']]', $aliasTarget['revid'] );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Converting an existing argument to a redirect cannot close the cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasC, $editor ) === $aliasTarget, 'Refused argument conversion does not change the target' );
+	echo "OK: real API redirect retarget, alias conversion and missing redirect cycles ($lang)\n";
+
 	if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
 		foreach ( [ 'source', 'target', 'control' ] as $suffix ) {
 			$created = $cycleEdit( 'WD HTTP cycle lock ' . $suffix,
