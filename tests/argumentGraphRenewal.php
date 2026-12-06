@@ -208,7 +208,9 @@ if ( $observer !== null ) {
 	check( !$observerGate(), 'Independent reader cannot observe retained dirty baseline' );
 }
 $walk = GraphTraversal::walk( $db, $childId, 'up', 100000, $contract, time() );
-same( false, $walk['fence_matched'], 'Recursive reader also vetoed while baseline retained' );
+same( 'unavailable', $walk['status'], 'Recursive reader also vetoed while baseline retained' );
+same( 'fence-or-state-unavailable', $walk['reason'], 'Closed gate returns no graph payload' );
+check( !isset( $walk['nodes'] ), 'Dirty traversal does not expose nodes' );
 $commit();
 $result = $renew();
 same( 'carried-forward', $result['renewal'], 'Auditing remaining real creation opens existing baseline' );
