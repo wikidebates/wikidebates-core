@@ -10,13 +10,19 @@ if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/argumentGraphSqlComplement.php';
 
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
 
 $db = GraphStore::database();
 same( 'mysql', $db->getType(), 'MariaDB adapter' );
-$db->sourceFile( dirname( __DIR__ ) . '/sql/mysql/argument-graph-change.sql' );
+foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . "/sql/mysql/argument-graph-$table.sql" );
+}
 Journal::initialize( $db );
 $commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $commit();
@@ -25,6 +31,8 @@ $b = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $a->query( "INSERT INTO page (page_id,page_namespace,page_title,page_random,page_touched,page_latest,page_len,page_content_model)
 	VALUES (1,0,'Fixture_A',0.1,'20010101000000',1,10,'wikitext'),
 		(2,0,'Fixture_B',0.2,'20010101000000',2,10,'wikitext')" );
+$a->query( "INSERT INTO revision (rev_id,rev_page,rev_comment_id,rev_actor,rev_timestamp)
+	VALUES (1,1,0,0,'20010101000000'),(2,2,0,0,'20010101000000')" );
 installGraphSqlComplement( $testSocket, $testDatabase, true );
 $contract = hash( 'sha256', 'synthetic dirty journal experiment' );
 $now = time();
@@ -157,6 +165,107 @@ same( 1, $ready, 'Second independent write ready before first commit' );
 check( $token( $a, 1 ) !== null && $token( $a, 2 ) !== null, 'Both dirty identities survive' );
 same( 2, $epoch( $a ), 'No global generation write by distinct source changes' );
 check( !$gate( $a ), 'Pending changes still veto read gate' );
+
+// A fixture-only reconciliation of synthetic rows. Unlike production
+// this does not prove any parser input; it lets us isolate the sequence
+// in which a later revision mutation observes a previously moved page.
+$drainFixture = static function () use ( $db, $commit ): void {
+	$entries = Journal::pending( $db );
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
+		foreach ( $entries as $entry ) {
+			check( Journal::acknowledge( $db, $entry ), 'Fixture exact-token acknowledgement' );
+		}
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
+$drainFixture();
+check( $publish( $epoch( $a ) ), 'Synthetic baseline before rename race' );
+$pageName = static fn ( mysqli $c ): string => $c->query(
+	'SELECT page_title FROM page WHERE page_id=1'
+)->fetch_assoc()['page_title'];
+$b->begin_transaction();
+same( 'Fixture_A', $pageName( $b ), 'Revision writer starts old repeatable-read snapshot' );
+$a->query( "UPDATE page SET page_title='Fixture_A_renamed' WHERE page_id=1" );
+same( 'Fixture_A_renamed', $pageName( $a ), 'Rename commits on independent connection' );
+same( 'Fixture_A', $pageName( $b ), 'Old snapshot still sees original page title' );
+$moveTokens = Journal::pending( $db );
+$commit();
+same( [ 'Fixture_A', 'Fixture_A_renamed' ], array_column( $moveTokens, 'title' ),
+	'Page trigger captures both exact titles' );
+same( [ 1, 1 ], array_column( $moveTokens, 'page' ), 'Both move entries preserve stable page ID' );
+
+// Represent the graph AFTER the move has been reconciled. The two
+// synthetic parents retain the current title and ID in different
+// observations. A name-only missing observation is a conservative
+// scope probe, not a claim that the stored projection is authoritative.
+$state = [
+	'wagp_revision' => 2, 'wagp_touched' => '20010101000000',
+	'wagp_fingerprint' => str_repeat( 'a', 64 ), 'wagp_kind' => 2,
+	'wagp_language' => 'en', 'wagp_status' => 'candidate',
+	'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => $until,
+	'wagp_edges_hash' => hash( 'sha256', '[]' ),
+];
+$db->insert( GraphStore::PAGES, [
+	$state + [ 'wagp_page' => 2, 'wagp_title' => 'Fixture_B', 'wagp_dependencies' => '[]' ],
+	$state + [ 'wagp_page' => 3, 'wagp_title' => 'Fixture_Dependency', 'wagp_dependencies' => json_encode( [ [
+		'namespace' => NS_MAIN, 'title' => 'Fixture_A_renamed', 'page' => 0,
+		'revision' => 0, 'fingerprint' => 'missing',
+	] ], JSON_THROW_ON_ERROR ) ],
+], __METHOD__ );
+$db->insert( GraphStore::EDGES, [
+	'wage_parent' => 2, 'wage_type' => RelationRows::JUSTIFICATION, 'wage_position' => 1,
+	'wage_target_raw' => 'Fixture_A_renamed', 'wage_target_title' => 'Fixture_A_renamed',
+	'wage_target_page' => 1, 'wage_target_revision' => 1, 'wage_child' => 1,
+	'wage_resolution' => 'argument', 'wage_trace' => null,
+], __METHOD__ );
+$commit();
+$drainFixture();
+check( $publish( $epoch( $a ) ), 'Fixture move already reconciled and baseline republished' );
+check( $gate( $a ), 'No remaining rename token to help the later revision capture' );
+
+// The old transaction now updates the real revision table. Its trigger
+// may observe an old title or a current title (server read semantics).
+// The stable page ID must be sufficient in EITHER case. A conservative
+// global marker would also be safe, but is unnecessary for this fixture.
+$b->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1' );
+check( $gate( $a ), 'Uncommitted revision mutation still invisible' );
+$b->commit();
+check( !$gate( $a ), 'Late revision mutation closes newly published baseline' );
+$entries = Journal::pending( $db );
+same( 1, count( $entries ), 'One late revision token, not old move tokens' );
+same( 1, $entries[0]['page'], 'Late capture retains stable page ID' );
+check( in_array( $entries[0]['title'], [ 'Fixture_A', 'Fixture_A_renamed' ], true ),
+	'Captured title belongs to old or current snapshot' );
+$plan = GraphRepairScope::plan( $db, $entries );
+same( 'targeted', $plan['mode'], 'Late revision mutation remains local' );
+same( [ 1, 2, 3 ], array_keys( $plan['sources'] ), 'Stable ID recovers current title, parent and name-only dependency' );
+same( [ 'transclusion' ], $plan['sources'][3], 'Current name recovered even for dependency without observed ID' );
+$commit();
+echo json_encode( [
+	'experiment' => 'rename-before-late-revision',
+	'captured_title' => $entries[0]['title'],
+	'stale_title_observed' => $entries[0]['title'] === 'Fixture_A',
+	'planned_sources' => array_keys( $plan['sources'] ),
+], JSON_THROW_ON_ERROR ) . "\n";
+
+// Independently force a stale-name token, even on a server that happens
+// to use a current read inside the trigger. This is the planner's
+// required input contract and avoids relying on optimizer/isolation
+// details for the regression coverage.
+$forced = $entries;
+$forced[0]['title'] = 'Fixture_A';
+$plan = GraphRepairScope::plan( $db, $forced );
+same( [ 1, 2, 3 ], array_keys( $plan['sources'] ), 'Explicit stale name cannot lose current-name dependents' );
+$commit();
+$drainFixture();
+check( $publish( $epoch( $a ) ), 'Fixture baseline before revision delete rollback' );
+$b->begin_transaction();
+$b->query( 'DELETE FROM revision WHERE rev_id=1' );
+check( !$gate( $b ) && $gate( $a ), 'Revision delete token is transactional' );
+$b->rollback();
+check( $gate( $a ) && $gate( $b ), 'Revision delete rollback preserves baseline' );
+same( 1, (int)$a->query( 'SELECT COUNT(*) AS n FROM revision WHERE rev_id=1' )->fetch_assoc()['n'],
+	'Rolled-back deletion retains actual revision' );
 $a->close();
 $b->close();
-echo "OK: dirty identity tokens, atomic veto, snapshot consistency, stale repair rejection, rollback, ABA, publication CAS and independent source writes\n";
+echo "OK: dirty identity tokens, atomic veto, snapshot consistency, stale repair rejection, rollback, ABA, publication CAS, independent source writes and late revision after rename\n";

@@ -983,3 +983,40 @@ accounted for, exceptional immutable-input changes must remain
 quarantined, and no competing write or pending token may be missed
 between the scan and the final locked publication. Do not equate
 observations-match with coverage_certified.
+
+
+## Repeatable-read rename/revision race experiment
+
+Run 47674456091 passed the independent redirect-path audit and all
+renewal fixtures on both SQL adapters in both languages.
+
+A revision trigger resolves the affected page ID to a namespace/title
+with a SELECT in the originating transaction. Under repeatable-read a
+long-lived snapshot can predate a rename; using its name as the sole
+repair key would be unsafe. The dirty identity already includes the
+stable page ID. The scope planner reads both the journal names and the
+current core page rows by ID and by name, then matches stored source,
+dependency, direct target and redirect observations against the union.
+
+Extend the disposable MariaDB dirty-journal fixture with an explicit
+repeatable-read snapshot on one connection, a committed page-table
+rename on a second connection, and fixture-only exact acknowledgement
+of BOTH move tokens before the first transaction changes revision
+visibility and commits. This isolates a late revision token after the
+rename has already been reconciled, rather than accidentally relying
+on outstanding move tokens. The test records the actual captured title
+and verifies that the stable ID recovers a current-name-only dependency
+and a resolved parent. A forced stale-name input exercises the planner
+even if the server uses a current read in its trigger. An additional
+rollback probe covers actual revision deletion. The paired adapter
+scope test also covers simultaneous reuse of the old title.
+
+The rename here is a direct SQL interleaving on synthetic page/revision
+rows, not another end-to-end MovePage test; the existing real operation
+fixture separately covers MovePage and RevisionDeleter. The synthetic
+checkpoint publications in this race test are not validation of the
+graph data. No trigger change is proposed until the observed behavior
+requires one. In particular do not introduce a page-row locking lookup
+inside a revision trigger merely to obtain a fresher name: that could
+change the edit lock order and increase deadlock risk. No production
+schema, configuration, consumer or worker is added.

@@ -74,6 +74,21 @@ same( [ 10, 20, 40, 41, 100, 101 ], $ids( $plan(
 ) ), 'Combined batch deduplicated and sorted' );
 same( 'global-change', $plan( $change( -2, '', 0 ) )['reason'], 'Global record requires full audit' );
 
+// An old revision transaction may supply a stale title after the move
+// itself has already been reconciled. Both current identities must be
+// recovered: the moved page by ID, and the page that reused its old name.
+$db->insert( 'page', [
+	'page_id' => 40, 'page_namespace' => NS_MAIN, 'page_title' => 'Moved_to', 'page_is_redirect' => 0,
+	'page_random' => 0.2, 'page_touched' => '20010101000000',
+	'page_latest' => 101, 'page_len' => 100, 'page_content_model' => 'wikitext',
+], __METHOD__ );
+$source( 50, 'Current_name_dependency', [ [
+	'namespace' => NS_MAIN, 'title' => 'Moved_to', 'page' => 0, 'revision' => 0, 'fingerprint' => 'missing',
+] ] );
+$late = $plan( $change( NS_MAIN, 'Reused', 40 ) );
+same( [ 40, 41, 50 ], $ids( $late ), 'Stale name, reused old name and current-name dependency all covered' );
+same( [ 'transclusion' ], $late['sources'][50], 'Current title recovered from stable ID' );
+
 $db->update( GraphStore::PAGES, [ 'wagp_dependencies' => '{' ], [ 'wagp_page' => 10 ], __METHOD__ );
 same( 'invalid-dependencies', $plan( $change( NS_MAIN, 'Unrelated', 200 ) )['reason'],
 	'Malformed dependency cannot silently narrow scope' );
