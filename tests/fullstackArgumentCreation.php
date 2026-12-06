@@ -72,8 +72,7 @@ $config = AutoParentLink::supportedConfig( $language );
 			same( [ 'Child' ], AutoParentLink::relationTargets( $source, $role, $config ), 'Obtain actual child: ' . $role );
 			$plan = AutoParentLink::planLink( $source, 'Another child', $role, $config );
 			same( 'insert', $plan['status'], 'Plan attachment after table' );
-			$block = '{{' . $map['template'] . "\n|page=Another child\n|" .
-				$config['childDisplayTitleParam'] . "=Another child\n}}";
+			$block = '{{' . $map['template'] . "\n|page=Another child\n}}";
 			same( $prefix . '|' . $summary . '|' . $map['parameter'] . '=' . $child . "\n" . $block . "\n}}",
 				$plan['text'], 'Only the relation list changes, preserving the table byte for byte' );
 		}

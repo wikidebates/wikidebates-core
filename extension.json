@@ -40,6 +40,7 @@
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay"
 		],
+		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
@@ -501,6 +502,7 @@
 				"ext.wikidebates.common.i18n"
 			],
 			"messages": [
+				"wikidebates-argument-title-unverified",
 				"wk-summary-add-argument-existing",
 				"wk-summary-add-citation",
 				"wk-summary-add-debat",

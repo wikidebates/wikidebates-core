@@ -592,7 +592,6 @@ class AutoParentLink {
 	private static function buildChildBlock( string $templateName, string $pageName, array $config ): string {
 		return '{{' . $templateName . "\n"
 			. '|' . $config['childPageParam'] . '=' . $pageName . "\n"
-			. '|' . $config['childDisplayTitleParam'] . '=' . $pageName . "\n"
 			. '}}';
 	}
 

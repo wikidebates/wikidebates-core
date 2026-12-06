@@ -288,6 +288,9 @@ try {
 			ensure( $child !== null && $linked['revid'] !== $parent['revid'] &&
 				str_contains( $linked['text'], '|page=' . $childName ),
 				'Real semantic creation persists both source revisions: ' . $role );
+			$childLabel = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
+			ensure( !str_contains( $linked['text'], '|'. $childLabel . '=' . $childName ),
+				'Automatic attachment does not duplicate the displayed title: ' . $role );
 		}
 		// Exercise the real rename POST with SMW loaded, too. Give the
 		// renamed child a second parent so the internal API saves twice in
@@ -306,6 +309,28 @@ try {
 			'createonly' => '1', 'token' => $token,
 		] );
 		ensure( $extra['edit']['result'] === 'Success', 'Second real semantic parent created' );
+		$legacy = revision( $parentDebate, $editor );
+		$legacyText = $legacy['text'];
+		foreach ( [ $oldName, 'WD semantic HTTP child 1' ] as $legacyName ) {
+			$needle = "|page=$legacyName\n}}";
+			ensure( substr_count( $legacyText, $needle ) === 1, 'Expected one automatic relation before seeding historical labels' );
+			$legacyText = str_replace( $needle, "|page=$legacyName\n|$labelField=$legacyName\n}}", $legacyText );
+		}
+		$legacyEdit = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $parentDebate, 'text' => $legacyText,
+			'baserevid' => $legacy['revid'], 'token' => $token,
+		] );
+		ensure( $legacyEdit['edit']['result'] === 'Success', 'Historical explicit labels seeded for the existing rename tests' );
+		$automaticParent = 'WD semantic automatic rename debate';
+		$automaticEdit = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $automaticParent,
+			'text' => '{{' . $debateTemplate . "\n|$field={{" . $roles[0] . "\n|page=$oldName\n}}\n}}",
+			'createonly' => '1', 'token' => $token,
+		] );
+		ensure( $automaticEdit['edit']['result'] === 'Success', 'Automatic rename fixture created' );
+		$automaticBefore = revision( $automaticParent, $editor );
+		$automaticWarm = request( [ 'title' => str_replace( ' ', '_', $automaticParent ) ], false, [] );
+		ensure( $automaticWarm['status'] === 200, 'Automatic parent warmed before move' );
 		$before = [];
 		foreach ( [ $parentDebate, $secondParent ] as $parent ) {
 			$before[$parent] = revision( $parent, $editor );
@@ -323,7 +348,10 @@ try {
 			ensure( !str_contains( $view['body'], 'Argument orphelin' ) &&
 				!str_contains( $view['body'], 'Orphan argument' ), 'No orphan banner: ' . $stage );
 		};
-		$assertParents( request( [ 'title' => str_replace( ' ', '_', $newName ) ], false, $editor ), array_keys( $before ), 'native move' );
+		$assertParents( request( [ 'title' => str_replace( ' ', '_', $newName ) ], false, $editor ),
+			[ ...array_keys( $before ), $automaticParent ], 'native move' );
+		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
+			'Automatic parent source is unchanged by the native move' );
 		$dom = document( $move['body'] );
 		$values = formFields( $dom, 'wk-rename-form' );
 		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
@@ -346,6 +374,8 @@ try {
 				$after['text'] === str_replace( "|page=$oldName\n|$labelField=$oldName", "|page=$newName\n|$labelField=$newName", $record['text'] ),
 				'Real SMW rename updates the exact displayed title and target: ' . $parent );
 		}
+		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
+			'Automatic parent is not rewritten by the optional title confirmation' );
 		// A customized displayed title must not be changed, and the move
 		// still needs the same native semantic/cache treatment.
 		$customOld = 'WD semantic HTTP child 1';

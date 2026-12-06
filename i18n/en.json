@@ -4,6 +4,8 @@
 			"Wikidébats"
 		]
 	},
+	"wikidebates-argument-title-unverified": "The previous displayed title for the relation to “$1” could not be classified. Clear the displayed title to use the default, or explicitly enter the wording to keep.",
+	"wikidebates-argument-relation-page-required": "Specify the argument page before saving.",
 	"wikidebates-desc": "Features for Wikidébats.",
 	"wikidebates-recent-changes-none": "No recent contributions have been recorded.",
 	"wikidebates-recent-changes-author-date": "by $1, $2",
