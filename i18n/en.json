@@ -520,5 +520,9 @@
 	"wikidebates-native-search-debate-item": "Debate",
 	"wikidebates-native-search-argument-item": "Argument",
 	"wikidebates-native-search-disabled": "Native Wikidebates search suggestions are disabled.",
-	"wikidebates-search-related": "Related keywords"
+	"wikidebates-search-related": "Related keywords",
+	"wikidebates-argument-relation-cycle": "This edit would create a circular relationship between arguments. Remove the new relationship causing the cycle before saving.",
+	"wikidebates-argument-relation-budget": "The number of relationships to verify exceeds the safety limit. Your changes have not been saved.",
+	"wikidebates-argument-relation-unverified": "The new argument relationships could not be verified. Your changes have not been saved.",
+	"wikidebates-argument-relation-changed": "An argument's relationships changed while they were being checked. Review your changes and try saving again."
 }

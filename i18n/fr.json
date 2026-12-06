@@ -520,5 +520,9 @@
 	"wikidebates-native-search-debate-item": "Débat",
 	"wikidebates-native-search-argument-item": "Argument",
 	"wikidebates-native-search-disabled": "Les suggestions de recherche Wikidébats sont désactivées.",
-	"wikidebates-search-related": "Mots-clés connexes"
+	"wikidebates-search-related": "Mots-clés connexes",
+	"wikidebates-argument-relation-cycle": "Cette modification créerait une relation circulaire entre des arguments. Retirez la nouvelle relation à l’origine du cycle avant d’enregistrer.",
+	"wikidebates-argument-relation-budget": "Le nombre de relations à vérifier dépasse la limite de sécurité. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-unverified": "Impossible de vérifier les nouvelles relations entre arguments. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-changed": "Les relations d’un argument ont changé pendant leur vérification. Vérifiez vos modifications, puis réessayez d’enregistrer."
 }
