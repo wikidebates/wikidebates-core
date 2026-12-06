@@ -60,3 +60,21 @@ Run the standard regression suite. The modern full-stack workflow exercises
 the function against real MediaWiki/SMW on disposable FR and EN installations
 using tests/fullstackDebatePortal.php. Before replacing production wikitext, compare
 filtered and unfiltered HTML, counts, links and topic ordering on both wikis.
+
+## Native topic projection (preparation only)
+
+The DebatePHP renderer additionally records `wikidebates-debate-topic-v1` in
+MediaWiki's existing page_props table. The JSON value is a single literal
+topic (including the empty string for a rendered debate without a topic).
+Multiple debate-renderer invocations on one page mark the projection ambiguous.
+Only main-namespace local pages are eligible. Normal LinksUpdate owns persistence
+and deletion; no new schema or configuration switch is needed.
+
+This is a dual write: the existing SMW topic property and portal reader are
+unchanged. An absent projection does not mean an empty topic. Before switching
+the reader, refresh existing debates with supported MediaWiki maintenance and
+compare complete public result sets and topic values with the old query. Check
+SMW category hierarchy expansion against direct category membership, manually
+annotated/nonstandard pages, multiple topic values, hidden/deleted revisions,
+and parser-cache/secondary-data freshness. Do not remove the SMW property or
+its writers on the basis of this preparatory change.
