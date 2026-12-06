@@ -111,6 +111,7 @@ $initial = $clean();
 same( 3, $initial['sources'], 'Every staged argument and plain page examined' );
 same( 3, $initial['edges'], 'Direct, redirect and red-link occurrences checked' );
 same( 0, $initial['issue_sources'], 'No discrepancy in initial fixture' );
+same( 1, $initial['redirect_revisions_checked'], 'Actual public redirect revision independently checked' );
 same( 'incomplete-scan', $run( 1 )['status'], 'Bounded partial scan cannot report success' );
 $runLiteral = static fn ( ?callable $progress = null ): array =>
 	GraphStoredAudit::run( $language, 100000, 2, $progress, true );
@@ -118,6 +119,8 @@ $literal = $runLiteral();
 same( 'observations-match', $literal['status'], 'Actual models and native rows agree with literal witness' );
 same( 2, $literal['literal']['agrees'], 'Both argumentative sources agree' );
 same( 1, $literal['literal']['nonliteral-or-unknown'], 'Ordinary page remains outside literal witness' );
+same( 1, $literal['literal_sources_without_agreement'], 'A clean audit does not prove all literal sources' );
+same( [ 'nonargument' => 1 ], $literal['literal_unwitnessed_by_kind'], 'Distinguish unknown negative sources' );
 same( false, $literal['coverage_certified'], 'Independent comparison still not a coverage proof' );
 
 $batch = static function ( int $id ) use ( $language, $commit ): array {
@@ -161,6 +164,36 @@ same( 1, $literal['issues']['literal-different'], 'Missing last occurrence detec
 $db->insert( GraphStore::EDGES, [ 'wage_parent' => $parentId ] + $lastRow, __METHOD__ );
 $update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
 same( 'observations-match', $runLiteral()['status'], 'Restored exact rows agree' );
+
+// All consulted identities can be correct even if the alleged redirect
+// path is wrong. Replace its terminal with the real missing name while
+// preserving the initial target and recomputing the complete edge hash.
+// Neither the literal initial-target witness nor the digest detects this.
+$exactRows = array_merge( $allRows, [ $lastRow ] );
+$redirectIndex = 1;
+$redirectRow = $exactRows[$redirectIndex];
+$trace = json_decode( $redirectRow['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+same( 2, count( $trace ), 'Fixture contains one actual redirect hop' );
+$trace[1] = [ 'title' => $missing->getDBkey(), 'id' => null, 'revision' => null, 'status' => 'missing' ];
+$forgedRows = $exactRows;
+$forgedRows[$redirectIndex] = array_replace( $redirectRow, [
+	'wage_child' => null, 'wage_resolution' => 'broken-redirect',
+	'wage_trace' => json_encode( $trace, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),
+] );
+$redirectKey = [
+	'wage_parent' => $parentId, 'wage_type' => $redirectRow['wage_type'],
+	'wage_position' => $redirectRow['wage_position'],
+];
+$update( GraphStore::EDGES, $forgedRows[$redirectIndex], $redirectKey );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $forgedRows ) ], [ 'wagp_page' => $parentId ] );
+$forged = $runLiteral();
+same( 'discrepancies', $forged['status'], 'False redirect path cannot pass the literal audit' );
+same( [ 'redirect-path-mismatch' => 1 ], $forged['issues'], 'Only independent path witness detects forged terminal' );
+same( 2, $forged['literal']['agrees'], 'Initial literal targets and ordered occurrences remain identical' );
+$update( GraphStore::EDGES, $redirectRow, $redirectKey );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+$clean();
+
 $update( GraphStore::PAGES, [ 'wagp_fingerprint' => str_repeat( 'a', 64 ) ], [ 'wagp_page' => $parentId ] );
 $expectIssue( $parentId, 'source-identity-changed' );
 $update( GraphStore::PAGES, [ 'wagp_fingerprint' => $original['wagp_fingerprint'] ], [ 'wagp_page' => $parentId ] );
@@ -263,6 +296,17 @@ $clean();
 same( false, Journal::matchesFence( $db, hash( 'sha256', 'synthetic' ), time() ),
 	'Read-only stored audit never publishes a checkpoint' );
 $commit();
+// A real broken redirect must remain distinct from a forged path.
+$broken = Title::newFromText( 'WD stored audit never created' );
+$save( $alias, '#REDIRECT [[' . $broken->getPrefixedText() . ']]' );
+$stage( $parentId );
+$report = $runLiteral();
+same( 'observations-match', $report['status'], 'Actual hop to missing terminal is valid evidence' );
+same( 1, $report['redirect_revisions_checked'], 'Broken redirect revision checked from source' );
+$save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
+$stage( $parentId );
+$clean();
+
 // A definition can change without directly editing any argument source.
 // Even a documentation-only change during the audit invalidates the
 // observed model identity. A changed relation field is refused outright.
@@ -274,4 +318,4 @@ $changed = $runLiteral( static function ( array $report ) use ( $save, $template
 same( 'model-contract-changed', $changed['status'], 'Model identity changed during literal audit' );
 $save( $template, str_replace( 'justifications={{{justifications|}}}', 'justifications={{{other|}}}', $argumentModel ) );
 same( 'unavailable-models', $runLiteral()['status'], 'Different current relation forwarding blocks literal audit' );
-echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability and literal model witness\n";
+echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability, actual redirect path and literal model witness\n";

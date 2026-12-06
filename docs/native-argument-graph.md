@@ -933,3 +933,53 @@ on a separate MariaDB connection, and exact original expiry. The
 25-source bound, positive literal witness requirement, and refusal
 of shared-template scopes remain deliberate. No extra table, parameter,
 runtime reader or automatic worker is added.
+
+
+## Initial validation evidence: independently check redirect paths
+
+Workflow 47674164589 passed the graph staging workflow with the
+incremental baseline retention tests on both adapters and languages.
+The previous stored audit checked the public identities of every
+redirect observation, the terminal kind, and the edge digest, but
+did not establish that the redirect source actually pointed to the
+next recorded title. A forged terminal with a valid current identity
+or a genuinely missing title could therefore appear coherent, even
+with the literal initial-target witness.
+
+GraphStoredAudit now reads the main-slot content of each observed
+public redirect revision, checks the actual normalized local
+destination against the next recorded hop, and memoizes the result
+per revision within each bounded batch. This uses core's wikitext
+redirect recognition, not a reparse, redirect-table lookup or cached
+title redirect. It inherits the immutable-input/capture precondition:
+exceptional in-place content mutation must still quarantine the graph.
+The same audit runs during local incremental renewal. The number of
+redirect revisions checked (summed over batches, not globally unique)
+is reported. Missing terminals are supported; uncertain/nonterminating
+resolutions continue to block validation.
+
+The literal audit also reports the number of sources without agreement
+and the kind breakdown for those with an observed but non-agreeing
+witness. A structurally clean audit does NOT make these sources
+verified. In particular a nonargument candidate remains an observation
+from private parsing, not an independent proof of absence. Sources
+whose witness could not even be attempted are included in the total
+without agreement, but not the breakdown. These counts help target
+the remaining validation work rather than silently treating unknown
+literal inputs as covered.
+
+The tests use a genuine redirect to a real argument, then replace its
+stored terminal with an actually missing title and recompute the
+edge hash. All original literal fields remain the same. The new
+path witness must reject this corruption; a genuine redirect to a
+missing title must pass. These changes do not publish a baseline,
+add schema/configuration, or enable any runtime consumer.
+
+Before initial publication a full protocol must still bind the
+actual capture implementation, deployment/configuration and anonymous
+permission policy to the audited evidence and the repair epoch.
+Unsupported positive and negative parser inputs must be explicitly
+accounted for, exceptional immutable-input changes must remain
+quarantined, and no competing write or pending token may be missed
+between the scan and the final locked publication. Do not equate
+observations-match with coverage_certified.

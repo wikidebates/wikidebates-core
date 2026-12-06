@@ -2,12 +2,16 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
+use MediaWiki\Content\WikitextContent;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\Utils\MWTimestamp;
 use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
 
 /**
  * Read-only, background audit of stored evidence, not a proof of extraction
@@ -17,6 +21,28 @@ use Wikimedia\Rdbms\IDatabase;
 final class GraphStoredAudit {
 	private const EDGE_BUDGET = 50000;
 	private const TITLE_BUDGET = 50000;
+
+	/**
+	 * Independent redirect witness from the immutable public revision,
+	 * not the staged trace, redirect table or a cached Title redirect.
+	 * The caller has already checked the current anonymous identity.
+	 * No parse or shared parser-cache publication is needed.
+	 */
+	private static function redirectDestination( int $id, int $revision ): ?string {
+		$record = MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionById(
+			$revision, IDBAccessObject::READ_LATEST
+		);
+		if ( !$record || $record->getPageId() !== $id || $record->getVisibility() !== 0 ) {
+			return null;
+		}
+		$content = $record->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+		if ( !$content instanceof WikitextContent || !$content->isRedirect() ) {
+			return null;
+		}
+		$target = $content->getRedirectTarget();
+		return $target && $target->getNamespace() === NS_MAIN && !$target->isExternal() &&
+			$target->getFragment() === '' && $target->canExist() ? $target->getDBkey() : null;
+	}
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false ): array {
@@ -29,7 +55,7 @@ final class GraphStoredAudit {
 			}
 		}
 		$db = GraphStore::database();
-		$states = $edges = $titles = $issues = $sources = $dependencies = $targets = $ends = [];
+		$states = $edges = $titles = $issues = $sources = $dependencies = $targets = $ends = $hops = [];
 		$mark = static function ( int $id, string $reason ) use ( &$issues ): void {
 			$issues[$id][$reason] = true;
 		};
@@ -65,7 +91,7 @@ final class GraphStoredAudit {
 		}
 
 		$minimum = null;
-		$literalCounts = [];
+		$literalCounts = $literalUnwitnessed = [];
 		foreach ( $ids as $id ) {
 			$row = $states[$id] ?? null;
 			if ( !$row ) {
@@ -168,10 +194,18 @@ final class GraphStoredAudit {
 						throw new \UnexpectedValueException( 'Invalid trace' );
 					}
 					$terminal = end( $trace );
-					foreach ( array_slice( $trace, 0, -1 ) as $step ) {
-						if ( ( $step['status'] ?? null ) !== 'redirect' ) {
-							throw new \UnexpectedValueException( 'Nonredirect intermediate observation' );
+					foreach ( array_slice( $trace, 0, -1 ) as $index => $step ) {
+						$next = $trace[$index + 1]['title'] ?? null;
+						if ( ( $step['status'] ?? null ) !== 'redirect' ||
+							!is_string( $step['title'] ?? null ) || !is_int( $step['id'] ?? null ) || $step['id'] < 1 ||
+							!is_int( $step['revision'] ?? null ) || $step['revision'] < 1 ||
+							!is_string( $next ) || $next === '' ) {
+							throw new \UnexpectedValueException( 'Invalid intermediate redirect observation' );
 						}
+						$hops[$id][] = [
+							'title' => $step['title'], 'id' => $step['id'],
+							'revision' => $step['revision'], 'next' => $next,
+						];
 					}
 					$terminalStatus = $resolution === 'broken-redirect' ? 'missing' : $resolution;
 					if ( ( $terminal['status'] ?? null ) !== $terminalStatus ||
@@ -212,6 +246,15 @@ final class GraphStoredAudit {
 			} elseif ( $literal ) {
 				$status = GraphLiteralEvidence::compareStored( $row, $edges[$id] ?? [], $language );
 				$literalCounts[$status] = ( $literalCounts[$status] ?? 0 ) + 1;
+				if ( $status !== 'agrees' ) {
+					$kind = match ( (int)$row->wagp_kind ) {
+						RelationRows::ARGUMENT => 'argument',
+						RelationRows::DEBATE => 'debate',
+						GraphCandidate::NO_NATIVE_CALL => 'nonargument',
+						default => 'invalid',
+					};
+					$literalUnwitnessed[$kind] = ( $literalUnwitnessed[$kind] ?? 0 ) + 1;
+				}
 				if ( in_array( $status, [ 'different', 'source-unavailable' ], true ) ) {
 					$mark( $id, 'literal-' . $status );
 				}
@@ -232,6 +275,30 @@ final class GraphStoredAudit {
 			if ( !RelationRows::observationsMatch( array_values( $observations ),
 				array_map( static fn ( string $key ): array => $current[$key], array_keys( $observations ) ) ) ) {
 				$mark( $id, 'target-identity-changed' );
+			}
+		}
+
+		// Identities alone do not prove that the claimed path is real.
+		// Check each actual redirect destination once per public revision,
+		// including the hop to a missing terminal. A recomputed edge digest
+		// or a literal witness of the initial target cannot prove this.
+		$destinations = [];
+		foreach ( $hops as $id => $entries ) {
+			foreach ( $entries as $entry ) {
+				$actual = $current[NS_MAIN . ':' . $entry['title']] ?? [];
+				if ( ( $actual['status'] ?? null ) !== 'public' ||
+					$actual['identity']['pageId'] !== $entry['id'] ||
+					$actual['identity']['revisionId'] !== $entry['revision'] ) {
+					$mark( $id, 'redirect-path-mismatch' );
+					continue;
+				}
+				$key = $entry['id'] . ':' . $entry['revision'];
+				if ( !array_key_exists( $key, $destinations ) ) {
+					$destinations[$key] = self::redirectDestination( $entry['id'], $entry['revision'] );
+				}
+				if ( $destinations[$key] !== $entry['next'] ) {
+					$mark( $id, 'redirect-path-mismatch' );
+				}
 			}
 		}
 
@@ -276,6 +343,8 @@ final class GraphStoredAudit {
 			'sources' => count( $ids ), 'edges' => $edgeCount, 'issue_sources' => count( $issues ),
 			'issues' => $counts, 'min_valid_until' => $minimum, 'unique_titles' => count( $titles ),
 			'literal' => $literalCounts,
+			'literal_unwitnessed_by_kind' => $literalUnwitnessed,
+			'redirect_revisions_checked' => count( $destinations ),
 		];
 	}
 
@@ -318,6 +387,7 @@ final class GraphStoredAudit {
 		$totals = [
 			'sources' => 0, 'edges' => 0, 'issue_sources' => 0, 'issues' => [],
 			'min_valid_until' => null, 'title_lookups' => 0, 'literal' => [],
+			'literal_unwitnessed_by_kind' => [], 'redirect_revisions_checked' => 0,
 		];
 		while ( $after < $through && $totals['sources'] < $limit ) {
 			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
@@ -338,6 +408,11 @@ final class GraphStoredAudit {
 			foreach ( $result['literal'] ?? [] as $reason => $count ) {
 				$totals['literal'][$reason] = ( $totals['literal'][$reason] ?? 0 ) + $count;
 			}
+			foreach ( $result['literal_unwitnessed_by_kind'] ?? [] as $kind => $count ) {
+				$totals['literal_unwitnessed_by_kind'][$kind] =
+					( $totals['literal_unwitnessed_by_kind'][$kind] ?? 0 ) + $count;
+			}
+			$totals['redirect_revisions_checked'] += $result['redirect_revisions_checked'] ?? 0;
 			foreach ( $result['issues'] as $reason => $count ) {
 				$totals['issues'][$reason] = ( $totals['issues'][$reason] ?? 0 ) + $count;
 			}
@@ -381,6 +456,11 @@ final class GraphStoredAudit {
 			],
 			'expired_during_scan' => $expired,
 			'literal_enabled' => $literal, 'model_contract_stable' => $modelStable,
+			// A clean observations audit can still have unknown source
+			// witnesses. Count even uninspected/missing witnesses rather
+			// than infer complete coverage from the absence of mismatches.
+			'literal_sources_without_agreement' => $literal ?
+				$totals['sources'] - ( $totals['literal']['agrees'] ?? 0 ) : null,
 			'coverage_certified' => false,
 		] + $totals;
 	}
