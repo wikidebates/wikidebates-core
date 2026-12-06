@@ -78,3 +78,10 @@ SMW category hierarchy expansion against direct category membership, manually
 annotated/nonstandard pages, multiple topic values, hidden/deleted revisions,
 and parser-cache/secondary-data freshness. Do not remove the SMW property or
 its writers on the basis of this preparatory change.
+
+A read-only native reader and parity audit are staged separately. Compare the
+whole topic set for each public page and exact category membership, not only
+the displayed topic. An unindexed, ambiguous, unsupported or malformed
+projection is a hard mismatch, never a silently missing topic. The audit
+reports classifications, example public titles and timings, but no topic text.
+It does not change the live portal or prove concurrent snapshot isolation.

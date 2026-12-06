@@ -4,11 +4,13 @@ namespace MediaWiki\Extension\Wikidebates;
 
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
+use MediaWiki\Extension\DebatePHP\MediaWikiContext;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
+use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
 use SMW\DataItems\Blob;
 use SMW\DataItems\WikiPage;
@@ -112,7 +114,7 @@ final class DebatePortal {
 	 * identity instead of trusting a duplicate semantic page-name property.
 	 * The topic filter is literal data, never interpolated into query syntax.
 	 */
-	private static function read( array $filters ): array {
+	private static function read( array $filters, bool $allTopics = false ): array {
 		if ( !NativeSemanticApi::available() ) {
 			throw new \RuntimeException( 'SMW unavailable' );
 		}
@@ -155,6 +157,10 @@ final class DebatePortal {
 						throw new \RuntimeException( 'Unsupported debate topic datatype' );
 					}
 				}
+				if ( $allTopics ) {
+					$rows[$key] = array_merge( $rows[$key] ?? [], $topics );
+					continue;
+				}
 				$topic = self::selectTopic( $topics, $filters['topic'], $collator );
 				if ( $topic !== null ) {
 					$rows[$key] = $topic;
@@ -172,6 +178,123 @@ final class DebatePortal {
 			}
 		} while ( $more );
 		return $rows;
+	}
+
+	/** Read complete public membership and native topic projections in one bounded SQL query. */
+	private static function nativeTopics( array $filters, MediaWikiServices $services ): array {
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		$query = $db->newSelectQueryBuilder()
+			->select( [ 'p.page_id', 'p.page_namespace', 'p.page_title', 'p.page_latest',
+				'p.page_touched', 'p.page_is_redirect', 'topic.pp_value' ] )
+			->from( 'page', 'p' )
+			->join( 'revision', 'r', 'r.rev_id = p.page_latest AND r.rev_page = p.page_id' )
+			->leftJoin( 'page_props', 'topic', 'topic.pp_page = p.page_id AND topic.pp_propname = ' .
+				$db->addQuotes( MediaWikiContext::DEBATE_TOPIC_PROPERTY ) )
+			->where( [ 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0 ] )
+			->andWhere( '(r.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
+			->limit( self::MAX_SCAN + 1 )->caller( __METHOD__ );
+		foreach ( $filters['categories'] as $index => $category ) {
+			self::categoryCondition( $category );
+			$alias = 'cl' . $index;
+			$query->join( 'categorylinks', $alias, $alias . '.cl_from = p.page_id' )
+				->andWhere( [ $alias . '.cl_to' => PortalPages::categoryKey( $category ) ] );
+		}
+		$result = $query->fetchResultSet();
+		if ( $result->numRows() > self::MAX_SCAN ) {
+			throw new \RuntimeException( 'Incomplete native portal query' );
+		}
+		$topics = $unknown = [];
+		foreach ( $result as $row ) {
+			$title = Title::newFromRow( $row );
+			if ( !$title || !$permissions->userCan( 'read', $anonymous, $title ) ) {
+				continue;
+			}
+			$key = $title->getDBkey();
+			$value = $row->pp_value;
+			$data = is_string( $value ) ? json_decode( $value, true, 16 ) : null;
+			if ( is_array( $data ) && array_keys( $data ) === [ 'topic' ] &&
+				is_string( $data['topic'] ) ) {
+				$topics[$key] = self::normalizeTopics( [ $data['topic'] ] );
+			} else {
+				$unknown[$key] = $value === null ? 'unindexed' :
+					( $data === [ 'ambiguous' => true ] ? 'ambiguous' :
+						( $data === [ 'unsupported' => true ] ? 'unsupported' : 'invalid' ) );
+			}
+		}
+		return [ 'topics' => $topics, 'unknown' => $unknown ];
+	}
+
+	private static function normalizeTopics( array $topics ): array {
+		$values = array_values( array_unique( array_filter( array_map( 'trim', $topics ),
+			static fn ( string $value ): bool => $value !== '' ) ) );
+		sort( $values, SORT_STRING );
+		return $values;
+	}
+
+	/**
+	 * Read-only deployment audit. Compare complete topic sets, not just the
+	 * first displayed value, so every literal topic filter remains equivalent.
+	 * The ordinary portal continues using SMW until this audit is certified.
+	 * Return only public page names and classifications, never topic text.
+	 */
+	public static function auditNative( array $params = [], int $exampleLimit = 20 ): array {
+		if ( $exampleLimit < 0 || $exampleLimit > 100 ) {
+			throw new \InvalidArgumentException( 'Invalid example limit' );
+		}
+		$services = MediaWikiServices::getInstance();
+		$filters = self::filters( $params, $services->getContentLanguage()->getCode() );
+		$start = hrtime( true );
+		$legacy = self::read( $filters, true );
+		$public = PortalPages::read( $services, array_keys( $legacy ) );
+		$legacy = array_intersect_key( $legacy, $public );
+		$legacyMs = ( hrtime( true ) - $start ) / 1e6;
+		$start = hrtime( true );
+		$native = self::nativeTopics( $filters, $services );
+		$nativeMs = ( hrtime( true ) - $start ) / 1e6;
+		$members = $native['topics'] + $native['unknown'];
+		$counts = [
+			'legacy_only' => 0, 'native_only' => 0, 'unindexed' => 0,
+			'ambiguous' => 0, 'unsupported' => 0, 'invalid' => 0,
+			'topic_mismatch' => 0, 'multiple_legacy_topics' => 0,
+		];
+		$examples = [];
+		$issue = static function ( string $type, string $key ) use ( &$counts, &$examples, $exampleLimit ): void {
+			$counts[$type]++;
+			if ( count( $examples[$type] ?? [] ) < $exampleLimit ) {
+				$examples[$type][] = $key;
+			}
+		};
+		foreach ( array_keys( array_diff_key( $legacy, $members ) ) as $key ) {
+			$issue( 'legacy_only', (string)$key );
+		}
+		foreach ( array_keys( array_diff_key( $members, $legacy ) ) as $key ) {
+			$issue( 'native_only', (string)$key );
+		}
+		foreach ( $native['unknown'] as $key => $reason ) {
+			$issue( $reason, (string)$key );
+		}
+		foreach ( $legacy as $key => $values ) {
+			$values = self::normalizeTopics( $values );
+			if ( count( $values ) > 1 ) {
+				$issue( 'multiple_legacy_topics', (string)$key );
+			}
+			if ( isset( $native['topics'][$key] ) && $values !== $native['topics'][$key] ) {
+				$issue( 'topic_mismatch', (string)$key );
+			}
+		}
+		return [
+			'categories' => $filters['categories'],
+			'legacy_public' => count( $legacy ),
+			'native_public' => count( $members ),
+			'complete_projections' => count( $native['topics'] ),
+			'issues' => $counts,
+			'examples' => $examples,
+			'parity' => array_sum( $counts ) === 0,
+			'legacy_ms' => round( $legacyMs, 3 ),
+			'native_ms' => round( $nativeMs, 3 ),
+		];
 	}
 
 	/** No silent loss of uncategorized topics; exact literal selection when requested. */
