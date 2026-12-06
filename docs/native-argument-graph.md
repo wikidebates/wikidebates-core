@@ -1515,3 +1515,64 @@ is the export/import preparation for measurements on real graph
 topology. It does not yet execute the adaptive traversal or MariaDB
 benchmarks on an exported graph. No production export, install, DDL,
 checkpoint or new LocalSettings parameter is performed by this step.
+
+
+## Actual adapter benchmark of detached observations
+
+All eight workflows for 24fe75c passed. Run 47678964620 confirmed
+round-trip export/import and private-file integrity in both languages
+on both adapters.
+
+The new tests/argumentGraphSnapshotBenchmark.php accepts an absolute
+verified JSONL stream and 1..2000 pairs per stratum (default 2000).
+It uses the existing disposable MW database harness, with SQLite by
+default or the already guarded private MariaDB socket. It imports the
+verified graph-only rows into the measured adapter without fabricating
+core pages or revisions. Original titles, dependencies, resolution
+observations and expiry values remain unchanged. The trial uses an
+explicit artificial checkpoint only in the throwaway measurement
+database to time the actual fenced traversal SQL. No certificate is
+created in the detached SQLite file or the source wiki.
+
+Sample distinct argument endpoint pairs with a fixed seed: uniform,
+large-child (rank an independently sampled maximum 256 nonleaf
+arguments by exhaustive closure size, keep the largest quartile up
+to 64), and known-path (up to 500 positive pairs). These strata may
+overlap and can contain fewer pairs on a small/sparse export. Use
+the imported raw resolved ID edge set as an independent exhaustive
+stack-traversal oracle, including missing endpoint IDs. Compare full
+down/up CTE and adaptive results; every determinate result must
+match the oracle. Unavailable results are counted, never relabeled
+negative. Rotate method order across pairs; report per-stratum
+median/p95/max for all and determinate calls, returned/expanded
+nodes, availability reasons, closure sizes, dependency distribution
+and dangling or wrong-kind occurrences. These are measurements of
+observed rows, not cycle safety, live page coverage, HTTP timing or
+SMW parity. The fixture runs the benchmark as a subprocess in a
+separate disposable database, with actual positive/negative pairs.
+
+A detached maintenance command must not implicitly use incompatible
+active extension code. The export path explicitly loads its own
+graph classes and checks on-disk hashes of the four direct runtime
+dependencies (ArgumentMapProjection, AutoParentLink, TemplateSyntax,
+AnonymousCacheSafety) before opening the export file. The check is
+conservative and does not attest all parser dependencies or loaded
+OPcache bytes. As of the current review, main has a different
+ArgumentMapProjection (missing the staging diagnostic and volatile
+frame handling) and TemplateSyntax (additional escaped table syntax).
+Do NOT run the export assuming an unchanged main checkout suffices.
+First inspect the actual installed revision and file hashes; if
+different, prepare and test a separate CLI-only bootstrap with the
+reviewed parser version. No change to public LocalSettings, checkout
+or registered web extension is authorized by this experiment. Start
+with a limited observation, not an unreviewed full-wiki fresh parse.
+
+Example benchmark invocation on an isolated MW 1.43.12 installation
+with vendor and PDO SQLite (no wiki LocalSettings are loaded):
+
+    MW_INSTALL_PATH=/absolute/isolated/mediawiki php tests/argumentGraphSnapshotBenchmark.php /absolute/private/observations.jsonl 2000
+
+For MariaDB use the same explicitly disposable socket and opt-in
+environment variables as the CI harness. Never point that harness
+at the hosting database. No new runtime configuration or table,
+no activation of the index and no changes to #310.

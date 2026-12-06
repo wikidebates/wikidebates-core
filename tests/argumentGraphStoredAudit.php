@@ -142,6 +142,7 @@ same( 'incomplete-scan', $runFresh( 1 )['status'], 'Fresh partial scan is not a 
 // wiki stays unchanged and no graph checkpoint is created.
 $beforeEpoch = Journal::epoch( $db );
 $commit();
+GraphSnapshot::bindExportCode();
 $path = $temporary . '/detached.jsonl';
 $file = $temporary . '/detached.sqlite';
 $export = GraphSnapshot::export( $path, 0, null, 100000, true, 0 );
@@ -208,7 +209,31 @@ $partial = GraphSnapshot::export( $temporary . '/partial.jsonl', 0, null, 1, tru
 same( false, $partial['summary']['exhausted_bound'], 'Partial range explicitly reported' );
 same( false, GraphSnapshot::loadSqlite( $temporary . '/partial.jsonl', $temporary . '/partial.sqlite' )['exhausted_bound'],
 	'Partial observations can be inspected but remain partial' );
-echo "OK: $language {$db->getType()} detached graph observation export/import, private files, exact edges, no checkpoint and transfer integrity\n";
+// Run the actual detached benchmark in a separate disposable database.
+// No SQL from the benchmark is executed in this source fixture.
+$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphSnapshotBenchmark.php', $path, '2' ],
+	[ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
+check( is_resource( $process ), 'Start isolated benchmark process' );
+fclose( $pipes[0] );
+$output = stream_get_contents( $pipes[1] );
+fclose( $pipes[1] );
+$errors = stream_get_contents( $pipes[2] );
+fclose( $pipes[2] );
+same( 0, proc_close( $process ), 'Detached benchmark child: ' . $errors );
+$measured = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+same( 'measured-observations', $measured['status'], 'Round-trip benchmark actually measured the fixture' );
+same( $db->getType(), $measured['adapter'], 'Measured actual adapter' );
+same( 2, $measured['strata']['uniform']['pairs'], 'Both distinct argument pairs sampled' );
+same( [ 'path' => 1, 'no_path' => 1 ], $measured['strata']['uniform']['oracle'], 'Both known outcomes measured' );
+same( 1, $measured['strata']['known-path']['pairs'], 'Known positive path sampled' );
+foreach ( $measured['strata']['uniform']['methods'] as $name => $metrics ) {
+	same( 2, $metrics['determinate_ms']['n'], "Both outcomes verified for $name" );
+	same( [], $metrics['unavailable'], "Complete tiny fixture for $name" );
+}
+same( false, $measured['coverage_certified'], 'Offline benchmark cannot certify source coverage' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Separate benchmark did not change original wiki' );
+$commit();
+echo "OK: $language {$db->getType()} detached graph observation export/import, private files, exact edges, no checkpoint, transfer integrity and offline benchmark\n";
 
 $batch = static function ( int $id ) use ( $language, $commit ): array {
 	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );

@@ -38,7 +38,6 @@ class AuditArgumentGraph extends Maintenance {
 	public function execute() {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
-		$db = GraphStore::database();
 		if ( $this->hasOption( 'export-candidates' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'verify-stored',
 				'literal-evidence', 'verify-model-contract', 'verify-capture-contract' ] as $conflict ) {
@@ -49,6 +48,17 @@ class AuditArgumentGraph extends Maintenance {
 			if ( !$this->hasOption( 'limit' ) ) {
 				$this->fatalError( '--export-candidates requires explicit --limit.' );
 			}
+			// The command may run from a separate checkout with MW_INSTALL_PATH
+			// pointing at the installed farm. Never load a different graph
+			// implementation silently, or patch the active extension.
+			$file = dirname( __DIR__ ) . '/src/ArgumentGraph/GraphSnapshot.php';
+			if ( !class_exists( GraphSnapshot::class, false ) ) {
+				require_once $file;
+			}
+			if ( ( new ReflectionClass( GraphSnapshot::class ) )->getFileName() !== realpath( $file ) ) {
+				$this->fatalError( 'Graph export cannot mix checkouts.' );
+			}
+			GraphSnapshot::bindExportCode();
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			$report = GraphSnapshot::export( $this->getOption( 'export-candidates' ), $this->number( 'after', 0 ),
 				$this->hasOption( 'through' ) ? $this->number( 'through', 0 ) : null,
@@ -56,6 +66,7 @@ class AuditArgumentGraph extends Maintenance {
 			$this->emit( [ 'event' => 'complete', 'mode' => 'export-candidates' ] + $report );
 			return;
 		}
+		$db = GraphStore::database();
 		$context = $this->hasOption( 'verify-capture-contract' );
 		if ( $context && !$this->hasOption( 'verify-stored' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit',

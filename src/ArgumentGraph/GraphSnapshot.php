@@ -24,6 +24,40 @@ final class GraphSnapshot {
 		'wage_target_revision', 'wage_child', 'wage_resolution', 'wage_trace',
 	];
 
+	/**
+	 * A detached CLI script must use its own graph classes, and must not
+	 * silently combine them with a different installed projection/parser
+	 * contract. Compare the direct runtime dependencies before exporting.
+	 * This is a conservative compatibility check, not an OPcache or
+	 * complete deployment attestation.
+	 */
+	public static function bindExportCode(): void {
+		$root = dirname( __DIR__, 2 );
+		foreach ( [
+			ArgumentMapProjection::class => 'debatephp/src/ArgumentMapProjection.php',
+			AutoParentLink::class => 'src/AutoParentLink.php',
+			\MediaWiki\Extension\Wikidebates\TemplateSyntax::class => 'src/TemplateSyntax.php',
+			\MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::class => 'src/Reading/AnonymousCacheSafety.php',
+		] as $class => $relative ) {
+			$actual = ( new \ReflectionClass( $class ) )->getFileName();
+			$expectedHash = hash_file( 'sha256', "$root/$relative" );
+			if ( !is_string( $actual ) || !is_string( $expectedHash ) ||
+				hash_file( 'sha256', $actual ) !== $expectedHash ) {
+				throw new \RuntimeException( 'Installed runtime differs from export checkout: ' . $class );
+			}
+		}
+		foreach ( [ 'GraphStore', 'GraphCandidate', 'GraphInventory', 'RelationRows' ] as $name ) {
+			$class = __NAMESPACE__ . '\\' . $name;
+			$file = __DIR__ . "/$name.php";
+			if ( !class_exists( $class, false ) ) {
+				require_once $file;
+			}
+			if ( ( new \ReflectionClass( $class ) )->getFileName() !== realpath( $file ) ) {
+				throw new \RuntimeException( 'Graph export cannot mix checkouts: ' . $name );
+			}
+		}
+	}
+
 	/** No overwrite or URL/stream wrappers. Create the private file before writing. */
 	private static function newFile( string $path ) {
 		if ( !str_starts_with( $path, '/' ) || str_contains( $path, "\0" ) ) {
