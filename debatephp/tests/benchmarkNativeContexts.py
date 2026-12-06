@@ -7,6 +7,7 @@ removes only the retired map properties from the historical reference payload;
 all remaining effects are compared exactly. Timings use unmodified renderers.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -26,12 +27,29 @@ def signature(row):
 def compare(before, after, label):
 	if before.keys() != after.keys():
 		raise ValueError(f'{label}: different fixture sets')
+	delta = {}
 	for name in before:
 		if before[name].keys() != after[name].keys() or set(before[name]) != set(MODES):
 			raise ValueError(f'{label}: {name}: different renderer modes')
 		for mode in MODES:
-			if signature(before[name][mode]) != signature(after[name][mode]):
-				raise ValueError(f'{label}: {name}/{mode}: different HTML or effects')
+			old, old_queries = signature(before[name][mode])
+			new, new_queries = signature(after[name][mode])
+			if old_queries != new_queries or old.keys() != new.keys():
+				raise ValueError(f'{label}: {name}/{mode}: changed query trace or fields')
+			changes = {k: [old[k], new[k]] for k in old if old[k] != new[k]}
+			if changes:
+				if not changes.keys() <= {'text', 'variables', 'preprocess'}:
+					raise ValueError(f'{label}: {name}/{mode}: unexpected effect change')
+				delta[name] = changes
+	if delta:
+		# No fuzzy normalization: accept only the complete exact old/new digest
+		# of the reviewed quotation migration, or identical fingerprints.
+		fixture = json.loads((DRIVER.parent / 'fixtures' / 'quotation-typography-contract.json').read_text(encoding='utf-8'))
+		actual = {'cases': len(delta), 'sha256': hashlib.sha256(json.dumps(delta, ensure_ascii=False,
+			sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()}
+		if actual != fixture['benchmark_delta']:
+			raise ValueError(f'{label}: unexpected paired render delta: {actual}')
+		print(f'{label}: exact verified quotation migration ({len(delta)} cases)')
 
 
 def run(root, output, label, context, opcache, repeats, warmup):

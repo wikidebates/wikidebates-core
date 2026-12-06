@@ -179,6 +179,15 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		if row['name'] == 'argument init-today':
 			assert row['source_sha256'] == 'd862360fcd92708b0a9965eaf070393e2a333e2def38c1350dd61fdd84e07702'
 			row['fields']['expiry'] = digest(0)
+	quotation = json.loads(SNAPSHOT.with_name('quotation-typography-contract.json').read_text(encoding='utf-8'))
+	assert quotation['format'] == 1
+	quote_fields = quotation['fullstack_html']
+	assert set(quote_fields) <= {row['name'] for row in expected}
+	for row in expected:
+		if row['name'] in quote_fields:
+			old, new = quote_fields[row['name']]
+			assert row['fields']['html'] == old
+			row['fields']['html'] = new
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got, row in zip(expected, actual, rows, strict=True):
