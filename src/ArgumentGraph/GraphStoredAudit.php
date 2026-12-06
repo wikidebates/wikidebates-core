@@ -47,7 +47,7 @@ final class GraphStoredAudit {
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
-		bool $fresh = false ): array {
+		bool $fresh = false, bool $storage = false ): array {
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -364,6 +364,29 @@ final class GraphStoredAudit {
 				}
 			}
 		}
+		$storageCounts = [];
+		if ( $storage ) {
+			// Verify consulted public inputs including redirects/templates.
+			$users = [];
+			foreach ( $sources as $id => $key ) {
+				$users[$key][$id] = true;
+			}
+			foreach ( [ $dependencies, $targets ] as $relations ) {
+				foreach ( $relations as $id => $observations ) {
+					foreach ( array_keys( $observations ) as $key ) {
+						$users[$key][$id] = true;
+					}
+				}
+			}
+			foreach ( GraphInputEvidence::inspect( $db, $current ) as $key => $status ) {
+				$storageCounts[$status] = ( $storageCounts[$status] ?? 0 ) + 1;
+				if ( $status !== 'agrees' ) {
+					foreach ( array_keys( $users[$key] ?? [] ) as $id ) {
+						$mark( $id, 'storage-' . $status );
+					}
+				}
+			}
+		}
 		$counts = [];
 		foreach ( $issues as $reasons ) {
 			foreach ( array_keys( $reasons ) as $reason ) {
@@ -380,6 +403,7 @@ final class GraphStoredAudit {
 			'redirect_revisions_checked' => count( $destinations ),
 			'fresh' => $freshCounts, 'fresh_unavailable' => $freshUnavailable,
 			'fresh_matched_by_kind' => $freshMatchedKinds,
+			'storage' => $storageCounts,
 		];
 	}
 
@@ -427,6 +451,13 @@ final class GraphStoredAudit {
 		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$dirtyStart = self::hasPending( $db );
+		$modelStorage = [];
+		if ( $context ) {
+			// Check all six model definitions, including unused models.
+			$inputs = array_map( static fn ( array $model ): array =>
+				[ 'status' => 'public', 'identity' => $model['identity'] ], $modelContract['models'] );
+			$modelStorage = array_count_values( GraphInputEvidence::inspect( $db, $inputs ) );
+		}
 		$through = (int)$db->newSelectQueryBuilder()->select( 'MAX(wagp_page)' )->from( GraphStore::PAGES )
 			->caller( __METHOD__ )->fetchField();
 		$commit();
@@ -435,7 +466,7 @@ final class GraphStoredAudit {
 			'sources' => 0, 'edges' => 0, 'issue_sources' => 0, 'issues' => [],
 			'min_valid_until' => null, 'title_lookups' => 0, 'literal' => [],
 			'literal_unwitnessed_by_kind' => [], 'redirect_revisions_checked' => 0,
-			'fresh' => [], 'fresh_unavailable' => [], 'fresh_matched_by_kind' => [],
+			'fresh' => [], 'fresh_unavailable' => [], 'fresh_matched_by_kind' => [], 'storage' => [],
 		];
 		while ( $after < $through && $totals['sources'] < $limit ) {
 			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
@@ -447,7 +478,7 @@ final class GraphStoredAudit {
 				$commit();
 				break;
 			}
-			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh );
+			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh, $context );
 			$after = end( $ids );
 			foreach ( [ 'sources', 'edges', 'issue_sources' ] as $key ) {
 				$totals[$key] += $result[$key];
@@ -460,7 +491,7 @@ final class GraphStoredAudit {
 				$totals['literal_unwitnessed_by_kind'][$kind] =
 					( $totals['literal_unwitnessed_by_kind'][$kind] ?? 0 ) + $count;
 			}
-			foreach ( [ 'fresh', 'fresh_unavailable', 'fresh_matched_by_kind' ] as $field ) {
+			foreach ( [ 'fresh', 'fresh_unavailable', 'fresh_matched_by_kind', 'storage' ] as $field ) {
 				foreach ( $result[$field] ?? [] as $reason => $count ) {
 					$totals[$field][$reason] = ( $totals[$field][$reason] ?? 0 ) + $count;
 				}
@@ -518,7 +549,8 @@ final class GraphStoredAudit {
 			!$stable => 'journal-not-stable',
 			!$modelStable => 'model-contract-changed',
 			!$contextStable => 'context-changed',
-			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) => 'discrepancies',
+			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) ||
+				( $context && ( $modelStorage['agrees'] ?? 0 ) !== count( $modelContract['models'] ) ) => 'discrepancies',
 			default => 'observations-match',
 		};
 		ksort( $totals['issues'], SORT_STRING );
@@ -536,6 +568,7 @@ final class GraphStoredAudit {
 			'literal_enabled' => $literal, 'model_contract_stable' => $modelStable,
 			'fresh_enabled' => $fresh, 'fresh_sources_without_agreement' => $freshMissing,
 			'context_enabled' => $context, 'context_stable' => $contextStable,
+			'storage_enabled' => $context, 'model_storage' => $modelStorage,
 			'context_start' => $contextStart, 'context_end' => $contextEnd,
 			'model_contract_sha256' => $literal ? hash( 'sha256', serialize( $modelContract ) ) : null,
 			// A clean observations audit can still have unknown source

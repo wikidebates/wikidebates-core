@@ -15,6 +15,8 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInputEvidence;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
@@ -574,6 +576,105 @@ $save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
 $stage( $parentId );
 $clean();
 
+// Check actual local storage, including public transclusions and
+// redirect hops. These exceptional mutations affect only the disposable
+// DB, before installing the capture contract below.
+$storageBatch = static function () use ( $parentId, $language, $commit ): array {
+	$result = GraphStoredAudit::inspectBatch( [ $parentId ], $language, time(), false, false, true );
+	$commit();
+	return $result;
+};
+$storage = $storageBatch();
+same( 'observations-match', $storage['status'], 'Current stored public inputs match actual local content' );
+check( ( $storage['storage']['agrees'] ?? 0 ) >= 4, 'Source, target, redirect and dependency inputs checked' );
+same( [ 'agrees' ], array_keys( $storage['storage'] ), 'No unsupported storage in the fixture' );
+
+$input = AnonymousCacheSafety::forTitles( [ 'parent' => $parent, 'alias' => $alias,
+	'model' => $template, 'missing' => Title::newFromText( 'WD input absent' ) ] );
+$commit();
+same( [ 'parent' => 'agrees', 'alias' => 'agrees', 'model' => 'agrees' ],
+	GraphInputEvidence::inspect( $db, $input ), 'Missing input does not trigger a blob query' );
+$commit();
+$revisionId = $input['parent']['identity']['revisionId'];
+$slotRow = static function ( int $revisionId ) use ( $db, $commit ): object {
+	$row = $db->newSelectQueryBuilder()->select( [
+		'r.rev_id', 'r.rev_page', 's.slot_content_id', 's.slot_origin',
+		'c.content_address', 'c.content_size', 'c.content_sha1',
+	] )->from( 'revision', 'r' )->join( 'slots', 's', 's.slot_revision_id=r.rev_id' )
+		->join( 'content', 'c', 'c.content_id=s.slot_content_id' )
+		->where( [ 'r.rev_id' => $revisionId ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	check( $row !== false, 'Fixture current slot' );
+	return $row;
+};
+$blobRow = static function ( object $slot ) use ( $db, $commit ): object {
+	check( preg_match( '/^tt:([1-9][0-9]*)$/D', $slot->content_address, $match ) === 1,
+		'Fixture uses local text storage' );
+	$row = $db->newSelectQueryBuilder()->select( '*' )->from( 'text' )
+		->where( [ 'old_id' => (int)$match[1] ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	check( $row !== false, 'Actual local blob row' );
+	return $row;
+};
+$slot = $slotRow( $revisionId );
+$blob = $blobRow( $slot );
+$record = $services->getRevisionLookup()->getRevisionById( $revisionId, IDBAccessObject::READ_LATEST );
+$originalText = $record->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC )->getText();
+$commit();
+$blobWhere = [ 'old_id' => (int)$blob->old_id ];
+$restoreBlob = static function ( object $row ) use ( $update, $db ): void {
+	$update( 'text', [
+		'old_text' => $db->encodeBlob( $row->old_text ), 'old_flags' => $row->old_flags,
+	], [ 'old_id' => (int)$row->old_id ] );
+};
+$badText = 'X' . substr( $originalText, 1 );
+check( $badText !== $originalText && strlen( $badText ) === strlen( $originalText ), 'Same-length corruption fixture' );
+try {
+	$update( 'text', [ 'old_text' => $db->encodeBlob( $badText ), 'old_flags' => 'utf-8' ], $blobWhere );
+	$bad = $storageBatch();
+	same( 'discrepancies', $bad['status'], 'Raw storage change without revision change is detected' );
+	same( 1, $bad['issues']['storage-content-digest-mismatch'] ?? 0, 'Actual content digest differs' );
+	same( $input['parent'], AnonymousCacheSafety::forTitles( [ 'parent' => $parent ] )['parent'],
+		'Source identity alone did not reveal the mutation' );
+	$commit();
+
+	$update( 'text', [ 'old_flags' => 'external,utf-8' ], $blobWhere );
+	same( 1, $storageBatch()['issues']['storage-unsupported-blob-flags'] ?? 0, 'Unsupported flags are not agreement' );
+
+	$update( 'text', [ 'old_text' => $db->encodeBlob( gzdeflate( $originalText ) ),
+		'old_flags' => 'utf-8,gzip' ], $blobWhere );
+	same( 'observations-match', $storageBatch()['status'], 'MW compressed local bytes are decoded exactly' );
+} finally {
+	$restoreBlob( $blob );
+}
+$clean();
+
+// Retain a real old RevisionRecord and test the comparison boundary.
+// This injects a stale-record witness; it does not claim that the
+// fixture cache actually returned stale data.
+$compareRecord = new ReflectionMethod( GraphInputEvidence::class, 'compareRecord' );
+same( 'agrees', $compareRecord->invoke( null, $record, $slot, $originalText ), 'Real retained revision matches original SQL slot' );
+$changedSlot = clone $slot;
+$changedSlot->content_sha1 = SlotRecord::base36Sha1( $badText );
+same( 'slot-service-mismatch', $compareRecord->invoke( null, $record, $changedSlot, $badText ),
+	'Stale materialized revision disagrees with coherently rewritten slot metadata' );
+same( 'content-service-mismatch', $compareRecord->invoke( null, $record, $slot, $badText ),
+	'Identical slot metadata cannot substitute for checking materialized bytes' );
+
+// A transcluded model, not just a source, can have corrupt storage.
+$modelSlot = $slotRow( $input['model']['identity']['revisionId'] );
+$modelBlob = $blobRow( $modelSlot );
+try {
+	$update( 'text', [ 'old_text' => $db->encodeBlob( 'Corrupted model bytes' ), 'old_flags' => 'utf-8' ],
+		[ 'old_id' => (int)$modelBlob->old_id ] );
+	same( 1, $storageBatch()['issues']['storage-content-digest-mismatch'] ?? 0,
+		'Corrupt transclusion marks the source that consulted it' );
+} finally {
+	$restoreBlob( $modelBlob );
+}
+same( 'observations-match', $storageBatch()['status'], 'Restored fixture storage matches again' );
+echo "OK: $language {$db->getType()} independent local slot/blob witness, source and model corruption, gzip, unsupported flags and stale materialized revision\n";
+
 // Observe actual runtime metadata in both adapters. Changing a
 // parser setting without any page or graph write must change its digest.
 $runtime = GraphValidationContext::runtime();
@@ -620,6 +721,9 @@ if ( $db->getType() === 'mysql' ) {
 	same( 21, $bound['context_start']['capture']['matched_triggers'], 'Actual capture definitions included' );
 	same( false, $bound['coverage_certified'], 'Complete evidence observation is still not authority' );
 	same( 'locked', $bound['final_boundary'], 'Final structural and context observations behind current journal locks' );
+	same( true, $bound['storage_enabled'], 'Context-bound audit checks local storage' );
+	same( [ 'agrees' => 6 ], $bound['model_storage'], 'All six models independently checked even if unused' );
+	same( [ 'agrees' ], array_keys( $bound['storage'] ), 'All observed public inputs match SQL storage' );
 	check( $bound['final_boundary_ms'] >= 0, 'Final lock interval measured separately' );
 	same( 0, $db->trxLevel(), 'Final audit has released all its locks before returning' );
 	same( false, Journal::matchesFence( $db, hash( 'sha256', 'no audit checkpoint' ), time() ),

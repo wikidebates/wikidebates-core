@@ -2146,3 +2146,55 @@ observation. A later publication would have to remain inside the
 same verified transaction, under an independently established
 complete input/capture contract, rather than importing a report.
 No automatic installation, production changes, or #310 edits.
+
+
+## Immutable input storage witness (context-bound audit only)
+
+Run 47690565372 for 5767300 succeeded. Both actual-adapter
+final-boundary fixtures blocked new ordinary and global journal
+keys in both snapshot-isolation modes (eight probes), including
+late source and graph-writer rejection. The small fixture final
+interval was 9.452 ms FR / 8.660 ms EN; no extrapolation to
+production inventory size or complete page-save latency.
+
+A private parser bypasses ParserCache, not revision/slot/blob
+caches. After an in-place immutable-input mutation, a global
+dirty token alone does not prove that a later full audit reads
+current bytes. GraphInputEvidence independently reads current
+revision/slot/content metadata and the local text row on primary
+for observed public source, dependency and target identities,
+including actual redirect hops. Deduplicate revisions within
+each batch. Require one main wikitext slot, tt: local address,
+supported UTF-8 flags, exact decoded size and MW base36 content
+SHA1. Compare the MW revision service against the same actual
+slot metadata and decoded text. Bound transfer and inflation
+to 4 MiB per blob and 1,000 distinct input revisions per batch.
+Unsupported encodings, external/object stores, other models or
+slots, absent rows and budgets do not count as agreement.
+No raw blob, revision ID or title in aggregate storage counts.
+No direct external-store fetch, purge or storage mutation in
+the witness. SQL/storage errors must propagate.
+
+The existing context-bound audit includes this check outside
+its final locking interval, plus all six model definitions even
+when unused. Failed input witnesses mark affected sources;
+incomplete model storage prevents observations-match. Ordinary
+diagnostic audits, repair and public rendering remain unchanged.
+No new CLI switch, table or trigger. Counts are per-batch
+observations, not a globally unique revision inventory.
+
+Actual SQLite and MariaDB fixtures test clean inputs, same-length
+raw source corruption with unchanged revision identity, compressed
+local bytes, unsupported flags, corrupted transclusion and the
+comparison boundary against a deliberately retained real revision.
+This is a stale-record injection, not proof of stale hosting cache.
+Verify context audit checks all six models. CI pending.
+
+This is not proof of all dynamic parser dependencies or that
+every template-cache path and arbitrary parser hook actually
+used the checked bytes. Runtime/configuration/DDL exclusion,
+external inputs, nonliteral sources, permissions, broad fanout
+and final publication remain separate obligations. Still no
+coverage certificate, installation, activation or #310 change.
+Actual hosting storage representations must be observed before
+assuming that this restricted witness covers them.

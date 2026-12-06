@@ -23,7 +23,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache. Explicit --limit required (<= 500 for inventory, <= 100000 for --verify-stored). Does not bypass immutable-content caches or certify coverage.' );
 		$this->addOption( 'export-candidates', 'Write private public-candidate observations to a NEW absolute JSONL path; explicit --limit <= 100000. No graph tables needed. Contains titles and dependencies.', false, true );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
-		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored requires --fresh-projection and --literal-evidence; never certifies coverage.' );
+		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored also check local immutable input storage; requires --fresh-projection and --literal-evidence; never certifies coverage.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
