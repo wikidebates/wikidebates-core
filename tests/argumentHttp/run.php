@@ -334,11 +334,12 @@ try {
 		}
 		$source = revision( 'WD HTTP cycle lock source', $editor );
 		$linked = $cycleEdit( 'WD HTTP cycle lock source',
-			'{{Argument|justifications={{Justification|page=WD HTTP cycle lock target}}}}', $source['revid'] );
+			'{{Argument|justifications={{Justification|page=WD HTTP cycle lock target}}' .
+			'{{Justification|page=WD HTTP cycle lock missing}}}}', $source['revid'] );
 		ensure( ( $linked['edit']['result'] ?? '' ) === 'Success',
 			'The safe real MariaDB graph edit succeeds: ' . json_encode( $linked ) );
 		$probe = json_decode( file_get_contents( $root . '/graph-lock-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
-		ensure( $probe === [ 'target' => 'locked', 'control' => 'available', 'native_transaction' => true ],
+		ensure( $probe === [ 'target' => 'locked', 'control' => 'available', 'missing' => 'locked', 'native_transaction' => true ],
 			'Consulted row remains locked through revision insertion, unrelated row does not: ' . json_encode( $probe ) );
 		$connection = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
 			'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
@@ -349,6 +350,11 @@ try {
 		} finally {
 			$connection->rollBack();
 		}
+		ensure( revision( 'WD HTTP cycle lock missing', $editor ) === null,
+			'The rolled-back missing-key probe creates no wiki page' );
+		$created = $cycleEdit( 'WD HTTP cycle lock missing', '{{Argument}}' );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Missing title can be created normally after the source commit' );
 		echo "OK: independent MariaDB lock probe at native save and after commit ($lang)\n";
 		require __DIR__ . '/cycleRace.php';
 	}
