@@ -23,9 +23,20 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class GraphSyntaxInventory {
 	private const MAX_BYTES = 1048576;
 
-	/** Detached CLI may use only the same reviewed runtime dependencies. */
-	public static function bind(): void {
+	// Reviewed installed-main variants, for THIS lexical diagnostic only.
+	// TemplateSyntax adds the escaped table-opener fix; ArgumentMapProjection
+	// differs only in the private parse / output inspection paths we do not
+	// call. The compact() contract used by GraphLiteralEvidence is unchanged.
+	// Unknown versions still refuse; no other witness inherits this exception.
+	private const REVIEWED_VARIANTS = [
+		'src/TemplateSyntax.php' => 'c102f89c0c0631e68b4c2f117ca80135618124fceb636bdb2b3d84f756e3156f',
+		'debatephp/src/ArgumentMapProjection.php' => '1f59f4b142f18def7ffc999fd1c693386d0f3f6567b8b70592726b5b99611f8b',
+	];
+
+	/** Detached CLI may use only the same or explicitly reviewed dependencies. */
+	public static function bind(): array {
 		$root = dirname( __DIR__, 2 );
+		$observed = [];
 		foreach ( [
 			AutoParentLink::class => 'src/AutoParentLink.php',
 			TemplateSyntax::class => 'src/TemplateSyntax.php',
@@ -35,9 +46,12 @@ final class GraphSyntaxInventory {
 		] as $class => $relative ) {
 			$actual = ( new \ReflectionClass( $class ) )->getFileName();
 			$hash = hash_file( 'sha256', "$root/$relative" );
-			if ( !is_string( $actual ) || !is_string( $hash ) || hash_file( 'sha256', $actual ) !== $hash ) {
+			$actualHash = is_string( $actual ) ? hash_file( 'sha256', $actual ) : false;
+			$variant = self::sourceVariant( $relative, $hash, $actualHash );
+			if ( $variant === null ) {
 				throw new \RuntimeException( 'Installed runtime differs from inventory checkout: ' . $class );
 			}
+			$observed[$relative] = [ 'variant' => $variant, 'sha256' => $actualHash ];
 		}
 		$file = __DIR__ . '/GraphLiteralEvidence.php';
 		if ( !class_exists( GraphLiteralEvidence::class, false ) ) {
@@ -46,6 +60,17 @@ final class GraphSyntaxInventory {
 		if ( ( new \ReflectionClass( GraphLiteralEvidence::class ) )->getFileName() !== realpath( $file ) ) {
 			throw new \RuntimeException( 'Syntax inventory cannot mix checkouts' );
 		}
+		return $observed;
+	}
+
+	private static function sourceVariant( string $relative, string|false $expected, string|false $actual ): ?string {
+		if ( !is_string( $actual ) || !is_string( $expected ) ) {
+			return null;
+		}
+		if ( $actual === $expected ) {
+			return 'checkout';
+		}
+		return ( self::REVIEWED_VARIANTS[$relative] ?? null ) === $actual ? 'reviewed-main' : null;
 	}
 
 	/**

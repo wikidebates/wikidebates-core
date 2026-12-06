@@ -57,14 +57,14 @@ class AuditArgumentGraph extends Maintenance {
 			if ( ( new ReflectionClass( GraphSyntaxInventory::class ) )->getFileName() !== realpath( $file ) ) {
 				$this->fatalError( 'Syntax inventory cannot mix checkouts.' );
 			}
-			GraphSyntaxInventory::bind();
+			$runtimeSources = GraphSyntaxInventory::bind();
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			$result = GraphSyntaxInventory::run( $language, $this->number( 'after', 0 ),
 				$this->hasOption( 'through' ) ? $this->number( 'through', 0 ) : null,
 				$this->number( 'limit', 0 ), $this->number( 'pause-ms', 250 ), function ( array $report ): void {
 					$this->emit( [ 'event' => 'progress', 'mode' => 'inventory-syntax' ] + $report );
 				} );
-			$this->emit( [ 'event' => 'complete', 'mode' => 'inventory-syntax' ] + $result );
+			$this->emit( [ 'event' => 'complete', 'mode' => 'inventory-syntax', 'runtime_sources' => $runtimeSources ] + $result );
 			return;
 		}
 		if ( $this->hasOption( 'export-candidates' ) ) {

@@ -104,3 +104,21 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	same( 'invalid-utf8', $inspect( "\xFF" )['status'], 'Invalid UTF-8 refused' );
 }
 echo "OK: bilingual lexical scope inventory, localized aliases, unknown syntax, limits and no raw text\n";
+
+$runtime = GraphSyntaxInventory::bind();
+same( 5, count( $runtime ), 'All direct diagnostic runtime sources identified' );
+same( [ 'checkout' ], array_values( array_unique( array_column( $runtime, 'variant' ) ) ),
+	'Standalone fixture uses its own exact source files' );
+foreach ( $runtime as $source ) {
+	check( preg_match( '/\A[0-9a-f]{64}\z/D', $source['sha256'] ) === 1, 'Actual runtime file digest recorded' );
+}
+$variant = new ReflectionMethod( GraphSyntaxInventory::class, 'sourceVariant' );
+$hash = str_repeat( 'a', 64 );
+$reviewed = 'c102f89c0c0631e68b4c2f117ca80135618124fceb636bdb2b3d84f756e3156f';
+same( 'checkout', $variant->invoke( null, 'src/TemplateSyntax.php', $hash, $hash ), 'Exact checkout accepted' );
+same( 'reviewed-main', $variant->invoke( null, 'src/TemplateSyntax.php', $hash, $reviewed ), 'Reviewed table-opener fix accepted' );
+same( null, $variant->invoke( null, 'src/AutoParentLink.php', $hash, $reviewed ), 'Reviewed digest is path-specific' );
+same( null, $variant->invoke( null, 'src/TemplateSyntax.php', $hash, str_repeat( 'b', 64 ) ), 'Unknown variant refused' );
+same( null, $variant->invoke( null, 'src/TemplateSyntax.php', false, $reviewed ), 'Missing checkout file refused' );
+same( null, $variant->invoke( null, 'src/TemplateSyntax.php', $hash, false ), 'Unreadable installed file refused' );
+echo "OK: exact diagnostic source binding, path-specific reviewed variant and unknown version refusal\n";

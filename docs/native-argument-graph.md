@@ -2293,3 +2293,24 @@ verification mode, creates no graph tables and changes no configuration.
 The detached command rejects a mismatched direct runtime source
 contract. CI tests pending; real FR/EN inventory not yet collected.
 No merge/deployment or change to #310.
+
+
+### Detached inventory against the installed main extension
+
+The first lexical inventory commit d4953ce passed the native graph
+workflow (47692884033). The follow-up e249868 adds real localized
+registry assertions; its remaining CI was pending at this observation.
+
+Compared with the draft, current main has the escaped table opener
+fix in TemplateSyntax (blob 35b5181d7d49a48ee045d9cda19e0ed6aef17f9a)
+and does not have the private projection volatility/output-inspection
+changes in ArgumentMapProjection (blob 69a33fea0fe00350d6c2140a79bd1af359d574a7).
+Those are the only differences in these two files; compact() is
+identical. Permit the exact reviewed SHA-256 values for these two
+files only in the standalone lexical inventory. All other direct
+runtime files must still match, and unknown bytes fail closed.
+Report actual source digests and accepted variants in the CLI
+aggregate. Do not relax GraphSnapshot, context validation, staged
+evidence or any future certificate contract. This is diagnostic
+compatibility, not a deployment attestation or proof of parser
+semantics. The real hosting versions still need to be observed.
