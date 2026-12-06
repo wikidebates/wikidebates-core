@@ -14,6 +14,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -138,6 +139,46 @@ $commit();
 same( 'matching-candidate', GraphStore::inspectPage( $id, false, false, true )['storage_before'],
 	'Fresh independent observation agrees after explicit repair' );
 same( 0, GraphStore::inspectPage( $id )['edges'], 'Fresh repair leaves wrong shared cache intact too' );
+$cache->deleteOptionsKey( $page );
+$commit();
+
+// The limit diagnostic preserves the refusal rule. Exercise the exact
+// report-shape boundary, including the no-call requirement for all reports.
+$limits = new ReflectionMethod( GraphCandidate::class, 'parserLimitIssues' );
+$keys = [
+	'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
+	'limitreport-templateargumentsize', 'limitreport-expansiondepth',
+	'limitreport-expensivefunctioncount',
+];
+$normalLimits = array_fill_keys( $keys, [ 0, 100 ] );
+same( [], $limits->invoke( null, $normalLimits, true ), 'All observed counters below limits' );
+same( [], $limits->invoke( null, [], false ), 'Positive cache observation need not have all reports' );
+same( array_fill_keys( $keys, 'missing-report' ), $limits->invoke( null, [], true ),
+	'Negative observation needs complete reports' );
+same( [], $limits->invoke( null, array_fill_keys( $keys, [ 0, 0 ] ), true ), 'Zero use at zero limit unchanged' );
+same( array_combine( $keys, [ 'at-limit', 'over-limit', 'malformed-report', 'negative-counter', 'positive-use-with-zero-limit' ] ),
+	$limits->invoke( null, array_combine( $keys, [ [ 100, 100 ], [ 101, 100 ], 'bad', [ -1, 100 ], [ 1, 0 ] ] ), true ),
+	'Every failing counter has its own fixed diagnostic code' );
+
+// Propagate the diagnosis through the actual cached observation and
+// detached exporter. A deliberately exhausted output is still refused.
+$limitOptions = ParserOptions::newFromAnon();
+$limitOptions->setRenderReason( 'wikidebates-argument-map' );
+$limitedOutput = ArgumentMapProjection::parse( $source, $subject, $revision->getId(), $limitOptions );
+$limitedOutput->setLimitReportData( 'limitreport-expensivefunctioncount', [ 1, 1 ] );
+$cache->save( $limitedOutput, $page, $limitOptions );
+$commit();
+$prepared = GraphStore::preparePage( $id );
+same( 'parser-limit', $prepared['status'], 'Exhausted output still refused' );
+same( null, $prepared['candidate'], 'No partial projection staged' );
+same( [ 'limitreport-expensivefunctioncount' => 'at-limit' ], $prepared['parser_limit_issues'],
+	'Exact failing metric propagated' );
+$commit();
+$limitsReport = GraphSnapshot::export( $temporary . '/limit-report.jsonl', $id - 1, $id, 1, false, 0 );
+same( [ 'parser-limit' => 1 ], $limitsReport['summary']['status'], 'Aggregate rejection count' );
+same( [ 'limitreport-expensivefunctioncount' => [ 'at-limit' => 1 ] ], $limitsReport['summary']['parser_limits'],
+	'Aggregate limit reason without raw report data' );
+same( 0, $limitsReport['summary']['exported'], 'No rejected source record' );
 $cache->deleteOptionsKey( $page );
 $commit();
 

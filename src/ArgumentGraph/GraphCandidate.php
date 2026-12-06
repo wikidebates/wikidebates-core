@@ -207,8 +207,9 @@ final class GraphCandidate {
 		// A parser stopped by a resource limit may have produced just one
 		// native call even though further calls exist. Do not stage that
 		// partial observation. Keep this conservative for both origins.
-		if ( !self::withinParserLimits( $output, $negative ) ) {
-			return [ 'status' => 'parser-limit' ] + $observed;
+		$limitIssues = self::parserLimitIssues( $output->getLimitReportData(), $negative );
+		if ( $limitIssues ) {
+			return [ 'status' => 'parser-limit', 'parser_limit_issues' => $limitIssues ] + $observed;
 		}
 
 		// Track the identity of every transclusion, including missing templates.
@@ -251,29 +252,37 @@ final class GraphCandidate {
 		return [ 'status' => $negative ? self::NO_CALL_STATUS : 'candidate', 'candidate' => $candidate ] + $observed;
 	}
 
-	/** Reject exhausted core expansion limits, not ordinary article warnings. */
-	private static function withinParserLimits( ParserOutput $output, bool $requireReports = false ): bool {
-		$data = $output->getLimitReportData();
+	/**
+	 * Preserve the conservative acceptance rule, but distinguish which
+	 * report caused rejection. Return fixed reason codes, never raw report
+	 * data, page names, template expansion text or arbitrary warning strings.
+	 */
+	private static function parserLimitIssues( array $data, bool $requireReports = false ): array {
+		$issues = [];
 		foreach ( [
 			'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
 			'limitreport-templateargumentsize', 'limitreport-expansiondepth',
 			'limitreport-expensivefunctioncount',
 		] as $key ) {
-			if ( $requireReports && !isset( $data[$key] ) ) {
-				return false;
-			}
-			if ( isset( $data[$key] ) ) {
-				$pair = $data[$key];
-				if ( !is_array( $pair ) || count( $pair ) !== 2 ||
-					!is_numeric( $pair[0] ?? null ) || !is_numeric( $pair[1] ?? null ) ||
-					$pair[1] < 0 || $pair[0] < 0 ||
-					( $pair[1] > 0 && $pair[0] >= $pair[1] ) ||
-					( $pair[1] == 0 && $pair[0] > 0 ) ) {
-					return false;
+			if ( !isset( $data[$key] ) ) {
+				if ( $requireReports ) {
+					$issues[$key] = 'missing-report';
 				}
+				continue;
+			}
+			$pair = $data[$key];
+			if ( !is_array( $pair ) || count( $pair ) !== 2 ||
+				!is_numeric( $pair[0] ?? null ) || !is_numeric( $pair[1] ?? null ) ) {
+				$issues[$key] = 'malformed-report';
+			} elseif ( $pair[1] < 0 || $pair[0] < 0 ) {
+				$issues[$key] = 'negative-counter';
+			} elseif ( $pair[1] > 0 && $pair[0] >= $pair[1] ) {
+				$issues[$key] = $pair[0] == $pair[1] ? 'at-limit' : 'over-limit';
+			} elseif ( $pair[1] == 0 && $pair[0] > 0 ) {
+				$issues[$key] = 'positive-use-with-zero-limit';
 			}
 		}
-		return true;
+		return $issues;
 	}
 
 	/** Source/dependency fence. Not a global coverage fence. */

@@ -124,6 +124,7 @@ final class GraphSnapshot {
 		$totals = [
 			'scanned' => 0, 'exported' => 0, 'edges' => 0, 'dependencies' => 0,
 			'status' => [], 'origin' => [], 'min_valid_until' => null,
+			'parser_limits' => [],
 		];
 		try {
 			self::writeLine( $file, $header, $hash );
@@ -151,6 +152,9 @@ final class GraphSnapshot {
 					}
 					// Excluded and unavailable sources have aggregate counts
 					// only. No hidden source name, identity or text is exported.
+					foreach ( $prepared['parser_limit_issues'] ?? [] as $metric => $reason ) {
+						$totals['parser_limits'][$metric][$reason] = ( $totals['parser_limits'][$metric][$reason] ?? 0 ) + 1;
+					}
 					$totals['status'][$status] = ( $totals['status'][$status] ?? 0 ) + 1;
 					$totals['origin'][$origin] = ( $totals['origin'][$origin] ?? 0 ) + 1;
 					$totals['scanned']++;

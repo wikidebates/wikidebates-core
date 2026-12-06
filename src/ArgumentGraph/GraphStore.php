@@ -181,7 +181,8 @@ final class GraphStore {
 				$candidate = null;
 			}
 		}
-		return [ 'id' => $id, 'status' => $status, 'origin' => $origin, 'candidate' => $candidate ];
+		return [ 'id' => $id, 'status' => $status, 'origin' => $origin, 'candidate' => $candidate ] +
+			( $status === 'parser-limit' ? [ 'parser_limit_issues' => $inspection['parser_limit_issues'] ] : [] );
 	}
 
 	/** A prepared exclusion is only actionable after the existing locked recheck. */

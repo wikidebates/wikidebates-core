@@ -1576,3 +1576,54 @@ For MariaDB use the same explicitly disposable socket and opt-in
 environment variables as the CI harness. Never point that harness
 at the hosting database. No new runtime configuration or table,
 no activation of the index and no changes to #310.
+
+
+## First real-data observations and parser-limit diagnosis
+
+All eight workflows for 7ec29a3 passed, including the actual adapter
+benchmark round-trip in run 47679840119. The private overlay on the
+hosting server kept installed commit 1946aff plus the graph diff;
+it did not replace the live checkout or install SQL capture.
+
+The cache-only inventory on 2026-12-06 exhausted its bounded ranges:
+FR 29,207 scanned, 4,889 redirects, 17,088 candidates / 24,318
+nonredirect pages (70.27%), 21,533 occurrences, 40,962 dependency
+observations; EN 8,655 scanned, 409 redirects, 8,079 candidates /
+8,246 nonredirect pages (97.97%), 9,410 occurrences, 19,265 dependency
+observations. Duration 145/56 seconds. 7,230/167 nonredirect pages
+were unavailable. All four stream hashes and all 25,329 ordered
+edge digests matched. 45/50 distinct dependency names, with no
+conflicting recorded dependency identities within either cache
+export. Of 21,435/9,337 resolved occurrences, 4,549/176 terminate at
+3,786/141 distinct IDs with no exported state. Do not treat these
+missing states as isolated pages or reverse lookup absence as
+a complete result. The observed graph is not exhaustive.
+
+On the first 100 pages of each wiki, 83/71 cache candidates and
+86/76 fresh candidates were observed. On all 154 common pages,
+all state fields except expiry and every ordered edge and
+dependency were identical. Fresh mode recovered 3/5 additional
+pages and 14/19 additional occurrences, but refused 5/4 pages
+with parser-limit. No negative no-call state was exported from
+these samples. The sample does not prove literal equivalence
+on the entire wiki. The FR minimum cached expiry was 2026-12-07
+00:00:01 UTC (101 states expiring within one day of export).
+
+Do not relax the parser resource guard on the strength of the
+aggregate refusal. GraphCandidate now returns fixed diagnostic
+codes for the same existing rejection rule, distinguishing missing
+or malformed report, negative counter, positive use with zero
+limit, at or over a positive limit. GraphStore forwards those
+codes on unavailable preparation and GraphSnapshot aggregates
+counts in an optional parser_limits footer field. Multiple metrics
+can fail on one page. No titles or raw report content added and
+no change to candidate acceptance, parser budgets, or graph schema.
+The existing cold projection tests exercise every report condition
+and an injected exhausted ParserCache entry through the actual
+export, confirming that it is still refused with zero source rows.
+
+Next collect a fresh bounded inventory and investigate any actual
+limit refusals. The cache-only graphs are useful observations but
+incomplete benchmarks; no certification, installation, public
+reader, or #310 change. The hosting PDOException did not invalidate
+the streams; the standalone loader is not required on that host.
