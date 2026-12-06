@@ -67,7 +67,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     });
     if(hosted){
         reset.classList.add('cdx-button--action-destructive','cdx-button--weight-quiet');
-        panel.append(title,body,actions);
+        panel.append(body,actions);
     }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
     const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
     if(personal){
@@ -98,6 +98,13 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted)reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
+    function focusPageHeading(heading,focus){
+        if(!hosted){if(focus)heading.focus();return;}
+        // Reset only the reading surface, not the underlying debate.
+        if(focus)heading.focus({preventScroll:true});
+        const scroller=host.closest('#wk-reading-content');
+        if(scroller)scroller.scrollTop=0;
+    }
     function render(focus=false){
         view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
@@ -106,12 +113,26 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
         if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';}
         const argumentTitle=el(hosted?'h2':'h4');
-        if(hosted){sideClass(argumentTitle,a.side);argumentTitle.classList.add('wk-assessment-argument-title');}
-        argumentTitle.textContent=a.label;
-        body.append(argumentTitle);
+        if(hosted){
+            argumentTitle.className='wk-assessment-argument-title';
+            argumentTitle.tabIndex=-1;
+            // Keep the wiki's actual argument pictogram, but do not inherit
+            // heading-specific icon indentation a second time.
+            const icon=sideClass(el('span'),a.side);
+            icon.classList.add('wk-assessment-argument-icon');icon.setAttribute('aria-hidden','true');
+            const label=el('span',a.label);label.className='wk-assessment-argument-label';
+            argumentTitle.append(icon,label);
+            body.prepend(argumentTitle,title);
+        }else{
+            argumentTitle.textContent=a.label;
+            body.append(argumentTitle);
+        }
         let loaded=!a.page;
         const fragmentHost=el('div');
-        if(a.page)body.append(fragmentHost);
+        if(a.page){
+            if(hosted)fragmentHost.className='wk-assessment-fragment';
+            body.append(fragmentHost);
+        }
         else body.append(el('p',a.summary));
         for(const kind of a.page?[]:['justifications','objections']){
             if(!a[kind].length)continue;
@@ -120,6 +141,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         const fs=el(hosted?'div':'fieldset');
         if(hosted){
+            fs.className='wk-assessment-evaluation';
+            fs.hidden=!loaded;
             const evaluate=el('h2',m.evaluate);evaluate.className='wk-assessment-evaluate';fs.append(evaluate);
             if(index===0){
                 const advice=el('div');advice.className='wk-assessment-advice boite-info';
@@ -184,6 +207,9 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 previous.hidden=previous.disabled;
                 next.hidden=next.disabled;
                 actions.hidden=previous.hidden&&next.hidden&&reset.hidden;
+                // Reveal the final enabled controls only after inserting the
+                // argument, never while the loading placeholder is visible.
+                fs.hidden=!loaded;
             }
         }
         update();
@@ -200,11 +226,12 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             });
             else fragmentHost.append(el('p',a.page));
         }
-        if(focus)h.focus();
+        focusPageHeading(hosted?argumentTitle:h,focus);
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
         view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
+        if(hosted)body.append(title);
         const h=heading(hosted?m.summary:m.weights,false,hosted?'h2':'h3');
         if(hosted)h.className='wk-assessment-summary-title';
         if(hosted){
@@ -273,7 +300,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             actions.append(reset);
             actions.hidden=false;
         }
-        if(focus)h.focus();
+        focusPageHeading(h,focus);
     }
     host.replaceChildren(panel);render();
     return {resume(){if(view==='summary')renderSummary(false);else render(false);},
