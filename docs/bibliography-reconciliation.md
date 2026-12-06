@@ -663,3 +663,18 @@ refusent les annotations explicites de rôle. Ce contrôle n'essaie pas de devin
 si un nom non étiqueté est celui d'un auteur, d'un traducteur ou d'un préfacier.
 Les corrections anciennes et les formulaires manuels ne sont pas réécrits par
 ce garde-fou ; une campagne distincte corrige les données existantes.
+
+Les noms multiples sont séparés par des virgules, en français comme en
+anglais. L'audit quotidien signale les identités dont le champ auteurs
+contient un séparateur potentiel (`et`, `and`, `avec`, `with`, point-virgule
+ou esperluette entourée d'au moins une espace) sous la catégorie
+`possible_author_separator`. Chaque signalement concerne une seule identité,
+indépendamment des groupes de rapprochement. Les deux langues sont
+contrôlées sur chaque wiki, y compris les références importées.
+
+Il s'agit uniquement d'un signalement éditorial : une conjonction peut faire
+partie du nom officiel d'un organisme. Aucune séparation automatique,
+modification de la saisie manuelle ou écriture de pages n'est effectuée.
+Les rapports précédents restent compatibles ; les signalements inchangés
+ne sont pas répétés et les réintroductions sont signalées. La tâche cron
+et le schéma de base restent inchangés.
