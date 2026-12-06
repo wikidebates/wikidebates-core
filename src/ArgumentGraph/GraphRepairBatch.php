@@ -355,7 +355,8 @@ final class GraphRepairBatch {
 	 * No persisted resume cursor or external certification is trusted.
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
-		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null ): array {
+		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
+		bool $forcePrivate = false ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
 		if ( $maxChunks < 1 || $maxChunks > 10000 ) {
 			throw new \InvalidArgumentException( 'Invalid campaign chunk budget' );
@@ -389,7 +390,7 @@ final class GraphRepairBatch {
 				$commit();
 				return [ 'status' => $status ] + $counts;
 			}
-			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing );
+			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing, $forcePrivate );
 			$commit();
 			if ( $source['status'] !== 'prepared' ) {
 				return $source + $counts;

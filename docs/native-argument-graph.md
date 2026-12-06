@@ -2488,3 +2488,77 @@ Only a capture-backed coherent scan and final transactional
 boundary can establish an initial SQL coverage gate. Deployment
 and non-template parser/runtime inputs remain separate proof
 obligations. No authority or production DDL has been issued.
+
+
+## Explicit experimental installation campaign
+
+`maintenance/RunArgumentGraphCampaign.php` is a dedicated CLI only. Use
+a pinned private extension checkout and private wiki configuration, with
+the actual MediaWiki 1.43 runtime. No web-request registration or
+LocalSettings change. The default `--mode status` is metadata-only.
+Every invocation requires `--language fr|en` and the same private
+32-hex `--campaign-id` chosen before installation. Do not lose that
+identifier. Do not run during a schema migration, deployment, backup
+restore, independent graph writer or other DDL. Back up the wiki first.
+
+The explicitly confirmed `--mode run --confirm install-experiment
+--state /absolute/private/directory/fr.json` creates the three graph
+tables and 21 triggers on a previously clean, unprefixed MariaDB
+database. No page edits, SMW changes or runtime readers. The state
+directory must have mode 0700, the state file mode 0600. The CLI
+checks the language, selected database, engine, exact capture
+definitions, isolation, disabled binlog, and absence of conflicting
+tables/triggers. Metadata visibility and CREATE/DROP/TRIGGER grants
+are external prerequisites; the previous hosting preflight checked
+these. The tables carry an InnoDB ownership comment containing the
+campaign identifier. Cooperating commands serialize with a server
+named lock. DDL waits are bounded to five seconds per statement;
+DDL commits implicitly, and capture starts as each trigger is created.
+Only after all triggers match does reconstruction start.
+
+The fresh projection runs in bounded ID batches; each source read
+commits before the locked candidate write, with three attempts for
+races. The state cursor advances after committed batches of 50. A
+crash within a batch replays it. Resume with the identical command,
+state and token; the saved cursor is bound to the database, schema,
+capture and runtime digests. A complete installation without a
+state file starts from zero. A partial installation must be rolled
+back before retry. Use `--restart-scan` to explicitly reconstruct
+again, including after a changed private runtime. The journal is
+never truncated. A bounded targeted repair campaign uses fresh
+projections and exact-token acknowledgements. A global or unsupported
+repair scope stops without discarding its dirty records.
+
+The final existing context-bound stored audit includes the independent
+literal, fresh projection, template fetch and SQL storage checks and
+the short locked clean-epoch boundary. If the journal changed, one
+automatic drain/retry is allowed; otherwise any discrepancy stops.
+Unwitnessed positive literal sources fail the campaign. Observed
+nonargument sources are counted separately, not certified negatives.
+Even a successful report is only experimental observations matching,
+not a durable checkpoint or permission to activate a reader.
+Continuous edits may prevent the long verification from finishing
+with a clean journal. Resume after repair; do not disable capture
+or block ordinary edits for the entire scan.
+
+`--mode rollback --confirm rollback-experiment` requires the same
+campaign identifier and language, not the state file. It removes
+only the exact matching trigger subset, checks none remain, then
+drops only the three owned experimental tables. Unknown objects or
+altered trigger definitions stop rather than deleting another
+installation. If interrupted, repeat the rollback command. An install
+exception attempts this same guarded cleanup; process termination,
+privilege changes, or DDL conflicts can prevent cleanup, so keep
+the rollback command available. Failed reconstruction or validation
+retains tables, triggers and cursor for diagnosis/resume. Do not
+leave a stalled experiment unattended: evaluate save availability
+and either resume or roll back. Trigger DDL and trigger execution can
+affect normal writes even without readers; the experiment is not
+risk-free. Native wiki pages and SMW storage are never intentionally
+modified by the installer/rollback. Private parser hooks may run.
+
+The MariaDB integration workflow now tests the actual installer,
+ownership and conflicting-trigger refusal, named-lock exclusion,
+a real MediaWiki edit, fresh exact-token repair, partial-install
+refusal, idempotent rollback and preservation of the edited native
+page. No production execution is part of CI. PR #310 remains untouched.
