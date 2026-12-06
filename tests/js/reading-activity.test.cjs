@@ -79,6 +79,12 @@ test( 'Vector activity follows the vertical viewport without setting a horizonta
 	containerTop = -245;
 	window.dispatchEvent( new window.Event( 'scroll' ) );
 	assert.equal( ui.root.style.top, '245px' );
+	containerTop = -200;
+	D.body.dispatchEvent( new window.Event( 'scroll', { bubbles: false } ) );
+	assert.equal( ui.root.style.top, '200px', 'Capture non-bubbling ancestor scroll' );
+	containerTop = -210;
+	ui.content.dispatchEvent( new window.Event( 'scroll', { bubbles: false } ) );
+	assert.equal( ui.root.style.top, '200px', 'Internal content scroll does not reposition the root' );
 	containerTop = -30;
 	window.dispatchEvent( new window.Event( 'resize' ) );
 	assert.equal( ui.root.style.top, '30px' );
@@ -88,6 +94,7 @@ test( 'Vector activity follows the vertical viewport without setting a horizonta
 	adapter.closeUi();
 	assert.ok( canceled );
 	containerTop = -50;
+	D.body.dispatchEvent( new window.Event( 'scroll', { bubbles: false } ) );
 	window.dispatchEvent( new window.Event( 'scroll' ) );
 	assert.equal( ui.root.style.top, '30px', 'Closed activity no longer tracks the viewport' );
 	const ordinary = adapter.ensureUi();

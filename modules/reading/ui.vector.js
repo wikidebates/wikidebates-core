@@ -48,8 +48,13 @@
 	// Keep the activity visible vertically without changing the native reader's
 	// containing block. A fixed-position root would escape Vector's article column.
 	function wkReadingBindActivityViewport( root ) {
-		function sync() {
+		function sync( event ) {
 			if ( !root.isConnected ) return;
+			// Element scroll events do not bubble. Capture ancestor scrolling,
+			// including programmatic scrollIntoView on the locked page. Internal
+			// reader scrolling does not move its containing block.
+			if ( event && event.type === 'scroll' &&
+				event.target instanceof W.Node && root.contains( event.target ) ) return;
 			var top = parseFloat( W.getComputedStyle( root ).top );
 			var offset = root.getBoundingClientRect().top;
 			if ( Number.isFinite( top ) && Math.abs( offset ) > 0.5 ) {
@@ -59,11 +64,11 @@
 
 		// The active class is set by Core synchronously after ensureUi().
 		var frame = W.requestAnimationFrame( sync );
-		W.addEventListener( 'scroll', sync );
+		W.addEventListener( 'scroll', sync, true );
 		W.addEventListener( 'resize', sync );
 		return function () {
 			W.cancelAnimationFrame( frame );
-			W.removeEventListener( 'scroll', sync );
+			W.removeEventListener( 'scroll', sync, true );
 			W.removeEventListener( 'resize', sync );
 		};
 	}
