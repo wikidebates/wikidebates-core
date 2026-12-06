@@ -1105,3 +1105,100 @@ This is not a production retry policy, a trigger fix or an assertion
 that these conflicts are acceptable for normal editing. Record the
 actual SQL error and retry outcome before choosing any change to the
 capture or lock order. No publication or deployment is introduced.
+
+
+## Shared contract with cycle prevention (#310)
+
+References: PR #310 comments 7460337703 and 7460603584; PR #308
+comment 7460604120. Keep #310 frozen on its tested literal guard,
+transaction integration and localized user-visible errors. #308 owns
+complete graph extraction, invalidation, dependency resolution and the
+shared reachability/read-proof boundary. No second edit hook, cycle
+guard, schema or configuration switch is introduced here.
+
+The FR offline direction benchmark used the stable repaired snapshot:
+24,097 arguments, 24,078 distinct resolved directed edges and 100
+unresolved/missing occurrences. On 2,000 deliberately large-child
+proposals, adaptive bidirectional search reduced median expansions
+from 589 to 5; 1,933 safe pairs accepted, 58 cycles found, 9 unverified.
+This is operation-count evidence, not SQL latency. A reverse lookup
+must prove incoming coverage, not just validate rows it found.
+
+The proposed shared reachability result must distinguish a proved path,
+a complete negative result and an unavailable/incomplete result.
+Even a clean experimental checkpoint and a complete negative result on
+resolved staged IDs are not a cycle verdict today. Before the consumer
+can rely on negative reachability:
+- establish initial complete source, dependency, parser/configuration,
+  permission, capture and expiry coverage; prove equivalence (or a
+  conservative superset) to the literal guard, including red links,
+  intermediate aliases, ambiguous/hidden/nonliteral sources and
+  pending or exceptional changes;
+- evaluate a prospective operation against its actual post-mutation
+  relation and name-resolution overlay (old/new names, retained or
+  replaced redirect, missing title activation, namespace transitions,
+  actual selected archive/current revision, visibility, import
+  publication; historical-only changes are distinct);
+- bind the final check to the original native transaction and prevent
+  a conflicting incoming-edge phantom or stale proof from allowing a
+  cycle before commit; maintain the graph atomically or durably veto
+  its authority as part of the same transaction;
+- compare indexed adaptive traversal against an independent exhaustive
+  oracle, measure representative large components, and preserve the
+  existing conservative literal fallback when the native result is
+  unavailable. Never interpret budget exhaustion as absence of a path;
+- test reciprocal edits, outside-source incoming phantoms, move,
+  restore and import interleavings on both languages and target
+  MariaDB settings, including rollback, exact mutation and recovery.
+
+MW 1.43 TitleMove and PageUndelete preflight status vetoes precede their
+atomic sections; later notifications are not ordinary veto boundaries.
+ImportableOldRevisionImporter writes revisions/current pointers
+without MultiContentSave. A post-commit dirty token protects readers but
+does not prevent a cycle in the just-committed mutation. #310 owns the
+future user-facing checks at those native boundaries; do not broaden
+its runtime hooks as part of this staging trial.
+
+Workflow 47675408533 confirmed the late revision race error: MariaDB
+1020 on the journal, followed by complete rollback, successful retry
+and repair scope [1,2,3]. #310 independently reproduced 1020 with
+innodb_snapshot_isolation ON. This demonstrates safe rejection in the
+tested race, not a graceful production retry mechanism.
+
+### Test-only write-fence trial
+
+The decentralized journal intentionally avoids a common control lock
+for ordinary source writes. Locking only its control row cannot
+exclude a newly inserted dirty identity; nor does a nonlocking fenced
+read from an old repeatable-read snapshot guarantee freshness.
+The new disposable MariaDB fixture tries a conservative alternative
+without a fourth table: compare the proof's repair epoch with a
+current locking read of the checkpoint, then lock both non-control
+primary-key ranges (namespace < -1 and namespace >= 0), including
+empty gaps, until rollback/commit. Under REPEATABLE-READ with InnoDB,
+a covered ordinary or global mutation must insert a token in those
+ranges, and a repair must acquire the control lock. The proof holder
+must use the same transaction that publishes its mutation.
+
+The trial checks both innodb_snapshot_isolation settings, asynchronous
+ordinary page mutation and global restriction-change insertion waiting
+on empty journal gaps, reciprocal synthetic proposals against the
+same original snapshot, exact current-revision publication and dirty
+veto, refusal of the second old proof while dirty, refusal of an old
+proof after fixture reconciliation/republication, and rollback.
+The tiny synthetic fixture uses a direct reverse edge lookup, then
+the existing GraphTraversal::walk for the repaired graph. It does not
+duplicate the literal guard or implement native operation overlays.
+The fixture publication is not a real validation certificate.
+
+This deliberately broad lock is a correctness experiment, NOT an
+installation recommendation. It temporarily blocks even unrelated
+captured writes and can introduce lock-order conflicts with core
+page/revision locks. We must measure that cost, including simultaneous
+contenders, and consider a narrower or synchronous mutation protocol
+before choosing any production write fence. A dirty queue must remain
+a veto rather than a blanket reason to reject otherwise legitimate
+edits: fallback and native transaction integration are essential.
+Do not declare #308 ready for #310 on the basis of this experiment
+alone. No runtime code, production triggers, configuration, merges
+or deployment are added by this step.
