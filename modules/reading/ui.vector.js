@@ -154,10 +154,7 @@
 			var close = D.getElementById( UI_IDS.closeId );
 
 			var inside = false;
-			// A full-viewport activity root is the black backdrop, not its content.
-			var surface = root && root.hasAttribute( 'data-wk-reading-activity' )
-				? root.querySelector( '.wk-reading-panel' ) : root;
-			if ( surface && surface.contains( t ) ) inside = true;
+			if ( root && root.contains( t ) ) inside = true;
 			else if ( left && left.contains( t ) ) inside = true;
 			else if ( close && close.contains( t ) ) inside = true;
 

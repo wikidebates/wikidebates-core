@@ -129,6 +129,9 @@ for(const skin of ['vector-2022','minerva']){
             panel().querySelector('.wk-reading-panel').click();
             assert.ok(panel(),'Click inside must not close');
             panel().click();
+            assert.ok(panel(),'The reading root is inside, as in ordinary reading');
+            const outside=new window.MouseEvent('click',{bubbles:true,cancelable:true});
+            assert.equal(opener.dispatchEvent(outside),false,'Outside click closes without activating the underlying button');
         }else window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
         await open();

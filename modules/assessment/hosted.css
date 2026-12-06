@@ -16,7 +16,6 @@
     --border-color-progressive--hover: var(--border-color-progressive--active, #233566);
 }
 .wk-assessment-hosted .wde-assessment-actions { margin-block: .75em; }
-.wk-assessment-hosted .wk-assessment-choice { transition: none; }
 /* Wikidebates' only button-specific decoration: a thicker selected border.
    Preserve Codex's own disabled colors and add a distinct keyboard outline
    so selection cannot be mistaken for focus. */
