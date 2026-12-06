@@ -192,3 +192,42 @@ same( [ 'WD Search A=1' ], $searchLinks( $searchRender( 'advanced|type=' . $base
 check( str_contains( $searchRender( 'advanced|type=' . $base . '|keywords=+' ), 'class="error"' ),
 	'Search rejects wildcard syntax' );
 echo "OK: PHP search navigation and advanced search through real MediaWiki and SMW ($language)\n";
+
+// Native topic dual-write: test actual persisted page_props, not just parser
+// output. The portal continues reading SMW until a production parity audit.
+$topicProp = \MediaWiki\Extension\DebatePHP\MediaWikiContext::DEBATE_TOPIC_PROPERTY;
+$nativeTopic = static function ( string $name ) use ( $services, $topicProp ) {
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$title = Title::newFromText( $name );
+	$value = $db->newSelectQueryBuilder()->select( 'pp_value' )->from( 'page_props' )
+		->join( 'page', null, 'page_id = pp_page' )
+		->where( [ 'page_namespace' => $title->getNamespace(), 'page_title' => $title->getDBkey(),
+			'pp_propname' => $topicProp ] )->caller( __METHOD__ )->fetchField();
+	return $value === false ? null : json_decode( $value, true, 16, JSON_THROW_ON_ERROR );
+};
+$nativeName = 'WD Native portal projection';
+$nativeSource = static fn ( string $topic ): string =>
+	'{{#debate:render|lang=' . $language . '|topic=' . $topic . '}}';
+fsSave( $nativeName, $nativeSource( $topicA ) );
+fsFlush();
+same( [ 'topic' => $topicA ], $nativeTopic( $nativeName ), 'Native topic persisted with unchanged spelling' );
+$store->clear();
+$stored = $store->getPropertyValues( \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( $nativeName ) ),
+	\SMW\DataItems\Property::newFromUserLabel( $property ) );
+same( [ $topicA ], array_map( static fn ( $item ) => $item->getString(), $stored ), 'Existing SMW topic still written' );
+fsSave( $nativeName, $nativeSource( '0' ) );
+fsFlush();
+same( [ 'topic' => '0' ], $nativeTopic( $nativeName ), 'Native topic updated; zero retained' );
+fsSave( $nativeName, $nativeSource( '' ) );
+fsFlush();
+same( [ 'topic' => '' ], $nativeTopic( $nativeName ), 'Missing topic distinct from unindexed page' );
+fsSave( $nativeName, $nativeSource( 'A' ) . $nativeSource( 'B' ) );
+fsFlush();
+same( [ 'ambiguous' => true ], $nativeTopic( $nativeName ), 'Multiple renderers are not silently resolved' );
+fsSave( $nativeName, 'No debate renderer' );
+fsFlush();
+same( null, $nativeTopic( $nativeName ), 'Native property removed when renderer is removed' );
+fsSave( 'Template:WD Native portal projection', $nativeSource( $topicA ) );
+fsFlush();
+same( null, $nativeTopic( 'Template:WD Native portal projection' ), 'No topic index on template pages' );
+echo "OK: persisted native debate topic projection ($language)\n";

@@ -46,6 +46,30 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			? ArgumentMapMarkup::full($result['data']) : '';
 	}
 
+	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';
+
+	/** Record a complete native topic projection, without changing semantic reads/writes. */
+	public function recordDebateTopic( string $topic ): void {
+		$title = $this->parser->getTitle();
+		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
+			return;
+		}
+		$output = $this->parser->getOutput();
+		// An empty topic is a completed projection, distinct from an absent
+		// property on a page that has not been refreshed. Multiple renderer
+		// invocations cannot prove a single authoritative topic.
+		if ( $output->getPageProperty( self::DEBATE_TOPIC_PROPERTY ) !== null ) {
+			$data = [ 'ambiguous' => true ];
+		} elseif ( str_contains( $topic, Parser::MARKER_PREFIX ) || str_contains( $topic, Parser::MARKER_SUFFIX ) ) {
+			// Parser-local strip tokens must never be treated as portable topics.
+			$data = [ 'unsupported' => true ];
+		} else {
+			$data = [ 'topic' => trim( $topic, NativeText::ASCII_WHITESPACE ) ];
+		}
+		$output->setPageProperty( self::DEBATE_TOPIC_PROPERTY,
+			json_encode( $data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+	}
+
 	public function recordArgumentMap(string $kind, string $language, array $left, array $right): void {
 		ArgumentMapProjection::record($this->parser->getOutput(),
 			ArgumentMapProjection::compact($kind, $language, $left, $right));
