@@ -3,6 +3,7 @@
 require __DIR__ . '/bootstrap.php';
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence as Literal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSyntaxInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 
@@ -69,3 +70,37 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		'Actual localized debate parameter and underscore template name recognized' );
 }
 echo "OK: bilingual literal model shape, ordered relation witnesses, dynamic/ambiguous refusal and independent edge comparison\n";
+
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	$inspect = static fn ( string $text, bool $main = true ): array => GraphSyntaxInventory::inspect(
+		$text, $language, $main, [ [ '#if' => 'if', '#si' => 'if', '#ask' => 'ask' ], [ 'PAGEID:' => 'ignored' ] ],
+		[ 'ref' => true ], 'strtolower', static fn ( string $name ) => $name === 'CURRENTYEAR' ? 'currentyear' : false
+	);
+	$relation = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+	$child = $language === 'fr' ? 'Argument pour' : 'Pro argument';
+	$source = '{{' . $config['debateTemplate'] . '|' . $relation . '={{' . $child . '|page=Target}}' .
+		'|description={{#SI:1|{{CURRENTYEAR}}}}<ref>{{#ask:private-test-value}}</ref>}}';
+	$profile = $inspect( $source );
+	same( 'inspected', $profile['status'], 'Lexical profile available' );
+	same( 'literal-relation-shape', $profile['shape'], 'Nonrelation markers do not erase literal relation shape' );
+	check( !in_array( 'function:if', $profile['scopes']['relations'], true ), 'Function outside relation fields not attributed to them' );
+	foreach ( [ 'function:if', 'variable:currentyear', 'function:ask', 'tag:ref' ] as $marker ) {
+		check( in_array( $marker, $profile['scopes']['other-fields'], true ), 'Localized alias or other marker inventoried: ' . $marker );
+	}
+	check( !str_contains( json_encode( $profile ), 'private-test-value' ), 'Function argument never returned' );
+	$dynamic = $inspect( '{{Argument|justifications={{#if:1|{{Justification|page=Target}}}}}}' );
+	same( 'unwitnessed-relation-shape', $dynamic['shape'], 'Dynamic list not independently literal' );
+	check( in_array( 'function:if', $dynamic['scopes']['relations'], true ), 'Relation marker attributed' );
+	$ambiguous = $inspect( '{{Argument|justifications=|justifications={{#if:1|x}}}}' );
+	same( 'unclassified-root', $ambiguous['shape'], 'Duplicate parameters prevent scope inference' );
+	check( !isset( $ambiguous['scopes']['relations'] ), 'No fabricated field scope' );
+	$template = $inspect( '<!--{{#if:1|x}}-->{{#unknown-private-name:secret}}<private-tag />', false );
+	foreach ( [ 'function:if', 'unclassified-hash-prefix', 'unclassified-tag' ] as $marker ) {
+		check( in_array( $marker, $template['scopes']['all'], true ), 'Conservative marker: ' . $marker );
+	}
+	check( !str_contains( json_encode( $template ), 'private-' ), 'Unregistered names not emitted' );
+	same( 'source-budget', $inspect( str_repeat( 'x', 1048577 ) )['status'], 'Oversized source refused' );
+	same( 'invalid-utf8', $inspect( "\xFF" )['status'], 'Invalid UTF-8 refused' );
+}
+echo "OK: bilingual lexical scope inventory, localized aliases, unknown syntax, limits and no raw text\n";

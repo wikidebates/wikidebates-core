@@ -9,6 +9,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSyntaxInventory;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 
@@ -24,6 +25,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'export-candidates', 'Write private public-candidate observations to a NEW absolute JSONL path; explicit --limit <= 100000. No graph tables needed. Contains titles and dependencies.', false, true );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
 		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored also check local immutable input storage; requires --fresh-projection and --literal-evidence; never certifies coverage.' );
+		$this->addOption( 'inventory-syntax', 'Read-only lexical inventory of public main and template sources; requires explicit --limit <= 100000. No parsing or graph tables.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
@@ -38,6 +40,33 @@ class AuditArgumentGraph extends Maintenance {
 	public function execute() {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
+		if ( $this->hasOption( 'inventory-syntax' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'export-candidates', 'pending', 'pending-limit',
+				'verify-stored', 'literal-evidence', 'verify-model-contract', 'verify-capture-contract' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--inventory-syntax cannot be combined with --' . $conflict );
+				}
+			}
+			if ( !$this->hasOption( 'limit' ) ) {
+				$this->fatalError( '--inventory-syntax requires explicit --limit.' );
+			}
+			$file = dirname( __DIR__ ) . '/src/ArgumentGraph/GraphSyntaxInventory.php';
+			if ( !class_exists( GraphSyntaxInventory::class, false ) ) {
+				require_once $file;
+			}
+			if ( ( new ReflectionClass( GraphSyntaxInventory::class ) )->getFileName() !== realpath( $file ) ) {
+				$this->fatalError( 'Syntax inventory cannot mix checkouts.' );
+			}
+			GraphSyntaxInventory::bind();
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			$result = GraphSyntaxInventory::run( $language, $this->number( 'after', 0 ),
+				$this->hasOption( 'through' ) ? $this->number( 'through', 0 ) : null,
+				$this->number( 'limit', 0 ), $this->number( 'pause-ms', 250 ), function ( array $report ): void {
+					$this->emit( [ 'event' => 'progress', 'mode' => 'inventory-syntax' ] + $report );
+				} );
+			$this->emit( [ 'event' => 'complete', 'mode' => 'inventory-syntax' ] + $result );
+			return;
+		}
 		if ( $this->hasOption( 'export-candidates' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'verify-stored',
 				'literal-evidence', 'verify-model-contract', 'verify-capture-contract' ] as $conflict ) {

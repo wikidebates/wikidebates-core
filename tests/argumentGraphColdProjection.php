@@ -15,6 +15,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTemplateEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSyntaxInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
@@ -75,6 +76,17 @@ foreach ( [ 'page', 'revision', 'slots', 'pagelinks', 'templatelinks', 'page_pro
 	$before[$table] = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $table )
 		->caller( __METHOD__ )->fetchField();
 }
+// Inventory the real public source and model without a projection parse.
+// The subject deliberately uses a dynamic wrapper outside the recognized
+// relation fields; lexical scopes are not a proof of forwarding semantics.
+$inventory = GraphSyntaxInventory::run( $language, $id - 1, $id, 1, 0 );
+same( 1, $inventory['scanned'], 'Bounded source inventory' );
+same( 1, $inventory['status']['main']['inspected'], 'Real public source inspected' );
+same( 1, $inventory['marker_pages']['main']['other-fields']['brace-syntax'], 'Transclusion in other field counted' );
+same( false, $inventory['coverage_certified'], 'Inventory never certifies graph' );
+check( !$cache->get( $page, $options ), 'Inventory does not publish ParserCache' );
+$inventory = GraphSyntaxInventory::run( $language, $listRevision->getPageId() - 1, $listRevision->getPageId(), 1, 0 );
+same( 1, $inventory['status']['template']['inspected'], 'Template namespace inventoried too' );
 $normal = GraphStore::inspectPage( $id );
 same( 'no-current-parser-output', $normal['status'], 'Default audit never forces a parse' );
 $private = GraphCandidate::inspect( $subject, true );

@@ -2251,3 +2251,45 @@ parser-function, file, message, DB or network dependencies,
 nor a complete independent verification of intermediate
 template-redirect contents or hooks which bypass the callback.
 No production install/activation or change to #310.
+
+
+## Lexical inventory of dynamic syntax (no projection parse)
+
+All eight workflows for 43dc69a succeeded, including the native graph
+integration matrix and paired MariaDB/Redis benchmark.
+
+MW 1.43.12 exposes registered function IDs, synonyms and tag names but
+Parser::getFunctionHooks does not expose the original flags required
+to wrap arbitrary function callbacks without changing their calling
+convention. Do not reflect into private parser hook maps or alter
+installed callbacks for a production proof.
+
+Add a bounded, aggregate-only diagnostic to the existing maintenance
+command, independent of graph tables:
+
+    AuditArgumentGraph --inventory-syntax --limit 100000 --pause-ms 0
+
+Read public current main and template namespace sources, with a
+before/after public identity comparison and short primary batches.
+Use the actual registered localized function aliases, variable names
+and extension tags. Count pages with lexical markers, not calls or
+occurrences. For a recognized single native wrapper with unique named
+fields, distinguish direct relation fields from other fields. Report
+the existing independent literal relation shape separately. Models may
+forward other fields into relations, so attribution is only syntactic.
+No invocation, expansion, new ParserCache output, source text, titles,
+arbitrary unknown names or arguments are returned. The parser is
+constructed for registry discovery; extension initialization may run.
+
+Comments, documentation and unused branches may count. Dynamic names,
+alternate namespaces and dependencies from arbitrary extensions may
+be missed. Unclassified prefixes and broad brace/markup markers are
+not proof of dynamic execution. A literal shape is not verified model
+semantics, stored edge agreement or a negative witness for arbitrary
+hooks. This report is not SQL byte evidence or a stable snapshot; it
+does not certify any page. Other namespaces are not scanned in this
+first diagnostic. The mode cannot be combined with any parse/write/
+verification mode, creates no graph tables and changes no configuration.
+The detached command rejects a mismatched direct runtime source
+contract. CI tests pending; real FR/EN inventory not yet collected.
+No merge/deployment or change to #310.
