@@ -37,9 +37,31 @@
 .wk-assessment-hosted .wk-assessment-banner::before {
     position: static; flex: 0 0 24px; width: 24px; height: 24px; transform: none;
 }
+/* Use the native reading icon size and a single gap. Keeping the icon in
+   its own box avoids the Minerva/site heading indentation on the text. */
 .wk-assessment-hosted .wk-assessment-argument-title {
-    --wd-icon-size: 22px; --wd-arg-icon-size: 22px;
-    padding-inline-start: calc(22px + .5em);
+    display: flex; align-items: flex-start; gap: .4em;
+    padding-inline-start: 0; text-indent: 0;
+}
+.wk-assessment-hosted .wk-assessment-argument-icon {
+    position: relative; display: inline-block; flex: none;
+    inline-size: var(--wk-reading-h1-title-icon-size);
+    block-size: var(--wk-reading-h1-title-icon-size);
+    margin-block-start: max(0px, calc((1lh - var(--wk-reading-h1-title-icon-size)) / 2));
+    padding: 0;
+    --wd-icon-size: var(--wk-reading-h1-title-icon-size);
+    --wd-arg-icon-size: var(--wk-reading-h1-title-icon-size);
+    --wd-icon-width: var(--wd-icon-size); --wd-icon-height: var(--wd-icon-size);
+    --wd-icon-gap: 0px; --wd-arg-icon-left: 0px; --wd-icon-left: 0px;
+    --wd-icon-top: 0px; --wd-icon-transform: none;
+}
+.wk-assessment-hosted .wk-assessment-argument-icon::before {
+    position: absolute; inset-block-start: 0; inset-inline-start: 0;
+    margin: 0; transform: none;
+}
+.wk-assessment-hosted .wk-assessment-argument-label { min-width: 0; }
+.wk-assessment-hosted:has(.wk-assessment-fragment[aria-busy="true"]) > .wde-assessment-actions {
+    visibility: hidden;
 }
 .wk-assessment-hosted h3.wk-icon-argument {
     --wd-arg-icon-size: 19px;
