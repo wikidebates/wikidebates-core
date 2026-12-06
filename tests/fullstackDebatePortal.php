@@ -259,3 +259,25 @@ same( 1, $bad['issues']['ambiguous'], 'Repeated render invocations remain ambigu
 check( $bad['issues']['multiple_legacy_topics'] >= 1, 'Multiple legacy topics are detected' );
 same( 1, $bad['issues']['topic_mismatch'], 'Extra topic on the same page changes filter results' );
 echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
+
+
+// The actual semantic store drops the old section value on the next ordinary
+// page update; the native category remains available to search and portals.
+$sectionProperty = $language === 'fr' ? 'Rubrique' : 'Section';
+$section = $language === 'fr' ? 'Économie' : 'Economy';
+$sectionTitle = 'WD Retired section fixture';
+fsSave( 'Property:' . $sectionProperty, '[[Has type::Page]]' );
+fsFlush();
+fsSave( $sectionTitle, '{{#set:' . $sectionProperty . '=' . $section . '}}' . $category( $section ) );
+fsFlush();
+check( count( fsValues( $sectionTitle, $sectionProperty ) ) === 1, 'Old semantic section is initially stored' );
+fsSave( $sectionTitle, '{{#argument:render|lang=' . $language . '|sections=' . $section . '|summary=Section fixture}}' );
+fsFlush();
+same( [], fsValues( $sectionTitle, $sectionProperty ), 'Ordinary edit removes the obsolete semantic section' );
+$sectionPage = Title::newFromText( $sectionTitle );
+$sectionPresent = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+	->select( 'cl_from' )->from( 'categorylinks' )
+	->where( [ 'cl_from' => $sectionPage->getArticleID(), 'cl_to' => Title::makeTitle( NS_CATEGORY, $section )->getDBkey() ] )
+	->caller( __METHOD__ )->fetchField();
+same( $sectionPage->getArticleID(), (int)$sectionPresent, 'Native section category still persisted' );
+echo "OK: retired semantic section and retained native category ($language)\n";
