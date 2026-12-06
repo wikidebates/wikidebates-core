@@ -6,8 +6,8 @@
  * All page contents and titles are synthetic.
  */
 $mode = $argv[1] ?? '';
-if ( !in_array( $mode, [ 'baseline', 'hooks', 'sql-only', 'hybrid', 'dirty-sql' ], true ) ) {
-	throw new InvalidArgumentException( 'Expected baseline, hooks, sql-only, hybrid or dirty-sql' );
+if ( !in_array( $mode, [ 'baseline', 'hooks', 'sql-only', 'hybrid', 'dirty-sql', 'dirty-sql-full' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected baseline, hooks, sql-only, hybrid, dirty-sql or dirty-sql-full' );
 }
 if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
 	throw new RuntimeException( 'Benchmark requires an explicitly disposable MariaDB socket' );
@@ -108,9 +108,14 @@ foreach ( array_chunk( $revisions, 100 ) as $chunk ) {
 	$db->insert( 'revision', $chunk, __METHOD__ );
 }
 $flush();
-if ( in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) ) {
+$dirty = in_array( $mode, [ 'dirty-sql', 'dirty-sql-full' ], true );
+if ( in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql', 'dirty-sql-full' ], true ) ) {
 	require __DIR__ . '/argumentGraphSqlComplement.php';
-	installGraphSqlComplement( $testSocket, $testDatabase, $mode === 'dirty-sql' );
+	installGraphSqlComplement( $testSocket, $testDatabase, $dirty );
+}
+if ( $mode === 'dirty-sql-full' ) {
+	require __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
 }
 if ( $mode === 'hooks' || $mode === 'hybrid' ) {
 	$capture = new GraphMutationCapture( $db );
@@ -152,8 +157,12 @@ foreach ( [ 'create', 'edit' ] as $operation ) {
 		$result = $save( $title, "Synthetic $operation iteration $i with fixed fixture text" );
 		$after = $state();
 		$delta = $after['generation'] - $before['generation'];
-		if ( $mode === 'dirty-sql' ) {
+		if ( $dirty ) {
 			same( 0, $delta, 'No shared generation write for a save' );
+			if ( $mode === 'dirty-sql-full' ) {
+				same( 0, (int)$connection->query( 'SELECT COUNT(*) AS n FROM wk_argument_graph_change
+					WHERE wagc_namespace=-2' )->fetch_assoc()['n'], 'Ordinary save avoids full quarantine' );
+			}
 			$id = $result['id'];
 			$row = $connection->query( "SELECT HEX(wagc_token) AS token FROM wk_argument_graph_change
 				WHERE wagc_namespace=0 AND wagc_page=$id" )->fetch_assoc();
@@ -201,9 +210,9 @@ foreach ( [
 		$connection->commit();
 		$elapsed = ( hrtime( true ) - $start ) / 1e6;
 		$after = $state();
-		$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) &&
+		$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql', 'dirty-sql-full' ], true ) &&
 			$operation !== 'links_updated_1000' ? $bulkCount : 0;
-		$expectedAdvance = $mode === 'dirty-sql' ? 0 : $expected;
+		$expectedAdvance = $dirty ? 0 : $expected;
 		same( $expectedAdvance, $after['generation'] - $before['generation'], 'Exact bulk generation advance count' );
 		same( $expected, $after['pending'], 'Coalesced bulk identities' );
 		if ( $i >= 2 ) {
@@ -244,12 +253,12 @@ if ( $readyBeforeCommit === 0 ) {
 	check( mysqli_poll( $read, $error, $reject, 5, 0 ) === 1, 'Second mutation completes after first commit' );
 }
 check( $other->reap_async_query() === true, 'Second independent write succeeded' );
-if ( $mode === 'dirty-sql' ) {
+if ( $dirty ) {
 	check( $readyBeforeCommit > 0, 'Independent identity does not wait on a shared generation row' );
 }
 $other->commit();
 $other->close();
-$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql' ], true ) ? 2 : 0;
+$expected = in_array( $mode, [ 'sql-only', 'hybrid', 'dirty-sql', 'dirty-sql-full' ], true ) ? 2 : 0;
 same( $expected, $state()['pending'], 'Both distinct changes retained when capture applies' );
 $connection->close();
 echo json_encode( [

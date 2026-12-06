@@ -1816,3 +1816,88 @@ maintenance script with a private generated test configuration,
 DB_NONE initialization, --temporary-only and two input ranges.
 This tests command-line argument binding and the real entry
 point, not only the shared benchmark class.
+
+
+## Actual hosting MariaDB results and the next capture risk
+
+All eight workflows for 68f3633 passed (native graph run
+47687243173). The supplied benchmark.tar.gz reports successful
+session-only measurements on MariaDB 11.8.9 Debian, zero
+permanent benchmark tables on both wikis. The input ranges
+comprise eight FR streams (24,303 states, 26,789 occurrences,
+52,355 dependencies, digest
+94fd93f957a1e15b719f295012fc18cbce8457f94ef4a93db1a7fc2eb77bf576)
+and three EN streams (8,242 states, 9,609 occurrences,
+19,569 dependencies, digest
+d13983bd824e12d544c6229b931b788120bed613f4f97e220777e0b4768a6dab).
+No resolved occurrence had an absent/wrong-kind endpoint.
+Load times 27,642 / 9,685 ms include the 50-ms batch pauses.
+The 15/4 ordinary pages diagnosed in the separate follow-up are
+not in these streams; do not treat them as present in this trial.
+
+Three methods x 1,500 pairs per wiki, 9,000 comparisons. All
+8,996 determinate results matched the imported-ID oracle;
+four FR large-child adaptive calls exceeded the search budget,
+no EN unavailable calls. Both full CTE directions always returned
+a determinate observation. Samples are seeded (308), with 500
+uniform, 500 large-child and 500 known-path pairs per wiki;
+not a representative HTTP or edit workload. FR uniform has
+zero positive paths; EN one. Large-child strata have 4/7 paths.
+Known-path strata contain 500 each.
+
+Median / p95 milliseconds, full down, full up, adaptive:
+FR uniform .2762/.4272, .3098/2.7680, .6569/1.8273.
+FR large child .6260/13.0595, .3111/3.0803, 1.1911/10.7159.
+FR known path .2988/3.8489, .3461/4.9583, .4331/4.4452.
+EN uniform .2535/.4384, .3051/.5870, .6448/1.7187.
+EN large child .5429/3.7894, .3185/.6159, 1.3713/7.7403.
+EN known path .2909/.7140, .3252/.7874, .4285/1.1178.
+
+Prefer single-statement full traversal as the starting point
+for production consumers once validated. For large-child cycle
+checks reverse traversal is a particularly promising choice.
+Adaptive search remains bounded diagnostic/fallback material,
+not a justified default. No extra traversal table, index,
+configuration or new algorithm on the strength of these results.
+Timings include PHP and adapter queries, not live permissions,
+source parsing, final transaction fence or SMW comparison.
+Temporary InnoDB tables and artificial checkpoint remain
+non-authoritative.
+
+Return to the correctness boundary rather than more traversal
+tuning. The previous quarantine predicates for slots and
+immutable revision metadata depended on page_latest seen in a
+consistent SQL read. This is insufficient as a general contract:
+a historically cached revision may be published later, and an
+older RR transaction may still see it as historical after
+publication. Treat actual slot UPDATE/DELETE and immutable
+revision metadata UPDATE as global quarantine even when historical.
+For ordinary append paths (slot/revision INSERT), replace the
+snapshot-dependent EXISTS with a scalar current locking lookup
+(LOCK IN SHARE MODE) of the actual page pointer; an orphan slot
+is also quarantined. No extra triggers or tables (still 21).
+Do not conflate ordinary rev_deleted updates with immutable
+metadata changes. Historical destructive maintenance now
+conservatively requires a full audit. This is a trial, not an
+installer: current reads introduce locks in append paths, and
+must be tested for normal saves, concurrency and lock-order costs.
+
+The real MW fixture creates two revisions, tests historical
+mutation rollback, then simulates a publication between an
+older writer snapshot and a slot update/insert, under both
+innodb_snapshot_isolation OFF and ON. A recognized transaction
+conflict requires rollback and fresh retry, otherwise a committed
+mutation must carry its quarantine token in the same transaction.
+The test's page_latest flip and fixture queue clearing are
+synthetic, not a certified restore or importer. A new
+dirty-sql-full mode in the existing save/bulk-write trial
+compares the complete experimental capture to the five-trigger
+dirty-only variant; normal new pages and edits must never get
+a global marker. CI results pending.
+
+Remaining: insertion of previously absent historical immutable
+inputs and later publication/cached history, lock ordering on
+real concurrent MW saves/restore/import and all non-SQL inputs
+remain separate obligations. Do not infer a production coverage
+certificate or install these definitions yet. No source wiki
+change or #310 modification.

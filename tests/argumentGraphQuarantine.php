@@ -230,10 +230,112 @@ same( 0, $pending( $observer ), 'Current slot delete/reinsert rollback' );
 // Normal immutable revision insertion must remain a targeted capture,
 // not a global event that would force whole-wiki rebuilding on every edit.
 $new = Title::newFromText( 'WD quarantine normal edit' );
-$save( $new, 'First ordinary content' );
-$save( $new, 'Second ordinary content' );
+$first = $save( $new, 'First ordinary content' );
+$second = $save( $new, 'Second ordinary content' );
 same( null, $global( $observer ), 'Ordinary saves do not quarantine whole graph' );
 check( $pending( $observer ) > 0, 'Ordinary saves still produce local dirty identities' );
+$history = $first->getId();
+$current = $second->getId();
+$historyPage = $first->getPageId();
+$historySlot = $conn->query( "SELECT * FROM slots WHERE slot_revision_id=$history AND slot_role_id=$role" )->fetch_assoc();
+check( $historySlot !== null, 'Real historical main slot' );
+$historyContent = (int)$historySlot['slot_content_id'];
+check( $historyContent !== $otherContent, 'Distinct historical and replacement content' );
+$clearFixture();
+$probe( 'Historical immutable slot update', "UPDATE slots SET slot_content_id=$otherContent
+	WHERE slot_revision_id=$history AND slot_role_id=$role" );
+$probe( 'Historical immutable slot deletion', "DELETE FROM slots WHERE slot_revision_id=$history AND slot_role_id=$role" );
+$probe( 'Historical immutable revision metadata update', "UPDATE revision SET rev_timestamp='20010101000000' WHERE rev_id=$history" );
+
+// Old repeatable-read writer observes a historical revision. A different
+// connection publishes that revision and clears the fixture's dirty
+// queue before the writer changes a slot. The pointer change is raw SQL
+// in this disposable fixture, not an actual wiki restore or certification.
+// A slot update must not rely on the old page_latest. An extra slot
+// insertion must use a current locking observation of the published page.
+$conn->query( "INSERT INTO slot_roles (role_name) VALUES ('wd-quarantine-extra')" );
+$extraRole = $conn->insert_id;
+$latest = static fn ( mysqli $c ): int => (int)$c->query(
+	"SELECT page_latest FROM page WHERE page_id=$historyPage"
+)->fetch_assoc()['page_latest'];
+$storedSlot = static fn ( mysqli $c, int $slotRole ): ?int =>
+	( $row = $c->query( "SELECT slot_content_id FROM slots WHERE slot_revision_id=$history AND slot_role_id=$slotRole" )
+		->fetch_assoc() ) ? (int)$row['slot_content_id'] : null;
+$actor = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+$attempt = static function ( mysqli $c, string $sql ): array {
+	try {
+		$ok = $c->query( $sql );
+		return [ 'ok' => $ok === true, 'affected' => $c->affected_rows, 'errno' => $c->errno ];
+	} catch ( mysqli_sql_exception $e ) {
+		return [ 'ok' => false, 'affected' => -1, 'errno' => (int)$e->getCode() ];
+	}
+};
+$results = [];
+foreach ( [ 'OFF', 'ON' ] as $isolation ) {
+	foreach ( [
+		'update' => [ $role, $historyContent, "UPDATE slots SET slot_content_id=$otherContent
+			WHERE slot_revision_id=$history AND slot_role_id=$role" ],
+		'insert' => [ $extraRole, null, "INSERT INTO slots (slot_revision_id,slot_role_id,slot_content_id,slot_origin)
+			VALUES ($history,$extraRole,$otherContent,$history)" ],
+	] as $operation => [ $slotRole, $before, $sql ] ) {
+		same( $current, $latest( $observer ), 'Fresh baseline has historical revision' );
+		same( $before, $storedSlot( $observer, $slotRole ), 'Original slot state' );
+		$clearFixture();
+		$writer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+		$writer->query( 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ' );
+		$writer->query( "SET SESSION innodb_snapshot_isolation=$isolation" );
+		$writer->query( 'SET SESSION innodb_lock_wait_timeout=5' );
+		$writer->begin_transaction();
+		same( $current, $latest( $writer ), 'Writer establishes old snapshot' );
+		$actor->query( "UPDATE page SET page_latest=$history WHERE page_id=$historyPage" );
+		same( $history, $latest( $observer ), 'Independent publication committed' );
+		same( $current, $latest( $writer ), 'Old snapshot still sees historical revision' );
+		check( $pending( $observer ) > 0, 'Publication captured' );
+		$clearFixture();
+		same( 0, $pending( $observer ), 'Fixture simulates completed publication repair' );
+		$firstAttempt = $attempt( $writer, $sql );
+		$retried = false;
+		if ( !$firstAttempt['ok'] ) {
+			check( in_array( $firstAttempt['errno'], [ 1020, 1205, 1213 ], true ),
+				'Unexpected exceptional SQL failure: ' . json_encode( $firstAttempt, JSON_THROW_ON_ERROR ) );
+			same( $before, $storedSlot( $observer, $slotRole ), 'Rejected mutation did not commit' );
+			same( 0, $pending( $observer ), 'Rejected mutation did not commit journal entries' );
+			$writer->rollback();
+			$writer->begin_transaction();
+			same( $history, $latest( $writer ), 'Retry starts with current pointer' );
+			$result = $attempt( $writer, $sql );
+			$retried = true;
+		} else {
+			$result = $firstAttempt;
+		}
+		check( $result['ok'] && $result['affected'] === 1,
+			'Expected one actual slot mutation: ' . json_encode( $result, JSON_THROW_ON_ERROR ) );
+		check( $global( $writer ) !== null, 'Originating slot transaction records quarantine' );
+		same( $before, $storedSlot( $observer, $slotRole ), 'Uncommitted content still invisible' );
+		same( null, $global( $observer ), 'Uncommitted quarantine still invisible' );
+		$writer->commit();
+		same( $otherContent, $storedSlot( $observer, $slotRole ), 'Actual slot mutation committed' );
+		check( $global( $observer ) !== null, 'Late immutable slot mutation closes fresh observer gate' );
+		$writer->close();
+		$results[] = [
+			'snapshot_isolation' => $isolation, 'operation' => $operation,
+			'first_errno' => $firstAttempt['errno'], 'retried' => $retried, 'captured' => true,
+		];
+		if ( $operation === 'update' ) {
+			$conn->query( "UPDATE slots SET slot_content_id=$historyContent
+				WHERE slot_revision_id=$history AND slot_role_id=$role" );
+		} else {
+			$conn->query( "DELETE FROM slots WHERE slot_revision_id=$history AND slot_role_id=$extraRole" );
+		}
+		$conn->query( "UPDATE page SET page_latest=$current WHERE page_id=$historyPage" );
+		$clearFixture();
+	}
+}
+$actor->close();
+echo json_encode( [
+	'experiment' => 'late-immutable-slot-capture', 'language' => $language,
+	'results' => $results, 'coverage_certified' => false,
+], JSON_THROW_ON_ERROR ) . "\n";
 $observer->close();
 $conn->close();
 echo "OK: $language MariaDB immutable content capture gap demonstrated, exceptional SQL quarantine, rollback, independent observer and ordinary save negative control\n";

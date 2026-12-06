@@ -132,39 +132,49 @@ final class GraphSqlCapture {
 			(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_token)
 			VALUES (-2,'',0,0,UNHEX(REPLACE(UUID(),'-','')))
 			ON DUPLICATE KEY UPDATE wagc_generation=0,wagc_token=VALUES(wagc_token);";
-		$create = static function ( string $table, string $event, ?string $condition = null )
-			use ( &$definitions, $dirty ): void {
+		$create = static function ( string $table, string $event, ?string $condition = null,
+			string $before = '' ) use ( &$definitions, $dirty ): void {
 			// All identifiers and SQL expressions come from the fixed lists below.
 			$name = 'wd_graph_quarantine_' . $table . '_' . strtolower( $event );
 			$body = $condition === null ? $dirty : "IF $condition THEN $dirty END IF;";
-			$definitions[$name] = [ 'table' => $table, 'event' => $event, 'body' => "BEGIN $body END" ];
+			$definitions[$name] = [ 'table' => $table, 'event' => $event, 'body' => "BEGIN $before$body END" ];
 		};
-		$currentSlot = static fn ( string $row ): string =>
-			"EXISTS (SELECT 1 FROM revision AS r JOIN page AS p ON p.page_id=r.rev_page
-				AND p.page_latest=r.rev_id WHERE r.rev_id=$row.slot_revision_id)";
-		// Normal save: slot inserted for a new revision before page_latest is
-		// published. The existing page triggers capture publication. Changing
-		// a slot already in use is different: cached immutable data is suspect.
-		$create( 'slots', 'INSERT', $currentSlot( 'NEW' ) );
-		$create( 'slots', 'DELETE', $currentSlot( 'OLD' ) );
-		$create( 'slots', 'UPDATE', '(' . $currentSlot( 'OLD' ) . ' OR ' . $currentSlot( 'NEW' ) .
-			') AND (NOT (OLD.slot_revision_id <=> NEW.slot_revision_id)
+		// Destructive changes to supposedly immutable rows are exceptional
+		// even for historical revisions: a later publication can reuse a
+		// historical revision whose bytes are already cached. Do not rely
+		// on a snapshot-dependent page_latest predicate for these writes.
+		$create( 'slots', 'DELETE' );
+		$create( 'slots', 'UPDATE', 'NOT (OLD.slot_revision_id <=> NEW.slot_revision_id)
 				OR NOT (OLD.slot_role_id <=> NEW.slot_role_id)
 				OR NOT (OLD.slot_content_id <=> NEW.slot_content_id)
-				OR NOT (OLD.slot_origin <=> NEW.slot_origin))' );
+				OR NOT (OLD.slot_origin <=> NEW.slot_origin)' );
 
-		// Repairing/reinserting a missing current revision or rewriting its
-		// immutable metadata is not the ordinary new-revision path.
-		$create( 'revision', 'INSERT', 'EXISTS (SELECT 1 FROM page WHERE page_id=NEW.rev_page AND page_latest=NEW.rev_id)' );
-		$create( 'revision', 'UPDATE', '(EXISTS (SELECT 1 FROM page WHERE page_id=OLD.rev_page AND page_latest=OLD.rev_id)
-			OR EXISTS (SELECT 1 FROM page WHERE page_id=NEW.rev_page AND page_latest=NEW.rev_id))
-			AND (NOT (OLD.rev_sha1 <=> NEW.rev_sha1)
+		// Appending the ordinary new revision/slot must NOT quarantine every
+		// save. Observe the actual page pointer with a locking read, not an
+		// earlier consistent snapshot. A concurrent publication must wait
+		// or the originating mutation must fail; neither may commit an
+		// unrecorded in-place change of current inputs. An orphan slot is
+		// conservatively unknown. These locks are still a trial: test
+		// normal saves, lock ordering, contention and snapshot isolation.
+		$create( 'slots', 'INSERT', 'current_revision IS NULL OR current_revision=NEW.slot_revision_id',
+			'DECLARE current_revision BIGINT UNSIGNED DEFAULT NULL;
+			SET current_revision = (SELECT p.page_latest FROM revision AS r
+				JOIN page AS p ON p.page_id=r.rev_page WHERE r.rev_id=NEW.slot_revision_id LOCK IN SHARE MODE);
+			' );
+		$create( 'revision', 'INSERT', 'current_revision=NEW.rev_id',
+			'DECLARE current_revision BIGINT UNSIGNED DEFAULT NULL;
+			SET current_revision = (SELECT page_latest FROM page WHERE page_id=NEW.rev_page LOCK IN SHARE MODE);
+			' );
+
+		// No current-only predicate for immutable historical metadata either.
+		// Normal visibility changes are still captured by the local journal.
+		$create( 'revision', 'UPDATE', 'NOT (OLD.rev_sha1 <=> NEW.rev_sha1)
 				OR NOT (OLD.rev_timestamp <=> NEW.rev_timestamp)
 				OR NOT (OLD.rev_actor <=> NEW.rev_actor)
 				OR NOT (OLD.rev_comment_id <=> NEW.rev_comment_id)
 				OR NOT (OLD.rev_parent_id <=> NEW.rev_parent_id)
 				OR NOT (OLD.rev_len <=> NEW.rev_len)
-				OR NOT (OLD.rev_minor_edit <=> NEW.rev_minor_edit))' );
+				OR NOT (OLD.rev_minor_edit <=> NEW.rev_minor_edit)' );
 
 		// No reverse content-ID index in core. Rare destructive/in-place
 		// operations conservatively quarantine the whole graph. Appending
