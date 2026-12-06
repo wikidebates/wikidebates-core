@@ -24,9 +24,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), run, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
+		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; rollback-experiment for rollback', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
@@ -118,14 +119,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'run', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
-		$this->bindCode( $mode === 'run' );
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run' ], true ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -133,10 +134,22 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->commit();
 			return;
 		}
+		if ( $mode === 'preflight' ) {
+			$runtime = $this->runtimePreflight( $language );
+			$this->emit( 'preflight', $this->installation->readiness() + [
+				'runtime_sha256' => $runtime['runtime_sha256'],
+			] );
+			return;
+		}
 		$this->installation->acquire();
 		$failed = false;
 		try {
 			$this->installation->configure();
+			if ( $this->hasOption( 'expected-database' ) &&
+				$this->installation->identity() !== $this->getOption( 'expected-database' ) ) {
+				throw new RuntimeException( 'Selected database changed since campaign preflight' );
+			}
+			$this->commit();
 			if ( $mode === 'rollback' ) {
 				$this->emit( 'rolled-back', $this->installation->rollback() );
 				return;
@@ -154,16 +167,21 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 	}
 
-	private function runCampaign( string $language, string $token ): void {
-		$db = GraphStore::database();
-		$pause = $this->number( 'pause-ms', 50, 0, 1000 );
-		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
+	private function runtimePreflight( string $language ): array {
 		$runtime = GraphValidationContext::runtime();
 		$models = GraphLiteralEvidence::inspectModels( $language );
 		if ( $runtime['status'] !== 'runtime-observed' || $models['status'] !== 'compatible-models' ) {
 			throw new RuntimeException( 'Runtime or model contract unavailable; no installation attempted' );
 		}
 		$this->commit();
+		return $runtime;
+	}
+
+	private function runCampaign( string $language, string $token ): void {
+		$db = GraphStore::database();
+		$pause = $this->number( 'pause-ms', 50, 0, 1000 );
+		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
+		$runtime = $this->runtimePreflight( $language );
 		$status = $this->installation->status();
 		$previous = is_file( $this->statePath ) ?
 			json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR ) : null;
@@ -219,6 +237,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 							throw new RuntimeException( 'Unresolved reconstruction source ' . $id . ': ' . $source['status'] );
 						}
 						$this->installation->assertLock();
+						$this->commit();
 						$result = GraphStore::applyPrepared( $source );
 						$this->commit();
 						if ( in_array( $result, [ 'staged', 'unchanged-edges', 'excluded-cleared' ], true ) ) {

@@ -2562,3 +2562,50 @@ ownership and conflicting-trigger refusal, named-lock exclusion,
 a real MediaWiki edit, fresh exact-token repair, partial-install
 refusal, idempotent rollback and preservation of the edited native
 page. No production execution is part of CI. PR #310 remains untouched.
+
+
+### Bilingual CLI launcher
+
+The first installer CI (47709992889) linted all new PHP files and passed
+the SQLite suite. The actual MariaDB installer failed before DDL on
+raw result handling: MW 1.43 fetchRow() returns an array. Use
+fetchObject() for object access, and use MW's tracked named-lock API
+so connection loss cannot silently discard the cooperating lock.
+DDL has explicit schema-change and no-retry flags.
+
+The launcher `maintenance/runArgumentGraphCampaign.py` runs the two
+wikis in one invocation, EN first as the smaller canary, after both
+readiness checks and distinct database identities are confirmed.
+Use the private detached checkout, PHP 8.4, and the actual installed
+MediaWiki path. Supply the actual farm selectors: either separate
+`--fr-config`/`--en-config` files, `--fr-wiki`/`--en-wiki`, or
+`--fr-server`/`--en-server`. The latter also populates HTTP_HOST
+in the private CLI process. Example (replace the path/selector
+placeholders with the hosting values):
+
+    python3 maintenance/runArgumentGraphCampaign.py \
+        --mediawiki /absolute/farm \
+        --directory /absolute/private/campaign \
+        --php php8.4 --fr-wiki FR_DB --en-wiki EN_DB
+
+Default mode is read-only readiness. This is included automatically
+before explicit `--mode run --confirm install-experiment`; no separate
+SSH intervention is necessary. `ArgumentGraphSettings.php` includes
+the original settings unchanged, then replaces exactly one queued
+Wikidebates manifest with the private checkout at MW_SETUP_CALLBACK
+before extension registration. It refuses an existing custom setup
+callback or an ambiguous/missing extension registration. Do not edit
+the production LocalSettings or extension directory.
+
+The launcher writes a private campaign plan and distinct stable tokens
+before DDL, passes the preflight database fingerprints into every
+mutating process, preserves per-wiki cursors, and archives structured
+reports even on failure. Raw CLI logs, config paths, tokens and cursor
+files remain outside the uploadable report ZIP. Treat them as private.
+A failed EN campaign prevents starting FR. Resume with identical
+arguments and directory; use `--restart-scan` only for an intentional
+full rescan. Explicit `--mode rollback --confirm rollback-experiment`
+uses the same directory and selectors. After a successful rollback use
+a new campaign directory for any new installation. The existing
+single-wiki CLI remains available for emergency independent rollback.
+No reader, checkpoint, SMW property, config parameter or PR #310 change.

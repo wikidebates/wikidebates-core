@@ -41,18 +41,18 @@ final class GraphInstallation {
 	/** Serialize cooperating installers, rebuilders and rollback processes. */
 	public function acquire(): void {
 		$this->commit();
-		$row = $this->db->query( 'SELECT GET_LOCK(' . $this->db->addQuotes( $this->lock ) .
-			',0) AS acquired', __METHOD__ )->fetchRow();
-		$this->commit();
-		if ( (int)$row->acquired !== 1 ) {
+		if ( !$this->db->lock( $this->lock, __METHOD__, 0 ) ) {
 			throw new \RuntimeException( 'Another graph campaign holds the database lock' );
 		}
+		$this->commit();
+		$this->assertLock();
+		$this->commit();
 	}
 
 	public function assertLock(): void {
 		$row = $this->db->query( 'SELECT IS_USED_LOCK(' . $this->db->addQuotes( $this->lock ) .
-			')=CONNECTION_ID() AS owned', __METHOD__ )->fetchRow();
-		if ( (int)$row->owned !== 1 ) {
+			')=CONNECTION_ID() AS owned', __METHOD__, IDatabase::QUERY_NO_RETRY )->fetchObject();
+		if ( !$row || (int)$row->owned !== 1 ) {
 			throw new \RuntimeException( 'Graph campaign connection lock lost' );
 		}
 	}
@@ -63,7 +63,9 @@ final class GraphInstallation {
 		} else {
 			$this->commit();
 		}
-		$this->db->query( 'SELECT RELEASE_LOCK(' . $this->db->addQuotes( $this->lock ) . ')', __METHOD__ );
+		if ( !$this->db->unlock( $this->lock, __METHOD__ ) ) {
+			throw new \RuntimeException( 'Graph campaign lock release failed' );
+		}
 		$this->commit();
 	}
 
@@ -78,8 +80,8 @@ final class GraphInstallation {
 
 	public function identity(): string {
 		$row = $this->db->query( 'SELECT DATABASE() AS db_name, @@hostname AS host_name,
-			@@server_id AS server_id, VERSION() AS server_version', __METHOD__ )->fetchRow();
-		if ( $row->db_name !== $this->db->getDBname() ||
+			@@server_id AS server_id, VERSION() AS server_version', __METHOD__ )->fetchObject();
+		if ( !$row || $row->db_name !== $this->db->getDBname() ||
 			!str_contains( strtolower( $row->server_version ), 'mariadb' ) ) {
 			throw new \RuntimeException( 'Unexpected selected database or server' );
 		}
@@ -128,8 +130,8 @@ final class GraphInstallation {
 
 	private function preflight(): void {
 		$row = $this->db->query( 'SELECT @@session.tx_isolation AS isolation_level,
-			@@global.log_bin AS binary_log', __METHOD__ )->fetchRow();
-		if ( strtoupper( $row->isolation_level ) !== 'REPEATABLE-READ' || (int)$row->binary_log !== 0 ) {
+			@@global.log_bin AS binary_log', __METHOD__ )->fetchObject();
+		if ( !$row || strtoupper( $row->isolation_level ) !== 'REPEATABLE-READ' || (int)$row->binary_log !== 0 ) {
 			throw new \RuntimeException( 'Expected REPEATABLE-READ and disabled binary log for this experiment' );
 		}
 		if ( count( GraphSqlCapture::expected() ) !== 21 ) {
@@ -140,8 +142,25 @@ final class GraphInstallation {
 	private function ddl( string $sql ): void {
 		$this->assertLock();
 		$this->commit();
-		$this->db->query( $sql, __METHOD__ );
+		if ( $this->db->trxLevel() ) {
+			throw new \RuntimeException( 'DDL requires an independent transaction boundary' );
+		}
+		$this->db->query( $sql, __METHOD__, IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
 		$this->commit();
+	}
+
+	/** Check both wikis before the first production DDL, without taking a write lock. */
+	public function readiness(): array {
+		$this->preflight();
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( ( $status['tables'] || $status['capture']['matched_triggers'] ) &&
+			( count( $status['tables'] ) !== count( self::TABLES ) ||
+				$status['capture']['status'] !== 'metadata-match' ) ) {
+			throw new \RuntimeException( 'Partial installation; rollback before running' );
+		}
+		$this->commit();
+		return $status + [ 'ready' => true ];
 	}
 
 	/**
@@ -206,7 +225,7 @@ final class GraphInstallation {
 		$epoch = GraphChangeJournal::epoch( $this->db );
 		$control = $this->db->query( "SELECT wagc_checkpoint, wagc_contract, wagc_valid_until
 			FROM wk_argument_graph_change WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0",
-			__METHOD__ )->fetchRow();
+			__METHOD__ )->fetchObject();
 		if ( !$control || $control->wagc_checkpoint !== null || $control->wagc_contract !== null ||
 			(int)$control->wagc_valid_until !== 0 ) {
 			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );

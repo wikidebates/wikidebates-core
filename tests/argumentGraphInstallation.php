@@ -35,6 +35,9 @@ $reject = static function ( callable $callback, string $message ): void {
 };
 $owner = new GraphInstallation( $db, str_repeat( 'a', 32 ) );
 $foreign = new GraphInstallation( $db, str_repeat( 'b', 32 ) );
+same( true, $owner->readiness()['ready'], 'Read-only readiness before installation' );
+same( [], $owner->status()['tables'], 'Readiness creates no graph tables' );
+$commit();
 $owner->acquire();
 try {
 	$owner->configure();

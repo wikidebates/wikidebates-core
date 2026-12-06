@@ -17,7 +17,10 @@
 				"maintenance/AuditArgumentGraph.php",
 				"maintenance/LoadArgumentGraphSnapshot.php",
 				"maintenance/BenchmarkArgumentGraph.php",
-				"maintenance/RunArgumentGraphCampaign.php"
+				"maintenance/RunArgumentGraphCampaign.php",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runArgumentGraphCampaign.py",
+				"tests/argumentGraphLauncher.py"
 			]
 		},
 		"push": {
@@ -39,7 +42,10 @@
 				"maintenance/AuditArgumentGraph.php",
 				"maintenance/LoadArgumentGraphSnapshot.php",
 				"maintenance/BenchmarkArgumentGraph.php",
-				"maintenance/RunArgumentGraphCampaign.php"
+				"maintenance/RunArgumentGraphCampaign.php",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runArgumentGraphCampaign.py",
+				"tests/argumentGraphLauncher.py"
 			]
 		},
 		"workflow_dispatch": {}
@@ -66,7 +72,7 @@
 				},
 				{
 					"name": "Lint new graph code and run pure contract tests",
-					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php"
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py"
 				},
 				{
 					"name": "MediaWiki 1.43.12",

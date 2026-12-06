@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Private bilingual graph staging launcher. No production deployment by default."""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+def private_dir(path):
+	path = path.expanduser().absolute()
+	path.mkdir(mode=0o700, parents=False, exist_ok=True)
+	if path.is_symlink() or path.resolve() != path or path.stat().st_uid != os.getuid() or \
+		stat.S_IMODE(path.stat().st_mode) != 0o700:
+		raise RuntimeError("Expected a private canonical directory with mode 0700")
+	return path
+
+
+def save(path, data):
+	fd, name = tempfile.mkstemp(prefix=".campaign-", dir=path.parent)
+	try:
+		with os.fdopen(fd, "w", encoding="utf-8") as file:
+			json.dump(data, file, indent="\t")
+			file.write("\n")
+			file.flush()
+			os.fsync(file.fileno())
+		os.replace(name, path)
+	finally:
+		if os.path.exists(name):
+			os.unlink(name)
+
+
+def load(path):
+	if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+		raise RuntimeError("Expected a private regular campaign state file")
+	return json.loads(path.read_text(encoding="utf-8"))
+
+
+def main():
+	os.umask(0o077)
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--mediawiki", required=True, type=Path)
+	parser.add_argument("--directory", required=True, type=Path)
+	parser.add_argument("--php", default="php")
+	parser.add_argument("--mode", choices=["status", "run", "rollback"], default="status")
+	parser.add_argument("--confirm")
+	parser.add_argument("--restart-scan", action="store_true")
+	for language in ("fr", "en"):
+		parser.add_argument("--" + language + "-config", type=Path)
+		selector = parser.add_mutually_exclusive_group()
+		selector.add_argument("--" + language + "-wiki")
+		selector.add_argument("--" + language + "-server")
+	args = parser.parse_args()
+	if args.mode in ("run", "rollback") and args.confirm != {
+		"run": "install-experiment", "rollback": "rollback-experiment"
+	}[args.mode]:
+		parser.error("Explicit confirmation required")
+	if args.restart_scan and args.mode != "run":
+		parser.error("--restart-scan requires --mode run")
+	php = shutil.which(args.php)
+	if not php:
+		parser.error("PHP executable not found")
+	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"], check=True)
+	mw = args.mediawiki.resolve(strict=True)
+	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
+		parser.error("MediaWiki installation or vendor directory missing")
+	root = Path(__file__).resolve().parent
+	state_dir = private_dir(args.directory)
+	lock_path = state_dir / "launcher.lock"
+	# One cooperating launcher per private campaign directory.
+	with lock_path.open("a", encoding="utf-8") as lock:
+		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		return launch(args, php, mw, root, state_dir)
+
+
+def launch(args, php, mw, root, state_dir):
+	languages = ("en", "fr")
+	config = {}
+	for language in languages:
+		config[language] = {
+			"base": str((getattr(args, language + "_config") or mw / "LocalSettings.php").resolve(strict=True)),
+			"wiki": getattr(args, language + "_wiki"),
+			"server": getattr(args, language + "_server"),
+		}
+	if config["en"] == config["fr"]:
+		raise RuntimeError("Specify separate FR/EN configs or explicit wiki/server selectors")
+	binding = {"mediawiki": str(mw), "config": config}
+	plan_path = state_dir / "campaign.json"
+	if plan_path.exists():
+		plan = load(plan_path)
+		if plan.get("binding") != binding:
+			raise RuntimeError("Campaign settings differ; use the original selectors")
+	elif args.mode == "rollback":
+		raise RuntimeError("Original campaign.json is required for bilingual rollback")
+	else:
+		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
+			"databases": None}
+		save(plan_path, plan)
+	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+	reports = private_dir(state_dir / stamp)
+	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+
+	def invoke(language, mode, expected=None):
+		settings = config[language]
+		env = os.environ.copy()
+		env.update(MW_INSTALL_PATH=str(mw), WD_GRAPH_BASE_SETTINGS=settings["base"],
+			WD_GRAPH_SERVER=settings["server"] or "")
+		command = [php, str(root / "RunArgumentGraphCampaign.php"), "--conf", str(root / "ArgumentGraphSettings.php"),
+			"--language", language, "--campaign-id", plan["tokens"][language], "--mode", mode]
+		if settings["wiki"]:
+			command.extend(["--wiki", settings["wiki"]])
+		if settings["server"]:
+			command.extend(["--server", settings["server"]])
+		if expected:
+			command.extend(["--expected-database", expected])
+		if mode == "run":
+			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.restart_scan:
+				command.append("--restart-scan")
+		elif mode == "rollback":
+			command.extend(["--confirm", "rollback-experiment"])
+		last = None
+		print("=== " + language + " / " + mode + " ===", flush=True)
+		with (reports / (language + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
+			(reports / (language + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
+			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
+				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+			try:
+				for line in process.stdout:
+					raw.write(line)
+					try:
+						event = json.loads(line)
+					except (ValueError, TypeError):
+						continue
+					if not isinstance(event, dict) or event.get("coverage_certified") is not False or \
+						event.get("readers_enabled") is not False or "event" not in event:
+						continue
+					# Keep raw error output private; exclude arbitrary exception text from archive.
+					event.pop("detail", None)
+					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
+					structured.flush()
+					last = event
+					print(json.dumps(event, ensure_ascii=False), flush=True)
+				code = process.wait()
+			except BaseException:
+				process.terminate()
+				process.wait()
+				raise
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "rollback": "rolled-back"}[mode]
+		if code or not last or last.get("event") != expected_event:
+			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
+		if mode == "run" and last.get("status") != "experimental-observations-match":
+			raise RuntimeError(language + " did not complete experimental validation")
+		return last
+
+	try:
+		preflight_mode = "status" if args.mode == "rollback" else "preflight"
+		databases = {}
+		for language in languages:
+			result = invoke(language, preflight_mode)
+			databases[language] = result["database_sha256"]
+			summary["wikis"][language] = {"preflight": True}
+			if preflight_mode == "preflight" and result.get("ready") is not True:
+				raise RuntimeError("Preflight not ready")
+		if databases["fr"] == databases["en"]:
+			raise RuntimeError("FR and EN resolved to the same database")
+		if plan["databases"] is not None and plan["databases"] != databases:
+			raise RuntimeError("Selected databases differ from original campaign")
+		if args.mode == "rollback" and plan["databases"] is None:
+			raise RuntimeError("No previous installation preflight recorded")
+		if plan["databases"] is None:
+			plan["databases"] = databases
+			save(plan_path, plan)
+		if args.mode in ("run", "rollback"):
+			for language in languages:
+				invoke(language, args.mode, databases[language])
+				summary["wikis"][language][args.mode] = True
+		summary["status"] = "complete"
+		return 0
+	except BaseException as error:
+		summary["status"] = "stopped"
+		summary["error_class"] = type(error).__name__
+		raise
+	finally:
+		save(reports / "summary.json", summary)
+		archive = state_dir / ("report-" + stamp + ".zip")
+		with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as output:
+			for file in sorted(reports.iterdir()):
+				if file.suffix in (".json", ".jsonl"):
+					output.write(file, file.name)
+		print("REPORT=" + str(archive), flush=True)
+		print("PRIVATE_LOGS=" + str(reports), flush=True)
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main())
+	except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+		print(str(error), file=sys.stderr)
+		sys.exit(1)
