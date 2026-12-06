@@ -332,6 +332,82 @@ foreach ( [ 'OFF', 'ON' ] as $isolation ) {
 	}
 }
 $actor->close();
+
+// Page-first append lock order used by ordinary MW revision insertion:
+// while A holds its source page and uncommitted revision/slot rows,
+// see whether a second distinct page can complete all four statements.
+// Use real public fixture page IDs and existing immutable content,
+// without invoking hooks or publishing this synthetic data outside
+// the disposable database. Both transactions will be rolled back.
+$appendTrials = [];
+foreach ( [ 'OFF', 'ON' ] as $isolation ) {
+	$clearFixture();
+	$writers = [
+		new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ),
+		new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ),
+	];
+	foreach ( $writers as $writer ) {
+		$writer->query( 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ' );
+		$writer->query( "SET SESSION innodb_snapshot_isolation=$isolation" );
+		$writer->query( 'SET SESSION innodb_lock_wait_timeout=5' );
+	}
+	$rev = (int)$observer->query( 'SELECT MAX(rev_id) AS n FROM revision' )->fetch_assoc()['n'] + 1000;
+	$append = static fn ( int $page, int $revision, int $content ): array => [
+		'page-lock' => "SELECT page_latest FROM page WHERE page_id=$page FOR UPDATE",
+		'revision' => "INSERT INTO revision (rev_id,rev_page,rev_comment_id,rev_actor,rev_timestamp,rev_deleted)
+			VALUES ($revision,$page,0,0,'20030101000000',0)",
+		'slot' => "INSERT INTO slots (slot_revision_id,slot_role_id,slot_content_id,slot_origin)
+			VALUES ($revision,$role,$content,$revision)",
+		'publication' => "UPDATE page SET page_latest=$revision WHERE page_id=$page",
+	];
+	[ $a, $b ] = $writers;
+	$a->begin_transaction();
+	foreach ( $append( $pageId, $rev, $oldContent ) as $sql ) {
+		check( $a->query( $sql ) !== false, 'First distinct-page append step' );
+	}
+	check( $global( $a ) === null && $pending( $a ) === 1, 'Ordinary append captures one identity, no quarantine' );
+	same( 0, $pending( $observer ), 'First uncommitted append is invisible' );
+	$b->begin_transaction();
+	$blockedAt = null;
+	$aHeld = true;
+	foreach ( $append( $historyPage, $rev + 1, $historyContent ) as $step => $sql ) {
+		check( $b->query( $sql, MYSQLI_ASYNC ) === true, 'Launch second distinct-page append step' );
+		$read = [ $b ];
+		$error = $reject = [];
+		$ready = mysqli_poll( $read, $error, $reject, 1, 0 );
+		check( $ready !== false, 'Poll second append step' );
+		if ( $ready === 0 && $aHeld ) {
+			$blockedAt = $step;
+			$a->rollback();
+			$aHeld = false;
+			$read = [ $b ];
+			$error = $reject = [];
+			same( 1, mysqli_poll( $read, $error, $reject, 5, 0 ), 'Second append resumes after first rollback' );
+		}
+		check( $b->reap_async_query() !== false, 'Second distinct-page append SQL succeeded: ' . $step );
+	}
+	check( $global( $b ) === null && $pending( $b ) === 1, 'Second ordinary append captures one identity, no quarantine' );
+	same( 0, $pending( $observer ), 'Neither uncommitted append published journal entries' );
+	$b->rollback();
+	if ( $aHeld ) {
+		$a->rollback();
+	}
+	same( 0, $pending( $observer ), 'Both append rollbacks clear tokens' );
+	same( 0, (int)$observer->query( "SELECT COUNT(*) AS n FROM revision WHERE rev_id IN ($rev," .
+		( $rev + 1 ) . ')' )->fetch_assoc()['n'], 'Both synthetic revisions rolled back' );
+	same( 0, (int)$observer->query( "SELECT COUNT(*) AS n FROM slots WHERE slot_revision_id IN ($rev," .
+		( $rev + 1 ) . ')' )->fetch_assoc()['n'], 'Both synthetic slots rolled back' );
+	$a->close();
+	$b->close();
+	$appendTrials[] = [
+		'snapshot_isolation' => $isolation, 'second_completed_while_first_held' => $blockedAt === null,
+		'first_blocked_step' => $blockedAt, 'no_global_quarantine' => true,
+	];
+}
+echo json_encode( [
+	'experiment' => 'distinct-page-append-lock-order', 'language' => $language,
+	'results' => $appendTrials, 'coverage_certified' => false,
+], JSON_THROW_ON_ERROR ) . "\n";
 echo json_encode( [
 	'experiment' => 'late-immutable-slot-capture', 'language' => $language,
 	'results' => $results, 'coverage_certified' => false,

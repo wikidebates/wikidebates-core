@@ -4,6 +4,13 @@
  * Exercise real MediaWiki commands, not manually synthesized journal calls.
  * Only the disposable wiki from mediawikiEnvironment.php gets these hooks.
  */
+$mode = $argv[1] ?? 'hooks';
+$language = $argv[2] ?? 'en';
+if ( !in_array( $mode, [ 'hooks', 'sql-complement', 'sql-only', 'dirty-sql-full' ], true ) ||
+	!in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected supported capture mode and fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
 require __DIR__ . '/mediawikiEnvironment.php';
 require_once __DIR__ . '/argumentGraphCentralJournal.php';
 require_once __DIR__ . '/argumentGraphCentralCapture.php';
@@ -13,6 +20,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCentralJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as DirtyJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMutationCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
@@ -23,19 +31,17 @@ use MediaWiki\User\User;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 
-$mode = $argv[1] ?? 'hooks';
-if ( !in_array( $mode, [ 'hooks', 'sql-complement', 'sql-only' ], true ) ) {
-	throw new RuntimeException( 'Expected hooks, sql-complement or sql-only' );
-}
+$dirty = $mode === 'dirty-sql-full';
+$journal = $dirty ? DirtyJournal::class : Journal::class;
 $complement = $mode !== 'hooks';
-$useHooks = $mode !== 'sql-only';
+$useHooks = !$dirty && $mode !== 'sql-only';
 $services = MediaWikiServices::getInstance();
 $db = GraphStore::database();
 if ( $complement && $db->getType() !== 'mysql' ) {
 	throw new RuntimeException( 'SQL complement experiment requires disposable MariaDB' );
 }
 $db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
-Journal::initialize( $db );
+$journal::initialize( $db );
 $commit = static function () use ( $services ): void {
 	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 };
@@ -58,7 +64,11 @@ foreach ( [ 'mw-new-redirect', 'mw-changed-redirect-target', 'mw-removed-redirec
 $commit();
 if ( $complement ) {
 	require __DIR__ . '/argumentGraphSqlComplement.php';
-	installGraphSqlComplement( $testSocket, $testDatabase );
+	installGraphSqlComplement( $testSocket, $testDatabase, $dirty );
+	if ( $dirty ) {
+		require __DIR__ . '/argumentGraphSqlQuarantine.php';
+		installGraphSqlQuarantine( $testSocket, $testDatabase );
+	}
 }
 $hooks = $services->getHookContainer();
 $capture = new GraphMutationCapture( $db );
@@ -86,22 +96,24 @@ $flush();
 $now = time();
 $contract = hash( 'sha256', 'synthetic mutation capture fixture' );
 $observe = static fn (): ?array => Journal::observe( $db );
-$matches = static fn (): bool => Journal::matchesCheckpoint( $observe(), $contract, $now );
-$reset = static function () use ( $db, $flush, $commit, $observe, $matches, $contract, $now ): int {
+$matches = static fn (): bool => $dirty ? DirtyJournal::matchesFence( $db, $contract, $now ) :
+	Journal::matchesCheckpoint( $observe(), $contract, $now );
+$pending = static fn (): array => $journal::pending( $db, 500 );
+$reset = static function () use ( $db, $flush, $commit, $observe, $matches, $contract, $now, $pending, $journal ): int {
 	// Test harness only. A real reconciler must repair the affected graph
 	// and validate coverage before acknowledging or recording a checkpoint.
 	$flush();
-	$entries = Journal::pending( $db, 500 );
+	$entries = $pending();
 	$commit();
-	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries, $journal ): void {
 		foreach ( $entries as $entry ) {
-			check( Journal::acknowledge( $db, $entry ), 'Fixture acknowledges exact observation' );
+			check( $journal::acknowledge( $db, $entry ), 'Fixture acknowledges exact observation' );
 		}
 	}, IDatabase::ATOMIC_CANCELABLE );
 	$commit();
 	$generation = $observe()['generation'];
 	$commit();
-	check( Journal::checkpoint( $db, $generation, $contract, $now + 3600, $now ), 'Fixture checkpoint recorded' );
+	check( $journal::checkpoint( $db, $generation, $contract, $now + 3600, $now ), 'Fixture checkpoint recorded' );
 	$commit();
 	check( $matches(), 'Fixture checkpoint current' );
 	$commit();
@@ -117,17 +129,35 @@ $save = static function ( Title $title, string $text ) use ( $services, $user, $
 	$commit();
 	return $revision;
 };
-$hasIdentity = static function ( int $namespace, string $title, int $page ) use ( $db ): bool {
-	foreach ( Journal::pending( $db, 500 ) as $entry ) {
+$hasIdentity = static function ( int $namespace, string $title, int $page ) use ( $pending ): bool {
+	foreach ( $pending() as $entry ) {
 		if ( $entry['namespace'] === $namespace && $entry['title'] === $title && $entry['page'] === $page ) {
 			return true;
 		}
 	}
 	return false;
 };
+$captureOutcomes = [];
+$recordOutcome = static function ( string $operation, bool $mustStayLocal = false )
+	use ( $dirty, $pending, $commit, &$captureOutcomes ): void {
+	if ( !$dirty ) {
+		return;
+	}
+	$entries = $pending();
+	$global = in_array( -2, array_column( $entries, 'namespace' ), true );
+	if ( $mustStayLocal ) {
+		check( !$global, "$operation must not require global quarantine" );
+	}
+	$captureOutcomes[$operation] = [ 'pending' => count( $entries ), 'global' => $global ];
+	$commit();
+};
 $assertCapture = static function ( int $generation, int $namespace, string $title, int $id )
-	use ( $observe, $matches, $hasIdentity, $commit ): void {
-	check( $observe()['generation'] > $generation, 'Real mutation advanced generation' );
+	use ( $observe, $matches, $hasIdentity, $commit, $dirty ): void {
+	if ( $dirty ) {
+		same( $generation, $observe()['generation'], 'Real mutation leaves repair epoch unchanged' );
+	} else {
+		check( $observe()['generation'] > $generation, 'Real mutation advanced generation' );
+	}
 	check( !$matches(), 'Real committed mutation invalidated checkpoint' );
 	check( $hasIdentity( $namespace, $title, $id ), 'Affected title and page identity recorded' );
 	$commit();
@@ -137,7 +167,7 @@ $assertCapture = static function ( int $generation, int $namespace, string $titl
 // In SQLite, the same assertions use the actual primary after the commit.
 $observer = $db->getType() === 'mysql' ? new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ) : null;
 $assertCommitted = static function ( int $id, bool $exists, bool $clean, ?int $revisionId = null, ?int $deleted = null )
-	use ( $observer, $db, $matches, $contract, $now ): void {
+	use ( $observer, $db, $matches, $contract, $now, $dirty ): void {
 	same( $clean, $matches(), 'Primary journal checkpoint state' );
 	if ( $observer === null ) {
 		$row = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
@@ -150,14 +180,16 @@ $assertCommitted = static function ( int $id, bool $exists, bool $clean, ?int $r
 		return;
 	}
 	$table = $db->tableName( Journal::TABLE );
-	$row = $observer->query( "SELECT wagc_generation, wagc_checkpoint, wagc_contract, wagc_valid_until
+	$row = $observer->query( "SELECT wagc_generation, wagc_checkpoint, wagc_contract, wagc_valid_until,
+		NOT EXISTS (SELECT 1 FROM $table AS pending WHERE pending.wagc_namespace<>-1) AS clean
 		FROM $table WHERE wagc_namespace=-1" )->fetch_assoc();
 	$state = [
 		'generation' => (int)$row['wagc_generation'],
 		'checkpoint' => $row['wagc_checkpoint'] === null ? null : (int)$row['wagc_checkpoint'],
 		'contract' => $row['wagc_contract'], 'valid_until' => (int)$row['wagc_valid_until'],
 	];
-	same( $clean, Journal::matchesCheckpoint( $state, $contract, $now ), 'Other connection sees committed checkpoint state' );
+	same( $clean, Journal::matchesCheckpoint( $state, $contract, $now ) &&
+		( !$dirty || (int)$row['clean'] === 1 ), 'Other connection sees committed checkpoint state' );
 	same( $exists ? 1 : 0, (int)$observer->query( "SELECT COUNT(*) AS n FROM page WHERE page_id=$id" )->fetch_assoc()['n'],
 		'Other connection sees committed source existence' );
 	if ( $revisionId !== null ) {
@@ -172,19 +204,23 @@ $first = $save( $parent, 'Initial graph fixture' );
 $id = $first->getPageId();
 $assertCapture( $generation, NS_MAIN, $parent->getDBkey(), $id );
 $assertCommitted( $id, true, false );
+$recordOutcome( 'create', true );
 $generation = $reset();
 $second = $save( $parent, 'Changed graph fixture' );
 same( $id, $second->getPageId(), 'Edit preserves page ID' );
 $assertCapture( $generation, NS_MAIN, $parent->getDBkey(), $id );
 $assertCommitted( $id, true, false );
+$recordOutcome( 'edit', true );
 
 $generation = $reset();
 $template = Title::newFromText( 'Template:WD graph mutation template' );
 $templateRevision = $save( $template, 'Template fixture' );
 $assertCapture( $generation, NS_TEMPLATE, $template->getDBkey(), $templateRevision->getPageId() );
+$recordOutcome( 'template-create', true );
 $generation = $reset();
 $templateRevision = $save( $template, 'Updated template fixture' );
 $assertCapture( $generation, NS_TEMPLATE, $template->getDBkey(), $templateRevision->getPageId() );
+$recordOutcome( 'template-edit', true );
 
 $generation = $reset();
 $moved = Title::newFromText( 'WD graph mutation renamed' );
@@ -199,6 +235,7 @@ $redirectId = (int)$db->newSelectQueryBuilder()->select( 'page_id' )->from( 'pag
 check( $redirectId > 0 && $redirectId !== $id, 'Move created an independent redirect' );
 check( $hasIdentity( NS_MAIN, $parent->getDBkey(), $redirectId ), 'New redirect identity recorded' );
 $assertCommitted( $id, true, false );
+$recordOutcome( 'move-with-redirect' );
 
 $generation = $reset();
 $finalTitle = Title::newFromText( 'WD graph mutation final' );
@@ -210,12 +247,14 @@ check( $hasIdentity( NS_MAIN, $moved->getDBkey(), $id ), 'Vanished old name reco
 same( false, $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
 	->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $moved->getDBkey() ] )
 	->caller( __METHOD__ )->fetchField(), 'Move left no redirect' );
+$recordOutcome( 'move-without-redirect' );
 
 $generation = $reset();
 $alias = Title::makeTitle( NS_MAIN, $parent->getDBkey() );
 $aliasRevision = $save( $alias, '#REDIRECT [[' . $finalTitle->getPrefixedText() . ']]' );
 same( $redirectId, $aliasRevision->getPageId(), 'Retargeting preserves redirect ID' );
 $assertCapture( $generation, NS_MAIN, $alias->getDBkey(), $redirectId );
+$recordOutcome( 'redirect-retarget' );
 
 // Compare the known hook-only gap with an explicit database-side complement.
 $generation = $reset();
@@ -227,7 +266,7 @@ if ( $complement ) {
 	$db->cancelAtomic( __METHOD__ );
 	$commit();
 	same( $generation, $observe()['generation'], 'Rolled-back delete also rolls back the generation' );
-	same( [], Journal::pending( $db ), 'Rolled-back delete leaves no pending entry' );
+	same( [], $pending(), 'Rolled-back delete leaves no pending entry' );
 	$assertCommitted( $id, true, true );
 	$commit();
 }
@@ -239,6 +278,7 @@ $commit();
 if ( $complement ) {
 	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $id );
 	$assertCommitted( $id, false, false );
+	$recordOutcome( 'delete' );
 } else {
 	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: deletion has no captured pre-commit event' );
 	$assertCommitted( $id, false, true );
@@ -258,6 +298,7 @@ check( $restored instanceof RevisionRecord, 'Restored revision exists' );
 $restoredId = $restored->getPageId();
 $assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
 $assertCommitted( $restoredId, true, false );
+$recordOutcome( 'undelete' );
 
 // Real RevisionDeleter operation: hiding only the latest comment is allowed;
 // hiding current revision text would be rejected by core. Our current
@@ -273,7 +314,7 @@ if ( $complement ) {
 	$db->cancelAtomic( __METHOD__ );
 	$commit();
 	same( $generation, $observe()['generation'], 'Rolled-back visibility change restores generation' );
-	same( [], Journal::pending( $db ), 'Rolled-back visibility change leaves no pending entry' );
+	same( [], $pending(), 'Rolled-back visibility change leaves no pending entry' );
 	$assertCommitted( $restoredId, true, true, $revisionId, 0 );
 	$commit();
 }
@@ -288,6 +329,7 @@ $commit();
 if ( $complement ) {
 	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
 	$assertCommitted( $restoredId, true, false, $revisionId, RevisionRecord::DELETED_COMMENT );
+	$recordOutcome( 'hide-current-comment', true );
 } else {
 	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: visibility change has no captured pre-commit event' );
 	$assertCommitted( $restoredId, true, true, $revisionId, RevisionRecord::DELETED_COMMENT );
@@ -306,6 +348,7 @@ if ( $complement ) {
 	$commit();
 	$assertCapture( $generation, NS_MAIN, $finalTitle->getDBkey(), $restoredId );
 	$assertCommitted( $restoredId, true, false, $revisionId, 0 );
+	$recordOutcome( 'restore-current-comment', true );
 	$flush();
 }
 
@@ -336,6 +379,7 @@ $importedFirst = $import( $source, '20010101000000', 'Imported first revision' )
 if ( $complement ) {
 	$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedFirst->getPageId() );
 	$assertCommitted( $importedFirst->getPageId(), true, false );
+	$recordOutcome( 'import-new', true );
 } else {
 	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: new import bypasses edit hook' );
 	$assertCommitted( $importedFirst->getPageId(), true, true );
@@ -347,9 +391,24 @@ check( $importedFirst->getId() !== $importedLatest->getId(), 'Import changes lat
 if ( $complement ) {
 	$assertCapture( $generation, NS_MAIN, $source->getDBkey(), $importedLatest->getPageId() );
 	$assertCommitted( $importedLatest->getPageId(), true, false );
+	$recordOutcome( 'import-latest', true );
 } else {
 	same( $generation, $observe()['generation'], 'NEGATIVE CONTROL: latest import bypasses edit hook' );
 	$assertCommitted( $importedLatest->getPageId(), true, true );
+}
+if ( $dirty ) {
+	$generation = $reset();
+	$historical = $import( $source, '20010102000000', 'Imported historical revision' );
+	same( $importedLatest->getId(), $historical->getId(), 'Historical-only import did not publish a revision' );
+	$commit();
+	same( 3, (int)$observer->query( 'SELECT COUNT(*) AS n FROM revision WHERE rev_page=' .
+		$importedLatest->getPageId() )->fetch_assoc()['n'], 'Real historical revision inserted' );
+	same( $importedLatest->getId(), (int)$observer->query( 'SELECT page_latest FROM page WHERE page_id=' .
+		$importedLatest->getPageId() )->fetch_assoc()['page_latest'], 'Independent observer sees unchanged current revision' );
+	same( $generation, $observe()['generation'], 'Historical import does not advance repair epoch' );
+	check( $matches(), 'Ordinary historical-only import leaves current graph observation untouched' );
+	$assertCommitted( $importedLatest->getPageId(), true, true );
+	$recordOutcome( 'import-history-only', true );
 }
 $reset();
 $destRevision = $import( $destination, '20010102000000', 'Destination revision' );
@@ -375,7 +434,65 @@ same( $destRevision->getPageId(), (int)$db->newSelectQueryBuilder()->select( 're
 	->where( [ 'rev_id' => $importedFirst->getId() ] )->caller( __METHOD__ )->fetchField(),
 	'Actual historical revision now belongs to destination' );
 $assertCommitted( $importedLatest->getPageId(), true, false );
+$recordOutcome( 'partial-history-merge' );
 $commit();
+
+// Use actual selected archive restoration, rather than approximating
+// the effect from every archive row under that title. Keep this in the
+// selected 21-trigger mode; the earlier hook/central trials are retained.
+if ( $dirty ) {
+	$selectedTitle = Title::newFromText( 'WD graph selected restoration' );
+	$reset();
+	$older = $import( $selectedTitle, '20020101000000', 'Selected older revision' );
+	$newer = $import( $selectedTitle, '20020103000000', 'Unselected newer revision' );
+	$reset();
+	$wikiPage = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $selectedTitle->getDBkey() ) );
+	$status = $services->getDeletePageFactory()->newDeletePage( $wikiPage, $user )
+		->forceImmediate( true )->deleteUnsafe( 'Selected restoration fixture delete' );
+	check( $status->isOK(), 'Delete selected restoration history' );
+	$flush();
+	$assertCommitted( $older->getPageId(), false, false );
+	$recordOutcome( 'selected-fixture-delete' );
+
+	$generation = $reset();
+	$wikiPage = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $selectedTitle->getDBkey() ) );
+	$status = $services->getUndeletePageFactory()->newUndeletePage( $wikiPage, $user )
+		->setUndeleteOnlyTimestamps( [ '20020101000000' ] )->undeleteUnsafe( 'Restore only the older revision' );
+	check( $status->isOK() && $status->getValue()['revs'] === 1, 'Only one selected archived revision restored' );
+	$flush();
+	$current = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::newFromText( $selectedTitle->getDBkey() ), 0, IDBAccessObject::READ_LATEST );
+	check( $current instanceof RevisionRecord, 'Selected restoration published current revision' );
+	same( $older->getId(), $current->getId(), 'Older selected revision, NOT newest archived revision, is current' );
+	$selectedId = $current->getPageId();
+	$assertCapture( $generation, NS_MAIN, $selectedTitle->getDBkey(), $selectedId );
+	$assertCommitted( $selectedId, true, false );
+	same( $older->getId(), (int)$observer->query( "SELECT page_latest FROM page WHERE page_id=$selectedId" )
+		->fetch_assoc()['page_latest'], 'Independent selected-current observation' );
+	same( 1, (int)$observer->query( 'SELECT COUNT(*) AS n FROM archive WHERE ar_rev_id=' .
+		$newer->getId() )->fetch_assoc()['n'], 'Unselected revision remains archived' );
+	$recordOutcome( 'restore-selected-current' );
+
+	// Restore history into a page whose current revision is more recent
+	// than the remaining archived revision. This must not activate it.
+	$reset();
+	$live = $import( $selectedTitle, '20020104000000', 'New current revision after partial restore' );
+	$generation = $reset();
+	$wikiPage = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $selectedTitle->getDBkey() ) );
+	$status = $services->getUndeletePageFactory()->newUndeletePage( $wikiPage, $user )
+		->setUndeleteOnlyTimestamps( [ '20020103000000' ] )->undeleteUnsafe( 'Restore historical revision only' );
+	check( $status->isOK() && $status->getValue()['revs'] === 1, 'Actual history-only restoration succeeded' );
+	$flush();
+	same( $live->getId(), (int)$observer->query( "SELECT page_latest FROM page WHERE page_id=$selectedId" )
+		->fetch_assoc()['page_latest'], 'Historical restore did not change current revision' );
+	same( 1, (int)$observer->query( 'SELECT COUNT(*) AS n FROM revision WHERE rev_id=' .
+		$newer->getId() . " AND rev_page=$selectedId" )->fetch_assoc()['n'], 'Previously archived history now live' );
+	same( $generation, $observe()['generation'], 'History-only restoration preserves repair epoch' );
+	// Other core cleanup can dirty the title; report that cost instead
+	// of making a requirement that every history-only restore is clean.
+	$assertCommitted( $selectedId, true, $matches() );
+	$recordOutcome( 'restore-history-only' );
+}
 
 // A revision can disappear before its page is deleted by a batch job.
 if ( $complement ) {
@@ -388,7 +505,7 @@ if ( $complement ) {
 	$db->cancelAtomic( __METHOD__ );
 	$commit();
 	same( $generation, $observe()['generation'], 'Partial deletion rollback restores generation' );
-	same( [], Journal::pending( $db ), 'Partial deletion rollback clears pending observation' );
+	same( [], $pending(), 'Partial deletion rollback clears pending observation' );
 	$assertCommitted( $importedLatest->getPageId(), true, true, $importedLatest->getId(), 0 );
 	$commit();
 }
@@ -402,11 +519,13 @@ if ( $observer !== null ) {
 }
 echo json_encode( [
 	'engine' => $db->getType(),
-	'mode' => $mode,
+	'mode' => $mode, 'language' => $language,
+	'selected_capture_outcomes' => $captureOutcomes,
 	'captured' => array_merge( [ 'create', 'edit', 'template-create', 'template-edit', 'move-redirect',
 		'move-no-redirect', 'redirect-retarget', 'undelete', 'partial-history-merge' ],
 		$complement ? [ 'delete', 'revision-visibility', 'revision-visibility-restore',
-			'import-new', 'import-latest', 'partial-revision-delete-rollback' ] : [] ),
+			'import-new', 'import-latest', 'partial-revision-delete-rollback' ] : [],
+		$dirty ? [ 'import-history-only', 'restore-selected-current', 'restore-history-only' ] : [] ),
 	'uncovered_in_test' => $complement ? [] : [ 'delete', 'revision-visibility', 'import-new', 'import-latest' ],
 	'events' => array_map( 'count', $events ),
 	'production_coverage_certified' => false,

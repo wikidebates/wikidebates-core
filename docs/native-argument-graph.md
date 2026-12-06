@@ -1901,3 +1901,57 @@ real concurrent MW saves/restore/import and all non-SQL inputs
 remain separate obligations. Do not infer a production coverage
 certificate or install these definitions yet. No source wiki
 change or #310 modification.
+
+
+## Selected 21-trigger contract: costs and actual MediaWiki mutation tests
+
+Run 47688001671 for dceed94 succeeded. The bilingual late immutable
+slot fixture reports eight successful eventual captures, including
+two error-1020 failures on late INSERT with snapshot isolation ON
+that required rollback and a fresh transaction. The old transaction
+did not commit the uncaptured change. No claim of a production retry
+mechanism. The other six first attempts succeeded and captured the
+quarantine in their originating transaction.
+
+Disposable MariaDB 11.8.10, PHP 8.4.28, 70 samples of each actual
+save call per mode after warm-up; 12 samples per bulk SQL mutation.
+Baseline / five dirty-only triggers / full 21-trigger set median ms:
+
+* creation: 8.2501 / 8.6616 / 8.7868
+* edit: 8.2332 / 8.6628 / 7.9660
+* 1,000 touched updates: 1.5008 / 10.0666 / 10.1351
+* 1,000 links-updated only: 1.5000 / 4.6422 / 4.6097
+* 1,000 visibility updates: 1.4517 / 15.4386 / 17.6218
+
+The full mode has no global quarantine on 160 normal creates/edits
+including warm-up. These are separate runs and the apparent faster
+edit median is not a causal speedup. No SMW or graph reconciliation.
+Two different page-touched writes remained independent in the held
+lock probe; this alone says nothing about append locks.
+
+Reuse the actual MW mutation suite with the selected decentralized
+journal and full SQL capture, rather than extrapolate from the legacy
+central-generation/hook modes. Run both languages. Compare actual
+committed source/visibility state and one-statement gate, retain exact
+token acknowledgement only as a disposable fixture, and require the
+repair epoch not to advance on source mutations. Record local/global
+scope for ordinary creates/edits, moves with/without redirect,
+retargeting, deletion, undeletion, visibility, import and merge.
+History-only import has a verified extra revision but unchanged current
+revision and clean gate. Selected archive restoration publishes exactly
+the selected older revision, not the newest unselected archive entry;
+a later history-only restoration must not alter current revision.
+These are real MW 1.43 APIs, not a cycle guard or an initial validator.
+Some destructive operations may require global quarantine; report
+that cost instead of claiming ordinary targeted repair covers them.
+
+Extend the existing disposable quarantine fixture with the page-first
+revision/slot append and page_latest publication sequence on distinct
+real fixture identities, under both MariaDB snapshot isolation modes.
+Hold the first transaction through the second sequence, report whether
+the second is blocked and where, verify journal changes are invisible
+before commit and both rollbacks remove revisions/slots/tokens.
+This is raw SQL using the selected triggers, not concurrent PageUpdater
+requests. Actual conflicting saves, core lock ordering and restore/import
+concurrency still require testing. No new runtime class, table, trigger
+or setting; do not install or activate any graph on hosting.
