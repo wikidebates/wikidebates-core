@@ -214,6 +214,55 @@ final class GraphChangeJournal {
 		return self::storeCheckpoint( $db, $epoch, $contract, $validUntil, $now, true );
 	}
 
+	/**
+	 * Shared current locking observation of the two dirty-key ranges.
+	 * Under InnoDB repeatable read, an empty range must also exclude
+	 * a concurrent insertion, not just lock existing dirty rows.
+	 * The global range is always considered first. Caller holds the
+	 * control row. This is not a proof of complete mutation capture.
+	 */
+	private static function firstPendingLocked( IDatabase $db ): ?int {
+		self::requireTransaction( $db );
+		foreach ( [ 'wagc_namespace < -1', 'wagc_namespace >= 0' ] as $range ) {
+			$pending = $db->newSelectQueryBuilder()->select( 'wagc_namespace' )->from( self::TABLE )
+				->where( $range )->orderBy( [ 'wagc_namespace', 'wagc_title', 'wagc_page' ] )->limit( 1 )
+				->forUpdate()->caller( __METHOD__ )->fetchField();
+			if ( $pending !== false ) {
+				return (int)$pending;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Experimental final audit boundary. A clean result holds the
+	 * control row and both empty dirty-key ranges until the originating
+	 * transaction ends. Never catch a DB snapshot/lock conflict here:
+	 * the caller must abort its transaction. No checkpoint is written.
+	 * Only the reviewed MariaDB RR/InnoDB contract is being tested;
+	 * metadata and source/runtime completeness remain separate checks.
+	 */
+	public static function lockCleanEpoch( IDatabase $db, int $epoch ): string {
+		self::requireTransaction( $db );
+		if ( $epoch < 1 ) {
+			throw new \InvalidArgumentException( 'Invalid expected repair epoch' );
+		}
+		if ( $db->getType() !== 'mysql' ) {
+			return 'unsupported-database';
+		}
+		$server = (array)$db->query( 'SELECT VERSION() AS version, @@transaction_isolation AS isolation_mode',
+			__METHOD__ )->fetchRow();
+		if ( !str_contains( strtolower( $server['version'] ?? '' ), 'mariadb' ) ||
+			( $server['isolation_mode'] ?? null ) !== 'REPEATABLE-READ' ) {
+			return 'unsupported-isolation';
+		}
+		if ( self::epoch( $db, true ) !== $epoch ) {
+			return 'superseded-epoch';
+		}
+		$pending = self::firstPendingLocked( $db );
+		return $pending === null ? 'locked' : ( $pending < 0 ? 'global-pending' : 'pending' );
+	}
+
 	private static function storeCheckpoint( IDatabase $db, int $epoch, string $contract,
 		int $validUntil, int $now, bool $allowPending ): string {
 		if ( $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
@@ -226,22 +275,17 @@ final class GraphChangeJournal {
 			if ( self::epoch( $db, true ) !== $epoch ) {
 				return 'superseded-epoch';
 			}
-			// A locking read avoids relying on the earlier consistent read
-			// snapshot. Sort the signed namespace so global quarantine (-2)
-			// is detected even if other ordinary entries remain.
-			$pending = $db->newSelectQueryBuilder()->select( 'wagc_namespace' )->from( self::TABLE )
-				->where( 'wagc_namespace <> -1' )->orderBy( 'wagc_namespace' )->limit( 1 )
-				->forUpdate()->caller( __METHOD__ )->fetchField();
-			if ( $pending !== false && (int)$pending < 0 ) {
+			$pending = self::firstPendingLocked( $db );
+			if ( $pending !== null && $pending < 0 ) {
 				return 'global-pending';
 			}
-			if ( $pending !== false && !$allowPending ) {
+			if ( $pending !== null && !$allowPending ) {
 				return 'pending';
 			}
 			$db->update( self::TABLE, [
 				'wagc_checkpoint' => $epoch, 'wagc_valid_until' => $validUntil, 'wagc_contract' => $contract,
 			], self::CONTROL, __METHOD__ );
-			return $pending === false ? 'carried-forward' : 'retained-pending';
+			return $pending === null ? 'carried-forward' : 'retained-pending';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 

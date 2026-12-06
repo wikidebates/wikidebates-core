@@ -619,6 +619,120 @@ if ( $db->getType() === 'mysql' ) {
 	same( true, $bound['context_stable'], 'Both context observations agree' );
 	same( 21, $bound['context_start']['capture']['matched_triggers'], 'Actual capture definitions included' );
 	same( false, $bound['coverage_certified'], 'Complete evidence observation is still not authority' );
+	same( 'locked', $bound['final_boundary'], 'Final structural and context observations behind current journal locks' );
+	check( $bound['final_boundary_ms'] >= 0, 'Final lock interval measured separately' );
+	same( 0, $db->trxLevel(), 'Final audit has released all its locks before returning' );
+	same( false, Journal::matchesFence( $db, hash( 'sha256', 'no audit checkpoint' ), time() ),
+		'Observation did not publish any readable checkpoint' );
+	$commit();
+
+	// Actual changes AFTER the last scanned source and BEFORE the
+	// final lock must not be hidden by a clean source scan.
+	$conn = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$sourceCount = $bound['sources'];
+	$originalTouched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$late = $runBound( static function ( array $report ) use ( $sourceCount, $conn, $parentId ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			check( $conn->query( "UPDATE page SET page_touched='20010101000000' WHERE page_id=$parentId" ) === true,
+				'Actual late source mutation' );
+		}
+	} );
+	same( 'journal-not-stable', $late['status'], 'Late actual source change prevents a clean final report' );
+	same( 'pending', $late['final_boundary'], 'Current lock sees new dirty identity' );
+	same( 0, $late['issue_sources'], 'Mutation occurred after every source was examined' );
+	check( is_string( $originalTouched ) && preg_match( '/^\d{14}$/D', $originalTouched ) === 1,
+		'Original source timestamp known' );
+	check( $conn->query( "UPDATE page SET page_touched='$originalTouched' WHERE page_id=$parentId" ) === true,
+		'Restore fixture source timestamp, with a new dirty token' );
+	$stage( $parentId );
+	$drain();
+	// A separate graph writer can also change the repair epoch without
+	// leaving a pending source token. Rechecking just queue emptiness
+	// would incorrectly accept the preceding scan.
+	$lateEpoch = $runBound( static function ( array $report ) use ( $sourceCount, $stage, $parentId ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$stage( $parentId );
+		}
+	} );
+	same( 'journal-not-stable', $lateEpoch['status'], 'Late competing graph write vetoes final report' );
+	same( 'superseded-epoch', $lateEpoch['final_boundary'], 'Current locked epoch differs' );
+	same( false, $lateEpoch['pending_at_end'], 'Epoch conflict detected despite empty queue' );
+
+	// Check the EXACT shared production-adapter helper, not a second
+	// raw-SQL implementation. While it holds clean empty ranges,
+	// actual source SQL (with the installed capture) cannot commit a
+	// new ordinary or global token. Release, reap, and roll back the
+	// competing mutation. Repeat with both snapshot-isolation modes.
+	$oldIsolation = (array)$db->query( 'SELECT @@transaction_isolation AS mode,
+		@@innodb_snapshot_isolation AS snapshot_mode', __METHOD__ )->fetchRow();
+	$commit();
+	same( 'REPEATABLE-READ', $oldIsolation['mode'], 'Expected actual harness transaction isolation' );
+	$lockResults = [];
+	try {
+		foreach ( [ 'OFF', 'ON' ] as $mode ) {
+			$db->query( "SET SESSION innodb_snapshot_isolation=$mode", __METHOD__ );
+			$commit();
+			foreach ( [
+				'ordinary' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$parentId",
+				'global' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
+					VALUES ($parentId,'edit','sysop',0,'infinity')",
+			] as $kind => $sql ) {
+				$epoch = Journal::epoch( $db );
+				$commit();
+				$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+				try {
+					same( 'locked', Journal::lockCleanEpoch( $db, $epoch ), 'Actual MW adapter acquired final boundary' );
+					check( $conn->begin_transaction(), 'Start actual competing mutation' );
+					check( $conn->query( $sql, MYSQLI_ASYNC ) === true, 'Launch asynchronous source write' );
+					$read = [ $conn ];
+					$error = $reject = [];
+					$ready = mysqli_poll( $read, $error, $reject, 0, 300000 );
+				} finally {
+					$db->cancelAtomic( __METHOD__ );
+					$commit();
+				}
+				try {
+					if ( $ready === 0 ) {
+						$read = [ $conn ];
+						$error = $reject = [];
+						same( 1, mysqli_poll( $read, $error, $reject, 6, 0 ), 'Writer resumes after final boundary release' );
+					}
+					check( $conn->reap_async_query() === true, 'Competing mutation actually executes' );
+					same( 1, (int)$conn->query( 'SELECT COUNT(*) AS n FROM wk_argument_graph_change
+						WHERE wagc_namespace<>-1' )->fetch_assoc()['n'], 'Actual transactional capture' );
+					same( 0, $ready, "New $kind token must wait for final lock" );
+				} finally {
+					$conn->rollback();
+				}
+				same( [], Journal::pending( $db ), 'Rolled-back source mutation leaves clean queue' );
+				$commit();
+				$lockResults[] = [ 'snapshot_isolation' => $mode, 'kind' => $kind, 'blocked' => true ];
+			}
+		}
+		$db->query( 'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED', __METHOD__ );
+		$commit();
+		$epoch = Journal::epoch( $db );
+		$commit();
+		$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+		try {
+			same( 'unsupported-isolation', Journal::lockCleanEpoch( $db, $epoch ),
+				'Do not rely on empty-range gap locks under READ COMMITTED' );
+		} finally {
+			$db->cancelAtomic( __METHOD__ );
+			$commit();
+		}
+	} finally {
+		$db->query( 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ', __METHOD__ );
+		$db->query( 'SET SESSION innodb_snapshot_isolation=' .
+			( (int)$oldIsolation['snapshot_mode'] === 1 ? 'ON' : 'OFF' ), __METHOD__ );
+		$commit();
+	}
+	echo json_encode( [ 'experiment' => 'actual-adapter-final-boundary', 'language' => $language,
+		'initial_fixture_ms' => $bound['final_boundary_ms'], 'results' => $lockResults,
+		'coverage_certified' => false ], JSON_THROW_ON_ERROR ) . "\n";
+
 	try {
 		$changedContext = $runBound( static function ( array $report ) use ( $depth ): void {
 			if ( $report['sources'] === 2 ) {
@@ -631,7 +745,6 @@ if ( $db->getType() === 'mysql' ) {
 	} finally {
 		$GLOBALS['wgMaxTemplateDepth'] = $depth;
 	}
-	$conn = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 	$name = 'wd_graph_lab_page_insert';
 	$changedCapture = $runBound( static function ( array $report ) use ( $conn, $name ): void {
 		if ( $report['sources'] === 2 ) {

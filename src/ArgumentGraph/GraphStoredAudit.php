@@ -391,6 +391,10 @@ final class GraphStoredAudit {
 	/**
 	 * Dedicated maintenance only. Short read transactions, no persisted
 	 * validation cursor. Optional fresh parsing, no graph/journal updates.
+	 * Context-bound mode takes the experimental final journal locks only
+	 * after parsing, for the final structural/model/context observations.
+	 * It can briefly block source mutations. Release before returning;
+	 * the report is NOT a durable permission to publish a checkpoint.
 	 * An epoch change, dirty queue or incomplete scan prevents a clean report.
 	 * This fence is conditional on complete capture, not established here.
 	 */
@@ -474,17 +478,36 @@ final class GraphStoredAudit {
 				$progress( $totals );
 			}
 		}
-		$now = MWTimestamp::time();
-		$structural = GraphCoverage::inspect( $db, $language, $now );
-		$endEpoch = GraphChangeJournal::epoch( $db );
-		$dirtyEnd = self::hasPending( $db );
-		$modelStable = !$literal || GraphLiteralEvidence::inspectModels( $language ) === $modelContract;
-		$contextEnd = $context ? GraphValidationContext::inspect( $db ) : null;
+		// All source parses and progress callbacks have finished. The
+		// final consistent reads start in a fresh transaction, AFTER
+		// locking the original epoch and both empty dirty-key ranges.
+		// Do not accept a report or proof supplied by another invocation.
+		if ( $context && $db->trxLevel() ) {
+			throw new \LogicException( 'Final audit boundary requires a fresh transaction' );
+		}
+		$finish = static function () use ( $db, $language, $epoch, $literal, $modelContract, $context ): array {
+			$boundary = $context ? GraphChangeJournal::lockCleanEpoch( $db, $epoch ) : 'not-requested';
+			$structural = GraphCoverage::inspect( $db, $language, MWTimestamp::time() );
+			$endEpoch = GraphChangeJournal::epoch( $db );
+			$dirtyEnd = self::hasPending( $db );
+			$modelStable = !$literal || GraphLiteralEvidence::inspectModels( $language ) === $modelContract;
+			$contextEnd = $context ? GraphValidationContext::inspect( $db ) : null;
+			return compact( 'boundary', 'structural', 'endEpoch', 'dirtyEnd', 'modelStable', 'contextEnd' );
+		};
+		$boundaryStart = hrtime( true );
+		$final = $context ? $db->doAtomicSection( __METHOD__, $finish, IDatabase::ATOMIC_CANCELABLE ) : $finish();
+		$commit();
+		$boundaryMs = $context ? round( ( hrtime( true ) - $boundaryStart ) / 1e6, 3 ) : null;
+		$structural = $final['structural'];
+		$endEpoch = $final['endEpoch'];
+		$dirtyEnd = $final['dirtyEnd'];
+		$modelStable = $final['modelStable'];
+		$contextEnd = $final['contextEnd'];
 		$contextStable = !$context || ( $contextEnd['status'] === 'context-observed' &&
 			$contextStart['context_sha256'] === $contextEnd['context_sha256'] );
-		$commit();
 		$complete = $after >= $through;
-		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd;
+		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd &&
+			( !$context || $final['boundary'] === 'locked' );
 		$structuralGaps = array_filter( [
 			$structural['source_gap'], $structural['obsolete_state'], $structural['orphan_edge'],
 		], static fn ( ?int $value ): bool => $value !== null );
@@ -503,6 +526,7 @@ final class GraphStoredAudit {
 			'status' => $status, 'complete_staged_scan' => $complete,
 			'journal_stable' => $stable, 'pending_at_start' => $dirtyStart, 'pending_at_end' => $dirtyEnd,
 			'epoch_start' => $epoch, 'epoch_end' => $endEpoch,
+			'final_boundary' => $final['boundary'], 'final_boundary_ms' => $boundaryMs,
 			'structural_gaps' => [
 				'source_gap' => $structural['source_gap'] !== null,
 				'obsolete_state' => $structural['obsolete_state'] !== null,

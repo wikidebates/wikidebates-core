@@ -2094,3 +2094,55 @@ Next priority is the final validation/transaction boundary,
 including complete runtime/capture contract, unknown literal
 witnesses and broad fanout. Do not build more traversal algorithms
 or relax safety exclusions to make a clean report.
+
+
+## Final current audit boundary: shared journal locks, no publication
+
+The context-bound full audit previously performed its final
+structural, model and runtime observations as ordinary reads.
+A result from such reads cannot authorize a later write or
+publication, in particular if another writer creates a dirty key
+or completes a repair between observation and publication.
+
+Factor the current dirty-key range reads into
+GraphChangeJournal::firstPendingLocked, shared by the existing
+checkpoint/renewal primitives and the experimental
+lockCleanEpoch. Use explicit ranges below -1 and at/above 0,
+checking the global marker first; lock both ranges when empty.
+lockCleanEpoch requires an originating transaction, actual
+MariaDB repeatable-read isolation and the expected locked repair
+epoch. Reject other isolation modes rather than assume gap-lock
+semantics. Propagate DB conflicts to the outer transaction.
+No new tables, triggers, settings or durable publication.
+
+Only the existing context-bound stored audit takes this final
+boundary, after every source reconstruction and committed batch,
+before the final structural/model/runtime observations, in a fresh
+atomic section. Release it before returning; a returned report
+cannot authorize a subsequent checkpoint. Other diagnostic
+audit modes remain nonlocking. Report final_boundary and the
+separate elapsed final-boundary interval. The context-bound
+command may briefly block source edits, so it remains an
+experimental maintenance operation, not a request-time reader.
+No parse is performed while holding the final journal locks.
+
+The existing actual stored-audit fixture adds late committed
+source mutation and late graph-writer negative controls after
+the last source batch. It also exercises the exact MW adapter
+locking helper against separate asynchronous SQL writers of
+ordinary and global captured mutations under both MariaDB
+snapshot isolation modes, with rollback, and rejects READ
+COMMITTED. These are isolated tests; their results still
+require CI. The earlier raw-SQL write-fence trial remains a
+separate demonstration of stale cycle decisions and is not
+a production save hook.
+
+This is conditional evidence of a stable SQL boundary, not a
+certificate. It does not exclude external DDL/configuration ABA,
+stale processes/caches, uncaptured dynamic parser inputs, or
+unwitnessed sources. The report still counts literal unknowns;
+no positive or negative authority is granted by a matching
+observation. A later publication would have to remain inside the
+same verified transaction, under an independently established
+complete input/capture contract, rather than importing a report.
+No automatic installation, production changes, or #310 edits.
