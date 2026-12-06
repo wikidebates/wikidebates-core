@@ -434,6 +434,8 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		same( [ 'topic' => $topic ], $topicParser( $topicSource( $language, $topic ) ),
 			'Native topic projection without SMW: ' . $language . ' / ' . $topic );
 	}
+	same( [ 'unsupported' => true ], $topicParser( $topicSource( $language, '<nowiki>literal</nowiki>' ) ),
+		'Parser-local strip tokens are not stored as topics' );
 	same( [ 'ambiguous' => true ],
 		$topicParser( $topicSource( $language, 'A' ) . $topicSource( $language, 'B' ) ),
 		'Multiple debate renderers are marked ambiguous' );

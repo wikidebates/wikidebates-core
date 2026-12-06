@@ -58,9 +58,14 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		// An empty topic is a completed projection, distinct from an absent
 		// property on a page that has not been refreshed. Multiple renderer
 		// invocations cannot prove a single authoritative topic.
-		$data = $output->getPageProperty( self::DEBATE_TOPIC_PROPERTY ) === null
-			? [ 'topic' => trim( $topic, NativeText::ASCII_WHITESPACE ) ]
-			: [ 'ambiguous' => true ];
+		if ( $output->getPageProperty( self::DEBATE_TOPIC_PROPERTY ) !== null ) {
+			$data = [ 'ambiguous' => true ];
+		} elseif ( str_contains( $topic, Parser::MARKER_PREFIX ) || str_contains( $topic, Parser::MARKER_SUFFIX ) ) {
+			// Parser-local strip tokens must never be treated as portable topics.
+			$data = [ 'unsupported' => true ];
+		} else {
+			$data = [ 'topic' => trim( $topic, NativeText::ASCII_WHITESPACE ) ];
+		}
 		$output->setPageProperty( self::DEBATE_TOPIC_PROPERTY,
 			json_encode( $data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 	}

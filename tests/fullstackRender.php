@@ -79,6 +79,15 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	if ($mode === 'optimized') {
 		$GLOBALS['wdMapProjectionObservation'] =
 			\MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($out);
+		$projection = $GLOBALS['wdMapProjectionObservation'];
+		$nativeTopic = $out->getPageProperty(MediaWikiContext::DEBATE_TOPIC_PROPERTY);
+		if ($projection['status'] === 'candidate' && $parser->getTitle()->getNamespace() === NS_MAIN) {
+			if ($projection['data']['kind'] === 'debate') {
+				check(is_string($nativeTopic), 'Native debate topic projection exists: ' . $title);
+			} else {
+				same(null, $nativeTopic, 'Argument has no native debate topic: ' . $title);
+			}
+		}
 	}
 	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
 	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
