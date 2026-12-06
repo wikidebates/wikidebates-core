@@ -11,7 +11,7 @@ use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -49,6 +49,14 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	public function recordArgumentMap(string $kind, string $language, array $left, array $right): void {
 		ArgumentMapProjection::record($this->parser->getOutput(),
 			ArgumentMapProjection::compact($kind, $language, $left, $right));
+	}
+
+	public function usesPrivateAssessment(): bool {
+		$title = $this->parser->getTitle();
+		return $title && $title->getNamespace() === NS_MAIN &&
+			\MediaWiki\Extension\Wikidebates\Assessment\Hooks::configuredPilotAllows(
+				MediaWikiServices::getInstance()->getMainConfig(), $title->getDBkey()
+			);
 	}
 
 	public function arguments(): array {

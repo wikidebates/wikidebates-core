@@ -593,7 +593,7 @@
 	"wk-assessment-hosted-advice2": "whether it is '''not important''' (it does not count in the debate), '''slightly important''', '''fairly important''' (it deserves consideration), '''important''' (it carries weight in the deliberation) or '''very important''' (decisive).",
 	"wk-assessment-hosted-advice3": "A '''false argument may be important''' (if it were true, it could be decisive), and a '''well-founded argument may be negligible''' (true but not very important to the debate).",
 	"wk-assessment-hosted-summary": "Summary",
-	"wk-assessment-hosted-advice4": "By weighing each argument according to its foundation and importance, you assign it a weight. Their sum represents the weights you assigned to the debate's arguments.",
+	"wk-assessment-hosted-advice4": "By weighing each argument according to its foundation and importance, you assign it a weight. Their sum allows you to estimate your overall opinion on the debate.",
 	"wk-assessment-hosted-details": "Detailed results",
 	"wk-assessment-hosted-formula": "The points for each argument are calculated as: '''foundation coefficient × importance coefficient'''.",
 	"wk-assessment-hosted-side": "Arguments “$1”",

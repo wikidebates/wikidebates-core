@@ -60,3 +60,8 @@ La recette HTTP du candidat 13058fef a réussi (40 captures, 20 contrôles du p�
 
 
 Revue de production du 6 décembre : le fond de l'activité Vector reste fixe sur toute la fenêtre mais devient noir, avec des marges cliquables pour fermer. Seul le panneau est intérieur au sens du clic extérieur ; le lecteur ordinaire reste inchangé. Le bandeau aligne le pictogramme par flex et l'ampoule Conseil.svg retrouve la colonne centrée de 80 px du modèle historique. Aucun changement de calcul, de confidentialité ni de styles globaux.
+
+
+## Généralisation demandée le 6 décembre 2026
+
+Le propriétaire demande « Situez-vous » sur tous les débats et les messages historiques. L'activation globale requiert explicitement `$wgWikidebatesDebateAssessmentEnabled = true;` et `$wgWikidebatesDebateAssessmentPilotTitles = null;`. La valeur par défaut et le repli Exercises restent limités/fail-closed. Garder `$wgWikidebatesExercisesDebateAssessmentEnabled = false;` après la bascule. Le rendu natif garde l'encadré et le texte d'origine et émet un emplacement inerte sans URL de formulaire quand Core est activé. Les brouillons, arguments, espaces historiques, révisions anciennes et skins non pris en charge restent hors questionnaire. Les limites de validation (60 arguments et 32 Kio) demeurent. Le changement de configuration exige un plan d'invalidation contrôlé des caches HTML/parseurs : l'ancien HTML peut conserver l'ancien lien avant le chargement du JS. Aucun changement de config ou de cache de production automatique. L'ancien questionnaire et ses réponses ne sont pas modifiés.
