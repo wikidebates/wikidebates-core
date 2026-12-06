@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Utils\MWTimestamp;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -16,7 +17,8 @@ final class GraphRepairBatch {
 	private function __construct(
 		private readonly int $epoch,
 		private readonly array $changes,
-		private readonly array $prepared
+		private readonly array $prepared,
+		private readonly bool $localOnly = false
 	) {
 	}
 
@@ -37,7 +39,18 @@ final class GraphRepairBatch {
 		if ( $plan['mode'] !== 'targeted' ) {
 			return [ 'status' => 'full-audit-required', 'reason' => $plan['reason'] ] + $counts;
 		}
+		// First renewal experiment deliberately excludes template changes,
+		// transclusion fanout and exceptional/global operations. Even local
+		// observations are not proof that all dynamic inputs were captured.
+		$localOnly = true;
+		foreach ( $changes as $entry ) {
+			$localOnly = $localOnly && $entry['namespace'] === NS_MAIN;
+		}
+		foreach ( $plan['sources'] as $reasons ) {
+			$localOnly = $localOnly && !in_array( 'transclusion', $reasons, true );
+		}
 		return [
+			'local_only' => $localOnly,
 			'status' => 'planned', 'epoch' => $epoch, 'changes' => $changes,
 			'ids' => array_keys( $plan['sources'] ),
 		] + $counts;
@@ -79,7 +92,7 @@ final class GraphRepairBatch {
 		}
 		return [
 			'status' => 'prepared',
-			'batch' => new self( $plan['epoch'], $plan['changes'], $source['prepared'] ),
+			'batch' => new self( $plan['epoch'], $plan['changes'], $source['prepared'], $plan['local_only'] ),
 		] + $counts;
 	}
 
@@ -93,12 +106,52 @@ final class GraphRepairBatch {
 		return $this->applyChunk( true );
 	}
 
-	private function applyChunk( bool $final ): array {
+	/**
+	 * Test-only experiment: carry an existing synthetic checkpoint across
+	 * one completely repaired, independently checked local batch. Never
+	 * issue a first checkpoint, extend its lifetime, or promote authority.
+	 * Ordinary apply/runCampaign continue to clear checkpoints.
+	 */
+	public function applyWithExperimentalRenewal( string $contract, string $language ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || !in_array( $language, [ 'fr', 'en' ], true ) ) {
+			throw new \InvalidArgumentException( 'Invalid experimental renewal contract' );
+		}
+		return $this->applyChunk( true, [ 'contract' => $contract, 'language' => $language ] );
+	}
+
+	private function renewalScopeSupported( string $language ): bool {
+		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > 25 ||
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
+			return false;
+		}
+		foreach ( $this->prepared as $source ) {
+			$candidate = $source['candidate'];
+			if ( !$candidate instanceof GraphCandidate || $candidate->language !== $language ||
+				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private function applyChunk( bool $final, ?array $renewal = null ): array {
 		$db = GraphStore::database();
 		try {
-			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final ): array {
+			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal ): array {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
 					throw new GraphRepairAbort( 'superseded-epoch' );
+				}
+				$baselineUntil = null;
+				$renewalStatus = 'not-requested';
+				if ( $renewal !== null ) {
+					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
+						$renewalStatus = 'unsupported-scope';
+					} else {
+						$baselineUntil = GraphChangeJournal::lockedBaseline(
+							$db, $this->epoch, $renewal['contract'], MWTimestamp::time()
+						);
+						$renewalStatus = $baselineUntil === null ? 'no-valid-baseline' : 'baseline-observed';
+					}
 				}
 				$writes = [];
 				foreach ( $this->prepared as $source ) {
@@ -108,11 +161,42 @@ final class GraphRepairBatch {
 					}
 					$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
 				}
+				// Independently check the newly written rows and the actual
+				// model definitions before acknowledging the observed tokens.
+				// No parse or whole-wiki validation occurs under these locks.
+				$until = null;
+				if ( $baselineUntil !== null ) {
+					$models = GraphLiteralEvidence::inspectModels( $renewal['language'] );
+					$ids = array_column( $this->prepared, 'id' );
+					$evidence = $models['status'] === 'compatible-models' ?
+						GraphStoredAudit::inspectBatch( $ids, $renewal['language'], MWTimestamp::time(), true ) : null;
+					if ( $evidence === null || $evidence['status'] !== 'observations-match' ||
+						( $evidence['literal']['agrees'] ?? 0 ) !== count( $ids ) ||
+						$evidence['min_valid_until'] === null ) {
+						$renewalStatus = 'incomplete-evidence';
+					} else {
+						$until = min( $baselineUntil, $evidence['min_valid_until'] );
+					}
+				}
 				if ( $final ) {
 					foreach ( $this->changes as $entry ) {
 						if ( !GraphChangeJournal::acknowledge( $db, $entry ) ) {
 							throw new GraphRepairAbort( 'superseded-token' );
 						}
+					}
+				}
+				$epoch = GraphChangeJournal::epoch( $db, true );
+				if ( $until !== null ) {
+					$now = MWTimestamp::time();
+					if ( $until <= $now ) {
+						$renewalStatus = 'expired-during-repair';
+					} else {
+						// The CAS uses a locking pending check. If another
+						// identity arrived, keep candidate repairs but no
+						// checkpoint. Exact-token conflicts abort everything.
+						$renewalStatus = GraphChangeJournal::checkpoint(
+							$db, $epoch, $renewal['contract'], $until, $now
+						) ? 'carried-forward' : 'pending-or-superseded';
 					}
 				}
 				return [
@@ -122,12 +206,14 @@ final class GraphRepairBatch {
 					'writes' => $writes,
 					// Observe the exact epoch INSIDE our write transaction.
 					// Never adopt a competing worker's epoch after commit.
-					'epoch' => GraphChangeJournal::epoch( $db, true ),
+					'epoch' => $epoch,
 					'coverage_certified' => false,
-				];
+				] + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
+					'valid_until' => $renewalStatus === 'carried-forward' ? $until : null ] );
 			}, IDatabase::ATOMIC_CANCELABLE );
 		} catch ( GraphRepairAbort $e ) {
-			return [ 'status' => $e->getMessage(), 'acknowledged' => 0, 'coverage_certified' => false ];
+			return [ 'status' => $e->getMessage(), 'acknowledged' => 0, 'coverage_certified' => false ] +
+				( $renewal === null ? [] : [ 'renewal' => 'aborted', 'valid_until' => null ] );
 		}
 	}
 

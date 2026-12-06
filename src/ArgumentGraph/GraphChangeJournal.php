@@ -174,7 +174,27 @@ final class GraphChangeJournal {
 		return true;
 	}
 
-	/** Synthetic checkpoint CAS; no live validation or publication caller. */
+	/**
+	 * Existing experimental baseline, even while dirty entries veto reads.
+	 * Must be observed under the repair lock before any staged write
+	 * destroys it. Never return an expired or different-contract baseline.
+	 */
+	public static function lockedBaseline( IDatabase $db, int $epoch, string $contract, int $now ): ?int {
+		self::requireTransaction( $db );
+		if ( $epoch < 1 || $now < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			throw new \InvalidArgumentException( 'Invalid experimental baseline' );
+		}
+		$row = $db->newSelectQueryBuilder()->select( [
+			'wagc_generation', 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until',
+		] )->from( self::TABLE )->where( self::CONTROL )->forUpdate()->caller( __METHOD__ )->fetchRow();
+		if ( !$row || (int)$row->wagc_generation !== $epoch || (int)$row->wagc_checkpoint !== $epoch ||
+			$row->wagc_contract !== $contract || (int)$row->wagc_valid_until <= $now ) {
+			return null;
+		}
+		return (int)$row->wagc_valid_until;
+	}
+
+	/** Experimental checkpoint CAS; no production validation or publication caller. */
 	public static function checkpoint( IDatabase $db, int $epoch, string $contract,
 		int $validUntil, int $now ): bool {
 		if ( $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
@@ -221,7 +241,7 @@ final class GraphChangeJournal {
 	/** Standalone diagnostic only. Do not preflight a later graph read with this method. */
 	public static function matchesFence( IDatabase $db, string $contract, int $now ): bool {
 		$predicate = self::fencePredicate( $db, $contract, $now );
-		$row = $db->query( "SELECT CASE WHEN $predicate THEN 1 ELSE 0 END AS matched", __METHOD__ )->fetchRow();
-		return (int)$row->matched === 1;
+		$row = (array)$db->query( "SELECT CASE WHEN $predicate THEN 1 ELSE 0 END AS matched", __METHOD__ )->fetchRow();
+		return (int)( $row['matched'] ?? 0 ) === 1;
 	}
 }

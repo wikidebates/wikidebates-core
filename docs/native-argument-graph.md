@@ -803,3 +803,48 @@ freshness, unresolved/dynamic input classification, and a safe
 incremental renewal protocol still need to be established. No new
 production caller, schema, parameter, trigger installer or automatic
 job is introduced.
+
+
+## First bounded incremental checkpoint experiment
+
+Run 47672286681 stopped on SQLite because the raw query result's
+fetchRow() is an array rather than the object returned by the query
+builder. matchesFence now normalizes the raw row; this regression
+prevented the MariaDB read-fence benchmark from running.
+
+GraphRepairBatch::applyWithExperimentalRenewal is test-only. It reads
+an existing matching, unexpired experimental baseline under the
+control lock before the first graph write. It deliberately supports
+only a complete single batch of at most 25 positive FR/EN sources,
+main-namespace changes and no observed transclusion fanout. It applies
+the same normal candidate writes, then checks the actual current six
+model definitions and independently audits the new stored identities,
+edge rows and literal witnesses for every affected source. An
+unsupported/dynamic/negative/excluded source, missing baseline,
+expired or mismatched contract does not renew anything. The usual
+candidate reconciliation still commits if its exact-token checks
+succeed. A superseded token or source failure still aborts the whole
+transaction.
+
+After all exact acknowledgements, publication uses the existing locked
+checkpoint CAS, and requires no remaining pending identities. The new
+deadline is the minimum of the original deadline and the new local
+observations' expiry: repeated repairs cannot extend the original
+validation lifetime. A newly queued unrelated change can prevent
+renewal; the remaining work is kept and a later normal drain does
+not issue a new baseline. The normal stage/repair/campaign paths
+continue to invalidate the checkpoint and never renew it. No extra
+table, setting, automatic worker or live reader is introduced.
+
+The actual bilingual integration fixture tests red-link creation,
+repeated repair, exact preservation of expiry, visibility on a second
+MariaDB connection, rollback of the complete graph/acknowledgement/
+checkpoint transaction, newly pending identities, wrong/expired
+contracts, unsupported literal witnesses and shared-template changes.
+The baseline is still synthetic, even when the fixture's initial
+stored audit matches. The experiment is conditional on complete
+capture, correct initial coverage, and a complete affected scope;
+none is established merely by a matching checkpoint. In particular
+the scope planner still scans stored dependency/edge observations;
+the local evidence audit avoids a whole-wiki content revalidation
+but this is not yet a measured incremental runtime speedup.
