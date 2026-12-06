@@ -63,6 +63,9 @@ It refuses ambiguous duplicate parameters, invalid or nonargument leaves,
 self references and redirect loops/overlong chains. It uses the same
 literal template scanner as interactive renaming, and resolves all remaining
 aliases in a parent in one pass so they require one native revision.
+The edit summary names the distinct canonical destinations (singular or
+plural in the content language). Like the interactive rename, it includes
+the rendered section prefix only if exactly one section was changed.
 
 The CLI is a trusted maintenance write path, as in the bibliography writer:
 it checks public readability and the existing actor's rights and uses
