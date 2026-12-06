@@ -1461,3 +1461,57 @@ during the scan. A future publication must require an operational
 boundary excluding such changes and a final transactional proof.
 Nothing in this step authorizes negative reachability or restarts
 #310. No live trigger, reader, worker, merge or deployment.
+
+
+## Detached graph-only observation export
+
+Run 47678259601 passed the context-bound audit fixtures in both
+languages on both adapters, including a setting change and a missing
+trigger during a scan.
+
+For the next real-data experiments, avoid installing graph tables or
+triggers in the source wiki and avoid copying a MediaWiki database.
+AuditArgumentGraph --export-candidates /absolute/private/new.jsonl
+--limit N explicitly exports public candidate observations directly
+from the existing GraphStore preparation boundary. It uses cache-only
+mode by default; --fresh-projection requests private parsing and other
+installed parser hooks can run. The new mode has a 1..100000 explicit
+inventory limit, existing keyset range and pause options, with batches
+of at most ten fresh projections or 100 cache observations. It never
+reads stored graph state or writes graph tables, acknowledges changes
+or certifies coverage. Unavailable/excluded source identities and text
+are not exported; status/origin counts distinguish them. The file
+contains actual candidate titles, dependency and resolution observations
+and projected target fields, not complete page wikitext or labels.
+It must be kept in a private directory outside the webroot. A completed
+keyset range is NOT a global consistent snapshot.
+
+The exact staging payload is shared through GraphStore::snapshotRows,
+retaining duplicates, red links, redirect paths, nonargument states,
+dependency inventories and observed expiries. A versioned header,
+bounded records and completion footer with counts and a stream SHA-256
+permit transfer-integrity verification. Only aggregate information is
+emitted on maintenance stdout. Existing files are never overwritten.
+
+The standalone PHP 8.4 maintenance/LoadArgumentGraphSnapshot.php
+accepts an absolute input and a NEW absolute SQLite filename. It does
+not bootstrap MediaWiki or use any SQL credentials. It uses the actual
+three SQLite graph DDL files, parameterized row insertion, range/order,
+shape, count and digest checks, and one transaction. Both output files
+are created with mode 0600. Missing footer, trailing record, corrupted
+stream or wrong edge digest fails; failed loads remove only their new
+destination. The isolated file has no core content tables and has
+an unvalidated journal control row with no checkpoint. Expiry,
+unresolved relations and partial ranges are not silently repaired.
+The checksum is for accidental transfer corruption, not authentication
+against a malicious file producer. An offline file is for diagnosis
+only and must never be copied into an existing wiki database.
+
+Paired fixtures export real MW parser candidates on both adapters and
+round-trip the exact edge rows into a private graph-only file. Compare
+counts, exclusions, dependency totals and original repair epoch; test
+interruption, changed bytes, existing paths and partial ranges. This
+is the export/import preparation for measurements on real graph
+topology. It does not yet execute the adaptive traversal or MariaDB
+benchmarks on an exported graph. No production export, install, DDL,
+checkpoint or new LocalSettings parameter is performed by this step.

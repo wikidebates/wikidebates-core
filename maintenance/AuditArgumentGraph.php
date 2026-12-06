@@ -4,6 +4,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -20,6 +21,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache. Explicit --limit required (<= 500 for inventory, <= 100000 for --verify-stored). Does not bypass immutable-content caches or certify coverage.' );
+		$this->addOption( 'export-candidates', 'Write private public-candidate observations to a NEW absolute JSONL path; explicit --limit <= 100000. No graph tables needed. Contains titles and dependencies.', false, true );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
 		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored requires --fresh-projection and --literal-evidence; never certifies coverage.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
@@ -37,6 +39,23 @@ class AuditArgumentGraph extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$db = GraphStore::database();
+		if ( $this->hasOption( 'export-candidates' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'verify-stored',
+				'literal-evidence', 'verify-model-contract', 'verify-capture-contract' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--export-candidates cannot be combined with --' . $conflict );
+				}
+			}
+			if ( !$this->hasOption( 'limit' ) ) {
+				$this->fatalError( '--export-candidates requires explicit --limit.' );
+			}
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			$report = GraphSnapshot::export( $this->getOption( 'export-candidates' ), $this->number( 'after', 0 ),
+				$this->hasOption( 'through' ) ? $this->number( 'through', 0 ) : null,
+				$this->number( 'limit', 0 ), $this->hasOption( 'fresh-projection' ), $this->number( 'pause-ms', 250 ) );
+			$this->emit( [ 'event' => 'complete', 'mode' => 'export-candidates' ] + $report );
+			return;
+		}
 		$context = $this->hasOption( 'verify-capture-contract' );
 		if ( $context && !$this->hasOption( 'verify-stored' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit',

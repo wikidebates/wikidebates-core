@@ -108,6 +108,11 @@ final class GraphStore {
 		];
 	}
 
+	/** Exact staging payload for a detached public-candidate observation. */
+	public static function snapshotRows( GraphCandidate $candidate ): array {
+		return [ 'state' => self::candidateState( $candidate ), 'edges' => $candidate->edges ];
+	}
+
 	/**
 	 * Diagnostic only. Read the actual ordered rows, not just the saved hash.
 	 * A matching hash with missing/altered rows must not mask corruption.

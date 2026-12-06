@@ -17,6 +17,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
@@ -136,6 +137,78 @@ same( 0, $fresh['fresh_sources_without_agreement'], 'Every staged source matched
 same( 1, $fresh['literal_sources_without_agreement'], 'Fresh evidence is not a literal witness' );
 same( false, $fresh['coverage_certified'], 'Combined audit still cannot certify capture and runtime contract' );
 same( 'incomplete-scan', $runFresh( 1 )['status'], 'Fresh partial scan is not a complete report' );
+
+// Round-trip actual candidate rows into a graph-only file. The source
+// wiki stays unchanged and no graph checkpoint is created.
+$beforeEpoch = Journal::epoch( $db );
+$commit();
+$path = $temporary . '/detached.jsonl';
+$file = $temporary . '/detached.sqlite';
+$export = GraphSnapshot::export( $path, 0, null, 100000, true, 0 );
+same( 0600, fileperms( $path ) & 0777, 'Snapshot private by default' );
+same( 4, $export['summary']['scanned'], 'Inventory includes redirect source' );
+same( 3, $export['summary']['exported'], 'Both positive and negative candidate states exported' );
+same( 3, $export['summary']['edges'], 'Direct, redirect and missing occurrence retained' );
+same( 1, $export['summary']['status']['redirect-source'], 'Excluded redirect counted' );
+same( true, $export['summary']['exhausted_bound'], 'Bound exhausted, not a certificate' );
+same( false, $export['summary']['coverage_certified'], 'Export cannot certify coverage' );
+$loaded = GraphSnapshot::loadSqlite( $path, $file );
+same( 0600, fileperms( $file ) & 0777, 'Detached database private' );
+same( 3, $loaded['sources'], 'All observed source states loaded' );
+same( 3, $loaded['edges'], 'All occurrences loaded' );
+same( $export['summary']['dependencies'], $loaded['dependencies'], 'Actual dependency distribution retained' );
+same( false, $loaded['coverage_certified'], 'Detached database is never a certificate' );
+$offline = new PDO( 'sqlite:' . $file );
+same( 3, (int)$offline->query( 'SELECT COUNT(*) FROM wk_argument_graph_page' )->fetchColumn(), 'Exact state count' );
+same( 0, (int)$offline->query( 'SELECT COUNT(*) FROM wk_argument_graph_change WHERE wagc_checkpoint IS NOT NULL' )->fetchColumn(),
+	'No detached checkpoint' );
+same( 0, (int)$offline->query( "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('page','revision','text')" )->fetchColumn(),
+	'No MediaWiki content tables in detached file' );
+$offlineRows = $offline->query( 'SELECT * FROM wk_argument_graph_edge ORDER BY wage_parent,wage_type,wage_position' )->fetchAll( PDO::FETCH_OBJ );
+$actualRows = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->caller( __METHOD__ )->fetchResultSet();
+$canonical = static function ( iterable $rows ): array {
+	$result = [];
+	foreach ( $rows as $row ) {
+		$result[] = [ 'wage_parent' => (int)$row->wage_parent ] + GraphStore::edgeFromRow( $row );
+	}
+	return $result;
+};
+same( $canonical( $actualRows ), $canonical( $offlineRows ), 'Detached rows equal original native staging rows' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Export and import did not write original graph' );
+$commit();
+$offline = null;
+
+$reject = static function ( callable $call, string $message ): void {
+	try {
+		$call();
+	} catch ( RuntimeException | UnexpectedValueException | JsonException | InvalidArgumentException $e ) {
+		return;
+	}
+	throw new RuntimeException( $message );
+};
+$originalBytes = file_get_contents( $path );
+$reject( static fn () => GraphSnapshot::export( $path, 0, null, 1, false, 0 ), 'Existing export must not be overwritten' );
+same( $originalBytes, file_get_contents( $path ), 'Original export preserved' );
+$reject( static fn () => GraphSnapshot::loadSqlite( $path, $file ), 'Existing database must not be overwritten' );
+$truncated = $temporary . '/truncated.jsonl';
+file_put_contents( $truncated, substr( $originalBytes, 0, -30 ) );
+$failed = $temporary . '/failed.sqlite';
+$reject( static fn () => GraphSnapshot::loadSqlite( $truncated, $failed ), 'Interrupted export must not load' );
+check( !file_exists( $failed ), 'Failed import leaves no partial database' );
+$modified = $temporary . '/modified.jsonl';
+$lines = explode( "\n", trim( $originalBytes ) );
+$record = json_decode( $lines[1], true, 512, JSON_THROW_ON_ERROR );
+$record['state']['wagp_title'] .= '_altered';
+$lines[1] = json_encode( $record, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR );
+file_put_contents( $modified, implode( "\n", $lines ) . "\n" );
+$reject( static fn () => GraphSnapshot::loadSqlite( $modified, $failed ), 'Changed row must invalidate stream digest' );
+check( !file_exists( $failed ), 'Tampered import leaves no partial database' );
+$partial = GraphSnapshot::export( $temporary . '/partial.jsonl', 0, null, 1, true, 0 );
+same( false, $partial['summary']['exhausted_bound'], 'Partial range explicitly reported' );
+same( false, GraphSnapshot::loadSqlite( $temporary . '/partial.jsonl', $temporary . '/partial.sqlite' )['exhausted_bound'],
+	'Partial observations can be inspected but remain partial' );
+echo "OK: $language {$db->getType()} detached graph observation export/import, private files, exact edges, no checkpoint and transfer integrity\n";
 
 $batch = static function ( int $id ) use ( $language, $commit ): array {
 	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );
