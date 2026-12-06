@@ -119,6 +119,27 @@ function wdArgumentHttpSettings( $settings ): void {
 					}
 				}
 			}
+			// A missing title also participates in the proof. In REPEATABLE
+			// READ, a locking read of its unique key must prevent a new
+			// page from occupying the key until the native edit commits.
+			// Only the disposable lab attempts this raw row insert, always
+			// rolling it back; it is not a wiki page creation mechanism.
+			$probe->exec( 'SET SESSION innodb_lock_wait_timeout = 1' );
+			$probe->beginTransaction();
+			try {
+				$insert = $probe->prepare( 'INSERT INTO page (page_namespace, page_title, page_random, page_touched, page_latest, page_len) VALUES (0, ?, 0.5, ?, 0, 0)' );
+				$insert->execute( [ 'WD_HTTP_cycle_lock_missing', gmdate( 'YmdHis' ) ] );
+				$results['missing'] = 'available';
+			} catch ( PDOException $e ) {
+				if ( (int)( $e->errorInfo[1] ?? 0 ) !== 1205 ) {
+					throw $e;
+				}
+				$results['missing'] = 'locked';
+			} finally {
+				if ( $probe->inTransaction() ) {
+					$probe->rollBack();
+				}
+			}
 			$results['native_transaction'] = \MediaWiki\MediaWikiServices::getInstance()
 				->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
 			file_put_contents( $root . '/graph-lock-probe.json', json_encode( $results, JSON_THROW_ON_ERROR ) );
