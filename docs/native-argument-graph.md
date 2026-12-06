@@ -2047,3 +2047,50 @@ capture contract. This is a bounded carry-forward trial; no new
 initial validator, automatic repair or #310 change. Broad template
 fanout, visibility changes and namespace transitions remain separate
 obligations. Await the actual test outcomes.
+
+
+## Verified redirects and temporary nonpublic inputs
+
+Run 47689356689 for dfdc788 passed all four actual FR/EN
+SQLite/MariaDB renewal combinations, including deletion,
+rename with/without redirect, future red name, redirect chain
+retargeting, conversion and stale exclusions, and refusal of
+non-main redirects. All eight workflows succeeded.
+
+Do not weaken AnonymousCacheSafety or GraphCoverage by treating
+a hidden revision as a missing vertex. Core allows hiding the
+current revision's comment, and our existing contract treats
+every nonzero visibility bit conservatively as not-public.
+A present unreadable page may contain relations that cannot be
+verified; a negative cycle result cannot use that as absence.
+For experimental renewal only, defer a batch before ANY staged
+write or token acknowledgement when a prepared source is
+not-public or a target observation is not-public. Reuse
+RelationRows::targetObservations, including intermediate and
+terminal redirect names. Preserve the existing epoch, deadline
+and exact pending tokens; the one-statement gate remains closed
+for all readers. No invented checkpoint, no lifetime extension,
+no public exposure of private staging rows, no new configuration.
+A later public revision or restored visibility can be handled
+by a fresh bounded plan if the previous baseline is still valid.
+Ordinary explicit staging retains its existing behavior, and
+may clear the baseline. This is not a permanent hidden-content
+storage policy; private staging rows must never be directly
+served. Long-lived unavailable sources still require a separately
+reviewed visibility/coverage policy or safe fallback, not a
+claim that the public graph is exhaustive.
+
+The actual MW RevisionDeleter fixture hides/restores comment
+metadata for a referenced argument and its parent. Test exact
+pending tokens, unchanged repair epoch, original locked baseline,
+closed walks in both directions and independent MariaDB reader,
+restoration followed by fresh reconciliation, and a late hide
+after preparing a public candidate. SQLite records the affected
+identity explicitly, MariaDB uses the 21-trigger capture. These
+are still experimental renewal assertions with synthetic initial
+checkpoint, not certification or #310 activation. Await CI.
+
+Next priority is the final validation/transaction boundary,
+including complete runtime/capture contract, unknown literal
+witnesses and broad fanout. Do not build more traversal algorithms
+or relax safety exclusions to make a clean report.

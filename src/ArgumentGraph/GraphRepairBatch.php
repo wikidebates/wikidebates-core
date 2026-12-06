@@ -121,6 +121,31 @@ final class GraphRepairBatch {
 		return $this->applyChunk( true, [ 'contract' => $contract, 'language' => $language ] );
 	}
 
+	/**
+	 * An existing but nonpublic/inconsistent source or target cannot be
+	 * treated as an absent vertex. Defer experimental renewal WITHOUT
+	 * changing any staged row or acknowledging its token. The dirty
+	 * gate remains closed; if visibility is restored before expiry a
+	 * fresh plan can repair the existing baseline. Ordinary explicit
+	 * staging is unchanged. This is not a hidden-content retention
+	 * policy or permission to serve the old private staging rows.
+	 */
+	private function hasUnavailablePublicInput(): bool {
+		foreach ( $this->prepared as $source ) {
+			if ( $source['status'] === 'not-public' ) {
+				return true;
+			}
+			$candidate = $source['candidate'];
+			if ( $candidate instanceof GraphCandidate ) {
+				$observations = RelationRows::targetObservations( $candidate->edges );
+				if ( $observations !== null && in_array( 'not-public', array_column( $observations, 'status' ), true ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	private function renewalScopeSupported( string $language ): bool {
 		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > 25 ||
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
@@ -220,6 +245,13 @@ final class GraphRepairBatch {
 				$baselineUntil = null;
 				$renewalStatus = 'not-requested';
 				if ( $renewal !== null ) {
+					// Before ANY write or acknowledgement: do not destroy
+					// a still usable baseline just because an input is
+					// temporarily unreadable. A new plan is required after
+					// it becomes public. Never reopen the gate on this path.
+					if ( $this->hasUnavailablePublicInput() ) {
+						throw new GraphRepairAbort( 'unavailable-public-input' );
+					}
 					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
 						$renewalStatus = 'unsupported-scope';
 					} else {

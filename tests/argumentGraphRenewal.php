@@ -429,6 +429,100 @@ same( [ $moving, null ], array_column( $moveEdges(), 'wage_child' ), 'Original a
 check( $fence(), 'Both directions repaired and verified' );
 echo "OK: $language {$db->getType()} experimental rename/redirect renewal, red names, chain retarget, conversion and stale exclusion rejection\n";
 
+// A current revision with hidden COMMENT metadata is deliberately
+// nonpublic under the shared AnonymousCacheSafety contract (core does
+// not allow hiding the current revision's text). Do not loosen that
+// policy here, or pretend a hidden target is a red link. Exercise the
+// actual RevisionDeleter API and original SQL capture on MariaDB.
+$visibility = static function ( Title $title, int $id, bool $hide )
+	use ( $services, $db, $flush, $record ): void {
+	$page = $services->getWikiPageFactory()->newFromTitle( Title::makeTitle( NS_MAIN, $title->getDBkey() ) );
+	$revision = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::makeTitle( NS_MAIN, $title->getDBkey() ), 0, IDBAccessObject::READ_LATEST
+	);
+	check( $revision instanceof RevisionRecord && $revision->getPageId() === $id,
+		'Visibility fixture uses actual current revision' );
+	$list = RevisionDeleter::createList( 'revision', RequestContext::getMain(), $page, [ $revision->getId() ] );
+	$status = $list->setVisibility( [
+		'value' => [ RevisionRecord::DELETED_COMMENT => $hide ? 1 : 0 ],
+		'comment' => 'Graph renewal visibility fixture',
+	] );
+	check( $status->isOK() && $status->successCount === 1, 'Real revision visibility change succeeded' );
+	$flush();
+	Title::clearCaches();
+	if ( $db->getType() === 'sqlite' ) {
+		$record( $title, $id );
+	}
+	same( $hide ? RevisionRecord::DELETED_COMMENT : 0, (int)$db->newSelectQueryBuilder()
+		->select( 'rev_deleted' )->from( 'revision' )->where( [ 'rev_id' => $revision->getId() ] )
+		->caller( __METHOD__ )->fetchField(), 'Actual current revision visibility bits' );
+	$flush();
+};
+// Use a single-statement read fence from an independent SQL session
+// as well as both reader directions. Old staged rows are private;
+// neither their existence nor the retained deadline authorizes reads.
+$deferredVisibility = static function ( Title $title, int $id, int $root )
+	use ( $visibility, $db, $prepare, $commit, $contract, $language, $expiry,
+		$fence, $observer, $observerGate ): void {
+	$epoch = Journal::epoch( $db );
+	$commit();
+	$visibility( $title, $id, true );
+	check( !$fence(), 'Current visibility change closes the old gate' );
+	$tokens = Journal::pending( $db );
+	check( $tokens !== [], 'Visibility change leaves transactional pending work' );
+	$commit();
+	$plan = $prepare();
+	$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+	$commit();
+	same( 'unavailable-public-input', $result['status'], 'Nonpublic input deferred before staged writes' );
+	same( 'aborted', $result['renewal'], 'No authority on the unavailable path' );
+	same( 0, $result['acknowledged'], 'No dirty identity acknowledged' );
+	same( $tokens, Journal::pending( $db ), 'Exact pending entries preserved' );
+	same( $epoch, Journal::epoch( $db ), 'No staged write or acknowledgement changed the epoch' );
+	$commit();
+	$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	same( $expiry, Journal::lockedBaseline( $db, $epoch, $contract, time() ),
+		'Only existing deadline retained behind closed gate' );
+	$db->endAtomic( __METHOD__ );
+	$commit();
+	foreach ( [ 'up', 'down' ] as $direction ) {
+		$walk = GraphTraversal::walk( $db, $root, $direction, 100000, $contract, time() );
+		same( 'unavailable', $walk['status'], 'Reader refuses unavailable public input' );
+		check( !isset( $walk['nodes'] ), 'No old graph payload exposed' );
+		$commit();
+	}
+	if ( $observer !== null ) {
+		check( !$observerGate(), 'Independent session still sees closed gate' );
+	}
+	$visibility( $title, $id, false );
+	check( !$fence(), 'Unhide itself does not reopen gate' );
+	// The earlier plan cannot be used after the visibility changes.
+	// Reconstruct from the actual current public inputs instead.
+};
+$deferredVisibility( $childTitle, $childId, $parentId );
+same( 'carried-forward', $renew()['renewal'], 'Restored public target repaired without full scan' );
+same( 'argument', $edge(), 'Resolved edge restored, no false missing-title classification' );
+check( $fence(), 'Existing baseline reopened only after fresh repair' );
+
+$deferredVisibility( $parentTitle, $parentId, $childId );
+same( 'carried-forward', $renew()['renewal'], 'Restored public source repaired without full scan' );
+check( $fence(), 'Source visibility restored and graph verified' );
+
+// A hide that happens after a public preparation supersedes the
+// observation: no repair may treat the old public inputs as current.
+$record( $childTitle, $childId );
+$oldPublic = $prepare();
+$visibility( $childTitle, $childId, true );
+$stale = $oldPublic->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'unavailable-source', $stale['status'], 'Previously public candidate is now unavailable' );
+same( 0, $stale['acknowledged'], 'Stale public repair acknowledges nothing' );
+check( !$fence(), 'Stale preparation cannot reopen the fence' );
+$visibility( $childTitle, $childId, false );
+same( 'carried-forward', $renew()['renewal'], 'Fresh public repair after late visibility mutation' );
+check( $fence(), 'Recovery preserves original valid baseline' );
+echo "OK: $language {$db->getType()} visibility deferral, no graph reads or token loss, fresh recovery and late-hide rejection\n";
+
 // A real unrelated creation after planning keeps the gate closed,
 // but should not force another whole-wiki validation.
 $record( $parentTitle, $parentId );
