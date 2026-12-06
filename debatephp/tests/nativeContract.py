@@ -19,7 +19,7 @@ def verify_frozen(rows):
 		if set(modes) != set(MODES):
 			raise ValueError(f'{name}: unexpected renderer mode')
 		entries.append((name, {mode: {
-			'sha256': modes[mode]['sha256'],
+			'sha256': modes[mode].get('historical_title_sha256', modes[mode]['sha256']),
 			'ask_queries': modes[mode].get('frozen_ask_queries', modes[mode]['ask_queries']),
 		} for mode in MODES}))
 	blocks = []
