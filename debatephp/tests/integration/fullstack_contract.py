@@ -137,6 +137,17 @@ def projected_fields(variant, page_id):
 			value = html_contract(value, page_id)
 		elif key in ('semantic_snapshot', 'stored_semantics'):
 			value = semantic_contract(value, page_id)
+		elif key == 'properties' and isinstance(value, dict) and 'wikidebates-debate-topic' in value:
+			# The new property has separate value/persistence tests and its
+			# presence is checked against the real native renderer in PHP.
+			# Compare every historical page property unchanged.
+			value = dict(value)
+			topic = json.loads(value.pop('wikidebates-debate-topic'))
+			if not (topic in ({'ambiguous': True}, {'unsupported': True}) or
+				(isinstance(topic, dict) and set(topic) == {'topic'} and isinstance(topic['topic'], str))):
+				raise ValueError('Malformed native debate topic projection')
+			if not value:
+				value = []
 		elif key == 'templates':
 			value = {ns: sorted(pages) for ns, pages in (value or {}).items()}
 		elif key == 'links':
@@ -303,6 +314,16 @@ def self_test():
 			pass
 		else:
 			raise AssertionError('Retired side author property not rejected')
+	assert projected_fields({'properties': {'displaytitle': 'A',
+		'wikidebates-debate-topic': '{"topic":"0"}'}}, 31) == {'properties': {'displaytitle': 'A'}}
+	assert projected_fields({'properties': {'wikidebates-debate-topic': '{"topic":""}'}}, 31) == {'properties': []}
+	assert projected_fields({'properties': {'other-new-property': 'A'}}, 31) == {'properties': {'other-new-property': 'A'}}
+	try:
+		projected_fields({'properties': {'wikidebates-debate-topic': '{"topic":1}'}}, 31)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Malformed native topic accepted')
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
 	assert html_contract('<h2 class="wk-icon-selfeval"><span>Situez-vous</span></h2>',31) == html_key('<h2 class="wk-icon-selfeval"><span>Testez-vous</span></h2>')
 	assert html_contract('<h2>Situez-vous</h2><p>Situez-vous</p>',31) == html_key('<h2>Situez-vous</h2><p>Situez-vous</p>')

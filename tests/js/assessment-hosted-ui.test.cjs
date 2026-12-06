@@ -37,12 +37,17 @@ for(const skin of ['vector-2022','minerva']){
         const {window,$,run}=env,D=window.document;
         window.scrollTo=()=>{};
         const requests=[];
+        let releaseFirst;
         window.mw.Api=function(){this.get=params=>{
             requests.push({...params});
-            return $.Deferred().resolve({wikidebatesreading:{
+            const deferred=$.Deferred();
+            const response={wikidebatesreading:{
                 title:params.page,pageid:params.page.endsWith('A')?11:12,revid:21,source:'fragment-cache',
                 html:'<h2 id="Summary">Native '+params.page+'</h2><span class="wk-adddata-link"><a href="/wiki/Special:AddData/Fictitious">Add data</a></span><ul class="argument-list is-pro"><li class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_child">Child</a><a class="bouton-modifier" href="/w/index.php?title=Fictitious_child&amp;action=edit">Modify</a></div></li></ul>'
-            }}).promise();
+            }};
+            if(requests.length===1)releaseFirst=()=>deferred.resolve(response);
+            else deferred.resolve(response);
+            return deferred.promise();
         };};
         run('modules/common/parse.js');
         run('modules/reading/core.js');
@@ -67,13 +72,22 @@ for(const skin of ['vector-2022','minerva']){
             opener.focus();opener.click();
             await waitFor(()=>panel()&&btn(player.founded)&&!btn(player.founded).disabled);
         }
-        await open();
+        opener.focus();opener.click();
+        await waitFor(()=>panel()&&releaseFirst);
+        const pendingEvaluation=panel().querySelector('.wk-assessment-evaluation');
+        assert.ok(pendingEvaluation.hidden);
+        assert.ok(btn(player.founded).disabled);
+        assert.equal(panel().querySelector('.wk-assessment-fragment').getAttribute('aria-busy'),'true');
+        assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.textContent,'Fixture A');
+        releaseFirst();
+        await waitFor(()=>!btn(player.founded).disabled);
+        assert.equal(pendingEvaluation.hidden,false);
         assert.equal(root.querySelector('.wde-assessment'),null);
         assert.equal(panel().querySelectorAll('select').length,0);
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
-        assert.ok(panel().querySelector('h2.wk-assessment-argument-title.wk-icon-argument.is-pro'));
+        assert.ok(panel().querySelector('h2.wk-assessment-argument-title > .wk-assessment-argument-icon.wk-icon-argument.is-pro[aria-hidden="true"]'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
         const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
@@ -87,6 +101,9 @@ for(const skin of ['vector-2022','minerva']){
         const argumentTitle=panel().querySelector('.wk-assessment-argument-title');
         assert.equal(argumentTitle.textContent,'Fixture A');
         assert.equal(argumentTitle.querySelector('a'),null);
+        assert.equal(argumentTitle.parentElement.firstElementChild,argumentTitle);
+        assert.equal(argumentTitle.nextElementSibling.className,'wk-assessment-debate-title');
+        assert.equal(argumentTitle.nextElementSibling.nextElementSibling.classList.contains('wk-assessment-banner'),true);
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
@@ -118,8 +135,16 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
         assert.equal(btn(player.important).closest('fieldset').hidden,false);
+        const scroller=panel().querySelector('#wk-reading-content');
+        scroller.scrollTop=250;
         btn(player.important).click();
+        const nextHeading=panel().querySelector('.wk-assessment-argument-title');
+        assert.equal(nextHeading.textContent,'Fixture B');
+        assert.equal(D.activeElement,nextHeading);
+        assert.equal(scroller.scrollTop,0);
+        assert.ok(panel().querySelector('.wk-assessment-evaluation').hidden);
         await waitFor(()=>panel().textContent.includes('Native Fictitious B')&&!btn(player.unknown).disabled);
+        assert.equal(panel().querySelector('.wk-assessment-evaluation').hidden,false);
         assert.equal(requests.length,2);
         btn(player.previous).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious A')&&!btn(player.founded).disabled);

@@ -192,3 +192,70 @@ same( [ 'WD Search A=1' ], $searchLinks( $searchRender( 'advanced|type=' . $base
 check( str_contains( $searchRender( 'advanced|type=' . $base . '|keywords=+' ), 'class="error"' ),
 	'Search rejects wildcard syntax' );
 echo "OK: PHP search navigation and advanced search through real MediaWiki and SMW ($language)\n";
+
+// Native topic dual-write: test actual persisted page_props, not just parser
+// output. The portal continues reading SMW until a production parity audit.
+$topicProp = \MediaWiki\Extension\DebatePHP\MediaWikiContext::DEBATE_TOPIC_PROPERTY;
+$nativeTopic = static function ( string $name ) use ( $services, $topicProp ) {
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$title = Title::newFromText( $name );
+	$value = $db->newSelectQueryBuilder()->select( 'pp_value' )->from( 'page_props' )
+		->join( 'page', null, 'page_id = pp_page' )
+		->where( [ 'page_namespace' => $title->getNamespace(), 'page_title' => $title->getDBkey(),
+			'pp_propname' => $topicProp ] )->caller( __METHOD__ )->fetchField();
+	return $value === false ? null : json_decode( $value, true, 16, JSON_THROW_ON_ERROR );
+};
+$nativeName = 'WD Native portal projection';
+$nativeSource = static fn ( string $topic ): string =>
+	'{{#debate:render|lang=' . $language . '|topic=' . $topic . '}}';
+fsSave( $nativeName, $nativeSource( $topicA ) );
+fsFlush();
+same( [ 'topic' => $topicA ], $nativeTopic( $nativeName ), 'Native topic persisted with unchanged spelling' );
+$store->clear();
+$stored = $store->getPropertyValues( \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( $nativeName ) ),
+	\SMW\DataItems\Property::newFromUserLabel( $property ) );
+same( [ $topicA ], array_map( static fn ( $item ) => $item->getString(), $stored ), 'Existing SMW topic still written' );
+fsSave( $nativeName, $nativeSource( '0' ) );
+fsFlush();
+same( [ 'topic' => '0' ], $nativeTopic( $nativeName ), 'Native topic updated; zero retained' );
+fsSave( $nativeName, $nativeSource( '' ) );
+fsFlush();
+same( [ 'topic' => '' ], $nativeTopic( $nativeName ), 'Missing topic distinct from unindexed page' );
+fsSave( $nativeName, $nativeSource( 'A' ) . $nativeSource( 'B' ) );
+fsFlush();
+same( [ 'ambiguous' => true ], $nativeTopic( $nativeName ), 'Multiple renderers are not silently resolved' );
+fsSave( $nativeName, 'No debate renderer' );
+fsFlush();
+same( null, $nativeTopic( $nativeName ), 'Native property removed when renderer is removed' );
+fsSave( 'Template:WD Native portal projection', $nativeSource( $topicA ) );
+fsFlush();
+same( null, $nativeTopic( 'Template:WD Native portal projection' ), 'No topic index on template pages' );
+echo "OK: persisted native debate topic projection ($language)\n";
+
+// Validate native membership and *all* literal topic filters, even when the
+// existing portal's alphabetical display would hide a second topic.
+$auditCategory = 'WD Native portal audit';
+$tag = $category( $auditCategory );
+foreach ( [ 'Alpha' => $topicA, 'Zero' => '0', 'Empty' => '' ] as $suffix => $topic ) {
+	fsSave( 'WD Audit ' . $suffix, $nativeSource( $topic ) . $tag );
+}
+fsFlush();
+$store->clear();
+$audit = static fn (): array => DebatePortal::auditNative( [ 'section' => $auditCategory ] );
+$good = $audit();
+same( 3, $good['legacy_public'], 'Audit sees three existing public SMW members' );
+same( 3, $good['complete_projections'], 'Audit reads native topic values for all three' );
+check( $good['parity'], 'Native and legacy category/topic result sets agree: ' . json_encode( $good ) );
+
+fsSave( 'WD Audit manual', $category( $base ) . $tag . $annotation( $topicB ) );
+fsSave( 'WD Audit Zero', $nativeSource( '0' ) . $tag . $annotation( $topicB ) );
+fsSave( 'WD Audit ambiguous', $nativeSource( 'A' ) . $nativeSource( 'B' ) . $tag );
+fsFlush();
+$store->clear();
+$bad = $audit();
+check( !$bad['parity'], 'Audit refuses incomplete or divergent projections' );
+same( 1, $bad['issues']['unindexed'], 'A manually annotated page is not a missing topic' );
+same( 1, $bad['issues']['ambiguous'], 'Repeated render invocations remain ambiguous' );
+check( $bad['issues']['multiple_legacy_topics'] >= 1, 'Multiple legacy topics are detected' );
+same( 1, $bad['issues']['topic_mismatch'], 'Extra topic on the same page changes filter results' );
+echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
