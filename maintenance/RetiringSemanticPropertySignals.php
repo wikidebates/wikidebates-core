@@ -36,9 +36,9 @@ final class RetiringSemanticPropertySignals {
 			foreach ( $labels as $label ) {
 				$name = self::pattern( $label );
 				$syntax = '~(?:\[\[\s*-?\s*' . $name . '\s*::|\?\s*-?\s*' . $name .
-					'(?![\p{L}\p{N}])|(?:values\s+from\s+property|property|property\s+name|attribut|propriété)' .
+					'(?![\p{L}\p{N}])|(?:values\s+from\s+property|property|property\s+name|attribut|propriété|sort)' .
 					'\s*=\s*' . $name . '(?![\p{L}\p{N}])|(?:property|attribut|propriété)\s*:\s*' .
-					$name . '(?![\p{L}\p{N}])|\|\s*' . $name . '\s*=|["\x27]\s*' .
+					$name . '(?![\p{L}\p{N}])|(?:\||\#\s*(?:set|declare|subobject|annotate)\s*:)\s*' . $name . '\s*=|["\x27]\s*' .
 					$name . '\s*["\x27])~iu';
 				$mention = '~(?<![\p{L}\p{N}])' . $name . '(?![\p{L}\p{N}])~iu';
 				foreach ( $variants as $text ) {
