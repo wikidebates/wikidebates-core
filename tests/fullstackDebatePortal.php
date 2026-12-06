@@ -231,3 +231,31 @@ fsSave( 'Template:WD Native portal projection', $nativeSource( $topicA ) );
 fsFlush();
 same( null, $nativeTopic( 'Template:WD Native portal projection' ), 'No topic index on template pages' );
 echo "OK: persisted native debate topic projection ($language)\n";
+
+// Validate native membership and *all* literal topic filters, even when the
+// existing portal's alphabetical display would hide a second topic.
+$auditCategory = 'WD Native portal audit';
+$tag = $category( $auditCategory );
+foreach ( [ 'Alpha' => $topicA, 'Zero' => '0', 'Empty' => '' ] as $suffix => $topic ) {
+	fsSave( 'WD Audit ' . $suffix, $nativeSource( $topic ) . $tag );
+}
+fsFlush();
+$store->clear();
+$audit = static fn (): array => DebatePortal::auditNative( [ 'section' => $auditCategory ] );
+$good = $audit();
+same( 3, $good['legacy_public'], 'Audit sees three existing public SMW members' );
+same( 3, $good['complete_projections'], 'Audit reads native topic values for all three' );
+check( $good['parity'], 'Native and legacy category/topic result sets agree: ' . json_encode( $good ) );
+
+fsSave( 'WD Audit manual', $category( $base ) . $tag . $annotation( $topicB ) );
+fsSave( 'WD Audit Zero', $nativeSource( '0' ) . $tag . $annotation( $topicB ) );
+fsSave( 'WD Audit ambiguous', $nativeSource( 'A' ) . $nativeSource( 'B' ) . $tag );
+fsFlush();
+$store->clear();
+$bad = $audit();
+check( !$bad['parity'], 'Audit refuses incomplete or divergent projections' );
+same( 1, $bad['issues']['unindexed'], 'A manually annotated page is not a missing topic' );
+same( 1, $bad['issues']['ambiguous'], 'Repeated render invocations remain ambiguous' );
+check( $bad['issues']['multiple_legacy_topics'] >= 1, 'Multiple legacy topics are detected' );
+same( 1, $bad['issues']['topic_mismatch'], 'Extra topic on the same page changes filter results' );
+echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
