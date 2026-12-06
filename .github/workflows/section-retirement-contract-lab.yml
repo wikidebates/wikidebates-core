@@ -1,0 +1,34 @@
+{
+	"name": "Extract exact historical section contract",
+	"on": {
+		"push": {
+			"branches": [
+				"ops/section-retirement-contract"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read",
+		"actions": "read"
+	},
+	"jobs": {
+		"extract": {
+			"runs-on": "ubuntu-24.04",
+			"steps": [
+				{
+					"uses": "actions/download-artifact@v5",
+					"with": {
+						"name": "native-fullstack-smw-7.4.1",
+						"run-id": 47716881682,
+						"github-token": "${{ github.token }}",
+						"path": "reference"
+					}
+				},
+				{
+					"name": "Extract section values from verified frozen real SMW fixtures",
+					"run": "python3 - <<'PY'\nimport json\nfrom pathlib import Path\nrows = json.loads(Path(\"reference/native-renders.json\").read_text())\nassert len(rows) == 144\nout = {}\nfor row in rows:\n\tfor field in (\"semantic_snapshot\", \"stored_semantics\"):\n\t\tvalue = row[\"variants\"][\"optimized\"].get(field)\n\t\tif value is None:\n\t\t\tcontinue\n\t\tformer = {k:v for k,v in value[\"properties\"].items() if k in {\"Rubrique\", \"Section\"}}\n\t\tif former:\n\t\t\tout.setdefault(row[\"name\"], {})[field] = former\nprint(\"SECTION_CONTRACT \" + json.dumps(out, ensure_ascii=False, separators=(\",\",\":\")))\nPY"
+				}
+			]
+		}
+	}
+}
