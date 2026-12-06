@@ -54,6 +54,7 @@
 	// Keep the idle loading strategy. A first click joins/starts that same module,
 	// and only the last click may open a reader after the asynchronous load.
 	function openReadingTitle( titleEl ) {
+		if ( D.querySelector( '#wk-reading-mode[data-wk-reading-activity]' ) ) return false;
 		var module = readingUiModule();
 		var link = titleEl && titleEl.querySelector ? titleEl.querySelector( 'a[href]' ) : null;
 		if ( !module || !link || !WK.hrefToPageTitle( link.href ) ||
@@ -63,7 +64,8 @@
 		var originPage = W.location.href;
 		var fallbackHref = link.href;
 		function currentClick() {
-			return token === readingClickToken && titleEl.isConnected && W.location.href === originPage;
+			return token === readingClickToken && titleEl.isConnected && W.location.href === originPage &&
+				!D.querySelector( '#wk-reading-mode[data-wk-reading-activity]' );
 		}
 		function clearPending() {
 			if ( token === readingClickToken ) setPendingTitle( null );
@@ -101,6 +103,7 @@
 		if ( !WK.wkIsNs( 0 ) || !WK.wkIsView() ) return;
 
 		$( D ).on( 'click.wkMapOpen', '#Argument_map .argument-title--map', function ( e ) {
+			if ( this.closest( '[data-wk-reading-activity]' ) ) return;
 			// laisser passer nouvel onglet / intentions nav
 			if ( e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 ) return;
 
@@ -158,6 +161,7 @@
 			if ( !WK.wkOnce( 'wk:ns0:argumentOpen' ) ) return;
 		}
 		$D.on( 'click.wkArgOpen', '.argument-title', function ( e ) {
+			if ( this.closest( '[data-wk-reading-activity]' ) ) return;
 			if ( e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 ) return;
 
 			if ( !openReadingTitle( this ) ) return;
