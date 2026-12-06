@@ -16,7 +16,8 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /**
  * Read-only, background audit of stored evidence, not a proof of extraction
  * or capture completeness. Never publishes a checkpoint. Batches share
- * title/permission lookups instead of parsing each page again.
+ * title/permission lookups. Explicit fresh verification additionally
+ * reconstructs each source without consulting ParserCache.
  */
 final class GraphStoredAudit {
 	private const EDGE_BUDGET = 50000;
@@ -45,7 +46,8 @@ final class GraphStoredAudit {
 	}
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
-	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false ): array {
+	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
+		bool $fresh = false ): array {
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -92,6 +94,7 @@ final class GraphStoredAudit {
 
 		$minimum = null;
 		$literalCounts = $literalUnwitnessed = [];
+		$freshCounts = $freshUnavailable = $freshMatchedKinds = [];
 		foreach ( $ids as $id ) {
 			$row = $states[$id] ?? null;
 			if ( !$row ) {
@@ -243,7 +246,9 @@ final class GraphStoredAudit {
 			if ( !$actual || $actual['pageId'] !== $id || $actual['revisionId'] !== (int)$row->wagp_revision ||
 				$actual['touched'] !== (string)$row->wagp_touched || $actual['fingerprint'] !== $row->wagp_fingerprint ) {
 				$mark( $id, 'source-identity-changed' );
-			} elseif ( $literal ) {
+				continue;
+			}
+			if ( $literal ) {
 				$status = GraphLiteralEvidence::compareStored( $row, $edges[$id] ?? [], $language );
 				$literalCounts[$status] = ( $literalCounts[$status] ?? 0 ) + 1;
 				if ( $status !== 'agrees' ) {
@@ -257,6 +262,34 @@ final class GraphStoredAudit {
 				}
 				if ( in_array( $status, [ 'different', 'source-unavailable' ], true ) ) {
 					$mark( $id, 'literal-' . $status );
+				}
+			}
+			if ( $fresh ) {
+				// Reuse the same parser and comparison as the explicit
+				// inventory audit. Unlike checking listed observations,
+				// this can expose missing dependencies and false no-calls.
+				// It is not independent of revision/blob/template caches.
+				$inspection = GraphCandidate::inspect( $titles[$key], false, true );
+				$candidate = $inspection['candidate'] ?? null;
+				if ( !$candidate instanceof GraphCandidate || ( $inspection['origin'] ?? null ) !== 'private-projection' ) {
+					$status = 'unavailable';
+					$reason = $inspection['status'];
+					$freshUnavailable[$reason] = ( $freshUnavailable[$reason] ?? 0 ) + 1;
+				} else {
+					$status = GraphStore::compareCandidate( $row, $edges[$id] ?? [], $candidate, MWTimestamp::time() );
+					if ( $status === 'matching-candidate' ) {
+						$minimum = min( $minimum, $candidate->validUntil );
+						$kind = match ( $candidate->kind ) {
+							RelationRows::ARGUMENT => 'argument',
+							RelationRows::DEBATE => 'debate',
+							GraphCandidate::NO_NATIVE_CALL => 'nonargument',
+						};
+						$freshMatchedKinds[$kind] = ( $freshMatchedKinds[$kind] ?? 0 ) + 1;
+					}
+				}
+				$freshCounts[$status] = ( $freshCounts[$status] ?? 0 ) + 1;
+				if ( $status !== 'matching-candidate' ) {
+					$mark( $id, 'fresh-' . $status );
 				}
 			}
 		}
@@ -345,6 +378,8 @@ final class GraphStoredAudit {
 			'literal' => $literalCounts,
 			'literal_unwitnessed_by_kind' => $literalUnwitnessed,
 			'redirect_revisions_checked' => count( $destinations ),
+			'fresh' => $freshCounts, 'fresh_unavailable' => $freshUnavailable,
+			'fresh_matched_by_kind' => $freshMatchedKinds,
 		];
 	}
 
@@ -355,12 +390,12 @@ final class GraphStoredAudit {
 
 	/**
 	 * Dedicated maintenance only. Short read transactions, no persisted
-	 * validation cursor. No source parsing or graph/journal updates.
+	 * validation cursor. Optional fresh parsing, no graph/journal updates.
 	 * An epoch change, dirty queue or incomplete scan prevents a clean report.
 	 * This fence is conditional on complete capture, not established here.
 	 */
 	public static function run( string $language, int $limit = 100000, int $batchSize = 100,
-		?callable $progress = null, bool $literal = false ): array {
+		?callable $progress = null, bool $literal = false, bool $fresh = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 ||
 			$batchSize < 1 || $batchSize > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit bounds' );
@@ -388,6 +423,7 @@ final class GraphStoredAudit {
 			'sources' => 0, 'edges' => 0, 'issue_sources' => 0, 'issues' => [],
 			'min_valid_until' => null, 'title_lookups' => 0, 'literal' => [],
 			'literal_unwitnessed_by_kind' => [], 'redirect_revisions_checked' => 0,
+			'fresh' => [], 'fresh_unavailable' => [], 'fresh_matched_by_kind' => [],
 		];
 		while ( $after < $through && $totals['sources'] < $limit ) {
 			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
@@ -399,7 +435,7 @@ final class GraphStoredAudit {
 				$commit();
 				break;
 			}
-			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal );
+			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh );
 			$after = end( $ids );
 			foreach ( [ 'sources', 'edges', 'issue_sources' ] as $key ) {
 				$totals[$key] += $result[$key];
@@ -411,6 +447,11 @@ final class GraphStoredAudit {
 			foreach ( $result['literal_unwitnessed_by_kind'] ?? [] as $kind => $count ) {
 				$totals['literal_unwitnessed_by_kind'][$kind] =
 					( $totals['literal_unwitnessed_by_kind'][$kind] ?? 0 ) + $count;
+			}
+			foreach ( [ 'fresh', 'fresh_unavailable', 'fresh_matched_by_kind' ] as $field ) {
+				foreach ( $result[$field] ?? [] as $reason => $count ) {
+					$totals[$field][$reason] = ( $totals[$field][$reason] ?? 0 ) + $count;
+				}
 			}
 			$totals['redirect_revisions_checked'] += $result['redirect_revisions_checked'] ?? 0;
 			foreach ( $result['issues'] as $reason => $count ) {
@@ -437,11 +478,12 @@ final class GraphStoredAudit {
 			$structural['source_gap'], $structural['obsolete_state'], $structural['orphan_edge'],
 		], static fn ( ?int $value ): bool => $value !== null );
 		$expired = $totals['min_valid_until'] !== null && $totals['min_valid_until'] <= MWTimestamp::time();
+		$freshMissing = $fresh ? $totals['sources'] - ( $totals['fresh']['matching-candidate'] ?? 0 ) : null;
 		$status = match ( true ) {
 			!$complete => 'incomplete-scan',
 			!$stable => 'journal-not-stable',
 			!$modelStable => 'model-contract-changed',
-			$totals['issue_sources'] > 0 || $structuralGaps || $expired => 'discrepancies',
+			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) => 'discrepancies',
 			default => 'observations-match',
 		};
 		ksort( $totals['issues'], SORT_STRING );
@@ -456,6 +498,7 @@ final class GraphStoredAudit {
 			],
 			'expired_during_scan' => $expired,
 			'literal_enabled' => $literal, 'model_contract_stable' => $modelStable,
+			'fresh_enabled' => $fresh, 'fresh_sources_without_agreement' => $freshMissing,
 			// A clean observations audit can still have unknown source
 			// witnesses. Count even uninspected/missing witnesses rather
 			// than infer complete coverage from the absence of mismatches.

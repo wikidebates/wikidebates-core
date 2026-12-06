@@ -199,6 +199,31 @@ final class GraphStore {
 		return 'unavailable';
 	}
 
+	/**
+	 * Shared diagnostic comparison of an observed state and the actual
+	 * ordered edge rows, not just the saved digest. The caller must own
+	 * the observation boundary. A match is not global coverage evidence.
+	 * Expiry may differ across parses; neither expiry may be in the past.
+	 */
+	public static function compareCandidate( object $state, array $storedEdges, GraphCandidate $candidate, int $now ): string {
+		$expected = self::candidateState( $candidate );
+		$matchesSource = true;
+		foreach ( $expected as $field => $value ) {
+			if ( $field === 'wagp_valid_until' || $field === 'wagp_edges_hash' ) {
+				continue;
+			}
+			$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
+			$matchesSource = $matchesSource && $actual === $value;
+		}
+		$storedHash = self::edgeHash( $storedEdges );
+		return match ( true ) {
+			$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
+			!$matchesSource || (int)$state->wagp_valid_until <= $now || $candidate->validUntil <= $now => 'stale-state',
+			$storedHash !== $expected['wagp_edges_hash'] => 'changed-edges',
+			default => 'matching-candidate',
+		};
+	}
+
 	/** No runtime hook calls this method; results are aggregate-audit inputs only. */
 	public static function inspectPage( int $id, bool $write = false, bool $parseMissing = false,
 		bool $forcePrivate = false ): array {
@@ -219,22 +244,7 @@ final class GraphStore {
 			$storedEdges = self::storedEdges( $db, $id );
 			$storage = !$state ? ( $storedEdges ? 'orphan-edges' : 'absent' ) : 'unverified-existing';
 			if ( $state && $candidate ) {
-				$expected = self::candidateState( $candidate );
-				$matchesSource = true;
-				foreach ( $expected as $field => $value ) {
-					if ( $field === 'wagp_valid_until' || $field === 'wagp_edges_hash' ) {
-						continue;
-					}
-					$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
-					$matchesSource = $matchesSource && $actual === $value;
-				}
-				$storedHash = self::edgeHash( $storedEdges );
-				$storage = match ( true ) {
-					$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
-					!$matchesSource || (int)$state->wagp_valid_until <= \MediaWiki\Utils\MWTimestamp::time() => 'stale-state',
-					$storedHash !== $expected['wagp_edges_hash'] => 'changed-edges',
-					default => 'matching-candidate',
-				};
+				$storage = self::compareCandidate( $state, $storedEdges, $candidate, \MediaWiki\Utils\MWTimestamp::time() );
 			}
 			if ( $write ) {
 				$writeResult = self::applyPrepared( $prepared );

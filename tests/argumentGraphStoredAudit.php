@@ -122,6 +122,17 @@ same( 1, $literal['literal']['nonliteral-or-unknown'], 'Ordinary page remains ou
 same( 1, $literal['literal_sources_without_agreement'], 'A clean audit does not prove all literal sources' );
 same( [ 'nonargument' => 1 ], $literal['literal_unwitnessed_by_kind'], 'Distinguish unknown negative sources' );
 same( false, $literal['coverage_certified'], 'Independent comparison still not a coverage proof' );
+$runFresh = static fn ( int $limit = 100000, ?callable $progress = null, bool $literal = true ): array =>
+	GraphStoredAudit::run( $language, $limit, 2, $progress, $literal, true );
+$fresh = $runFresh();
+same( 'observations-match', $fresh['status'], 'Fresh combined audit agrees on all staged sources' );
+same( true, $fresh['fresh_enabled'], 'Explicit fresh mode reported' );
+same( [ 'matching-candidate' => 3 ], $fresh['fresh'], 'Both positive and negative sources reconstructed' );
+same( [ 'argument' => 2, 'nonargument' => 1 ], $fresh['fresh_matched_by_kind'], 'Negative source independently re-observed from private parse' );
+same( 0, $fresh['fresh_sources_without_agreement'], 'Every staged source matched a fresh observation' );
+same( 1, $fresh['literal_sources_without_agreement'], 'Fresh evidence is not a literal witness' );
+same( false, $fresh['coverage_certified'], 'Combined audit still cannot certify capture and runtime contract' );
+same( 'incomplete-scan', $runFresh( 1 )['status'], 'Fresh partial scan is not a complete report' );
 
 $batch = static function ( int $id ) use ( $language, $commit ): array {
 	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );
@@ -143,6 +154,39 @@ $expectIssue = static function ( int $id, string $reason ) use ( $batch ): void 
 	same( 1, $report['issues'][$reason] ?? 0, 'Expected stored issue: ' . $reason );
 };
 $original = $state( $parentId );
+
+// Every LISTED dependency can be current while an entire dependency
+// observation is omitted. Literal fields cannot independently witness
+// the complete transclusion inventory. The fresh comparison must.
+check( count( json_decode( $original['wagp_dependencies'], true, 512, JSON_THROW_ON_ERROR ) ) > 0,
+	'Fixture really depends on a template' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => '[]' ], [ 'wagp_page' => $parentId ] );
+same( 'observations-match', $runLiteral()['status'], 'Omitted dependency escapes listed-identity and literal checks' );
+$fresh = $runFresh();
+same( 'discrepancies', $fresh['status'], 'Fresh parse detects missing dependency' );
+same( [ 'fresh-stale-state' => 1 ], $fresh['issues'], 'Missing dependency is a state discrepancy' );
+same( 1, $fresh['fresh_sources_without_agreement'], 'One source without fresh agreement' );
+same( '[]', $state( $parentId )['wagp_dependencies'], 'Audit did not repair omitted dependency' );
+$update( GraphStore::PAGES, [ 'wagp_dependencies' => $original['wagp_dependencies'] ], [ 'wagp_page' => $parentId ] );
+
+// Ordinary pages are a necessary part of coverage. A false positive
+// zero-edge argument can pass the previous audit because its source
+// lacks a literal witness. A fresh no-call must disagree.
+$plainId = $plainRevision->getPageId();
+$plainState = $state( $plainId );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => RelationRows::ARGUMENT, 'wagp_status' => 'candidate',
+], [ 'wagp_page' => $plainId ] );
+same( 'observations-match', $runLiteral()['status'], 'False positive on plain page escapes prior checks' );
+$fresh = $runFresh();
+same( 'discrepancies', $fresh['status'], 'Fresh parse detects false classification' );
+same( [ 'fresh-stale-state' => 1 ], $fresh['issues'], 'Classification mismatch reported' );
+same( 1, $fresh['fresh_sources_without_agreement'], 'False positive not counted as matching' );
+$update( GraphStore::PAGES, [
+	'wagp_kind' => $plainState['wagp_kind'], 'wagp_status' => $plainState['wagp_status'],
+], [ 'wagp_page' => $plainId ] );
+same( 'observations-match', $runFresh()['status'], 'Restored source and dependency observations agree' );
+
 // Removing a final relation and recomputing the hash can defeat an
 // identity/digest-only check. The independent literal witness detects it.
 $allRows = [];
@@ -161,6 +205,10 @@ $clean();
 $literal = $runLiteral();
 same( 'discrepancies', $literal['status'], 'Literal audit detects plausible incomplete graph' );
 same( 1, $literal['issues']['literal-different'], 'Missing last occurrence detected independently of digest' );
+$fresh = $runFresh();
+same( 1, $fresh['issues']['fresh-changed-edges'], 'Fresh projection also detects missing occurrence' );
+same( 1, $fresh['issues']['literal-different'], 'Combined audit preserves independent literal evidence' );
+same( 1, $fresh['issue_sources'], 'A source with both discrepancies counted once' );
 $db->insert( GraphStore::EDGES, [ 'wage_parent' => $parentId ] + $lastRow, __METHOD__ );
 $update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
 same( 'observations-match', $runLiteral()['status'], 'Restored exact rows agree' );
@@ -268,6 +316,7 @@ $record = static function () use ( $db, $identity, $commit ): void {
 };
 $record();
 same( 'journal-not-stable', $run()['status'], 'Existing dirty token vetoes clean report' );
+same( 'journal-not-stable', $runFresh()['status'], 'Fresh scan cannot bypass dirty journal' );
 $drain = static function () use ( $db, $commit ): void {
 	$entries = Journal::pending( $db );
 	$db->doAtomicSection( __METHOD__, static function () use ( $db, $entries ): void {
@@ -293,6 +342,13 @@ $changed = $run( 100000, static function ( array $report ) use ( $stage, $parent
 } );
 same( 'journal-not-stable', $changed['status'], 'Competing graph write during scan vetoes clean report' );
 $clean();
+$changed = $runFresh( 100000, static function ( array $report ) use ( $stage, $parentId ): void {
+	if ( $report['sources'] === 2 ) {
+		$stage( $parentId );
+	}
+} );
+same( 'journal-not-stable', $changed['status'], 'Competing graph write also vetoes combined fresh scan' );
+same( 'observations-match', $runFresh()['status'], 'New full fresh scan agrees' );
 same( false, Journal::matchesFence( $db, hash( 'sha256', 'synthetic' ), time() ),
 	'Read-only stored audit never publishes a checkpoint' );
 $commit();
@@ -318,4 +374,4 @@ $changed = $runLiteral( static function ( array $report ) use ( $save, $template
 same( 'model-contract-changed', $changed['status'], 'Model identity changed during literal audit' );
 $save( $template, str_replace( 'justifications={{{justifications|}}}', 'justifications={{{other|}}}', $argumentModel ) );
 same( 'unavailable-models', $runLiteral()['status'], 'Different current relation forwarding blocks literal audit' );
-echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability, actual redirect path and literal model witness\n";
+echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability, actual redirect path, literal model witness and complete fresh projection comparison\n";

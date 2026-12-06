@@ -1307,3 +1307,59 @@ global quarantine marker must remain until an independently
 established content/cache boundary, exhaustive rebuild, validation
 and mutation fence are available. No change to public rendering,
 SMW integration, graph authority, schema or runtime configuration.
+
+
+## Combined stored and fresh projection audit
+
+The stored observation verifier checks the identities of listed
+dependencies, not that the list is exhaustive. Even literal agreement
+on the two relation fields does not establish a complete dependency
+inventory or classify an arbitrary ordinary source.
+
+Reuse the existing GraphStore candidate comparison on the already
+loaded source and ordered edge rows in GraphStoredAudit. Explicit
+fresh verification reconstructs every observed source with
+GraphCandidate's forced private mode, including negative no-call
+states. Compare all recorded state fields except expiry and edge
+digest (both expiries must still be valid, and the digest is checked
+against the actual ordered rows and reconstructed rows). A missing or
+unavailable reconstruction is an issue, never an agreement.
+Dependency-list differences are conservatively discrepancies, even
+if they might reflect a different but equivalent observation order.
+
+The combined audit keeps the original epoch, dirty-at-start/end,
+structural coverage, actual redirect path, and optional independent
+literal/model evidence checks. The minimum expiry includes the
+matching fresh observations, without extending stored expiry. Return
+fresh result counts, reasons for unavailable reconstruction, matches
+by kind, and all scanned sources without fresh agreement (including
+ones that could not be attempted). If fresh verification was requested,
+any lack of agreement prevents an observations-match result. A
+partial scan cannot be treated as an exhaustive one. This remains a
+read-only diagnostic, not an authority certificate.
+
+AuditArgumentGraph --verify-stored --fresh-projection --literal-evidence
+--limit 100000 permits a single bounded full-wiki diagnostic if it fits
+the limit. The explicit fresh verification bound is 1..100000 and
+batches contain at most 10 sources to avoid holding one transaction
+through a long parse campaign. This is separate from the existing
+1..500 page inventory/targeted projection limit; no new option or
+LocalSettings parameter. The existing pause/progress reporting is
+retained. A concurrent mutation may invalidate the entire report;
+no automatic acknowledgement, expiry extension or publication.
+
+The paired FR/EN adapter fixtures deliberately omit a dependency
+from an otherwise coherent source, falsely classify a plain page as
+an empty argument, and remove an edge while recomputing its digest.
+The earlier audit misses the first two; the combined fresh audit
+must find them and preserve the literal mismatch for the last.
+Test incomplete and dirty scans, graph changes between batches and
+read-only behavior. A fresh match on a nonargument source is an
+additional parser observation, NOT independent proof of absence of
+all native calls or of literal save-guard equivalence.
+
+Forced private mode bypasses ParserCache, not lower-level content
+caches. Real permission/configuration/capture equivalence, recovery
+from immutable content changes, and a final native write fence remain
+necessary before a graph may authorize an edit. No new schema,
+installation, runtime reader, worker, cycle guard or deployment.

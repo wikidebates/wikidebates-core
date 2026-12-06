@@ -17,7 +17,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
-		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache; requires explicit --limit <= 500. Does not bypass immutable-content caches or certify coverage.' );
+		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache. Explicit --limit required (<= 500 for inventory, <= 100000 for --verify-stored). Does not bypass immutable-content caches or certify coverage.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
@@ -50,25 +50,31 @@ class AuditArgumentGraph extends Maintenance {
 			return;
 		}
 		if ( $this->hasOption( 'verify-stored' ) ) {
-			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
+			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
 				if ( $this->hasOption( $conflict ) ) {
 					$this->fatalError( '--verify-stored cannot be combined with --' . $conflict );
 				}
 			}
 			$limit = $this->number( 'limit', 100000 );
 			$pause = $this->number( 'pause-ms', 250 );
-			if ( $limit < 1 || $pause > 60000 ) {
-				$this->fatalError( 'Invalid stored audit bounds.' );
+			$fresh = $this->hasOption( 'fresh-projection' );
+			if ( $limit < 1 || $pause > 60000 ||
+				( $fresh && ( !$this->hasOption( 'limit' ) || $limit > 100000 ) ) ) {
+				$this->fatalError( 'Invalid stored audit bounds; fresh verification requires explicit --limit <= 100000.' );
 			}
 			// Dedicated read-only maintenance process. No caller-owned writes.
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
-			$this->emit( [ 'event' => 'start', 'mode' => 'verify-stored', 'language' => $language ] );
-			$result = GraphStoredAudit::run( $language, $limit, 100, function ( array $report ) use ( $pause ): void {
+			$this->emit( [ 'event' => 'start', 'mode' => 'verify-stored', 'language' => $language,
+				'fresh_projection' => $fresh, 'limit' => $limit ] );
+			// A parse is much more expensive than a stored observation.
+			// Keep fresh verification transactions small, with the same
+			// epoch spanning the entire scan, not one epoch per chunk.
+			$result = GraphStoredAudit::run( $language, $limit, $fresh ? 10 : 100, function ( array $report ) use ( $pause ): void {
 				$this->emit( [ 'event' => 'progress' ] + $report );
 				if ( $pause > 0 ) {
 					usleep( $pause * 1000 );
 				}
-			}, $literal );
+			}, $literal, $fresh );
 			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-stored', 'language' => $language ] + $result );
 			return;
 		}
