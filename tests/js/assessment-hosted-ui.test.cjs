@@ -119,7 +119,11 @@ for(const skin of ['vector-2022','minerva']){
         await waitFor(()=>panel().textContent.includes('Native Fictitious A')&&!btn(player.founded).disabled);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
-        window.Wikidebates.wkCloseReadingMode();
+        if(skin==='vector-2022'){
+            panel().querySelector('.wk-reading-panel').click();
+            assert.ok(panel(),'Click inside must not close');
+            panel().click();
+        }else window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.textContent,'Resume');
         await open();
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');

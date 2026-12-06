@@ -43,11 +43,12 @@ html.wk-reading-active .mw-footer-container {
 	position: fixed;
 	inset: 0;
 	height: auto;
-	background: var( --background-color-base, #fff );
+	background: #000;
 }
 
 #wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
 	flex: 1;
+	width: calc( 100% - 2rem );
 	margin-inline: auto;
 }
 

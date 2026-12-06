@@ -57,3 +57,6 @@ Arbitrage du propriétaire après revue de production : conserver la palette et 
 
 
 La recette HTTP du candidat 13058fef a réussi (40 captures, 20 contrôles du périmètre, quatre parcours, seuil 4,5:1). L'inspection des captures Vector a cependant révélé que, lors d'un déplacement du focus ou de scrollIntoView, le bas de la page sous-jacente peut réapparaître : le lecteur est positionné en absolu. Pour les activités hébergées uniquement, Vector fixe désormais la surface à la fenêtre et laisse défiler son contenu interne. La largeur limitée reprend la constante 948px/16px de Vector 2022 ; la préférence de largeur illimitée est respectée. Le mode de lecture ordinaire et Minerva ne sont pas modifiés. Vérifier la couverture de la fenêtre après défilement et au bilan, en plus des contrôles existants. L'ampoule utilisée en recette est un substitut fictif du fichier historique, pas une preuve de son apparence réelle.
+
+
+Revue de production du 6 décembre : le fond de l'activité Vector reste fixe sur toute la fenêtre mais devient noir, avec des marges cliquables pour fermer. Seul le panneau est intérieur au sens du clic extérieur ; le lecteur ordinaire reste inchangé. Le bandeau aligne le pictogramme par flex et l'ampoule Conseil.svg retrouve la colonne centrée de 80 px du modèle historique. Aucun changement de calcul, de confidentialité ni de styles globaux.

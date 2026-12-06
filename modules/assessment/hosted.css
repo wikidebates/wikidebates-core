@@ -32,9 +32,12 @@
     font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
     --wd-icon-size: 24px; --wd-arg-icon-size: 24px;
     --wd-icon-width: 24px; --wd-icon-height: 24px;
-    --wd-icon-top: 50%; --wd-icon-left: 0px; --wd-icon-transform: translateY(-50%);
-    padding-inline-start: calc(24px + .5em);
+    display: flex; align-items: center; gap: .5em;
+    padding-inline-start: 0;
     min-height: 24px;
+}
+.wk-assessment-hosted .wk-assessment-banner::before {
+    position: static; flex: 0 0 24px; width: 24px; height: 24px; transform: none;
 }
 .wk-assessment-hosted .wk-assessment-argument-title {
     --wd-icon-size: 22px; --wd-arg-icon-size: 22px;
@@ -46,10 +49,13 @@
 }
 .wk-assessment-hosted .wk-assessment-evaluate { margin-block-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-advice {
-    display: flex; align-items: center; gap: clamp(.65em, 2vw, 2em);
+    display: flex; align-items: center; gap: .5em;
     box-sizing: border-box; margin-block: .75em 1em;
 }
-.wk-assessment-hosted .wk-assessment-advice-icon { flex: 0 0 auto; width: 45px; height: auto; }
+.wk-assessment-hosted .wk-assessment-advice-illustration {
+    display: flex; align-items: center; justify-content: center; flex: 0 0 80px;
+}
+.wk-assessment-hosted .wk-assessment-advice-icon { display: block; width: 45px; height: auto; }
 .wk-assessment-hosted .wk-assessment-advice-copy { min-width: 0; flex: 1; }
 .wk-assessment-hosted .wk-assessment-advice-copy > p:first-child { margin-block-start: 0; }
 .wk-assessment-hosted .wk-assessment-advice-copy > p:last-child { margin-block-end: 0; }
