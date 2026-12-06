@@ -22,6 +22,25 @@ final class ReferenceFormatting {
 		return preg_match( '/^\s*([^=\r\n|{}<>]+?)\s*=/u', $part, $m ) ? trim( $m[1] ) : null;
 	}
 
+	/**
+	 * Explicit role labels are not author names. This is a conservative
+	 * refusal check, not a classifier of personal or corporate names.
+	 * Never infer an author's identity by automatically splitting credits.
+	 */
+	public static function hasAuthorAnnotations( string $value ): bool {
+		return preg_match(
+			'~\b(?:préf\.|préface|postface|présentation|traduction)\s*(?:de\b|d[\'’]|par\b|:)|' .
+			'\b(?:foreword|preface|afterword|introduction|translation)\s*(?:by\b|:)|' .
+			'\b(?:préfac[ée]e?|traduit(?:e)?)\s+par\b|\b(?:translated|edited)\s+by\b|' .
+			'\btraduction\h+(?=(?-i:\p{Lu}))|\b(?:illustrated\s+by|illustrations?\s+(?:de|par))\b|' .
+			'\b(?:cité\s+par|quoted\s+by)\b|\(\h*selon\b|' .
+			'\bsous\s+la\s+direction\s+de\b|\(\s*(?:dir\.?|eds?\.?|éds?\.?|editors?|direction|coord\.?)\s*\)|' .
+			'(?:^|[,\s;])(?:et\s+al\.?|et\s+autres)\s*$|' .
+			'(?:^|[,;]\h*)(?:Dr\.?|Docteur|Prof\.|Professeur)\h+(?=\p{Lu})~iu',
+			$value
+		) === 1;
+	}
+
 	public static function forbiddenDate( string $value, string $language ): bool {
 		return $language === 'fr' && (bool)preg_match( '/^[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}$/D', $value );
 	}

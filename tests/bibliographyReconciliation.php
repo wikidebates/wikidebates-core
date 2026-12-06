@@ -302,3 +302,50 @@ use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 		'Equivalent date summary does not claim a factual correction' );
 	echo "OK: bibliography formatting, canonical insertion, dates and summaries\n";
 })();
+
+(static function (): void {
+	$format = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceFormatting::class;
+	$audit = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceAuthorAudit::class;
+	foreach ( [
+		[ 'fr', "Jean-Christophe Sellin, préface d'Alexis Corbière" ],
+		[ 'fr', 'Léo Figuères (préface de Christian Picquet)' ],
+		[ 'fr', 'Éric Ancelet, préface de Jean Elmiger' ],
+		[ 'fr', 'Anne Cordier, Séverine Erhel (dir.)' ],
+		[ 'fr', 'Alice Dupont, traduction par Jean Durand' ],
+		[ 'fr', 'Alex Williams, Nick Srnicek, Traduction Yves Citton' ],
+		[ 'fr', 'Stuart Chase cité par Lénine' ],
+		[ 'fr', "Saint Bonaventure (selon Thomas d'Aquin)" ],
+		[ 'en', 'Alice Brown, illustrated by Bob Smith' ],
+		[ 'fr', 'Sous la direction de Michel Dreyfus' ],
+		[ 'fr', 'Dr Marc Gozlan' ],
+		[ 'en', 'Jean-Christophe Sellin, foreword by Alexis Corbière' ],
+		[ 'en', 'Michael Martin (ed.)' ],
+		[ 'en', 'Ada Test, translated by Bob Test' ],
+		[ 'en', 'Ada Test et al.' ],
+	] as [ $lang, $authors ] ) {
+		check( $format::hasAuthorAnnotations( $authors ), 'Explicit author annotation detected: ' . $authors );
+		check( !$audit::usableAuthors( $authors, $lang ), 'Annotated authors not proposed' );
+		$source = $lang === 'fr' ? '{{Argument|citations={{Citation|auteurs=Ada Test|ouvrage=Book|citation=Extrait}}}}' :
+			'{{Argument|quotes={{Quote|authors=Ada Test|work=Book|quote=Excerpt}}}}';
+		$ref = ReferenceExtractor::scan( $source, $lang )['occurrences'][0];
+		$rule = [ $ref['hash'] => [ 'changes' => [ 'authors' => $authors ], 'count' => 1, 'editable' => 1 ] ];
+		rejects( static fn () => Reconciliation::rewrite( $source, $lang, $rule ), 'Writer refuses an explicit credit label' );
+	}
+	foreach ( [
+		'Jean-Christophe Sellin', 'Éric Ancelet', 'Daniel Borrillo, Thomas Perroud', 'Michael Martin',
+		'Commission nationale de l informatique et des libertés (CNIL)', 'Centre Avec',
+		'Direction de l information légale et administrative française', 'M. J. Doe',
+	] as $authors ) {
+		check( !$format::hasAuthorAnnotations( $authors ), 'Ordinary names and institutional acronyms preserved' );
+		check( $audit::usableAuthors( $authors, 'fr' ), 'Ordinary authors remain eligible' );
+	}
+	$old = '{{Argument|quotes={{Quote|authors=Alice Brown, foreword by John Smith|work=Book|quote=Excerpt}}}}';
+	$ref = ReferenceExtractor::scan( $old, 'en' )['occurrences'][0];
+	$rules = [ $ref['hash'] => [ 'changes' => [ 'authors' => 'Alice Brown' ], 'count' => 1, 'editable' => 1 ] ];
+	same( str_replace( 'Alice Brown, foreword by John Smith', 'Alice Brown', $old ),
+		Reconciliation::rewrite( $old, 'en', $rules )['text'], 'Removing a secondary credit remains possible' );
+	$rules = [ $ref['hash'] => [ 'changes' => [ 'publisher' => 'Press' ], 'count' => 1, 'editable' => 1 ] ];
+	same( str_replace( '|quote=Excerpt', '|quote=Excerpt|publisher=Press', $old ),
+		Reconciliation::rewrite( $old, 'en', $rules )['text'], 'Unrelated metadata change does not rewrite existing authors' );
+	echo "OK: author names without secondary credits or explicit role annotations\n";
+})();
