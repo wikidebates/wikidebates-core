@@ -80,7 +80,7 @@ final class GraphInputEvidence {
 	 * revision metadata in SQL before reading the blob. Return only
 	 * fixed status codes keyed by the original observation keys.
 	 */
-	public static function inspect( IDatabase $db, array $observations ): array {
+	public static function inspect( IDatabase $db, array $observations, array $parsedHashes = [] ): array {
 		$byRevision = $result = [];
 		foreach ( $observations as $key => $observation ) {
 			if ( ( $observation['status'] ?? null ) !== 'public' ) {
@@ -168,7 +168,13 @@ final class GraphInputEvidence {
 							}
 						}
 						foreach ( $keys as $key ) {
-							$result[$key] = $status;
+							// The parse witness contains the distinct SHA-256
+							// hashes actually passed to the parser for this
+							// input, potentially from several sources.
+							$expected = $parsedHashes[$key] ?? null;
+							$result[$key] = $status === 'agrees' && $expected !== null &&
+								( count( $expected ) !== 1 || !isset( $expected[hash( 'sha256', $text )] ) ) ?
+								'parsed-text-mismatch' : $status;
 						}
 					}
 				}

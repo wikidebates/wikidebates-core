@@ -595,6 +595,19 @@ $commit();
 same( [ 'parent' => 'agrees', 'alias' => 'agrees', 'model' => 'agrees' ],
 	GraphInputEvidence::inspect( $db, $input ), 'Missing input does not trigger a blob query' );
 $commit();
+// Compare the actual callback's text hash against independently read
+// storage. An injected different hash must not count as agreement even
+// when the revision service itself matches SQL bytes.
+$traced = GraphCandidate::inspect( $parent, false, true, true );
+same( 'candidate', $traced['status'], 'Actual traced projection available' );
+$hash = $traced['template_evidence']['hashes'][NS_TEMPLATE . ':' . $template->getDBkey()];
+same( [ 'model' => 'agrees' ], GraphInputEvidence::inspect( $db, [ 'model' => $input['model'] ],
+	[ 'model' => [ $hash => true ] ] ), 'Fetched model bytes match independent SQL witness' );
+same( [ 'model' => 'parsed-text-mismatch' ], GraphInputEvidence::inspect( $db, [ 'model' => $input['model'] ],
+	[ 'model' => [ hash( 'sha256', 'different parser input' ) => true ] ] ), 'Different fetched text not witnessed by metadata' );
+same( [ 'model' => 'parsed-text-mismatch' ], GraphInputEvidence::inspect( $db, [ 'model' => $input['model'] ],
+	[ 'model' => [ $hash => true, hash( 'sha256', 'second input' ) => true ] ] ), 'Conflicting batch fetch hashes refused' );
+$commit();
 $revisionId = $input['parent']['identity']['revisionId'];
 $slotRow = static function ( int $revisionId ) use ( $db, $commit ): object {
 	$row = $db->newSelectQueryBuilder()->select( [
@@ -724,6 +737,8 @@ if ( $db->getType() === 'mysql' ) {
 	same( true, $bound['storage_enabled'], 'Context-bound audit checks local storage' );
 	same( [ 'agrees' => 6 ], $bound['model_storage'], 'All six models independently checked even if unused' );
 	same( [ 'agrees' ], array_keys( $bound['storage'] ), 'All observed public inputs match SQL storage' );
+	same( $bound['sources'], $bound['template_witnessed_sources'], 'Every audited source traced independently of ParserOutput' );
+	check( $bound['template_fetches'] >= 2, 'Actual template fetches included in context-bound audit' );
 	check( $bound['final_boundary_ms'] >= 0, 'Final lock interval measured separately' );
 	same( 0, $db->trxLevel(), 'Final audit has released all its locks before returning' );
 	same( false, Journal::matchesFence( $db, hash( 'sha256', 'no audit checkpoint' ), time() ),

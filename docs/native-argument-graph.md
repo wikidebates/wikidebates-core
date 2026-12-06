@@ -2198,3 +2198,56 @@ and final publication remain separate obligations. Still no
 coverage certificate, installation, activation or #310 change.
 Actual hosting storage representations must be observed before
 assuming that this restricted witness covers them.
+
+
+## Actual template-fetch witness and parsed byte comparison
+
+All eight workflows for 0065100 succeeded (native graph run
+47691209161), including the four actual local-storage fixtures.
+The small final-lock intervals in that run were 8.154 ms FR and
+8.040 ms EN. This is not a real-inventory lock benchmark.
+
+MW 1.43.12 Parser::fetchTemplateAndTitle delegates to
+ParserOptions::getTemplateCallback (normally statelessFetchTemplate)
+and registers the returned dependencies in ParserOutput.
+ParserOutput::addTemplate stores the last page/revision per name.
+A complete-looking final list can thus conceal inconsistent
+fetch observations; it also does not contain the bytes that were
+actually returned to the parser. Add an optional ephemeral
+GraphTemplateEvidence to GraphCandidate::inspect's explicit
+private reconstruction. Only the existing context-bound stored
+audit uses it by default. Wrap the exact core default callback,
+delegate unchanged, and compare the distinct identities actually
+returned with the validated ParserOutput dependency list. Reject
+conflicts, missing or extra observations, unsupported callback
+results (including text without a bound public revision),
+unknown callbacks and exceeded bounds. Preserve actual missing
+names without inventing a text hash. No public renderer change
+and no new configuration, persistent storage, parser-cache data,
+or alternative template evaluator.
+
+Hash the source passed to the parser and the actual final
+template text before core's DEL-byte replacement. Reuse
+GraphInputEvidence's independent local SQL blob witness to
+compare these hashes with actual decoded bytes, deduplicating
+by consulted name in each audit batch. Two different hashes
+for the same input cannot count as agreement. Report aggregate
+traced-source and fetch counts, and fixed mismatch reason codes;
+never output the hashes or text in the maintenance report.
+Only matching fresh candidates contribute the traced hashes.
+An unsuccessful fresh reconstruction already prevents agreement.
+Storage-only diagnostics and ordinary private staging keep
+their existing behavior. No certificate is issued.
+
+The actual cold-projection test uses the real dynamic list
+transclusion and compares traced and untraced candidate edges
+and dependencies. It tests an omitted output dependency,
+injected conflicting revision observation and unsupported
+custom callback. The stored-audit fixture compares an actual
+model fetch hash with SQL storage and injects mismatched and
+conflicting hashes; the bound audit requires all source traces.
+CI results pending. The witness is not a proof of arbitrary
+parser-function, file, message, DB or network dependencies,
+nor a complete independent verification of intermediate
+template-redirect contents or hooks which bypass the callback.
+No production install/activation or change to #310.

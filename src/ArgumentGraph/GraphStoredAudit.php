@@ -95,6 +95,8 @@ final class GraphStoredAudit {
 		$minimum = null;
 		$literalCounts = $literalUnwitnessed = [];
 		$freshCounts = $freshUnavailable = $freshMatchedKinds = [];
+		$parsedHashes = [];
+		$templateWitnessed = $templateFetches = 0;
 		foreach ( $ids as $id ) {
 			$row = $states[$id] ?? null;
 			if ( !$row ) {
@@ -269,7 +271,7 @@ final class GraphStoredAudit {
 				// inventory audit. Unlike checking listed observations,
 				// this can expose missing dependencies and false no-calls.
 				// It is not independent of revision/blob/template caches.
-				$inspection = GraphCandidate::inspect( $titles[$key], false, true );
+				$inspection = GraphCandidate::inspect( $titles[$key], false, true, $storage );
 				$candidate = $inspection['candidate'] ?? null;
 				if ( !$candidate instanceof GraphCandidate || ( $inspection['origin'] ?? null ) !== 'private-projection' ) {
 					$status = 'unavailable';
@@ -278,6 +280,14 @@ final class GraphStoredAudit {
 				} else {
 					$status = GraphStore::compareCandidate( $row, $edges[$id] ?? [], $candidate, MWTimestamp::time() );
 					if ( $status === 'matching-candidate' ) {
+						if ( $storage ) {
+							$evidence = $inspection['template_evidence'];
+							$templateWitnessed++;
+							$templateFetches += $evidence['calls'];
+							foreach ( $evidence['hashes'] as $name => $hash ) {
+								$parsedHashes[$name][$hash] = true;
+							}
+						}
 						$minimum = min( $minimum, $candidate->validUntil );
 						$kind = match ( $candidate->kind ) {
 							RelationRows::ARGUMENT => 'argument',
@@ -378,7 +388,7 @@ final class GraphStoredAudit {
 					}
 				}
 			}
-			foreach ( GraphInputEvidence::inspect( $db, $current ) as $key => $status ) {
+			foreach ( GraphInputEvidence::inspect( $db, $current, $parsedHashes ) as $key => $status ) {
 				$storageCounts[$status] = ( $storageCounts[$status] ?? 0 ) + 1;
 				if ( $status !== 'agrees' ) {
 					foreach ( array_keys( $users[$key] ?? [] ) as $id ) {
@@ -404,6 +414,7 @@ final class GraphStoredAudit {
 			'fresh' => $freshCounts, 'fresh_unavailable' => $freshUnavailable,
 			'fresh_matched_by_kind' => $freshMatchedKinds,
 			'storage' => $storageCounts,
+			'template_witnessed_sources' => $templateWitnessed, 'template_fetches' => $templateFetches,
 		];
 	}
 
@@ -467,6 +478,7 @@ final class GraphStoredAudit {
 			'min_valid_until' => null, 'title_lookups' => 0, 'literal' => [],
 			'literal_unwitnessed_by_kind' => [], 'redirect_revisions_checked' => 0,
 			'fresh' => [], 'fresh_unavailable' => [], 'fresh_matched_by_kind' => [], 'storage' => [],
+			'template_witnessed_sources' => 0, 'template_fetches' => 0,
 		];
 		while ( $after < $through && $totals['sources'] < $limit ) {
 			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
@@ -484,6 +496,8 @@ final class GraphStoredAudit {
 				$totals[$key] += $result[$key];
 			}
 			$totals['title_lookups'] += $result['unique_titles'];
+			$totals['template_witnessed_sources'] += $result['template_witnessed_sources'] ?? 0;
+			$totals['template_fetches'] += $result['template_fetches'] ?? 0;
 			foreach ( $result['literal'] ?? [] as $reason => $count ) {
 				$totals['literal'][$reason] = ( $totals['literal'][$reason] ?? 0 ) + $count;
 			}
@@ -550,7 +564,8 @@ final class GraphStoredAudit {
 			!$modelStable => 'model-contract-changed',
 			!$contextStable => 'context-changed',
 			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) ||
-				( $context && ( $modelStorage['agrees'] ?? 0 ) !== count( $modelContract['models'] ) ) => 'discrepancies',
+				( $context && ( ( $modelStorage['agrees'] ?? 0 ) !== count( $modelContract['models'] ) ||
+					$totals['template_witnessed_sources'] !== $totals['sources'] ) ) => 'discrepancies',
 			default => 'observations-match',
 		};
 		ksort( $totals['issues'], SORT_STRING );

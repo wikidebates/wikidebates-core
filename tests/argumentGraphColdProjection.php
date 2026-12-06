@@ -14,6 +14,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTemplateEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
@@ -86,7 +87,47 @@ same( [ 'argument', 'missing' ], array_column( $candidate->edges, 'wage_resoluti
 same( $child->getPageId(), $candidate->edges[0]['wage_child'], 'Actual existing child resolved' );
 $deps = array_column( $candidate->dependencies, 'revision' );
 check( in_array( $listRevision->getId(), $deps, true ), 'Transcluded argument list revision recorded' );
+// Compare the actual callback observations on the same real dynamic
+// transclusion fixture, without changing the normal parser callback.
+$traced = GraphCandidate::inspect( $subject, false, true, true );
+same( 'candidate', $traced['status'], 'Actual dynamic transclusion has consistent fetch witness' );
+same( $candidate->edges, $traced['candidate']->edges, 'Tracing does not alter projected relations' );
+same( $candidate->dependencies, $traced['candidate']->dependencies, 'Tracing does not alter dependency metadata' );
+$evidence = $traced['template_evidence'];
+same( 'agrees', $evidence['status'], 'Actual consulted identities match ParserOutput' );
+check( $evidence['calls'] >= 2, 'Actual wrapper and dynamic list fetched' );
+same( hash( 'sha256', $listRevision->getContent( SlotRecord::MAIN )->getText() ),
+	$evidence['hashes'][NS_TEMPLATE . ':' . $list->getDBkey()], 'Exact list bytes passed to parser witnessed' );
+same( hash( 'sha256', $source ), $evidence['hashes'][NS_MAIN . ':' . $subject->getDBkey()], 'Exact source bytes witnessed' );
+
+// Reuse the actual callback on another private parse, then compare
+// against a deliberately omitted dependency and conflicting observation.
+$traceOptions = ParserOptions::newFromAnon();
+$traceOptions->setRenderReason( 'wikidebates-argument-map' );
+$trace = new GraphTemplateEvidence();
+$trace->attach( $traceOptions );
+ArgumentMapProjection::parse( $source, $subject, $revision->getId(), $traceOptions );
+same( 'agrees', $trace->finish( $traceOptions, $candidate->dependencies )['status'], 'Actual callback trace agrees' );
+same( 'dependency-list-mismatch', $trace->finish( $traceOptions, [] )['status'], 'Omitted output dependency rejected' );
+$observe = new ReflectionMethod( GraphTemplateEvidence::class, 'observe' );
+$observe->invoke( $trace, $list, [
+	'deps' => [ [ 'title' => $list, 'page_id' => $listRevision->getPageId(), 'rev_id' => $listRevision->getId() + 1 ] ],
+	'text' => '', 'revision-record' => $listRevision, 'finalTitle' => $list,
+] );
+same( 'conflicting-identity', $trace->finish( $traceOptions, $candidate->dependencies )['status'],
+	'Injected second fetch cannot overwrite first identity' );
+
+// Non-default callbacks are not silently assumed to obey the core
+// fetch contract. Do not execute or replace this synthetic callback.
+$customOptions = ParserOptions::newFromAnon();
+$custom = static fn () => [];
+$customOptions->setTemplateCallback( $custom );
+$unknown = new GraphTemplateEvidence();
+$unknown->attach( $customOptions );
+same( $custom, $customOptions->getTemplateCallback(), 'Unknown callback left unchanged' );
+same( 'unsupported-callback', $unknown->finish( $customOptions, [] )['status'], 'Unknown callback not evidence' );
 check( !$cache->get( $page, $options ), 'Private projection never publishes to ParserCache' );
+echo "OK: $language {$db->getType()} actual template fetch trace, exact bytes, omitted and conflicting dependency vetoes\n";
 $report = GraphStore::inspectPage( $id, false, true );
 same( 'not-requested', $report['write'], 'Private read-only audit does not stage' );
 same( 'private-projection', $report['origin'], 'Audit records actual origin' );

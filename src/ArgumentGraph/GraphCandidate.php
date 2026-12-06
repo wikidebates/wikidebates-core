@@ -99,7 +99,11 @@ final class GraphCandidate {
 	 * a full native renderer here. Other installed parser hooks still run
 	 * normally. This does NOT bypass revision/blob/template caches.
 	 */
-	public static function inspect( Title $title, bool $parseMissing = false, bool $forcePrivate = false ): array {
+	public static function inspect( Title $title, bool $parseMissing = false, bool $forcePrivate = false,
+		bool $traceTemplates = false ): array {
+		if ( $traceTemplates && !$forcePrivate ) {
+			throw new \InvalidArgumentException( 'Template witness requires private reconstruction' );
+		}
 		if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
 			$title->getFragment() !== '' || !$title->canExist() ) {
 			return [ 'status' => 'invalid-title' ];
@@ -147,6 +151,8 @@ final class GraphCandidate {
 		}
 		$options = ParserOptions::newFromAnon();
 		$options->setRenderReason( 'wikidebates-argument-map' );
+		$trace = $traceTemplates ? new GraphTemplateEvidence() : null;
+		$trace?->attach( $options );
 		try {
 			$output = ArgumentMapProjection::parse( $content->getText(), $title, $identity['revisionId'], $options );
 		} catch ( \InvalidArgumentException $e ) {
@@ -154,7 +160,23 @@ final class GraphCandidate {
 			// Do not return source or exception text in aggregate reports.
 			return [ 'status' => 'projection-error', 'origin' => 'private-projection' ];
 		}
-		return self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection', $nativeRoots );
+		$result = self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection', $nativeRoots );
+		if ( $trace !== null && isset( $result['candidate'] ) ) {
+			$evidence = $trace->finish( $options, $result['candidate']->dependencies );
+			if ( $evidence['status'] !== 'agrees' ) {
+				return [ 'status' => 'template-evidence-' . $evidence['status'], 'origin' => 'private-projection' ];
+			}
+			// Include the exact source bytes passed to the private parser,
+			// not only its later revision-service representation.
+			$key = NS_MAIN . ':' . $title->getDBkey();
+			$hash = hash( 'sha256', $content->getText() );
+			if ( isset( $evidence['hashes'][$key] ) && $evidence['hashes'][$key] !== $hash ) {
+				return [ 'status' => 'template-evidence-source-conflict', 'origin' => 'private-projection' ];
+			}
+			$evidence['hashes'][$key] = $hash;
+			$result['template_evidence'] = $evidence;
+		}
+		return $result;
 	}
 
 	private static function directNativeRoots( string $source, array $config ): int {
