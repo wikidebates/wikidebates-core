@@ -46,7 +46,7 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			? ArgumentMapMarkup::full($result['data']) : '';
 	}
 
-	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic-v1';
+	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';
 
 	/** Record a complete native topic projection, without changing semantic reads/writes. */
 	public function recordDebateTopic( string $topic ): void {

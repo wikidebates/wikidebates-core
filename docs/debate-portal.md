@@ -63,7 +63,7 @@ filtered and unfiltered HTML, counts, links and topic ordering on both wikis.
 
 ## Native topic projection (preparation only)
 
-The DebatePHP renderer additionally records `wikidebates-debate-topic-v1` in
+The DebatePHP renderer additionally records `wikidebates-debate-topic` in
 MediaWiki's existing page_props table. The JSON value is a single literal
 topic (including the empty string for a rendered debate without a topic).
 Multiple debate-renderer invocations on one page mark the projection ambiguous.
