@@ -1412,3 +1412,52 @@ table, and restoration, before exercising actual transactional
 quarantine and ordinary saves. The metadata digest must change for
 the wrong body, and capture_certified always remains false. No
 fourth table, new runtime parameter, production DDL or #310 change.
+
+
+## Context-bound full evidence observation
+
+Workflow 47677763916 completed the SQLite and MariaDB test steps,
+including the corrected combined stored/fresh/literal audit and
+capture metadata comparisons.
+
+GraphValidationContext collects a bounded, explicit observation of
+the execution environment: selected non-secret core configuration
+values covering titles, namespaces, parsing, anonymous permissions,
+expiry and language; registered component manifests and versions;
+ordered handler descriptions for registered hooks; PHP/MW versions,
+native language configuration and the Wikidebates PHP source trees
+on disk. Only aggregate digests, counts and missing-setting names
+are emitted. Unsupported config objects and unreadable manifests
+or relevant source files prevent a complete runtime observation.
+No serialization of arbitrary PHP objects or credentials. The
+capture metadata observation is then bound to the runtime digest.
+
+The existing --verify-capture-contract mode includes the runtime
+observation. Combine it with --verify-stored --fresh-projection
+--literal-evidence --limit 100000 for a single bounded audit: capture
+and runtime observations bracket the complete scan, model identity
+hash, original repair epoch, dirty queue and minimum expiry.
+A context unavailable at entry or changed at exit cannot report
+observations-match. No new CLI flag, runtime setting, state table
+or publication. This may conservatively reject equivalent configs
+that differ in array order or lazily registered hook descriptions.
+
+The bilingual tests exercise actual runtime fingerprints on both
+adapters, parser setting and anonymous permission changes without
+page writes, and the complete MariaDB context-bound audit before
+and after a configuration change or removal of a capture trigger
+between batches. Both changes may leave the journal stable.
+Fixture-only installation/removal remains in the disposable helpers.
+
+This is NOT a complete reviewed deployment contract. Hook
+descriptions do not identify their captured state or implementation;
+manifest/version hashes do not identify every extension/core/vendor
+file. On-disk code hashes do not establish active OPcache bytes or
+other workers' settings. Arbitrary custom permission providers,
+external content, interwiki/message changes, distributed caches and
+extension configuration remain to be reviewed. Comparing endpoints
+does not exclude a transient DDL/configuration change restored
+during the scan. A future publication must require an operational
+boundary excluding such changes and a final transactional proof.
+Nothing in this step authorizes negative reachability or restarts
+#310. No live trigger, reader, worker, merge or deployment.

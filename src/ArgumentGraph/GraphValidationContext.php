@@ -1,0 +1,157 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Diagnostic observations of the execution environment, NOT a complete
+ * deployment manifest or proof that arbitrary parser/permission hooks
+ * are deterministic. No cached authority or runtime reader.
+ */
+final class GraphValidationContext {
+	// Explicit non-secret configuration allowlist. Do not serialize
+	// LocalSettings, credentials, service objects or arbitrary callbacks.
+	private const SETTINGS = [
+		'LanguageCode', 'DefaultLanguageVariant', 'DisableLangConversion', 'DisableTitleConversion',
+		'CapitalLinks', 'CapitalLinkOverrides', 'ExtraNamespaces', 'NamespaceAliases',
+		'NamespacesWithSubpages', 'NonincludableNamespaces', 'ContentNamespaces',
+		'NamespaceContentModels', 'ContentHandlers', 'PageLanguageUseDB', 'UseDatabaseMessages',
+		'MetaNamespace', 'MetaNamespaceTalk', 'LocalInterwikis', 'InterwikiMagic',
+		'ExtraInterlanguageLinkPrefixes', 'EnableScaryTranscluding', 'Localtimezone', 'LocalTZoffset',
+		'MaxArticleSize', 'MaxPPNodeCount', 'MaxTemplateDepth', 'MaxPPExpandDepth',
+		'ExpensiveParserFunctionLimit', 'AllowSlowParserFunctions', 'EnableParserLimitReporting',
+		'RawHtml', 'ParserEnableUserLanguage', 'PreprocessorCacheThreshold', 'ParserCacheExpireTime',
+		'CacheEpoch', 'GroupPermissions', 'RevokePermissions', 'GroupInheritsPermissions',
+		'WhitelistRead', 'WhitelistReadRegexp', 'ImplicitGroups', 'ImplicitRights',
+		'NamespaceProtection', 'Autopromote',
+	];
+
+	private static function dataOnly( mixed $value, int $depth = 0 ): bool {
+		if ( $depth > 32 ) {
+			return false;
+		}
+		if ( is_array( $value ) ) {
+			foreach ( $value as $entry ) {
+				if ( !self::dataOnly( $entry, $depth + 1 ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return $value === null || is_scalar( $value );
+	}
+
+	private static function digest( array $value ): string {
+		// Preserve types and array order; an order change is conservatively
+		// a different observation. Inputs contain only data, not objects.
+		return hash( 'sha256', serialize( $value ) );
+	}
+
+	private static function fileDigest( string $file ): ?string {
+		if ( !is_file( $file ) || !is_readable( $file ) ) {
+			return null;
+		}
+		$hash = @hash_file( 'sha256', $file );
+		return $hash === false ? null : $hash;
+	}
+
+	/** Read-only observation of selected settings, registrations and on-disk files. */
+	public static function runtime(): array {
+		$services = MediaWikiServices::getInstance();
+		$config = $services->getMainConfig();
+		$settings = $missingSettings = [];
+		foreach ( self::SETTINGS as $name ) {
+			if ( !$config->has( $name ) ) {
+				$missingSettings[] = $name;
+				continue;
+			}
+			$value = $config->get( $name );
+			if ( !self::dataOnly( $value ) ) {
+				$missingSettings[] = $name;
+				continue;
+			}
+			$settings[$name] = $value;
+		}
+		$components = [];
+		$unavailableManifests = 0;
+		foreach ( \ExtensionRegistry::getInstance()->getAllThings() as $name => $info ) {
+			$manifest = isset( $info['path'] ) && is_string( $info['path'] ) ?
+				self::fileDigest( $info['path'] ) : null;
+			if ( $manifest === null ) {
+				$unavailableManifests++;
+			}
+			$version = $info['version'] ?? null;
+			$components[$name] = [ is_string( $version ) ? $version : null, $manifest ];
+		}
+		// Preserve registration order: initialization order may affect hooks.
+		$hooks = $services->getHookContainer();
+		$names = $hooks->getHookNames();
+		sort( $names, SORT_STRING );
+		$handlers = [];
+		foreach ( $names as $name ) {
+			$handlers[$name] = $hooks->getHandlerDescriptions( $name );
+		}
+
+		// Hash the actual Wikidebates graph, parser and supporting PHP
+		// source trees on disk, not a supplied git revision string. This
+		// does not prove which bytes an old PHP/OPcache process executes.
+		$root = dirname( __DIR__, 2 );
+		$files = [];
+		$unavailableFiles = 0;
+		foreach ( [ 'src', 'debatephp/src' ] as $directory ) {
+			$iterator = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( "$root/$directory", \FilesystemIterator::SKIP_DOTS )
+			);
+			foreach ( $iterator as $file ) {
+				if ( !$file->isFile() || $file->getExtension() !== 'php' ) {
+					continue;
+				}
+				$path = $file->getPathname();
+				$hash = self::fileDigest( $path );
+				if ( $hash === null ) {
+					$unavailableFiles++;
+				}
+				$files[substr( $path, strlen( $root ) + 1 )] = $hash;
+			}
+		}
+		ksort( $files, SORT_STRING );
+		$language = $services->getContentLanguage()->getCode();
+		$native = AutoParentLink::supportedConfig( $language );
+		$complete = !$missingSettings && !$unavailableManifests && !$unavailableFiles &&
+			isset( $files['src/ArgumentGraph/GraphValidationContext.php'], $files['debatephp/src/ArgumentMapProjection.php'] ) &&
+			isset( $components['Wikidebates'] ) && $native !== null && self::dataOnly( $native );
+		$parts = [
+			'settings_sha256' => self::digest( $settings ),
+			'components_sha256' => self::digest( $components ),
+			'hook_descriptions_sha256' => self::digest( $handlers ),
+			'wikidebates_source_sha256' => self::digest( $files ),
+			'versions_sha256' => self::digest( [ MW_VERSION, PHP_VERSION, $language, ArgumentMapProjection::DATA_KEY ] ),
+			'native_config_sha256' => $native !== null && self::dataOnly( $native ) ? self::digest( $native ) : null,
+		];
+		return [
+			'status' => $complete ? 'runtime-observed' : 'runtime-incomplete',
+			'runtime_sha256' => $complete ? self::digest( $parts ) : null,
+			'missing_or_unsupported_settings' => $missingSettings,
+			'unavailable_manifests' => $unavailableManifests, 'unavailable_files' => $unavailableFiles,
+			'settings_observed' => count( $settings ), 'components_observed' => count( $components ),
+			'hooks_observed' => count( $handlers ), 'php_files_observed' => count( $files ),
+			'parts' => $parts, 'contract_certified' => false,
+		];
+	}
+
+	public static function inspect( IDatabase $db ): array {
+		$runtime = self::runtime();
+		$capture = GraphSqlCapture::inspect( $db );
+		$observed = $runtime['status'] === 'runtime-observed' && $capture['status'] === 'metadata-match';
+		return [
+			'status' => $observed ? 'context-observed' : 'context-unavailable',
+			'context_sha256' => $observed ?
+				self::digest( [ $runtime['runtime_sha256'], $capture['metadata_sha256'] ] ) : null,
+			'runtime' => $runtime, 'capture' => $capture, 'contract_certified' => false,
+		];
+	}
+}

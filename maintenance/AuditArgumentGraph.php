@@ -5,6 +5,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -20,7 +21,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache. Explicit --limit required (<= 500 for inventory, <= 100000 for --verify-stored). Does not bypass immutable-content caches or certify coverage.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
-		$this->addOption( 'verify-capture-contract', 'Read-only comparison with the unprefixed experimental MariaDB trigger definitions; never certifies capture.' );
+		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored requires --fresh-projection and --literal-evidence; never certifies coverage.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
@@ -36,7 +37,8 @@ class AuditArgumentGraph extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$db = GraphStore::database();
-		if ( $this->hasOption( 'verify-capture-contract' ) ) {
+		$context = $this->hasOption( 'verify-capture-contract' );
+		if ( $context && !$this->hasOption( 'verify-stored' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit',
 				'after', 'through', 'limit', 'verify-stored', 'literal-evidence', 'verify-model-contract' ] as $conflict ) {
 				if ( $this->hasOption( $conflict ) ) {
@@ -44,7 +46,7 @@ class AuditArgumentGraph extends Maintenance {
 				}
 			}
 			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-capture-contract' ] +
-				GraphSqlCapture::inspect( $db ) );
+				GraphSqlCapture::inspect( $db ) + [ 'runtime' => GraphValidationContext::runtime() ] );
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			return;
 		}
@@ -72,6 +74,9 @@ class AuditArgumentGraph extends Maintenance {
 			$limit = $this->number( 'limit', 100000 );
 			$pause = $this->number( 'pause-ms', 250 );
 			$fresh = $this->hasOption( 'fresh-projection' );
+			if ( $context && ( !$fresh || !$literal ) ) {
+				$this->fatalError( 'Context-bound stored verification requires --fresh-projection and --literal-evidence.' );
+			}
 			if ( $limit < 1 || $pause > 60000 ||
 				( $fresh && ( !$this->hasOption( 'limit' ) || $limit > 100000 ) ) ) {
 				$this->fatalError( 'Invalid stored audit bounds; fresh verification requires explicit --limit <= 100000.' );
@@ -79,7 +84,7 @@ class AuditArgumentGraph extends Maintenance {
 			// Dedicated read-only maintenance process. No caller-owned writes.
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			$this->emit( [ 'event' => 'start', 'mode' => 'verify-stored', 'language' => $language,
-				'fresh_projection' => $fresh, 'limit' => $limit ] );
+				'fresh_projection' => $fresh, 'verify_capture_contract' => $context, 'limit' => $limit ] );
 			// A parse is much more expensive than a stored observation.
 			// Keep fresh verification transactions small, with the same
 			// epoch spanning the entire scan, not one epoch per chunk.
@@ -88,7 +93,7 @@ class AuditArgumentGraph extends Maintenance {
 				if ( $pause > 0 ) {
 					usleep( $pause * 1000 );
 				}
-			}, $literal, $fresh );
+			}, $literal, $fresh, $context );
 			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-stored', 'language' => $language ] + $result );
 			return;
 		}

@@ -395,10 +395,13 @@ final class GraphStoredAudit {
 	 * This fence is conditional on complete capture, not established here.
 	 */
 	public static function run( string $language, int $limit = 100000, int $batchSize = 100,
-		?callable $progress = null, bool $literal = false, bool $fresh = false ): array {
+		?callable $progress = null, bool $literal = false, bool $fresh = false, bool $context = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 ||
 			$batchSize < 1 || $batchSize > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit bounds' );
+		}
+		if ( $context && ( !$fresh || !$literal ) ) {
+			throw new \InvalidArgumentException( 'Context-bound audit requires fresh and literal evidence' );
 		}
 		$db = GraphStore::database();
 		if ( $db->trxLevel() ) {
@@ -412,6 +415,11 @@ final class GraphStoredAudit {
 		if ( $literal && $modelContract['status'] !== 'compatible-models' ) {
 			$commit();
 			return [ 'status' => 'unavailable-models', 'model_contract' => $modelContract, 'coverage_certified' => false ];
+		}
+		$contextStart = $context ? GraphValidationContext::inspect( $db ) : null;
+		if ( $context && $contextStart['status'] !== 'context-observed' ) {
+			$commit();
+			return [ 'status' => 'context-unavailable', 'context_start' => $contextStart, 'coverage_certified' => false ];
 		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$dirtyStart = self::hasPending( $db );
@@ -471,6 +479,9 @@ final class GraphStoredAudit {
 		$endEpoch = GraphChangeJournal::epoch( $db );
 		$dirtyEnd = self::hasPending( $db );
 		$modelStable = !$literal || GraphLiteralEvidence::inspectModels( $language ) === $modelContract;
+		$contextEnd = $context ? GraphValidationContext::inspect( $db ) : null;
+		$contextStable = !$context || ( $contextEnd['status'] === 'context-observed' &&
+			$contextStart['context_sha256'] === $contextEnd['context_sha256'] );
 		$commit();
 		$complete = $after >= $through;
 		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd;
@@ -483,6 +494,7 @@ final class GraphStoredAudit {
 			!$complete => 'incomplete-scan',
 			!$stable => 'journal-not-stable',
 			!$modelStable => 'model-contract-changed',
+			!$contextStable => 'context-changed',
 			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) => 'discrepancies',
 			default => 'observations-match',
 		};
@@ -499,6 +511,9 @@ final class GraphStoredAudit {
 			'expired_during_scan' => $expired,
 			'literal_enabled' => $literal, 'model_contract_stable' => $modelStable,
 			'fresh_enabled' => $fresh, 'fresh_sources_without_agreement' => $freshMissing,
+			'context_enabled' => $context, 'context_stable' => $contextStable,
+			'context_start' => $contextStart, 'context_end' => $contextEnd,
+			'model_contract_sha256' => $literal ? hash( 'sha256', serialize( $modelContract ) ) : null,
 			// A clean observations audit can still have unknown source
 			// witnesses. Count even uninspected/missing witnesses rather
 			// than infer complete coverage from the absence of mismatches.

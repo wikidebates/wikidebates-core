@@ -17,6 +17,8 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
@@ -363,6 +365,83 @@ same( 1, $report['redirect_revisions_checked'], 'Broken redirect revision checke
 $save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
 $stage( $parentId );
 $clean();
+
+// Observe actual runtime metadata in both adapters. Changing a
+// parser setting without any page or graph write must change its digest.
+$runtime = GraphValidationContext::runtime();
+same( 'runtime-observed', $runtime['status'], 'Runtime evidence available: ' . json_encode( $runtime, JSON_THROW_ON_ERROR ) );
+same( false, $runtime['contract_certified'], 'Runtime observation is not certification' );
+same( $runtime, GraphValidationContext::runtime(), 'Repeated runtime observation stable' );
+$depth = $GLOBALS['wgMaxTemplateDepth'];
+try {
+	$GLOBALS['wgMaxTemplateDepth'] = $depth + 1;
+	$modified = GraphValidationContext::runtime();
+	same( 'runtime-observed', $modified['status'], 'Changed configuration remains observable' );
+	check( $runtime['runtime_sha256'] !== $modified['runtime_sha256'], 'Parser setting change affects context' );
+	check( $runtime['parts']['settings_sha256'] !== $modified['parts']['settings_sha256'], 'Configuration change isolated' );
+} finally {
+	$GLOBALS['wgMaxTemplateDepth'] = $depth;
+}
+same( $runtime, GraphValidationContext::runtime(), 'Original parser setting restored' );
+
+// A read permission change is a distinct source of invalidation even
+// if source revision IDs, graph epoch and current journal are unchanged.
+$permissions = $GLOBALS['wgGroupPermissions'];
+try {
+	$GLOBALS['wgGroupPermissions']['*']['read'] = !( $permissions['*']['read'] ?? false );
+	check( $runtime['runtime_sha256'] !== GraphValidationContext::runtime()['runtime_sha256'],
+		'Anonymous read permission change affects context' );
+} finally {
+	$GLOBALS['wgGroupPermissions'] = $permissions;
+}
+same( $runtime, GraphValidationContext::runtime(), 'Original permission configuration restored' );
+
+// Run the combined full audit on actual installed capture definitions.
+// These are only disposable databases and the audit cannot publish.
+$runBound = static fn ( ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, 100000, 2, $progress, true, true, true );
+same( 'context-unavailable', $runBound()['status'], 'No installed capture means no context-bound result' );
+if ( $db->getType() === 'mysql' ) {
+	require_once __DIR__ . '/argumentGraphSqlComplement.php';
+	require_once __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
+	$bound = $runBound();
+	same( 'observations-match', $bound['status'], 'Full context-bound audit agrees: ' . json_encode( $bound, JSON_THROW_ON_ERROR ) );
+	same( true, $bound['context_stable'], 'Both context observations agree' );
+	same( 21, $bound['context_start']['capture']['matched_triggers'], 'Actual capture definitions included' );
+	same( false, $bound['coverage_certified'], 'Complete evidence observation is still not authority' );
+	try {
+		$changedContext = $runBound( static function ( array $report ) use ( $depth ): void {
+			if ( $report['sources'] === 2 ) {
+				$GLOBALS['wgMaxTemplateDepth'] = $depth + 1;
+			}
+		} );
+		same( 'context-changed', $changedContext['status'], 'Setting changed between audit batches' );
+		same( true, $changedContext['journal_stable'], 'Journal cannot witness process configuration changes' );
+		same( false, $changedContext['context_stable'], 'Different context digest vetoes agreement' );
+	} finally {
+		$GLOBALS['wgMaxTemplateDepth'] = $depth;
+	}
+	$conn = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$name = 'wd_graph_lab_page_insert';
+	$changedCapture = $runBound( static function ( array $report ) use ( $conn, $name ): void {
+		if ( $report['sources'] === 2 ) {
+			check( $conn->query( "DROP TRIGGER $name" ) === true, 'Drop fixture capture during scan' );
+		}
+	} );
+	same( 'context-changed', $changedCapture['status'], 'Missing capture at end vetoes full audit' );
+	same( true, $changedCapture['journal_stable'], 'DDL did not write journal' );
+	check( $conn->query( GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] ) ) === true,
+		'Restore disposable trigger' );
+	same( 'observations-match', $runBound()['status'], 'Restored environment permits new observation' );
+	// The older model-change tests below use manual journal recording.
+	foreach ( GraphSqlCapture::expected() as $name => $definition ) {
+		check( $conn->query( "DROP TRIGGER $name" ) === true, 'Remove fixture capture' );
+	}
+	$conn->close();
+}
+echo "OK: $language {$db->getType()} observed runtime contract, configuration and permission changes, bound audit eligibility\n";
 
 // A definition can change without directly editing any argument source.
 // Even a documentation-only change during the audit invalidates the
