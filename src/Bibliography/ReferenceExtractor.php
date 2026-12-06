@@ -108,6 +108,16 @@ final class ReferenceExtractor {
 			'novembre' => 11, 'november' => 11, 'nov' => 11,
 			'decembre' => 12, 'december' => 12, 'dec' => 12,
 		];
+		// Full calendar dates only; keep ambiguous dates and precision changes refused.
+		if ( $language === 'fr' ) {
+			$value = preg_replace( '/^1er (?=[a-z]+\.? [0-9]{4}$)/D', '1 ', $value );
+			if ( preg_match( '/^[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}$/D', $value ) ) {
+				$value = str_replace( '-', '/', $value );
+			}
+		}
+		if ( preg_match( '~^[0-9]{4}/[0-9]{2}/[0-9]{2}$~D', $value ) ) {
+			$value = str_replace( '/', '-', $value );
+		}
 		if ( preg_match( '/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $value, $m ) ) {
 			[ , $year, $month, $day ] = array_map( 'intval', $m );
 		} elseif ( preg_match( '/^([0-9]{1,2}) ([a-z]+)\.? ([0-9]{4})$/D', $value, $m ) ) {
