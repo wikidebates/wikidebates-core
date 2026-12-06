@@ -247,6 +247,22 @@ same( 3, $good['legacy_public'], 'Audit sees three existing public SMW members' 
 same( 3, $good['complete_projections'], 'Audit reads native topic values for all three' );
 check( $good['parity'], 'Native and legacy category/topic result sets agree: ' . json_encode( $good ) );
 
+$topicFilters = [ 'section' => $auditCategory ];
+$expectedTopics = [ '0', $topicA ];
+sort( $expectedTopics, SORT_STRING );
+same( $expectedTopics, DebatePortal::nativeTopicValues( $topicFilters ), 'Distinct nonempty topics preserve literal values' );
+same( [ '0' ], DebatePortal::nativeTopicSuggestions( '0', $topicFilters ), 'Numeric zero is a valid suggestion' );
+same( [ $topicA ], DebatePortal::nativeTopicSuggestions( mb_strtolower( mb_substr( $topicA, 0, 3 ) ), $topicFilters ),
+	'Case-insensitive Unicode prefix returns the original spelling' );
+same( [], DebatePortal::nativeTopicSuggestions( '', $topicFilters ), 'No empty-prefix scan' );
+same( [], DebatePortal::nativeTopicSuggestions( '%', $topicFilters ), 'No SQL wildcard interpretation' );
+fsSave( 'WD Audit duplicate', $nativeSource( $topicA ) . $tag );
+fsFlush();
+same( $expectedTopics, DebatePortal::nativeTopicValues( $topicFilters ), 'Duplicate topics are suggested once' );
+fsSave( 'WD Audit duplicate', 'Removed debate renderer' );
+fsFlush();
+
+
 fsSave( 'WD Audit manual', $category( $base ) . $tag . $annotation( $topicB ) );
 fsSave( 'WD Audit Zero', $nativeSource( '0' ) . $tag . $annotation( $topicB ) );
 fsSave( 'WD Audit ambiguous', $nativeSource( 'A' ) . $nativeSource( 'B' ) . $tag );
@@ -258,4 +274,11 @@ same( 1, $bad['issues']['unindexed'], 'A manually annotated page is not a missin
 same( 1, $bad['issues']['ambiguous'], 'Repeated render invocations remain ambiguous' );
 check( $bad['issues']['multiple_legacy_topics'] >= 1, 'Multiple legacy topics are detected' );
 same( 1, $bad['issues']['topic_mismatch'], 'Extra topic on the same page changes filter results' );
+$refused = false;
+try {
+	DebatePortal::nativeTopicSuggestions( 'A', $topicFilters );
+} catch ( RuntimeException $e ) {
+	$refused = $e->getMessage() === 'Incomplete native debate topic catalogue';
+}
+check( $refused, 'Missing or ambiguous projections cannot silently truncate the catalogue' );
 echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
