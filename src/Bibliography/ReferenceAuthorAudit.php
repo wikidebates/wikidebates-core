@@ -4,6 +4,11 @@ namespace MediaWiki\Extension\Wikidebates\Bibliography;
 
 use RuntimeException;
 
+// Standalone attribution preparation also uses the shared literal refusal rule.
+if ( !class_exists( ReferenceFormatting::class, false ) ) {
+	require_once __DIR__ . '/ReferenceFormatting.php';
+}
+
 /**
  * Offline attribution proposals across complete FR/EN inventories.
  * No document is fetched and no wiki content is changed.
@@ -18,6 +23,7 @@ final class ReferenceAuthorAudit {
 			!str_contains( $value, "''" ) && !str_contains( $value, '~~~' ) &&
 			!preg_match( '~(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|//)~i', $value ) &&
 			!ReferenceExtractor::hasKeyboardVariants( $value, $language ) &&
+			!ReferenceFormatting::hasAuthorAnnotations( $value ) &&
 			preg_match( '/\p{L}/u', $normalized ) &&
 			!in_array( $normalized, [
 				'anonyme', 'anonymous', 'inconnu', 'unknown', 'auteur inconnu', 'unknown author',
