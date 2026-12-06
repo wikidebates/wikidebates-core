@@ -282,6 +282,70 @@ foreach ( [ 'direct', 'walk' ] as $method ) {
 		'gated' => $measure( $fenced, $expected + [ 'fence_matched' => true ] ),
 	];
 }
+if ( $large ) {
+	// Compare actual production traversal SQL (including the PHP result
+	// assembly) in one disposable DB with the same indexes and cardinality.
+	// Add a four-node chain with valid roles and distinct IDs, separate from
+	// the earlier synthetic structural rows. No real content is copied.
+	$chain = range( $offset + $totalCount + 10, $offset + $totalCount + 13 );
+	foreach ( $chain as $id ) {
+		$db->insert( GraphStore::PAGES, array_replace( $state, [
+			'wagp_page' => $id, 'wagp_title' => 'Traversal_chain_' . $id,
+			'wagp_kind' => 2, 'wagp_status' => 'candidate', 'wagp_edges_hash' => hash( 'sha256', '[]' ),
+		] ), __METHOD__ );
+	}
+	for ( $i = 1; $i < count( $chain ); $i++ ) {
+		$child = $chain[$i];
+		$db->insert( GraphStore::EDGES, [
+			'wage_parent' => $chain[$i - 1], 'wage_type' => 3, 'wage_position' => 1,
+			'wage_target_raw' => 'Traversal_chain_' . $child, 'wage_target_title' => 'Traversal_chain_' . $child,
+			'wage_target_page' => $child, 'wage_target_revision' => (int)$state['wagp_revision'],
+			'wage_child' => $child, 'wage_resolution' => 'argument', 'wage_trace' => null,
+		], __METHOD__ );
+	}
+	$flush();
+	foreach ( [
+		'isolated-up' => [ $subject, 'up', 1 ], 'isolated-down' => [ $subject, 'down', 1 ],
+		'chain-up' => [ end( $chain ), 'up', 4 ], 'chain-down' => [ $chain[0], 'down', 4 ],
+	] as $label => [ $id, $direction, $expectedNodes ] ) {
+		$read = static fn ( bool $legacy, bool $gate ): array => GraphTraversal::walk(
+			$db, $id, $direction, 100000, $gate ? $gateContract : null, $gate ? $now : null, $legacy
+		);
+		$expected = $read( true, false );
+		same( 'candidate', $expected['status'], "$label valid traversal" );
+		same( $expectedNodes, count( $expected['nodes'] ), "$label expected component size" );
+		same( $expected, $read( false, false ), "$label exact optimized result" );
+		// Alternate the order on each iteration to reduce systematic warmup
+		// and temporal bias. The first four pairs are discarded.
+		foreach ( [ 'ungated' => false, 'gated' => true ] as $mode => $gate ) {
+			$want = $expected + ( $gate ? [ 'fence_matched' => true ] : [] );
+			$timings = [ 'legacy' => [], 'frontier_first' => [] ];
+			for ( $i = 0; $i < 34; $i++ ) {
+				foreach ( $i % 2 === 0 ? [ true, false ] : [ false, true ] as $legacy ) {
+					$flush();
+					$start = hrtime( true );
+					$actual = $read( $legacy, $gate );
+					$ms = ( hrtime( true ) - $start ) / 1e6;
+					same( $want, $actual, 'Measured variant returns the same complete graph' );
+					if ( $i >= 4 ) {
+						$timings[$legacy ? 'legacy' : 'frontier_first'][] = $ms;
+					}
+				}
+			}
+			foreach ( $timings as $variant => $times ) {
+				sort( $times, SORT_NUMERIC );
+				$result['traversal_plan_trial'][$label][$mode][$variant] = [
+					'n' => count( $times ), 'median_ms' => round( ( $times[14] + $times[15] ) / 2, 4 ),
+					'p95_ms' => round( $times[28], 4 ), 'max_ms' => round( $times[29], 4 ),
+					'explain' => GraphTraversal::explainWalk( $db, $id, $direction, 100000,
+						$gate ? $gateContract : null, $gate ? $now : null, $variant === 'legacy' ),
+				];
+			}
+		}
+	}
+	$db->delete( GraphStore::EDGES, [ 'wage_parent' => $chain ], __METHOD__ );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $chain ], __METHOD__ );
+}
 $db->delete( GraphStore::PAGES, [ 'wagp_page' => $subject ], __METHOD__ );
 $flush();
 $assertClean();

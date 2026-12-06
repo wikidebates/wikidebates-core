@@ -848,3 +848,46 @@ none is established merely by a matching checkpoint. In particular
 the scope planner still scans stored dependency/edge observations;
 the local evidence audit avoids a whole-wiki content revalidation
 but this is not yet a measured incremental runtime speedup.
+
+
+## Measured read-fence overhead and recursive join-plan trial
+
+Workflow 47672592578 passed the one-statement read fence and bounded
+incremental-renewal tests on SQLite and MariaDB, with both wiki languages
+for renewal. The synthetic cardinality fixture reported these MariaDB
+median times (30 repetitions, milliseconds):
+
+| Operation | FR without / with fence | EN without / with fence |
+| --- | ---: | ---: |
+| Isolated direct read | 0.0816 / 0.1253 | 0.0589 / 0.0848 |
+| Isolated recursive walk | 3.6171 / 3.6784 | 1.2843 / 1.3218 |
+
+The fixed gate overhead is small (0.0259–0.0613 ms), but the absolute
+recursive time scales suspiciously with total table cardinality, even
+for an isolated source. This suggests an optimizer-selected broad edge
+scan rather than indexed frontier probes; the measured runs did not
+record EXPLAIN, so the cause is not yet demonstrated.
+
+The draft MariaDB walk now explicitly puts reachable IDs first in its
+recursive term (STRAIGHT_JOIN), uses the existing child-parent reverse
+index upward and the existing primary key downward (FORCE INDEX), and
+drops the redundant child-is-not-null range predicate for upward
+traversal only. SQLite retains its previous query. The outer edge join
+uses the same direction-specific index. Neither the recursive UNION,
+row budget, gate, returned edges, invalid-edge detection nor PHP BFS
+changes. No additional index or persistent configuration is added.
+
+The old SQL plan remains available only through the diagnostic
+legacyPlan argument for direct paired comparison. explainWalk obtains
+EXPLAIN from the exact query generator. The real adapter traversal
+fixture checks both versions against the existing independent oracle
+and compares their entire payload, including gated reads. The
+cardinality fixture now measures isolated and four-node chain traversals
+in both directions with/without the fence, alternates legacy and
+frontier-first variants across 30 measured pairs after four warmup
+pairs, and saves each EXPLAIN alongside median/p95/max. These synthetic
+fixtures are not full-wiki performance evidence. Keep or revise this
+draft optimization according to the actual query plans and timings;
+do not assume that forcing an index is universally beneficial on
+large connected components. No new runtime caller, publication or
+production activation is introduced.

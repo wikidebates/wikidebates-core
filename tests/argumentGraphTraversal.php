@@ -149,6 +149,10 @@ foreach ( array_keys( $nodes ) as $id ) {
 		[ $distances, $cycle, $roles ] = $oracle( $id, $direction );
 		$actual = $walk( $id, $direction );
 		same( 'candidate', $actual['status'], "Walk $id $direction available" );
+		if ( $db->getType() === 'mysql' ) {
+			same( $actual, GraphTraversal::walk( $db, $id, $direction, 100000, null, null, true ),
+				'Frontier-first and legacy plans yield exactly the same payload' );
+		}
 		same( $distances, $actual['distances'], 'All shortest distances agree with independent oracle' );
 		same( $cycle, $actual['cycle_member'], 'Cycle membership agrees with independent oracle' );
 		same( $roles, $actual['direct'], 'Typed immediate neighbors agree with independent oracle' );
@@ -228,6 +232,11 @@ foreach ( array_keys( $nodes ) as $id ) {
 			same( true, $actual['fence_matched'], 'Open gate on every staged node' );
 			unset( $actual['fence_matched'] );
 			same( $unguarded( $id, $direction ), $actual, 'Fenced and unfenced traversal identical' );
+			if ( $method === 'walk' && $db->getType() === 'mysql' ) {
+				same( $actual + [ 'fence_matched' => true ],
+					GraphTraversal::walk( $db, $id, $direction, 100000, $contract, $now, true ),
+					'Same fenced payload under both MariaDB plans' );
+			}
 		}
 	}
 }
@@ -304,5 +313,7 @@ same( 'missing-or-invalid-state', $direct( 23, 'down' )['reason'], 'Dangling res
 $db->delete( GraphStore::EDGES, [ 'wage_parent' => 23 ], __METHOD__ );
 $addEdge( 23, 10, 1 );
 same( 'invalid-edge', $walk( 23, 'down' )['reason'], 'Argument cannot own pro relation' );
+same( 'invalid-edge', GraphTraversal::walk( $db, 23, 'down', 100000, null, null, true )['reason'],
+	'Legacy plan rejects the same invalid edge' );
 same( 'invalid-edge', $direct( 23, 'down' )['reason'], 'Invalid direct role rejected' );
 echo "OK: {$db->getType()} $checks independent bidirectional comparisons, typed parents, shortest paths, cycles, high IDs, missing state and row budgets\n";

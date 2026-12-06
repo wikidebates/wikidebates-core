@@ -147,6 +147,66 @@ final class GraphTraversal {
 	}
 
 	/**
+	 * Shared SQL for traversal and the isolated EXPLAIN/latency study.
+	 * The old optimizer-chosen join is retained only for comparison.
+	 */
+	private static function walkSql( IDatabase $db, int $id, string $direction, int $maxRows,
+		?string $contract, ?int $now, bool $legacyPlan ): string {
+		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
+		$condition = self::readCondition( $db, $contract, $now );
+		$pages = $db->tableName( GraphStore::PAGES );
+		$edges = $db->tableName( GraphStore::EDGES );
+		$fields = self::nodeFields( 's' );
+		// Use a wide anchor on MariaDB; a small integer literal must not
+		// determine the width of all recursively produced page IDs.
+		$anchor = $db->getType() === 'mysql' ? "CAST($id AS UNSIGNED)" : "CAST($id AS INTEGER)";
+		$recursiveFrom = "$edges AS e JOIN reachable AS r ON e.$from=r.id";
+		$outerEdges = "$edges AS e";
+		$resolved = 'e.wage_child IS NOT NULL';
+		if ( !$legacyPlan && $db->getType() === 'mysql' ) {
+			// Start at the current frontier, not a range scan of all
+			// non-null children on every recursive step. The two index
+			// names are part of our own graph schema, not core MW indexes.
+			$index = $direction === 'up' ? 'wage_child_parent' : 'PRIMARY';
+			$outerEdges .= ' FORCE INDEX (' . $db->addIdentifierQuotes( $index ) . ')';
+			$recursiveFrom = "reachable AS r STRAIGHT_JOIN $outerEdges ON e.$from=r.id";
+			if ( $direction === 'up' ) {
+				// Equality to a non-null reachable ID already implies
+				// wage_child IS NOT NULL. A redundant range predicate
+				// must not compete with the intended equality lookup.
+				$resolved = '1=1';
+			}
+		}
+		return "WITH RECURSIVE reachable(id) AS (
+			SELECT $anchor WHERE ($condition)
+			UNION
+			SELECT e.$to FROM $recursiveFrom
+			WHERE $resolved
+		)
+		SELECT r.id AS reached_id, $fields, e.$to AS neighbor,
+			e.wage_type AS role, e.wage_resolution AS resolution
+		FROM reachable AS r
+		LEFT JOIN $pages AS s ON s.wagp_page=r.id
+		LEFT JOIN $outerEdges ON e.$from=r.id AND ($resolved)
+		LIMIT " . ( $maxRows + 1 );
+	}
+
+	/** Diagnostic only; execute EXPLAIN on exactly the statement used by walk. */
+	public static function explainWalk( IDatabase $db, int $id, string $direction = 'up',
+		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null,
+		bool $legacyPlan = false ): array {
+		if ( $db->getType() !== 'mysql' ) {
+			throw new \InvalidArgumentException( 'EXPLAIN comparison requires MariaDB/MySQL' );
+		}
+		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan );
+		$plan = [];
+		foreach ( $db->query( "EXPLAIN $sql", __METHOD__ ) as $row ) {
+			$plan[] = (array)$row;
+		}
+		return $plan;
+	}
+
+	/**
 	 * One deduplicating recursive CTE, then PHP breadth-first search.
 	 *
 	 * The CTE stores IDs only, so cycles and multiple paths do not enumerate
@@ -154,32 +214,19 @@ final class GraphTraversal {
 	 * requested traversal direction, even if its other endpoint lacks state.
 	 * PHP verifies closure (also rejecting a silently truncated CTE) and
 	 * computes distances and selected paths without extra SQL queries.
+	 *
+	 * The final legacyPlan flag exists only for paired benchmark comparison;
+	 * it changes neither the fence nor the graph/edge validation.
 	 */
 	public static function walk( IDatabase $db, int $id, string $direction = 'up',
-		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null ): array {
-		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
-		$condition = self::readCondition( $db, $contract, $now );
+		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null,
+		bool $legacyPlan = false ): array {
+		self::validate( $id, $direction, $maxRows );
 		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
 			return self::unavailable( 'unsupported-database' );
 		}
-		$pages = $db->tableName( GraphStore::PAGES );
-		$edges = $db->tableName( GraphStore::EDGES );
-		$fields = self::nodeFields( 's' );
-		// Use a wide anchor on MariaDB; a small integer literal must not
-		// determine the width of all recursively produced page IDs.
-		$anchor = $db->getType() === 'mysql' ? "CAST($id AS UNSIGNED)" : "CAST($id AS INTEGER)";
-		$rows = $db->query( "WITH RECURSIVE reachable(id) AS (
-			SELECT $anchor WHERE ($condition)
-			UNION
-			SELECT e.$to FROM $edges AS e JOIN reachable AS r ON e.$from=r.id
-			WHERE e.wage_child IS NOT NULL
-		)
-		SELECT r.id AS reached_id, $fields, e.$to AS neighbor,
-			e.wage_type AS role, e.wage_resolution AS resolution
-		FROM reachable AS r
-		LEFT JOIN $pages AS s ON s.wagp_page=r.id
-		LEFT JOIN $edges AS e ON e.$from=r.id AND e.wage_child IS NOT NULL
-		LIMIT " . ( $maxRows + 1 ), __METHOD__ );
+		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan );
+		$rows = $db->query( $sql, __METHOD__ );
 
 		$nodes = $adjacency = $observed = [];
 		$direct = self::emptyRoles();
