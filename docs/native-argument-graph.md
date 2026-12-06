@@ -1627,3 +1627,69 @@ limit refusals. The cache-only graphs are useful observations but
 incomplete benchmarks; no certification, installation, public
 reader, or #310 change. The hosting PDOException did not invalidate
 the streams; the standalone loader is not required on that host.
+
+
+## Hosting follow-up: complete observed inventory and mandatory private reports
+
+The full bounded fresh export on 2026-12-06 reported 24,303 FR
+and 8,242 EN candidates. The followup.tar.gz logs (four complete
+streams, common plan SHA-256
+3489d3bc9ef1a9e0d732634ec32bf1a53be91cf6a548cfb3fb5d1ef6370fe3b1)
+confirm that EnableParserLimitReporting was disabled on both
+wikis. The 15 FR and 4 EN gaps are exactly the missing-report
+case. With reports enabled in the separate CLI configuration,
+all 19 become negative nonargument-candidate observations,
+with zero edges, still-current identities, and stable compatible
+models. Ten sample positive sources retain identical revision,
+kind, ordered edge digest, dependency count and literal witness
+when reporting is enabled. Thus the combined observation
+inventory accounts for 24,318 / 8,246 nonredirect sources
+within the earlier bounds. This is coverage of observed IDs
+across campaigns, not a simultaneous database snapshot or
+certificate. Negative pages lack an independent literal witness.
+
+The discovery that all five counters were absent even on
+positive pages exposes a stricter requirement for certification:
+GraphCandidate now requires complete resource reports for ALL
+private projections (positive and negative), not only negative
+ones. Preserve cache-only staging compatibility and the old
+resource-limit checks. Do not silently relax the requirement
+when the site disables limit reporting. For the isolated CLI
+maintenance process set the existing core
+$wgEnableParserLimitReporting = true before MediaWiki initializes
+its parser services. Do not edit the live LocalSettings for this
+experiment, invent another setting, raise expansion limits or
+duplicate the internal MW ParserFactory wiring. The ordinary
+argument-map renderer is unchanged.
+
+Experimental incremental carry-forward likewise requires freshly
+reconstructed prepared candidates, with the new optional
+forcePrivate argument forwarded by GraphRepairBatch::prepare.
+Preparation occurs outside writer locks. An ordinary cache-only
+repair still stages/acknowledges but clears rather than renews
+the experimental checkpoint. The normal campaign behavior
+remains unchanged. The actual-output fixture removes the five
+reports to exercise the strict positive acceptance boundary,
+and the renewal fixture seeds a real current cache-only
+candidate and tests that it cannot carry the checkpoint.
+The prior eight CI workflows for 253f615 succeeded; these new
+assertions still require CI validation.
+
+All 35 FR cycle source records from the reported follow-up
+match prior source revisions, full ordered edge digests and
+internal relations; all have independent literal agreement and
+still-current observations. The 48 internal occurrences (20
+justifications, 28 objections) reference matching destination
+revision IDs. Reconstructing the directed graph yields exactly
+one strongly connected component of size 35. Removing one of
+the following directed edges individually makes that observed
+component acyclic: 2676 -> 31595, 31595 -> 31598, 31598 -> 16633,
+16633 -> 28839. Each occurs once; these four alternatives follow
+from exhaustive individual-edge removal in the reported graph,
+not editorial judgment. No source was changed. Do not assume
+this is a globally simultaneous current view or automatically
+delete a valid justification or objection. Review the four
+relations editorially and re-audit after any approved correction.
+
+No live graph installation, no authority publication and no
+change to #310 in this step.

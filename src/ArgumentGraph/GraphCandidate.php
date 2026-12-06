@@ -206,8 +206,11 @@ final class GraphCandidate {
 
 		// A parser stopped by a resource limit may have produced just one
 		// native call even though further calls exist. Do not stage that
-		// partial observation. Keep this conservative for both origins.
-		$limitIssues = self::parserLimitIssues( $output->getLimitReportData(), $negative );
+		// partial observation. The hosting audit showed that reporting can
+		// be disabled for ALL pages, not only no-call sources. Every
+		// freshly reconstructed source now requires all five reports.
+		// Cache-only observations remain staging diagnostics, not proof.
+		$limitIssues = self::parserLimitIssues( $output->getLimitReportData(), $origin === 'private-projection' );
 		if ( $limitIssues ) {
 			return [ 'status' => 'parser-limit', 'parser_limit_issues' => $limitIssues ] + $observed;
 		}

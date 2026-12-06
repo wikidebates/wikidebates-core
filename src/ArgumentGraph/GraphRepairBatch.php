@@ -56,10 +56,10 @@ final class GraphRepairBatch {
 		] + $counts;
 	}
 
-	private static function prepareSources( array $ids, bool $parseMissing ): array {
+	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false ): array {
 		$prepared = [];
 		foreach ( $ids as $id ) {
-			$source = GraphStore::preparePage( $id, $parseMissing );
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate );
 			if ( !GraphStore::actionable( $source ) ) {
 				return [ 'status' => 'unavailable-source', 'reason' => $source['status'] ];
 			}
@@ -76,7 +76,7 @@ final class GraphRepairBatch {
 
 	/** The caller owns the primary read transaction; no checkpoint is published. */
 	public static function prepare( int $identityLimit = 25, int $sourceLimit = 25,
-		bool $parseMissing = false ): array {
+		bool $parseMissing = false, bool $forcePrivate = false ): array {
 		self::validateBounds( $identityLimit, $sourceLimit );
 		$plan = self::plan( GraphStore::database(), $identityLimit );
 		if ( $plan['status'] !== 'planned' ) {
@@ -86,7 +86,7 @@ final class GraphRepairBatch {
 		if ( $plan['sources'] > $sourceLimit ) {
 			return [ 'status' => 'scope-too-large' ] + $counts;
 		}
-		$source = self::prepareSources( $plan['ids'], $parseMissing );
+		$source = self::prepareSources( $plan['ids'], $parseMissing, $forcePrivate );
 		if ( $source['status'] !== 'prepared' ) {
 			return $source + $counts;
 		}
@@ -126,7 +126,11 @@ final class GraphRepairBatch {
 		}
 		foreach ( $this->prepared as $source ) {
 			$candidate = $source['candidate'];
-			if ( !$candidate instanceof GraphCandidate || $candidate->language !== $language ||
+			// A current ParserCache hit may omit resource reports and
+			// transclusions. Only freshly reconstructed candidates may
+			// carry the experimental baseline; still not a coverage proof.
+			if ( $source['origin'] !== 'private-projection' ||
+				!$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
 				return false;
 			}

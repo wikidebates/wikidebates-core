@@ -12,6 +12,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
@@ -21,6 +22,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -110,7 +112,7 @@ $edge = static function () use ( $db, $parentId, $commit ): string {
 	return $value;
 };
 $prepare = static function ( int $identityLimit = 25 ) use ( $commit ): GraphRepairBatch {
-	$plan = GraphRepairBatch::prepare( $identityLimit, 25, true );
+	$plan = GraphRepairBatch::prepare( $identityLimit, 25, false, true );
 	$commit();
 	same( 'prepared', $plan['status'], 'Complete bounded repair prepared' );
 	return $plan['batch'];
@@ -245,6 +247,33 @@ check( !$fence(), 'Ordinary repair did not certify empty queue' );
 $record( $parentTitle, $parentId );
 same( 'no-valid-baseline', $renew()['renewal'], 'No baseline to resume after unverified repair' );
 check( !$fence(), 'Empty queue not a proof of coverage' );
+
+// A synthetically current cache hit with correct literal relations is
+// insufficient for renewal, even if ordinary staging succeeds. The
+// previous authority observation must not survive such a repair.
+$publish();
+$record( $parentTitle, $parentId );
+$options = ParserOptions::newFromAnon();
+$options->setRenderReason( 'wikidebates-argument-map' );
+$page = $services->getPageStore()->getPageById( $parentId, IDBAccessObject::READ_LATEST );
+$revision = $services->getRevisionLookup()->getRevisionById( $page->getLatest(), IDBAccessObject::READ_LATEST );
+$text = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC )->getText();
+$output = ArgumentMapProjection::parse( $text, $parentTitle, $revision->getId(), $options );
+foreach ( [ 'limitreport-ppvisitednodes', 'limitreport-postexpandincludesize',
+	'limitreport-templateargumentsize', 'limitreport-expansiondepth', 'limitreport-expensivefunctioncount' ] as $key ) {
+	$output->setLimitReportData( $key, null );
+}
+$services->getParserCache()->save( $output, $page, $options );
+$commit();
+same( 'parser-cache', GraphStore::preparePage( $parentId )['origin'], 'Fixture has a current cache-only observation' );
+$plan = GraphRepairBatch::prepare( 25, 25, true );
+$commit();
+same( 'prepared', $plan['status'], 'Ordinary candidate repair can still use cache' );
+$result = $plan['batch']->applyWithExperimentalRenewal( $contract, $language );
+$commit();
+same( 'reconciled-candidates', $result['status'], 'Cache-only repair stays staging-only' );
+same( 'unsupported-scope', $result['renewal'], 'Cache-only source cannot carry baseline forward' );
+check( !$fence(), 'Cache-only repair clears checkpoint even though journal drained' );
 
 // An expired or different contract cannot be carried forward.
 $publish( time() - 1, time() - 60 );

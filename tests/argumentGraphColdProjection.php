@@ -160,6 +160,24 @@ same( array_combine( $keys, [ 'at-limit', 'over-limit', 'malformed-report', 'neg
 	$limits->invoke( null, array_combine( $keys, [ [ 100, 100 ], [ 101, 100 ], 'bad', [ -1, 100 ], [ 1, 0 ] ] ), true ),
 	'Every failing counter has its own fixed diagnostic code' );
 
+// Simulate the hosting configuration at the actual acceptance boundary,
+// without changing global parser settings or the ordinary map renderer.
+// Use a genuine parser output and remove the five reported counters.
+$noReports = ArgumentMapProjection::parse( $source, $subject, $revision->getId(), $options );
+foreach ( $keys as $key ) {
+	$noReports->setLimitReportData( $key, null );
+}
+$accept = new ReflectionMethod( GraphCandidate::class, 'fromOutput' );
+$refused = $accept->invoke( null, $subject, $candidate->identity, $language, $config,
+	$options, $noReports, 'private-projection' );
+same( 'parser-limit', $refused['status'], 'Positive private projection also needs all five reports' );
+same( array_fill_keys( $keys, 'missing-report' ), $refused['parser_limit_issues'], 'Missing reports distinguished' );
+check( !isset( $refused['candidate'] ), 'No positive private evidence without resource reports' );
+$cacheOnly = $accept->invoke( null, $subject, $candidate->identity, $language, $config,
+	$options, $noReports, 'parser-cache' );
+same( 'candidate', $cacheOnly['status'], 'Cache-only staging diagnostics remain backward compatible' );
+$commit();
+
 // Propagate the diagnosis through the actual cached observation and
 // detached exporter. A deliberately exhausted output is still refused.
 $limitOptions = ParserOptions::newFromAnon();
