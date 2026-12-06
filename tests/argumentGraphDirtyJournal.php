@@ -257,15 +257,62 @@ check( $gate( $a ), 'No remaining rename token to help the later revision captur
 // may observe an old title or a current title (server read semantics).
 // The stable page ID must be sufficient in EITHER case. A conservative
 // global marker would also be safe, but is unnecessary for this fixture.
-$b->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1 AND rev_page=1 AND rev_deleted=0' );
-$changed = $b->affected_rows;
+// Capture the SQL error immediately, before any observer query resets
+// mysqli's diagnostics. MW can disable mysqli's strict reporting.
+$updateVisibility = static function ( mysqli $c ): array {
+	try {
+		$ok = $c->query( 'UPDATE revision SET rev_deleted=2 WHERE rev_id=1 AND rev_page=1 AND rev_deleted=0' );
+		return [
+			'ok' => $ok === true, 'affected_rows' => $c->affected_rows,
+			'errno' => $c->errno, 'sqlstate' => $c->sqlstate, 'error' => $c->error,
+		];
+	} catch ( mysqli_sql_exception $e ) {
+		return [
+			'ok' => false, 'affected_rows' => -1, 'errno' => (int)$e->getCode(),
+			'sqlstate' => $e->getSqlState(), 'error' => $e->getMessage(),
+		];
+	}
+};
+$attempt = $updateVisibility( $b );
 echo json_encode( [
-	'experiment' => 'late-revision-before-commit', 'affected_rows' => $changed,
+	'experiment' => 'late-revision-sql-attempt', 'sql' => $attempt,
+], JSON_THROW_ON_ERROR ) . "\n";
+$retried = false;
+if ( !$attempt['ok'] ) {
+	// Only recognized transient engine conflicts are a legitimate
+	// alternative to a successful stale-snapshot statement. An unknown
+	// SQL failure, a no-op, or a committed uncaptured mutation is NOT.
+	// 1020: record changed since read; 1205: lock wait; 1213: deadlock.
+	check( in_array( $attempt['errno'], [ 1020, 1205, 1213 ], true ),
+		'Unexpected late revision SQL failure: ' . json_encode( $attempt, JSON_THROW_ON_ERROR ) );
+	same( 0, $revisionState( $observer )['rev_deleted'], 'Rejected mutation did not change committed revision' );
+	same( [], $dirtyRows( $observer ), 'Rejected mutation did not commit dirty entries' );
+	check( $gate( $observer ), 'Unchanged committed state retains its baseline' );
+	check( $b->rollback(), 'Discard conflicting transaction completely' );
+	same( 0, $revisionState( $b )['rev_deleted'], 'Rollback leaves revision unchanged' );
+	same( [], $dirtyRows( $b ), 'Rollback leaves no pending token' );
+	check( $gate( $b ), 'Rollback leaves internally consistent baseline' );
+
+	// Retry the whole operation in a fresh transaction. This is a
+	// fixture, not a production retry mechanism or an availability
+	// claim: record the first conflict so it can be investigated.
+	$b->begin_transaction();
+	same( 'Fixture_A_renamed', $pageName( $b ), 'Retry starts with current title' );
+	$attempt = $updateVisibility( $b );
+	$retried = true;
+	echo json_encode( [
+		'experiment' => 'late-revision-sql-retry', 'sql' => $attempt,
+	], JSON_THROW_ON_ERROR ) . "\n";
+}
+check( $attempt['ok'], 'Revision update must ultimately succeed: ' . json_encode( $attempt, JSON_THROW_ON_ERROR ) );
+same( 1, $attempt['affected_rows'], 'Late revision mutation actually changes one current revision' );
+echo json_encode( [
+	'experiment' => 'late-revision-before-commit', 'affected_rows' => $attempt['affected_rows'],
+	'retried' => $retried,
 	'writer_revision' => $revisionState( $b ), 'writer_pending' => $dirtyRows( $b ),
 	'writer_gate' => $gate( $b ), 'observer_revision' => $revisionState( $observer ),
 	'observer_pending' => $dirtyRows( $observer ), 'observer_gate' => $gate( $observer ),
 ], JSON_THROW_ON_ERROR ) . "\n";
-same( 1, $changed, 'Late revision mutation actually changes one current revision' );
 same( 2, $revisionState( $b )['rev_deleted'], 'Writer sees changed metadata' );
 check( !$gate( $b ), 'Writer sees its own revision dirty token' );
 check( $gate( $a ) && $gate( $observer ), 'Uncommitted revision mutation still invisible' );
@@ -293,6 +340,7 @@ echo json_encode( [
 	'experiment' => 'rename-before-late-revision',
 	'captured_title' => $entries[0]['title'],
 	'stale_title_observed' => $entries[0]['title'] === 'Fixture_A',
+	'retried_after_sql_conflict' => $retried,
 	'planned_sources' => array_keys( $plan['sources'] ),
 ], JSON_THROW_ON_ERROR ) . "\n";
 

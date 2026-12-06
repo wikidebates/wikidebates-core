@@ -1057,3 +1057,51 @@ The shared-template case is a worst-case fanout on these inputs.
 No new index, schema, runtime optimization or fourth table is chosen
 before these measurements. Actual dependency distributions and the
 cost of applying the affected repairs still need measurement.
+
+
+## Scope cost measured; distinguish failed SQL from missed capture
+
+Workflow 47675049840 ran all twelve 30-repetition MariaDB planning
+benchmarks before the late revision race failed. The complete bounded
+planner gives these median costs in milliseconds:
+
+| Scenario | FR | EN |
+| --- | ---: | ---: |
+| Unreferenced identity | 183.9078 | 60.7565 |
+| Ordinary source | 188.8709 | 60.9878 |
+| 25 identities | 184.9660 | 61.3905 |
+| Missing target | 184.2517 | 61.1442 |
+| Intermediate redirect | 188.2495 | 61.0451 |
+| Shared template | 196.4402 | 63.5140 |
+
+Ordinary incremental planning increases PHP peak memory by about
+10.15 MB / 3.34 MB, respectively. All measured source sets matched
+their independent expected sets. This is synthetic cardinality
+evidence with two dependencies per source; actual dependency
+distributions, parsing and applying repairs are not measured here.
+The almost fixed scan cost supports batching ordinary identities in
+maintenance instead of adding a fourth table or scanning per edit.
+Actual production measurements still need to inform any optimization.
+
+The ordinary pre-rename revision-visibility probe succeeded, with a
+dirty token inside the writer and unchanged state on the independent
+observer. The late UPDATE instead reported affected_rows=-1, with
+unchanged revision and no token. The result is a failed SQL statement,
+not evidence of an uncaptured committed mutation. The test did not
+capture mysqli errno before further queries overwrote its diagnostics.
+
+The revised race fixture records SQL success, affected rows, errno,
+SQLSTATE and message immediately (including strict-reporting
+exceptions). Only recognized transient engine conflicts (1020, 1205,
+1213) permit a complete transaction rollback and fresh transaction
+retry. Unknown SQL errors and no-op updates still fail. If a
+recognized conflict occurs, the independent observer must see
+unchanged metadata and an empty journal, rollback must preserve
+the baseline, and the fresh retry MUST actually change the revision,
+create a token, veto the gate on commit and recover the same scope.
+The explicit stale-name planner test is retained independently.
+
+This is not a production retry policy, a trigger fix or an assertion
+that these conflicts are acceptable for normal editing. Record the
+actual SQL error and retry outcome before choosing any change to the
+capture or lock order. No publication or deployment is introduced.
