@@ -16,6 +16,8 @@ use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -250,6 +252,38 @@ if ( $large ) {
 	$db->query( "DROP INDEX wagp_coverage_trial ON $table", __METHOD__ );
 	$flush();
 }
+$assertClean();
+
+// The previous structural fixture deliberately has some debate states
+// with argument-role edges. Use isolated argument sources for the gate
+// overhead benchmark: do not mistake invalid edges for fast successful
+// reads. Measure both empty direct lookup and complete zero-edge walk
+// at real table cardinalities, not a whole-graph performance claim.
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
+Journal::initialize( $db );
+$flush();
+$subject = $last + 1;
+$state = $stateRow( $last );
+$db->insert( GraphStore::PAGES, array_replace( $state, [
+	'wagp_page' => $subject, 'wagp_title' => 'Isolated_gate_fixture',
+	'wagp_kind' => 2, 'wagp_status' => 'candidate', 'wagp_edges_hash' => hash( 'sha256', '[]' ),
+] ), __METHOD__ );
+$flush();
+$gateContract = hash( 'sha256', 'synthetic structural gate benchmark' );
+check( Journal::checkpoint( $db, Journal::epoch( $db ), $gateContract, $now + 3600, $now ), 'Synthetic gate publication' );
+$flush();
+foreach ( [ 'direct', 'walk' ] as $method ) {
+	$expected = GraphTraversal::$method( $db, $subject, 'up' );
+	same( 'candidate', $expected['status'], 'Isolated traversal available' );
+	$unfenced = static fn (): array => GraphTraversal::$method( $db, $subject, 'up' );
+	$fenced = static fn (): array => GraphTraversal::$method( $db, $subject, 'up', 100000, $gateContract, $now );
+	$result['gate_overhead'][$method] = [
+		'ungated' => $measure( $unfenced, $expected ),
+		'gated' => $measure( $fenced, $expected + [ 'fence_matched' => true ] ),
+	];
+}
+$db->delete( GraphStore::PAGES, [ 'wagp_page' => $subject ], __METHOD__ );
+$flush();
 $assertClean();
 echo json_encode( [
 	'synthetic' => true, 'language' => $language, 'engine' => $db->getType(),

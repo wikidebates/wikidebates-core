@@ -198,21 +198,30 @@ final class GraphChangeJournal {
 	}
 
 	/**
-	 * Single-statement fence observation, not graph readiness. A future
-	 * reader must also share this snapshot with the graph and prove coverage.
+	 * SQL predicate for an experimental read fence. Both the gate and the
+	 * graph rows must be observed by the same nonlocking SELECT statement.
+	 * The only interpolated values are the validated clock/contract and
+	 * the MW-quoted table name. The predicate does not prove that the
+	 * checkpoint was issued by a complete validator.
 	 */
-	public static function matchesFence( IDatabase $db, string $contract, int $now ): bool {
+	public static function fencePredicate( IDatabase $db, string $contract, int $now ): string {
 		if ( $now < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			throw new \InvalidArgumentException( 'Invalid fence observation' );
 		}
 		$table = $db->tableName( self::TABLE );
-		$value = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( self::TABLE )
-			->where( self::CONTROL + [ 'wagc_contract' => $contract ] )
-			->andWhere( [
-				'wagc_generation > 0', 'wagc_checkpoint = wagc_generation',
-				'wagc_valid_until > ' . $db->addQuotes( $now ),
-				"NOT EXISTS (SELECT 1 FROM $table AS pending WHERE pending.wagc_namespace<>-1)",
-			] )->caller( __METHOD__ )->fetchField();
-		return $value !== false;
+		$quoted = $db->addQuotes( $contract );
+		return "EXISTS (SELECT 1 FROM $table AS graph_control
+			WHERE graph_control.wagc_namespace=-1 AND graph_control.wagc_title=''
+				AND graph_control.wagc_page=0 AND graph_control.wagc_generation>0
+				AND graph_control.wagc_checkpoint=graph_control.wagc_generation
+				AND graph_control.wagc_contract=$quoted AND graph_control.wagc_valid_until>$now
+				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE graph_pending.wagc_namespace<>-1))";
+	}
+
+	/** Standalone diagnostic only. Do not preflight a later graph read with this method. */
+	public static function matchesFence( IDatabase $db, string $contract, int $now ): bool {
+		$predicate = self::fencePredicate( $db, $contract, $now );
+		$row = $db->query( "SELECT CASE WHEN $predicate THEN 1 ELSE 0 END AS matched", __METHOD__ )->fetchRow();
+		return (int)$row->matched === 1;
 	}
 }

@@ -56,6 +56,22 @@ final class GraphTraversal {
 			$child['kind'] === RelationRows::ARGUMENT && $parent['language'] === $child['language'];
 	}
 
+	/**
+	 * Optional fence for experiments on a checkpoint-bound read. The
+	 * caller supplies the observation time and expected contract hash.
+	 * This is not a request freshness or permission check.
+	 *
+	 * A fresh primary snapshot is a separate caller obligation: even a
+	 * single statement within an old REPEATABLE-READ transaction can
+	 * legitimately see an older committed graph and fence together.
+	 */
+	private static function readCondition( IDatabase $db, ?string $contract, ?int $now ): string {
+		if ( ( $contract === null ) !== ( $now === null ) ) {
+			throw new \InvalidArgumentException( 'Fence requires both a contract and an observation time' );
+		}
+		return $contract === null ? '1=1' : GraphChangeJournal::fencePredicate( $db, $contract, $now );
+	}
+
 	private static function emptyRoles(): array {
 		return [
 			RelationRows::PRO => [], RelationRows::CON => [],
@@ -79,8 +95,9 @@ final class GraphTraversal {
 	 * SQL errors propagate; callers must not use a partial result.
 	 */
 	public static function direct( IDatabase $db, int $id, string $direction = 'up',
-		int $maxRows = self::MAX_ROWS ): array {
+		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null ): array {
 		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
+		$condition = self::readCondition( $db, $contract, $now );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$subjectFields = self::nodeFields( 's' );
@@ -90,7 +107,7 @@ final class GraphTraversal {
 			FROM $pages AS s
 			LEFT JOIN $edges AS e ON e.$from=s.wagp_page AND e.wage_child IS NOT NULL
 			LEFT JOIN $pages AS n ON n.wagp_page=e.$to
-			WHERE s.wagp_page=$id LIMIT " . ( $maxRows + 1 ), __METHOD__ );
+			WHERE s.wagp_page=$id AND ($condition) LIMIT " . ( $maxRows + 1 ), __METHOD__ );
 		$roles = self::emptyRoles();
 		$nodes = [];
 		$count = 0;
@@ -120,13 +137,13 @@ final class GraphTraversal {
 			$roles[$role][$neighborId] = true;
 		}
 		if ( !$count ) {
-			return self::unavailable( 'missing-or-invalid-state' );
+			return self::unavailable( $contract === null ? 'missing-or-invalid-state' : 'fence-or-state-unavailable' );
 		}
 		ksort( $nodes, SORT_NUMERIC );
 		return [
 			'status' => 'candidate', 'authoritative' => false, 'direction' => $direction,
 			'direct' => self::sortRoles( $roles ), 'nodes' => $nodes,
-		];
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
 	}
 
 	/**
@@ -139,8 +156,9 @@ final class GraphTraversal {
 	 * computes distances and selected paths without extra SQL queries.
 	 */
 	public static function walk( IDatabase $db, int $id, string $direction = 'up',
-		int $maxRows = self::MAX_ROWS ): array {
+		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null ): array {
 		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
+		$condition = self::readCondition( $db, $contract, $now );
 		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
 			return self::unavailable( 'unsupported-database' );
 		}
@@ -151,7 +169,7 @@ final class GraphTraversal {
 		// determine the width of all recursively produced page IDs.
 		$anchor = $db->getType() === 'mysql' ? "CAST($id AS UNSIGNED)" : "CAST($id AS INTEGER)";
 		$rows = $db->query( "WITH RECURSIVE reachable(id) AS (
-			SELECT $anchor
+			SELECT $anchor WHERE ($condition)
 			UNION
 			SELECT e.$to FROM $edges AS e JOIN reachable AS r ON e.$from=r.id
 			WHERE e.wage_child IS NOT NULL
@@ -187,7 +205,7 @@ final class GraphTraversal {
 			}
 		}
 		if ( !isset( $nodes[$id] ) ) {
-			return self::unavailable( 'missing-or-invalid-state' );
+			return self::unavailable( $contract === null ? 'missing-or-invalid-state' : 'fence-or-state-unavailable' );
 		}
 		foreach ( $observed as [ $source, $neighbor, $role, $resolution ] ) {
 			if ( !isset( $nodes[$neighbor] ) ) {
@@ -268,6 +286,6 @@ final class GraphTraversal {
 			'nodes' => $nodes, 'distances' => $distance, 'cycle_member' => $cycle,
 			'direct' => self::sortRoles( $direct ), 'roots' => $roots,
 			'selected_paths' => $paths,
-		];
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
 	}
 }

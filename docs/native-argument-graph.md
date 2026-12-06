@@ -759,3 +759,47 @@ The tests also check current-model verification and changes during the
 scan. The 12 actual supplied model bodies matched the structural
 recognizer's grammar in an offline check of the operator archive;
 the new PHP/MediaWiki CI runs remain the executable integration test.
+
+
+## One-statement graph read fence (experimental)
+
+The literal witness and both adapter fixtures passed workflow
+47671995525. A standalone matchesFence() followed by traversal would
+allow source mutations or a repair commit between the two statements.
+The optional contract/time arguments of GraphTraversal::direct and
+::walk now use the same validated EXISTS predicate as matchesFence,
+in the direct lookup's WHERE clause and the recursive CTE's anchor
+respectively. A closed gate returns unavailable with no graph payload;
+it is not a successful empty inverse lookup. A matching gate leaves
+the traversal result unchanged except for fence_matched=true. It never
+sets authoritative=true. All publications remain synthetic tests.
+
+The full bidirectional fixture compares fenced and unfenced direct and
+recursive results for every synthetic node, and tests wrong/expired
+contracts, absent versus isolated subjects, dirty tokens, rollback and
+checkpoint invalidation on acknowledgement. The MariaDB fixture uses a
+real second connection and disposable page trigger to distinguish an
+uncommitted source update, a rolled-back update, an old repeatable-read
+snapshot, and a fresh snapshot after commit. A statement is internally
+consistent, not necessarily fresh: a future runtime caller must acquire
+an appropriate primary snapshot and respect source revision/permissions
+and output cache invalidation. Do not turn fence_matched into an
+authorization or a production readiness flag.
+
+The existing cardinality benchmark includes 30 repeated reads of a
+synthetic isolated argument with/without this fence, for direct and
+recursive lookup, after warmup. These measure fixed overhead with full
+table cardinalities, not total HTTP latency or large connected graph
+performance. No per-request full coverage scan is introduced.
+
+The unresolved publication problem is distinct: the current repair
+epoch deliberately invalidates the old checkpoint for every staged
+write. An eventual incremental certification protocol must retain a
+verified baseline only when all changes since it are covered by the
+capture contract and the complete affected scope has been validated.
+It must not renew old expiry or silently clear global quarantine.
+Initial/full verification, deployment/configuration binding, source
+freshness, unresolved/dynamic input classification, and a safe
+incremental renewal protocol still need to be established. No new
+production caller, schema, parameter, trigger installer or automatic
+job is introduced.

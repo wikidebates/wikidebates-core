@@ -4,7 +4,10 @@
 require __DIR__ . '/mediawikiEnvironment.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 
@@ -178,6 +181,121 @@ foreach ( array_keys( $nodes ) as $id ) {
 		$checks++;
 	}
 }
+
+// Check the actual single-statement fenced traversal, not merely a
+// separate journal preflight. All checkpoints in this fixture are
+// synthetic, deliberately not issued by a production validator.
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
+Journal::initialize( $db );
+$commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$commit();
+$now = time();
+$contract = hash( 'sha256', 'fixture-only fenced traversal contract' );
+$guarded = static fn ( string $method, int $id = 10, string $direction = 'up',
+	?string $hash = null, ?int $clock = null ): array =>
+	GraphTraversal::$method( $db, $id, $direction, 100000, $hash ?? $contract, $clock ?? $now );
+$assertClosed = static function ( string $label ) use ( $guarded ): void {
+	foreach ( [ 'direct', 'walk' ] as $method ) {
+		$result = $guarded( $method );
+		same( 'unavailable', $result['status'], "$label ($method)" );
+		same( false, $result['authoritative'], 'No accidental authority' );
+		check( !isset( $result['nodes'] ) && !isset( $result['direct'] ) && !isset( $result['selected_paths'] ),
+			'Closed gate returns no graph payload' );
+	}
+};
+$assertOpen = static function ( string $label ) use ( $guarded, $direct, $walk ): void {
+	foreach ( [ 'direct' => $direct, 'walk' => $walk ] as $method => $unguarded ) {
+		$result = $guarded( $method );
+		same( true, $result['fence_matched'], "$label ($method)" );
+		unset( $result['fence_matched'] );
+		same( $unguarded( 10 ), $result, 'Same graph result when experimental fence is open' );
+	}
+};
+$publish = static function () use ( $db, $commit, $contract, $now ): void {
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $contract, $now + 600, $now ), 'Fixture-only publication' );
+	$commit();
+};
+$assertClosed( 'No checkpoint' );
+$commit();
+$publish();
+$assertOpen( 'Matching checkpoint' );
+foreach ( array_keys( $nodes ) as $id ) {
+	foreach ( [ 'up', 'down' ] as $direction ) {
+		foreach ( [ 'direct' => $direct, 'walk' => $walk ] as $method => $unguarded ) {
+			$actual = $guarded( $method, $id, $direction );
+			same( true, $actual['fence_matched'], 'Open gate on every staged node' );
+			unset( $actual['fence_matched'] );
+			same( $unguarded( $id, $direction ), $actual, 'Fenced and unfenced traversal identical' );
+		}
+	}
+}
+foreach ( [ 'direct', 'walk' ] as $method ) {
+	same( 'unavailable', $guarded( $method, 10, 'up', hash( 'sha256', 'wrong contract' ) )['status'],
+		'Changed contract closes gate' );
+	same( 'unavailable', $guarded( $method, 10, 'up', null, $now + 600 )['status'], 'Expired fence closes gate' );
+	same( 'unavailable', $guarded( $method, 999 )['status'], 'Absent subject never becomes authoritative empty' );
+	$isolated = $guarded( $method, 23 );
+	same( true, $isolated['fence_matched'], 'Known isolated source is distinct from closed gate' );
+	same( [ 1 => [], 2 => [], 3 => [], 4 => [] ], $isolated['direct'], 'Actual empty fixture result' );
+}
+$commit();
+$entry = [ 'namespace' => NS_MAIN, 'title' => 'Node_10', 'page' => 10 ];
+$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+Journal::record( $db, [ $entry ] );
+$assertClosed( 'Writer sees its own dirty token' );
+$db->cancelAtomic( __METHOD__ );
+$commit();
+$assertOpen( 'Rolled-back token' );
+$commit();
+$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $entry ] ), IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$assertClosed( 'Committed dirty token' );
+$pending = Journal::pending( $db );
+$db->doAtomicSection( __METHOD__, static function () use ( $db, $pending ): void {
+	check( Journal::acknowledge( $db, $pending[0] ), 'Fixture-only acknowledgement' );
+}, IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$assertClosed( 'Empty queue without new checkpoint' );
+$commit();
+$publish();
+$assertOpen( 'Fixture revalidation' );
+$commit();
+
+if ( $db->getType() === 'mysql' ) {
+	// Real page mutation and trigger in a second MariaDB connection.
+	// An old RR snapshot may still see the internally consistent old
+	// fence; only a fresh snapshot is eligible for a future runtime caller.
+	require __DIR__ . '/argumentGraphSqlComplement.php';
+	$db->insert( 'page', [
+		'page_id' => 10, 'page_namespace' => NS_MAIN, 'page_title' => 'Node_10',
+		'page_random' => 0.1, 'page_touched' => '20010101000000', 'page_latest' => 10,
+		'page_len' => 10, 'page_content_model' => 'wikitext',
+	], __METHOD__ );
+	$commit();
+	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	$writer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$writer->begin_transaction();
+	$writer->query( "UPDATE page SET page_touched='20010102000000' WHERE page_id=10" );
+	$assertOpen( 'Uncommitted source mutation invisible in reader snapshot' );
+	$commit();
+	$writer->rollback();
+	$assertOpen( 'Independent source rollback' );
+	$commit();
+	$db->query( 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ', __METHOD__ );
+	$commit();
+	$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	$assertOpen( 'Explicit old snapshot initially clean' );
+	$writer->query( "UPDATE page SET page_touched='20010103000000' WHERE page_id=10" );
+	$assertOpen( 'Existing RR snapshot remains old but internally consistent' );
+	$db->endAtomic( __METHOD__ );
+	$commit();
+	$assertClosed( 'Fresh snapshot sees committed source mutation' );
+	$commit();
+	$writer->close();
+}
+echo "OK: {$db->getType()} one-statement gated direct and recursive traversal, expiry, contract, dirty queue, rollback and snapshot boundaries\n";
 
 // Broken state and wrong role fail closed, not a shorter plausible graph.
 $addEdge( 23, 999, 3 );
