@@ -82,7 +82,7 @@ assessment_messages = sorted(key for key in expected if key.startswith('wk-asses
 assert modules['ext.wikidebates.assessment.launch']['messages'] == assessment_messages
 assert modules['ext.wikidebates.common.i18n']['messages'] == [key for key in expected if not key.startswith(('wk-summary-', 'wk-assessment-'))]
 assert modules['ext.wikidebates.features.editForm']['messages'] == [key for key in expected if key.startswith('wk-summary-')]
-for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm']:
+for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm', 'ext.wikidebates.assessment.launch']:
 	assert modules[name]['class'] == 'MediaWiki\\Extension\\Wikidebates\\I18nModule', name
 for language in ['en', 'fr']:
 	assert modules['ext.wikidebates.i18n.' + language]['messages'] == expected, 'Legacy module must remain complete'
