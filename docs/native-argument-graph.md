@@ -1363,3 +1363,52 @@ caches. Real permission/configuration/capture equivalence, recovery
 from immutable content changes, and a final native write fence remain
 necessary before a graph may authorize an edit. No new schema,
 installation, runtime reader, worker, cycle guard or deployment.
+
+
+## Actual capture metadata comparison (experimental contract)
+
+Run 47677180319 failed in the combined-audit test with a missing
+RelationRows import, after the earlier fresh-projection and traversal
+fixtures. Correct the missing import; the other combined-audit
+assertions still require a complete passing run.
+
+Before any initial checkpoint, presence of the journal tables and
+matching staged rows alone cannot establish that the database is
+running the capture implementation we tested. Extract the existing
+five complement and sixteen quarantine SQL trigger definitions into
+GraphSqlCapture, without changing their intended SQL behavior.
+The older centralized generation variant remains a benchmark mode.
+Disposable installers use the shared definitions and check every
+CREATE result; no production installer or trigger registration.
+
+GraphSqlCapture::inspect compares actual MariaDB information_schema
+metadata with the expected decentralized capture definitions:
+name, table, event, AFTER timing, ROW orientation and complete
+body (only surrounding whitespace and CRLF normalized). It also
+checks InnoDB for the covered tables and all three graph tables,
+rejects other visible triggers on those tables, and reports a
+digest of observed metadata including execution order, definer,
+SQL mode, character sets/collations, server version and selected
+database. No raw body, definer or database name is emitted. A digest
+change is evidence requiring investigation, not a certificate.
+This check deliberately accepts only the existing unprefixed
+same-database table mapping and MariaDB; it does not guess aliases
+or rename/qualify trigger targets.
+
+AuditArgumentGraph --verify-capture-contract exposes that read-only
+diagnostic as a standalone maintenance mode. It neither creates
+tables/triggers nor acknowledges tokens. Missing metadata (including
+insufficient privilege) cannot count as a matching expected trigger.
+A match does NOT prove that other triggers are all visible, execution
+context is approved, privileges and storage schema are adequate,
+all inputs are covered, or DDL and configuration remain unchanged.
+Actual metadata must eventually be bound to the reviewed deployment,
+permission/parser contract and final publication boundary.
+
+The existing bilingual disposable quarantine test checks absent,
+partial and complete installation, a dropped trigger, an ineffective
+body under the same name/timing, an additional trigger on a covered
+table, and restoration, before exercising actual transactional
+quarantine and ordinary saves. The metadata digest must change for
+the wrong body, and capture_certified always remains false. No
+fourth table, new runtime parameter, production DDL or #310 change.

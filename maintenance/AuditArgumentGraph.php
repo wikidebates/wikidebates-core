@@ -4,6 +4,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -19,6 +20,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'fresh-projection', 'Always use private projection instead of ParserCache. Explicit --limit required (<= 500 for inventory, <= 100000 for --verify-stored). Does not bypass immutable-content caches or certify coverage.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
+		$this->addOption( 'verify-capture-contract', 'Read-only comparison with the unprefixed experimental MariaDB trigger definitions; never certifies capture.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
@@ -34,6 +36,18 @@ class AuditArgumentGraph extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$db = GraphStore::database();
+		if ( $this->hasOption( 'verify-capture-contract' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'pending', 'pending-limit',
+				'after', 'through', 'limit', 'verify-stored', 'literal-evidence', 'verify-model-contract' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--verify-capture-contract cannot be combined with --' . $conflict );
+				}
+			}
+			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-capture-contract' ] +
+				GraphSqlCapture::inspect( $db ) );
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			return;
+		}
 		$literal = $this->hasOption( 'literal-evidence' );
 		if ( $literal && !$this->hasOption( 'verify-stored' ) ) {
 			$this->fatalError( '--literal-evidence requires --verify-stored.' );

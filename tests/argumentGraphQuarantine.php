@@ -18,6 +18,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -78,7 +79,22 @@ foreach ( [ $child, $source, $plain ] as $revision ) {
 }
 $run = static fn (): array => GraphStoredAudit::run( $language, 100000, 2 );
 same( 'observations-match', $run()['status'], 'Clean staged fixture' );
+$inspectCapture = static function () use ( $db, $commit ): array {
+	$commit();
+	$result = GraphSqlCapture::inspect( $db );
+	$commit();
+	same( false, $result['capture_certified'], 'Metadata is never capture certification' );
+	return $result;
+};
+$absent = $inspectCapture();
+same( 'metadata-different', $absent['status'], 'Uninstalled capture cannot match' );
+same( 21, $absent['expected_triggers'], 'Five complement and sixteen quarantine triggers' );
+same( 21, count( $absent['missing_triggers'] ), 'Every absent trigger identified' );
+same( [], $absent['missing_or_non_innodb_tables'], 'Disposable graph and covered core tables use InnoDB' );
 installGraphSqlComplement( $testSocket, $testDatabase, true );
+$partial = $inspectCapture();
+same( 5, $partial['matched_triggers'], 'Original five trigger bodies match exactly' );
+same( 16, count( $partial['missing_triggers'] ), 'Exceptional capture not yet installed' );
 $conn = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $observer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $sourceId = $source->getId();
@@ -117,6 +133,42 @@ check( Journal::matchesFence( $db, $contract, time() ), 'NEGATIVE CONTROL: old e
 $commit();
 $conn->query( $restoreSlot );
 installGraphSqlQuarantine( $testSocket, $testDatabase );
+$complete = $inspectCapture();
+same( 'metadata-match', $complete['status'], 'Complete experimental definitions match actual MariaDB metadata' );
+same( 21, $complete['matched_triggers'], 'All expected bodies, timings and tables observed' );
+same( $complete, $inspectCapture(), 'Repeat metadata observation stable' );
+
+// Same trigger name and timing but ineffective body is not enough.
+// Use a trigger with no other trigger on the same event to preserve
+// ordering when recreating the original in this disposable fixture.
+$name = 'wd_graph_lab_page_insert';
+check( $conn->query( "DROP TRIGGER $name" ) === true, 'Remove one expected trigger' );
+$missing = $inspectCapture();
+same( [ $name ], $missing['missing_triggers'], 'Dropped trigger identified' );
+check( $conn->query( "CREATE TRIGGER $name AFTER INSERT ON page FOR EACH ROW BEGIN SET @wd_capture_fixture=1; END" ) === true,
+	'Install deliberately wrong body under expected name' );
+$wrong = $inspectCapture();
+same( 'metadata-different', $wrong['status'], 'Name match alone insufficient' );
+same( [ $name ], $wrong['different_triggers'], 'Altered body detected' );
+same( [], $wrong['missing_triggers'], 'Changed trigger is present' );
+check( $wrong['metadata_sha256'] !== $complete['metadata_sha256'], 'Metadata digest detects changed body' );
+check( $conn->query( "DROP TRIGGER $name" ) === true, 'Remove wrong body' );
+check( $conn->query( GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] ) ) === true,
+	'Restore exact experimental definition' );
+same( 'metadata-match', $inspectCapture()['status'], 'Restored exact body matches' );
+check( $conn->query( 'CREATE TRIGGER wd_capture_fixture_extra AFTER INSERT ON page FOR EACH ROW SET @wd_capture_fixture=2' ) === true,
+	'Add unrelated visible trigger to covered table' );
+$extra = $inspectCapture();
+same( 'metadata-different', $extra['status'], 'Unknown trigger cannot be silently ignored' );
+same( 1, $extra['unexpected_visible_triggers'], 'Additional trigger counted' );
+check( $conn->query( 'DROP TRIGGER wd_capture_fixture_extra' ) === true, 'Remove extra trigger' );
+$restored = $inspectCapture();
+same( 'metadata-match', $restored['status'], 'Expected definitions restored' );
+echo json_encode( [
+	'experiment' => 'capture-metadata', 'language' => $language,
+	'expected' => $restored['expected_triggers'], 'matched' => $restored['matched_triggers'],
+	'capture_certified' => false,
+], JSON_THROW_ON_ERROR ) . "\n";
 
 // Verify transactional visibility and rollback of the new global veto.
 $conn->begin_transaction();
