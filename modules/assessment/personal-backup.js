@@ -58,6 +58,9 @@ function attach(panel,definition,session,m,scope){
     const fileLabel=el('label');fileLabel.append(el('span',m.file),file);
     const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const save=el('button',m.savefile),restore=el('button',m.restorefile);save.type=restore.type='button';
+    if(panel.classList?.contains('wk-assessment-hosted')){
+        for(const control of [save,restore])control.classList.add('cdx-button','cdx-button--size-large');
+    }
     details.append(passLabel,save,fileLabel,restore,status);
     let busy=false,generation=0;
     function working(on){busy=on;save.disabled=restore.disabled=password.disabled=file.disabled=on;if(on)status.textContent=m.working;}

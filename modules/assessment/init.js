@@ -7,10 +7,13 @@ const keys=['local','static','pro','con','justifications','objections','foundati
     'none','little','some','important','very','choose','previous','next','results','back','reset','confirm','progress','argument',
     'weights','points','noWeight','tie','rounding','details','notApplicable','oneSide','revised','personal','personalhelp','password','savefile','file','restorefile','saved','restored','saveerror','replaceanswers','unavailable','working'];
 const player=Object.fromEntries(keys.map(k=>[k,mw.message('wk-assessment-'+k.toLowerCase()).text()]));
-for(const k of ['evaluate','step1','step2','adviceIntro','advice1','advice2','advice3','summary']){
+for(const k of ['evaluate','step1','step2','adviceIntro','advice1','advice2','advice3','advice4','summary','formula']){
     player[k]=mw.message('wk-assessment-hosted-'+k.toLowerCase()).text();
 }
 player.banner=(side,pos,total)=>mw.message('wk-assessment-hosted-banner',side,pos,total).text();
+player.hostedDetails=mw.message('wk-assessment-hosted-details').text();
+player.sideHeading=side=>mw.message('wk-assessment-hosted-side',side).text();
+player.pointCount=weight=>mw.message('wk-assessment-hosted-pointcount',weight).text();
 const m=Object.fromEntries(['start','resume','notice','unavailable','prompt'].map(k=>[k,mw.message('wk-assessment-debate-'+k).text()]));
 m.title=mw.message('wk-assessment-hosted-title').text();m.error=mw.message('wk-assessment-hosted-error').text();
 const reading=Object.fromEntries(['loading','error','retry','open','cachemiss','cacheunavailable'].map(k=>[k,mw.message('wk-assessment-reading-'+k).text()]));

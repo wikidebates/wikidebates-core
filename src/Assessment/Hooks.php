@@ -2,6 +2,7 @@
 namespace MediaWiki\Extension\Wikidebates\Assessment;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Config\Config;
 
 final class Hooks {
     /** Fail closed; only explicitly named pilot debates, never all pages. */
@@ -14,12 +15,27 @@ final class Hooks {
         }
         return in_array( $dbKey, $titles, true );
     }
+    /**
+     * Restore only an explicitly scoped legacy pilot during the migration.
+     * An explicit Core setting always wins, including false and an empty list.
+     * Never inherit the historic null-list (global activation) convention.
+     */
+    public static function configuredPilotAllows( Config $config, string $dbKey ): bool {
+        $enabled = $config->get( 'WikidebatesDebateAssessmentEnabled' );
+        $titles = $config->get( 'WikidebatesDebateAssessmentPilotTitles' );
+        if ( $enabled !== null || $titles !== [] ) {
+            return $enabled === true && self::pilotAllows( $dbKey, $titles );
+        }
+        return $config->has( 'WikidebatesExercisesDebateAssessmentEnabled' ) &&
+            $config->has( 'WikidebatesExercisesDebateAssessmentPilotTitles' ) &&
+            $config->get( 'WikidebatesExercisesDebateAssessmentEnabled' ) === true &&
+            self::pilotAllows( $dbKey, $config->get( 'WikidebatesExercisesDebateAssessmentPilotTitles' ) );
+    }
     public static function onBeforePageDisplay( $out, $skin ): void {
         $config = MediaWikiServices::getInstance()->getMainConfig();
         $title = $out->getTitle();
-        if ( !$config->get( 'WikidebatesDebateAssessmentEnabled' ) || !$title ||
-            $title->getNamespace() !== NS_MAIN ||
-            !self::pilotAllows( $title->getDBkey(), $config->get( 'WikidebatesDebateAssessmentPilotTitles' ) ) ||
+        if ( !$title || $title->getNamespace() !== NS_MAIN ||
+            !self::configuredPilotAllows( $config, $title->getDBkey() ) ||
             !in_array( $skin->getSkinName(), [ 'vector', 'vector-2022', 'minerva', 'minervaneue', 'minervaNeue' ], true ) ) {
             return;
         }

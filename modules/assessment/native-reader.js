@@ -34,7 +34,7 @@ function createReader(mw,doc,m){
             if(!valid())return;
             target.removeAttribute('aria-busy');status.setAttribute('role','alert');
             status.textContent=error.message==='cache-miss'?m.cachemiss:error.message==='cache-api-unavailable'?m.cacheunavailable:m.error;
-            const again=el('button',m.retry);again.type='button';
+            const again=el('button',m.retry);again.type='button';again.classList.add('cdx-button','cdx-button--size-large');
             again.addEventListener('click',()=>display(target,page,parents,onReady,true));
             target.replaceChildren(status,again,linkFor(page));
         });

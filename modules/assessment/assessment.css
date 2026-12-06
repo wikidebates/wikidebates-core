@@ -2,13 +2,14 @@
 .wde-assessment label { display: block; font-weight: bold; }
 .wde-assessment details { margin-block: .65em; }
 .wde-assessment meter { width: 100%; max-width: 24em; display: block; height: 1em; }
-.wde-assessment [tabindex="-1"]:focus { outline: 2px solid currentColor; outline-offset: 3px; }
+.wde-assessment:not(.wk-assessment-hosted) [tabindex="-1"]:focus,
+.wk-assessment-hosted [tabindex="-1"]:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 .wde-personal-backup { margin-block: 1em; padding: .75em; border: 1px solid var(--border-color-base, #a2a9b1); }
 .wde-personal-backup label { display: block; margin-block: .5em; }
 .wde-personal-backup input { display: block; max-width: 100%; box-sizing: border-box; font: inherit; }
 
 .wde-debate-launch { margin-block: 1em; padding: 1em; border: 1px solid var(--border-color-base, #a2a9b1); border-radius: .5em; }
-.wde-debate-launch > button { font: inherit; min-height: 44px; padding: .5em; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .25em; }
-.wde-debate-launch > button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.wde-debate-launch > button:not(.cdx-button) { font: inherit; min-height: 44px; padding: .5em; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .25em; }
+.wde-debate-launch > button:not(.cdx-button):focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
 .wde-debate-launch [hidden] { display: none !important; }

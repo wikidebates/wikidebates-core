@@ -9,7 +9,20 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const revisions=new Map();
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
-    const button=(label,fn)=>{const b=el('button',label);b.type='button';b.addEventListener('click',fn);return b;};
+    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',fn);return b;};
+    // Only the historical triple-apostrophe emphasis convention is recognized.
+    // Everything else (including any HTML-like text) remains a literal text node.
+    function emphasis(tag,message){
+        const node=el(tag);
+        const parts=String(message||'').split("'''");
+        if(parts.length%2===0){node.textContent=String(message||'');return node;}
+        parts.forEach((part,i)=>{if(part)node.append(i%2?el('strong',part):d.createTextNode(part));});
+        return node;
+    }
+    function sideClass(node,side){
+        node.classList.add('wk-icon-before','wk-icon-argument','is-'+side);
+        return node;
+    }
     const labelSelect=(label,choices,value,onChange)=>{
         const row=el('div'),caption=el('label',label),select=el('select');
         do{select.id=prefix+'field-'+(++labelSerial);}while(d.getElementById(select.id));
@@ -24,15 +37,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const row=el('fieldset'),legend=el('legend',label),group=el('div');
         group.className='wk-assessment-choices';row.append(legend,group);
         const buttons=choices.map(([v,l])=>{
-            const b=button(l,()=>onChange(String(v)));b.className='wk-assessment-choice';
+            const b=button(l,()=>onChange(String(v)));
+            b.classList.add('wk-assessment-choice','cdx-button--action-progressive');
             group.append(b);return [v,b];
         });
         function setValue(value){
             buttons.forEach(([v,b])=>{
                 const selected=value!==null&&String(value)===String(v);
                 b.setAttribute('aria-pressed',String(selected));
-                b.classList.toggle('bouton-selectionne',selected);
-                b.classList.toggle('bouton-non-selectionne',!selected);
+                // The native normal/primary variants express the historic inverse selection.
+                b.classList.toggle('cdx-button--weight-primary',!selected);
             });
         }
         setValue(value);
@@ -42,6 +56,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const choice=hosted?buttonChoices:labelSelect;
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
     const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
+    if(hosted){title.className='wk-assessment-debate-title';notice.className='wk-assessment-privacy';progress.className='wk-assessment-progress';}
     progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
     const reset=button(m.reset,()=>{
@@ -76,15 +91,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         });
     }
     function updateProgress(){progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;}
-    const heading=(label,focus)=>{const h=el('h3',label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
+    const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
     function render(focus=false){
         view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
         const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
-            m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false);
-        if(hosted)h.className='wk-assessment-banner';
-        const argumentTitle=el('h4');
+            m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
+        if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';}
+        const argumentTitle=el(hosted?'h2':'h4');
+        if(hosted){sideClass(argumentTitle,a.side);argumentTitle.classList.add('wk-assessment-argument-title');}
         if(hosted&&a.page&&reader&&reader.linkFor){
             const link=reader.linkFor(a.page,a.label);link.setAttribute('data-wk-activity-link','');argumentTitle.append(link);
         }else argumentTitle.textContent=a.label;
@@ -100,11 +116,12 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         const fs=el(hosted?'div':'fieldset');
         if(hosted){
-            fs.append(el('h3',m.evaluate));
+            const evaluate=el('h2',m.evaluate);evaluate.className='wk-assessment-evaluate';fs.append(evaluate);
             if(index===0){
-                const advice=el('div');advice.className='wk-assessment-advice';
+                const advice=el('div');advice.className='wk-assessment-advice boite-info';
                 advice.append(el('p',m.adviceIntro));
-                const list=el('ol');list.append(el('li',m.advice1),el('li',m.advice2));advice.append(list,el('p',m.advice3));
+                const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
+                advice.append(list,emphasis('p',m.advice3),el('p',m.advice4));
                 fs.append(advice);
             }
         }else fs.append(el('legend',m.foundation));
@@ -162,7 +179,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
         view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
-        const h=heading(hosted?m.summary:m.weights,false);
+        const h=heading(hosted?m.summary:m.weights,false,hosted?'h2':'h3');
+        if(hosted)h.className='wk-assessment-summary-title';
         if(hosted){
             body.append(el('p',m.weights));
             if(result.percentages){
@@ -176,7 +194,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(new Set(data.arguments.map(a=>a.side)).size===1)body.append(el('p',m.oneSide));
         for(const side of ['pro','con']){
             const value=result.totals[side],pct=result.percentages;
-            const label=el('p',m[side]+' : '+value+' '+m.points.toLowerCase()+(pct?' ('+pct[side]+' %)':''));
+            const count=hosted?m.pointCount(value):value+' '+m.points.toLowerCase();
+            const label=el('p',m[side]+' : '+count+(pct?' ('+pct[side]+' %)':''));
             if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
             body.append(label);
             if(pct){
@@ -186,21 +205,37 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         if(!result.percentages)body.append(el('p',m.noWeight));
         else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-        body.append(el('p',m.rounding),el('h4',m.details));
+        body.append(el('p',m.rounding),el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
+        if(hosted)body.append(emphasis('p',m.formula));
         const details=(row,i)=>{
             const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
                 (row.importance===null?m.notApplicable:m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]])+
                 '; '+m.points+' : '+row.weight;
-            if(hosted)li.append(button(data.arguments[i].label,()=>{index=i;render(true);}),d.createTextNode(' — '+description));
-            else li.textContent=data.arguments[i].label+' — '+description;
+            if(hosted){
+                li.className='wk-assessment-detail-row';
+                const content=el('div'),action=button(data.arguments[i].label,()=>{index=i;render(true);});
+                action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
+                content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
+                if(row.importance!==null){
+                    content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
+                }
+                const score=el('div');score.className='wk-assessment-detail-points';
+                const marks=el('span');marks.className='wk-assessment-point-marks';marks.setAttribute('aria-hidden','true');
+                for(let n=0;n<row.weight;n++){
+                    const mark=sideClass(el('span'),row.side);mark.classList.add('wk-assessment-point-mark','mw-no-invert');marks.append(mark);
+                }
+                score.append(marks,el('span',m.pointCount(row.weight)));
+                li.append(content,score);
+            }else li.textContent=data.arguments[i].label+' — '+description;
             return li;
         };
         if(hosted){
             for(const side of ['pro','con']){
                 const rows=result.rows.map((row,i)=>({row,i})).filter(x=>x.row.side===side).sort((a,b)=>b.row.weight-a.row.weight);
                 if(!rows.length)continue;
-                const ul=el('ul');rows.forEach(({row,i})=>ul.append(details(row,i)));
-                body.append(el('h4',m[side]),ul);
+                const list=el('ol');list.className='wk-assessment-detail-list';
+                rows.forEach(({row,i})=>list.append(details(row,i)));
+                body.append(sideClass(el('h3',m.sideHeading(m[side].toLowerCase())),side),list);
             }
         }else{
             const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
