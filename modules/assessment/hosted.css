@@ -9,26 +9,59 @@
 .wk-assessment-hosted .wk-assessment-choices > span { display: inline-flex; max-width: 100%; }
 .wk-assessment-hosted button { font: inherit; max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
 .wk-assessment-hosted button.mw-ui-button { margin: 0; min-height: 44px; max-width: 100%; }
-/* MediaWiki UI primary buttons also set colors in :not(:disabled):hover,
-   :focus and :active. Keep the selected pair stable in all those states;
-   do not animate through intermediate foreground/background colors. */
+/* Reproduce the historical public wiki styles (MediaWiki:Common.css,
+   revision 281019) on local, non-submitting HTML buttons rather than
+   reintroducing the Page Forms autoedit widget. Native UI interaction rules
+   must not replace either color pair or interpolate through low contrast. */
 #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button {
+    --wk-assessment-accent: var(--color-progressive, #36c);
+    --wk-assessment-surface: var(--background-color-base, #fff);
     transition: none;
+    box-sizing: border-box;
+    border: 1px solid var(--wk-assessment-accent);
+    background-color: var(--wk-assessment-accent);
+    color: var(--wk-assessment-surface);
+    padding: .546875em 1em;
+    font-weight: bold;
+    cursor: pointer;
 }
 #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
-    border-color: #36c; background: #36c; color: #fff; font-weight: bold;
+    border: 3px solid currentColor;
+    background-color: var(--wk-assessment-surface);
+    color: var(--wk-assessment-accent);
+    padding: calc(.546875em - 2px) calc(1em - 2px);
+}
+#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button:disabled {
+    cursor: default;
 }
 @media (forced-colors: active) {
+    #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button {
+        border-color: ButtonText; background: ButtonFace; color: ButtonText;
+    }
     #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
-        border: 2px solid Highlight; background: Highlight; color: HighlightText;
+        border: 3px solid Highlight; background: Highlight; color: HighlightText;
     }
 }
 .skin-minerva #wk-reading-mode[data-wk-reading-activity] #wk-reading-content { scroll-padding-block-start: 64px; }
 .wk-assessment-hosted button:focus-visible { outline: 3px solid var(--color-progressive,currentColor); outline-offset: 3px; }
 .wk-assessment-hosted button:disabled { opacity: .55; }
 .wk-assessment-hosted [hidden] { display: none !important; }
-.wk-assessment-hosted .wk-assessment-banner { font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em; --wd-icon-size: 24px; }
-.wk-assessment-hosted .wk-assessment-argument-title { --wd-icon-size: 22px; }
+.wk-assessment-hosted .wk-assessment-banner {
+    font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
+    --wd-icon-size: 24px; --wd-arg-icon-size: 24px;
+    --wd-icon-width: 24px; --wd-icon-height: 24px;
+    --wd-icon-top: 50%; --wd-icon-left: 0px; --wd-icon-transform: translateY(-50%);
+    padding-inline-start: calc(24px + .5em);
+    min-height: 24px;
+}
+.wk-assessment-hosted .wk-assessment-argument-title {
+    --wd-icon-size: 22px; --wd-arg-icon-size: 22px;
+    padding-inline-start: calc(22px + .5em);
+}
+.wk-assessment-hosted h3.wk-icon-argument {
+    --wd-arg-icon-size: 19px;
+    padding-inline-start: calc(19px + .5em);
+}
 .wk-assessment-hosted .wk-assessment-evaluate { margin-block-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-advice { box-sizing: border-box; padding: .75em; margin-block: .75em 1em; }
 .wk-assessment-hosted .wk-assessment-advice p:last-child { margin-block-end: 0; }
@@ -45,7 +78,12 @@
 .wk-assessment-hosted .wk-assessment-detail-row { border-bottom: 1px solid var(--border-color-subtle,#eaecf0); padding-block: .5em; }
 .wk-assessment-hosted .wk-assessment-detail-points { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-block-start: .25em; font-weight: bold; }
 .wk-assessment-hosted .wk-assessment-point-marks { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 2px; }
-.wk-assessment-hosted .wk-assessment-point-mark { display: inline-block; position: relative; width: 20px; height: 20px; padding: 0; --wd-icon-size: 20px; --wd-icon-gap: 0px; }
+.wk-assessment-hosted .wk-assessment-point-mark {
+    display: inline-block; position: relative; width: 20px; height: 20px; padding: 0;
+    --wd-icon-size: 20px; --wd-arg-icon-size: 20px; --wd-icon-gap: 0px;
+    --wd-arg-icon-left: 0px; --wd-icon-left: 0px; --wd-icon-top: 0px;
+    --wd-icon-transform: none;
+}
 .wk-assessment-hosted .wk-assessment-point-mark.is-pro { color: #02a68f; }
 .wk-assessment-hosted .wk-assessment-point-mark.is-con { color: #d92343; }
 .wk-assessment-hosted .wk-assessment-review-link { border: 0; padding: 0; min-height: 44px; background: transparent; color: var(--color-progressive,#36c); text-align: start; cursor: pointer; }
