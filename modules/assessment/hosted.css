@@ -8,12 +8,20 @@
 .wk-assessment-hosted .wde-assessment-actions { display: flex; flex-wrap: wrap; gap: .5em; }
 .wk-assessment-hosted .wk-assessment-choices > span { display: inline-flex; max-width: 100%; }
 .wk-assessment-hosted button { font: inherit; max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
-.wk-assessment-hosted .mw-ui-button { margin: 0; }
-/* Native MediaWiki buttons (the historical Page Forms visual language), with a
-   stable high-contrast selected state even under night-mode token changes. */
-.wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"] { border-color: #36c; background: #36c; color: #fff; font-weight: bold; }
+.wk-assessment-hosted button.mw-ui-button { margin: 0; min-height: 44px; max-width: 100%; }
+/* MediaWiki UI primary buttons also set colors in :not(:disabled):hover,
+   :focus and :active. Keep the selected pair stable in all those states;
+   do not animate through intermediate foreground/background colors. */
+#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button {
+    transition: none;
+}
+#wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
+    border-color: #36c; background: #36c; color: #fff; font-weight: bold;
+}
 @media (forced-colors: active) {
-    .wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"] { border: 2px solid Highlight; background: Highlight; color: HighlightText; }
+    #wk-reading-mode .wk-assessment-hosted button.wk-assessment-choice.mw-ui-button[aria-pressed="true"] {
+        border: 2px solid Highlight; background: Highlight; color: HighlightText;
+    }
 }
 .skin-minerva #wk-reading-mode[data-wk-reading-activity] #wk-reading-content { scroll-padding-block-start: 64px; }
 .wk-assessment-hosted button:focus-visible { outline: 3px solid var(--color-progressive,currentColor); outline-offset: 3px; }
