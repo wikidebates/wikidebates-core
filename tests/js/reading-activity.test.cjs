@@ -59,3 +59,38 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		assert.equal( WK.wkReadingRenderActivityFragment( D.body, '<p>Forbidden</p>' ), false );
 	} );
 }
+
+test( 'Vector activity follows the vertical viewport without setting a horizontal dimension', async ( t ) => {
+	const env = await environment( '<div id="bodyContent"></div>' );
+	t.after( env.close );
+	const { window, run } = env;
+	const D = window.document;
+	let adapter, frame, canceled = false;
+	window.Wikidebates.wkReadingSetAdapter = next => { adapter = next; };
+	window.requestAnimationFrame = callback => { frame = callback; return 42; };
+	window.cancelAnimationFrame = id => { assert.equal( id, 42 ); canceled = true; };
+	run( 'modules/reading/ui.vector.js' );
+	const ui = adapter.ensureUi( { activity: true } );
+	ui.root.style.top = '0px';
+	let containerTop = -180;
+	ui.root.getBoundingClientRect = () => ( { top: containerTop + parseFloat( ui.root.style.top ) } );
+	frame();
+	assert.equal( ui.root.style.top, '180px' );
+	containerTop = -245;
+	window.dispatchEvent( new window.Event( 'scroll' ) );
+	assert.equal( ui.root.style.top, '245px' );
+	containerTop = -30;
+	window.dispatchEvent( new window.Event( 'resize' ) );
+	assert.equal( ui.root.style.top, '30px' );
+	for ( const property of [ 'position', 'width', 'left', 'right', 'maxWidth', 'marginInline' ] ) {
+		assert.equal( ui.root.style[property], '' );
+	}
+	adapter.closeUi();
+	assert.ok( canceled );
+	containerTop = -50;
+	window.dispatchEvent( new window.Event( 'scroll' ) );
+	assert.equal( ui.root.style.top, '30px', 'Closed activity no longer tracks the viewport' );
+	const ordinary = adapter.ensureUi();
+	assert.equal( ordinary.root.style.top, '', 'Ordinary reading is not repositioned' );
+	adapter.closeUi();
+} );
