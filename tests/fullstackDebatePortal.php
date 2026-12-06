@@ -211,6 +211,7 @@ $nativeSource = static fn ( string $topic ): string =>
 fsSave( $nativeName, $nativeSource( $topicA ) );
 fsFlush();
 same( [ 'topic' => $topicA ], $nativeTopic( $nativeName ), 'Native topic persisted with unchanged spelling' );
+$store->clear();
 $stored = $store->getPropertyValues( \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( $nativeName ) ),
 	\SMW\DataItems\Property::newFromUserLabel( $property ) );
 same( [ $topicA ], array_map( static fn ( $item ) => $item->getString(), $stored ), 'Existing SMW topic still written' );
