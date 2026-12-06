@@ -19,7 +19,7 @@ final class GraphStoredAudit {
 	private const TITLE_BUDGET = 50000;
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
-	public static function inspectBatch( array $ids, string $language, int $now ): array {
+	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false ): array {
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -65,6 +65,7 @@ final class GraphStoredAudit {
 		}
 
 		$minimum = null;
+		$literalCounts = [];
 		foreach ( $ids as $id ) {
 			$row = $states[$id] ?? null;
 			if ( !$row ) {
@@ -208,6 +209,12 @@ final class GraphStoredAudit {
 			if ( !$actual || $actual['pageId'] !== $id || $actual['revisionId'] !== (int)$row->wagp_revision ||
 				$actual['touched'] !== (string)$row->wagp_touched || $actual['fingerprint'] !== $row->wagp_fingerprint ) {
 				$mark( $id, 'source-identity-changed' );
+			} elseif ( $literal ) {
+				$status = GraphLiteralEvidence::compareStored( $row, $edges[$id] ?? [], $language );
+				$literalCounts[$status] = ( $literalCounts[$status] ?? 0 ) + 1;
+				if ( in_array( $status, [ 'different', 'source-unavailable' ], true ) ) {
+					$mark( $id, 'literal-' . $status );
+				}
 			}
 		}
 		foreach ( $dependencies as $id => $deps ) {
@@ -268,6 +275,7 @@ final class GraphStoredAudit {
 			'status' => $issues ? 'discrepancies' : 'observations-match',
 			'sources' => count( $ids ), 'edges' => $edgeCount, 'issue_sources' => count( $issues ),
 			'issues' => $counts, 'min_valid_until' => $minimum, 'unique_titles' => count( $titles ),
+			'literal' => $literalCounts,
 		];
 	}
 
@@ -283,7 +291,7 @@ final class GraphStoredAudit {
 	 * This fence is conditional on complete capture, not established here.
 	 */
 	public static function run( string $language, int $limit = 100000, int $batchSize = 100,
-		?callable $progress = null ): array {
+		?callable $progress = null, bool $literal = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 ||
 			$batchSize < 1 || $batchSize > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit bounds' );
@@ -296,6 +304,11 @@ final class GraphStoredAudit {
 			return [ 'status' => 'not-installed', 'coverage_certified' => false ];
 		}
 		$commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$modelContract = $literal ? GraphLiteralEvidence::inspectModels( $language ) : null;
+		if ( $literal && $modelContract['status'] !== 'compatible-models' ) {
+			$commit();
+			return [ 'status' => 'unavailable-models', 'model_contract' => $modelContract, 'coverage_certified' => false ];
+		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$dirtyStart = self::hasPending( $db );
 		$through = (int)$db->newSelectQueryBuilder()->select( 'MAX(wagp_page)' )->from( GraphStore::PAGES )
@@ -304,7 +317,7 @@ final class GraphStoredAudit {
 		$after = 0;
 		$totals = [
 			'sources' => 0, 'edges' => 0, 'issue_sources' => 0, 'issues' => [],
-			'min_valid_until' => null, 'title_lookups' => 0,
+			'min_valid_until' => null, 'title_lookups' => 0, 'literal' => [],
 		];
 		while ( $after < $through && $totals['sources'] < $limit ) {
 			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
@@ -316,12 +329,15 @@ final class GraphStoredAudit {
 				$commit();
 				break;
 			}
-			$result = self::inspectBatch( $ids, $language, MWTimestamp::time() );
+			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal );
 			$after = end( $ids );
 			foreach ( [ 'sources', 'edges', 'issue_sources' ] as $key ) {
 				$totals[$key] += $result[$key];
 			}
 			$totals['title_lookups'] += $result['unique_titles'];
+			foreach ( $result['literal'] ?? [] as $reason => $count ) {
+				$totals['literal'][$reason] = ( $totals['literal'][$reason] ?? 0 ) + $count;
+			}
 			foreach ( $result['issues'] as $reason => $count ) {
 				$totals['issues'][$reason] = ( $totals['issues'][$reason] ?? 0 ) + $count;
 			}
@@ -338,6 +354,7 @@ final class GraphStoredAudit {
 		$structural = GraphCoverage::inspect( $db, $language, $now );
 		$endEpoch = GraphChangeJournal::epoch( $db );
 		$dirtyEnd = self::hasPending( $db );
+		$modelStable = !$literal || GraphLiteralEvidence::inspectModels( $language ) === $modelContract;
 		$commit();
 		$complete = $after >= $through;
 		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd;
@@ -348,6 +365,7 @@ final class GraphStoredAudit {
 		$status = match ( true ) {
 			!$complete => 'incomplete-scan',
 			!$stable => 'journal-not-stable',
+			!$modelStable => 'model-contract-changed',
 			$totals['issue_sources'] > 0 || $structuralGaps || $expired => 'discrepancies',
 			default => 'observations-match',
 		};
@@ -362,6 +380,7 @@ final class GraphStoredAudit {
 				'orphan_edge' => $structural['orphan_edge'] !== null,
 			],
 			'expired_during_scan' => $expired,
+			'literal_enabled' => $literal, 'model_contract_stable' => $modelStable,
 			'coverage_certified' => false,
 		] + $totals;
 	}

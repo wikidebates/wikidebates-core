@@ -5,6 +5,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 
@@ -17,6 +18,8 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addDescription( 'Inspect cached argument graph candidates (read-only by default; never certifies global coverage).' );
 		$this->addOption( 'parse-missing', 'Opt into a private projection parse if cache-only capture fails; requires explicit --limit <= 500. Other parser hooks may run.' );
 		$this->addOption( 'write', 'Explicitly reconcile already installed experimental graph tables.' );
+		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
+		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
 		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
 		$this->addOption( 'pending-limit', 'Maximum journal identities in a targeted batch (default 100).', false, true );
@@ -30,6 +33,21 @@ class AuditArgumentGraph extends Maintenance {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$db = GraphStore::database();
+		$literal = $this->hasOption( 'literal-evidence' );
+		if ( $literal && !$this->hasOption( 'verify-stored' ) ) {
+			$this->fatalError( '--literal-evidence requires --verify-stored.' );
+		}
+		if ( $this->hasOption( 'verify-model-contract' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through', 'limit', 'verify-stored' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--verify-model-contract cannot be combined with --' . $conflict );
+				}
+			}
+			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-model-contract' ] +
+				GraphLiteralEvidence::inspectModels( $language ) );
+			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			return;
+		}
 		if ( $this->hasOption( 'verify-stored' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'pending', 'pending-limit', 'after', 'through' ] as $conflict ) {
 				if ( $this->hasOption( $conflict ) ) {
@@ -49,7 +67,7 @@ class AuditArgumentGraph extends Maintenance {
 				if ( $pause > 0 ) {
 					usleep( $pause * 1000 );
 				}
-			} );
+			}, $literal );
 			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-stored', 'language' => $language ] + $result );
 			return;
 		}

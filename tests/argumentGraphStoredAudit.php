@@ -14,6 +14,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -57,14 +58,31 @@ $cold = static function ( int $id ) use ( $services, $commit ): void {
 	$commit();
 };
 $template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
-$templateRevision = $save( $template, '{{#argument:render|lang=' . $language . '|justifications={{{fixture|}}}}}' );
+$wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
+	$body . '</includeonly>';
+$argumentModel = $wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' );
+$templateRevision = $save( $template, $argumentModel );
+$debate = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+$pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+$con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
+$debateModel = $wrap( '{{#debate:render|pro-arguments={{{' . $pro . '|}}}|con-arguments={{{' . $con . '|}}}}}' );
+$save( $debate, $debateModel );
+$childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '|}}}⟬{{{' .
+	$config['childWarningsParam'] . '|}}}⟭' );
+foreach ( $config['types'] as $type ) {
+	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$models = GraphLiteralEvidence::inspectModels( $language );
+same( 'compatible-models', $models['status'], 'Six current public models verified by structure' );
+same( 6, count( $models['models'] ), 'Every actual relation model checked' );
+$commit();
 $target = Title::newFromText( 'WD stored audit child' );
 $child = $save( $target, '{{' . $config['argumentTemplate'] . '}}' );
 $alias = Title::newFromText( 'WD stored audit alias' );
 $aliasRevision = $save( $alias, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
 $missing = Title::newFromText( 'WD stored audit missing' );
 $parent = Title::newFromText( 'WD stored audit parent' );
-$parentSource = '{{' . $config['argumentTemplate'] . '|fixture=' .
+$parentSource = '{{' . $config['argumentTemplate'] . '|justifications=' .
 	$target->getPrefixedText() . '⟬Direct⟬⟭' . $alias->getPrefixedText() . '⟬Redirect⟬⟭' .
 	$missing->getPrefixedText() . '⟬Red link⟬⟭}}';
 $parentRevision = $save( $parent, $parentSource );
@@ -94,6 +112,13 @@ same( 3, $initial['sources'], 'Every staged argument and plain page examined' );
 same( 3, $initial['edges'], 'Direct, redirect and red-link occurrences checked' );
 same( 0, $initial['issue_sources'], 'No discrepancy in initial fixture' );
 same( 'incomplete-scan', $run( 1 )['status'], 'Bounded partial scan cannot report success' );
+$runLiteral = static fn ( ?callable $progress = null ): array =>
+	GraphStoredAudit::run( $language, 100000, 2, $progress, true );
+$literal = $runLiteral();
+same( 'observations-match', $literal['status'], 'Actual models and native rows agree with literal witness' );
+same( 2, $literal['literal']['agrees'], 'Both argumentative sources agree' );
+same( 1, $literal['literal']['nonliteral-or-unknown'], 'Ordinary page remains outside literal witness' );
+same( false, $literal['coverage_certified'], 'Independent comparison still not a coverage proof' );
 
 $batch = static function ( int $id ) use ( $language, $commit ): array {
 	$result = GraphStoredAudit::inspectBatch( [ $id ], $language, time() );
@@ -115,6 +140,27 @@ $expectIssue = static function ( int $id, string $reason ) use ( $batch ): void 
 	same( 1, $report['issues'][$reason] ?? 0, 'Expected stored issue: ' . $reason );
 };
 $original = $state( $parentId );
+// Removing a final relation and recomputing the hash can defeat an
+// identity/digest-only check. The independent literal witness detects it.
+$allRows = [];
+foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $parentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+	->caller( __METHOD__ )->fetchResultSet() as $row ) {
+	$allRows[] = GraphStore::edgeFromRow( $row );
+}
+$commit();
+$lastRow = array_pop( $allRows );
+$db->delete( GraphStore::EDGES, [
+	'wage_parent' => $parentId, 'wage_type' => $lastRow['wage_type'], 'wage_position' => $lastRow['wage_position'],
+], __METHOD__ );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => GraphStore::edgeHash( $allRows ) ], [ 'wagp_page' => $parentId ] );
+$clean();
+$literal = $runLiteral();
+same( 'discrepancies', $literal['status'], 'Literal audit detects plausible incomplete graph' );
+same( 1, $literal['issues']['literal-different'], 'Missing last occurrence detected independently of digest' );
+$db->insert( GraphStore::EDGES, [ 'wage_parent' => $parentId ] + $lastRow, __METHOD__ );
+$update( GraphStore::PAGES, [ 'wagp_edges_hash' => $original['wagp_edges_hash'] ], [ 'wagp_page' => $parentId ] );
+same( 'observations-match', $runLiteral()['status'], 'Restored exact rows agree' );
 $update( GraphStore::PAGES, [ 'wagp_fingerprint' => str_repeat( 'a', 64 ) ], [ 'wagp_page' => $parentId ] );
 $expectIssue( $parentId, 'source-identity-changed' );
 $update( GraphStore::PAGES, [ 'wagp_fingerprint' => $original['wagp_fingerprint'] ], [ 'wagp_page' => $parentId ] );
@@ -174,7 +220,7 @@ $stage( $parentId );
 $clean();
 
 // A literal nonargument endpoint is not yet a certified resolved absence.
-$unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|fixture=' .
+$unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|justifications=' .
 	$plain->getPrefixedText() . '⟬Unknown kind⟬⟭}}' );
 $stage( $parentId );
 $expectIssue( $parentId, 'unresolved-target-kind' );
@@ -217,4 +263,15 @@ $clean();
 same( false, Journal::matchesFence( $db, hash( 'sha256', 'synthetic' ), time() ),
 	'Read-only stored audit never publishes a checkpoint' );
 $commit();
-echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry and journal stability\n";
+// A definition can change without directly editing any argument source.
+// Even a documentation-only change during the audit invalidates the
+// observed model identity. A changed relation field is refused outright.
+$changed = $runLiteral( static function ( array $report ) use ( $save, $template, $argumentModel ): void {
+	if ( $report['sources'] === 2 ) {
+		$save( $template, str_replace( 'Fixture documentation', 'Updated documentation', $argumentModel ) );
+	}
+} );
+same( 'model-contract-changed', $changed['status'], 'Model identity changed during literal audit' );
+$save( $template, str_replace( 'justifications={{{justifications|}}}', 'justifications={{{other|}}}', $argumentModel ) );
+same( 'unavailable-models', $runLiteral()['status'], 'Different current relation forwarding blocks literal audit' );
+echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability and literal model witness\n";

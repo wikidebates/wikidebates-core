@@ -707,3 +707,55 @@ stores, parser functions that consult non-template inputs, semantic
 queries, time-based data, extensions and authorization changes remain
 outside any claim of complete capture. In particular the trial is not
 a recommendation to install sixteen additional triggers on production.
+
+
+## Reviewed real relation-model contract (2026-12-06)
+
+The operator's targeted input audit (121 names, 96 current public
+wikitext sources, 25 still missing on en) contained the expected old
+identities/hashes from the preceding export; the reported current source
+bytes matched their SHA-256 digests. Seventeen existing
+sources had a changed revision (16 fr, 1 en), but all twelve relation
+model definitions (six per wiki) remained byte-identical. Their
+transcluded bodies are direct native argument/debate parameter
+forwarders and three-field page/label/warnings serializers. No #ask,
+#if or other dynamic function occurs in those transcluded bodies.
+Other observed templates mainly serialize bibliography, quotations and
+related material; main-namespace dependencies and arbitrary content
+can still have other effects. The previous export's literal and native
+observations agreed on ordered (role, position, normalized target)
+for all 25,466 pages with both observations (17,638 fr and 7,828 en).
+This evidence is historical and not an atomic current inventory.
+
+GraphLiteralEvidence recognizes the reviewed structural shape without
+hard-coding site revision IDs or whole-source hashes. The explicit
+--verify-model-contract mode works without graph tables and checks
+current primary public definitions, rejecting unknown/redirected models,
+changed relation forwarding, dynamic output, duplicate keys and
+potentially ambiguous inclusion boundaries. Documentation-only changes
+within the recognized shape are allowed. --verify-stored
+--literal-evidence independently compares recognized literal relation
+lists with actual stored typed rows, in addition to the existing
+identity/digest audit. It rechecks the model observations at the end.
+The literal witness uses the same native serialized-data decoder and
+map field normalization, not the display-label fallback of the editor's
+attachment helper. It preserves order and duplicates and does not infer
+unknown lists to be empty. It is intentionally more restrictive than
+the earlier inventory study and reports unsupported sources separately.
+Nonliteral or unknown pages do NOT imply a negative observation.
+
+This narrows the verification problem to the actual WikiDebates data
+contract. It is NOT a proof of all parser inputs or of absence of
+additional calls in other fields, and does not replace projection
+capture, target resolution, source visibility checks or global
+certification. No new configuration, schema or runtime hook is added.
+
+
+The real stored-audit fixtures now use the reviewed model structures
+and exercise the optional witness on both database adapters: deleting
+a final red-link occurrence and recomputing its digest can leave the
+ordinary evidence audit clean but must fail the literal comparison.
+The tests also check current-model verification and changes during the
+scan. The 12 actual supplied model bodies matched the structural
+recognizer's grammar in an offline check of the operator archive;
+the new PHP/MediaWiki CI runs remain the executable integration test.
