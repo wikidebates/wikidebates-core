@@ -4,7 +4,7 @@
 			"Wikidébats"
 		]
 	},
-	"wikidebates-argument-title-unverified": "Error shown before submission when an initially equal explicit relation label cannot be classified after changing its target page. $1 is the new target page name.",
+	"wk-argument-title-unverified": "Error shown before submission when an initially equal explicit relation label cannot be classified after changing its target page. $1 is the new target page name.",
 	"wikidebates-argument-relation-page-required": "Error shown when an editable argument relation has a displayed title but no page.",
 	"wikidebates-desc": "{{desc|name=Wikidebates|url=https://example.invalid/}}",
 	"wikidebates-recent-changes-none": "Message shown when no recent contribution is found for the debate.",
@@ -595,7 +595,7 @@
 	"wk-assessment-hosted-advice2": "Second instruction. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-advice3": "Clarification of independence of foundation and importance. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-summary": "Heading of the private results.",
-	"wk-assessment-hosted-advice4": "Final instruction explaining the meaning of the sum of assigned weights, without classifying the participant.",
+	"wk-assessment-hosted-advice4": "Final historical instruction explaining the sum of the argument weights as an estimate of the participant's own opinion.",
 	"wk-assessment-hosted-details": "Heading of detailed assessment results.",
 	"wk-assessment-hosted-formula": "Historical points formula. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-side": "Heading of a group of results. $1 is the localized side (for/against).",

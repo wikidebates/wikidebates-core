@@ -126,11 +126,12 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Original illustration from Modèle:Autoévaluation, revision 235534.
                 // Use the local wiki file route, not a copied SVG or remote host.
                 if(options.adviceIconUrl){
+                    const illustration=el('span');illustration.className='wk-assessment-advice-illustration nomobile';
                     const icon=el('img');icon.className='wk-assessment-advice-icon mw-file-element nomobile';
                     icon.alt='';icon.width=45;icon.referrerPolicy='no-referrer';icon.setAttribute('aria-hidden','true');
-                    icon.addEventListener('error',()=>icon.remove());
+                    icon.addEventListener('error',()=>illustration.remove());
                     icon.src=options.adviceIconUrl;
-                    advice.append(icon);
+                    illustration.append(icon);advice.append(illustration);
                 }
                 const copy=el('div');copy.className='wk-assessment-advice-copy';
                 copy.append(el('p',m.adviceIntro));

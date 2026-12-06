@@ -5,7 +5,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Config\Config;
 
 final class Hooks {
-    /** Fail closed; only explicitly named pilot debates, never all pages. */
+    /** Validate the explicitly scoped pilot list (never a legacy global fallback). */
     public static function pilotAllows( string $dbKey, $titles ): bool {
         if ( !is_array( $titles ) || !array_is_list( $titles ) ) { return false; }
         foreach ( $titles as $key ) {
@@ -18,13 +18,14 @@ final class Hooks {
     /**
      * Restore only an explicitly scoped legacy pilot during the migration.
      * An explicit Core setting always wins, including false and an empty list.
+     * Only an explicit Core true/null pair authorizes global activation.
      * Never inherit the historic null-list (global activation) convention.
      */
     public static function configuredPilotAllows( Config $config, string $dbKey ): bool {
         $enabled = $config->get( 'WikidebatesDebateAssessmentEnabled' );
         $titles = $config->get( 'WikidebatesDebateAssessmentPilotTitles' );
         if ( $enabled !== null || $titles !== [] ) {
-            return $enabled === true && self::pilotAllows( $dbKey, $titles );
+            return $enabled === true && ( $titles === null || self::pilotAllows( $dbKey, $titles ) );
         }
         return $config->has( 'WikidebatesExercisesDebateAssessmentEnabled' ) &&
             $config->has( 'WikidebatesExercisesDebateAssessmentPilotTitles' ) &&

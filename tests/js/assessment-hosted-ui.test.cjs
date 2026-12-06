@@ -27,6 +27,8 @@ async function waitFor(fn){
 for(const skin of ['vector-2022','minerva']){
     test(skin+': hosted debate uses native panel, buttons, edits and resumes private state',async t=>{
         const markup='<div id="bodyContent"><main id="root"><div class="mw-parser-output"><h2 class="wk-icon-selfeval">Testez-vous</h2>'+
+            '<div class="boite-info navigation-not-searchable noprint"><p>Original message</p>'+
+            (skin==='minerva'?'<div class="wk-assessment-start-placeholder"><span class="wk-btn__label">Start</span></div>':'<div class="wk-btn wk-auto-id"><a href="/wiki/Legacy"><span class="wk-btn__label">Start</span></a></div>')+'</div>'+
             '<div id="Argument_map" class="wk-arg-map--top"></div>'+
             '<ul class="argument-list is-pro"><li id="Pro_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_A">Fixture A</a></div></li></ul>'+
             '<ul class="argument-list is-con"><li id="Con_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_B">Fixture B</a></div></li></ul></div></main></div>';
@@ -56,9 +58,9 @@ for(const skin of ['vector-2022','minerva']){
         }
         Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>n+' points'});
         const data={origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fictitious debate'};
-        const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,null,window.mw);
+        const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,window.mw);
         const opener=block.querySelector('button');
-        assert.ok(opener);assert.ok(opener.classList.contains('cdx-button--weight-primary'));assert.equal(requests.length,0);
+        assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
         async function open(){
@@ -89,11 +91,15 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
         assert.ok(btn(player.reset).hidden);
-        assert.ok(block.textContent.includes(m.notice));
+        assert.ok(block.textContent.includes('Original message'));
+        assert.equal(root.querySelectorAll('.wk-debate-assessment-launch').length,1);
+        assert.equal(block.querySelectorAll('a,.wk-assessment-start-placeholder,.wk-auto-id').length,0);
+        assert.equal(root.querySelector('h2.wk-icon-selfeval').textContent,'Situez-vous');
+        assert.equal(panel().querySelector('.wde-personal-backup'),null);
         assert.ok(!panel().textContent.includes(player.local));
         assert.ok(!panel().textContent.includes('Prompt'));
         assert.ok(!panel().textContent.includes(player.progress));
-        assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum represents/);
+        assert.match(panel().querySelector('.wk-assessment-advice').textContent,/Their sum allows/);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button.cdx-button--size-large.cdx-button--action-progressive').length,9);
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice.cdx-button--weight-primary').length,9);
         assert.equal(panel().querySelectorAll('button.mw-ui-button').length,0);
@@ -119,8 +125,15 @@ for(const skin of ['vector-2022','minerva']){
         await waitFor(()=>panel().textContent.includes('Native Fictitious A')&&!btn(player.founded).disabled);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
-        window.Wikidebates.wkCloseReadingMode();
-        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.textContent,'Resume');
+        if(skin==='vector-2022'){
+            panel().querySelector('.wk-reading-panel').click();
+            assert.ok(panel(),'Click inside must not close');
+            panel().click();
+            assert.ok(panel(),'The reading root is inside, as in ordinary reading');
+            const outside=new window.MouseEvent('click',{bubbles:true,cancelable:true});
+            assert.equal(opener.dispatchEvent(outside),false,'Outside click closes without activating the underlying button');
+        }else window.Wikidebates.wkCloseReadingMode();
+        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
         await open();
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         btn(player.next).click();

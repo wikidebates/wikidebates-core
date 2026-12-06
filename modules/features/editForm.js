@@ -364,7 +364,7 @@ function wkBindCopyTitleFromPfTokens() {
 			} );
 			if ( pending.length ) return Promise.all( pending ).then( settle );
 			if ( ambiguous ) {
-				mw.pageFormsSubmission.showError( $form, mw.msg( 'wikidebates-argument-title-unverified', ambiguous.target ) );
+				mw.pageFormsSubmission.showError( $form, mw.msg( 'wk-argument-title-unverified', ambiguous.target ) );
 				return false;
 			}
 			return true;

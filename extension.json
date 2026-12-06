@@ -130,6 +130,7 @@
 				"mediawiki.util"
 			],
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-breadcrumb-aria-label",
 				"wk-copy-argument-link",
 				"wk-edit",
@@ -285,6 +286,7 @@
 		"ext.wikidebates.i18n.fr": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",
@@ -502,7 +504,6 @@
 				"ext.wikidebates.common.i18n"
 			],
 			"messages": [
-				"wikidebates-argument-title-unverified",
 				"wk-summary-add-argument-existing",
 				"wk-summary-add-citation",
 				"wk-summary-add-debat",
@@ -641,6 +642,7 @@
 		"ext.wikidebates.i18n.en": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",
@@ -1014,7 +1016,6 @@
 				"mediawiki.util",
 				"jquery",
 				"ext.wikidebates.assessment.model",
-				"ext.wikidebates.assessment.backup",
 				"ext.wikidebates.assessment.player",
 				"ext.wikidebates.assessment.button.styles"
 			]
