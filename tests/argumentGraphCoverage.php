@@ -437,6 +437,59 @@ if ( $large ) {
 			}
 		}
 	}
+	// Larger synthetic component: 600 children, compared to a known
+	// isolated reverse endpoint. Also measure a path to an actual leaf.
+	// Keep the full cardinality fixture and existing indexes in place.
+	$wide = range( end( $chain ) + 1, end( $chain ) + 601 );
+	$wideStates = $wideEdges = [];
+	foreach ( $wide as $i => $id ) {
+		$wideStates[] = array_replace( $state, [
+			'wagp_page' => $id, 'wagp_title' => 'Traversal_wide_' . $id,
+			'wagp_kind' => 2, 'wagp_status' => 'candidate', 'wagp_edges_hash' => hash( 'sha256', '[]' ),
+		] );
+		if ( $i > 0 ) {
+			$wideEdges[] = [
+				'wage_parent' => $wide[0], 'wage_type' => 3, 'wage_position' => $i,
+				'wage_target_raw' => 'Traversal_wide_' . $id, 'wage_target_title' => 'Traversal_wide_' . $id,
+				'wage_target_page' => $id, 'wage_target_revision' => (int)$state['wagp_revision'],
+				'wage_child' => $id, 'wage_resolution' => 'argument', 'wage_trace' => null,
+			];
+		}
+	}
+	foreach ( array_chunk( $wideStates, 100 ) as $chunk ) {
+		$db->insert( GraphStore::PAGES, $chunk, __METHOD__ );
+	}
+	foreach ( array_chunk( $wideEdges, 100 ) as $chunk ) {
+		$db->insert( GraphStore::EDGES, $chunk, __METHOD__ );
+	}
+	$flush();
+	foreach ( [
+		'wide-disjoint' => [ $wide[0], $subject, false, 601 ],
+		'wide-to-leaf' => [ $wide[0], end( $wide ), true, 601 ],
+		'chain-to-root' => [ $chain[0], end( $chain ), true, 4 ],
+	] as $label => [ $from, $to, $expectedReach, $expectedNodes ] ) {
+		$readFull = static function () use ( $db, $from, $to, $gateContract, $now, $expectedNodes ): bool {
+			$walk = GraphTraversal::walk( $db, $from, 'down', 100000, $gateContract, $now );
+			same( 'candidate', $walk['status'], 'Full comparison traversal available' );
+			same( $expectedNodes, count( $walk['nodes'] ), 'Known full component size' );
+			return isset( $walk['nodes'][$to] );
+		};
+		$readAdaptive = static function () use ( $db, $from, $to, $gateContract, $now ): array {
+			$proof = GraphTraversal::reachability( $db, $from, $to, $gateContract, $now );
+			same( 'candidate', $proof['status'], 'Adaptive comparison available' );
+			return $proof;
+		};
+		$proof = $readAdaptive();
+		same( $expectedReach, $proof['reachable'], 'Known path result' );
+		$result['adaptive_reachability'][$label] = [
+			'full_down' => $measure( $readFull, $expectedReach ),
+			'adaptive' => $measure( static fn (): bool => $readAdaptive()['reachable'], $expectedReach ),
+			'full_nodes' => $expectedNodes, 'expanded' => $proof['expanded'],
+			'rows_read' => $proof['rows_read'], 'queries' => $proof['queries'],
+		];
+	}
+	$db->delete( GraphStore::EDGES, [ 'wage_parent' => $wide[0] ], __METHOD__ );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $wide ], __METHOD__ );
 	$db->delete( GraphStore::EDGES, [ 'wage_parent' => $chain ], __METHOD__ );
 	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $chain ], __METHOD__ );
 }

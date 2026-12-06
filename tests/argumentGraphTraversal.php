@@ -221,10 +221,61 @@ $publish = static function () use ( $db, $commit, $contract, $now ): void {
 	check( Journal::checkpoint( $db, $epoch, $contract, $now + 600, $now ), 'Fixture-only publication' );
 	$commit();
 };
+$reach = static fn ( int $from, int $to, int $expanded = 250, int $rows = 1500,
+	?int $epoch = null, ?string $hash = null, ?int $clock = null ): array =>
+	GraphTraversal::reachability( $db, $from, $to, $hash ?? $contract, $clock ?? $now, $expanded, $rows, $epoch );
+$noReach = static function ( array $result, string $label ): void {
+	same( 'unavailable', $result['status'], $label );
+	same( false, $result['authoritative'], 'No authority from unavailable observation' );
+	check( !array_key_exists( 'reachable', $result ), 'Unavailable result has no negative or positive verdict' );
+};
 $assertClosed( 'No checkpoint' );
+$noReach( $reach( 23, 10 ), 'No checkpoint blocks adaptive lookup' );
 $commit();
 $publish();
 $assertOpen( 'Matching checkpoint' );
+$proofEpoch = $reach( 23, 10 )['repair_epoch'];
+same( false, $reach( 10, 23 )['reachable'], 'Complete reverse frontier proves disjoint resolved components' );
+same( [ 'down' => 0, 'up' => 1 ], $reach( 10, 23 )['expanded'], 'Isolated reverse endpoint requires one expansion' );
+same( true, $reach( 10, 15 )['reachable'], 'Direct path found' );
+same( true, $reach( 12, 15 )['reachable'], 'Indirect path found' );
+same( true, $reach( 10, 10 )['reachable'], 'Known identical endpoint is reachable without an edge' );
+same( false, $reach( 23, 10, 1, 1 )['reachable'], 'Truncated reverse side does not prevent complete forward proof' );
+$noReach( $reach( 10, 19, 1, 1 ), 'Both directions exhausted their budget, not proof of absence' );
+$noReach( $reach( 999, 23 ), 'Missing start is not an isolated node' );
+$noReach( $reach( 23, 999 ), 'Missing end is not an isolated node' );
+$noReach( $reach( 999, 999 ), 'Missing identical endpoint is not a known path' );
+$noReach( $reach( 10, 23, 250, 1500, $proofEpoch + 1 ), 'Wrong repair epoch closes reachability' );
+$noReach( $reach( 10, 23, 250, 1500, null, hash( 'sha256', 'wrong contract' ) ), 'Wrong contract closes reachability' );
+$noReach( $reach( 10, 23, 250, 1500, null, null, $now + 600 ), 'Expired checkpoint closes reachability' );
+
+// Use the independent repeated edge-relaxation oracle above, including
+// cycles, duplicates, high IDs, debates, disconnected pairs and bounds.
+// An exhausted small-budget search may be unavailable, never wrong.
+$reachChecks = $limitedChecks = $limitedUnavailable = 0;
+foreach ( [ 1, 3, 10, 12, 15, 19, 23, 100, 110, 125, 179, 3000000000 ] as $from ) {
+	[ $distances ] = $oracle( $from, 'down' );
+	foreach ( [ 1, 10, 15, 19, 23, 100, 125, 3000000000 ] as $to ) {
+		$expected = isset( $distances[$to] );
+		$actual = $reach( $from, $to, 250, 1500, $proofEpoch );
+		same( 'candidate', $actual['status'], 'Full bounded adaptive result available on fixture' );
+		same( $expected, $actual['reachable'], 'Adaptive reachability matches independent oracle' );
+		same( false, $actual['authoritative'], 'Staged graph cannot certify a cycle decision' );
+		$reachChecks++;
+		foreach ( [ 1, 2, 4 ] as $budget ) {
+			$bounded = $reach( $from, $to, $budget, $budget * 4, $proofEpoch );
+			if ( $bounded['status'] === 'candidate' ) {
+				same( $expected, $bounded['reachable'], 'Bounded determinate result matches exact oracle' );
+			} else {
+				$noReach( $bounded, 'Bounded search is unavailable, never safe by default' );
+				$limitedUnavailable++;
+			}
+			$limitedChecks++;
+		}
+	}
+}
+check( $limitedUnavailable > 0 && $limitedUnavailable < $limitedChecks, 'Small budgets exercise both outcomes' );
+echo "OK: {$db->getType()} $reachChecks exact and $limitedChecks bounded adaptive reachability comparisons ($limitedUnavailable unavailable)\n";
 foreach ( array_keys( $nodes ) as $id ) {
 	foreach ( [ 'up', 'down' ] as $direction ) {
 		foreach ( [ 'direct' => $direct, 'walk' => $walk ] as $method => $unguarded ) {
@@ -254,6 +305,7 @@ $entry = [ 'namespace' => NS_MAIN, 'title' => 'Node_10', 'page' => 10 ];
 $db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
 Journal::record( $db, [ $entry ] );
 $assertClosed( 'Writer sees its own dirty token' );
+$noReach( $reach( 23, 10 ), 'Own dirty token blocks adaptive lookup' );
 $db->cancelAtomic( __METHOD__ );
 $commit();
 $assertOpen( 'Rolled-back token' );
@@ -261,15 +313,19 @@ $commit();
 $db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $entry ] ), IDatabase::ATOMIC_CANCELABLE );
 $commit();
 $assertClosed( 'Committed dirty token' );
+$noReach( $reach( 23, 10 ), 'Unrelated dirty token blocks adaptive lookup' );
 $pending = Journal::pending( $db );
 $db->doAtomicSection( __METHOD__, static function () use ( $db, $pending ): void {
 	check( Journal::acknowledge( $db, $pending[0] ), 'Fixture-only acknowledgement' );
 }, IDatabase::ATOMIC_CANCELABLE );
 $commit();
 $assertClosed( 'Empty queue without new checkpoint' );
+$noReach( $reach( 23, 10 ), 'Empty queue without checkpoint blocks adaptive lookup' );
 $commit();
 $publish();
 $assertOpen( 'Fixture revalidation' );
+$noReach( $reach( 23, 10, 250, 1500, $proofEpoch ), 'Old proof epoch remains unavailable after repair' );
+same( false, $reach( 23, 10 )['reachable'], 'New epoch permits a new staged observation' );
 $commit();
 
 if ( $db->getType() === 'mysql' ) {
@@ -298,9 +354,11 @@ if ( $db->getType() === 'mysql' ) {
 	$assertOpen( 'Explicit old snapshot initially clean' );
 	$writer->query( "UPDATE page SET page_touched='20010103000000' WHERE page_id=10" );
 	$assertOpen( 'Existing RR snapshot remains old but internally consistent' );
+	same( false, $reach( 23, 10 )['reachable'], 'Adaptive lookup also observes consistent old snapshot, not write authority' );
 	$db->endAtomic( __METHOD__ );
 	$commit();
 	$assertClosed( 'Fresh snapshot sees committed source mutation' );
+	$noReach( $reach( 23, 10 ), 'Fresh adaptive lookup sees dirty journal' );
 	$commit();
 	$writer->close();
 }

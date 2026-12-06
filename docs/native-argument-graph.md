@@ -1202,3 +1202,56 @@ edits: fallback and native transaction integration are essential.
 Do not declare #308 ready for #310 on the basis of this experiment
 alone. No runtime code, production triggers, configuration, merges
 or deployment are added by this step.
+
+
+## Shared adaptive reachability: resolved-graph experiment
+
+Run 47675882293 passed all eight workflows for 7d30a0e. The trial
+write fence blocked both ordinary and exceptional dirty insertions
+while held; stale proofs were rejected as dirty/changed with
+innodb_snapshot_isolation OFF and as snapshot-conflict with ON.
+This is the broad-lock correctness experiment, not yet a choice of
+production locking or a proof of live coverage.
+
+GraphTraversal::reachability now reuses the existing indexed direct
+neighbor read and its typed-state/edge validation. It starts by
+observing both endpoint states and one experimental checkpoint epoch,
+then searches in both directions. Each expansion observes the same
+checkpoint, contract and time in its SQL statement, and checks the
+same repair epoch. A caller can require the epoch of an earlier
+observation for a multi-pair study. The existing direct/walk payloads
+remain unchanged. No transaction boundary or write lock is added.
+
+Choose the smaller pending frontier (ties: less work already done,
+then upward). Intersection establishes a path on the staged graph;
+exhausting a complete frontier establishes disjointness in that
+observed resolved graph. A direction that exceeds its separate
+expansion or raw row budget is blocked, but the other can still
+finish. An overflow query reads one extra sentinel row and discards
+its partial adjacency. Both blocked, missing/invalid state, contract
+or epoch change, expiry or dirty fence give unavailable without a
+reachable field. SQL errors propagate. The budgets are experimental,
+not an edit refusal policy. Metrics include expanded pages, SQL
+result rows (including empty-neighbor and overflow sentinel rows)
+and query count.
+
+All determinate results remain explicitly authoritative=false. An old
+RR snapshot can still return an internally consistent old graph;
+the epoch is an observation to bind a later transaction proof, not
+that proof itself. Unresolved name activation, literal-guard parity,
+initial coverage, prospective overlays and the originating write
+boundary remain independent requirements. In particular no caller
+may treat a candidate false as a safe new attachment today.
+
+The adapter fixture compares 96 endpoint pairs and 288 bounded
+searches to the existing independent repeated-relaxation oracle.
+It covers missing endpoints, self paths, a complete other direction
+after budget exhaustion, dirty queue, expired/wrong contract,
+superseded epoch and old vs fresh RR observations. The MariaDB
+cardinality fixture also measures the actual adaptive method against
+the full downward CTE on a synthetic 601-node star and a short chain.
+This measures SQL/PHP cost, not the real graph or HTTP latency;
+multiple indexed queries may cost more than a CTE on long thin paths.
+Keep the CTE for full traversals/breadcrumbs, and choose a reachability
+strategy only after representative measurements. No new index,
+configuration, table, runtime cycle guard or deployment.

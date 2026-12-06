@@ -65,11 +65,11 @@ final class GraphTraversal {
 	 * single statement within an old REPEATABLE-READ transaction can
 	 * legitimately see an older committed graph and fence together.
 	 */
-	private static function readCondition( IDatabase $db, ?string $contract, ?int $now ): string {
-		if ( ( $contract === null ) !== ( $now === null ) ) {
+	private static function readCondition( IDatabase $db, ?string $contract, ?int $now, ?int $epoch = null ): string {
+		if ( ( $contract === null ) !== ( $now === null ) || ( $epoch !== null && $contract === null ) ) {
 			throw new \InvalidArgumentException( 'Fence requires both a contract and an observation time' );
 		}
-		return $contract === null ? '1=1' : GraphChangeJournal::fencePredicate( $db, $contract, $now );
+		return $contract === null ? '1=1' : GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
 	}
 
 	private static function emptyRoles(): array {
@@ -96,8 +96,14 @@ final class GraphTraversal {
 	 */
 	public static function direct( IDatabase $db, int $id, string $direction = 'up',
 		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null ): array {
+		return self::directObserved( $db, $id, $direction, $maxRows, $contract, $now, null );
+	}
+
+	/** Same indexed read and validation, optionally bound to one repair epoch. */
+	private static function directObserved( IDatabase $db, int $id, string $direction, int $maxRows,
+		?string $contract, ?int $now, ?int $epoch ): array {
 		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
-		$condition = self::readCondition( $db, $contract, $now );
+		$condition = self::readCondition( $db, $contract, $now, $epoch );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$subjectFields = self::nodeFields( 's' );
@@ -143,7 +149,134 @@ final class GraphTraversal {
 		return [
 			'status' => 'candidate', 'authoritative' => false, 'direction' => $direction,
 			'direct' => self::sortRoles( $roles ), 'nodes' => $nodes,
-		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] ) +
+			( $epoch === null ? [] : [ 'rows_read' => $count ] );
+	}
+
+	/**
+	 * Bounded adaptive reachability on the RESOLVED staged graph only.
+	 *
+	 * A candidate false result means that one complete search frontier
+	 * was exhausted in this observed graph. It is not a cycle verdict:
+	 * source/name/redirect coverage and the final native write fence
+	 * are separate prerequisites. Missing endpoints, invalid states,
+	 * budget exhaustion and a closed fence never return reachable=false.
+	 *
+	 * Every statement checks the same contract, time and repair epoch.
+	 * An old caller snapshot can still be internally consistent. No
+	 * transaction is started, committed or locked by this method.
+	 * maxExpanded and maxRows are independent per-direction budgets.
+	 */
+	public static function reachability( IDatabase $db, int $from, int $to, string $contract, int $now,
+		int $maxExpanded = 250, int $maxRows = 1500, ?int $expectedEpoch = null ): array {
+		self::validate( $from, 'down', $maxRows );
+		self::validate( $to, 'up', $maxRows );
+		if ( $maxExpanded < 1 || $maxExpanded > self::MAX_ROWS ) {
+			throw new \InvalidArgumentException( 'Invalid expansion budget' );
+		}
+		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'unsupported-database' );
+		}
+		$condition = self::readCondition( $db, $contract, $now, $expectedEpoch );
+		$pages = $db->tableName( GraphStore::PAGES );
+		$change = $db->tableName( GraphChangeJournal::TABLE );
+		$fields = self::nodeFields( 's' );
+		$endpoints = [];
+		$epoch = null;
+		$queries = 1;
+		foreach ( $db->query( "SELECT $fields, c.wagc_generation AS graph_epoch
+			FROM $pages AS s CROSS JOIN $change AS c
+			WHERE s.wagp_page IN ($from,$to)
+				AND c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0
+				AND ($condition)", __METHOD__ ) as $row ) {
+			$node = self::node( $row );
+			if ( $node === null ) {
+				return self::unavailable( 'missing-or-invalid-state' );
+			}
+			$endpoints[(int)$row->node_id] = $node;
+			$epoch = (int)$row->graph_epoch;
+		}
+		if ( !isset( $endpoints[$from], $endpoints[$to] ) || $epoch === null || $epoch < 1 ) {
+			return self::unavailable( 'fence-or-state-unavailable' );
+		}
+		if ( $endpoints[$from]['language'] !== $endpoints[$to]['language'] ) {
+			return self::unavailable( 'incompatible-endpoints' );
+		}
+
+		$queue = [ 'down' => [ $from ], 'up' => [ $to ] ];
+		$seen = [ 'down' => [ $from => true ], 'up' => [ $to => true ] ];
+		$expanded = $readRows = [ 'down' => 0, 'up' => 0 ];
+		$blocked = [ 'down' => false, 'up' => false ];
+		$result = static function ( bool $reachable ) use ( $epoch, &$expanded, &$readRows, &$queries ): array {
+			return [
+				'status' => 'candidate', 'authoritative' => false, 'reachable' => $reachable,
+				'fence_matched' => true, 'repair_epoch' => $epoch, 'expanded' => $expanded,
+				'rows_read' => $readRows, 'queries' => $queries,
+			];
+		};
+		if ( $from === $to ) {
+			return $result( true );
+		}
+		while ( true ) {
+			$frontiers = [];
+			foreach ( [ 'up', 'down' ] as $direction ) {
+				if ( $blocked[$direction] ) {
+					continue;
+				}
+				$size = count( $queue[$direction] ) - $expanded[$direction];
+				if ( $size === 0 ) {
+					// Only a fully expanded, unblocked direction can
+					// establish disjointness. A truncated queue cannot.
+					return $result( false );
+				}
+				if ( $expanded[$direction] >= $maxExpanded || $readRows[$direction] >= $maxRows ) {
+					$blocked[$direction] = true;
+					continue;
+				}
+				$frontiers[$direction] = $size;
+			}
+			if ( !$frontiers ) {
+				return self::unavailable( 'search-budget' );
+			}
+			// Prefer the smaller frontier. Tie-break by work already done,
+			// then upward (the common large-child cycle-check workload).
+			$direction = 'up';
+			if ( !isset( $frontiers['up'] ) ||
+				( isset( $frontiers['down'] ) && (
+					$frontiers['down'] < $frontiers['up'] ||
+					( $frontiers['down'] === $frontiers['up'] && $expanded['down'] < $expanded['up'] )
+				) ) ) {
+				$direction = 'down';
+			}
+			$other = $direction === 'up' ? 'down' : 'up';
+			$id = $queue[$direction][$expanded[$direction]];
+			$remaining = $maxRows - $readRows[$direction];
+			$queries++;
+			$neighbors = self::directObserved( $db, $id, $direction, $remaining, $contract, $now, $epoch );
+			if ( $neighbors['status'] !== 'candidate' ) {
+				if ( $neighbors['reason'] === 'row-budget' ) {
+					// One extra row establishes truncation. No partial
+					// adjacency from this query enters the search.
+					$readRows[$direction] += $remaining + 1;
+					$blocked[$direction] = true;
+					continue;
+				}
+				return $neighbors;
+			}
+			$expanded[$direction]++;
+			$readRows[$direction] += $neighbors['rows_read'];
+			foreach ( $neighbors['direct'] as $ids ) {
+				foreach ( $ids as $neighbor ) {
+					if ( isset( $seen[$other][$neighbor] ) ) {
+						return $result( true );
+					}
+					if ( !isset( $seen[$direction][$neighbor] ) ) {
+						$seen[$direction][$neighbor] = true;
+						$queue[$direction][] = $neighbor;
+					}
+				}
+			}
+		}
 	}
 
 	/**

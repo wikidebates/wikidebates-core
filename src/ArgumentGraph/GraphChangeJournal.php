@@ -252,17 +252,18 @@ final class GraphChangeJournal {
 	 * the MW-quoted table name. The predicate does not prove that the
 	 * checkpoint was issued by a complete validator.
 	 */
-	public static function fencePredicate( IDatabase $db, string $contract, int $now ): string {
-		if ( $now < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+	public static function fencePredicate( IDatabase $db, string $contract, int $now, ?int $epoch = null ): string {
+		if ( $now < 1 || ( $epoch !== null && $epoch < 1 ) || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			throw new \InvalidArgumentException( 'Invalid fence observation' );
 		}
 		$table = $db->tableName( self::TABLE );
 		$quoted = $db->addQuotes( $contract );
+		$expectedEpoch = $epoch === null ? '' : " AND graph_control.wagc_generation=$epoch";
 		return "EXISTS (SELECT 1 FROM $table AS graph_control
 			WHERE graph_control.wagc_namespace=-1 AND graph_control.wagc_title=''
 				AND graph_control.wagc_page=0 AND graph_control.wagc_generation>0
 				AND graph_control.wagc_checkpoint=graph_control.wagc_generation
-				AND graph_control.wagc_contract=$quoted AND graph_control.wagc_valid_until>$now
+				AND graph_control.wagc_contract=$quoted AND graph_control.wagc_valid_until>$now$expectedEpoch
 				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE graph_pending.wagc_namespace<>-1))";
 	}
 
