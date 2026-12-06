@@ -2382,3 +2382,49 @@ separate obligations. The review was not a stable whole-wiki
 transaction, SQL byte witness or final certificate. No source
 changes, new tables/triggers/configuration, activation or #310
 change.
+
+
+### Hosting exception review and exact cleanup completed (2026-12-06)
+
+All eight workflows for 6d767ac passed (native integration run
+47698686585). The private review archive
+wd-graph-exception-review.eSyPsIoK.zip (SHA-256
+61b56a0df82c3b4d6dbe3e02a783cd8a1d7b907c78ac27052450cf6bd586060b)
+reports 15 FR and 4 EN nonargument-observed sources, plus two FR
+correction-verified sources. Both six-model contracts stayed
+stable. The no-call evidence comes from actual private parses,
+with matched template fetches and SQL byte comparisons. It remains
+revision-specific; it is not an independent proof for arbitrary
+negative pages, nor permission to reuse a historical no-call result.
+
+The application archive wd-graph-exception-apply.8KywVJWu.zip
+(SHA-256 b20f9be60580aaf0b4947a141ba974200da99de504e394b75ee10dd7161e0c5d)
+has a zero exit status, the same review-plan SHA-256
+90fe380285fe328eeb808a95663cf78f3ca397614d4e7347d28c7212d57ef446,
+a fresh FR preflight, and exactly two saved and verified revisions:
+
+| Source ID | Parent revision | New revision | Removed bytes | Preserved occurrences |
+| --- | ---: | ---: | ---: | ---: |
+| 27964 | 253591 | 289638 | 11130 | 20 |
+| 34883 | 263609 | 289639 | 139 | 0 |
+
+The saved SHA-256 digests match the planned postimages
+cb765b2dfcf115e2c43ee8ba5c2b1b59b826c39bcf647c38b6bd542a32484d3c
+and 95c8e77378e4b92bcf07a394c23a55e3a92acb235e0ecf411e07008dc139e7c3,
+respectively. Both saved rows report matching native projection
+and SQL storage. Do not reapply the corrections. No other source
+edit is reported in this campaign. The current archive contains
+a FR preflight only; the EN observations come from the separate
+prior bilingual review archive.
+
+Next, rehearse the existing positive literal, template-fetch and
+SQL byte witnesses across the real main namespace before installing
+the staging schema. Count and review any new/changed no-call source
+rather than grandfathering it. Compare target terminal identities
+and observed kinds across the completed inventory. Report failures
+as unresolved, never absent edges. A bounded unlocked scan, even
+with matching counts and stable models, is NOT a simultaneous
+snapshot. This preflight does not certify coverage or activate
+readers. The eventual final clean-epoch boundary, capture contract
+and residual non-template runtime inputs remain obligations. No
+new schema, settings, trigger, or change to #310 in this step.
