@@ -1,0 +1,126 @@
+{
+	"name": "Native argument graph staging (MW 1.43, PHP 8.4)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"src/ArgumentGraph/**",
+				"sql/**/argument-graph-*.sql",
+				"tests/argumentGraph*.php",
+				"tests/mediawikiEnvironment.php",
+				"tests/bootstrap.php",
+				"debatephp/src/ArgumentMapProjection.php",
+				"src/Reading/AnonymousCacheSafety.php",
+				"src/AutoParentLink.php",
+				"src/TemplateSyntax.php",
+				"extension.json",
+				".github/workflows/native-argument-graph.yml",
+				"maintenance/AuditArgumentGraph.php",
+				"maintenance/LoadArgumentGraphSnapshot.php",
+				"maintenance/BenchmarkArgumentGraph.php",
+				"maintenance/RunArgumentGraphCampaign.php",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runArgumentGraphCampaign.py",
+				"tests/argumentGraphLauncher.py"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"src/ArgumentGraph/**",
+				"sql/**/argument-graph-*.sql",
+				"tests/argumentGraph*.php",
+				"tests/mediawikiEnvironment.php",
+				"tests/bootstrap.php",
+				"debatephp/src/ArgumentMapProjection.php",
+				"src/Reading/AnonymousCacheSafety.php",
+				"src/AutoParentLink.php",
+				"src/TemplateSyntax.php",
+				"extension.json",
+				".github/workflows/native-argument-graph.yml",
+				"maintenance/AuditArgumentGraph.php",
+				"maintenance/LoadArgumentGraphSnapshot.php",
+				"maintenance/BenchmarkArgumentGraph.php",
+				"maintenance/RunArgumentGraphCampaign.php",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runArgumentGraphCampaign.py",
+				"tests/argumentGraphLauncher.py"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"staging": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 15,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, mysqli, curl",
+						"coverage": "none",
+						"tools": "composer"
+					}
+				},
+				{
+					"name": "Lint new graph code and run pure contract tests",
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\nphp tests/argumentGraphCampaignSettings.php"
+				},
+				{
+					"name": "MediaWiki 1.43.12",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".graph-lab/mediawiki"
+					}
+				},
+				{
+					"name": "Install isolated MediaWiki dependencies",
+					"run": "composer install --working-dir=.graph-lab/mediawiki --no-interaction --prefer-dist --no-progress"
+				},
+				{
+					"name": "Real MediaWiki staging tests on SQLite",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
+					},
+					"run": "php tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nphp tests/argumentGraphRepairBatch.php fr\nphp tests/argumentGraphRepairBatch.php en\nphp tests/argumentGraphStoredAudit.php fr\nphp tests/argumentGraphStoredAudit.php en\nphp tests/argumentGraphRenewal.php fr\nphp tests/argumentGraphRenewal.php en\nphp tests/argumentGraphCoverage.php fr\nphp tests/argumentGraphCoverage.php en\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php"
+				},
+				{
+					"name": "Disposable MariaDB 11.8 via private socket",
+					"run": "set -euo pipefail\nLAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-graph-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.8 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\necho \"WD_GRAPH_CI_CONTAINER=$container\" >> \"$GITHUB_ENV\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
+				},
+				{
+					"name": "Real MediaWiki staging tests on MariaDB",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
+					},
+					"run": "php tests/argumentGraphInstallation.php\nphp tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nphp tests/argumentGraphRepairBatch.php fr\nphp tests/argumentGraphRepairBatch.php en\nphp tests/argumentGraphStoredAudit.php fr\nphp tests/argumentGraphStoredAudit.php en\nphp tests/argumentGraphRenewal.php fr\nphp tests/argumentGraphRenewal.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nphp tests/argumentGraphMutationCapture.php dirty-sql-full fr\nphp tests/argumentGraphMutationCapture.php dirty-sql-full en\nphp tests/argumentGraphDirtyJournal.php\nphp tests/argumentGraphWriteFence.php\nphp tests/argumentGraphQuarantine.php fr\nphp tests/argumentGraphQuarantine.php en\nfor mode in baseline hooks sql-only hybrid dirty-sql dirty-sql-full; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
+				},
+				{
+					"name": "Retain coverage and write benchmarks",
+					"uses": "actions/upload-artifact@v7.0.2",
+					"if": "${{ always() }}",
+					"with": {
+						"name": "argument-graph-benchmarks",
+						"path": "/tmp/wd-graph-coverage-*.json\n/tmp/wd-graph-write-*.json",
+						"if-no-files-found": "warn"
+					}
+				},
+				{
+					"name": "Stop disposable server",
+					"if": "${{ always() }}",
+					"run": "if [ -n \"${WD_GRAPH_CI_CONTAINER:-}\" ]; then docker rm -f \"$WD_GRAPH_CI_CONTAINER\" || true; fi"
+				}
+			]
+		}
+	}
+}

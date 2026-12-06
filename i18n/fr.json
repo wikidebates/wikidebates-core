@@ -597,5 +597,9 @@
 	"wk-assessment-hosted-details": "Résultats détaillés",
 	"wk-assessment-hosted-formula": "Pour chaque argument, le nombre de points est le résultat de l'opération : '''coefficient de bienfondé × coefficient d'importance'''.",
 	"wk-assessment-hosted-side": "Arguments « $1 »",
-	"wk-assessment-hosted-pointcount": "$1 points"
+	"wk-assessment-hosted-pointcount": "$1 points",
+	"wikidebates-argument-relation-cycle": "Cette modification créerait une relation circulaire entre des arguments. Retirez la nouvelle relation à l’origine du cycle avant d’enregistrer.",
+	"wikidebates-argument-relation-budget": "Le nombre de relations à vérifier dépasse la limite de sécurité. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-unverified": "Impossible de vérifier les nouvelles relations entre arguments. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-changed": "Les relations d’un argument ont changé pendant leur vérification. Vérifiez vos modifications, puis réessayez d’enregistrer."
 }

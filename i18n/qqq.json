@@ -597,5 +597,9 @@
 	"wk-assessment-hosted-details": "Heading of detailed assessment results.",
 	"wk-assessment-hosted-formula": "Historical points formula. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-side": "Heading of a group of results. $1 is the localized side (for/against).",
-	"wk-assessment-hosted-pointcount": "Number of points assigned to an argument. $1 is the numeric weight."
+	"wk-assessment-hosted-pointcount": "Number of points assigned to an argument. $1 is the numeric weight.",
+	"wikidebates-argument-relation-cycle": "Error when a proposed edit introduces a directed cycle among arguments.",
+	"wikidebates-argument-relation-budget": "Error when the bounded argument relationship verification cannot finish.",
+	"wikidebates-argument-relation-unverified": "Error when the proposed new argument relationships cannot be verified safely.",
+	"wikidebates-argument-relation-changed": "Error when a revision, redirect or missing title consulted during argument cycle verification has changed."
 }

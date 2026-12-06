@@ -65,6 +65,9 @@ if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMA
 	// Keep the real browser moves separate from the HTTP rename rate limit.
 	$userNames[] = 'ArgumentHttpBrowserEditor';
 }
+// Keep the cycle suite's edit traffic independent of the existing rename and
+// creation suites; all accounts retain MediaWiki's ordinary permissions and limits.
+$userNames[] = 'ArgumentHttpCycleEditor';
 foreach ( $userNames as $name ) {
 	$user = $services->getUserFactory()->newFromName( $name );
 	check( !$user->isRegistered(), 'Fresh test user required' );

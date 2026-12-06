@@ -1,0 +1,426 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
+use MediaWiki\Utils\MWTimestamp;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Experimental candidate reconciliation, not certification.
+ * Prepare without writer locks; commit that read transaction before apply.
+ * A large local scope can be staged in bounded transactions while keeping
+ * all of its observed dirty tokens pending until the last transaction.
+ * Only tests invoke these workers; global/unknown scopes remain pending.
+ */
+final class GraphRepairBatch {
+	private function __construct(
+		private readonly int $epoch,
+		private readonly array $changes,
+		private readonly array $prepared,
+		private readonly bool $localOnly = false
+	) {
+	}
+
+	private static function plan( IDatabase $db, int $identityLimit ): array {
+		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+			return [ 'status' => 'not-installed' ];
+		}
+		// Read epoch before any graph/scope observation. Every competing
+		// GraphStore write advances it, so a later repair cannot publish a
+		// scope planned against older graph rows.
+		$epoch = GraphChangeJournal::epoch( $db );
+		$changes = GraphChangeJournal::pending( $db, $identityLimit );
+		if ( !$changes ) {
+			return [ 'status' => 'empty' ];
+		}
+		$plan = GraphRepairScope::plan( $db, $changes );
+		$counts = [ 'identities' => count( $changes ), 'sources' => count( $plan['sources'] ) ];
+		if ( $plan['mode'] !== 'targeted' ) {
+			return [ 'status' => 'full-audit-required', 'reason' => $plan['reason'] ] + $counts;
+		}
+		// First renewal experiment deliberately excludes template changes,
+		// transclusion fanout and exceptional/global operations. Even local
+		// observations are not proof that all dynamic inputs were captured.
+		$localOnly = true;
+		foreach ( $changes as $entry ) {
+			$localOnly = $localOnly && $entry['namespace'] === NS_MAIN;
+		}
+		foreach ( $plan['sources'] as $reasons ) {
+			$localOnly = $localOnly && !in_array( 'transclusion', $reasons, true );
+		}
+		return [
+			'local_only' => $localOnly,
+			'status' => 'planned', 'epoch' => $epoch, 'changes' => $changes,
+			'ids' => array_keys( $plan['sources'] ),
+		] + $counts;
+	}
+
+	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false ): array {
+		$prepared = [];
+		foreach ( $ids as $id ) {
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate );
+			if ( !GraphStore::actionable( $source ) ) {
+				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
+					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
+			}
+			$prepared[] = $source;
+		}
+		return [ 'status' => 'prepared', 'prepared' => $prepared ];
+	}
+
+	private static function validateBounds( int $identityLimit, int $sourceLimit ): void {
+		if ( $identityLimit < 1 || $identityLimit > 100 || $sourceLimit < 1 || $sourceLimit > 100 ) {
+			throw new \InvalidArgumentException( 'Expected bounded repair batch' );
+		}
+	}
+
+	/** The caller owns the primary read transaction; no checkpoint is published. */
+	public static function prepare( int $identityLimit = 25, int $sourceLimit = 25,
+		bool $parseMissing = false, bool $forcePrivate = false ): array {
+		self::validateBounds( $identityLimit, $sourceLimit );
+		$plan = self::plan( GraphStore::database(), $identityLimit );
+		if ( $plan['status'] !== 'planned' ) {
+			return $plan;
+		}
+		$counts = [ 'identities' => $plan['identities'], 'sources' => $plan['sources'] ];
+		if ( $plan['sources'] > $sourceLimit ) {
+			return [ 'status' => 'scope-too-large' ] + $counts;
+		}
+		$source = self::prepareSources( $plan['ids'], $parseMissing, $forcePrivate );
+		if ( $source['status'] !== 'prepared' ) {
+			return $source + $counts;
+		}
+		return [
+			'status' => 'prepared',
+			'batch' => new self( $plan['epoch'], $plan['changes'], $source['prepared'], $plan['local_only'] ),
+		] + $counts;
+	}
+
+	/**
+	 * Use a fresh primary transaction after preparation. Hold control before
+	 * source locks; acknowledge exact tokens last. Any rejected source or
+	 * superseded token rolls back this entire bounded write transaction.
+	 * The caller commits the primary transaction after success.
+	 */
+	public function apply(): array {
+		return $this->applyChunk( true );
+	}
+
+	/**
+	 * Test-only experiment: carry an existing synthetic checkpoint across
+	 * one completely repaired, independently checked local batch. Never
+	 * issue a first checkpoint, extend its lifetime, or promote authority.
+	 * Ordinary apply/runCampaign continue to clear checkpoints.
+	 */
+	public function applyWithExperimentalRenewal( string $contract, string $language ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || !in_array( $language, [ 'fr', 'en' ], true ) ) {
+			throw new \InvalidArgumentException( 'Invalid experimental renewal contract' );
+		}
+		return $this->applyChunk( true, [ 'contract' => $contract, 'language' => $language ] );
+	}
+
+	/**
+	 * An existing but nonpublic/inconsistent source or target cannot be
+	 * treated as an absent vertex. Defer experimental renewal WITHOUT
+	 * changing any staged row or acknowledging its token. The dirty
+	 * gate remains closed; if visibility is restored before expiry a
+	 * fresh plan can repair the existing baseline. Ordinary explicit
+	 * staging is unchanged. This is not a hidden-content retention
+	 * policy or permission to serve the old private staging rows.
+	 */
+	private function hasUnavailablePublicInput(): bool {
+		foreach ( $this->prepared as $source ) {
+			if ( $source['status'] === 'not-public' ) {
+				return true;
+			}
+			$candidate = $source['candidate'];
+			if ( $candidate instanceof GraphCandidate ) {
+				$observations = RelationRows::targetObservations( $candidate->edges );
+				if ( $observations !== null && in_array( 'not-public', array_column( $observations, 'status' ), true ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private function renewalScopeSupported( string $language ): bool {
+		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > 25 ||
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
+			return false;
+		}
+		foreach ( $this->prepared as $source ) {
+			$candidate = $source['candidate'];
+			// Physical absence and a real public redirect are the two
+			// narrow exclusions eligible for the post-write witness.
+			// A hidden, unavailable or outside-main source is not proof.
+			if ( $candidate === null && in_array( $source['status'], [ 'missing-source', 'redirect-source' ], true ) ) {
+				continue;
+			}
+			// A current ParserCache hit may omit resource reports and
+			// transclusions. Only freshly reconstructed candidates may
+			// carry the experimental baseline; still not a coverage proof.
+			if ( $source['origin'] !== 'private-projection' ||
+				!$candidate instanceof GraphCandidate || $candidate->language !== $language ||
+				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Independent post-write checks for bounded exclusions. The caller
+	 * holds the repair epoch and the source locks taken by applyPrepared.
+	 * Check the actual current row and revision, not a redirect flag
+	 * alone. Reuse the audit's redirect witness rather than trusting a
+	 * cached redirect target or the staged trace.
+	 */
+	private static function excludedSourcesMatch( IDatabase $db, array $expected ): bool {
+		if ( !$expected ) {
+			return true;
+		}
+		$ids = array_keys( $expected );
+		$pages = $titles = [];
+		foreach ( $db->newSelectQueryBuilder()
+			->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest',
+				'page_touched', 'page_is_redirect', 'page_content_model', 'rev_deleted' ] )
+			->from( 'page' )->leftJoin( 'revision', null, 'rev_id=page_latest AND rev_page=page_id' )
+			->where( [ 'page_id' => $ids ] )->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$id = (int)$row->page_id;
+			if ( $expected[$id] !== 'redirect-source' ||
+				(int)$row->page_namespace !== NS_MAIN || !(int)$row->page_is_redirect ||
+				$row->page_content_model !== 'wikitext' || (int)$row->page_latest < 1 ||
+				!isset( $row->rev_deleted ) || (int)$row->rev_deleted !== 0 ) {
+				return false;
+			}
+			$title = Title::makeTitle( NS_MAIN, $row->page_title );
+			if ( !$title->canExist() || $title->getDBkey() !== $row->page_title ) {
+				return false;
+			}
+			$pages[$id] = $row;
+			$titles[$id] = $title;
+		}
+		$public = AnonymousCacheSafety::forTitles( $titles );
+		foreach ( $expected as $id => $status ) {
+			if ( $status === 'missing-source' && !isset( $pages[$id] ) ) {
+				continue;
+			}
+			$page = $pages[$id] ?? null;
+			$identity = $public[$id]['identity'] ?? null;
+			if ( $status !== 'redirect-source' || !$page || !$identity ||
+				$identity['pageId'] !== $id || $identity['revisionId'] !== (int)$page->page_latest ||
+				$identity['touched'] !== (string)$page->page_touched ||
+				GraphStoredAudit::redirectDestination( $id, (int)$page->page_latest ) === null ) {
+				return false;
+			}
+		}
+		// No excluded identity may retain source state, outgoing rows,
+		// or a resolved incoming edge. References to its name or redirect
+		// trace are NOT erased: the affected parents' existing independent
+		// audit verifies each literal target, hop and terminal state.
+		foreach ( [
+			[ GraphStore::PAGES, 'wagp_page' ],
+			[ GraphStore::EDGES, 'wage_parent' ],
+			[ GraphStore::EDGES, 'wage_child' ],
+		] as [ $table, $field ] ) {
+			if ( $db->newSelectQueryBuilder()->select( $field )->from( $table )
+				->where( [ $field => $ids ] )->limit( 1 )->forUpdate()
+				->caller( __METHOD__ )->fetchField() !== false ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private function applyChunk( bool $final, ?array $renewal = null ): array {
+		$db = GraphStore::database();
+		try {
+			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal ): array {
+				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
+					throw new GraphRepairAbort( 'superseded-epoch' );
+				}
+				$baselineUntil = null;
+				$renewalStatus = 'not-requested';
+				if ( $renewal !== null ) {
+					// Before ANY write or acknowledgement: do not destroy
+					// a still usable baseline just because an input is
+					// temporarily unreadable. A new plan is required after
+					// it becomes public. Never reopen the gate on this path.
+					if ( $this->hasUnavailablePublicInput() ) {
+						throw new GraphRepairAbort( 'unavailable-public-input' );
+					}
+					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
+						$renewalStatus = 'unsupported-scope';
+					} else {
+						$baselineUntil = GraphChangeJournal::lockedBaseline(
+							$db, $this->epoch, $renewal['contract'], MWTimestamp::time()
+						);
+						$renewalStatus = $baselineUntil === null ? 'no-valid-baseline' : 'baseline-observed';
+					}
+				}
+				$writes = [];
+				foreach ( $this->prepared as $source ) {
+					$result = GraphStore::applyPrepared( $source );
+					if ( !in_array( $result, [ 'staged', 'unchanged-edges', 'excluded-cleared' ], true ) ) {
+						throw new GraphRepairAbort( 'unavailable-source' );
+					}
+					$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
+				}
+				// Independently check the newly written rows and the actual
+				// model definitions before acknowledging the observed tokens.
+				// No parse or whole-wiki validation occurs under these locks.
+				$until = null;
+				if ( $baselineUntil !== null ) {
+					$models = GraphLiteralEvidence::inspectModels( $renewal['language'] );
+					$ids = $excluded = [];
+					foreach ( $this->prepared as $source ) {
+						if ( $source['candidate'] instanceof GraphCandidate ) {
+							$ids[] = $source['id'];
+						} else {
+							$excluded[$source['id']] = $source['status'];
+						}
+					}
+					if ( $models['status'] !== 'compatible-models' || !self::excludedSourcesMatch( $db, $excluded ) ) {
+						$renewalStatus = 'incomplete-evidence';
+					} elseif ( !$ids ) {
+						// No remaining source was affected (e.g. deleting
+						// an isolated argument). Preserve, never extend, the
+						// existing expiry; do not fabricate a negative row.
+						$until = $baselineUntil;
+					} else {
+						$evidence = GraphStoredAudit::inspectBatch( $ids, $renewal['language'], MWTimestamp::time(), true );
+						if ( $evidence['status'] !== 'observations-match' ||
+							( $evidence['literal']['agrees'] ?? 0 ) !== count( $ids ) ||
+							$evidence['min_valid_until'] === null ) {
+							$renewalStatus = 'incomplete-evidence';
+						} else {
+							$until = min( $baselineUntil, $evidence['min_valid_until'] );
+						}
+					}
+				}
+				if ( $final ) {
+					foreach ( $this->changes as $entry ) {
+						if ( !GraphChangeJournal::acknowledge( $db, $entry ) ) {
+							throw new GraphRepairAbort( 'superseded-token' );
+						}
+					}
+				}
+				$epoch = GraphChangeJournal::epoch( $db, true );
+				if ( $until !== null ) {
+					$now = MWTimestamp::time();
+					if ( $until <= $now ) {
+						$renewalStatus = 'expired-during-repair';
+					} else {
+						// Keep the verified baseline through multiple local
+						// batches, even if ordinary tokens remain. Reads
+						// still require an empty journal. Global quarantine
+						// or an incomplete batch cannot carry it forward.
+						$renewalStatus = GraphChangeJournal::carryForward(
+							$db, $epoch, $renewal['contract'], $until, $now
+						);
+					}
+				}
+				return [
+					'status' => $final ? 'reconciled-candidates' : 'staged-chunk',
+					'sources' => count( $this->prepared ),
+					'acknowledged' => $final ? count( $this->changes ) : 0,
+					'writes' => $writes,
+					// Observe the exact epoch INSIDE our write transaction.
+					// Never adopt a competing worker's epoch after commit.
+					'epoch' => $epoch,
+					'coverage_certified' => false,
+				] + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
+					'valid_until' => in_array( $renewalStatus, [ 'carried-forward', 'retained-pending' ], true ) ?
+						$until : null ] );
+			}, IDatabase::ATOMIC_CANCELABLE );
+		} catch ( GraphRepairAbort $e ) {
+			return [ 'status' => $e->getMessage(), 'acknowledged' => 0, 'coverage_certified' => false ] +
+				( $renewal === null ? [] : [ 'renewal' => 'aborted', 'valid_until' => null ] );
+		}
+	}
+
+	/**
+	 * Large local scope, bounded memory and lock duration. Owns the primary
+	 * commit boundaries, so MUST run in a dedicated maintenance process
+	 * starting outside any transaction. No arbitrary caller writes/locks
+	 * may be mixed into it. Progress receives only committed aggregate counts.
+	 *
+	 * Keep the original in-memory scope (including sources whose dependency
+	 * disappears after repair) and tokens for this invocation. Every chunk
+	 * is independently committed. A failure/interruption retains all dirty
+	 * entries and earlier candidate repairs; a retry builds a fresh scope.
+	 * No persisted resume cursor or external certification is trusted.
+	 */
+	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
+		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
+		bool $forcePrivate = false ): array {
+		self::validateBounds( $identityLimit, $chunkSize );
+		if ( $maxChunks < 1 || $maxChunks > 10000 ) {
+			throw new \InvalidArgumentException( 'Invalid campaign chunk budget' );
+		}
+		$db = GraphStore::database();
+		if ( $db->trxLevel() ) {
+			throw new \LogicException( 'Repair campaign requires a fresh dedicated primary connection' );
+		}
+		$commit = static function (): void {
+			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		};
+		$plan = self::plan( $db, $identityLimit );
+		$commit();
+		if ( $plan['status'] !== 'planned' ) {
+			return $plan + [ 'acknowledged' => 0, 'coverage_certified' => false ];
+		}
+		$epoch = $plan['epoch'];
+		$total = $plan['sources'];
+		$changes = $plan['changes'];
+		$counts = [
+			'planned_sources' => $total, 'processed_sources' => 0, 'committed_chunks' => 0,
+			'identities' => $plan['identities'], 'writes' => [],
+			'acknowledged' => 0, 'coverage_certified' => false,
+		];
+		for ( $offset = 0; $offset < $total && $counts['committed_chunks'] < $maxChunks; $offset += $chunkSize ) {
+			// Nonlocking early aborts save unnecessary parsing. The locked
+			// epoch CAS and final exact-token deletes remain authoritative.
+			$status = GraphChangeJournal::epoch( $db ) !== $epoch ? 'superseded-epoch' :
+				( GraphChangeJournal::matchesEntries( $db, $changes ) ? 'current' : 'superseded-token' );
+			if ( $status !== 'current' ) {
+				$commit();
+				return [ 'status' => $status ] + $counts;
+			}
+			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing, $forcePrivate );
+			$commit();
+			if ( $source['status'] !== 'prepared' ) {
+				return $source + $counts;
+			}
+			$final = $offset + count( $source['prepared'] ) === $total;
+			$chunk = new self( $epoch, $changes, $source['prepared'] );
+			$result = $chunk->applyChunk( $final );
+			$commit();
+			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
+				return [ 'status' => $result['status'] ] + $counts;
+			}
+			$epoch = $result['epoch'];
+			$counts['processed_sources'] += $result['sources'];
+			$counts['committed_chunks']++;
+			$counts['acknowledged'] = $result['acknowledged'];
+			foreach ( $result['writes'] as $kind => $number ) {
+				$counts['writes'][$kind] = ( $counts['writes'][$kind] ?? 0 ) + $number;
+			}
+			if ( $progress !== null ) {
+				$progress( $counts );
+			}
+			if ( $final ) {
+				return [ 'status' => 'reconciled-candidates' ] + $counts;
+			}
+		}
+		return [ 'status' => 'incomplete-campaign' ] + $counts;
+	}
+}
+
+/** Internal cancellation of a bounded staging transaction. */
+final class GraphRepairAbort extends \RuntimeException {
+}
