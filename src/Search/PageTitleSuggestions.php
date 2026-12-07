@@ -36,6 +36,7 @@ final class PageTitleSuggestions {
 		}
 		$prefix = str_replace( ' ', '_', \Normalizer::normalize( $prefix, \Normalizer::FORM_C ) ?: $prefix );
 		$foldedPrefix = self::fold( $prefix );
+		$literalPrefix = mb_strtolower( $prefix, 'UTF-8' );
 		$services = MediaWikiServices::getInstance();
 		$lang = $services->getContentLanguage()->getCode();
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) ) {
@@ -50,8 +51,18 @@ final class PageTitleSuggestions {
 		$values = [];
 		$seen = [];
 		$checked = [];
-		// Canonical prefix matches precede supplemental direct redirect aliases.
-		foreach ( [ false, true ] as $aliases ) {
+		// Prefer a literal spelling (ignoring case), then accent-folded
+		// canonical matches. Short inputs never expand into unrelated aliases.
+		$passes = [ [ false, true ], [ false, false ] ];
+		if ( mb_strlen( $prefix, 'UTF-8' ) >= 3 ) {
+			$passes[] = [ true, false ];
+		}
+		// SMW text properties used spaces in their sort keys. A DB title
+		// underscore otherwise sorts after punctuation such as apostrophes.
+		$mysql = $db->getType() === 'mysql';
+		$sort = "REPLACE(p.page_title, '_', ' ')";
+		$sort = $mysql ? "CAST($sort AS BINARY)" : "$sort COLLATE BINARY";
+		foreach ( $passes as [ $aliases, $literal ] ) {
 			$cursor = null;
 			$scanned = 0;
 			do {
@@ -62,7 +73,7 @@ final class PageTitleSuggestions {
 					->join( 'revision', 'r', 'r.rev_id = p.page_latest AND r.rev_page = p.page_id' )
 					->where( [ 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => (int)$aliases ] )
 					->andWhere( '(r.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
-					->orderBy( 'p.page_title' )->limit( self::BATCH_SIZE )->caller( __METHOD__ );
+					->orderBy( $sort )->limit( self::BATCH_SIZE )->caller( __METHOD__ );
 				if ( $aliases ) {
 					$query->select( [ 'target_title' => 't.page_title', 'target_id' => 't.page_id' ] )
 						->join( 'redirect', 'd', 'd.rd_from = p.page_id' )
@@ -75,14 +86,18 @@ final class PageTitleSuggestions {
 					$query->join( 'categorylinks', 'cl', 'cl.cl_from = p.page_id' );
 				}
 				$query->andWhere( [ 'cl.cl_to' => $category ] );
-				if ( $db->getType() === 'mysql' ) {
-					// MediaWiki titles use a binary column. Explicit collation is
-					// required for French accents and case; buildLike escapes wildcards.
-					$query->andWhere( 'CONVERT(p.page_title USING utf8mb4) COLLATE utf8mb4_unicode_ci' .
-						$db->buildLike( $prefix, $db->anyString() ) );
+				if ( $mysql ) {
+					$strict = 'LOWER(CONVERT(p.page_title USING utf8mb4)) COLLATE utf8mb4_bin' .
+						$db->buildLike( $literalPrefix, $db->anyString() );
+					$folded = 'CONVERT(p.page_title USING utf8mb4) COLLATE utf8mb4_unicode_ci' .
+						$db->buildLike( $prefix, $db->anyString() );
+					$query->andWhere( $literal ? $strict : $folded );
+					if ( !$aliases && !$literal ) {
+						$query->andWhere( "NOT ($strict)" );
+					}
 				}
 				if ( $cursor !== null ) {
-					$query->andWhere( 'p.page_title > ' . $db->addQuotes( $cursor ) );
+					$query->andWhere( $sort . ' > ' . $db->addQuotes( $cursor ) );
 				}
 				$rows = $query->fetchResultSet();
 				$count = 0;
@@ -91,12 +106,16 @@ final class PageTitleSuggestions {
 					if ( ++$scanned > self::MAX_SCAN ) {
 						throw new \RuntimeException( 'Page title suggestion scan bound exceeded' );
 					}
-					$cursor = $row->page_title;
-					// SQLite has no Unicode accent-insensitive LIKE. Filter the
-					// bounded category scan in PHP in the disposable test backend.
-					if ( $db->getType() !== 'mysql' &&
-						!str_starts_with( self::fold( $cursor ), $foldedPrefix ) ) {
-						continue;
+					$cursor = str_replace( '_', ' ', $row->page_title );
+					// SQLite has no Unicode accent-insensitive LIKE. Apply the
+					// same tier boundary in PHP in the disposable test backend.
+					if ( !$mysql ) {
+						$strictMatch = str_starts_with(
+							mb_strtolower( $row->page_title, 'UTF-8' ), $literalPrefix );
+						$foldedMatch = str_starts_with( self::fold( $row->page_title ), $foldedPrefix );
+						if ( $literal ? !$strictMatch : ( !$foldedMatch || ( !$aliases && $strictMatch ) ) ) {
+							continue;
+						}
 					}
 					$title = Title::newFromRow( $row );
 					if ( !$title || !$public( $title ) ) {

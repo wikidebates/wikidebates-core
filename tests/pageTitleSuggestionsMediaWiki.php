@@ -27,6 +27,12 @@ $arg = '[[Category:' . $names['arguments'] . ']]';
 $debate = '[[Category:' . $names['debates'] . ']]';
 fsSave( 'Éthique alpha', $arg );
 fsSave( 'Éthique bêta', $arg );
+fsSave( 'Ecole ordinaire', $arg );
+fsSave( 'École accentuée', $arg );
+fsSave( 'God created a world', $arg );
+fsSave( "God's nature", $arg );
+fsSave( 'God cannot do everything', $arg );
+fsSave( 'É ancien alias', '#REDIRECT [[God created a world]]' );
 fsSave( 'Éthique question ?', $debate );
 fsSave( 'Éthique sous-catégorie', '[[Category:WD nested]]' );
 fsSave( 'Category:WD nested', $arg );
@@ -61,6 +67,14 @@ $find = static fn ( string $kind, string $prefix, int $limit = 21 ): array =>
 same( [ 'Éthique alpha', 'Éthique bêta' ], $find( 'arguments', 'ETHIQUE' ), 'Literal accent/case-independent arguments' );
 same( [ 'Éthique question ?' ], $find( 'debates', 'ethique' ), 'Debate category restriction' );
 same( [ 'Éthique alpha' ], $find( 'arguments', 'ethique', 1 ), 'Limit is enforced' );
+same( [ 'God cannot do everything', 'God created a world' ], $find( 'arguments', 'God', 2 ),
+	'Spaces sort before apostrophes in the candidate window' );
+same( [ 'École accentuée', 'Éthique alpha', 'Éthique bêta', 'Ecole ordinaire' ],
+	$find( 'arguments', 'É' ), 'Accented spelling precedes folded alternatives; no short alias expansion' );
+same( [ 'Ecole ordinaire', 'École accentuée' ], $find( 'arguments', 'ecole' ),
+	'Unaccented spelling precedes accent-folded alternatives' );
+same( [ 'École accentuée', 'Ecole ordinaire' ], $find( 'arguments', 'école' ),
+	'Case independent literal accent priority' );
 same( [ 'Éthique alpha' ], $find( 'arguments', 'Ancien' ), 'Direct aliases deduplicate to their current public canonical target' );
 same( [ 'Éthique question ?' ], $find( 'debates', 'Ancien' ), 'Aliases cannot cross page type' );
 same( [], $find( 'arguments', 'Secret' ), 'Hidden current revision is not returned' );

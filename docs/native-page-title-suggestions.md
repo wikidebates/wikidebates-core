@@ -60,3 +60,21 @@ number/parent comparison and storage audit fixtures must be preserved or
 explicitly adapted in the eventual write-retirement PR. The lexical technical
 namespace audit does not establish that dynamic consumers or main-namespace
 semantic annotations are absent.
+
+## Production prefix pilot (2026-12-07)
+
+The 66 completed comparisons on PHP 8.4.28 / MediaWiki 1.43.12 returned no
+errors. For the four actual text properties, 38 of 54 top-ten lists matched
+exactly. Native per-prefix medians across the samples were 0.18–4.65 ms.
+`Argument title` does not exist as an EN property page, resolves to `_wpg`,
+and produced no results for any of the 12 tested prefixes. The native source
+produced suggestions for nine of these prefixes.
+
+The pilot showed that binary DB-key ordering (underscores after apostrophes)
+changed the candidate window for God, and that short accented input could be
+crowded out by unaccented candidates/aliases. Prefer case-insensitive literal
+canonical prefixes, then accent-folded canonical prefixes; sort by the human
+spelling with spaces instead of underscores before limiting; only supplement
+with verified aliases from three characters. No persisted index or cache.
+Recheck the affected prefixes and timings before rollout. These changes do not
+promise byte-identical rankings to stale historical SMW values.
