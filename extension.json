@@ -503,6 +503,20 @@
 				"ext.wikidebates.common.parse"
 			]
 		},
+		"ext.wikidebates.features.helpTooltips": {
+			"scripts": [
+				"features/helpTooltips.js"
+			],
+			"styles": [
+				"features/helpTooltips.css"
+			],
+			"messages": [
+				"wikidebates-help-tooltip"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.core"
+			]
+		},
 		"ext.wikidebates.features.smwTooltips": {
 			"scripts": [
 				"features/smwTooltips.js"

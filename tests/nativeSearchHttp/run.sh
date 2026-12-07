@@ -115,6 +115,9 @@ fi
 save 'WD metadata cloud alpha' "{{Argument|$keyword=wd-cloud,alpha,shared}}"
 save 'WD metadata cloud beta' "{{Argument|$keyword=wd-cloud,beta,shared}}"
 save 'WD metadata portal' '{{#wksearch:native-cloud|type=arguments|keywords=wd-cloud}}'
+save 'WD native help' '<span class="wk-help-tooltip wk-help-icon" id="wd-help-note"><span class="wk-help-content">Note [[Zebralab home|help link]]</span></span>
+
+<div class="wk-help-tooltip" id="wd-help-banner"><i>Instructions</i><div class="wk-help-content">More information</div></div>'
 php maintenance/run.php runJobs --maxjobs 1000
 php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
 server_pid=$!
