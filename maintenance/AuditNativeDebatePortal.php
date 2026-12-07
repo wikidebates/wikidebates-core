@@ -10,8 +10,8 @@ final class AuditNativeDebatePortal extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
-		$this->addDescription( 'Read-only comparison of SMW portal membership and native page_props topics.' );
-		$this->addOption( 'all-filters', 'Also compare all standard section/progress filters and their intersections.' );
+		$this->addDescription( 'Read-only coverage audit of native debate portal page_props topics.' );
+		$this->addOption( 'all-filters', 'Also audit all standard section/progress filters and their intersections.' );
 		$this->addOption( 'examples', 'Maximum public title examples per issue (0-100).', false, true );
 	}
 
@@ -35,13 +35,13 @@ final class AuditNativeDebatePortal extends Maintenance {
 		}
 		$ok = true;
 		foreach ( $filters as $params ) {
-			$result = DebatePortal::auditNative( $params, $limit );
-			$ok = $ok && $result['parity'];
+			$result = DebatePortal::auditCoverage( $params, $limit );
+			$ok = $ok && $result['complete'];
 			$this->output( json_encode( [ 'filters' => $params ] + $result,
 				JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . "\n" );
 		}
 		$this->output( json_encode( [ 'language' => $language, 'comparisons' => count( $filters ),
-			'parity' => $ok ], JSON_THROW_ON_ERROR ) . "\n" );
+			'complete' => $ok ], JSON_THROW_ON_ERROR ) . "\n" );
 		return $ok;
 	}
 }

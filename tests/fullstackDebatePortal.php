@@ -30,7 +30,7 @@ check( $fsUser !== null, 'Synthetic writer' );
 
 $filters = DebatePortal::filters( [ 'progress' => 'constructed', 'section' => 'politics' ], $language );
 [ $base, $constructed, $politics ] = $filters['categories'];
-$property = $filters['property'];
+$property = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
 $health = DebatePortal::filters( [ 'section' => 'health' ], $language )['categories'][1];
 $economy = $language === 'fr' ? 'Économie' : 'Economy';
 $draft = DebatePortal::filters( [ 'progress' => 'draft' ], $language )['categories'][1];
@@ -39,14 +39,16 @@ $annotation = static fn ( string $topic ): string => '{{#set:' . $property . '='
 $topicA = $language === 'fr' ? 'Éthique & société' : 'Ethics & society';
 $topicB = 'Science';
 $topicC = $language === 'fr' ? 'Ecole' : 'Education';
+$nativeSource = static fn ( string $topic ): string =>
+	'{{#debate:render|lang=' . $language . '|topic=' . $topic . '}}';
 fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $property,
 	$language === 'fr' ? '[[A le type::Texte]]' : '[[Has type::Text]]' );
 fsFlush();
-fsSave( 'WD Portal Alpha', $category( $base ) . $category( $politics ) . $category( $constructed ) . $annotation( $topicB ) );
-fsSave( 'WD Portal Beta', $category( $base ) . $category( $health ) . $category( $economy ) . $category( $draft ) . $annotation( $topicA ) );
-fsSave( 'WD Portal Gamma', $category( $base ) . $category( $politics ) . $category( $constructed ) . $annotation( $topicA ) );
-fsSave( 'WD Portal Delta', $category( $base ) . $annotation( $topicC ) );
-fsSave( 'WD Portal Without topic', $category( $base ) );
+fsSave( 'WD Portal Alpha', $nativeSource( $topicB ) . $category( $politics ) . $category( $constructed ) );
+fsSave( 'WD Portal Beta', $nativeSource( $topicA ) . $category( $health ) . $category( $economy ) . $category( $draft ) );
+fsSave( 'WD Portal Gamma', $nativeSource( $topicA ) . $category( $politics ) . $category( $constructed ) );
+fsSave( 'WD Portal Delta', $nativeSource( $topicC ) );
+fsSave( 'WD Portal Without topic', $nativeSource( '' ) );
 fsSave( 'WD Portal Not a debate', $category( $politics ) . $category( $constructed ) . $annotation( $topicA ) );
 fsFlush();
 $store->clear();
@@ -193,8 +195,7 @@ check( str_contains( $searchRender( 'advanced|type=' . $base . '|keywords=+' ), 
 	'Search rejects wildcard syntax' );
 echo "OK: PHP search navigation and advanced search through real MediaWiki and SMW ($language)\n";
 
-// Native topic dual-write: test actual persisted page_props, not just parser
-// output. The portal continues reading SMW until a production parity audit.
+// Native topic persistence and retirement of the redundant SMW write.
 $topicProp = \MediaWiki\Extension\DebatePHP\MediaWikiContext::DEBATE_TOPIC_PROPERTY;
 $nativeTopic = static function ( string $name ) use ( $services, $topicProp ) {
 	$db = $services->getConnectionProvider()->getPrimaryDatabase();
@@ -206,18 +207,20 @@ $nativeTopic = static function ( string $name ) use ( $services, $topicProp ) {
 	return $value === false ? null : json_decode( $value, true, 16, JSON_THROW_ON_ERROR );
 };
 $nativeName = 'WD Native portal projection';
-$nativeSource = static fn ( string $topic ): string =>
-	'{{#debate:render|lang=' . $language . '|topic=' . $topic . '}}';
+fsSave( $nativeName, $annotation( $topicB ) );
+fsFlush();
+check( count( fsValues( $nativeName, $property ) ) === 1, 'Old semantic topic is initially stored' );
 fsSave( $nativeName, $nativeSource( $topicA ) );
 fsFlush();
 same( [ 'topic' => $topicA ], $nativeTopic( $nativeName ), 'Native topic persisted with unchanged spelling' );
 $store->clear();
 $stored = $store->getPropertyValues( \SMW\DataItems\WikiPage::newFromTitle( Title::newFromText( $nativeName ) ),
 	\SMW\DataItems\Property::newFromUserLabel( $property ) );
-same( [ $topicA ], array_map( static fn ( $item ) => $item->getString(), $stored ), 'Existing SMW topic still written' );
+same( [], $stored, 'Ordinary edit retires the old semantic topic without writing a replacement' );
 fsSave( $nativeName, $nativeSource( '0' ) );
 fsFlush();
 same( [ 'topic' => '0' ], $nativeTopic( $nativeName ), 'Native topic updated; zero retained' );
+same( [], fsValues( $nativeName, $property ), 'Native topic changes never recreate the retired property' );
 fsSave( $nativeName, $nativeSource( '' ) );
 fsFlush();
 same( [ 'topic' => '' ], $nativeTopic( $nativeName ), 'Missing topic distinct from unindexed page' );
@@ -232,8 +235,7 @@ fsFlush();
 same( null, $nativeTopic( 'Template:WD Native portal projection' ), 'No topic index on template pages' );
 echo "OK: persisted native debate topic projection ($language)\n";
 
-// Validate native membership and *all* literal topic filters, even when the
-// existing portal's alphabetical display would hide a second topic.
+// Validate native coverage, literal topic filters and independence from obsolete annotations.
 $auditCategory = 'WD Native portal audit';
 $tag = $category( $auditCategory );
 foreach ( [ 'Alpha' => $topicA, 'Zero' => '0', 'Empty' => '' ] as $suffix => $topic ) {
@@ -241,11 +243,11 @@ foreach ( [ 'Alpha' => $topicA, 'Zero' => '0', 'Empty' => '' ] as $suffix => $to
 }
 fsFlush();
 $store->clear();
-$audit = static fn (): array => DebatePortal::auditNative( [ 'section' => $auditCategory ] );
+$audit = static fn (): array => DebatePortal::auditCoverage( [ 'section' => $auditCategory ] );
 $good = $audit();
-same( 3, $good['legacy_public'], 'Audit sees three existing public SMW members' );
+same( 3, $good['native_public'], 'Audit sees three public native members' );
 same( 3, $good['complete_projections'], 'Audit reads native topic values for all three' );
-check( $good['parity'], 'Native and legacy category/topic result sets agree: ' . json_encode( $good ) );
+check( $good['complete'], 'All native projections are complete: ' . json_encode( $good ) );
 
 $completeFilter = '|section=' . $auditCategory;
 same( [ 'WD Audit Zero', 'WD Audit Alpha', 'WD Audit Empty' ], $links( $render( $completeFilter ) ),
@@ -253,12 +255,13 @@ same( [ 'WD Audit Zero', 'WD Audit Alpha', 'WD Audit Empty' ], $links( $render( 
 same( [ 'WD Audit Alpha' ], $links( $render( $completeFilter . '|topic=' . $topicA ) ), 'Native literal topic filter' );
 same( [], $links( $render( $completeFilter . '|topic=missing' ) ), 'Native empty result is not a fallback' );
 // Prove that a complete read uses the projection rather than SMW printouts.
-// The intentionally divergent store annotation is visible only to the audit.
+// The intentionally divergent store annotation must have no effect on native reads.
 fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag . $annotation( $topicB ) );
 fsFlush();
 $store->clear();
 same( [], $links( $render( $completeFilter . '|topic=' . $topicB ) ), 'Complete native portal ignores obsolete semantic topic annotations' );
-check( !$audit()['parity'], 'Audit still observes the legacy disagreement' );
+check( $audit()['complete'], 'Obsolete semantic annotations do not affect native coverage' );
+same( [ 'WD Audit Alpha' ], $links( $render( $completeFilter . '|topic=' . $topicA ) ), 'Native topic remains authoritative' );
 fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag );
 fsFlush();
 $store->clear();
@@ -288,11 +291,9 @@ fsSave( 'WD Audit ambiguous', $nativeSource( 'A' ) . $nativeSource( 'B' ) . $tag
 fsFlush();
 $store->clear();
 $bad = $audit();
-check( !$bad['parity'], 'Audit refuses incomplete or divergent projections' );
+check( !$bad['complete'], 'Audit refuses incomplete projections' );
 same( 1, $bad['issues']['unindexed'], 'A manually annotated page is not a missing topic' );
 same( 1, $bad['issues']['ambiguous'], 'Repeated render invocations remain ambiguous' );
-check( $bad['issues']['multiple_legacy_topics'] >= 1, 'Multiple legacy topics are detected' );
-same( 1, $bad['issues']['topic_mismatch'], 'Extra topic on the same page changes filter results' );
 $refused = false;
 try {
 	DebatePortal::nativeTopicSuggestions( 'A', $topicFilters );
@@ -301,9 +302,11 @@ try {
 }
 check( $refused, 'Missing or ambiguous projections cannot silently truncate the catalogue' );
 $incomplete = $render( $completeFilter . '|topic=' . $topicB );
-same( [ 'WD Audit manual', 'WD Audit Zero' ], $links( $incomplete ),
-	'Incomplete projection temporarily falls back to the full legacy result' );
-echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
+same( [], $links( $incomplete ), 'Incomplete projection must not fall back to obsolete SMW results' );
+check( str_contains( $incomplete, 'class="error"' ), 'Incomplete collection returns an explicit error' );
+check( str_contains( $incomplete, wfMessage( 'wikidebates-debate-portal-unavailable' )->inLanguage(
+	$services->getContentLanguage() )->text() ), 'Unavailable message instead of a partial portal' );
+echo "OK: native portal coverage and retired fallback ($language)\n";
 
 
 // The actual semantic store drops the old section value on the next ordinary
