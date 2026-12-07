@@ -1,0 +1,310 @@
+{
+	"reference_commit": "3b4095750c60e1da95f553fb0b8a937c02f572b1",
+	"reference_run": 47722955212,
+	"reference_artifact": 16018790525,
+	"reference_artifact_sha256": "3bbb63f1050527836e27ff9952355b450e3eb51efee6330217395eee3b848c19",
+	"cases": {
+		"Dieu existe-t-il ?": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Dieu#0##"
+					]
+				]
+			}
+		},
+		"Faut-il accepter l'immigration ?": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Immigration#0##"
+					]
+				]
+			}
+		},
+		"Un revenu de base doit-il être instauré ?": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Revenu_de_base#0##"
+					]
+				]
+			}
+		},
+		"Pour ou contre l'IA générative ?": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Intelligence_artificielle#0##"
+					]
+				]
+			}
+		},
+		"Ecosia est-il un moteur de recherche écologique ?": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Ecosia#0##"
+					]
+				]
+			}
+		},
+		"Paramètres anglais hérités": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"0#0##"
+					]
+				]
+			}
+		},
+		"Paramètres directs": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"0#0##"
+					]
+				]
+			}
+		},
+		"Tous bandeaux": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Essai#0##"
+					]
+				]
+			}
+		},
+		"Bandeaux anglais": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"Ébauche minimale": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"0#0##"
+					]
+				]
+			}
+		},
+		"Titre et références avec accolades": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Texte#0##"
+					]
+				]
+			}
+		},
+		"Deux débats dans une page": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"A#0##"
+					],
+					[
+						9,
+						"B#0##"
+					]
+				]
+			}
+		},
+		"Horodatage dynamique": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"20261018000000#0##"
+					]
+				]
+			}
+		},
+		"Chaînes homonymes de fonctions PHP": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Trim#0##"
+					]
+				]
+			}
+		},
+		"Shortdesc avec pipe produit": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Sujet#0##"
+					]
+				]
+			}
+		},
+		"Shortdesc avec nowiki": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Sujet#0##"
+					]
+				]
+			}
+		},
+		"Shortdesc avec note": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Sujet#0##"
+					]
+				]
+			}
+		},
+		"Shortdesc espaces et entités": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Sujet#0##"
+					]
+				]
+			}
+		},
+		"rich native debate en": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Debate_topic": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			}
+		},
+		"measured lists debate en": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Debate_topic": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			}
+		},
+		"rich native debate fr": {
+			"semantic_snapshot": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			}
+		},
+		"measured lists debate fr": {
+			"semantic_snapshot": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Topic#0##"
+					]
+				]
+			}
+		},
+		"WD FS complete debate en": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Test_é_&_topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Debate_topic": [
+					[
+						9,
+						"Test_é_&_topic#0##"
+					]
+				]
+			}
+		},
+		"WD FS complete debate fr": {
+			"semantic_snapshot": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Test_é_&_topic#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Sujet_de_débat": [
+					[
+						9,
+						"Test_é_&_topic#0##"
+					]
+				]
+			}
+		},
+		"WD FS French debate template": {
+			"semantic_snapshot": {
+				"Debate_topic": [
+					[
+						9,
+						"Essai#0##"
+					]
+				]
+			}
+		}
+	}
+}

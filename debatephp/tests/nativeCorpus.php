@@ -127,6 +127,44 @@ function nativeCorpus(): array {
 	return $cases;
 }
 
+/** Test-only restoration of the single historical topic in known standalone fixtures. */
+function frozenTopicEffects( array $effects, array $case, string $language ): array {
+	$retired = [ 'Sujet de débat' => true, 'Debate topic' => true ];
+	foreach ( $effects['set'] as &$properties ) {
+		if ( array_intersect_key( $properties, $retired ) !== [] ) {
+			throw new LogicException( 'Renderer emits retired semantic topic' );
+		}
+		if ( $case['module'] !== 'Debate' || !isset( $case['args']['topic'] ) ) {
+			continue;
+		}
+		// The frozen debate fixtures with a topic all contain this literal
+		// and a keyword list. Restore its exact position in the old trace.
+		if ( $case['args']['topic'] !== 'Sujet' ) {
+			throw new LogicException( 'Unknown frozen topic fixture' );
+		}
+		$anchor = $language === 'fr' ? 'Mot-clé' : 'Keyword';
+		$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+		if ( !array_key_exists( $anchor, $properties ) ) {
+			throw new LogicException( 'Missing frozen topic anchor' );
+		}
+		$restored = [];
+		foreach ( $properties as $key => $value ) {
+			$restored[$key] = $value;
+			if ( $key === $anchor ) {
+				$restored[$former] = 'Sujet';
+			}
+		}
+		$properties = $restored;
+	}
+	unset( $properties );
+	foreach ( $effects['ask'] as $query ) {
+		if ( preg_match( '/(?:\[\[|\?)\s*(?:Sujet de débat|Debate topic)\s*(?:::|=|\||$)/mu', implode( "\n", $query ) ) ) {
+			throw new LogicException( 'Renderer queries retired semantic topic' );
+		}
+	}
+	return $effects;
+}
+
 function nativeRender(array $case, string $class, string $contextMode = 'native', ?array &$lookups = null): array {
 	$context = match ($contextMode) {
 		'native' => new NativeCorpusContext($case),
@@ -266,6 +304,7 @@ foreach ($cases as $case) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
 				if ( $root === realpath( dirname( __DIR__, 2 ) ) ) {
 					$result = frozenSectionEffects( $result, $case, $language );
+					$result = frozenTopicEffects( $result, $case, $language );
 				}
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}
