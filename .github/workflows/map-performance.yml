@@ -9,7 +9,9 @@
 				".github/workflows/map-performance.yml",
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ArgumentRenderer.php",
-				"debatephp/src/DebateRenderer.php"
+				"debatephp/src/DebateRenderer.php",
+				"tests/fullstackGraphNavigationSmw.php",
+				"src/ArgumentGraph/**"
 			]
 		},
 		"workflow_dispatch": {}
@@ -117,6 +119,13 @@
 				{
 					"name": "Disposable MariaDB via private Unix socket",
 					"run": "LAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.4 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
+				},
+				{
+					"name": "Real SQL navigation and SMW persistence coexistence (FR/EN)",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
+					},
+					"run": "set -euo pipefail\nphp tests/fullstackGraphNavigationSmw.php fr\nphp tests/fullstackGraphNavigationSmw.php en"
 				},
 				{
 					"name": "Measure three actual versions on one disposable MariaDB/Redis runner",

@@ -300,3 +300,18 @@ Its known move, restore, import and low-level unguarded write coverage
 gaps remain explicit. No certified negative SQL save shortcut or global
 cycle guarantee is introduced. Installation, data, configuration,
 original maintenance checkout and migration cursor remain unchanged.
+
+
+### Real coexistence laboratory
+
+The combined candidate adds a separate bilingual MariaDB/SMW 7.4.1
+fixture to the existing isolated map-performance workflow. It loads the
+actual renderer with the reviewed-domain configuration, stages three
+real synthetic sources, and exercises an anonymous page-view through
+MediaWiki's parser. The deliberately SMW-only parent must disappear from
+native HTML, not from the semantic payload. It compares all user SMW
+properties before/after deferred updates, checks the LinksUpdate reason,
+and performs a real subsequent save to verify changed keywords persist
+and the capture journal vetoes the old seal. The fixture seal is synthetic
+and is not evidence that production has been certified. No new runtime
+configuration or production behavior is introduced by this test.
