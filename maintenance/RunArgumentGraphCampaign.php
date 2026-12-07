@@ -34,6 +34,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
+		$this->addOption( 'verified-repair', 'Reconcile with the completed migration runtime and independently verified dirty batches' );
 		$this->addOption( 'refresh-pages', 'Comma-separated known page IDs for explicit targeted reconciliation only', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
 		$this->addOption( 'resume-initialized-runtime', 'Reviewed cold:initialized SHA-256 pair for a completed migration', false, true );
@@ -134,7 +135,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
 				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
-			( $mode !== 'reconcile' && $this->hasOption( 'refresh-pages' ) ) ||
+			( $mode !== 'reconcile' && ( $this->hasOption( 'refresh-pages' ) || $this->hasOption( 'verified-repair' ) ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
@@ -434,6 +435,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 	 * but does not silently rebind the reconstruction state.
 	 */
 	private function reconcileCampaign( string $language, string $token, bool $migration = false ): void {
+		$verify = $migration || $this->hasOption( 'verified-repair' );
 		$db = GraphStore::database();
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
 		$runtime = $this->runtimePreflight( $language );
@@ -449,7 +451,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
 		}
-		if ( $migration && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+		if ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
 			( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
 			throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
 		}
@@ -475,8 +477,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->emit( 'refresh-requested', $result );
 		}
 		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
-			$this->drain( $rounds, $migration );
-			if ( $migration ) {
+			$this->drain( $rounds, $verify );
+			if ( $verify ) {
 				$current = $this->runtimePreflight( $language );
 				if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
 					$this->emit( 'runtime-drift', [
@@ -497,9 +499,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$this->commit();
 			$boundaryStart = hrtime( true );
-			$report = $db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch, $language, $migration ): array {
+			$report = $db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch, $language, $verify ): array {
 				$terminal = [];
-				if ( $migration ) {
+				if ( $verify ) {
 					// Observe the complete terminal pass in the same primary
 					// snapshot, BEFORE taking any dirty-range writer locks.
 					if ( GraphChangeJournal::epoch( $db ) !== $epoch ) {
@@ -581,20 +583,20 @@ class RunArgumentGraphCampaign extends Maintenance {
 			}
 			$gaps = $report['structural_gaps'];
 			$blocked = $evidenceFailures || $report['unresolved_sample'] ||
-				( $migration && ( $report['terminal_coverage']['status'] ?? null ) !== 'observations-match' ) ||
+				( $verify && ( $report['terminal_coverage']['status'] ?? null ) !== 'observations-match' ) ||
 				$gaps['source_gap'] !== null ||
 				$gaps['obsolete_state'] !== null || $gaps['orphan_edge'] !== null;
 			$this->emit( $migration ? 'migrated' : 'reconciled', [
 				'status' => $migration ?
 					( $blocked ? 'experimental-migration-blocked' : 'experimental-migration-observed' ) :
 					( $blocked ? 'experimental-reconciliation-blocked' : 'experimental-reconciliation-observed' ),
-				'verified_refresh' => $migration,
+				'verified_refresh' => $verify,
 				'full_validation_performed' => false,
 				'epoch' => $epoch,
 				'unresolved_sample_count' => count( $report['unresolved_sample'] ),
 				'targeted_evidence_failures' => $evidenceFailures,
 				'structural_gaps' => $gaps,
-			] + ( $migration ? [ 'terminal_coverage' => $report['terminal_coverage'] ] : [] ) );
+			] + ( $verify ? [ 'terminal_coverage' => $report['terminal_coverage'] ] : [] ) );
 			return;
 		}
 		throw new RuntimeException( 'Concurrent changes prevented a short clean reconciliation boundary' );

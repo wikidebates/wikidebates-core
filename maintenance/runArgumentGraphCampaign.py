@@ -54,6 +54,7 @@ def main():
 	parser.add_argument("--php", default="php")
 	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "rollback"], default="status")
 	parser.add_argument("--confirm")
+	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
@@ -78,6 +79,8 @@ def main():
 		if pair is not None and (args.mode != "migrate" or args.restart_scan or
 			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
 			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
+	if args.verified_repair and args.mode != "reconcile":
+		parser.error("--verified-repair requires reconcile mode")
 	if args.restart_scan and args.mode not in ("run", "migrate"):
 		parser.error("--restart-scan requires --mode run or migrate")
 	php = shutil.which(args.php)
@@ -149,6 +152,8 @@ def launch(args, php, mw, root, state_dir):
 				command.extend(["--resume-initialized-runtime", pair])
 		elif mode == "reconcile":
 			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.verified_repair:
+				command.append("--verified-repair")
 			refresh = getattr(args, "refresh_" + language)
 			if refresh is not None:
 				command.extend(["--refresh-pages", refresh])
