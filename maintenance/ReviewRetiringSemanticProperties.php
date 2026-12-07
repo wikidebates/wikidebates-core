@@ -15,6 +15,7 @@ final class ReviewRetiringSemanticProperties extends Maintenance {
 	private const LABELS = [
 		'Nom de débat', 'Debate name', "Nom de page d'argument", 'Argument page name',
 		"Titre d'argument", 'Argument title', 'Rubrique', 'Section', 'Sujet de débat', 'Debate topic',
+		'Domaine', 'Domain', 'Titre de débat', 'Debate title',
 	];
 
 	public function __construct() {

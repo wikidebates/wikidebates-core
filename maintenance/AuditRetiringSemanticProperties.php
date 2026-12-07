@@ -15,6 +15,7 @@ final class AuditRetiringSemanticProperties extends Maintenance {
 	public function __construct() {
 		parent::__construct();
 		$this->addDescription( 'Inventory possible consumers of the four redundant semantic properties and the English form label.' );
+		$this->addOption( 'additional-only', 'Scan only the additionally discovered Domaine/Domain and debate title labels' );
 		$this->addOption( 'after', 'Resume after page ID (default 0)', false, true );
 		$this->addOption( 'through', 'Fixed inclusive upper page ID (default current maximum)', false, true );
 		$this->addOption( 'limit', 'Maximum pages in this invocation (default 500)', false, true );
@@ -48,6 +49,8 @@ final class AuditRetiringSemanticProperties extends Maintenance {
 			'start_after' => $after, 'through' => $upper, 'pages' => 0, 'public_slots' => 0,
 			'nonpublic_or_unavailable' => 0, 'errors' => 0, 'candidate_pages' => 0, 'signals' => [],
 		];
+		$additionalOnly = $this->hasOption( 'additional-only' );
+		$summary['additional_only'] = $additionalOnly;
 		$exhausted = false;
 		while ( $summary['pages'] < $limit && $after < $upper ) {
 			$rows = $db->newSelectQueryBuilder()->select( [
@@ -73,7 +76,7 @@ final class AuditRetiringSemanticProperties extends Maintenance {
 					}
 					$technical = in_array( $ns, [ NS_MEDIAWIKI, NS_TEMPLATE, NS_HELP, NS_PROJECT, 102, 106, 828 ], true );
 					$matches = [];
-					$titleSignals = RetiringSemanticPropertySignals::scan( $title->getText(), $technical );
+					$titleSignals = RetiringSemanticPropertySignals::scan( $title->getText(), $technical, $additionalOnly );
 					if ( $titleSignals ) {
 						$matches['title'] = $titleSignals;
 					}
@@ -89,7 +92,7 @@ final class AuditRetiringSemanticProperties extends Maintenance {
 							continue;
 						}
 						$summary['public_slots']++;
-						$signals = RetiringSemanticPropertySignals::scan( $source, $technical );
+						$signals = RetiringSemanticPropertySignals::scan( $source, $technical, $additionalOnly );
 						if ( $signals ) {
 							$matches['slot:' . $role] = $signals;
 						}

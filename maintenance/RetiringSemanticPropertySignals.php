@@ -11,6 +11,8 @@ final class RetiringSemanticPropertySignals {
 		// established from the live property definitions, not assumed.
 		'argument-title' => [ "Titre d'argument", 'Argument title' ],
 		'section' => [ 'Rubrique', 'Section' ],
+		'section-alias' => [ 'Domaine', 'Domain' ],
+		'debate-title' => [ 'Titre de débat', 'Debate title' ],
 		'debate-topic' => [ 'Sujet de débat', 'Debate topic' ],
 	];
 
@@ -24,7 +26,7 @@ final class RetiringSemanticPropertySignals {
 	}
 
 	/** Return only family and lexical signal kind; never return source values. */
-	public static function scan( string $source, bool $technical ): array {
+	public static function scan( string $source, bool $technical, bool $additionalOnly = false ): array {
 		$source = self::normalized( $source );
 		$joined = preg_replace( '~<!--.*?-->~s', '', $source );
 		if ( $joined === null ) {
@@ -33,6 +35,9 @@ final class RetiringSemanticPropertySignals {
 		$variants = array_unique( [ $source, $joined, self::normalized( rawurldecode( $joined ) ) ] );
 		$out = [];
 		foreach ( self::LABELS as $family => $labels ) {
+			if ( $additionalOnly && !in_array( $family, [ 'section-alias', 'debate-title' ], true ) ) {
+				continue;
+			}
 			foreach ( $labels as $label ) {
 				$name = self::pattern( $label );
 				$syntax = '~(?:\[\[\s*-?\s*' . $name . '\s*::|\?\s*-?\s*' . $name .
@@ -48,7 +53,7 @@ final class RetiringSemanticPropertySignals {
 					foreach ( [ 'syntax' => $syntax, 'mention' => $mention ] as $kind => $pattern ) {
 						// Generic prose containing "section" is not useful on
 						// ordinary articles; keep broad mentions in technical pages.
-						if ( $kind === 'mention' && $family === 'section' && !$technical ) {
+						if ( $kind === 'mention' && in_array( $family, [ 'section', 'section-alias' ], true ) && !$technical ) {
 							continue;
 						}
 						$match = preg_match( $pattern, $text );

@@ -23,6 +23,12 @@ $cases = [
 	[ '?Parent debate', true, [] ],
 	[ '["Argument_page_name"]', true, [ 'argument-page-name' => 'syntax' ] ],
 	[ '?Debate topic|?Debate topic', false, [ 'debate-topic' => 'syntax' ] ],
+	[ '{{#ask:[[Domaine::Science]]|?Debate_title}}', false, [ 'debate-title' => 'syntax', 'section-alias' => 'syntax' ] ],
+	[ 'property=Domain', true, [ 'section-alias' => 'syntax' ] ],
+	[ 'Le domaine public', false, [] ],
+	[ 'Attribut:Domaine', true, [ 'section-alias' => 'syntax' ] ],
+	[ 'Domaine', true, [ 'section-alias' => 'mention' ] ],
+	[ 'Titre de débat', true, [ 'debate-title' => 'mention' ] ],
 ];
 foreach ( $cases as [ $source, $technical, $expected ] ) {
 	$actual = RetiringSemanticPropertySignals::scan( $source, $technical );
@@ -30,4 +36,8 @@ foreach ( $cases as [ $source, $technical, $expected ] ) {
 		throw new RuntimeException( json_encode( [ 'source' => $source, 'expected' => $expected, 'actual' => $actual ], JSON_THROW_ON_ERROR ) );
 	}
 }
-echo 'OK: ' . count( $cases ) . " lexical consumer fixtures\n";
+$only = RetiringSemanticPropertySignals::scan( '?Rubrique|?Domaine|?Nom de débat|?Debate title', true, true );
+if ( $only !== [ 'debate-title' => 'syntax', 'section-alias' => 'syntax' ] ) {
+	throw new RuntimeException( 'Unexpected additional-only result' );
+}
+echo 'OK: ' . ( count( $cases ) + 1 ) . " lexical consumer fixtures\n";
