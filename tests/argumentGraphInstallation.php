@@ -5,6 +5,7 @@ define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -140,11 +141,57 @@ try {
 	$commit();
 	$reject( static fn () => $owner->verifyInstalled(), 'Unexpected published checkpoint' );
 	$commit();
-	// Reset only the disposable fixture, using ordinary epoch invalidation.
-	$db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch ): void {
-		same( $epoch, GraphChangeJournal::epoch( $db, true ), 'Lock fixture epoch' );
-		GraphChangeJournal::advance( $db, $epoch );
-	}, \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$owner->verifyInstalled( $contract );
+	$reject( static fn () => ArgumentGraphCheckpointCycle::revoke( $db, str_repeat( 'f', 64 ) ), 'foreign' );
+	$commit();
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Wrong owner cannot revoke' );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Owned fixture checkpoint revoked' );
+	$commit();
+	same( 'absent', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Idempotent revocation' );
+	$commit();
+	// Complete maintenance -> checkpoint -> edit -> repair -> new seal
+	// uses actual MediaWiki tables and 21 real capture triggers.
+	$state = [
+		'campaign_id' => str_repeat( 'a', 32 ), 'language' => $language, 'scan_complete' => true,
+		'migration' => 'verified-refresh-v1', 'runtime_sha256' => str_repeat( 'c', 64 ),
+		'database_sha256' => $installed['database_sha256'],
+		'capture_sha256' => $installed['capture']['metadata_sha256'],
+		'schema_sha256' => $installed['schema_sha256'],
+	];
+	$contract = ArgumentGraphCheckpointCycle::contract( $state );
+	check( $contract !== ArgumentGraphCheckpointCycle::contract( [ 'runtime_sha256' => str_repeat( 'd', 64 ) ] + $state ),
+		'Experimental checkpoint contract bound to migration runtime' );
+	$guard = static fn () => $owner->verifyInstalled( $contract );
+	$pass = static function ( int $rounds = 1 ) use ( $db, $language, $contract, $commit, $guard ): array {
+		$result = ArgumentGraphMaintenancePass::run( $db, $rounds, 0, 0, $commit, $guard,
+			static function ( string $event, array $data ): void {} );
+		return ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 120, $result, $commit, $guard );
+	};
+	$first = $pass();
+	same( 'checkpoint-written', $first['status'], 'Idle verified maintenance publishes only experimental checkpoint' );
+	$again = $pass();
+	same( 'checkpoint-written', $again['status'], 'Owned checkpoint can be renewed without repair' );
+	same( $first['epoch'], $again['epoch'], 'Idle renewal does not invalidate current graph epoch' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Dirty token immediately closes old checkpoint' );
+	$commit();
+	$repaired = $pass();
+	same( 'checkpoint-written', $repaired['status'], 'Verified repair republishes checkpoint atomically' );
+	check( $repaired['epoch'] > $first['epoch'], 'Old repair epoch never revived' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$blockedPass = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 120,
+		[ 'status' => 'pending', 'journal_pending_observed' => true ], $commit, $guard );
+	same( 'blocked', $blockedPass['status'], 'Incomplete maintenance never republishes' );
+	same( 'revoked', $blockedPass['revocation'], 'Incomplete maintenance revokes old checkpoint' );
+	same( 1, count( GraphChangeJournal::pending( $db ) ), 'Revocation preserves outstanding token' );
+	$commit();
+	same( 'checkpoint-written', $pass()['status'], 'Next verified pass repairs pending token' );
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Leave fixture unsealed' );
 	$commit();
 	$epoch = GraphChangeJournal::epoch( $db );
 	$commit();

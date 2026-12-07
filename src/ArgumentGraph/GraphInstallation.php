@@ -208,7 +208,10 @@ final class GraphInstallation {
 		}
 	}
 
-	public function verifyInstalled(): array {
+	public function verifyInstalled( ?string $experimentalContract = null ): array {
+		if ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) {
+			throw new \InvalidArgumentException( 'Invalid expected experimental checkpoint contract' );
+		}
 		$this->assertLock();
 		$this->preflight();
 		$status = $this->status();
@@ -226,8 +229,11 @@ final class GraphInstallation {
 		$control = $this->db->query( "SELECT wagc_checkpoint, wagc_contract, wagc_valid_until
 			FROM wk_argument_graph_change WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0",
 			__METHOD__ )->fetchObject();
-		if ( !$control || $control->wagc_checkpoint !== null || $control->wagc_contract !== null ||
-			(int)$control->wagc_valid_until !== 0 ) {
+		$empty = $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
+			(int)$control->wagc_valid_until === 0;
+		$owned = $control && $experimentalContract !== null && $control->wagc_contract === $experimentalContract &&
+			(int)$control->wagc_checkpoint === $epoch && (int)$control->wagc_valid_until > 0;
+		if ( !$empty && !$owned ) {
 			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );
 		}
 		$this->commit();

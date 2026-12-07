@@ -1,0 +1,102 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Owned experimental checkpoint lifecycle. Its domain-separated contract
+ * is not a production deployment or permission contract. No web reader
+ * may use it as authority. The caller must own the installation lock.
+ */
+final class ArgumentGraphCheckpointCycle {
+	public static function contract( array $state ): string {
+		if ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+			( $state['scan_complete'] ?? null ) !== true ||
+			!in_array( $state['language'] ?? null, [ 'fr', 'en' ], true ) ||
+			!is_string( $state['campaign_id'] ?? null ) ||
+			!preg_match( '/^[0-9a-f]{32}$/D', $state['campaign_id'] ) ) {
+			throw new RuntimeException( 'Expected completed verified migration for experimental checkpoint' );
+		}
+		$parts = [ 'wikidebates-graph-experimental-checkpoint-v1', $state['language'], $state['campaign_id'] ];
+		foreach ( [ 'runtime_sha256', 'database_sha256', 'capture_sha256' ] as $key ) {
+			if ( !is_string( $state[$key] ?? null ) || !preg_match( '/^[0-9a-f]{64}$/D', $state[$key] ) ) {
+				throw new RuntimeException( 'Invalid experimental checkpoint binding' );
+			}
+			$parts[] = $state[$key];
+		}
+		$schema = $state['schema_sha256'] ?? null;
+		if ( !is_array( $schema ) || count( $schema ) !== 3 ) {
+			throw new RuntimeException( 'Invalid experimental checkpoint schema binding' );
+		}
+		foreach ( [ 'wk_argument_graph_change', 'wk_argument_graph_edge', 'wk_argument_graph_page' ] as $key ) {
+			if ( !is_string( $schema[$key] ?? null ) || !preg_match( '/^[0-9a-f]{64}$/D', $schema[$key] ) ) {
+				throw new RuntimeException( 'Invalid experimental checkpoint schema hash' );
+			}
+			$parts[] = $schema[$key];
+		}
+		return hash( 'sha256', serialize( $parts ) );
+	}
+
+	/** Revoke only our checkpoint; preserve every dirty entry and graph row. */
+	public static function revoke( IDatabase $db, string $contract ): string {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $db->trxLevel() ) {
+			throw new InvalidArgumentException( 'Expected fresh primary and exact experimental contract' );
+		}
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract ): string {
+			$epoch = GraphChangeJournal::epoch( $db, true );
+			$control = $db->newSelectQueryBuilder()
+				->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
+				->from( GraphChangeJournal::TABLE )
+				->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+				->forUpdate()->caller( __METHOD__ )->fetchRow();
+			if ( $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
+				(int)$control->wagc_valid_until === 0 ) {
+				return 'absent';
+			}
+			if ( !$control || (int)$control->wagc_checkpoint !== $epoch || $control->wagc_contract !== $contract ||
+				(int)$control->wagc_valid_until <= 0 ) {
+				throw new RuntimeException( 'Refusing to revoke foreign or inconsistent checkpoint' );
+			}
+			GraphChangeJournal::advance( $db, $epoch );
+			return 'revoked';
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Finish bounded verified maintenance. The publication primitive
+	 * repeats the compact audit and takes the atomic clean-epoch boundary.
+	 * Guard checks exact installed metadata and initialized runtime.
+	 * The caller must revoke its owned checkpoint after any failed guard.
+	 */
+	public static function finish( IDatabase $db, string $language, string $contract, int $seconds,
+		array $maintenance, callable $commit, callable $guard ): array {
+		if ( $seconds < 1 || $seconds > 3600 ) {
+			throw new InvalidArgumentException( 'Invalid experimental checkpoint lifetime' );
+		}
+		$guard();
+		$commit();
+		if ( !in_array( $maintenance['status'], [ 'idle', 'processed' ], true ) ||
+			$maintenance['journal_pending_observed'] ) {
+			$revoked = self::revoke( $db, $contract );
+			$commit();
+			return [ 'status' => 'blocked', 'reason' => 'maintenance-not-clean',
+				'checkpoint_written' => false, 'revocation' => $revoked ];
+		}
+		$epoch = GraphChangeJournal::epoch( $db );
+		$commit();
+		$result = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch, $seconds );
+		$commit();
+		$guard();
+		$commit();
+		if ( $result['checkpoint_written'] && !GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+			$result['status'] = 'blocked';
+			$result['reason'] = 'superseded-after-publication';
+		}
+		$commit();
+		if ( $result['status'] === 'blocked' ) {
+			$result['revocation'] = self::revoke( $db, $contract );
+			$commit();
+		}
+		return $result;
+	}
+}
