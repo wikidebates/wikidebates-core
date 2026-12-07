@@ -66,6 +66,57 @@ final class MetadataProjection {
 	}
 
 	/**
+	 * Normalize narrowly recognized presentation syntax, not bibliographic
+	 * facts. Keywords keep their validated, exact extraction contract.
+	 */
+	private static function referenceText( string $value, string $field ): ?string {
+		$value = trim( preg_replace( '/[\t\x{200A}]+/u', ' ', $value ) );
+		$value = trim( preg_replace( '/[\x{202C}\x{FEFF}]+$/u', '', $value ) );
+		if ( $field === 'authors' ) {
+			// A documented pen name, not a medical title to remove. Do
+			// not relax the general credit/role refusal for other names.
+			$names = SerializedData::csvValues( $value );
+			foreach ( $names as $name ) {
+				if ( $name !== 'Dr Nozman' && ReferenceFormatting::hasAuthorAnnotations( $name ) ) {
+					return null;
+				}
+			}
+			$withoutPenName = implode( ', ', array_filter( $names, static fn ( string $name ): bool =>
+				$name !== 'Dr Nozman' ) );
+			return ReferenceFormatting::hasAuthorAnnotations( $withoutPenName ) ? null : $value;
+		}
+		if ( str_contains( $value, "''" ) ) {
+			// Only balanced, simple italic spans, never a lone doubled
+			// apostrophe, bold markup or an ambiguous apostrophe run.
+			$parts = preg_split( "/(?<!')''(?!')/u", $value );
+			if ( count( $parts ) % 2 !== 1 ) {
+				return null;
+			}
+			foreach ( $parts as $i => $part ) {
+				if ( str_contains( $part, "''" ) || ( $i % 2 === 1 && trim( $part ) === '' ) ) {
+					return null;
+				}
+			}
+			$value = implode( '', $parts );
+		}
+		return $value;
+	}
+
+	/** Literal editorial labels [Update], [Extracts], etc., not wiki/URL links. */
+	private static function literalBrackets( string $value ): bool {
+		$remaining = preg_replace_callback( '/\[([^\[\]\r\n]+)\]/u', static function ( array $match ): string {
+			$label = trim( $match[1] );
+			// Reject URI schemes, protocol-relative URLs and bare domain
+			// links, including the malformed historical publisher link.
+			if ( $label === '' || preg_match( '~^(?:[a-z][a-z0-9+.-]*:|//|www\.|[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+(?:[/:?#\s]|$))~iu', $label ) ) {
+				return $match[0];
+			}
+			return '';
+		}, $value );
+		return !preg_match( '/[\[\]]/u', $remaining );
+	}
+
+	/**
 	 * Values are literal text, never executable query fragments. Decode
 	 * character references once before checking syntax. Reject a dynamic
 	 * list as a unit: splitting a nested template could invent names.
@@ -82,23 +133,75 @@ final class MetadataProjection {
 		if ( $value === '' ) {
 			return;
 		}
+		if ( $field !== 'keywords' ) {
+			$value = self::referenceText( $value, $field );
+		}
 		$list = $field === 'authors' || $field === 'keywords';
-		if ( strlen( $value ) > 16384 ||
-			preg_match( '/[{}<>|\[\]\x00-\x08\x0e-\x1f\x7f]/u', $value ) ||
+		if ( $value === null || strlen( $value ) > 16384 ||
+			preg_match( '/[{}<>|\x00-\x08\x0e-\x1f\x7f]/u', $value ) ||
+			( $list ? preg_match( '/[\[\]]/u', $value ) : !self::literalBrackets( $value ) ) ||
 			str_contains( $value, "''" ) || str_contains( $value, '~~~' ) ||
-			str_contains( $value, '⟬' ) || str_contains( $value, '⟭' ) ||
-			( $field === 'authors' && ReferenceFormatting::hasAuthorAnnotations( $value ) ) ) {
+			str_contains( $value, '⟬' ) || str_contains( $value, '⟭' ) ) {
 			self::issue( $result['issues'], 'unsupported-value', $slot, $field );
 			return;
 		}
+		if ( !$list && str_contains( $value, '@@@' ) ) {
+			// An old form delimiter may indicate concatenated titles.
+			// Preserve the observed literal, but do not certify its meaning.
+			self::issue( $result['issues'], 'ambiguous-scalar-delimiter', $slot, $field );
+		}
 		$parts = $list ? SerializedData::csvValues( $value ) : [ $value ];
 		foreach ( $parts as $part ) {
+			if ( $part === '' ) {
+				continue;
+			}
 			if ( mb_strlen( $part ) > 1000 || preg_match( '/[\x00-\x1f\x7f]/u', $part ) ) {
 				self::issue( $result['issues'], 'unsupported-value', $slot, $field );
 				continue;
 			}
 			$result['values'][$field][] = $part;
 		}
+	}
+
+	/** Only reviewed forms of presentation notes; arbitrary interleaved markup is refused. */
+	private static function quoteGap( string $gap ): bool {
+		$gap = trim( preg_replace( '/<!--.*?-->/s', '', $gap ) );
+		if ( $gap === '' ) {
+			return true;
+		}
+		// Encoded markup must never become another template, an HTML
+		// attribute or a hidden list entry.
+		if ( preg_match( '/[{}\[\]|]|&(?:#|[a-z][a-z0-9]+;)/iu', $gap ) ) {
+			return false;
+		}
+		if ( preg_match( '~\A<small>Collection: [^<>\r\n]+</small>\z~u', $gap ) ) {
+			return true;
+		}
+		return (bool)preg_match( "~\A(?:''[^'<>\r\n][^<>\r\n]*''|'''(?:Objection à |Objection to )[^<>\r\n]+:'''[ \t]+[^<>\r\n]+)\z~u", $gap );
+	}
+
+	/**
+	 * Keep the strict edition-index extractor unchanged. In a quote list
+	 * only, recognize complete direct templates separated by the explicitly
+	 * supported non-reference notes. Never descend into nested examples.
+	 */
+	private static function children( string $raw, string $type ): ?array {
+		$literal = TemplateSyntax::literalTemplates( $raw );
+		if ( $literal !== null || $type !== 'quote' ) {
+			return $literal;
+		}
+		$children = TemplateSyntax::templates( $raw );
+		if ( !$children ) {
+			return null;
+		}
+		$offset = 0;
+		foreach ( $children as $child ) {
+			if ( !self::quoteGap( substr( $raw, $offset, $child['start'] - $offset ) ) ) {
+				return null;
+			}
+			$offset = $child['end'];
+		}
+		return self::quoteGap( substr( $raw, $offset ) ) ? $children : null;
 	}
 
 	/** Read one literal source, with explicit diagnostics for unhandled syntax. */
@@ -144,7 +247,7 @@ final class MetadataProjection {
 		$slots = $config['roots'][$name] + $extra['slots'][$name];
 		$types = $config['templates'] + $extra['templates'];
 		foreach ( array_intersect_key( $params, $slots ) as $slot => $raw ) {
-			$children = TemplateSyntax::literalTemplates( $raw );
+			$children = self::children( $raw, $slots[$slot] );
 			if ( $children === null ) {
 				self::issue( $result['issues'], 'nonliteral-list', $slot );
 				continue;

@@ -88,3 +88,59 @@ foreach ( [
 	same( [], $comment['values']['authors'], 'Commented reference excluded' );
 }
 echo "OK: native metadata source projection, FR/EN, partial-source refusal and edition-index isolation\n";
+
+
+// The real exception review identified presentation notes, literal brackets,
+// balanced italics, a documented pen name and a few whitespace variants.
+// Test the patterns without copying the original citation text.
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$slot = $language === 'fr' ? 'citations' : 'quotes';
+	$template = $language === 'fr' ? 'Citation' : 'Quote';
+	$author = $language === 'fr' ? 'auteurs' : 'authors';
+	$work = $language === 'fr' ? 'ouvrage' : 'work';
+	$publisher = $language === 'fr' ? 'édition' : 'publisher';
+	$keyword = $language === 'fr' ? 'mots-clés' : 'keywords';
+	$entry = static fn ( string $fields ): string => '{{' . $template . '|' . $fields . '}}';
+	$project = static fn ( string $entries ): array => MetadataProjection::extract(
+		'{{Argument|' . $keyword . '=Science|' . $slot . '=' . $entries . '}}', $language );
+	$one = $entry( $author . "=Dr Nozman, François\tKRAUS|article=Mennesson v. France [Extracts]|" .
+		$work . "=''L'Humanité''|" . $publisher . "=Fayard/ ''Le Monde Diplomatique''" );
+	$two = $entry( $author . "=Other Person|article=Le «\u{200A}théâtre\u{200A}»\u{202C}\u{FEFF}" );
+	$notes = [
+		"\n<small>Collection: Cercle Léon Trotsky</small>\n",
+		"\n''A simple editorial comment, not a citation.''\n",
+		$language === 'fr' ? "\n'''Objection à Jean Costentin :''' Une remarque.\n" :
+			"\n'''Objection to Jean Costentin:''' A comment.\n",
+	];
+	foreach ( $notes as $note ) {
+		$result = $project( $one . $note . $two . $notes[0] );
+		same( 'complete', $result['status'], 'Reviewed quote notes preserve neighboring references' );
+		same( [ 'Science' ], $result['values']['keywords'], 'Keyword contract unchanged' );
+		same( [ 'Dr Nozman', 'François KRAUS', 'Other Person' ], $result['values']['authors'], 'Pen name and tab normalized' );
+		same( [ 'Mennesson v. France [Extracts]', 'Le « théâtre »' ], $result['values']['article'], 'Literal brackets and presentation spaces' );
+		same( [ "L'Humanité" ], $result['values']['work'], 'Remove balanced italic marks only' );
+		same( [ 'Fayard/ Le Monde Diplomatique' ], $result['values']['publisher'], 'Keep the publisher wording' );
+	}
+	foreach ( [ 'arbitrary text', '<small class="x">Collection: note</small>',
+		'<small>Collection: {{Other}}</small>', '<nowiki>Collection: note</nowiki>',
+		"''&#123;Other&#125;''", '[[Category:Example]]' ] as $gap ) {
+		$result = $project( $one . $gap . $two );
+		same( 'partial', $result['status'], 'Unreviewed interleaved content still refused' );
+		same( [], $result['values']['authors'], 'No guessing from unsafe gap' );
+	}
+	foreach ( [ '[[Other]]', '[https://example.test Example]', '[materialistes.com Title]',
+		'A [broken', "L''assassinat", "'''Bold'''" ] as $value ) {
+		$result = $project( $entry( $work . '=' . $value ) );
+		same( 'partial', $result['status'], 'Ambiguous formatting or link still refused' );
+		same( [], $result['values']['work'], 'No invented title' );
+	}
+	foreach ( [ 'Dr Alice', 'Alice, preface by Bob', 'Dr Nozman, translated by Alice' ] as $value ) {
+		$result = $project( $entry( $author . '=' . $value ) );
+		same( 'partial', $result['status'], 'Credit labels still refused' );
+		same( [], $result['values']['authors'], 'Never manufacture author names' );
+	}
+	$result = $project( $entry( $work . '=Title@@@ Another title' ) );
+	same( 'partial', $result['status'], 'Old delimiter needs an editorial decision' );
+	same( [ 'Title@@@ Another title' ], $result['values']['work'], 'Preserve observed literal without guessing' );
+}
+echo "OK: metadata exception syntax and conservative refusals\n";

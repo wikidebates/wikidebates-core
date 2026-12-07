@@ -20,7 +20,7 @@ use Wikimedia\Rdbms\SelectQueryBuilder;
  */
 final class MetadataIndex {
 	public const TABLE = 'wk_page_metadata';
-	public const VERSION = 1;
+	public const VERSION = 2;
 	public const FIELDS = [
 		'keywords' => 1, 'authors' => 2, 'work' => 3, 'article' => 4,
 		'publisher' => 5, 'place' => 6, 'site' => 7,

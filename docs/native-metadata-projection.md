@@ -100,3 +100,32 @@ Tests exercise SQLite and isolated MariaDB without SMW, including save,
 stale revision, hidden content, redirect, empty/partial markers and
 edition-index isolation. No form, API, parser-function or renderer
 switch is included.
+
+
+## Targeted exception review
+
+The read-only metadata-exceptions archive completed on the installed Farm
+8e361f3c / Core cc34ed0b: 30 FR and 31 EN pages, with no changed,
+unavailable, unparsed or bounded observations. The 62 issue records are:
+30 unsupported-value, 28 nonliteral-list, three format variants and one
+former-delimiter-in-scalar. The latter four were already complete in the
+original projection. No content was modified.
+
+The 28 list cases contain only 24 English collection notes and four
+FR/EN italic or bold-labelled editorial comments. Accept the reviewed
+note shapes between direct quote templates only, leaving the independent
+edition-index extractor untouched. Recognize balanced italics in scalar
+reference values and literal, balanced single-bracket title labels;
+reject wiki links, URL-like brackets and ambiguous apostrophe runs.
+Normalize tabs, hair spaces and the two observed trailing formatting
+characters in reference metadata, not keywords. Keep the specific
+attested pen name Dr Nozman without accepting other title/credit labels.
+
+Three source values still need separate accounting: the malformed
+publisher link on FR page 3992 (revision 258048), the doubled apostrophe
+in the work title on FR 34450 (272011), and the combined former-delimiter
+work field on FR 3049 (283653). Do not silently guess their intended
+bibliographic value or edit the source. The delimiter value remains an
+explicitly partial observation. Projection version 2 excludes any version
+1 rows from candidate readers. The production corpus has not yet been
+rechecked with this code; the new tests use equivalent reduced fixtures.
