@@ -2,6 +2,7 @@
 
 namespace MediaWiki\Extension\Wikidebates\Search;
 
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\Wikidebates\PortalPages;
@@ -78,6 +79,8 @@ final class SearchPortal {
 				'advanced' => self::advanced( $parser, $criteria ),
 				'keywords' => self::keywordSearch( $parser, $criteria ),
 				'cloud' => self::cloudSearch( $parser, $criteria ),
+				'native-advanced', 'native-keywords', 'native-cloud' =>
+					$parser->insertStripItem( self::native( $parser, $criteria, $mode ) ),
 				default => throw new \InvalidArgumentException( 'Unknown search renderer' ),
 			};
 		} catch ( \InvalidArgumentException $e ) {
@@ -194,6 +197,56 @@ final class SearchPortal {
 	private static function prefix( Parser $parser, SearchCriteria $criteria ): string {
 		$html = $criteria->sectionBar ? self::sectionBar( $parser, $criteria->language ) : '';
 		return $html . self::keywordTree( $parser, $criteria );
+	}
+
+	/** Candidate-only entry points; the existing template modes remain on SMW. */
+	private static function native( Parser $parser, SearchCriteria $criteria, string $mode ): string {
+		// The reader checks both public and current-request permissions.
+		// Never persist this user-sensitive result in a shared parser cache.
+		$parser->getOutput()->updateCacheExpiry( 0 );
+		$context = RequestContext::getMain();
+		$read = static function ( string $kind ) use ( $parser, $context, $criteria ): array {
+			if ( !$parser->incrementExpensiveFunctionCount() ) {
+				throw new \RuntimeException( 'Native search function limit exceeded' );
+			}
+			return MetadataSearchRenderer::read( $context, $criteria, $kind );
+		};
+		$advanced = $read( 'advanced' );
+		$html = '';
+		$link = static function ( string $keyword ) use ( $criteria ): string {
+			try {
+				SearchCriteria::assertLiteral( $keyword );
+				if ( str_contains( $keyword, ',' ) || count( $criteria->keywords ) >= 32 ) {
+					throw new \InvalidArgumentException( 'Unrepresentable keyword list' );
+				}
+				$names = SearchCriteria::names( $criteria->language );
+				return self::formLink( $criteria->language, $names['keyword-form'], $criteria->type,
+					$keyword, self::message( 'keyword-tooltip', $criteria->language ),
+					[ ...$criteria->keywords, $keyword ] );
+			} catch ( \InvalidArgumentException $e ) {
+				return htmlspecialchars( $keyword, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+			}
+		};
+		if ( $mode !== 'native-advanced' ) {
+			$html = self::prefix( $parser, $criteria );
+		}
+		if ( $mode === 'native-keywords' && $criteria->keywords ) {
+			$values = SearchCriteria::related( array_column( $read( 'related' )['keywords'], 'keyword' ),
+				$criteria->keywords );
+			if ( $values ) {
+				$html .= Html::rawElement( 'div', [ 'style' => 'margin: 1em 0;' ],
+					Html::element( 'b', [], self::message( 'related', $criteria->language ) ) .
+					' : ' . implode( ', ', array_map( $link, $values ) ) );
+			}
+		} elseif ( $mode === 'native-cloud' ) {
+			$cloud = MetadataSearchRenderer::cloud( $criteria, $read( 'cloud' )['keywords'], $link );
+			if ( $cloud !== '' ) {
+				$parser->getOutput()->addModules( [ 'ext.wikidebates.metadataSearch.cloud' ] );
+				$html .= $cloud;
+			}
+		}
+		$parser->getOutput()->addModuleStyles( [ 'ext.wikidebates.metadataSearch.styles' ] );
+		return $html . MetadataSearchRenderer::results( $criteria, $advanced['pages'], 0, $parser );
 	}
 
 	/** Call the supported SMW hook definition in PHP, retaining query profiling,

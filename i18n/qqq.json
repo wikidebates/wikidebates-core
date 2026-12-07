@@ -603,5 +603,9 @@
 	"wikidebates-argument-relation-cycle": "Error when a proposed edit introduces a directed cycle among arguments.",
 	"wikidebates-argument-relation-budget": "Error when the bounded argument relationship verification cannot finish.",
 	"wikidebates-argument-relation-unverified": "Error when the proposed new argument relationships cannot be verified safely.",
-	"wikidebates-argument-relation-changed": "Error when a revision, redirect or missing title consulted during argument cycle verification has changed."
+	"wikidebates-argument-relation-changed": "Error when a revision, redirect or missing title consulted during argument cycle verification has changed.",
+	"metadataresults": "Title of the native metadata search special page.",
+	"wikidebates-search-previous": "Link to the previous native search result window.",
+	"wikidebates-search-more": "Link to the next native search result window.",
+	"wikidebates-search-all-cloud-tags": "Disclosure label for all weighted keywords, including words not placed in the graphical cloud."
 }

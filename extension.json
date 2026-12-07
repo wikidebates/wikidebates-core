@@ -95,6 +95,21 @@
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.metadataSearch.cloud": {
+			"packageFiles": [
+				"search/metadataCloud.js",
+				"search/vendor/d3-cloud.js",
+				"search/vendor/d3-dispatch.js"
+			],
+			"dependencies": [
+				"jquery"
+			]
+		},
+		"ext.wikidebates.metadataSearch.styles": {
+			"styles": [
+				"search/metadataSearch.css"
+			]
+		},
 		"ext.wikidebates.nativeSearch.client": {
 			"packageFiles": [
 				"search/client.js"
@@ -1154,6 +1169,7 @@
 		"wikidebatesArgumentDescendants": "MediaWiki\\Extension\\Wikidebates\\ArgumentDescendantRefreshJob"
 	},
 	"SpecialPages": {
+		"MetadataResults": "MediaWiki\\Extension\\Wikidebates\\Search\\SpecialMetadataResults",
 		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument",
 		"UpdateArgumentTitles": "MediaWiki\\Extension\\Wikidebates\\SpecialUpdateArgumentTitles"
 	}
