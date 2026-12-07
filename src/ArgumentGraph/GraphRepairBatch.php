@@ -24,6 +24,44 @@ final class GraphRepairBatch {
 	) {
 	}
 
+	/**
+	 * Explicit maintenance request for a bounded set of known page IDs.
+	 * Use the ordinary dirty journal and dependency planner, never patch an
+	 * edge directly. Missing pages with an old state retain its identity.
+	 * Caller owns the transaction and commits before planning the repair.
+	 */
+	public static function requestRefresh( IDatabase $db, array $ids ): array {
+		if ( !$ids || count( $ids ) > 100 || !$db->trxLevel() ) {
+			throw new \InvalidArgumentException( 'Expected bounded refresh IDs in a transaction' );
+		}
+		foreach ( $ids as $id ) {
+			if ( !is_int( $id ) || $id < 1 ) {
+				throw new \InvalidArgumentException( 'Invalid refresh page ID' );
+			}
+		}
+		$ids = array_values( array_unique( $ids ) );
+		$changes = [];
+		foreach ( $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_namespace', 'page_title' ] )
+			->from( 'page' )->where( [ 'page_id' => $ids ] )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$id = (int)$row->page_id;
+			$changes[$id] = [ 'namespace' => (int)$row->page_namespace, 'title' => $row->page_title, 'page' => $id ];
+		}
+		$missing = array_values( array_diff( $ids, array_keys( $changes ) ) );
+		if ( $missing ) {
+			foreach ( $db->newSelectQueryBuilder()->select( [ 'wagp_page', 'wagp_title' ] )
+				->from( GraphStore::PAGES )->where( [ 'wagp_page' => $missing ] )
+				->caller( __METHOD__ )->fetchResultSet() as $row ) {
+				$id = (int)$row->wagp_page;
+				$changes[$id] = [ 'namespace' => NS_MAIN, 'title' => $row->wagp_title, 'page' => $id ];
+			}
+		}
+		if ( $changes ) {
+			GraphChangeJournal::record( $db, array_values( $changes ) );
+		}
+		return [ 'requested' => $ids, 'recorded' => array_keys( $changes ),
+			'absent' => array_values( array_diff( $ids, array_keys( $changes ) ) ) ];
+	}
+
 	private static function plan( IDatabase $db, int $identityLimit ): array {
 		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return [ 'status' => 'not-installed' ];

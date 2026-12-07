@@ -2635,3 +2635,19 @@ journal filled during both long passes. The short reconciliation
 should identify remaining target/structural blockers before any
 additional full validation, not attempt to infer completeness from
 aggregate old reports.
+
+
+The 2026-12-07 targeted probe identified the two original literal exceptions
+and all three unverified target occurrences as the escaped table opener
+problem already fixed on main. Reuse that exact TemplateSyntax version;
+the literal witness also accepts a single exact trailing __NOINDEX__
+directive, without accepting arbitrary trailing text or another template.
+The explicit reconciliation-only launcher flags `--refresh-fr` and
+`--refresh-en` accept up to 100 known page IDs. The maintenance command
+records ordinary journal tokens for the current/previous identities,
+uses the existing repair scope to refresh incoming relations, and
+independently checks the requested sources. Already deleted test pages
+without graph state or orphan edges are reported as excluded.
+No source page is edited, no checkpoint is issued, and the original
+runtime binding is not rewritten. A clean targeted report is not a
+full-corpus audit or certification.

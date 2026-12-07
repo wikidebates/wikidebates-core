@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import stat
@@ -56,6 +57,7 @@ def main():
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
+		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		selector = parser.add_mutually_exclusive_group()
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
@@ -64,6 +66,12 @@ def main():
 		"run": "install-experiment", "reconcile": "reconcile-experiment", "rollback": "rollback-experiment"
 	}[args.mode]:
 		parser.error("Explicit confirmation required")
+	for language in ("fr", "en"):
+		raw = getattr(args, "refresh_" + language)
+		if raw is not None and (args.mode != "reconcile" or
+			not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,99}", raw) or
+			max(map(int, raw.split(","))) > 4294967295):
+			parser.error("Refresh IDs require reconcile mode and bounded positive page IDs")
 	if args.restart_scan and args.mode != "run":
 		parser.error("--restart-scan requires --mode run")
 	php = shutil.which(args.php)
@@ -128,6 +136,9 @@ def launch(args, php, mw, root, state_dir):
 				command.append("--restart-scan")
 		elif mode == "reconcile":
 			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
+			refresh = getattr(args, "refresh_" + language)
+			if refresh is not None:
+				command.extend(["--refresh-pages", refresh])
 		elif mode == "rollback":
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None

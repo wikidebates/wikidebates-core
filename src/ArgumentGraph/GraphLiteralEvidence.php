@@ -210,8 +210,10 @@ final class GraphLiteralEvidence {
 		}
 		$root = $roots[0];
 		$name = str_replace( '_', ' ', $root['name'] );
+		// The exact trailing indexing directive cannot introduce relation
+		// calls. Keep arbitrary trailing text/templates outside the witness.
 		if ( trim( substr( $source, 0, $root['start'] ) ) !== '' ||
-			trim( substr( $source, $root['end'] ) ) !== '' ||
+			!in_array( trim( substr( $source, $root['end'] ) ), [ '', '__NOINDEX__' ], true ) ||
 			!in_array( $name, [ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ) {
 			return null;
 		}

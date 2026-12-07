@@ -28,6 +28,11 @@ if os.environ.get('FAKE_SAME') == '1':
 if mode in ('run', 'reconcile', 'rollback'):
 	assert option('--expected-database') == database
 	assert option('--confirm') == {{'run':'install-experiment','reconcile':'reconcile-experiment','rollback':'rollback-experiment'}}[mode]
+if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
+	if language == 'fr':
+		assert option('--refresh-pages') == os.environ['FAKE_REFRESH']
+	else:
+		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
 event = dict(event={{'status':'status','preflight':'preflight','run':'complete','reconcile':'reconciled','rollback':'rolled-back'}}[mode],
@@ -76,7 +81,12 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
 		extra={"FAKE_BLOCKED":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
-	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment")
+	invoke(directory, "--mode", "status", "--refresh-fr", "1", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "1,0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "28177,38462",
+		extra={"FAKE_REFRESH":"28177,38462"})
 	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]

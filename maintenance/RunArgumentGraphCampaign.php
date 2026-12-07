@@ -33,6 +33,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
+		$this->addOption( 'refresh-pages', 'Comma-separated known page IDs for explicit targeted reconciliation only', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
 		$this->addOption( 'repair-rounds', 'Maximum targeted repair campaigns per run (default 100)', false, true );
 		$this->addOption( 'pause-ms', 'Pause after committed batches of 50 IDs (default 50)', false, true );
@@ -128,6 +129,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
 			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
 			( $mode !== 'run' && $this->hasOption( 'restart-scan' ) ) ||
+			( $mode !== 'reconcile' && $this->hasOption( 'refresh-pages' ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
@@ -335,6 +337,22 @@ class RunArgumentGraphCampaign extends Maintenance {
 			'previous_scan_complete' => true,
 			'metadata_sha256' => $installed['capture']['metadata_sha256'],
 		] );
+		$refreshIds = [];
+		if ( $this->hasOption( 'refresh-pages' ) ) {
+			$raw = (string)$this->getOption( 'refresh-pages' );
+			if ( !preg_match( '/\A[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,99}\z/D', $raw ) ) {
+				throw new RuntimeException( 'Invalid bounded refresh page IDs' );
+			}
+			$refreshIds = array_values( array_unique( array_map( 'intval', explode( ',', $raw ) ) ) );
+			if ( max( $refreshIds ) > 4294967295 ) {
+				throw new RuntimeException( 'Refresh page ID outside MediaWiki range' );
+			}
+			$this->commit();
+			$result = $db->doAtomicSection( __METHOD__, static fn () =>
+				GraphRepairBatch::requestRefresh( $db, $refreshIds ), IDatabase::ATOMIC_CANCELABLE );
+			$this->commit();
+			$this->emit( 'refresh-requested', $result );
+		}
 		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
 			$this->drain( $rounds );
 			$observed = $this->installation->verifyInstalled();
@@ -374,28 +392,50 @@ class RunArgumentGraphCampaign extends Maintenance {
 			}
 			// Independently re-observe only the unresolved sources. Even if
 			// they have no valid terminal, retain the actual relation.
-			$ids = array_values( array_unique( array_column( $report['unresolved_sample'], 'source_id' ) ) );
+			$ids = array_values( array_unique( array_merge( $refreshIds,
+				array_column( $report['unresolved_sample'], 'source_id' ) ) ) );
 			foreach ( [ 'source_gap', 'obsolete_state', 'orphan_edge' ] as $kind ) {
 				$id = $report['structural_gaps'][$kind];
 				if ( $id !== null && !in_array( $id, $ids, true ) ) {
 					$ids[] = $id;
 				}
 			}
+			$evidenceFailures = [];
 			foreach ( $ids as $id ) {
 				$this->installation->assertLock();
 				$this->commit();
+				$stateExists = $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField() !== false;
+				if ( !$stateExists ) {
+					$page = $db->newSelectQueryBuilder()->select( [ 'page_namespace', 'page_is_redirect' ] )->from( 'page' )
+						->where( [ 'page_id' => $id ] )->caller( __METHOD__ )->fetchRow();
+					$orphan = $db->newSelectQueryBuilder()->select( 'wage_parent' )->from( GraphStore::EDGES )
+						->where( [ 'wage_parent' => $id ] )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false;
+					if ( !$orphan && ( !$page || (int)$page->page_namespace !== NS_MAIN || (int)$page->page_is_redirect !== 0 ) ) {
+						$this->commit();
+						$this->emit( 'reconciliation-source', [ 'source_id' => $id, 'status' => 'excluded-no-state' ] );
+						continue;
+					}
+				}
 				$evidence = GraphStoredAudit::inspectBatch( [ $id ], $language, time(), true, true, true );
 				$this->commit();
 				$this->emit( 'reconciliation-source', [ 'source_id' => $id ] + $evidence );
+				if ( $evidence['status'] !== 'observations-match' ||
+					( $evidence['fresh']['matching-candidate'] ?? 0 ) !== 1 ||
+					( $evidence['template_witnessed_sources'] ?? 0 ) !== 1 ||
+					array_diff_key( $evidence['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] ) ) {
+					$evidenceFailures[] = $id;
+				}
 			}
 			$gaps = $report['structural_gaps'];
-			$blocked = $report['unresolved_sample'] || $gaps['source_gap'] !== null ||
+			$blocked = $evidenceFailures || $report['unresolved_sample'] || $gaps['source_gap'] !== null ||
 				$gaps['obsolete_state'] !== null || $gaps['orphan_edge'] !== null;
 			$this->emit( 'reconciled', [
 				'status' => $blocked ? 'experimental-reconciliation-blocked' : 'experimental-reconciliation-observed',
 				'full_validation_performed' => false,
 				'epoch' => $epoch,
 				'unresolved_sample_count' => count( $report['unresolved_sample'] ),
+				'targeted_evidence_failures' => $evidenceFailures,
 				'structural_gaps' => $gaps,
 			] );
 			return;

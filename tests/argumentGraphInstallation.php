@@ -77,6 +77,17 @@ try {
 	check( $repair['acknowledged'] > 0, 'Exact dirty tokens acknowledged' );
 	same( [], GraphChangeJournal::pending( $db ), 'Journal drained' );
 	$commit();
+	$id = $revision->getPageId();
+	$refresh = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id, 2000000000, $id ] ),
+		\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	same( [ $id ], $refresh['recorded'], 'Known page explicitly marked for ordinary repair' );
+	same( [ 2000000000 ], $refresh['absent'], 'Absent page without old state does not fabricate an identity' );
+	$commit();
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Explicit refresh uses existing fresh repair path' );
+	same( [], GraphChangeJournal::pending( $db ), 'Explicit refresh tokens acknowledged' );
+	$commit();
 	$verified = $owner->verifyInstalled();
 	same( $installed['schema_sha256'], $verified['schema_sha256'], 'Schema unchanged by repair' );
 	same( $installed['capture']['metadata_sha256'], $verified['capture']['metadata_sha256'], 'Capture unchanged by repair' );

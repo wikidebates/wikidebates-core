@@ -46,6 +46,26 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		'{{Justification|page=Target A}}{{Justification|' . $label . '=No page}}' .
 		'|objections={{Objection|page=Target B}}}}';
 	$projection = Literal::project( $source, $language );
+	same( $projection, Literal::project( $source . "\n__NOINDEX__\n", $language ),
+		'Trailing NOINDEX preserves the literal relation witness' );
+	same( null, Literal::project( $source . "\n__NOINDEX__{{Argument}}", $language ),
+		'Indexing directive cannot hide a second root' );
+	same( null, Literal::project( $source . "\n__NOINDEX__ arbitrary text", $language ),
+		'Arbitrary trailing text remains outside the witness' );
+	$table = "\n{{{!}} class=\"wikitable\"\n! Heading\n{{!}}-\n{{!}} Cell\n{{!}}}\n";
+	$withTable = substr( $source, 0, -2 ) . '|summary=' . $table . '}}';
+	same( $projection, Literal::project( $withTable, $language ),
+		'Escaped table opener and closer in nonrelation field preserve both relation lists' );
+	same( $projection, Literal::project( $withTable . "\n__NOINDEX__", $language ),
+		'Escaped table and indexing directive work together' );
+	foreach ( [ false, true ] as $fast ) {
+		$parsed = \MediaWiki\Extension\Wikidebates\TemplateSyntax::parse( $withTable, $fast );
+		same( 'Argument', $parsed['name'] ?? null, 'Escaped table preserves argument identity' );
+		same( strlen( $withTable ), $parsed['end'] ?? null, 'Escaped table keeps full root boundaries' );
+		$triple = '{{Argument|summary={{{!}}}|objections=}}';
+		same( strlen( $triple ), \MediaWiki\Extension\Wikidebates\TemplateSyntax::parse( $triple, $fast )['end'] ?? null,
+			'Genuine triple-brace parameter remains intact' );
+	}
 	check( $projection !== null, 'Literal argument recognized' );
 	same( [ 'Target A', 'Target A' ], array_column( $projection['left'], 'page' ), 'Duplicates retained, label-only ignored' );
 	same( [ 'Displayed label', 'Target A' ], array_column( $projection['left'], 'title' ), 'Label distinct from target' );

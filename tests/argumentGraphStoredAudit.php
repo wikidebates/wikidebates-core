@@ -514,6 +514,36 @@ $stage( $created->getPageId() );
 $stage( $parentId );
 $clean();
 
+// The same escaped table syntax that previously hid two actual argument
+// targets must retain the root, ordered edges and literal source witness.
+$tableSource = '{{' . $config['argumentTemplate'] .
+	"|summary=\n{{{!}} class=\"wikitable\"\n! Heading\n{{!}}-\n{{!}} Cell\n{{!}}}\n|objections=}}\n__NOINDEX__";
+$tableTarget = Title::newFromText( 'WD stored audit escaped table target' );
+$tableRev = $save( $tableTarget, $tableSource );
+$stage( $tableRev->getPageId() );
+$save( $parent, '{{' . $config['argumentTemplate'] . '|justifications=' .
+	$tableTarget->getPrefixedText() . '⟬Table target⟬⟭}}' );
+$stage( $parentId );
+$tableEdge = $db->newSelectQueryBuilder()->select( [ 'wage_resolution', 'wage_child' ] )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => $parentId ] )->caller( __METHOD__ )->fetchRow();
+same( 'argument', $tableEdge->wage_resolution, 'Escaped table target is a real argument' );
+same( $tableRev->getPageId(), (int)$tableEdge->wage_child, 'Escaped table resolves to actual child ID' );
+$commit();
+$tableEvidence = GraphStoredAudit::inspectBatch( [ $tableRev->getPageId(), $parentId ], $language, time(), true, true, true );
+same( 'observations-match', $tableEvidence['status'], 'Both table target and parent independently agree' );
+same( 2, $tableEvidence['literal']['agrees'], 'Both literal witnesses agree including NOINDEX' );
+$commit();
+$save( $parent, $parentSource );
+$stage( $parentId );
+// Keep earlier exact fixture totals unchanged: remove only the synthetic
+// graph state, and convert the fixture target to a redirect outside inventory.
+$save( $tableTarget, '#REDIRECT [[' . $target->getText() . ']]' );
+$prepared = GraphStore::preparePage( $tableRev->getPageId(), false, true );
+$commit();
+same( 'excluded-cleared', GraphStore::applyPrepared( $prepared ), 'Redirect fixture leaves graph inventory' );
+$commit();
+$clean();
+
 // A literal nonargument endpoint is not yet a certified resolved absence.
 $unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|justifications=' .
 	$plain->getPrefixedText() . '⟬Unknown kind⟬⟭}}' );
