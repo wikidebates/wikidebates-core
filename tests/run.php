@@ -23,6 +23,7 @@ require __DIR__ . '/bibliographyStructure.php';
 require __DIR__ . '/bibliographyStructurePlan.php';
 require __DIR__ . '/bibliographyAuthorEnrichment.php';
 require __DIR__ . '/bibliographySuggestions.php';
+require __DIR__ . '/metadataProjection.php';
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);
 // Results of embedded SMW queries are snapshots of the owning page.
