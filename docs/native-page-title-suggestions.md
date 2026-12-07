@@ -78,3 +78,35 @@ spelling with spaces instead of underscores before limiting; only supplement
 with verified aliases from three characters. No persisted index or cache.
 Recheck the affected prefixes and timings before rollout. These changes do not
 promise byte-identical rankings to stale historical SMW values.
+
+
+## Consumer migration and proposed write retirement (2026-12-07)
+
+Core #331 and Farm #448 were merged, and Farm
+d61134aedb3f29dd2a63c3eef3bcc41ae1f1e245 was installed with all 53
+gitlinks matching. The operator's migration log confirms all nine saves:
+FR form revisions 291709–291712, Movepagetext 291713, EN form revisions
+34892–34895. This establishes publication, not browser-level verification.
+
+The proposed retirement removes only the name annotation from each renderer.
+An otherwise empty argument annotation set no longer calls SMW. Breadcrumbs,
+parent relations, keyword and reference annotations are unchanged. Keep the
+historic names in the catalog and read-only map-storage diagnostic: they are
+needed to recognize the independently stored legacy map records, not to
+produce new annotations. The frozen parent trace is test-only and is kept
+unchanged. No historical property pages or SQL values are explicitly deleted,
+no mass rebuild is performed, and no SMW configuration is changed.
+
+The original full-stack reference artifact (run 47809559237, artifact
+16056085084, SHA256 f0bf6a3f1173e4dc1f3513568dacfdc39219493c53c9a280f44b0d0be9bddb2c)
+contains exactly one former page-title property in each of 144 rendered
+snapshots and 14 persisted snapshots. The comparison-only projection restores
+the exact former keys and values, including the two recorded normalized-title
+exceptions. The current snapshot must lack all four properties, including in
+subobjects. Existing frozen hashes are not regenerated. Standalone comparison
+restores the original ordered write only in the test copy after absence checks.
+
+Before marking this candidate ready: verify the eight actual forms, native
+API, and French move-page advice on the installed version, and review residual
+consumers. The previous technical namespace inventory was lexical, not a proof
+that no dynamic or main-namespace consumers exist. No graph changes (#324).

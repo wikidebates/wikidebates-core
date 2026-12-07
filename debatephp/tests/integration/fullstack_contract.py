@@ -39,11 +39,33 @@ TOPIC_ERROR_FIXTURES = TOPIC_REFERENCE['error_subobjects']
 assert set(TOPIC_ERROR_FIXTURES) == {'WD FS escaping and parameter boundaries'}
 
 
-def former_properties(name):
+TITLE_REFERENCE = json.loads(SNAPSHOT.with_name('title-retirement-contract.json').read_text(encoding='utf-8'))
+assert TITLE_REFERENCE['reference_commit'] == 'f58635226389198447db9c8900335987f6209021'
+assert TITLE_REFERENCE['reference_run'] == 47809559237
+TITLE_PROPERTIES = set(NUMBER_NAMES)
+assert set(TITLE_REFERENCE['groups']) == TITLE_PROPERTIES
+TITLE_CASES = {name: key for key, names in TITLE_REFERENCE['groups'].items() for name in names}
+assert len(TITLE_CASES) == sum(map(len, TITLE_REFERENCE['groups'].values())) == 144
+TITLE_PERSISTED = set(TITLE_REFERENCE['persisted'])
+assert len(TITLE_PERSISTED) == 14 and TITLE_PERSISTED <= TITLE_CASES.keys()
+TITLE_EXCEPTIONS = TITLE_REFERENCE['normalized_title_exceptions']
+assert TITLE_EXCEPTIONS.keys() <= TITLE_CASES.keys()
+
+
+def former_properties(row):
+	name = row['name']
 	sections = SECTION_FIXTURES.get(name, {})
 	topics = TOPIC_FIXTURES.get(name, {})
-	return {field: {**sections.get(field, {}), **topics.get(field, {})}
+	result = {field: {**sections.get(field, {}), **topics.get(field, {})}
 		for field in sections.keys() | topics.keys()}
+	# The independently retained reference contains exactly one title
+	# property per case, including all 14 stored snapshots. Its value
+	# equals the fixture title's DB key except for two recorded cases.
+	value = TITLE_EXCEPTIONS.get(name, row['title'].replace(' ', '_') + '#0##')
+	fields = ['semantic_snapshot'] + (['stored_semantics'] if name in TITLE_PERSISTED else [])
+	for field in fields:
+		result.setdefault(field, {})[TITLE_CASES[name]] = [[9, value]]
+	return result
 
 
 # Exact former Page values from the immutable reference fixtures (the full-stack
@@ -130,7 +152,15 @@ def html_contract(html, page_id):
 	return events
 
 
+def reject_retired_titles(snapshot):
+	if TITLE_PROPERTIES.intersection(snapshot.get('properties', {})):
+		raise ValueError('Retired semantic page title present in full-stack snapshot')
+	for child in (snapshot.get('subobjects') or {}).values():
+		reject_retired_titles(child)
+
+
 def semantic_contract(snapshot, page_id, former_properties=None):
+	reject_retired_titles(snapshot)
 	result = deepcopy(snapshot)
 	# Assert absence in the actual snapshot, including persisted SMW data.
 	# Restore only the known historic fixture value in the comparison copy.
@@ -144,7 +174,9 @@ def semantic_contract(snapshot, page_id, former_properties=None):
 	if TOPIC_PROPERTIES.intersection(properties):
 		raise ValueError('Retired semantic topic present in full-stack snapshot')
 	if former_properties:
-		assert former_properties.keys() <= SECTION_PROPERTIES | TOPIC_PROPERTIES
+		assert former_properties.keys() <= SECTION_PROPERTIES | TOPIC_PROPERTIES | TITLE_PROPERTIES
+		if properties == []:
+			properties = result['properties'] = {}
 		properties.update(former_properties)
 	for name, number in NUMBER_NAMES.items():
 		if name in properties:
@@ -216,7 +248,7 @@ def entry(row):
 		'seo_fixture': row['seo_fixture'],
 		'fields': {k: digest(v) for k, v in projected_fields(
 			restore_former_topic_errors(row['variants']['optimized'], row['name']), page_id,
-			former_properties(row['name'])).items()}}
+			former_properties(row)).items()}}
 
 
 def validate_rows(rows):
@@ -310,10 +342,11 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 			old, new = quote_fields[row['name']]
 			assert row['fields']['html'] == old
 			row['fields']['html'] = new
+	assert TITLE_CASES.keys() == {row['name'] for row in expected}
 	assert (SECTION_FIXTURES.keys() | TOPIC_FIXTURES.keys() | TOPIC_ERROR_FIXTURES.keys()) <= {row['name'] for row in expected}
 	assert not TOPIC_ERROR_FIXTURES.keys() & SIDE_AUTHOR_FIXTURES.keys()
 	for row in actual:
-		assert former_properties(row['name']).keys() <= row['fields'].keys()
+		assert former_properties(row).keys() <= row['fields'].keys()
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got, row in zip(expected, actual, rows, strict=True):
@@ -327,7 +360,7 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		for field in ('semantic_snapshot', 'stored_semantics'):
 			if former and field in got['fields'] and got['fields'][field] != want['fields'][field]:
 				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'],
-					former_properties(row['name']).get(field))
+					former_properties(row).get(field))
 				comparison['properties'].update({
 					key: [[9, title + '#0##'] for title in sorted(titles)]
 					for key, titles in former.items()
@@ -354,9 +387,22 @@ def self_test():
 	assert own_form_id(direct, 32) == direct
 	for changed in (direct + '&extra=1', direct + '#fragment', direct.replace('Pro+argument', 'Unknown')):
 		assert own_form_id(changed, 31) == changed
-	data = {'properties': {'Argument_page_name': [[9, 'Child#0##']], 'Other': [[9, '31#0##']]}, 'subobjects': {}}
-	assert semantic_contract(data, 31)['properties'] == {**data['properties'], 'Argument_number': [[9, '@subject#0##']]}
-	assert 'Argument_number' not in data['properties']
+	data = {'properties': {'Other': [[9, '31#0##']]}, 'subobjects': {}}
+	former_title = {'Argument_page_name': [[9, 'Child#0##']]}
+	assert semantic_contract(data, 31, former_title)['properties'] == {
+		**data['properties'], **former_title, 'Argument_number': [[9, '@subject#0##']]}
+	assert data['properties'] == {'Other': [[9, '31#0##']]}
+	assert semantic_contract({'properties': [], 'subobjects': []}, 31, former_title)['properties'] == {
+		**former_title, 'Argument_number': [[9, '@subject#0##']]}
+	for property_name in TITLE_PROPERTIES:
+		invalid = {'properties': {property_name: [[9, 'Child#0##']]}}
+		for snapshot in (invalid, {'properties': {}, 'subobjects': {'child': invalid}}):
+			try:
+				semantic_contract(snapshot, 31)
+			except ValueError:
+				pass
+			else:
+				raise AssertionError('Retired title property not rejected')
 	try:
 		semantic_contract({'properties': {'Argument_number': [[9, '31#0##']]}}, 31)
 	except ValueError:

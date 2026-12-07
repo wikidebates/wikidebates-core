@@ -45,6 +45,12 @@ trait NativeCorpusFixtures {
 	}
 
 	protected function fixtureRows(array $query): array {
+		// Check the actual query before the historical syntax projection.
+		if ($GLOBALS['root'] === realpath(dirname(__DIR__, 2)) &&
+			preg_match('/(?:\[\[|\?)\s*(?:Argument page name|Nom de page d\'argument|Debate name|Nom de débat)\s*(?:::|=|\||$)/mu',
+				implode("\n", $query))) {
+			throw new LogicException('Renderer queries a retired semantic page title');
+		}
 		// Keep the independent frozen trace comparable across the syntax cleanup.
 		$this->effects['ask'][] = frozenParentTrace($query);
 		if ($this->fixture['ask_error'] ?? false) {
@@ -169,6 +175,33 @@ function frozenTopicEffects( array $effects, array $case, string $language, bool
 		if ( preg_match( '/(?:\[\[|\?)\s*(?:Sujet de débat|Debate topic)\s*(?:::|=|\||$)/mu', implode( "\n", $query ) ) ) {
 			throw new LogicException( 'Renderer queries retired semantic topic' );
 		}
+	}
+	return $effects;
+}
+
+/** Test-only restoration of the first annotation in the immutable corpus. */
+function frozenTitleEffects(array $effects, array $case, string $language): array {
+	$retired = array_fill_keys(['Argument page name', "Nom de page d'argument",
+		'Debate name', 'Nom de débat'], true);
+	$name = $case['module'] === 'Argument' ?
+		($language === 'fr' ? "Nom de page d'argument" : 'Argument page name') :
+		($language === 'fr' ? 'Nom de débat' : 'Debate name');
+	foreach ($effects['set'] as &$properties) {
+		if (array_intersect_key($properties, $retired) !== []) {
+			throw new LogicException('Renderer emits retired semantic page title');
+		}
+		if ($properties === []) {
+			throw new LogicException('Renderer attempts an empty semantic write');
+		}
+		$properties = [$name => $case['title']] + $properties;
+	}
+	unset($properties);
+	// The former title-only argument write is absent altogether. Restore its
+	// comparison trace only for successful SMW-enabled argument fixtures.
+	// The frozen hash still detects the loss of any other former annotation.
+	if ($effects['set'] === [] && isset($effects['text']) &&
+		$case['module'] === 'Argument' && ($case['smw'] ?? true)) {
+		$effects['set'][] = [$name => $case['title']];
 	}
 	return $effects;
 }
@@ -319,6 +352,9 @@ foreach ($cases as $case) {
 					// both sides using the same frozen comparison convention.
 					$result = frozenSectionEffects( $result, $case, $language );
 					$result = frozenTopicEffects( $result, $case, $language, $adjacentReference );
+				}
+				if ($root === realpath(dirname(__DIR__, 2))) {
+					$result = frozenTitleEffects($result, $case, $language);
 				}
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}
