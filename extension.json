@@ -1043,6 +1043,10 @@
 			"value": false,
 			"description": "Log renderer integration diagnostics to the DebatePHP debug channel."
 		},
+		"WikidebatesNativeGraphNavigationReview": {
+			"value": false,
+			"description": "Explicit reviewed production navigation descriptor. Disabled by default; requires a separate production checkpoint publication and the selected cache pilot titles."
+		},
 		"WikidebatesNativeGraphCachePilotTitles": {
 			"value": [],
 			"description": "Experimental cache isolation only; exact main-namespace DB keys. Does not enable SQL navigation."

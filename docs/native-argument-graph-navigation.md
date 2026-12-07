@@ -171,3 +171,44 @@ the observed root distance and a fresh audit of up to 40 involved public
 sources. No titles or raw SMW values are exported. This is diagnostic
 evidence, not a production permission decision or proof of freshness.
 The maintenance state, index and checkpoint remain unchanged.
+
+
+### Real discrepancy review and first reader wiring (disabled)
+
+The focused bilingual report from 2026-12-07 confirms:
+- FR 11763: same two objection parents, reverse order.
+- FR 15660: same four debate paths, different order.
+- EN 9424: both paths are valid; legacy chooses root 8505 at six
+  edges, while native chooses root 8535 at five. All ten involved
+  source projections match. This is the intended closest-debate rule,
+  not a projection fault. Keep stable native page-ID ordering for
+  equally valid lists and true shortest distance for deep fallback.
+
+The actual MediaWikiContext now implements the optional navigation
+interface. Its first pilot is deliberately limited to exact configured
+main-namespace titles, current anonymous GET page views, the Argument
+template directly expanded from the root frame, and one observed
+argument projection. Historical views, edit/preview/LinksUpdate,
+nested argument frames, repeated invocation and missing/expired/dirty
+or wrong-contract results keep the legacy path. The default does no
+graph query. Successful pilot output is explicitly uncacheable and
+volatile; the earlier cache-stamp work is retained for later reviewed
+shared-cache use.
+
+`WikidebatesNativeGraphNavigationReview` defaults to false. Its exact
+descriptor includes language, campaign ID, original producer runtime,
+database, capture and schema digests, reviewed deployment digest and
+review digest. The reader derives a distinct production-domain hash
+which must match the configured cache contract and live SQL fence.
+This descriptor is an administrator approval input, not a self-certifying
+manifest. NO actual production publisher exists yet, and a campaign's
+experimental checkpoint cannot authorize the reader. A disposable
+fixture exercises the gate with a synthetic reviewed-domain seal.
+
+Before enabling, review the exact producer-to-deployment transition,
+verify the production publication binding and the actual permission
+and SMW coexistence/LinksUpdate behavior, and bypass upstream HTTP
+caches for the pilot. Uncacheable first-pilot output trades cache reuse
+for checking all current ancestor permissions. This changes reader
+runtime bytes; keep the validated private maintenance checkout for the
+existing index until a deliberate transition is approved.

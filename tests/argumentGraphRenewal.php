@@ -23,6 +23,10 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationPilot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
+use MediaWiki\Parser\Parser;
+use MediaWiki\Request\FauxRequest;
 use MediaWiki\Extension\Wikidebates\Reading\ReadingHooks;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
@@ -285,6 +289,63 @@ if ( $db->getType() === 'mysql' ) {
 	$ambiguous = clone $childOutput;
 	GraphNavigationCache::record( $ambiguous, [ 'epoch' => $stamp['epoch'] + 1 ] + $stamp );
 	same( 0, $ambiguous->getCacheExpiry(), 'Multiple inconsistent stamps cannot be cached' );
+	// The production descriptor and checkpoint are synthetic ONLY in
+	// this disposable fixture. Real deployments have no publisher yet.
+	$review = [
+		'language' => $language, 'campaign_id' => str_repeat( 'a', 32 ),
+		'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+		'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'deployment_sha256' => str_repeat( 'e', 64 ),
+		'review_sha256' => str_repeat( 'f', 64 ), 'schema_sha256' => [
+			'wk_argument_graph_change' => str_repeat( '1', 64 ),
+			'wk_argument_graph_page' => str_repeat( '2', 64 ),
+			'wk_argument_graph_edge' => str_repeat( '3', 64 ),
+		],
+	];
+	$production = GraphNavigationReview::contract( $review, $language );
+	$viewContext = new RequestContext();
+	$viewContext->setTitle( $childTitle );
+	$viewContext->setUser( $services->getUserFactory()->newAnonymous() );
+	$viewContext->setRequest( new FauxRequest() );
+	$makeView = static function ( int $revision, string $reason = 'page-view' ) use ( $services, $childTitle, $template, $language ): array {
+		$options = ParserOptions::newFromAnon();
+		$options->setRenderReason( $reason );
+		$parser = $services->getParserFactory()->create();
+		$parser->startExternalParse( $childTitle, $options, Parser::OT_HTML, true, $revision );
+		$frame = $parser->getPreprocessor()->newFrame()->newChild( [], $template );
+		ArgumentMapProjection::record( $parser->getOutput(), ArgumentMapProjection::compact( 'argument', $language, [], [] ) );
+		return [ $parser, $frame ];
+	};
+	[ $parser, $frame ] = $makeView( $child->getId() );
+	$readPilot = static fn ( Parser $p, $f, mixed $approval, mixed $hash ) =>
+		GraphNavigationPilot::readForView( $p, $f, $viewContext, $childTitle->getPrefixedText(),
+			$language, $approval, $hash );
+	same( null, $readPilot( $parser, $frame, false, $contract ), 'Absent production review uses legacy reader' );
+	same( null, $readPilot( $parser, $frame, $review, $contract ), 'Experimental configured hash cannot authorize' );
+	same( null, $readPilot( $parser, $frame, $review, $production ), 'Experimental SQL seal does not match production descriptor' );
+	same( null, $parser->getOutput()->getExtensionData( GraphNavigationCache::DATA_KEY ), 'Refused pilot does not stamp output' );
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $production, $expiry, time() ), 'Disposable production-domain fixture seal' );
+	$commit();
+	[ $wrongParser, $wrongFrame ] = $makeView( $child->getId(), 'LinksUpdate' );
+	same( null, $readPilot( $wrongParser, $wrongFrame, $review, $production ), 'LinksUpdate is not a pilot view' );
+	same( null, $readPilot( $parser, $frame->newChild( [], $template ), $review, $production ), 'Nested argument template refused' );
+	$viewContext->setRequest( new FauxRequest( [ 'oldid' => $child->getId() ] ) );
+	same( null, $readPilot( $parser, $frame, $review, $production ), 'Historical URL refused' );
+	$viewContext->setRequest( new FauxRequest() );
+	$viewContext->setUser( $user );
+	same( null, $readPilot( $parser, $frame, $review, $production ), 'Registered user outside initial pilot' );
+	$viewContext->setUser( $services->getUserFactory()->newAnonymous() );
+	$navigation = $readPilot( $parser, $frame, $review, $production );
+	check( $navigation !== null, 'Current top-level anonymous view can use reviewed fixture seal' );
+	same( [ $parentTitle->getPrefixedText() ], $navigation->justificationParents, 'Real indexed parent in pilot' );
+	same( 0, $parser->getOutput()->getCacheExpiry(), 'Initial pilot output is not shared or cached' );
+	same( $production, $parser->getOutput()->getExtensionData( GraphNavigationCache::DATA_KEY )['contract'],
+		'Native result carries exact production-domain stamp' );
+	same( null, $readPilot( $parser, $frame, $review, $production ), 'Repeated renderer invocation refuses another pilot read' );
+	$publish();
+	// Restore only the original synthetic baseline before other tests.
+	check( $fence(), 'Original experimental fixture restored' );
 }
 
 // Another valid local repair preserves the exact original deadline.

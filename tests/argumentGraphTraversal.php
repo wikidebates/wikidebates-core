@@ -392,6 +392,26 @@ if ( $db->getType() === 'mysql' ) {
 }
 echo "OK: {$db->getType()} one-statement gated direct and recursive traversal, expiry, contract, dirty queue, rollback and snapshot boundaries\n";
 
+// Real EN 9424 discrepancy: both deep roots are valid, but stored SMW
+// parent chains omitted the closer root. Select the actual shortest one,
+// even when its ID sorts after the longer root.
+foreach ( [ 25, 26 ] as $root ) {
+	$addNode( $root, RelationRows::DEBATE );
+}
+foreach ( range( 30, 37 ) as $id ) {
+	$addNode( $id );
+}
+foreach ( [
+	[ 25, 30, 1 ], [ 30, 31, 3 ], [ 31, 32, 3 ], [ 32, 35, 3 ],
+	[ 26, 33, 1 ], [ 33, 34, 3 ], [ 34, 35, 3 ],
+	[ 35, 36, 3 ], [ 36, 37, 4 ],
+] as $edge ) {
+	$addEdge( ...$edge );
+}
+$shortest = $walk( 37 );
+same( [ 25 => 6, 26 => 5 ], $shortest['roots'], 'Both deep debate roots are reachable' );
+same( [ 26 => [ 26, 33, 34, 35, 36, 37 ] ], $shortest['selected_paths'], 'Use nearer root rather than older longer chain' );
+
 // Broken state and wrong role fail closed, not a shorter plausible graph.
 $addEdge( 23, 999, 3 );
 same( 'missing-or-invalid-state', $walk( 23, 'down' )['reason'], 'Dangling resolved child blocks walk' );

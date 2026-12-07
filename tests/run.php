@@ -45,6 +45,8 @@ same([], $metadata['config']['WikidebatesNativeGraphCachePilotTitles']['value'],
 	'Pilot cache isolation disabled by default');
 same(false, $metadata['config']['WikidebatesNativeGraphCachePilotContract']['value'],
 	'No graph cache contract granted by default');
+same(false, $metadata['config']['WikidebatesNativeGraphNavigationReview']['value'],
+	'No production graph reader approval by default');
 check(isset($metadata['Hooks']['IsFileCacheable'], $metadata['Hooks']['TitleSquidURLs'],
 	$metadata['Hooks']['ArticleRevisionVisibilitySet']),
 	'Anonymous file visibility, ordinary page invalidation and RevDel remain protected');

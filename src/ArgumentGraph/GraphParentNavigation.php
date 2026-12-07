@@ -37,9 +37,13 @@ final class GraphParentNavigation {
 	 */
 	public static function observeCurrent( int $id, string $dbKey, int $revision, string $language,
 		string $contract, int $maxRows = 10000 ): array {
-		$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
-			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-		return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows );
+		try {
+			$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
+				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+			return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows );
+		} catch ( \Wikimedia\Rdbms\DBError $error ) {
+			return self::unavailable( 'database-unavailable' );
+		}
 	}
 
 	/**

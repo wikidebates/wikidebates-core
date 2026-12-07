@@ -8,6 +8,8 @@ use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
 class LegacyNavigationFixture extends ArgumentTestContext {
 	public function __construct( array $case, private array $rows ) {
@@ -32,6 +34,31 @@ final class NativeNavigationFixture extends LegacyNavigationFixture implements N
 		return $this->navigation;
 	}
 }
+
+$review = [
+	'language' => 'en', 'campaign_id' => str_repeat( 'a', 32 ),
+	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+	'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'deployment_sha256' => str_repeat( 'e', 64 ),
+	'review_sha256' => str_repeat( 'f', 64 ), 'schema_sha256' => [
+		'wk_argument_graph_change' => str_repeat( '1', 64 ),
+		'wk_argument_graph_page' => str_repeat( '2', 64 ),
+		'wk_argument_graph_edge' => str_repeat( '3', 64 ),
+	],
+];
+$hash = GraphNavigationReview::contract( $review, 'en' );
+check( is_string( $hash ) && strlen( $hash ) === 64, 'Reviewed navigation domain has valid hash' );
+same( $hash, GraphNavigationReview::contract( array_reverse( $review, true ), 'en' ), 'Canonical review field order' );
+same( null, GraphNavigationReview::contract( false, 'en' ), 'Disabled review grants nothing' );
+same( null, GraphNavigationReview::contract( $review, 'fr' ), 'Wrong wiki language refused' );
+same( null, GraphNavigationReview::contract( [ 'extra' => true ] + $review, 'en' ), 'Unknown approval field refused' );
+same( null, GraphNavigationReview::contract( [ 'deployment_sha256' => 'invalid' ] + $review, 'en' ), 'Malformed deployment binding refused' );
+check( $hash !== GraphNavigationReview::contract( [ 'review_sha256' => str_repeat( '0', 64 ) ] + $review, 'en' ),
+	'Different administrative review has different contract' );
+$experimental = ArgumentGraphCheckpointCycle::contract( [
+	'migration' => 'verified-refresh-v1', 'scan_complete' => true,
+	'runtime_sha256' => $review['producer_runtime_sha256'],
+] + $review );
+check( $experimental !== $hash, 'Experimental checkpoint cannot authorize production pilot' );
 
 foreach ( [ 'fr', 'en' ] as $lang ) {
 	$title = $lang === 'fr' ? 'Un argument enfant' : 'A child argument';
