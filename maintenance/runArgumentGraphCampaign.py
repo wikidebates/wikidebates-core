@@ -58,6 +58,7 @@ def main():
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
+		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
 		selector = parser.add_mutually_exclusive_group()
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
@@ -73,6 +74,10 @@ def main():
 			not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,99}", raw) or
 			max(map(int, raw.split(","))) > 4294967295):
 			parser.error("Refresh IDs require reconcile mode and bounded positive page IDs")
+		pair = getattr(args, "resume_initialized_" + language)
+		if pair is not None and (args.mode != "migrate" or args.restart_scan or
+			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
+			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
 	if args.restart_scan and args.mode not in ("run", "migrate"):
 		parser.error("--restart-scan requires --mode run or migrate")
 	php = shutil.which(args.php)
@@ -139,6 +144,9 @@ def launch(args, php, mw, root, state_dir):
 			command.extend(["--confirm", "migrate-experiment", "--state", str(state_dir / (language + ".json"))])
 			if args.restart_scan:
 				command.append("--restart-scan")
+			pair = getattr(args, "resume_initialized_" + language)
+			if pair is not None:
+				command.extend(["--resume-initialized-runtime", pair])
 		elif mode == "reconcile":
 			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
 			refresh = getattr(args, "refresh_" + language)

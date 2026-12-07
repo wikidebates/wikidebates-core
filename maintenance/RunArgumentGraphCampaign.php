@@ -14,6 +14,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\MediaWikiServices;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
+require_once __DIR__ . '/ArgumentGraphRuntimeBinding.php';
 
 /**
  * One dedicated process per wiki; no web registration or first checkpoint.
@@ -35,6 +36,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
 		$this->addOption( 'refresh-pages', 'Comma-separated known page IDs for explicit targeted reconciliation only', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
+		$this->addOption( 'resume-initialized-runtime', 'Reviewed cold:initialized SHA-256 pair for a completed migration', false, true );
 		$this->addOption( 'repair-rounds', 'Maximum targeted repair campaigns per run (default 100)', false, true );
 		$this->addOption( 'pause-ms', 'Pause after committed batches of 50 IDs (default 50)', false, true );
 	}
@@ -130,6 +132,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'migrate' && $this->getOption( 'confirm' ) !== 'migrate-experiment' ) ||
 			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
+			( $this->hasOption( 'resume-initialized-runtime' ) &&
+				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
 			( $mode !== 'reconcile' && $this->hasOption( 'refresh-pages' ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
@@ -146,6 +150,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$runtime = $this->runtimePreflight( $language );
 			$this->emit( 'preflight', $this->installation->readiness() + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
+				'before_models_sha256' => $runtime['before_models_sha256'],
+				'initialization_changed_parts' => $runtime['initialization_changed_parts'],
 			] );
 			return;
 		}
@@ -183,13 +189,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( MediaWikiServices::getInstance()->getMainConfig()->get( 'EnableParserLimitReporting' ) !== true ) {
 			throw new RuntimeException( 'Private projection requires EnableParserLimitReporting=true before installation' );
 		}
-		$runtime = GraphValidationContext::runtime();
-		$models = GraphLiteralEvidence::inspectModels( $language );
-		if ( $runtime['status'] !== 'runtime-observed' || $models['status'] !== 'compatible-models' ) {
-			throw new RuntimeException( 'Runtime or model contract unavailable; no installation attempted' );
-		}
-		$this->commit();
-		return $runtime;
+		// Model/title inspection initializes extension namespace settings.
+		// Bind all new scans to the initialized environment, not the cold
+		// process configuration. Keep the cold digest for explicit recovery.
+		return ArgumentGraphRuntimeBinding::observe(
+			[ GraphValidationContext::class, 'runtime' ],
+			static fn (): array => GraphLiteralEvidence::inspectModels( $language ),
+			fn () => $this->commit()
+		);
 	}
 
 	private function runCampaign( string $language, string $token, bool $migration = false ): void {
@@ -219,6 +226,20 @@ class RunArgumentGraphCampaign extends Maintenance {
 			'schema_sha256' => $installed['schema_sha256'], 'runtime_sha256' => $runtime['runtime_sha256'],
 		];
 		if ( $migration ) {
+			if ( $this->hasOption( 'resume-initialized-runtime' ) ) {
+				$next = ArgumentGraphRuntimeBinding::resumeInitialized( $previous, $binding, $runtime,
+					(string)$this->getOption( 'resume-initialized-runtime' ) );
+				if ( $next !== $previous ) {
+					$this->saveState( $next );
+					$this->emit( 'migration-runtime-initialized', [
+						'previous_runtime_sha256' => $previous['runtime_sha256'],
+						'runtime_sha256' => $next['runtime_sha256'],
+						'after' => $next['after'], 'through' => $next['through'],
+						'scan_complete' => true,
+					] );
+					$previous = $next;
+				}
+			}
 			$next = GraphInventory::migrationState( $previous, $binding, GraphInventory::upperBound( $db, true ),
 				$this->hasOption( 'restart-scan' ) );
 			$this->commit();
@@ -450,6 +471,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
 			$this->drain( $rounds, $migration );
+			if ( $migration && $this->runtimePreflight( $language )['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
+				throw new RuntimeException( 'Initialized refresh runtime changed during reconciliation' );
+			}
 			$observed = $this->installation->verifyInstalled();
 			if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||
 				$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {

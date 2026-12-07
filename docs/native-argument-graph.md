@@ -2731,3 +2731,23 @@ use the explicit `--mode migrate --confirm migrate-experiment --restart-scan`
 once. This resets only the bound cursor, never drops or reinstalls
 tables, and refuses a different database, schema, capture or campaign.
 Subsequent invocations omit `--restart-scan` to resume the same runtime.
+
+
+#### Initialized runtime binding
+
+Model inspection can lazily initialize namespace settings in the CLI
+process. Record the runtime after model inspection and commit, check
+stability, and compare that initialized digest again at reconciliation.
+The 2026-12-07 EN diagnostic found a change confined to NamespaceAliases
+and NamespacesWithSubpages; all other observed digest components stayed
+identical. The old cold-bound completed migration can be resumed with a
+reviewed exact digest pair using
+`--resume-initialized-en COLD_SHA256:INITIALIZED_SHA256` in migrate mode.
+This is mutually exclusive with restart. The PHP command verifies the
+complete verified cursor, original owner/database/schema/capture, exact
+current cold and initialized digests and settings-only initialization
+change before saving a new binding. A repeat with the exact same bridge
+is idempotent. No graph rows are relabelled and no cursor is reset.
+The maintenance-only change preserves the graph and parser runtime
+source hashes. An unrelated runtime change is not eligible for this
+bridge; no checkpoint is granted by migration or the bridge.
