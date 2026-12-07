@@ -367,7 +367,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(winner){
                     const lead=el('p',m.history('result',m[winner].toLowerCase(),score));
                     lead.className='wk-assessment-history-result';body.append(lead);
-                }else body.append(el('p',m.tie));
+                }else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
                 // Historical text uses strictly greater-than boundaries on
                 // the rounded shares, not a diagnosis of the participant.
                 const interpretation=score>90?['91']:score>80?['81',data.title]:

@@ -427,7 +427,7 @@ test('hosted historical result uses the original strict thresholds, neutral ties
             const score=Math.round(Math.max(pro,con)/(pro+con)*100);
             if(expected==='tie'){
                 assert.equal(result,null);
-                assert.ok(summary.textContent.includes(m.tie));
+                assert.equal(summary.textContent.includes(m.tie),pro===con);
             }else assert.equal(result.textContent,m.history('result',leading,score));
             const arg=expected==='81'?data.title:expected==='61'?(leading==='pour'?'contre':'pour'):leading;
             assert.equal(analysis.textContent,m.history('analysis')+' '+m.history('analysis-'+expected,arg));
@@ -443,6 +443,7 @@ test('hosted historical result uses the original strict thresholds, neutral ties
         exercise(pct,100-pct,expected);
         if(pct!==50)exercise(100-pct,pct,expected);
     }
+    exercise(125,124,'tie'); // Rounded tie, but not equal sums.
     exercise(0,0,'zero');
     exercise(12,0,'oneSide',true);
 });
