@@ -11,7 +11,14 @@
 				"debatephp/src/ArgumentRenderer.php",
 				"debatephp/src/DebateRenderer.php",
 				"tests/fullstackGraphNavigationSmw.php",
-				"src/ArgumentGraph/**"
+				"src/ArgumentGraph/**",
+				"debatephp/src/MediaWikiContext.php",
+				"debatephp/src/SemanticProperties.php",
+				"tests/fullstackSupport.php",
+				"src/Search/MetadataIndex.php",
+				"src/Search/MetadataProjection.php",
+				"sql/mysql/page-metadata.sql",
+				"extension.json"
 			]
 		},
 		"workflow_dispatch": {}

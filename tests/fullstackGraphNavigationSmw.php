@@ -52,6 +52,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\Extension\Wikidebates\Search\MetadataIndex;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Parser\ParserOutput;
@@ -70,6 +71,9 @@ $schema = $GLOBALS;
 ( new \SMW\SetupFile() )->loadSchema( $schema );
 \SMW\Globals::replace( $schema );
 check( \SMW\Site::isReady(), 'SMW setup complete' );
+$db->sourceFile( dirname( __DIR__ ) . '/sql/mysql/bibliography.sql' );
+$db->sourceFile( dirname( __DIR__ ) . '/sql/mysql/page-metadata.sql' );
+check( MetadataIndex::available( $db ), 'Native metadata index installed on the same disposable wiki' );
 $fsUser = User::newSystemUser( 'WD coexistence fixture', [ 'steal' => false ] );
 check( $fsUser !== null, 'Synthetic writer' );
 $commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
@@ -82,6 +86,7 @@ $prop = static fn ( string $name ): string => $i18n->message( 'Argument.props', 
 foreach ( [
 	'arg_pro' => 'Page', 'arg_con' => 'Page', 'justif' => 'Page', 'obj' => 'Page',
 	'parent_debate' => 'Page', 'parent_argument' => 'Page', 'breadcrumb' => 'Text', 'keyword' => 'Text',
+	'detailed_debate' => 'Page',
 ] as $key => $type ) {
 	fsSave( Title::makeTitle( SMW_NS_PROPERTY, $prop( $key ) )->getPrefixedText(), '[[Has type::' . $type . ']]' );
 }
@@ -95,6 +100,7 @@ $proTemplate = $config['types'][$proRole]['template'];
 $keywordsParam = $language === 'fr' ? 'mots-clés' : 'keywords';
 fsSave( $argumentTemplate->getPrefixedText(),
 	$wrap( '{{#argument:render|lang=' . $language . '|keywords={{{' . $keywordsParam . '|}}}' .
+		'|dedicated-debate={{{fixture-dedicated-debate|}}}' .
 		'|justifications={{{justifications|}}}|objections={{{objections|}}}}}' ) );
 fsSave( $debateTemplate->getPrefixedText(),
 	$wrap( '{{#debate:render|lang=' . $language . '|topic=Fixture|pro-arguments={{{' . $proParam . '|}}}}}' ) );
@@ -137,12 +143,20 @@ $legacy = $render( 'page-view' );
 same( null, $legacy->getExtensionData( GraphNavigationCache::DATA_KEY ), 'No seal: ordinary SMW path' );
 check( $shows( $legacy, $nativeRoot ) && $shows( $legacy, $legacyRoot ), 'Legacy HTML includes both parents' );
 $legacyPayload = $payload( $legacy );
+fsAssertNoRetiredMetadata( $legacyPayload, 'legacy parser payload' );
 $parentKey = str_replace( ' ', '_', $prop( 'parent_debate' ) );
 $breadcrumbKey = str_replace( ' ', '_', $prop( 'breadcrumb' ) );
 check( count( $legacyPayload['properties'][$parentKey] ?? [] ) === 2, 'Nonvacuous divergent legacy parent payload' );
 check( count( $legacyPayload['properties'][$breadcrumbKey] ?? [] ) === 2, 'Both legacy chains retained' );
 fsFlush();
 $storedBefore = fsStored( $childName );
+fsAssertNoRetiredMetadata( $storedBefore, 'stored before pilot' );
+$keywordRows = static fn (): array => $db->newSelectQueryBuilder()
+	->select( 'm.wpm_value' )->from( MetadataIndex::TABLE, 'm' )
+	->join( 'page', 'p', 'p.page_id=m.wpm_page AND p.page_latest=m.wpm_revision' )
+	->where( [ 'm.wpm_page' => $child->getArticleID(), 'm.wpm_field' => MetadataIndex::FIELDS['keywords'],
+		'm.wpm_version' => MetadataIndex::VERSION ] )->orderBy( 'm.wpm_value' )->caller( __METHOD__ )->fetchFieldValues();
+same( [ 'Coexistence before' ], $keywordRows(), 'Current saved keyword belongs to the native index' );
 same( $legacyPayload['properties'][$parentKey], $storedBefore['properties'][$parentKey] ?? [],
 	'Actual saved child has both legacy parents' );
 $commit();
@@ -188,20 +202,25 @@ try {
 	same( $storedBefore, fsStored( $childName ), 'Legacy render and deferred updates preserve store' );
 
 	// A real saved revision goes through ordinary LinksUpdate and SMW
-	// deferred persistence. It must still be able to update metadata.
+	// deferred persistence. Edit both a retired keyword and an ordinary
+	// remaining renderer-written Page relation. The keyword must update
+	// only in the native metadata index, not reappear in SMW.
 	$context->setUser( $fsUser );
-	fsSave( $childName, str_replace( 'Coexistence before', 'Coexistence after', $source ) );
+	$edited = substr( str_replace( 'Coexistence before', 'Coexistence after', $source ), 0, -2 ) .
+		'|fixture-dedicated-debate=' . $nativeRoot . '}}';
+	fsSave( $childName, $edited );
 	fsFlush();
 	$storedAfter = fsStored( $childName );
-	$keywordKey = str_replace( ' ', '_', $prop( 'keyword' ) );
+	$detailedKey = str_replace( ' ', '_', $prop( 'detailed_debate' ) );
 	same( $storedBefore['properties'][$parentKey], $storedAfter['properties'][$parentKey] ?? [],
 		'Real saved revision preserves legacy parents' );
 	same( $storedBefore['properties'][$breadcrumbKey], $storedAfter['properties'][$breadcrumbKey] ?? [],
 		'Real saved revision preserves legacy breadcrumbs' );
-	check( isset( $storedBefore['properties'][$keywordKey], $storedAfter['properties'][$keywordKey] ) &&
-		$storedBefore['properties'][$keywordKey] !== $storedAfter['properties'][$keywordKey] &&
-		str_contains( json_encode( $storedAfter['properties'][$keywordKey], JSON_THROW_ON_ERROR ), 'Coexistence after' ),
-		'Real SMW metadata update persists after the pilot view' );
+	fsAssertNoRetiredMetadata( $storedAfter, 'stored after pilot and real save' );
+	same( [], $storedBefore['properties'][$detailedKey] ?? [], 'No initial detailed debate' );
+	same( [ [ 9, str_replace( ' ', '_', $nativeRoot ) . '#0##' ] ],
+		$storedAfter['properties'][$detailedKey] ?? [], 'Real remaining SMW relation persists after the pilot view' );
+	same( [ 'Coexistence after' ], $keywordRows(), 'Real saved keyword advances in the native metadata index' );
 	$commit();
 	check( !Journal::matchesFence( $db, $contract, time() ), 'Real captured save closes the fixture seal' );
 	$commit();
