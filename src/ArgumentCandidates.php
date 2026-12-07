@@ -82,7 +82,8 @@ final class ArgumentCandidates {
 	 * pages; the latter cannot be treated as proof of an acyclic graph.
 	 */
 	public static function resolveArgument(
-		IContextSource $context, Title $title, array $config, int $flags, ?array &$trace = null
+		IContextSource $context, Title $title, array $config, int $flags, ?array &$trace = null,
+		bool $reportNonArgument = false
 	): array {
 		$visited = [];
 		// The maintenance writer requests a public, revision-bound trace of
@@ -100,7 +101,8 @@ final class ArgumentCandidates {
 			}
 			$record = self::read( $context, $title, $flags );
 			if ( $record === null ) {
-				return [ 'status' => $title->getArticleID( $flags ) === 0 ? 'missing' : 'invalid' ];
+				return $title->getArticleID( $flags ) === 0
+					? [ 'status' => 'missing', 'title' => $title ] : [ 'status' => 'invalid' ];
 			}
 			if ( $trace !== null ) {
 				if ( $record['revision']->getVisibility() !== 0 ) {
@@ -122,6 +124,18 @@ final class ArgumentCandidates {
 			}
 			$template = TemplateSyntax::parse( $record['content']->getText() );
 			if ( !$template || $template['start'] !== 0 || $template['name'] !== $config['argumentTemplate'] ) {
+				// A redirect edit also needs to distinguish an ordinary
+				// public terminal from an unavailable or malformed argument.
+				// Keep every existing caller's literal argument contract.
+				$source = $record['content']->getText();
+				if ( $reportNonArgument && $trace !== null &&
+					( $template === null ? !str_contains( $source, '{{' ) :
+						$template['name'] !== $config['argumentTemplate'] &&
+						!str_contains( $template['name'], '{' ) ) &&
+					!preg_match( '/^\s*\{\{\s*' . preg_quote( $config['argumentTemplate'], '/' )
+						. '(?=[\s|}]|$)/u', $source ) ) {
+					return [ 'status' => 'nonargument', 'title' => $title ] + $record;
+				}
 				return [ 'status' => 'invalid' ];
 			}
 			return [ 'status' => 'argument', 'title' => $title ] + $record;

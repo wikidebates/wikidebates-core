@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Exercise bilingual orchestration without any SQL or live wiki."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
+FAKE = """#!{python}
+import json, os, sys
+from pathlib import Path
+if sys.argv[1] == '-r':
+	sys.exit(0)
+def option(name):
+	return sys.argv[sys.argv.index(name)+1]
+language = option('--language')
+mode = option('--mode')
+with open(os.environ['FAKE_TRACE'], 'a') as log:
+	log.write(language + ' ' + mode + '\\n')
+if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
+	sys.exit(4)
+database = ('a' if language == 'en' else 'b') * 64
+if os.environ.get('FAKE_SAME') == '1':
+	database = 'a' * 64
+if mode in ('run', 'rollback'):
+	assert option('--expected-database') == database
+	assert option('--confirm') == ('install-experiment' if mode == 'run' else 'rollback-experiment')
+assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
+assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','rollback':'rolled-back'}}[mode],
+	coverage_certified=False,readers_enabled=False,database_sha256=database,
+	ready=True,status='experimental-observations-match')
+print(json.dumps(event))
+"""
+with tempfile.TemporaryDirectory() as temporary:
+	root = Path(temporary)
+	mw = root / "mw"
+	(mw / "maintenance").mkdir(parents=True)
+	(mw / "vendor").mkdir()
+	for f in ("maintenance/Maintenance.php", "vendor/autoload.php", "LocalSettings.php"):
+		(mw / f).touch()
+	fake = root / "php"
+	fake.write_text(FAKE.format(python=sys.executable))
+	fake.chmod(0o700)
+	trace = root / "trace"
+	env = os.environ | {"FAKE_TRACE": str(trace)}
+	def invoke(directory, *args, extra=None, ok=True):
+		command = [sys.executable, str(LAUNCHER), "--mediawiki", str(mw), "--directory", str(directory),
+			"--php", str(fake), "--en-server", "en.example.test", "--fr-server", "fr.example.test", *args]
+		result = subprocess.run(command, env=env | (extra or {}), capture_output=True, text=True)
+		assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
+		return result
+	def calls():
+		text = trace.read_text().splitlines() if trace.exists() else []
+		trace.write_text("")
+		return text
+	directory = root / "campaign"
+	invoke(directory, "--mode", "run", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"fr preflight"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_SAME":"1"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"en run"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en run"]
+	plan = json.loads((directory / "campaign.json").read_text())
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en run", "fr run"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
+	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
+	assert len(list(directory.glob("report-*.zip"))) == 5
+	for archive in directory.glob("report-*.zip"):
+		with zipfile.ZipFile(archive) as report:
+			assert report.testzip() is None
+			assert "summary.json" in report.namelist()
+			assert not any(name.endswith(".log") or name == "campaign.json" for name in report.namelist())
+print("OK: bilingual preflight, explicit confirmation, stop, resume, rollback and private report archives")
