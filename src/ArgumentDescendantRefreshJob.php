@@ -190,7 +190,7 @@ final class ArgumentDescendantRefreshJob extends \Job {
 		$limit = $services->getMainConfig()->get( 'MaxJobDBWriteDuration' );
 		ArgumentSemanticRefresh::update( $title );
 		$lbFactory->commitPrimaryChanges( __METHOD__, $limit );
-		ArgumentSemanticRefresh::invalidate( $title );
+		ArgumentRelationRefresh::invalidate( $title );
 		$lbFactory->commitPrimaryChanges( __METHOD__, $limit );
 	}
 

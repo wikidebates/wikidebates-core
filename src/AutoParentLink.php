@@ -397,12 +397,10 @@ class AutoParentLink {
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
 		bool $propagateDescendants = false
 	): void {
-		if ( !NativeSemanticApi::available() ) {
-			return;
-		}
+		$semantic = NativeSemanticApi::available();
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants, $semantic ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -414,19 +412,25 @@ class AutoParentLink {
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
 			}
-			ArgumentSemanticRefresh::update( $parent );
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants ): void {
+			if ( $semantic ) {
+				ArgumentSemanticRefresh::update( $parent );
+			}
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants, $semantic ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
 				if ( !$revision || $revision->getId() !== $childRevisionId ) {
 					return;
 				}
 				try {
-					ArgumentSemanticRefresh::update( $child );
+					if ( $semantic ) {
+						ArgumentSemanticRefresh::update( $child );
+					}
 				} finally {
-					ArgumentSemanticRefresh::invalidate( $child );
+					ArgumentRelationRefresh::invalidate( $child );
 				}
-				if ( $propagateDescendants ) {
+				// SQL readers derive inherited relations from current edges.
+				// Never queue descendant semantic writes when SMW is absent.
+				if ( $semantic && $propagateDescendants ) {
 					ArgumentDescendantRefreshJob::enqueueAfterRefresh( $child, $revision, $config );
 				}
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
