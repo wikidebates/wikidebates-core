@@ -20,9 +20,6 @@
 }
 .wk-assessment-hosted .wde-assessment-actions { margin-block: .75em; align-items: center; }
 .wk-assessment-hosted .wk-assessment-reset { margin-inline-start: auto; }
-.wk-debate-assessment-launch > .wk-assessment-duration {
-    color: var(--color-subtle, #54595d); font-size: .875em; margin-block: .5em;
-}
 .wk-assessment-hosted .wk-assessment-progress {
     display: block; inline-size: 100%; block-size: 3px; border: 0;
     appearance: none; overflow: hidden; border-radius: 2px;

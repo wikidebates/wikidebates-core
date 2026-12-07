@@ -54,7 +54,7 @@ for(const skin of ['vector-2022','minerva']){
         run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
         run('modules/features/view.ns0.js');
         const launch=load('launch.js'),reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Error',retry:'Retry',open:'Open',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
-        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error',adviceIconUrl:'/wiki/Special:FilePath/Conseil.svg',duration:(min,max)=>`Estimated ${min}–${max} min`};
+        const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error',adviceIconUrl:'/wiki/Special:FilePath/Conseil.svg'};
         const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/en.json'),'utf8'));
         const player={};
         for(const [key,value] of Object.entries(catalog)){
@@ -66,9 +66,8 @@ for(const skin of ['vector-2022','minerva']){
         const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,window.mw);
         const opener=block.querySelector('button');
         assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
-        const estimate=block.querySelector('.wk-assessment-duration');
-        assert.equal(estimate.textContent,'Estimated 2–6 min');
-        assert.equal(estimate.hidden,false);
+        assert.equal(block.querySelector('.wk-assessment-duration'),null);
+        assert.equal(block.textContent.trim(),'Original message➜Start');
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
         const heading=()=>panel().querySelector(skin==='minerva'?'.wk-reading-full-title':'.wk-reading-h1__title');
@@ -219,7 +218,7 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(opener.dispatchEvent(outside),false,'Outside click closes without activating the underlying button');
         }else window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
-        assert.equal(estimate.hidden,true);
+        assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
         assert.equal(heading().textContent,'Fixture A');
         assert.equal(progress().value,1);

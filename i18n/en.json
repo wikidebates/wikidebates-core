@@ -613,6 +613,5 @@
 	"wikidebates-search-all-cloud-tags": "All cloud keywords",
 	"wikidebates-help-tooltip": "Help",
 	"wk-assessment-hosted-undo": "Undo last assessment choice",
-	"wk-assessment-hosted-advice": "Assessment advice",
-	"wk-assessment-hosted-duration": "Estimated duration: $1–$2 min (assuming 1–3 min per argument)."
+	"wk-assessment-hosted-advice": "Assessment advice"
 }

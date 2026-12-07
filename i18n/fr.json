@@ -613,6 +613,5 @@
 	"wikidebates-search-all-cloud-tags": "Tous les mots-clés du nuage",
 	"wikidebates-help-tooltip": "Aide",
 	"wk-assessment-hosted-undo": "Annuler la dernière appréciation",
-	"wk-assessment-hosted-advice": "Conseils pour l’évaluation",
-	"wk-assessment-hosted-duration": "Durée indicative : $1 à $2 min (à raison de 1 à 3 min par argument)."
+	"wk-assessment-hosted-advice": "Conseils pour l’évaluation"
 }

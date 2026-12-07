@@ -25,15 +25,14 @@ function attach(root,env,m,player,reader,mw){
     const starts=Array.from(block.querySelectorAll('.wk-assessment-start-placeholder,.wk-btn.wk-auto-id'));
     if(starts.length!==1)return null;
     const old=starts[0],label=old.querySelector('.wk-btn__label')?.textContent.trim()||m.start;
-    const toggle=el('button'),status=el('p'),host=el('div'),estimate=el('p');
-    estimate.className='wk-assessment-duration';estimate.hidden=true;
+    const toggle=el('button'),status=el('p'),host=el('div');
     const arrow=el('span','➜'),caption=el('span',label);
     arrow.className='wk-btn__icon';arrow.setAttribute('aria-hidden','true');
     caption.className='wk-btn__label';
     toggle.append(arrow,caption);
     toggle.type='button';toggle.classList.add('cdx-button','wk-assessment-start');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label',label);
     status.setAttribute('role','status');host.className='wk-assessment-host';
-    old.replaceWith(estimate,toggle,status);
+    old.replaceWith(toggle,status);
     block.classList.add('wk-debate-assessment-launch');mounted.add(heading);
     // Keep headings/collapse controls intact on cached pages.
     const walker=d.createTreeWalker(heading,4);
@@ -43,12 +42,6 @@ function attach(root,env,m,player,reader,mw){
     let data;
     try{data=definition.build(content,env);}catch(_){
         toggle.disabled=true;status.textContent=m.unavailable;return block;
-    }
-    // An indicative range, not a measured reading time. No content request
-    // or personal reading-speed measurement is needed for this estimate.
-    if(typeof m.duration==='function'){
-        estimate.textContent=m.duration(data.arguments.length,3*data.arguments.length);
-        estimate.hidden=false;
     }
     let controller=null,pending=false,opened=false;
     toggle.addEventListener('click',async()=>{
@@ -77,7 +70,6 @@ function attach(root,env,m,player,reader,mw){
                     if(controller)controller.suspend();
                     toggle.setAttribute('aria-expanded','false');
                     caption.textContent=controller?m.resume:label;
-                    if(controller)estimate.hidden=true;
                     toggle.setAttribute('aria-label',caption.textContent);
                 }
             });

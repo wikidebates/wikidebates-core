@@ -16,7 +16,6 @@ player.pointCount=weight=>mw.message('wk-assessment-hosted-pointcount',weight).t
 const m=Object.fromEntries(['start','resume','notice','unavailable','prompt'].map(k=>[k,mw.message('wk-assessment-debate-'+k).text()]));
 // File resolution, including shared repositories, belongs to MediaWiki.
 m.adviceIconUrl=mw.util.getUrl('Special:FilePath/Conseil.svg');
-m.duration=(min,max)=>mw.message('wk-assessment-hosted-duration',min,max).text();
 m.title=mw.message('wk-assessment-hosted-title').text();m.error=mw.message('wk-assessment-hosted-error').text();
 const reading=Object.fromEntries(['loading','retry'].map(k=>[k,mw.message('wk-assessment-reading-'+k).text()]));
 for(const k of ['error','cachemiss','cacheunavailable'])reading[k]=mw.message('wk-assessment-hosted-reading-'+k).text();
