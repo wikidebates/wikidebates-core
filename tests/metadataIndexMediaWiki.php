@@ -132,6 +132,19 @@ $shadow = static function ( string $mode, array $params = [] ) use ( $context, $
 		'authors' => 'Ada',
 	], $language ), $mode );
 };
+$candidate = static function ( string $mode, array $params = [] ) use ( $context, $language ): array {
+	return MetadataIndex::searchCandidate( $context, SearchCriteria::fromParams( $params + [
+		'type' => 'arguments', 'sections' => 'WD Section A, WD Section B', 'keywords' => 'wd-common',
+		'authors' => 'Ada',
+	], $language ), $mode );
+};
+$compare = static function ( string $mode, array $params = [] ) use ( $shadow, $candidate ): array {
+	$expected = $shadow( $mode, $params );
+	$expected['coverage'] = null;
+	$observed = $candidate( $mode, $params );
+	same( $expected, $observed, 'Selective reader preserves audit result (except exact coverage counts)' );
+	return $observed;
+};
 $titles = static fn ( array $result ): array => array_column( $result['pages'], 'title' );
 $advanced = $shadow( 'advanced' );
 same( [ 'WD facet alpha', 'WD facet gamma' ], $titles( $advanced ), 'Advanced OR sections, AND author and keyword' );
@@ -149,6 +162,30 @@ same( [ 'wd-one' => 1, 'wd-shared' => 2, 'wd-two' => 1 ],
 	array_column( $related['keywords'], 'pages', 'keyword' ), 'Keyword counts by distinct page, selected keywords excluded' );
 same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced', [ 'sections' => 'WD Section A' ] ) ),
 	'Advanced section and author intersection' );
+foreach ( [
+	[ 'advanced', [] ],
+	[ 'advanced', [ 'keywords' => 'wd-common, wd-shared' ] ],
+	[ 'advanced', [ 'authors' => 'Ada, Grace' ] ],
+	[ 'advanced', [ 'sections' => 'WD Section A' ] ],
+	[ 'advanced', [ 'keywords' => '', 'authors' => '' ] ],
+	[ 'advanced', [ 'sections' => '', 'keywords' => '', 'authors' => '' ] ],
+	[ 'advanced', [ 'keywords' => 'nonexistent' ] ],
+	[ 'advanced', [ 'keywords' => 'wd-common, wd-common', 'authors' => 'Ada, Ada' ] ],
+	[ 'cloud', [] ],
+	[ 'related', [ 'sections' => 'WD Section A' ] ],
+	[ 'related', [ 'keywords' => '', 'authors' => 'Ada' ] ],
+] as [ $mode, $params ] ) {
+	$compare( $mode, $params );
+}
+// A missing marker outside the matching result must still prevent a
+// complete observation, including for a search that has no indexed match.
+$db->delete( MetadataIndex::TABLE, [ 'wpm_page' => $id( 'WD facet delta' ), 'wpm_field' => 0 ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( false, $compare( 'advanced' )['current_complete_markers'], 'Detect missing marker on nonmatching page' );
+same( false, $compare( 'advanced', [ 'keywords' => 'nonexistent' ] )['current_complete_markers'],
+	'Empty indexed match still checks the scope' );
+MetadataIndex::refresh( $id( 'WD facet delta' ), $language );
+same( true, $compare( 'advanced' )['current_complete_markers'], 'Nonmatching marker repaired' );
 $db->delete( MetadataIndex::TABLE, [ 'wpm_page' => $id( 'WD facet gamma' ), 'wpm_field' => 0 ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $incomplete = $shadow( 'advanced' );
@@ -160,6 +197,10 @@ $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_page' => $id( 'WD facet gamma' ) ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced' ) ), 'Hidden source excluded even from broad SQL search' );
+same( [ 'WD facet alpha' ], $titles( $compare( 'advanced' ) ), 'Hidden result excluded by selective search' );
+same( true, $compare( 'advanced' )['current_complete_markers'], 'Hidden page does not invalidate public coverage' );
+same( false, $compare( 'advanced', [ 'sections' => '', 'keywords' => 'Other', 'authors' => '' ] )['current_complete_markers'],
+	'Partial marker detected even with selective lookup' );
 echo "OK: native shadow search, coverage and keyword counts ($language, " . $db->getType() . ")\n";
 
 
@@ -186,3 +227,84 @@ $cloud = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchPresentation::clo
 same( [ 'wd-one' => 150.0, 'wd-shared' => 200.0, 'wd-two' => 150.0 ],
 	array_map( 'floatval', array_column( $cloud['tags'], 'size', 'keyword' ) ), 'Native keyword sizes from actual indexed page counts' );
 echo "OK: native result windows and keyword weights without SMW/SRF ($language)\n";
+
+
+// Exercise the actual parser function and generated links with neither SMW nor SRF.
+$renderNative = static function ( string $mode, string $params ) use ( $services ) {
+	return $services->getParserFactory()->create()->parse(
+		'{{#wksearch:' . $mode . '|' . $params . '}}',
+		Title::newFromText( 'WD metadata portal output' ),
+		\MediaWiki\Parser\ParserOptions::newFromAnon()
+	);
+};
+$xpathOf = static function ( string $html ): DOMXPath {
+	$doc = new DOMDocument();
+	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+	return new DOMXPath( $doc );
+};
+$labels = static function ( DOMXPath $xpath, string $query ): array {
+	$result = [];
+	foreach ( $xpath->query( $query ) as $node ) {
+		$result[] = trim( $node->textContent );
+	}
+	return $result;
+};
+$params = 'type=arguments|sections=WD Section A,WD Section B|keywords=wd-common|authors=Ada';
+$native = $renderNative( 'native-advanced', $params );
+$nativeDom = $xpathOf( $native->getText() );
+same( [ 'WD facet alpha' ], $labels( $nativeDom, '//span[@class="hover-map"]/a' ),
+	'Actual native parser result, hidden page excluded' );
+same( 0, $nativeDom->query( '//*[@class="error"]' )->length, 'Native render without SMW' );
+same( 0, $native->getCacheExpiry(), 'No shared parser cache for permission-dependent results' );
+$native = $renderNative( 'native-keywords',
+	'type=arguments|sections=WD Section A|keywords=wd-common|authors=Ada' );
+$nativeDom = $xpathOf( $native->getText() );
+same( [ 'WD facet alpha' ], $labels( $nativeDom, '//span[@class="hover-map"]/a' ), 'Related portal filters results by author' );
+same( [ 'wd-one', 'wd-shared', 'wd-two' ],
+	$labels( $nativeDom, '//div[@style="margin: 1em 0;"]/a' ), 'Related links omit the author filter' );
+$native = $renderNative( 'native-cloud', $params );
+$nativeDom = $xpathOf( $native->getText() );
+$cloudNode = $nativeDom->query( '//div[@class="wk-metadata-cloud"]' )->item( 0 );
+check( $cloudNode instanceof DOMElement, 'Native cloud HTML without SRF' );
+same( '300', $cloudNode->getAttribute( 'data-width' ), 'Small cloud width' );
+same( '120', $cloudNode->getAttribute( 'data-height' ), 'Small cloud height' );
+same( [ 'wd-one', 'wd-shared' ], $labels( $nativeDom, '//ul[@class="wk-metadata-cloud-links"]/li/a' ),
+	'Cloud AND on sections, selected keyword excluded' );
+check( in_array( 'ext.wikidebates.metadataSearch.cloud', $native->getModules(), true ), 'Own ResourceLoader cloud module' );
+foreach ( $nativeDom->query( '//ul[@class="wk-metadata-cloud-links"]/li/a' ) as $link ) {
+	parse_str( parse_url( $link->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $query );
+	$names = SearchCriteria::names( $language );
+	same( 'wd-common,' . $link->textContent, $query[str_replace( ' ', '_', $names['keyword-form'] )][$names['keywords-field']],
+		'Exact keyword prefix survives URL roundtrip' );
+}
+$native = $renderNative( 'native-advanced', 'type=arguments|keywords=Other' );
+same( 1, $xpathOf( $native->getText() )->query( '//span[@class="error"]' )->length,
+	'Partial scope cannot silently become an empty successful result' );
+
+// A 251-page presentation uses the complete criteria on its further-results link.
+$criteria = SearchCriteria::fromParams( [ 'type' => 'arguments', 'sections' => 'WD Section A,WD Section B',
+	'keywords' => 'wd-common,C++', 'authors' => 'Ada,Grace' ], $language );
+$renderer = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchRenderer::class;
+$nativeDom = $xpathOf( $renderer::results( $criteria, $synthetic ) );
+same( 250, $nativeDom->query( '//span[@class="hover-map"]/a' )->length, 'Actual 250-item HTML window' );
+$next = $nativeDom->query( '//p[@class="wk-metadata-pagination"]/a[@rel="next"]' )->item( 0 );
+check( $next instanceof DOMElement, 'Further-results link' );
+parse_str( parse_url( $next->getAttribute( 'href' ), PHP_URL_QUERY ) ?? '', $params );
+same( '250', $params['offset'], 'Next window offset' );
+same( 'wd-common,C++', $params['keywords'], 'All keyword filters preserved' );
+same( 'Ada,Grace', $params['authors'], 'All author filters preserved' );
+same( 'WD Section A,WD Section B', $params['sections'], 'All section filters preserved' );
+$nativeDom = $xpathOf( $renderer::results( $criteria, $synthetic, 250 ) );
+same( [ 'WD result 251' ], $labels( $nativeDom, '//span[@class="hover-map"]/a' ), 'Final HTML window' );
+same( 1, $nativeDom->query( '//p[@class="wk-metadata-pagination"]/a[@rel="prev"]' )->length, 'Previous window' );
+same( 0, $nativeDom->query( '//p[@class="wk-metadata-pagination"]/a[@rel="next"]' )->length, 'No phantom next window' );
+foreach ( [ '-250', '1', '250.0', '0250', '200250' ] as $invalidOffset ) {
+	$rejected = false;
+	try {
+		$renderer::offset( $invalidOffset );
+	} catch ( InvalidArgumentException $e ) {
+		$rejected = true;
+	}
+	same( true, $rejected, 'Reject invalid result offset' );
+}
+echo "OK: native metadata parser modes, complete-scope guard and further-results HTML without SMW/SRF ($language)\n";

@@ -107,6 +107,14 @@ save 'Zebralab topic ordinary' 'An ordinary page, not an argument or debate.'
 save 'Zebralab alias' '#REDIRECT [[Zebralab topic debate]]'
 save 'Zebralab fallback page' 'Native search fallback fixture.'
 save 'Zebralab home' 'Disposable browser fixture.'
+if [[ "$lang" == fr ]]; then
+	keyword=$(printf '%b' 'mots-cl\303\251s')
+else
+	keyword=keywords
+fi
+save 'WD metadata cloud alpha' "{{Argument|$keyword=wd-cloud,alpha,shared}}"
+save 'WD metadata cloud beta' "{{Argument|$keyword=wd-cloud,beta,shared}}"
+save 'WD metadata portal' '{{#wksearch:native-cloud|type=arguments|keywords=wd-cloud}}'
 php maintenance/run.php runJobs --maxjobs 1000
 php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
 server_pid=$!

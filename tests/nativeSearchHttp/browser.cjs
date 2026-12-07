@@ -150,6 +150,52 @@ async function checkSkin( browser, enabled ) {
 			}
 			console.log( 'PASS implicit default namespace profile, explicit advanced filters and native fallback' );
 		}
+		if ( !enabled ) {
+			const portal = origin + '/index.php?' + new URLSearchParams( {
+				title: 'WD metadata portal', useskin: skin
+			} );
+			assert.equal( ( await page.goto( portal, { waitUntil: 'domcontentloaded' } ) ).status(), 200 );
+			const cloud = page.locator( '.wk-metadata-cloud' );
+			await cloud.locator( 'svg.wk-metadata-cloud-svg' ).waitFor( { state: 'visible' } );
+			assert.equal( await cloud.count(), 1 );
+			assert.deepEqual( await cloud.locator( '.wk-metadata-cloud-links li a' ).allTextContents(),
+				[ 'alpha', 'beta', 'shared' ] );
+			const tags = await cloud.locator( 'svg a' ).evaluateAll( links => links.map( link => ( {
+				text: link.textContent, href: link.getAttribute( 'href' )
+			} ) ) );
+			assert.ok( tags.length > 0 && tags.length <= 3 );
+			for ( const tag of tags ) {
+				assert.ok( [ 'alpha', 'beta', 'shared' ].includes( tag.text ) );
+				const url = new URL( tag.href );
+				assert.equal( url.origin, origin );
+				assert.ok( Array.from( url.searchParams.values() ).includes( 'wd-cloud,' + tag.text ) );
+			}
+			const fallback = cloud.locator( 'details.wk-metadata-cloud-fallback' );
+			if ( !await fallback.evaluate( element => element.open ) ) {
+				await fallback.locator( 'summary' ).click();
+			}
+			assert.equal( await fallback.locator( 'li a:visible' ).count(), 3 );
+			const resultsUrl = ( offset ) => origin + '/index.php?' + new URLSearchParams( {
+				title: 'Special:MetadataResults', type: 'arguments', keywords: 'wd-cloud',
+				offset: String( offset ), useskin: skin
+			} );
+			const resultsResponse = await page.goto( resultsUrl( 0 ) );
+			assert.equal( resultsResponse.status(), 200 );
+			assert.deepEqual( await page.locator( '.wk-metadata-results .hover-map a' ).allTextContents(),
+				[ 'WD metadata cloud alpha', 'WD metadata cloud beta' ] );
+			assert.ok( /private|no-store|no-cache/.test( resultsResponse.headers()[ 'cache-control' ] || '' ) );
+			assert.equal( ( await page.goto( resultsUrl( 1 ) ) ).status(), 200 );
+			assert.equal( await page.locator( '.wk-metadata-results' ).count(), 0 );
+			const noJs = await browser.newContext( { javaScriptEnabled: false } );
+			try {
+				const fallbackPage = await noJs.newPage();
+				assert.equal( ( await fallbackPage.goto( portal ) ).status(), 200 );
+				assert.equal( await fallbackPage.locator( '.wk-metadata-cloud-links li a:visible' ).count(), 3 );
+			} finally {
+				await noJs.close();
+			}
+			console.log( 'PASS native metadata cloud, link targets, no-JS fallback and further-results route' );
+		}
 		console.log( `PASS ${language}/${skin} ${enabled ? 'enabled' : 'disabled'}: real API, ResourceLoader and native browser search` );
 	} finally {
 		await context.close();
