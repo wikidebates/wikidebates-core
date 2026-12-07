@@ -52,6 +52,25 @@ TITLE_EXCEPTIONS = TITLE_REFERENCE['normalized_title_exceptions']
 assert TITLE_EXCEPTIONS.keys() <= TITLE_CASES.keys()
 
 
+METADATA_PROPERTIES = {
+	'Mot-clé', 'Keyword', 'Auteur', 'Author', "Nom_d'ouvrage", 'Work_name',
+	"Nom_d'article", 'Article_name', "Maison_d'édition", 'Publishing_house',
+	"Lieu_d'édition", 'Place_of_publication', 'Nom_de_site_Internet', 'Website_name',
+}
+METADATA_REFERENCE = json.loads(SNAPSHOT.with_name('metadata-retirement-contract.json').read_text(encoding='utf-8'))
+assert METADATA_REFERENCE['format'] == 1
+assert METADATA_REFERENCE['reference_commit'] == '3ee51ad136f2ce67bcc894e28c8f67e99a5a4c12'
+assert METADATA_REFERENCE['reference_run'] == 47844981817
+assert METADATA_REFERENCE['reference_artifact'] == 16071631734
+assert METADATA_REFERENCE['reference_sha256'] == 'db760e58e2b706befc4ec0504f057504ac19247efe0617a4dce367078912bc1b'
+METADATA_CASES = {
+	'semantic_snapshot': set(METADATA_REFERENCE['parser_cases']),
+	'stored_semantics': set(METADATA_REFERENCE['stored_cases']),
+}
+assert len(METADATA_CASES['semantic_snapshot']) == 81 and len(METADATA_CASES['stored_semantics']) == 8
+assert METADATA_CASES['stored_semantics'] <= METADATA_CASES['semantic_snapshot']
+
+
 def former_properties(row):
 	name = row['name']
 	sections = SECTION_FIXTURES.get(name, {})
@@ -190,6 +209,45 @@ def digest(value):
 		separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
+def verify_metadata_retirement(rows):
+	# A second, exact oracle: raw parser/store property maps from the last
+	# successful full-stack artifact, minus only the fourteen bilingual
+	# names. No projection or filtering is performed on the candidate maps.
+	observed = []
+	removed_errors = {}
+	for row in rows:
+		name = row['name']
+		variant = row['variants']['optimized']
+		for field in ('semantic_snapshot', 'stored_semantics'):
+			if field not in variant:
+				continue
+			snapshot = variant[field]
+			assert set(snapshot) == {'properties', 'subobjects'}
+			properties = snapshot['properties']
+			if METADATA_PROPERTIES.intersection(properties):
+				raise ValueError(f'{name}/{field}: retired metadata is still present')
+			observed.append([name, field, properties])
+			indices = METADATA_REFERENCE['parser_errors'].get(name, []) if field == 'semantic_snapshot' else []
+			former = {METADATA_REFERENCE['error_ids'][i] for i in indices}
+			children = snapshot['subobjects'] or {}
+			if children:
+				raise ValueError(f'{name}/{field}: unexpected remaining semantic subobject')
+			for child in children.values():
+				if child != {'properties': [], 'subobjects': []}:
+					raise ValueError(f'{name}/{field}: changed semantic subobject')
+			if former - set(children):
+				removed_errors[name + '/' + field] = sorted(former - set(children))
+	assert len(observed) == 158
+	if digest(observed) != METADATA_REFERENCE['remaining_property_digest']:
+		raise ValueError('Nonmetadata parser or persisted properties changed')
+	# Report each disappearance of a known empty historical SMW error.
+	# Review these identities before merging this candidate. No new or
+	# nonempty error subobject is accepted.
+	assert len(removed_errors) == 34 and sum(map(len, removed_errors.values())) == 67
+	print('METADATA_RETIRED_ERRORS ' + json.dumps(removed_errors, sort_keys=True))
+	print('PASS: all 158 exact remaining parser and persisted property maps')
+
+
 def projected_fields(variant, page_id, former_properties=None):
 	result = {}
 	for key, value in variant.items():
@@ -230,6 +288,8 @@ def restore_former_topic_errors(variant, name):
 		assert field == 'semantic_snapshot'
 		snapshot = deepcopy(result[field])
 		assert all(value == {'properties': [], 'subobjects': []} for value in errors.values())
+		if snapshot['subobjects'] == []:
+			snapshot['subobjects'] = {}
 		if errors.keys() & snapshot['subobjects'].keys():
 			raise ValueError('Retired topic error remains in full-stack snapshot')
 		snapshot['subobjects'].update(errors)
@@ -301,6 +361,7 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 	if any(set(row['variants']) not in ({'optimized'}, {'optimized', 'before-optimized'}) for row in rows):
 		raise ValueError('Unexpected native-only variant')
 	actual = validate_rows(rows)
+	verify_metadata_retirement(rows)
 	# Keep the existing map-retirement hashes. The number comparison above
 	# validates absence first, then reconstructs only the historical ID value.
 	expected = deepcopy(contract['cases'])
@@ -358,6 +419,14 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		# unchanged digest already matches and no reconstruction is needed.
 		former = SIDE_AUTHOR_FIXTURES.get(want['name'], {})
 		for field in ('semantic_snapshot', 'stored_semantics'):
+			if want['name'] in METADATA_CASES[field]:
+				# This affected snapshot was already compared to its independent
+				# pre-retirement oracle by verify_metadata_retirement. Keep all
+				# unaffected historical semantic and nonsemantic digests.
+				assert field in want['fields'] and field in got['fields']
+				del want['fields'][field]
+				del got['fields'][field]
+				continue
 			if former and field in got['fields'] and got['fields'][field] != want['fields'][field]:
 				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'],
 					former_properties(row).get(field))
@@ -366,6 +435,14 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 					for key, titles in former.items()
 				})
 				got['fields'][field] = digest(comparison)
+		if want['name'] in METADATA_REFERENCE['parser_errors']:
+			# The two complete artifacts show exactly these 34 cases lose
+			# only the final tooltip module with their 67 empty SMW error
+			# subobjects. Preserve the historical digest and require the
+			# actual candidate not to load the redundant module.
+			modules = row['variants']['optimized']['modules']
+			assert isinstance(modules, list) and 'ext.smw.tooltip' not in modules
+			got['fields']['modules'] = digest([*modules, 'ext.smw.tooltip'])
 		if want['name'] in INITIALIZATION_INPUTS:
 			restored = historical_initialization_html(want['name'], row['variants']['optimized']['html'], row['title'])
 			got['fields']['html'] = digest(html_contract(restored, row['subject_id']))

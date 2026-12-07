@@ -240,3 +240,47 @@ output without SMW/SRF, exact links, incomplete-scope rejection and
 ResourceLoader SVG, fallback links with/without JavaScript, and the new
 special page. These are candidate tests; production forms/templates and
 semantic writes remain unchanged until the coordinated migration.
+
+## Production HTTP cutover and retirement candidate
+
+The production migration of 31 forms and two portals completed on
+2026-12-07 at Farm 0c742ad8 / Core 3ee51ad1, with all 33 saved sources
+verified. The follow-up HTTP report metadata-http-recheck.tar.gz exited
+0: all nine checks passed, including ordered 250/250 page windows,
+no overlap, correct navigation, 106 French and 105 English Cannabis
+results, and the French PageForms query. Earlier suggestion probes
+passed for all seven fields in both languages.
+
+Stop sending the seven named metadata properties to SMW at the shared
+MediaWikiContext write boundary. The native index owns these fields.
+Do not filter the unrelated graph/breadcrumb properties, alter their
+ordering, or change article HTML, SEO or source extraction. The renderer
+accumulators and old search modes remain during the staged migration;
+remove these together with the remaining legacy consumers before
+complete SMW retirement. This candidate is not yet a release decision.
+
+The real-render regression test compares every remaining raw property
+map, including the 14 persisted snapshots, to the independently
+successful pre-retirement run 47844981817 (artifact 16071631734;
+native-renders.json SHA-256 db760e58e2b706befc4ec0504f057504ac19247efe0617a4dce367078912bc1b).
+Only the seven exact bilingual property names were excluded when
+computing the new reference digest; candidate properties are not
+filtered. Historical HTML, JSON-LD and other field checks remain
+unchanged. Known empty SMW error-marker disappearances are printed for
+review before release; new or altered subobjects fail the check.
+The current production SQL tables and articles need no rewrite.
+Do not merge until the remaining legacy search/metadata consumers
+have been accounted for and the new CI results reviewed.
+
+### Historical search aliases
+
+Route advanced, keywords and cloud through the same SQL implementation
+as native-advanced, native-keywords and native-cloud. No production
+SearchPortal method calls SMW or SRF after this change. Preserve the
+old result and cloud-keyword link adapters, which do not query SMW,
+for archived or historical wrappers. Keep the exact pre-retirement
+SMW/SRF comparison renderer only as an explicitly loaded test fixture
+which overrides the wksearch hook only inside the disposable historical
+SMW/SRF test processes. The original parity checks still run without
+reintroducing a production fallback. The SQLite/MariaDB metadata lab checks all three aliases
+against the native modes with SMW and SRF absent.

@@ -277,6 +277,13 @@ foreach ( $nativeDom->query( '//ul[@class="wk-metadata-cloud-links"]/li/a' ) as 
 	same( 'wd-common,' . $link->textContent, $query[str_replace( ' ', '_', $names['keyword-form'] )][$names['keywords-field']],
 		'Exact keyword prefix survives URL roundtrip' );
 }
+foreach ( [ 'advanced', 'keywords', 'cloud' ] as $mode ) {
+	$alias = $renderNative( $mode, $params );
+	$explicit = $renderNative( 'native-' . $mode, $params );
+	same( $explicit->getText(), $alias->getText(), 'Historical alias is native: ' . $mode );
+	same( $explicit->getModules(), $alias->getModules(), 'Identical ResourceLoader dependencies: ' . $mode );
+	same( 0, $alias->getCacheExpiry(), 'Alias follows native permission/freshness policy' );
+}
 $native = $renderNative( 'native-advanced', 'type=arguments|keywords=Other' );
 same( 1, $xpathOf( $native->getText() )->query( '//span[@class="error"]' )->length,
 	'Partial scope cannot silently become an empty successful result' );

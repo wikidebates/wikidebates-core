@@ -168,6 +168,25 @@ function fsAssertNoRetiredTopics( array $snapshot, string $where ): void {
 	}
 }
 
+/** The seven bibliographic and keyword fields now live in the native metadata index. */
+function fsRetiredMetadataKeys(): array {
+	return array_fill_keys( [
+		'Mot-clé', 'Keyword', 'Auteur', 'Author',
+		"Nom_d'ouvrage", 'Work_name', "Nom_d'article", 'Article_name',
+		"Maison_d'édition", 'Publishing_house',
+		"Lieu_d'édition", 'Place_of_publication',
+		'Nom_de_site_Internet', 'Website_name',
+	], true );
+}
+
+function fsAssertNoRetiredMetadata( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredMetadataKeys() ),
+		'No retired native metadata fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredMetadata( $child, $where . '/' . $name );
+	}
+}
+
 /** Semantic fields removed from the pro/con web reference sections. */
 function fsRetiredSideAuthorKeys(): array {
 	return array_fill_keys(['Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'], true);

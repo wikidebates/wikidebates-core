@@ -6,6 +6,7 @@ putenv( 'WD_TEST_LANGUAGE=fr' );
 putenv( 'WD_TEST_EXTENSIONS=SemanticMediaWiki,SemanticResultFormats,ParserFunctions,PageForms,Arrays,Variables,Loops' );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require __DIR__ . '/fixtures/LegacySearchPortalReference.php';
 
 use MediaWiki\Extension\Wikidebates\Search\TemplateMigration;
 use MediaWiki\MediaWikiServices;
@@ -24,6 +25,9 @@ foreach ( $manifest as $name => $expected ) {
 }
 same( 8, count( $sources ), 'Five templates and three legacy helpers' );
 $services = MediaWikiServices::getInstance();
+$reference = \MediaWiki\Extension\Wikidebates\Search\LegacySearchPortalReference::class;
+$services->getHookContainer()->register( 'ParserFirstCallInit', [ $reference, 'register' ] );
+$reference::register( $services->getParser() );
 $store = ServicesFactory::getInstance()->getStore();
 check( $store instanceof \SMW\SQLStore\SQLStore && $store->setup( false ), 'Real SMW SQL store' );
 $schema = $GLOBALS;
@@ -165,6 +169,8 @@ foreach ( $cases as $name => $text ) {
 }
 // Exactly the same five body replacements that the production planner emits.
 foreach ( $manifest as $name => $expected ) {
+	// Reproduce the historical migration with the isolated reference,
+	// not the production parser hook which is now SQL-only.
 	$new = TemplateMigration::replaceBody( $sources[$name], TemplateMigration::adapter( $expected['mode'] ) );
 	fsSave( 'Modèle:' . $name, $new );
 }

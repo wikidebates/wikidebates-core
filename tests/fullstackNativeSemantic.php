@@ -115,6 +115,7 @@ foreach (['complete debate en', 'complete argument en', 'complete debate fr', 'c
 	fsAssertNoRetiredMapFields($snapshot, $name);
 	fsAssertNoRetiredNumberFields($snapshot, $name);
 	fsAssertNoRetiredSideAuthors($snapshot, $name);
+	fsAssertNoRetiredMetadata( $snapshot, $name );
 }
 if (getenv('WD_FULLSTACK_NATIVE_RENDER') === '1') {
 	$report = [];

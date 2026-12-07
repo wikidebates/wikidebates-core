@@ -607,5 +607,6 @@
 	"metadataresults": "Search results",
 	"wikidebates-search-previous": "Previous results",
 	"wikidebates-search-more": "Further results",
-	"wikidebates-search-all-cloud-tags": "All cloud keywords"
+	"wikidebates-search-all-cloud-tags": "All cloud keywords",
+	"wikidebates-help-tooltip": "Help"
 }

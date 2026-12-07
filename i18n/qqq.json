@@ -607,5 +607,6 @@
 	"metadataresults": "Title of the native metadata search special page.",
 	"wikidebates-search-previous": "Link to the previous native search result window.",
 	"wikidebates-search-more": "Link to the next native search result window.",
-	"wikidebates-search-all-cloud-tags": "Disclosure label for all weighted keywords, including words not placed in the graphical cloud."
+	"wikidebates-search-all-cloud-tags": "Disclosure label for all weighted keywords, including words not placed in the graphical cloud.",
+	"wikidebates-help-tooltip": "Accessible label for a native help tooltip button with an icon and no visible text."
 }

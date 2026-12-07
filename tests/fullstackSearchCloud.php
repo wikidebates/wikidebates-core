@@ -10,6 +10,7 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=SemanticMediaWiki,SemanticResultFormats,PageForms' );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require __DIR__ . '/fixtures/LegacySearchPortalReference.php';
 
 use MediaWiki\Extension\Wikidebates\Search\SearchCriteria;
 use MediaWiki\MediaWikiServices;
@@ -19,6 +20,9 @@ use MediaWiki\User\User;
 use SMW\Services\ServicesFactory;
 
 $services = MediaWikiServices::getInstance();
+$reference = \MediaWiki\Extension\Wikidebates\Search\LegacySearchPortalReference::class;
+$services->getHookContainer()->register( 'ParserFirstCallInit', [ $reference, 'register' ] );
+$reference::register( $services->getParser() );
 $store = ServicesFactory::getInstance()->getStore();
 check( $store instanceof \SMW\SQLStore\SQLStore && $store->setup( false ), 'Real SMW SQL store' );
 $schema = $GLOBALS;

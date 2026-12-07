@@ -259,6 +259,20 @@ namespace {
 	$c->smwSet($write);
 	$check(SemanticApiDouble::$write === ['prop=0', 'prop=A|B=C', 'prop=é', 'prop=0', 'zero=0'], 'SMW writes preserve ordered values, delimiters and zero, omit missing properties');
 	$check($write['prop'] === ['0', 'A|B=C', 'é', '0'] && array_key_exists('missing', $write), 'Native SMW write leaves caller data unchanged');
+	$metadata = array_fill_keys( [
+		'Mot-clé', 'Keyword', 'Auteur', 'Author',
+		"Nom d'ouvrage", 'Work name', "Nom d'article", 'Article name',
+		"Maison d'édition", 'Publishing house',
+		"Lieu d'édition", 'Place of publication',
+		'Nom de site Internet', 'Website name',
+	], [ '0', 'A|B=C' ] );
+	$c->smwSet( $metadata + [ 'Argument pour' => [ 'First', 'Second' ], 'Parent debate' => 'Parent' ] );
+	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
+		'Native metadata retirement does not change relation values or order' );
+	$c->smwSet( $metadata );
+	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
+		'Metadata-only write does not call the legacy store' );
+	$check( count( $metadata ) === 14, 'Retirement leaves input unchanged' );
 	$event = $events[0];
 	$check($event['semantic']['debate-parents']['read']['calls'] === 1, 'Executed SMW calls counted once');
 	$check($event['semantic_cache_hits']['argument-parents']['query'] === 1, 'Shared query hit attributed to its requesting origin');
