@@ -247,6 +247,23 @@ same( 3, $good['legacy_public'], 'Audit sees three existing public SMW members' 
 same( 3, $good['complete_projections'], 'Audit reads native topic values for all three' );
 check( $good['parity'], 'Native and legacy category/topic result sets agree: ' . json_encode( $good ) );
 
+$completeFilter = '|section=' . $auditCategory;
+same( [ 'WD Audit Zero', 'WD Audit Alpha', 'WD Audit Empty' ], $links( $render( $completeFilter ) ),
+	'Complete native portal preserves numeric, literal and missing topics in order' );
+same( [ 'WD Audit Alpha' ], $links( $render( $completeFilter . '|topic=' . $topicA ) ), 'Native literal topic filter' );
+same( [], $links( $render( $completeFilter . '|topic=missing' ) ), 'Native empty result is not a fallback' );
+// Prove that a complete read uses the projection rather than SMW printouts.
+// The intentionally divergent store annotation is visible only to the audit.
+fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag . $annotation( $topicB ) );
+fsFlush();
+$store->clear();
+same( [], $links( $render( $completeFilter . '|topic=' . $topicB ) ), 'Complete native portal ignores obsolete semantic topic annotations' );
+check( !$audit()['parity'], 'Audit still observes the legacy disagreement' );
+fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag );
+fsFlush();
+$store->clear();
+
+
 $topicFilters = [ 'section' => $auditCategory ];
 $expectedTopics = [ '0', $topicA ];
 sort( $expectedTopics, SORT_STRING );
@@ -256,6 +273,8 @@ same( [ $topicA ], DebatePortal::nativeTopicSuggestions( mb_strtolower( mb_subst
 	'Case-insensitive Unicode prefix returns the original spelling' );
 same( [], DebatePortal::nativeTopicSuggestions( '', $topicFilters ), 'No empty-prefix scan' );
 same( [], DebatePortal::nativeTopicSuggestions( '%', $topicFilters ), 'No SQL wildcard interpretation' );
+same( [ $topicA ], DebatePortal::nativeTopicSuggestions( $language === 'fr' ? 'ETH' : 'ÉTH', $topicFilters ),
+	'Accent-independent matching preserves the original topic spelling' );
 fsSave( 'WD Audit duplicate', $nativeSource( $topicA ) . $tag );
 fsFlush();
 same( $expectedTopics, DebatePortal::nativeTopicValues( $topicFilters ), 'Duplicate topics are suggested once' );
@@ -281,6 +300,9 @@ try {
 	$refused = $e->getMessage() === 'Incomplete native debate topic catalogue';
 }
 check( $refused, 'Missing or ambiguous projections cannot silently truncate the catalogue' );
+$incomplete = $render( $completeFilter . '|topic=' . $topicB );
+same( [ 'WD Audit manual', 'WD Audit Zero' ], $links( $incomplete ),
+	'Incomplete projection temporarily falls back to the full legacy result' );
 echo "OK: native portal result-set parity and divergent topic detection ($language)\n";
 
 
