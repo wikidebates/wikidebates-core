@@ -255,18 +255,13 @@
 		if ( items && items.length ) wkReadingStoreSiblingsAtDepth( depth, items );
 	}
 
-	function wkReadingRenderSiblingsFromSnapshot( ui, chain, stored ) {
+	// The native sibling list has one renderer for ordinary reading and
+	// hosted activities. Ordinary items are page links; an activity selects
+	// an in-memory item through a button, never through an answer-bearing URL.
+	function wkReadingRenderSiblingList( ui, items, current, side, label, select ) {
 		if ( !ui || !ui.siblings ) return;
-		if ( !chain || !chain.length ) return;
-		if ( !stored || !stored.length ) return;
-
-		var current = null;
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			if ( chain[ i ] && chain[ i ].page ) { current = chain[ i ]; break; }
-		}
-		if ( !current || !current.page ) return;
-
-		ui.siblings.textContent = '';
+		ui.siblings.replaceChildren();
+		if ( !items || !items.length ) return;
 
 		var sep = D.createElement( 'div' );
 		sep.className = 'wk-reading-siblings__sep';
@@ -274,51 +269,76 @@
 
 		var h = D.createElement( 'div' );
 		h.className = 'wk-reading-siblings__label';
-		h.textContent = wkMsgD( 'wk-reading-siblings-label' );
+		h.textContent = label;
 		ui.siblings.appendChild( h );
 
 		var ul = D.createElement( 'ul' );
 		ul.className = 'wk-reading-siblings__list';
-
-		var lastType = 'pour';
-		for ( var k = chain.length - 1; k >= 0; k-- ) {
-			if ( chain[ k ] && chain[ k ].page && chain[ k ].type ) { lastType = chain[ k ].type; break; }
-		}
-
-		if ( lastType === 'contre' ) ul.classList.add( 'is-con' );
-		else ul.classList.add( 'is-pro' );
-
+		ul.classList.add( side === 'con' ? 'is-con' : 'is-pro' );
 		ui.siblings.appendChild( ul );
 
-		for ( var j = 0; j < stored.length; j++ ) {
-			var it = stored[ j ];
-			if ( !it || !it.page ) continue;
+		items.forEach( function ( it ) {
+			var key = select ? it.id : it.page;
+			if ( !key ) return;
 
 			var li = D.createElement( 'li' );
 			li.className = 'wk-reading-siblings__item';
-
 			var box = D.createElement( 'div' );
 			box.className = 'wk-reading-siblings__title wk-icon-before wk-icon-argument';
 
-			if ( it.page === current.page ) {
+			if ( key === current ) {
 				box.classList.add( 'is-current' );
-
 				var cur = D.createElement( 'div' );
 				cur.className = 'wk-reading-siblings__current';
+				cur.setAttribute( 'aria-current', 'location' );
 				cur.textContent = it.title || '';
 				box.appendChild( cur );
 			} else {
-				var a = D.createElement( 'a' );
-				a.className = 'wk-reading-siblings__link';
-				a.dataset.page = it.page;
-				a.href = mw.util.getUrl( it.page );
-				a.textContent = it.title || '';
-				box.appendChild( a );
+				var control = D.createElement( select ? 'button' : 'a' );
+				control.className = 'wk-reading-siblings__link';
+				control.textContent = it.title || '';
+				if ( select ) {
+					control.type = 'button';
+					control.addEventListener( 'click', function () {
+						if ( control.isConnected ) select( key );
+					} );
+				} else {
+					control.dataset.page = it.page;
+					control.href = mw.util.getUrl( it.page );
+				}
+				box.appendChild( control );
 			}
-
 			li.appendChild( box );
 			ul.appendChild( li );
+		} );
+	}
+
+	function wkReadingRenderSiblingsFromSnapshot( ui, chain, stored ) {
+		if ( !ui || !ui.siblings || !chain || !chain.length || !stored || !stored.length ) return;
+		var current = null, lastType = 'pour';
+		for ( var i = chain.length - 1; i >= 0; i-- ) {
+			if ( chain[ i ] && chain[ i ].page ) { current = chain[ i ]; break; }
 		}
+		if ( !current ) return;
+		for ( var k = chain.length - 1; k >= 0; k-- ) {
+			if ( chain[ k ] && chain[ k ].page && chain[ k ].type ) { lastType = chain[ k ].type; break; }
+		}
+		wkReadingRenderSiblingList( ui, stored, current.page, lastType === 'contre' ? 'con' : 'pro',
+			wkMsgD( 'wk-reading-siblings-label' ) );
+	}
+
+	// Only Vector mounts the optional hosted sidebar. No public reader state,
+	// history entries, visited markers or participant answers are changed.
+	function wkReadingSetActivitySiblings( side, label, items, current, select ) {
+		if ( !wkReadingActivity ) return false;
+		var ui = wkReadingActivity.ui;
+		if ( !ui.left || !ui.left.isConnected || !ui.siblings ) return false;
+		var visible = ( side === 'pro' || side === 'con' ) && Array.isArray( items ) &&
+			items.length > 0 && typeof select === 'function';
+		ui.left.hidden = !visible;
+		ui.siblings.setAttribute( 'aria-label', visible ? label : '' );
+		wkReadingRenderSiblingList( ui, visible ? items : [], current, side, label, select );
+		return true;
 	}
 
 	function wkReadingRenderSiblings( ui, chain ) {
@@ -661,28 +681,10 @@
 		if ( !ui || !ui.content ) return;
 		// Never leave the previous argument under the new argument's navigation.
 		ui.content.textContent = '';
-		var notice = D.createElement( 'div' );
-		notice.className = 'wk-reading-error cdx-message cdx-message--block cdx-message--warning';
-		notice.setAttribute( 'role', 'alert' );
-		var message = D.createElement( 'p' );
-		message.textContent = empty ? wkMsgD( 'wk-reading-empty-fragment' ) : wkMsgD( 'wk-reading-load-error' );
-		notice.appendChild( message );
-		var button = D.createElement( 'button' );
-		button.type = 'button';
-		button.className = 'wk-reading-retry mw-ui-button mw-ui-progressive';
-		button.textContent = wkMsgD( 'wk-reading-retry' );
-		button.addEventListener( 'click', function () {
-			button.disabled = true;
-			retry();
-		} );
-		notice.appendChild( button );
-		var paragraph = D.createElement( 'p' );
-		var link = D.createElement( 'a' );
-		link.href = mw.util.getUrl( argPage );
-		link.textContent = wkMsgD( 'wk-view-detailed-page' );
-		paragraph.appendChild( link );
-		notice.appendChild( paragraph );
-		ui.content.appendChild( notice );
+		WK.readingActions.renderLoadError( ui.content,
+			empty ? wkMsgD( 'wk-reading-empty-fragment' ) : wkMsgD( 'wk-reading-load-error' ),
+			wkMsgD( 'wk-reading-retry' ), retry,
+			{ href: mw.util.getUrl( argPage ), label: wkMsgD( 'wk-view-detailed-page' ) } );
 		if ( UI.prependH1 ) UI.prependH1( ui, WK_READING.state.chain );
 		if ( UI.updateH1Actions ) UI.updateH1Actions( ui );
 		ui.content.scrollTop = 0;
@@ -969,7 +971,7 @@
 			D.documentElement.classList.contains( 'wk-reading-active' ) ||
 			D.getElementById( 'wk-reading-mode' ) || WK_READING.state._wkHistorySkipNextPop ) return false;
 		var previousFocus = D.activeElement;
-		var ui = UI.ensureUi( { activity: true, title: options.title } );
+		var ui = UI.ensureUi( { activity: true, title: options.title, siblings: options.siblings === true } );
 		if ( !ui || !ui.root || !ui.content ) return false;
 		wkReadingReturnFocus = previousFocus !== D.body ? previousFocus : null;
 		wkReadingActivity = { root: ui.root, ui: ui, onClose: options.onClose };
@@ -1228,6 +1230,7 @@
 	WK.wkReadingRenderStack = wkReadingRenderStack;
 	WK.wkOpenReadingActivity = wkOpenReadingActivity;
 	WK.wkReadingSetActivityHeading = wkReadingSetActivityHeading;
+	WK.wkReadingSetActivitySiblings = wkReadingSetActivitySiblings;
 	WK.wkReadingRenderActivityFragment = wkReadingRenderActivityFragment;
 	WK.wkReadingLoadActivityFragment = wkReadingLoadActivityFragment;
 	WK.wkReadingActivityLinks = wkReadingActivityLinks;

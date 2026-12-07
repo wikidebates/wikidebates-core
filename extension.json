@@ -229,7 +229,8 @@
 				"mediawiki.util",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
+				"ext.wikidebates.common.parse",
+				"ext.wikidebates.reading.controls.styles"
 			]
 		},
 		"ext.wikidebates.reading.styles.base": {
@@ -958,11 +959,9 @@
 			]
 		},
 		"ext.wikidebates.assessment.button.styles": {
-			"class": "MediaWiki\\ResourceLoader\\CodexModule",
-			"codexComponents": [
-				"CdxButton"
-			],
-			"codexStyleOnly": true
+			"dependencies": [
+				"ext.wikidebates.reading.controls.styles"
+			]
 		},
 		"ext.wikidebates.assessment.launch": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
@@ -1067,6 +1066,14 @@
 				"ext.wikidebates.assessment.player",
 				"ext.wikidebates.assessment.button.styles"
 			]
+		},
+		"ext.wikidebates.reading.controls.styles": {
+			"class": "MediaWiki\\ResourceLoader\\CodexModule",
+			"codexComponents": [
+				"CdxButton",
+				"CdxMessage"
+			],
+			"codexStyleOnly": true
 		}
 	},
 	"ExtensionMessagesFiles": {

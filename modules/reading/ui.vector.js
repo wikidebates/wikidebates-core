@@ -128,11 +128,17 @@
 		left.appendChild( stack );
 		left.appendChild( siblings );
 
-		var pinned = activity ? null : wkReadingGetVectorPinnedContainer();
+		var showLeft = !activity || options.siblings === true;
+		if ( activity ) {
+			stack.hidden = true;
+			left.hidden = true;
+			siblings.setAttribute( 'role', 'navigation' );
+		}
+		var pinned = showLeft ? wkReadingGetVectorPinnedContainer() : null;
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
-		} else if ( !activity ) {
+		} else if ( showLeft ) {
 			panel.appendChild( left );
 		}
 

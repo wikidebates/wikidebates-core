@@ -57,11 +57,13 @@ function attach(root,env,m,player,reader,mw){
             toggle.focus();
             const ok=WK.wkOpenReadingActivity({
                 title:m.title,
+                siblings:module.endsWith('.vector'),
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
                     else controller=assessment.mount(host,data,player,reader,null,m.prompt,{
                         hosted:true,setHeading:(label,side,focus)=>WK.wkReadingSetActivityHeading(label,side,focus),
+                        setSiblings:module.endsWith('.vector')?(...args)=>WK.wkReadingSetActivitySiblings(...args):undefined,
                         adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined
                     });
                 },

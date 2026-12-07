@@ -5,11 +5,10 @@ const {pageName}=require('ext.wikidebates.assessment.model').titles;
 // Never send a response, coefficient, assessment ID, password or archive.
 function createReader(mw,doc,m){
     const active=new WeakMap();
-    const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
     function display(target,value,parents,onReady,retry=false){
         const ticket={};active.set(target,ticket);
         let page;
-        try{page=pageName(value);}catch(_){target.textContent=m.error;return;}
+        try{page=pageName(value);}catch(_){target.replaceChildren();doc.defaultView.Wikidebates.readingActions.renderLoadError(target,m.error);return;}
         target.replaceChildren();
         function valid(){return target.isConnected&&active.get(target)===ticket&&!!target.closest('[data-wk-reading-activity]');}
         const finish=doc.defaultView.Wikidebates.readingActions.beginLoading(target,m.loading,valid);
@@ -27,11 +26,10 @@ function createReader(mw,doc,m){
         }).catch(error=>{
             finish();
             if(!valid())return;
-            const status=el('p',error.message==='cache-miss'?m.cachemiss:error.message==='cache-api-unavailable'?m.cacheunavailable:m.error);
-            status.setAttribute('role','alert');
-            const again=el('button',m.retry);again.type='button';again.classList.add('cdx-button','cdx-button--size-large');
-            again.addEventListener('click',()=>display(target,page,parents,onReady,true));
-            target.replaceChildren(status,again);
+            target.replaceChildren();
+            doc.defaultView.Wikidebates.readingActions.renderLoadError(target,
+                error.message==='cache-miss'?m.cachemiss:error.message==='cache-api-unavailable'?m.cacheunavailable:m.error,
+                m.retry,()=>display(target,page,parents,onReady,true));
         });
     }
     function prefetch(value){

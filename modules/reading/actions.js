@@ -263,7 +263,46 @@
 		};
 	}
 
-	WK.readingActions = { bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus, setActivityHeading: setActivityHeading,
+	// Same Codex message structure in reading and assessment; the latter
+	// deliberately supplies no external link. Content is always plain text.
+	function renderLoadError( target, text, retryLabel, retry, detail ) {
+		var notice = D.createElement( 'div' );
+		notice.className = 'wk-reading-error cdx-message cdx-message--block cdx-message--warning';
+		var icon = D.createElement( 'span' );
+		icon.className = 'cdx-message__icon';
+		icon.setAttribute( 'aria-hidden', 'true' );
+		var content = D.createElement( 'div' );
+		content.className = 'cdx-message__content';
+		var message = D.createElement( 'p' );
+		message.setAttribute( 'role', 'alert' );
+		message.textContent = text;
+		content.appendChild( message );
+		if ( typeof retry === 'function' ) {
+			var button = D.createElement( 'button' );
+			button.type = 'button';
+			button.className = 'wk-reading-retry cdx-button cdx-button--size-large cdx-button--action-progressive';
+			button.textContent = retryLabel;
+			button.addEventListener( 'click', function () {
+				if ( !button.isConnected || button.disabled ) return;
+				button.disabled = true;
+				retry();
+			} );
+			content.appendChild( button );
+		}
+		if ( detail ) {
+			var paragraph = D.createElement( 'p' );
+			var link = D.createElement( 'a' );
+			link.href = detail.href;
+			link.textContent = detail.label;
+			paragraph.appendChild( link );
+			content.appendChild( paragraph );
+		}
+		notice.append( icon, content );
+		target.appendChild( notice );
+		return notice;
+	}
+
+	WK.readingActions = { renderLoadError: renderLoadError, bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus, setActivityHeading: setActivityHeading,
 		setTitle: setTitle, ensurePanelHeading: ensurePanelHeading, setSide: setSide,
 		sideOf: sideOf, applyContentTypeClass: applyContentTypeClass, beginLoading: beginLoading };
 }() );

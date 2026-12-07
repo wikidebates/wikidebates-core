@@ -166,8 +166,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
         if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';body.append(progressBar);}
-        if(hosted)setHostedHeading(a.label,a.side,focus);
-        else body.append(el('h4',a.label));
+        if(hosted){
+            setHostedHeading(a.label,a.side,focus);
+            if(options.setSiblings)options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
+                sideArgs.map(arg=>({id:arg.id,title:arg.label})),a.id,id=>{
+                    if(!current())return;
+                    const next=data.arguments.findIndex(arg=>arg.id===id&&arg.side===a.side);
+                    if(next<0||next===index)return;
+                    index=next;render(true);
+                });
+        }else body.append(el('h4',a.label));
         let loaded=!a.page;
         const fragmentHost=el('div');
         if(a.page){
@@ -294,7 +302,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const result=state.summary();if(!result)return;
         ++renderVersion;view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
-        if(hosted)setHostedHeading(m.summary,null,focus);
+        if(hosted){
+            setHostedHeading(m.summary,null,focus);
+            if(options.setSiblings)options.setSiblings(null,'',[],null,null);
+        }
         if(hosted){
             body.append(el('p',m.weights));
             if(result.percentages){

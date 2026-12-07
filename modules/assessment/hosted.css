@@ -2,15 +2,20 @@
 .wk-assessment-hosted .wk-assessment-evaluation,
 .wk-assessment-hosted .wk-assessment-summary { overflow-wrap: anywhere; }
 .wk-assessment-hosted .wk-assessment-evaluation fieldset { border: 0; padding: 0; margin: 1.5em 0 1em; min-width: 0; }
-.wk-assessment-hosted .wk-assessment-evaluation legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
+.wk-assessment-hosted .wk-assessment-evaluation legend { font-weight: bold; font-size: 115%; margin-block-end: .75em; max-inline-size: 100%; }
 .wk-assessment-hosted .wk-assessment-choices,
-.wk-assessment-hosted .wde-assessment-actions { display: flex; flex-wrap: wrap; gap: .5em; }
+.wk-assessment-hosted .wde-assessment-actions { display: flex; flex-wrap: wrap; gap: .5em .75em; }
 /* Let MediaWiki's CdxButton own typography, padding, colors, focus and
    disabled states. Only constrain wrapping inside the reading panel. */
 .wk-assessment-hosted .wk-assessment-choice,
 .wk-assessment-hosted .wde-assessment-actions > .cdx-button,
 .wk-assessment-hosted .wk-assessment-review-link,
 .wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.wk-assessment-hosted .wk-assessment-choice { min-block-size: 44px; }
+.wk-assessment-hosted .wk-assessment-advice-disclosure > summary { padding-block: .35em; }
+.wk-assessment-hosted .wk-assessment-advice-disclosure > summary:focus-visible {
+    outline: 2px solid currentColor; outline-offset: 2px;
+}
 /* Preserve the native palette. The upstream light hover tokens can fall
    below 4.5:1; use the corresponding native active tokens for hover. */
 .wk-assessment-hosted .wk-assessment-choices {
@@ -25,7 +30,7 @@
     appearance: none; overflow: hidden; border-radius: 2px;
     background: var(--background-color-neutral, #eaecf0);
     color: var(--color-subtle, #54595d); accent-color: currentColor;
-    margin-block: -.35em 1em;
+    margin-block: -.25em 1em;
 }
 .wk-assessment-progress::-webkit-progress-bar { background: var(--background-color-neutral, #eaecf0); }
 .wk-assessment-progress::-webkit-progress-value { background: currentColor; }
@@ -82,6 +87,11 @@
     position: absolute; transform: translate(-50%, -50%);
     white-space: nowrap; font-weight: bold; color: #fff;
     text-shadow: -1px -1px 1px #000, 1px -1px 1px #000, -1px 1px 1px #000, 1px 1px 1px #000;
+}
+/* Historical sector colors are unchanged. Dark text on the turquoise
+   sector and white on the red sector pass 4.5:1 without relying on shadow. */
+.wk-assessment-share-label.is-pro:not(.wk-assessment-share-label--outside) {
+    color: #202122; text-shadow: none;
 }
 .wk-assessment-share--outside-label { margin-block-start: 2.5em; }
 .wk-assessment-share-label--outside {
