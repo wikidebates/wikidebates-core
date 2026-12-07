@@ -321,7 +321,10 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
-				if ($root === realpath(dirname(__DIR__, 2))) {
+				// Current main and the adjacent candidate have both retired
+				// title properties. Restore the same frozen comparison trace
+				// on both sides; keep the older historical oracle unchanged.
+				if ($adjacentReference || $root === realpath(dirname(__DIR__, 2))) {
 					$result = frozenTitleEffects($result, $case, $language, isset($result['text']));
 				}
 				if ( $adjacentReference || $root === realpath( dirname( __DIR__, 2 ) ) ) {
