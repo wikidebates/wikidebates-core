@@ -111,8 +111,15 @@ check( str_contains( $invalid, 'class="error"' ), 'Reject SMW wildcard category 
 echo "OK: native debate portal through the real parser and SMW store ($language)\n";
 
 
-// The real parser and the configured SMW category printer exercise the new
-// search contract. These fixtures never touch a production wiki.
+// The real parser and the historical SMW category printer exercise the
+// frozen search contract. The production hook is SQL-only; this old
+// annotation fixture uses the same isolated historical reference as
+// the legacy template/cloud laboratories. Native alias tests run
+// separately in metadataIndexMediaWiki.php without SMW.
+require __DIR__ . '/fixtures/LegacySearchPortalReference.php';
+$reference = \MediaWiki\Extension\Wikidebates\Search\LegacySearchPortalReference::class;
+$services->getHookContainer()->register( 'ParserFirstCallInit', [ $reference, 'register' ] );
+$reference::register( $services->getParser() );
 $names = \MediaWiki\Extension\Wikidebates\Search\SearchCriteria::names( $language );
 foreach ( [ $names['keyword'], $names['author'] ] as $searchProperty ) {
 	fsSave( ( $language === 'fr' ? 'Attribut:' : 'Property:' ) . $searchProperty,
