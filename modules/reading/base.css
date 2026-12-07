@@ -134,6 +134,15 @@ body.wk-reading-active {
 	--wd-icon-top: var( --wk-reading-h1-title-icon-top );
 }
 
+/* Keep the one native activity heading outside the scrollable body. */
+#wk-reading-mode[data-wk-reading-activity] .wk-reading-h1 {
+	flex-shrink: 0;
+}
+
+#wk-reading-mode[data-wk-reading-activity] .wk-reading-h1__title:not( .wk-icon-argument ) {
+	padding-inline-start: 0;
+}
+
 .wk-reading-h1__actions {
 	display: flex;
 }

@@ -85,3 +85,20 @@ the displayed topic. An unindexed, ambiguous, unsupported or malformed
 projection is a hard mismatch, never a silently missing topic. The audit
 reports classifications, example public titles and timings, but no topic text.
 It does not change the live portal or prove concurrent snapshot isolation.
+
+## Native topic suggestions (staged)
+
+The native reader also exposes a bounded, distinct topic catalogue and literal
+Unicode prefix suggestions for Page Forms. The existing permission and current
+revision visibility checks apply to every included debate. No shared cache or
+extra SQL table is introduced. Empty or overly long prefixes do not scan the
+catalogue. A missing, ambiguous or invalid projection causes an explicit error
+rather than an incomplete catalogue. Page Forms continues to rank and limit its
+API response; literal topic spelling is never replaced with a page title.
+
+Do not change the three live topic fields until the native reader, refresh
+coverage, complete legacy suggestion catalogue, and actual API timings have been
+checked. Legacy autocomplete may contain values outside the native debate
+collection, SMW Keyword normalization or underscore conversion. Differences
+require explicit review, not automatic deletion. This read path does not solve
+secondary-data freshness during concurrent edits on its own.

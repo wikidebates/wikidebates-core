@@ -33,6 +33,18 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		const root = D.querySelector( '#wk-reading-mode[data-wk-reading-activity]' );
 		assert.ok( root );
 		assert.equal( D.activeElement.id, 'wk-reading-content' );
+		const title = root.querySelector( '.wk-reading-h1__title' );
+		assert.equal( title.textContent, 'Fictitious activity' );
+		assert.equal( title.closest( '#wk-reading-content' ), null );
+		assert.equal( title.getAttribute( 'aria-hidden' ), null );
+		assert.equal( WK.wkReadingSetActivityHeading( 'Current argument', 'con', true ), true );
+		assert.equal( title.textContent, 'Current argument' );
+		assert.ok( title.classList.contains( 'is-con' ) );
+		assert.equal( D.activeElement, title );
+		assert.equal( WK.wkReadingSetActivityHeading( 'Bilan', null, false ), true );
+		assert.equal( title.textContent, 'Bilan' );
+		assert.ok( !title.classList.contains( 'wk-icon-argument' ) );
+		assert.equal( root.querySelectorAll( '.wk-reading-h1__title' ).length, 1 );
 		assert.equal( D.querySelectorAll( '#wk-reading-mode' ).length, 1 );
 		assert.equal( D.getElementById( 'wk-reading-left' ), null );
 		assert.equal( D.getElementById( 'wk-reading-navbtn' ), null );
@@ -56,6 +68,7 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		assert.equal( D.activeElement.id, 'opener' );
 		assert.equal( D.documentElement.classList.contains( 'wk-reading-active' ), false );
 		assert.equal( closed, 1 );
+		assert.equal( WK.wkReadingSetActivityHeading( 'Closed', null, true ), false );
 		assert.equal( WK.wkReadingRenderActivityFragment( D.body, '<p>Forbidden</p>' ), false );
 	} );
 }

@@ -60,7 +60,10 @@ function attach(root,env,m,player,reader,mw){
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
-                    else controller=assessment.mount(host,data,player,reader,null,m.prompt,{hosted:true,adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined});
+                    else controller=assessment.mount(host,data,player,reader,null,m.prompt,{
+                        hosted:true,setHeading:(label,side,focus)=>WK.wkReadingSetActivityHeading(label,side,focus),
+                        adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined
+                    });
                 },
                 onClose(){
                     opened=false;
