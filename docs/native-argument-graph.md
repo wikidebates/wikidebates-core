@@ -2809,3 +2809,32 @@ coverage. The last 48 paired reports and private logs are retained
 under `maintenance-runs`, separate from migration history. To check
 terminal coverage explicitly, use reconciliation with `--verified-repair`.
 A changed runtime must be reviewed before reusing a migration binding.
+
+
+### Optional native navigation renderer boundary (separate draft)
+
+`GraphParentNavigation::observe` converts the existing indexed reverse
+CTE into the four direct parent lists and the selected breadcrumb chains
+and debates. It retains the current near-root/deep-root selection rule,
+deduplicates relation occurrences within each role, and uses canonical
+DB-key titles rather than custom relation labels. Its result is always
+a candidate, never authoritative, including when a synthetic fence
+matches or all six lists are empty.
+
+`NativeParentNavigationContext` is an optional renderer capability.
+One complete result can populate the existing per-render ParentRelations
+cache, retaining the current banners, orphan handling, long-chain
+category, bottom navigation, SEO and remaining semantic writes. Null
+falls back to the existing SMW path. No production MediaWikiContext
+implements the capability yet. A production provider must independently
+establish freshness, permissions, cache invalidation and a real
+checkpoint; it cannot unwrap an experimental candidate into a successful
+read. The displayed-title projection and map reader are unchanged.
+
+This separate branch deliberately changes renderer/runtime source bytes.
+Do not run the periodic worker from it against the earlier private
+migration binding. Continue using the maintenance-only #308 revision
+until a reviewed runtime transition is available. Deterministic path ties
+and complete native parent lists can differ from legacy SMW's ordering
+and 200-result cap; actual bilingual parity and intentional differences
+must be assessed before enabling the provider.

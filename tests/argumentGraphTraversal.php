@@ -9,6 +9,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 
 $db = GraphStore::database();
@@ -79,6 +80,22 @@ same( true, $result['cycle_member'], 'Return to subject via cycle detected' );
 same( [ 1 => [ 1 ], 2 => [ 1 ], 3 => [ 11, 14 ], 4 => [ 10, 15 ] ], $result['direct'],
 	'Roles independent and duplicate occurrences collapsed' );
 same( $result['direct'], $direct( 10 )['direct'], 'Direct indexed query agrees with CTE' );
+$navigation = GraphParentNavigation::observe( $db, 10, 'fr' );
+same( 'candidate', $navigation['status'], 'One reverse CTE supplies a candidate navigation' );
+same( false, $navigation['authoritative'], 'No authority from a complete-looking walk' );
+$lists = $navigation['navigation'];
+same( [ 'Zulu' ], $lists->proDebates, 'Pro debate parents' );
+same( [ 'Zulu' ], $lists->conDebates, 'Con debate parents retain overlap' );
+same( [ 'Node 11', 'Node 14' ], $lists->justificationParents, 'Canonical justification parents' );
+same( [ 'Node 10', 'Node 15' ], $lists->objectionParents, 'Objection parents and existing cycle' );
+same( [ 'Zulu', 'Alpha debate' ], $lists->breadcrumbDebates, 'Nearby roots only' );
+same( [ 'Zulu⟭Node 10', 'Alpha debate⟭Node 11⟭Node 10' ], $lists->breadcrumbChains,
+	'Complete selected chains including subject' );
+same( 'not-argument', GraphParentNavigation::observe( $db, 1, 'fr' )['reason'], 'Debate is not an argument subject' );
+same( 'unsupported-navigation-title-or-language', GraphParentNavigation::observe( $db, 10, 'en' )['reason'],
+	'Wrong language refuses navigation' );
+same( 'row-budget', GraphParentNavigation::observe( $db, 10, 'fr', 1 )['reason'], 'No partial navigation' );
+same( 'unavailable', GraphParentNavigation::observe( $db, 999, 'fr' )['status'], 'Absent subject is not empty' );
 same( [ 2 => [ 2, 16, 17, 18, 19 ] ], $walk( 19 )['selected_paths'], 'Deep root tie uses canonical text' );
 same( [ 1 => [ 1, 20, 22 ] ], $walk( 22 )['selected_paths'], 'Equal shortest path uses deterministic ID order' );
 same( [ 1 => [ 1 ] ], $walk( 1 )['selected_paths'], 'Debate itself has distance zero' );
@@ -90,6 +107,13 @@ same( 'missing-or-invalid-state', $direct( 999 )['reason'], 'Absent direct subje
 $addNode( 23 );
 same( [ 23 => 0 ], $walk( 23 )['distances'], 'Staged zero-edge source differs from absent source' );
 same( false, $walk( 23 )['cycle_member'], 'Isolated page not cyclic' );
+$empty = GraphParentNavigation::observe( $db, 23, 'fr' );
+same( 'candidate', $empty['status'], 'An observed isolated argument is distinct from absence' );
+same( [], $empty['navigation']->breadcrumbChains, 'No selected path in observed graph' );
+same( false, $empty['authoritative'], 'Observed emptiness is not a certified negative' );
+$addNode( 24, RelationRows::ARGUMENT, 'Title⟭with_separator' );
+same( 'unsupported-navigation-title-or-language', GraphParentNavigation::observe( $db, 24, 'fr' )['reason'],
+	'Literal breadcrumb delimiter cannot be confused with a path' );
 
 // Independent shortest-distance oracle: repeated edge relaxation,
 // not another implementation of the CTE or of the breadth-first search.

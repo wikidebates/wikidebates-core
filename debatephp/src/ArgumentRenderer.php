@@ -738,7 +738,7 @@ class ArgumentRenderer {
 	}
 
 	protected function renderDebateParentsBoxes($pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureDebateParents($pv, $cache, $PF);
@@ -764,7 +764,7 @@ class ArgumentRenderer {
 	}
 
 	protected function renderArgumentParentsBoxes($pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureArgumentParents($pv, $cache, $PF);
@@ -782,7 +782,7 @@ class ArgumentRenderer {
 	}
 
 	protected function renderDebatesParentsBottom($pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureDebateCards($pv, $cache, $lang, $PF);
@@ -813,7 +813,7 @@ class ArgumentRenderer {
 		if ($publicationDate === null || substr($publicationDate, 0, 10) === $this->context->currentDate()) {
 			// The initial render may precede the automatic parent edit and its SMW
 			// index. A delayed parser-cache write must never preserve that orphan.
-			$this->pendingInitialization = $this->hasSMW() && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
+			$this->pendingInitialization = $this->hasParentNavigation($cache) && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
 			return $orphanBanner;
 		}
 		$cats[] = '[[Category:' . $PF['cat_uninitialized'] . ']]';
@@ -821,7 +821,7 @@ class ArgumentRenderer {
 		$initType = trim($parts[0], NativeText::ASCII_WHITESPACE);
 		$parentId = trim($parts[1] ?? '', NativeText::ASCII_WHITESPACE);
 		$parentPage = '';
-		if (preg_match('/([0-9]+)/', $parentId, $matches) && $this->context->smwAvailable()) {
+		if (preg_match('/([0-9]+)/', $parentId, $matches) && $this->hasParentNavigation($cache)) {
 			try {
 				$parentPage = $this->context->titleByPageId((int)$matches[1]) ?? '';
 			} catch (\Throwable $error) {
@@ -883,6 +883,23 @@ class ArgumentRenderer {
 	protected function ensureBreadcrumbSelection($pv = null, ?ParentRelations $cache = null, ?array &$cats = null, $lang = null, ?array $PF = null): void {
 		if ($cache === null || $cache->breadcrumbChains !== null) {
 			return;
+		}
+		// One optional complete observation supplies all four parent roles
+		// and both breadcrumb lists. Null preserves the existing SMW path.
+		if ($this->context instanceof NativeParentNavigationContext) {
+			$navigation = $this->context->readParentNavigation(
+				$pv['rawTitle'], $lang === null || $lang === false ? 'fr' : $lang);
+			if ($navigation !== null) {
+				$navigation->populate($cache);
+				$cache->nativeNavigation = true;
+				foreach ($cache->breadcrumbChains as $chain) {
+					if ($this->breadcrumbLenByteSafe($chain) > 4) {
+						$cats[] = '[[Category:' . $this->L($lang, 'categories', 'breadcrumb_too_long') . ']]';
+						break;
+					}
+				}
+				return;
+			}
 		}
 		$cache->breadcrumbChains = [];
 		$cache->breadcrumbDebates = [];
@@ -1965,6 +1982,9 @@ class ArgumentRenderer {
 		return implode('', $pieces);
 	}
 
+	private function hasParentNavigation(?ParentRelations $cache): bool {
+		return ($cache?->nativeNavigation ?? false) || $this->hasSMW();
+	}
 	protected function hasSMW() { return $this->context->smwAvailable(); }
 	protected function vset($name, $value) { $this->context->variableSet($name, $value === false ? 'false' : NativeText::field($value)); }
 	protected function vget($name) { return $this->context->variableGet($name); }
