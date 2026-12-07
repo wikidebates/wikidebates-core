@@ -280,3 +280,23 @@ SMW-free performance. Once semantic consumers and persistence are retired,
 remove the legacy write path rather than keeping two navigation readers.
 The bilingual fixture compares the complete SMW property payload even
 when native and legacy choose different roots and argument parents.
+
+
+### Combined navigation and edit guard candidate
+
+The combined draft starts at validated #334 commit `36ce7a8`, which
+already incorporates main `715d357` and the complete newer graph
+maintenance implementation. It replays only the cycle-specific changes
+from #324 commit `76a8e16` (the edit guard, attachment/automatic parent
+handling, redirect read proofs, messages, fixtures and CI). It does not
+replace newer graph, metadata, parser or unrelated main code with the
+older integrated branch. The bilingual MariaDB graph/cycle integration
+fixture is included in the existing native graph workflow.
+
+Navigation checkpoint authority is for the bounded current-view reader
+only; it does not authorize an edit. The literal guard remains the sole
+cycle decision and retains its transaction-bound primary observations.
+Its known move, restore, import and low-level unguarded write coverage
+gaps remain explicit. No certified negative SQL save shortcut or global
+cycle guarantee is introduced. Installation, data, configuration,
+original maintenance checkout and migration cursor remain unchanged.

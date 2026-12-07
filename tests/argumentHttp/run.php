@@ -224,6 +224,143 @@ try {
 			'Real Page Forms bibliography tokens on both skins' );
 	}
 	verifyFailedCreation( $lang, $editor );
+
+	// Real action=edit requests on all HTTP lab variants, including MariaDB
+	// with SMW. The new graph guard must refuse the revision, not just hide
+	// a UI control. Successful additions exercise the primary drift check.
+	$cycleEditor = loginEditor( 'ArgumentHttpCycleEditor' );
+	$cycleToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $cycleEditor )['query']['tokens']['csrftoken'];
+	$cycleA = 'WD HTTP cycle guard first';
+	$cycleB = 'WD HTTP cycle guard second';
+	$cycleMissing = 'WD HTTP cycle guard absent';
+	$cycleSummary = $lang === 'fr' ? 'résumé' : 'summary';
+	$cycleJust = 'justifications';
+	$cycleObj = 'objections';
+	$cycleEdit = static function ( string $name, string $text, ?int $base = null ) use ( $cycleEditor, $cycleToken ): array {
+		$data = [
+			'action' => 'edit', 'title' => $name, 'text' => $text,
+			'token' => $cycleToken, 'errorformat' => 'raw',
+		];
+		if ( $base !== null ) {
+			$data['baserevid'] = $base;
+		}
+		$response = request( [ 'api' => 1, 'format' => 'json', 'formatversion' => 2 ],
+			false, $cycleEditor, $data );
+		ensure( $response['status'] === 200, 'Cycle fixture API responds normally' );
+		return json_decode( $response['body'], true, 512, JSON_THROW_ON_ERROR );
+	};
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleSummary . '=HTTP graph fixture}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create first argument through ordinary API' );
+	$cycleResult = $cycleEdit( $cycleB, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create verified ordinary argument edge' );
+	$cycleBefore = revision( $cycleA, $cycleEditor );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleB . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Real API returns the specific cycle error: ' . json_encode( $cycleResult ) );
+	ensure( revision( $cycleA, $cycleEditor ) === $cycleBefore, 'Cyclic API edit cannot change the page or revision' );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleMissing . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Safe missing target accepted by ordinary API' );
+	$cycleResult = $cycleEdit( $cycleMissing, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creation of a previously missing target cannot introduce a cycle' );
+	ensure( revision( $cycleMissing, $cycleEditor ) === null, 'Refused creation leaves the target missing' );
+	// Retargeting an alias changes the effective graph without editing an
+	// argument. Exercise this with actual saved revisions, including an
+	// intermediate redirect and a previously missing destination.
+	$aliasA = 'WD HTTP cycle redirect source';
+	$aliasB = 'WD HTTP cycle redirect old target';
+	$aliasC = 'WD HTTP cycle redirect safe target';
+	$aliasName = 'WD HTTP cycle redirect alias';
+	$aliasIntermediate = 'WD HTTP cycle redirect intermediate';
+	$aliasMissing = 'WD HTTP cycle redirect missing alias';
+	$aliasOrdinary = 'WD HTTP cycle redirect ordinary terminal';
+	$aliasInitial = [
+		$aliasB => '{{Argument}}',
+		$aliasC => '{{Argument}}',
+		$aliasOrdinary => 'Ordinary public content, not an argument.',
+		$aliasName => '#REDIRECT [[' . $aliasB . ']]',
+		$aliasIntermediate => '#REDIRECT [[' . $aliasName . ']]',
+		$aliasA => '{{Argument|justifications={{Justification|page=' . $aliasIntermediate . '}}' .
+			'{{Justification|page=' . $aliasMissing . '}}}}',
+	];
+	foreach ( $aliasInitial as $name => $sourceText ) {
+		$created = $cycleEdit( $name, $sourceText );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Create ordinary redirect fixture: ' . $name . ' ' . json_encode( $created ) );
+	}
+	$aliasBefore = revision( $aliasName, $cycleEditor );
+	$aliasSourceBefore = revision( $aliasA, $cycleEditor );
+	foreach ( [
+		'#REDIRECT [[' . $aliasA . ']]',
+		'{{Argument|objections={{Objection|page=' . $aliasA . '}}}}',
+	] as $cycleText ) {
+		$rejected = $cycleEdit( $aliasName, $cycleText, $aliasBefore['revid'] );
+		ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+			'Redirect retarget or conversion to argument cannot close a cycle through an intermediate alias: ' .
+			json_encode( $rejected ) );
+		ensure( revision( $aliasName, $cycleEditor ) === $aliasBefore,
+			'Refused alias change preserves its exact previous revision' );
+	}
+	$rejected = $cycleEdit( $aliasMissing, '#REDIRECT [[' . $aliasA . ']]' );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creating a redirect at a missing argument target cannot create a cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasMissing, $cycleEditor ) === null, 'Refused alias creation leaves the title absent' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasBefore['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Safe retarget to an argument is accepted' );
+	$aliasCurrent = revision( $aliasName, $cycleEditor );
+	ensure( $aliasCurrent['revid'] !== $aliasBefore['revid'], 'Safe redirect change creates its own revision' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasOrdinary . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success',
+		'Retargeting to ordinary public content is not treated as an argument cycle: ' . json_encode( $accepted ) );
+	ensure( revision( $aliasA, $cycleEditor ) === $aliasSourceBefore, 'Alias edits do not rewrite the referencing argument' );
+	// Restore the valid argument terminal to keep the graph usable for
+	// subsequent fixture renders.
+	$aliasCurrent = revision( $aliasName, $cycleEditor );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Restore the legitimate argument terminal' );
+	$aliasTarget = revision( $aliasC, $cycleEditor );
+	$rejected = $cycleEdit( $aliasC, '#REDIRECT [[' . $aliasA . ']]', $aliasTarget['revid'] );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Converting an existing argument to a redirect cannot close the cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasC, $cycleEditor ) === $aliasTarget, 'Refused argument conversion does not change the target' );
+	echo "OK: real API redirect retarget, alias conversion and missing redirect cycles ($lang)\n";
+
+	if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
+		foreach ( [ 'source', 'target', 'control' ] as $suffix ) {
+			$created = $cycleEdit( 'WD HTTP cycle lock ' . $suffix,
+				'{{Argument|' . $cycleSummary . '=Independent lock fixture}}' );
+			ensure( ( $created['edit']['result'] ?? '' ) === 'Success', 'Create real MariaDB lock fixture ' . $suffix );
+		}
+		$source = revision( 'WD HTTP cycle lock source', $cycleEditor );
+		$linked = $cycleEdit( 'WD HTTP cycle lock source',
+			'{{Argument|justifications={{Justification|page=WD HTTP cycle lock target}}' .
+			'{{Justification|page=WD HTTP cycle lock missing}}}}', $source['revid'] );
+		ensure( ( $linked['edit']['result'] ?? '' ) === 'Success',
+			'The safe real MariaDB graph edit succeeds: ' . json_encode( $linked ) );
+		$probe = json_decode( file_get_contents( $root . '/graph-lock-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
+		ensure( $probe === [ 'target' => 'locked', 'control' => 'available', 'missing' => 'locked', 'native_transaction' => true ],
+			'Consulted row remains locked through revision insertion, unrelated row does not: ' . json_encode( $probe ) );
+		$connection = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+			'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+		$connection->beginTransaction();
+		try {
+			$released = $connection->query( "SELECT page_id FROM page WHERE page_namespace = 0 AND page_title = 'WD_HTTP_cycle_lock_target' FOR UPDATE NOWAIT" );
+			ensure( (int)$released->fetchColumn() > 0, 'Graph lock released at native commit' );
+		} finally {
+			$connection->rollBack();
+		}
+		ensure( revision( 'WD HTTP cycle lock missing', $cycleEditor ) === null,
+			'The rolled-back missing-key probe creates no wiki page' );
+		$created = $cycleEdit( 'WD HTTP cycle lock missing', '{{Argument}}' );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Missing title can be created normally after the source commit' );
+		echo "OK: independent MariaDB lock probe at native save and after commit ($lang)\n";
+		require __DIR__ . '/cycleRace.php';
+	}
+	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
+
 	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
@@ -808,7 +945,9 @@ try {
 			"|page=$newName\n|$labelField=A contextual label\n",
 			str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) ) &&
 		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
-		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical' );
+		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical: ' .
+		json_encode( [ 'before' => $before[$debateName], 'after' => $after[$debateName],
+			'report' => substr( strip_tags( $applied['body'] ), 0, 8000 ) ], JSON_UNESCAPED_UNICODE ) );
 	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved and replaced by the canonical target in the same revision' );

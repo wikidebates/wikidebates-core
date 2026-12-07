@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use CommentStoreComment;
 use MediaWiki\Content\ContentHandler;
 use MediaWiki\Content\TextContent;
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\MediaWikiServices;
@@ -325,15 +326,45 @@ class AutoParentLink {
 			}
 			$newParentText = $plan['text'];
 
+			$proof = null;
+			// A new argument can already have descendants. The automatic
+			// PageUpdater write bypasses EditFilterMergedContent, so verify
+			// the implicit parent edge too, using the existing attachment
+			// contract and the exact revision about to be updated.
+			if ( $config['types'][$type]['order'] === 'argument' ) {
+				$context = new RequestContext();
+				$context->setUser( $services->getUserFactory()->newFromUserIdentity( $user ) );
+				$context->setTitle( $parentTitle );
+				$proof = [];
+				$checked = ArgumentAttachment::prepare(
+					$context, $parentId, $type, $wikiPage->getId() . ':' . $revisionRecord->getId(), $proof
+				);
+				if ( $checked['status'] !== 'insert' || $checked['text'] !== $newParentText ||
+					$checked['parent']['revision']->getId() !== $parentRevision->getId() ) {
+					self::logProblem( 'Automatic argument edge refused: ' . $checked['status'] );
+					return false;
+				}
+			}
+
 			$newContent = ContentHandler::makeContent( $newParentText, $parentTitle );
 
 			$pageUpdater->setContent( SlotRecord::MAIN, $newContent );
 			$pageUpdater->addTag( 'argument added' );
-			$pageUpdater->saveRevision(
-				CommentStoreComment::newUnsavedComment(
-					self::buildEditSummary( $type, $childPageName, $config )
-				)
-			);
+			if ( $proof !== null && !ArgumentCycleGuard::stage(
+				$parentTitle, $parentRevision, $newParentText, $config, $proof
+			) ) {
+				self::logProblem( 'Automatic argument edge changed before saving' );
+				return false;
+			}
+			try {
+				$pageUpdater->saveRevision(
+					CommentStoreComment::newUnsavedComment(
+						self::buildEditSummary( $type, $childPageName, $config )
+					)
+				);
+			} finally {
+				ArgumentCycleGuard::discard( $parentTitle );
+			}
 			if ( $pageUpdater->wasSuccessful() && $pageUpdater->wasRevisionCreated() ) {
 				self::refreshLinkedArgument( $parentTitle, $title, (int)$revisionRecord->getId(), $type, $config );
 				return true;
