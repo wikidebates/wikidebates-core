@@ -28,7 +28,8 @@
 				"maintenance/ArgumentGraphTransitionProbe.php",
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
-				"tests/argumentGraphLauncher.py"
+				"tests/argumentGraphLauncher.py",
+				"src/RecentDebatePortal.php"
 			]
 		},
 		"push": {
@@ -61,7 +62,8 @@
 				"maintenance/ArgumentGraphTransitionProbe.php",
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
-				"tests/argumentGraphLauncher.py"
+				"tests/argumentGraphLauncher.py",
+				"src/RecentDebatePortal.php"
 			]
 		},
 		"workflow_dispatch": {}

@@ -315,3 +315,44 @@ and performs a real subsequent save to verify changed keywords persist
 and the capture journal vetoes the old seal. The fixture seal is synthetic
 and is not evidence that production has been certified. No new runtime
 configuration or production behavior is introduced by this test.
+
+
+### Recent debate convergence (candidate batch, not a live reader)
+
+The existing modified/active portals use 150/250 distinct human-edited
+sources and SMW's selected parent-debate annotations. Created mode is
+already native. The new diagnostic uses the same revision timeline and
+one deduplicating multi-source reverse closure. Every source uses the
+same near/deep root rule as article navigation (a debate contributes
+itself, an orphan contributes zero only after a complete observation).
+The candidate refuses the whole sample if any identity, visibility,
+permission, node, closure, resource budget or fence is unavailable.
+It checks the actual current revision and touched value, not the older
+human revision used for ordering. Both rankings share one epoch and
+ordered 250-source sample. Active counts and ties and modified first
+appearance reuse the existing portal ranking code. Within-source
+canonical title collation is explicit; compare historical SMW sort keys
+and any intentional shortest-path differences before cutover.
+
+This is not yet a new portal configuration or a permanent checkpoint
+publisher. The live render and preview/extra/pagination code is unchanged.
+The current private producer must remain pinned. A continuous reviewed
+maintenance binding, permission/cache contract and live error behavior
+when SMW is absent are still required. Do not use a historical report
+or an empty candidate as a certificate.
+
+Write-path follow-up: the existing 21 SQL triggers capture committed
+page identity, revision and related mutations. The repair scope already
+resolves old and new names, aliases and affected dependency inputs;
+it must remain the authority for incremental repair, rather than a
+new parallel index or SMW-derived list. AutoParentLink and ArgumentRename
+still schedule SMW refreshes; ArgumentDescendantRefreshJob currently
+recomputes descendant semantic data and purges cached pages. Separate
+native invalidation and journal repair from these semantic writes.
+In a continuously fenced reader, inverse traversal derives descendant
+ancestry without writing a copied breadcrumb to each descendant.
+Retain existing edit authorization, literal cycle checks, rename
+proposals and transactional identity checks. Test actual saves, moves,
+restore/delete, PageForms and stale parser/reading/HTTP output with and
+without SMW before disabling either extension. A global quarantine
+must remain blocked until independently repaired/reviewed.
