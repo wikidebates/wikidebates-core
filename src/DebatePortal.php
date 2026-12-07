@@ -226,6 +226,43 @@ final class DebatePortal {
 		return [ 'topics' => $topics, 'unknown' => $unknown ];
 	}
 
+	/**
+	 * Distinct literal topics from public debates. No SMW dependency or
+	 * shared cache. An incomplete projection is an explicit error, not
+	 * a silently truncated catalogue.
+	 *
+	 * Optional filters are only for internal callers and parity fixtures.
+	 * Page Forms always uses the unfiltered content-language collection.
+	 */
+	public static function nativeTopicValues( array $params = [] ): array {
+		$services = MediaWikiServices::getInstance();
+		$filters = self::filters( $params, $services->getContentLanguage()->getCode() );
+		$native = self::nativeTopics( $filters, $services );
+		if ( $native['unknown'] ) {
+			throw new \RuntimeException( 'Incomplete native debate topic catalogue' );
+		}
+		$values = [];
+		foreach ( $native['topics'] as $topics ) {
+			foreach ( $topics as $topic ) {
+				$values[] = $topic;
+			}
+		}
+		return self::normalizeTopics( $values );
+	}
+
+	/** Literal, case-insensitive prefix; Page Forms ranks and limits results. */
+	public static function nativeTopicSuggestions( string $prefix, array $params = [] ): array {
+		$prefix = trim( $prefix );
+		if ( $prefix === '' || !mb_check_encoding( $prefix, 'UTF-8' ) || mb_strlen( $prefix ) > 255 ) {
+			return [];
+		}
+		$prefix = \Normalizer::normalize( $prefix, \Normalizer::FORM_C );
+		return array_values( array_filter( self::nativeTopicValues( $params ), static function ( string $value ) use ( $prefix ): bool {
+			$normalized = \Normalizer::normalize( $value, \Normalizer::FORM_C );
+			return $normalized !== false && $prefix !== false && mb_stripos( $normalized, $prefix, 0, 'UTF-8' ) === 0;
+		} ) );
+	}
+
 	private static function normalizeTopics( array $topics ): array {
 		$values = array_values( array_unique( array_filter( array_map( 'trim', $topics ),
 			static fn ( string $value ): bool => $value !== '' ) ) );
