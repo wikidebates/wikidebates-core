@@ -70,7 +70,8 @@ $state = array_replace( $binding, [ 'runtime_sha256' => $cold ] ) + [
 ];
 $runtime = [
 	'status' => 'runtime-observed', 'runtime_sha256' => $warm,
-	'before_models_sha256' => $cold, 'initialization_changed_parts' => [ 'settings_sha256' ],
+	'before_models_sha256' => $cold, 'before_parser_sha256' => $warm,
+	'initialization_changed_parts' => [ 'settings_sha256' ], 'parser_initialization_changed_parts' => [],
 ];
 $next = ArgumentGraphRuntimeBinding::resumeInitialized( $state, $binding, $runtime, $pair );
 if ( $next !== array_replace( $state, [
@@ -117,7 +118,8 @@ $observe = static function () use ( &$current, $initialized, &$commits ): array 
 			$current = $initialized;
 			return [ 'status' => 'compatible-models' ];
 		},
-		static function () use ( &$commits ): void { $commits++; }
+		static function () use ( &$commits ): void { $commits++; },
+		static function (): void {}
 	);
 };
 $first = $observe();
@@ -125,16 +127,17 @@ $second = $observe();
 if ( $first['runtime_sha256'] !== $warm || $first['before_models_sha256'] !== $cold ||
 	$first['initialization_changed_parts'] !== [ 'settings_sha256' ] ||
 	$second['runtime_sha256'] !== $warm || $second['before_models_sha256'] !== $warm ||
-	$second['initialization_changed_parts'] !== [] || $commits !== 6 ) {
+	$second['initialization_changed_parts'] !== [] || $commits !== 8 ) {
 	throw new RuntimeException( 'Runtime preflight must bind only the initialized stable observation' );
 }
 $calls = 0;
 try {
 	ArgumentGraphRuntimeBinding::observe(
 		static function () use ( &$calls, $initial, $initialized ): array {
-			return ++$calls === 2 ? $initialized : $initial;
+			return in_array( ++$calls, [ 2, 3 ], true ) ? $initialized : $initial;
 		},
 		static fn (): array => [ 'status' => 'compatible-models' ],
+		static function (): void {},
 		static function (): void {}
 	);
 	throw new RuntimeException( 'Unstable runtime was accepted' );
@@ -144,3 +147,76 @@ try {
 	}
 }
 echo "OK: initialize before binding and reject later drift\n";
+
+
+// Reproduce both deferred initialization phases and the reviewed
+// English migration recovery. No stored cursor is reset.
+$hot = str_repeat( '1', 64 );
+$initial['parts']['hook_descriptions_sha256'] = $cold;
+$initialized['parts']['hook_descriptions_sha256'] = $cold;
+$parserReady = array_replace( $initialized, [ 'runtime_sha256' => $hot ] );
+$parserReady['parts']['hook_descriptions_sha256'] = $hot;
+$current = $initial;
+$parserCalls = 0;
+$first = ArgumentGraphRuntimeBinding::observe(
+	static function () use ( &$current ): array { return $current; },
+	static function () use ( &$current, $initialized ): array {
+		$current = $initialized;
+		return [ 'status' => 'compatible-models' ];
+	},
+	static function (): void {},
+	static function () use ( &$current, $parserReady, &$parserCalls ): void {
+		$current = $parserReady;
+		$parserCalls++;
+	}
+);
+if ( $first['runtime_sha256'] !== $hot || $first['before_parser_sha256'] !== $warm ||
+	$first['parser_initialization_changed_parts'] !== [ 'hook_descriptions_sha256' ] ||
+	$first['initialization_changed_parts'] !== [ 'settings_sha256', 'hook_descriptions_sha256' ] ||
+	$parserCalls !== 2 ) {
+	throw new RuntimeException( 'Parser must initialize before binding and remain stable on repeated construction' );
+}
+$hotBinding = array_replace( $binding, [ 'runtime_sha256' => $hot ] );
+$bridge = ArgumentGraphRuntimeBinding::resumeInitialized( $next, $hotBinding, $first, "$warm:$hot" );
+if ( $bridge !== array_replace( $next, [
+	'runtime_sha256' => $hot, 'initialized_from_runtime_sha256' => $warm,
+	'prior_initialization_runtime_sha256' => $cold,
+] ) || ArgumentGraphRuntimeBinding::resumeInitialized( $bridge, $hotBinding, $first, "$warm:$hot" ) !== $bridge ) {
+	throw new RuntimeException( 'Parser initialization bridge must preserve both cursor and prior binding' );
+}
+foreach ( [
+	array_replace( $first, [ 'before_parser_sha256' => $cold ] ),
+	array_replace( $first, [ 'parser_initialization_changed_parts' => [ 'hook_descriptions_sha256', 'settings_sha256' ] ] ),
+	array_replace( $first, [ 'parser_initialization_changed_parts' => [] ] ),
+] as $unreviewed ) {
+	$refused = false;
+	try {
+		ArgumentGraphRuntimeBinding::resumeInitialized( $next, $hotBinding, $unreviewed, "$warm:$hot" );
+	} catch ( RuntimeException $error ) {
+		$refused = true;
+	}
+	if ( !$refused ) {
+		throw new RuntimeException( 'Unreviewed parser transition accepted' );
+	}
+}
+$current = $initial;
+$parserCalls = 0;
+try {
+	ArgumentGraphRuntimeBinding::observe(
+		static function () use ( &$current ): array { return $current; },
+		static function () use ( &$current, $initialized ): array {
+			$current = $initialized;
+			return [ 'status' => 'compatible-models' ];
+		},
+		static function (): void {},
+		static function () use ( &$current, &$parserCalls, $parserReady, $initialized ): void {
+			$current = ++$parserCalls === 1 ? $parserReady : $initialized;
+		}
+	);
+	throw new RuntimeException( 'Unstable parser initialization accepted' );
+} catch ( RuntimeException $error ) {
+	if ( $error->getMessage() !== 'Initialized runtime did not stabilize' ) {
+		throw $error;
+	}
+}
+echo "OK: two-phase parser initialization, exact reviewed recovery, repeated-construction stability and refusal of unrelated drift\n";

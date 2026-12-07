@@ -151,7 +151,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->emit( 'preflight', $this->installation->readiness() + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
 				'before_models_sha256' => $runtime['before_models_sha256'],
+				'before_parser_sha256' => $runtime['before_parser_sha256'],
 				'initialization_changed_parts' => $runtime['initialization_changed_parts'],
+				'parser_initialization_changed_parts' => $runtime['parser_initialization_changed_parts'],
 			] );
 			return;
 		}
@@ -189,13 +191,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( MediaWikiServices::getInstance()->getMainConfig()->get( 'EnableParserLimitReporting' ) !== true ) {
 			throw new RuntimeException( 'Private projection requires EnableParserLimitReporting=true before installation' );
 		}
-		// Model/title inspection initializes extension namespace settings.
-		// Bind all new scans to the initialized environment, not the cold
-		// process configuration. Keep the cold digest for explicit recovery.
+		// Model/title inspection initializes namespace settings, then a
+		// private parser constructor initializes ParserFirstCallInit hooks.
+		// Bind new scans to the stable fully initialized environment.
 		return ArgumentGraphRuntimeBinding::observe(
 			[ GraphValidationContext::class, 'runtime' ],
 			static fn (): array => GraphLiteralEvidence::inspectModels( $language ),
-			fn () => $this->commit()
+			fn () => $this->commit(),
+			static function (): void {
+				MediaWikiServices::getInstance()->getParserFactory()->create();
+			}
 		);
 	}
 
@@ -471,8 +476,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
 			$this->drain( $rounds, $migration );
-			if ( $migration && $this->runtimePreflight( $language )['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
-				throw new RuntimeException( 'Initialized refresh runtime changed during reconciliation' );
+			if ( $migration ) {
+				$current = $this->runtimePreflight( $language );
+				if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
+					$this->emit( 'runtime-drift', [
+						'expected_sha256' => $runtime['runtime_sha256'],
+						'observed_sha256' => $current['runtime_sha256'],
+						'changed_parts' => array_keys( array_diff_assoc( $current['parts'], $runtime['parts'] ) ),
+					] );
+					throw new RuntimeException( 'Initialized refresh runtime changed during reconciliation' );
+				}
 			}
 			$observed = $this->installation->verifyInstalled();
 			if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||

@@ -6,23 +6,35 @@
  */
 final class ArgumentGraphRuntimeBinding {
 	/** Record a fully initialized, stable runtime without hiding settings. */
-	public static function observe( callable $runtime, callable $inspectModels, callable $commit ): array {
+	public static function observe( callable $runtime, callable $inspectModels, callable $commit,
+		callable $initializeParser ): array {
 		$before = $runtime();
 		$models = $inspectModels();
 		$commit();
-		$initialized = $runtime();
-		if ( $before['status'] !== 'runtime-observed' || $initialized['status'] !== 'runtime-observed' ||
+		$afterModels = $runtime();
+		if ( $before['status'] !== 'runtime-observed' || $afterModels['status'] !== 'runtime-observed' ||
 			$models['status'] !== 'compatible-models' ) {
 			throw new RuntimeException( 'Runtime or model contract unavailable; no installation attempted' );
 		}
+		// MW 1.43 fires ParserFirstCallInit in the constructor. Some
+		// extensions register process-wide hooks on that first invocation.
+		// Construct a private parser, never parse or save wiki content.
+		$initializeParser();
 		$commit();
-		if ( $runtime()['runtime_sha256'] !== $initialized['runtime_sha256'] ) {
+		$initialized = $runtime();
+		$initializeParser();
+		$commit();
+		$stable = $runtime();
+		if ( $initialized['status'] !== 'runtime-observed' || $stable['status'] !== 'runtime-observed' ||
+			$stable['runtime_sha256'] !== $initialized['runtime_sha256'] ) {
 			throw new RuntimeException( 'Initialized runtime did not stabilize' );
 		}
 		$commit();
 		return $initialized + [
 			'before_models_sha256' => $before['runtime_sha256'],
+			'before_parser_sha256' => $afterModels['runtime_sha256'],
 			'initialization_changed_parts' => array_keys( array_diff_assoc( $initialized['parts'], $before['parts'] ) ),
+			'parser_initialization_changed_parts' => array_keys( array_diff_assoc( $initialized['parts'], $afterModels['parts'] ) ),
 		];
 	}
 
@@ -54,10 +66,18 @@ final class ArgumentGraphRuntimeBinding {
 			( $state['initialized_from_runtime_sha256'] ?? null ) === $cold ) {
 			return $state;
 		}
+		$namespaceInitialization = ( $runtime['before_models_sha256'] ?? null ) === $cold &&
+			( $runtime['initialization_changed_parts'] ?? null ) === [ 'settings_sha256' ] &&
+			( $runtime['parser_initialization_changed_parts'] ?? null ) === [];
+		$parserInitialization = ( $runtime['before_parser_sha256'] ?? null ) === $cold &&
+			( $runtime['parser_initialization_changed_parts'] ?? null ) === [ 'hook_descriptions_sha256' ];
 		if ( ( $state['runtime_sha256'] ?? null ) !== $cold ||
-			( $runtime['before_models_sha256'] ?? null ) !== $cold ||
-			( $runtime['initialization_changed_parts'] ?? null ) !== [ 'settings_sha256' ] ) {
-			throw new RuntimeException( 'Cold/initialized runtime transition differs from reviewed settings-only change' );
+			!( $namespaceInitialization || $parserInitialization ) ) {
+			throw new RuntimeException( 'Runtime transition differs from the reviewed namespace or parser initialization' );
+		}
+		// Retain earlier explicitly reviewed initialization bridges.
+		if ( isset( $state['initialized_from_runtime_sha256'] ) ) {
+			$state['prior_initialization_runtime_sha256'] = $state['initialized_from_runtime_sha256'];
 		}
 		$state['runtime_sha256'] = $warm;
 		$state['initialized_from_runtime_sha256'] = $cold;

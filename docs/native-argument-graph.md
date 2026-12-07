@@ -2751,3 +2751,26 @@ is idempotent. No graph rows are relabelled and no cursor is reset.
 The maintenance-only change preserves the graph and parser runtime
 source hashes. An unrelated runtime change is not eligible for this
 bridge; no checkpoint is granted by migration or the bridge.
+
+
+#### Complete parser initialization before binding
+
+The subsequent EN probe demonstrated that construction of a private
+parser registered the five Interlanguage handlers for OutputPageParserOutput,
+EditPage::showEditForm:fields, SkinTemplateOutputPageBeforeExec and
+ContentAlterParserOutput. The dependent Interlanguage extension registers
+these once in wfInterlanguageExtension, invoked by ParserFirstCallInit
+in the MW 1.43 Parser constructor. FR did not change its runtime during
+six sampled projections. Construct private parsers twice (without parsing
+pages) after model inspection and require a stable complete fingerprint.
+Keep every hook in the fingerprint. No projection or graph source file
+changes, no manual hook registration and no disabled guard.
+
+The same explicit reviewed pair recovery also supports the observed
+model-initialized to parser-initialized transition, only if the saved
+digest is exactly the observed pre-parser digest and the only changed
+digest component during parser construction is hook_descriptions_sha256.
+The supplied final digest must match exactly, as must the existing
+installation and complete cursor. Prior initialization bridge retained.
+Unexpected runtime drift after repair is reported structurally and still
+blocks the migration.
