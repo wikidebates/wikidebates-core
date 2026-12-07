@@ -103,3 +103,12 @@ The exact topic filter itself does not change semantics. The renderer no longer 
 alias or stored SMW row is deleted by this release. Ordinary MediaWiki/SMW
 updates retire obsolete annotations; any eventual targeted cleanup requires
 separate evidence and must use supported update mechanisms.
+
+The frozen real-render comparison restores only the 25 exact historical topic
+case records from successful run 47722955212 (artifact 16018790525), plus the
+single invalid-topic error subobject from the same immutable reference. The
+first paired candidate run (47796023041, artifact 16049501346) showed that all
+144 render records were otherwise identical, including the unrelated error
+subobject, apart from timing measurements. Actual parser and persisted store
+snapshots must omit the retired topic values; the historical reconstruction is
+comparison-only.

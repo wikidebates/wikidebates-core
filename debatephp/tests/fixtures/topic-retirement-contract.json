@@ -306,5 +306,15 @@
 				]
 			}
 		}
+	},
+	"error_subobjects": {
+		"WD FS escaping and parameter boundaries": {
+			"semantic_snapshot": {
+				"_ERR1d44a74205ce2809922d650f20ec9d69": {
+					"properties": [],
+					"subobjects": []
+				}
+			}
+		}
 	}
 }

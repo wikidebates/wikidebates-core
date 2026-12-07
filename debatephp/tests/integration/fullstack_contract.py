@@ -35,6 +35,8 @@ assert TOPIC_REFERENCE['reference_commit'] == '3b4095750c60e1da95f553fb0b8a937c0
 assert TOPIC_REFERENCE['reference_run'] == 47722955212
 TOPIC_FIXTURES = TOPIC_REFERENCE['cases']
 assert len(TOPIC_FIXTURES) == 25
+TOPIC_ERROR_FIXTURES = TOPIC_REFERENCE['error_subobjects']
+assert set(TOPIC_ERROR_FIXTURES) == {'WD FS escaping and parameter boundaries'}
 
 
 def former_properties(name):
@@ -184,6 +186,25 @@ def projected_fields(variant, page_id, former_properties=None):
 	return result
 
 
+def restore_former_topic_errors(variant, name):
+	# The immutable pre-retirement artifact contains one error subobject
+	# produced by the invalid topic value A=B | C & "D". Only that exact
+	# subobject disappeared; the unrelated invalid keyword error remains.
+	former = TOPIC_ERROR_FIXTURES.get(name, {})
+	if not former:
+		return variant
+	result = dict(variant)
+	for field, errors in former.items():
+		assert field == 'semantic_snapshot'
+		snapshot = deepcopy(result[field])
+		assert all(value == {'properties': [], 'subobjects': []} for value in errors.values())
+		if errors.keys() & snapshot['subobjects'].keys():
+			raise ValueError('Retired topic error remains in full-stack snapshot')
+		snapshot['subobjects'].update(errors)
+		result[field] = snapshot
+	return result
+
+
 def entry(row):
 	page_id = row['subject_id']
 	if type(page_id) is not int or page_id <= 0 or not row['full_stack']:
@@ -193,7 +214,9 @@ def entry(row):
 		raise ValueError('Invalid fixture source digest')
 	return {'name': row['name'], 'title': row['title'], 'source_sha256': source,
 		'seo_fixture': row['seo_fixture'],
-		'fields': {k: digest(v) for k, v in projected_fields(row['variants']['optimized'], page_id, former_properties(row['name'])).items()}}
+		'fields': {k: digest(v) for k, v in projected_fields(
+			restore_former_topic_errors(row['variants']['optimized'], row['name']), page_id,
+			former_properties(row['name'])).items()}}
 
 
 def validate_rows(rows):
@@ -287,7 +310,8 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 			old, new = quote_fields[row['name']]
 			assert row['fields']['html'] == old
 			row['fields']['html'] = new
-	assert (SECTION_FIXTURES.keys() | TOPIC_FIXTURES.keys()) <= {row['name'] for row in expected}
+	assert (SECTION_FIXTURES.keys() | TOPIC_FIXTURES.keys() | TOPIC_ERROR_FIXTURES.keys()) <= {row['name'] for row in expected}
+	assert not TOPIC_ERROR_FIXTURES.keys() & SIDE_AUTHOR_FIXTURES.keys()
 	for row in actual:
 		assert former_properties(row['name']).keys() <= row['fields'].keys()
 	if len(expected) != len(actual):
@@ -342,6 +366,20 @@ def self_test():
 	assert semantic_contract({'properties': {'Author': [[9, 'Author#0##']]}}, 31,
 		{'Section': [[9, 'Science#0##']]})['properties'] == {
 		'Author': [[9, 'Author#0##']], 'Section': [[9, 'Science#0##']]}
+	# Only the one known topic error is restored in a comparison copy.
+	error_name = 'WD FS escaping and parameter boundaries'
+	error = TOPIC_ERROR_FIXTURES[error_name]['semantic_snapshot']
+	raw = {'semantic_snapshot': {'properties': {}, 'subobjects': {
+		'other-error': {'properties': [], 'subobjects': []}}}}
+	restored = restore_former_topic_errors(raw, error_name)
+	assert restored['semantic_snapshot']['subobjects'] == {**raw['semantic_snapshot']['subobjects'], **error}
+	assert restore_former_topic_errors(raw, 'unrelated case') is raw
+	try:
+		restore_former_topic_errors(restored, error_name)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Retired topic error not rejected')
 	for name in SECTION_PROPERTIES | SIDE_AUTHOR_PROPERTIES | TOPIC_PROPERTIES:
 		try:
 			semantic_contract({'properties': {name: [[9, 'Author#0##']]}}, 31)
