@@ -195,6 +195,47 @@ async function checkSkin( browser, enabled ) {
 				await noJs.close();
 			}
 			console.log( 'PASS native metadata cloud, link targets, no-JS fallback and further-results route' );
+			const helpUrl = origin + '/index.php?' + new URLSearchParams( {
+				title: 'WD native help', useskin: skin
+			} );
+			assert.equal( ( await page.goto( helpUrl ) ).status(), 200 );
+			const note = page.locator( '#wd-help-note' );
+			const trigger = note.locator( 'button.wk-help-trigger' );
+			await trigger.waitFor( { state: 'visible' } );
+			assert.equal( await trigger.getAttribute( 'aria-label' ), language === 'fr' ? 'Aide' : 'Help' );
+			const panel = note.locator( '.wk-help-content' );
+			assert.equal( await panel.isVisible(), false );
+			await trigger.focus();
+			await trigger.press( 'Enter' );
+			await panel.waitFor( { state: 'visible' } );
+			assert.equal( await trigger.getAttribute( 'aria-expanded' ), 'true' );
+			const link = panel.getByText( 'help link', { exact: true } );
+			assert.equal( await link.isVisible(), true );
+			const bounds = await panel.boundingBox();
+			const viewport = page.viewportSize();
+			assert.ok( bounds.x >= 0 && bounds.y >= 0 &&
+				bounds.x + bounds.width <= viewport.width + 1 &&
+				bounds.y + bounds.height <= viewport.height + 1 );
+			await link.focus();
+			await link.press( 'Escape' );
+			assert.equal( await panel.isVisible(), false );
+			assert.equal( await trigger.evaluate( el => el === document.activeElement ), true );
+			const banner = page.locator( '#wd-help-banner' );
+			await banner.locator( 'button.wk-help-trigger' ).click();
+			await banner.locator( '.wk-help-content' ).waitFor( { state: 'visible' } );
+			await banner.locator( 'button.wk-help-trigger' ).click();
+			assert.equal( await banner.locator( '.wk-help-content' ).isVisible(), false );
+			assert.equal( await page.evaluate( () => mw.loader.getState( 'ext.smw.tooltip' ) ), null );
+			const noHelpJs = await browser.newContext( { javaScriptEnabled: false } );
+			try {
+				const fallbackPage = await noHelpJs.newPage();
+				assert.equal( ( await fallbackPage.goto( helpUrl ) ).status(), 200 );
+				assert.equal( await fallbackPage.locator( '#wd-help-note .wk-help-content a' ).isVisible(), true );
+				assert.equal( await fallbackPage.locator( '#wd-help-banner .wk-help-content' ).isVisible(), true );
+			} finally {
+				await noHelpJs.close();
+			}
+			console.log( 'PASS native help popovers and accessible no-JS content without SMW' );
 		}
 		console.log( `PASS ${language}/${skin} ${enabled ? 'enabled' : 'disabled'}: real API, ResourceLoader and native browser search` );
 	} finally {
