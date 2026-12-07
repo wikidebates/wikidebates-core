@@ -230,8 +230,8 @@ def verify_metadata_retirement(rows):
 			indices = METADATA_REFERENCE['parser_errors'].get(name, []) if field == 'semantic_snapshot' else []
 			former = {METADATA_REFERENCE['error_ids'][i] for i in indices}
 			children = snapshot['subobjects'] or {}
-			if not set(children) <= former:
-				raise ValueError(f'{name}/{field}: unexpected semantic subobject')
+			if children:
+				raise ValueError(f'{name}/{field}: unexpected remaining semantic subobject')
 			for child in children.values():
 				if child != {'properties': [], 'subobjects': []}:
 					raise ValueError(f'{name}/{field}: changed semantic subobject')
@@ -243,6 +243,7 @@ def verify_metadata_retirement(rows):
 	# Report each disappearance of a known empty historical SMW error.
 	# Review these identities before merging this candidate. No new or
 	# nonempty error subobject is accepted.
+	assert len(removed_errors) == 34 and sum(map(len, removed_errors.values())) == 67
 	print('METADATA_RETIRED_ERRORS ' + json.dumps(removed_errors, sort_keys=True))
 	print('PASS: all 158 exact remaining parser and persisted property maps')
 
@@ -434,6 +435,14 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 					for key, titles in former.items()
 				})
 				got['fields'][field] = digest(comparison)
+		if want['name'] in METADATA_REFERENCE['parser_errors']:
+			# The two complete artifacts show exactly these 34 cases lose
+			# only the final tooltip module with their 67 empty SMW error
+			# subobjects. Preserve the historical digest and require the
+			# actual candidate not to load the redundant module.
+			modules = row['variants']['optimized']['modules']
+			assert isinstance(modules, list) and 'ext.smw.tooltip' not in modules
+			got['fields']['modules'] = digest([*modules, 'ext.smw.tooltip'])
 		if want['name'] in INITIALIZATION_INPUTS:
 			restored = historical_initialization_html(want['name'], row['variants']['optimized']['html'], row['title'])
 			got['fields']['html'] = digest(html_contract(restored, row['subject_id']))
