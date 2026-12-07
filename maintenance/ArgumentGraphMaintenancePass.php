@@ -71,13 +71,20 @@ final class ArgumentGraphMaintenancePass {
 			'processed_sources' => 0, 'coverage_certified' => false ];
 		$status = 'idle';
 		$reason = null;
-		for ( $i = 1; $i <= $rounds; $i++ ) {
+		// No candidate reconstruction, whole-graph scope scan or repeated
+		// runtime fingerprint on an idle pass. This remains an observation,
+		// not a clean-epoch seal: a new edit can arrive immediately.
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$commit();
+		for ( $i = 1; $pending && $i <= $rounds; $i++ ) {
 			$guard();
 			$commit();
 			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
 			// A runtime change observed after writes must stop this pass.
 			// Nothing here authorizes serving any candidate, even on idle.
-			$guard();
+			$guard( ( $repair['acknowledged'] ?? 0 ) > 0 );
+			$commit();
+			$pending = GraphChangeJournal::pending( $db, 1 );
 			$commit();
 			if ( $repair['status'] === 'empty' ) {
 				break;

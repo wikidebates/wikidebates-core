@@ -8,6 +8,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -328,6 +329,15 @@ $db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ),
 $commit();
 same( 'full-audit-required', $prepare()['status'], 'Global change cannot be acknowledged by targeted worker' );
 same( 'full-audit-required', $campaign()['status'], 'Large campaign also refuses unknown global scope' );
+$globalBefore = Journal::pending( $db );
+$commit();
+$blocked = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+	static function ( bool $acknowledged = false ): void {},
+	static function ( string $event, array $data ): void {} );
+same( 'blocked', $blocked['status'], 'Periodic worker stops on global scope' );
+same( true, $blocked['global_pending_observed'], 'Global blocker reported' );
+same( $globalBefore, Journal::pending( $db ), 'Periodic worker preserves global and ordinary tokens' );
+$commit();
 if ( $observer !== null ) {
 	$observer->close();
 }

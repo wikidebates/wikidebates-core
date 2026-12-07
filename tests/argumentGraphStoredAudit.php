@@ -8,6 +8,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -16,6 +17,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInputEvidence;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -172,6 +174,41 @@ $terminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
 same( 'observations-match', $terminals['status'], 'All terminal states agree after both lots' );
 same( 2, $terminals['checked_occurrences'], 'Direct and redirected arguments checked, not missing target' );
 same( 0, $terminals['mismatch_occurrences'], 'No terminal mismatch after migration' );
+$commit();
+// Exercise the actual periodic worker on a complete real native fixture.
+$progress = [];
+$guard = static function ( bool $acknowledged = false ): void {};
+$report = static function ( string $event, array $data ) use ( &$progress ): void {
+	$progress[] = $event;
+};
+$pass = static fn ( int $renewLimit ): array =>
+	ArgumentGraphMaintenancePass::run( $db, 2, $renewLimit, 0, $commit, $guard, $report );
+$beforeEpoch = Journal::epoch( $db );
+$commit();
+$idle = $pass( 0 );
+same( 'idle', $idle['status'], 'Idle periodic worker does no graph work' );
+same( 0, $idle['rounds'], 'No repair on idle' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Idle worker leaves epoch unchanged' );
+same( [], $progress, 'No repair progress on idle' );
+$commit();
+$plainId = $plainRevision->getPageId();
+$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ],
+	[ 'wagp_page' => $plainId ], __METHOD__ );
+$db->doAtomicSection( __METHOD__, static fn () =>
+	GraphRepairBatch::requestRefresh( $db, [ $childId ] ), IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$ordinary = $pass( 1 );
+same( 'processed', $ordinary['status'], 'Verified periodic repair handles a real dirty identity' );
+same( 0, $ordinary['renewal_queued'], 'Ordinary edits take priority over expiry' );
+same( 1, $ordinary['acknowledged'], 'Only exact observed dirty token acknowledged' );
+check( $ordinary['processed_sources'] >= 2, 'Reverse dependency repair includes parent' );
+same( true, $ordinary['expiry_due_observed'], 'Expired unrelated observation still visible' );
+$renewal = $pass( 1 );
+same( 'processed', $renewal['status'], 'Periodic pass renews expired nonargument observation' );
+same( 1, $renewal['renewal_queued'], 'Expiry uses durable journal' );
+same( false, $renewal['expiry_due_observed'], 'Expired observation renewed' );
+same( false, $renewal['coverage_certified'], 'Worker never certifies coverage' );
+same( [], Journal::pending( $db ), 'Verified renewal acknowledges its exact token' );
 $commit();
 $bad = $prepared;
 unset( $bad[0]['template_evidence'] );

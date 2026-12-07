@@ -470,13 +470,30 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( $maintain ) {
 			// Check the fully initialized private runtime and exact installed
 			// schema before and after each bounded repair campaign.
-			$guard = function () use ( $installed, $runtime, $language ): void {
-				$current = $this->runtimePreflight( $language );
+			$guard = function ( bool $acknowledged = false ) use ( $db, $installed, $runtime, $language ): void {
 				$observed = $this->installation->verifyInstalled();
-				if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ||
-					$observed['schema_sha256'] !== $installed['schema_sha256'] ||
+				if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||
 					$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
-					throw new RuntimeException( 'Maintenance runtime or installation changed' );
+					throw new RuntimeException( 'Maintenance installation changed' );
+				}
+				try {
+					$current = $this->runtimePreflight( $language );
+					if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
+						throw new RuntimeException( 'Maintenance runtime changed' );
+					}
+				} catch ( Throwable $error ) {
+					if ( $acknowledged ) {
+						// A runtime change after an acknowledged batch cannot
+						// be treated as an ordinary clean journal. Quarantine
+						// only the same verified installation, never a new one.
+						$this->installation->assertLock();
+						$this->commit();
+						$db->doAtomicSection( __METHOD__, static fn () =>
+							GraphChangeJournal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+						$this->commit();
+						$this->emit( 'maintenance-quarantined', [ 'reason' => 'runtime-unverified-after-repair' ] );
+					}
+					throw $error;
 				}
 			};
 			$result = ArgumentGraphMaintenancePass::run( $db,
