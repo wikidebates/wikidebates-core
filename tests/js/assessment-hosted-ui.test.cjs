@@ -78,7 +78,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(pendingEvaluation.hidden);
         assert.ok(btn(player.founded).disabled);
         assert.equal(panel().querySelector('.wk-assessment-fragment').getAttribute('aria-busy'),'true');
-        assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.textContent,'Fixture A');
+        assert.equal(panel().querySelector('.wk-reading-h1__title').textContent,'Fixture A');
+        assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         releaseFirst();
         await waitFor(()=>!btn(player.founded).disabled);
         assert.equal(pendingEvaluation.hidden,false);
@@ -87,7 +88,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
-        assert.ok(panel().querySelector('h2.wk-assessment-argument-title > .wk-assessment-argument-icon.wk-icon-argument.is-pro[aria-hidden="true"]'));
+        assert.ok(panel().querySelector('.wk-reading-h1__title.wk-icon-argument.is-pro[role="heading"][aria-level="1"]'));
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
         const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
@@ -98,12 +99,16 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(icon.alt,'');assert.equal(icon.width,45);
             assert.equal(icon.referrerPolicy,'no-referrer');
         }
-        const argumentTitle=panel().querySelector('.wk-assessment-argument-title');
+        const argumentTitle=panel().querySelector('.wk-reading-h1__title');
         assert.equal(argumentTitle.textContent,'Fixture A');
         assert.equal(argumentTitle.querySelector('a'),null);
-        assert.equal(argumentTitle.parentElement.firstElementChild,argumentTitle);
-        assert.equal(argumentTitle.nextElementSibling.className,'wk-assessment-debate-title');
-        assert.equal(argumentTitle.nextElementSibling.nextElementSibling.classList.contains('wk-assessment-banner'),true);
+        assert.equal(argumentTitle.getAttribute('aria-hidden'),null);
+        assert.equal(argumentTitle.closest('#wk-reading-content'),null);
+        assert.equal(argumentTitle.parentElement.nextElementSibling.id,'wk-reading-content');
+        assert.equal(panel().querySelector('.wk-assessment-debate-title,.wk-assessment-argument-title'),null);
+        assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.classList.contains('wk-assessment-banner'),true);
+        assert.ok(!panel().textContent.includes('Fictitious debate'));
+        assert.ok(!panel().textContent.includes('Private assessment'));
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
@@ -138,7 +143,7 @@ for(const skin of ['vector-2022','minerva']){
         const scroller=panel().querySelector('#wk-reading-content');
         scroller.scrollTop=250;
         btn(player.important).click();
-        const nextHeading=panel().querySelector('.wk-assessment-argument-title');
+        const nextHeading=panel().querySelector('.wk-reading-h1__title');
         assert.equal(nextHeading.textContent,'Fixture B');
         assert.equal(D.activeElement,nextHeading);
         assert.equal(scroller.scrollTop,0);
@@ -166,8 +171,13 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
-        const summaryTitle=panel().querySelector('h2.wk-assessment-summary-title');
-        assert.ok(summaryTitle);
+        const summaryTitle=panel().querySelector('.wk-reading-h1__title');
+        assert.equal(summaryTitle.textContent,player.summary);
+        assert.equal(summaryTitle.classList.contains('wk-icon-argument'),false);
+        assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
+        assert.equal(panel().querySelector('.wk-assessment-summary-title,.wk-assessment-debate-title'),null);
+        assert.equal(panel().querySelector('.wk-assessment-share-label.is-pro').textContent,'100 %');
+        assert.equal(panel().querySelector('.wk-assessment-share-label.is-con'),null);
         assert.equal(D.activeElement,summaryTitle);
         assert.equal(panel().querySelector('.wk-assessment-result--pro').textContent,player.pro+' : 8 points (100 %)');
         assert.equal(panel().querySelector('.wk-assessment-result--con').textContent,player.con+' : 0 points (0 %)');
