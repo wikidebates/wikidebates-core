@@ -168,13 +168,15 @@ foreach (['fr', 'en'] as $lang) {
 	}
 }
 require_once __DIR__ . '/frozenNumberTrace.php';
+require_once __DIR__ . '/frozenSectionTrace.php';
 $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); $out = [];
 foreach ($cases as $case) {
 	$row = [];
 	foreach ([ArgumentRenderer::class] as $renderer) {
 		$c = new ArgumentTestContext($case);
 		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects,
-			'frozen_effects' => frozenNumberEffects($c->effects, $c->initializationLookups, $c->language($case['args']))]; }
+			'frozen_effects' => frozenNumberEffects( frozenSectionEffects( $c->effects, $case, $c->language( $case['args'] ) ),
+				$c->initializationLookups, $c->language( $case['args'] ) )]; }
 		catch (Throwable $e) { $row[] = ['error' => (string)$e]; }
 	}
 	$out[] = $row;

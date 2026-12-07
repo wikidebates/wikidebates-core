@@ -23,6 +23,12 @@ NUMBER_NAMES = {
 }
 NUMBER_PROPERTIES = set(NUMBER_NAMES.values())
 SIDE_AUTHOR_PROPERTIES = {'Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'}
+SECTION_PROPERTIES = {'Rubrique', 'Section'}
+SECTION_REFERENCE = json.loads(SNAPSHOT.with_name('section-retirement-contract.json').read_text(encoding='utf-8'))
+assert SECTION_REFERENCE['reference_commit'] == 'e6afc1a8827cd5dd0fc2e91e5aa4f0689ac9ce42'
+assert SECTION_REFERENCE['reference_run'] == 47716881682
+SECTION_FIXTURES = SECTION_REFERENCE['cases']
+assert len(SECTION_FIXTURES) == 51
 # Exact former Page values from the immutable reference fixtures (the full-stack
 # lab content language is English; only explicit lang=fr calls use FR names).
 # These are comparison-only: actual parser and SQL snapshots must omit them.
@@ -107,7 +113,7 @@ def html_contract(html, page_id):
 	return events
 
 
-def semantic_contract(snapshot, page_id):
+def semantic_contract(snapshot, page_id, former_section=None):
 	result = deepcopy(snapshot)
 	# Assert absence in the actual snapshot, including persisted SMW data.
 	# Restore only the known historic fixture value in the comparison copy.
@@ -116,6 +122,11 @@ def semantic_contract(snapshot, page_id):
 		raise ValueError('Retired side author property present in full-stack snapshot')
 	if NUMBER_PROPERTIES.intersection(properties):
 		raise ValueError('Retired semantic page number present in full-stack snapshot')
+	if SECTION_PROPERTIES.intersection(properties):
+		raise ValueError('Retired semantic section present in full-stack snapshot')
+	if former_section:
+		assert former_section.keys() <= SECTION_PROPERTIES
+		properties.update(former_section)
 	for name, number in NUMBER_NAMES.items():
 		if name in properties:
 			properties[number] = [[9, '@subject#0##']]
@@ -128,7 +139,7 @@ def digest(value):
 		separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
-def projected_fields(variant, page_id):
+def projected_fields(variant, page_id, former_sections=None):
 	result = {}
 	for key, value in variant.items():
 		if key == 'milliseconds':
@@ -136,7 +147,7 @@ def projected_fields(variant, page_id):
 		if key == 'html':
 			value = html_contract(value, page_id)
 		elif key in ('semantic_snapshot', 'stored_semantics'):
-			value = semantic_contract(value, page_id)
+			value = semantic_contract(value, page_id, (former_sections or {}).get(key))
 		elif key == 'properties' and isinstance(value, dict) and 'wikidebates-debate-topic' in value:
 			# The new property has separate value/persistence tests and its
 			# presence is checked against the real native renderer in PHP.
@@ -165,7 +176,7 @@ def entry(row):
 		raise ValueError('Invalid fixture source digest')
 	return {'name': row['name'], 'title': row['title'], 'source_sha256': source,
 		'seo_fixture': row['seo_fixture'],
-		'fields': {k: digest(v) for k, v in projected_fields(row['variants']['optimized'], page_id).items()}}
+		'fields': {k: digest(v) for k, v in projected_fields(row['variants']['optimized'], page_id, SECTION_FIXTURES.get(row['name'])).items()}}
 
 
 def validate_rows(rows):
@@ -259,6 +270,9 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 			old, new = quote_fields[row['name']]
 			assert row['fields']['html'] == old
 			row['fields']['html'] = new
+	assert SECTION_FIXTURES.keys() <= {row['name'] for row in expected}
+	for row in actual:
+		assert SECTION_FIXTURES.get(row['name'], {}).keys() <= row['fields'].keys()
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got, row in zip(expected, actual, rows, strict=True):
@@ -271,7 +285,8 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		former = SIDE_AUTHOR_FIXTURES.get(want['name'], {})
 		for field in ('semantic_snapshot', 'stored_semantics'):
 			if former and field in got['fields'] and got['fields'][field] != want['fields'][field]:
-				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'])
+				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'],
+					SECTION_FIXTURES.get(row['name'], {}).get(field))
 				comparison['properties'].update({
 					key: [[9, title + '#0##'] for title in sorted(titles)]
 					for key, titles in former.items()
@@ -307,7 +322,10 @@ def self_test():
 		pass
 	else:
 		raise AssertionError('Retired property not rejected')
-	for name in SIDE_AUTHOR_PROPERTIES:
+	assert semantic_contract({'properties': {'Author': [[9, 'Author#0##']]}}, 31,
+		{'Section': [[9, 'Science#0##']]})['properties'] == {
+		'Author': [[9, 'Author#0##']], 'Section': [[9, 'Science#0##']]}
+	for name in SECTION_PROPERTIES | SIDE_AUTHOR_PROPERTIES:
 		try:
 			semantic_contract({'properties': {name: [[9, 'Author#0##']]}}, 31)
 		except ValueError:

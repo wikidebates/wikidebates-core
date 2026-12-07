@@ -1340,21 +1340,6 @@ class ArgumentRenderer {
 				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
 			}
 		}
-		{
-			if (((($args['sections'] ?? null) !== null && ($args['sections'] ?? null) !== false) && (($args['sections'] ?? null) !== ''))) {
-				$lst = [];
-				foreach ($this->csvValues(($args['sections'] ?? null), ',') as $_ => $r) {
-					$r = $this->safeRubriqueValue($r);
-					if (($r !== '')) {
-						$lst[] = $r;
-					}
-				}
-				$lst = $this->uniqueStrings($lst);
-				if ((((count($lst) > 0) && ($PF['prop_section'] !== null && $PF['prop_section'] !== false)) && ($PF['prop_section'] !== ''))) {
-					$props[$PF['prop_section']] = $lst;
-				}
-			}
-		}
 		$this->smwSetSafe($props);
 	}
 
@@ -1786,7 +1771,6 @@ class ArgumentRenderer {
 		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
 		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
 		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
-		$PF['prop_section'] = $this->L($lang, 'props', 'section');
 		$PF['cat_initialized'] = $this->L($lang, 'categories', 'initialized');
 		$PF['cat_uninitialized'] = $this->L($lang, 'categories', 'uninitialized');
 		$PF['init_warning_title'] = $this->L($lang, 'text', 'init_warning_title');

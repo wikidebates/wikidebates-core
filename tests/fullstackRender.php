@@ -204,12 +204,13 @@ foreach ($cases as $case) {
 			fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
 			fsAssertNoRetiredNumberFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
 			fsAssertNoRetiredSideAuthors($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+			fsAssertNoRetiredSections( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
 		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
 		unset($before['milliseconds'], $after['milliseconds']);
-		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys());
+		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys(), fsRetiredSectionKeys());
 		same($before, $after, 'Exact native before/after HTML, JSON-LD, semantics, variables and dependencies: ' . $row['name']);
 	}
 	if (str_contains($row['name'], 'semantic parent graph')) {
@@ -253,6 +254,7 @@ foreach ($cases as $index => $case) {
 			fsAssertNoRetiredMapFields($stored, $name . '/persisted');
 			fsAssertNoRetiredNumberFields($stored, $name . '/persisted');
 			fsAssertNoRetiredSideAuthors($stored, $name . '/persisted');
+			fsAssertNoRetiredSections( $stored, $name . '/persisted' );
 		}
 		same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
 		$results[$index]['variants'][$mode]['stored_semantics'] = $stored;
