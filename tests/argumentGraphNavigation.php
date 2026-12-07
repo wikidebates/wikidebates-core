@@ -63,6 +63,12 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$truncated = new ArgumentGraphLegacyNavigationProbe( $probeContext, static fn ( array $query, string $origin ): array =>
 		[ 'result' => $probeContext->readSemantic( $query, $origin ), 'cached' => true, 'truncated' => true ] );
 	same( 'legacy-truncated', $truncated->observe( $title, $lang )['status'], 'Truncated SMW result is not parity evidence' );
+	$unicode = 'L’argument';
+	$unicodeContext = new LegacyNavigationFixture( [ 'title' => $unicode, 'args' => [ 'lang' => $lang ] ], [] );
+	$unicodeProbe = new ArgumentGraphLegacyNavigationProbe( $unicodeContext, static fn ( array $query, string $origin ): array =>
+		[ 'result' => new SemanticReadResult( null, true ), 'cached' => false, 'truncated' => false ] );
+	same( 'observed', $unicodeProbe->observe( $unicode, $lang )['status'], 'Unicode apostrophe is not a forbidden delimiter byte' );
+	same( 'legacy-unavailable', $unicodeProbe->observe( 'Title⟭separator', $lang )['status'], 'Literal breadcrumb delimiter rejected' );
 	$legacy = new LegacyNavigationFixture( $case, $rows );
 	$expected = ( new ArgumentRenderer( $legacy ) )->render();
 	$native = new NativeNavigationFixture( $case, $rows, $navigation );

@@ -43,8 +43,8 @@ final class ArgumentGraphLegacyNavigationProbe extends ArgumentRenderer {
 
 	public function observe( string $title, string $language ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || !$this->hasSMW() ||
-			$this->smwSafeTitle( $title ) !== $title || strpbrk( $title, "*?\\#⟭" ) !== false ||
-			str_contains( $title, '::' ) || preg_match( '/^[!~+\-]/', $title ) ) {
+			$this->smwSafeTitle( $title ) !== $title || strpbrk( $title, "*?\\#" ) !== false ||
+			str_contains( $title, '⟭' ) || str_contains( $title, '::' ) || preg_match( '/^[!~+\-]/', $title ) ) {
 			return [ 'status' => 'legacy-unavailable' ];
 		}
 		$this->queries = $this->cached = 0;
