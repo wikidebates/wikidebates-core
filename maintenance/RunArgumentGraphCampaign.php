@@ -555,7 +555,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$result = ArgumentGraphMaintenancePass::run( $db,
 				$this->number( 'repair-rounds', 3, 1, 100 ),
 				$this->number( 'renew-limit', 50, 0, 100 ),
-				$this->number( 'renew-before', 3600, 0, 86400 ),
+				$this->number( 'renew-before', 3600, 0, 1209600 ),
 				fn () => $this->commit(), $guard,
 				fn ( string $event, array $data ) => $this->emit( $event, $data ) );
 			$this->emit( 'maintained', $result );

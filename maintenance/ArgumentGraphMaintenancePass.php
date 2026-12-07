@@ -43,12 +43,14 @@ final class ArgumentGraphMaintenancePass {
 	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
 		callable $commit, callable $guard, callable $progress ): array {
 		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
-			$renewBefore < 0 || $renewBefore > 86400 ) {
+			$renewBefore < 0 || $renewBefore > 1209600 ) {
 			throw new InvalidArgumentException( 'Invalid maintenance budget' );
 		}
+		$started = hrtime( true );
 		$guard();
 		$commit();
 		$renewed = 0;
+		$initialPending = self::pendingCount( $db );
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		if ( !$pending ) {
 			$ids = self::dueIds( $db, time() + $renewBefore, $renewLimit );
@@ -79,7 +81,9 @@ final class ArgumentGraphMaintenancePass {
 		for ( $i = 1; $pending && $i <= $rounds; $i++ ) {
 			$guard();
 			$commit();
+			$repairStart = hrtime( true );
 			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
+			$repair['repair_elapsed_ms'] = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
 			// A runtime change observed after writes must stop this pass.
 			// Nothing here authorizes serving any candidate, even on idle.
 			$guard( ( $repair['acknowledged'] ?? 0 ) > 0 );
@@ -109,6 +113,7 @@ final class ArgumentGraphMaintenancePass {
 		}
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		$due = self::dueIds( $db, time() + $renewBefore, 1 );
+		$finalPending = self::pendingCount( $db );
 		$commit();
 		if ( $status !== 'blocked' ) {
 			$status = $pending ? 'pending' : ( $counts['rounds'] ? 'processed' : 'idle' );
@@ -118,7 +123,17 @@ final class ArgumentGraphMaintenancePass {
 			'journal_pending_observed' => (bool)$pending,
 			'global_pending_observed' => $pending && $pending[0]['namespace'] < 0,
 			'expiry_due_observed' => (bool)$due,
+			'pending_count_before_observed' => $initialPending,
+			'pending_count_after_observed' => $finalPending,
+			'renewal_window_seconds' => $renewBefore,
+			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'full_validation_performed' => false,
 		] + $counts;
+	}
+
+	private static function pendingCount( IDatabase $db ): int {
+		return (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
+			->from( GraphChangeJournal::TABLE )->where( 'wagc_namespace <> -1' )
+			->caller( __METHOD__ )->fetchField();
 	}
 }

@@ -9,8 +9,9 @@ use Wikimedia\Rdbms\IDatabase;
 /**
  * Compact read-only assessment of the existing verified migration.
  * The caller owns the installation lock and checks exact runtime and
- * capture metadata before and after the snapshot. No checkpoint is
- * written: even a clean observation is not a production certificate.
+ * capture metadata before and after the snapshot. Observation is read-only;
+ * the separate publication primitive requires a reviewed caller. Neither
+ * an observation nor the SQL primitive alone certifies production coverage.
  */
 final class ArgumentGraphCheckpointAssessment {
 	/** Cumulative expiry counts, including negative/no-native-call states. */
@@ -24,7 +25,7 @@ final class ArgumentGraphCheckpointAssessment {
 			'max_valid_until' => 'MAX(wagp_valid_until)',
 		];
 		$windows = [ 'expired' => 0, 'within_5m' => 300, 'within_1h' => 3600,
-			'within_6h' => 21600, 'within_24h' => 86400 ];
+			'within_6h' => 21600, 'within_24h' => 86400, 'within_7d' => 604800, 'within_14d' => 1209600 ];
 		foreach ( $windows as $name => $seconds ) {
 			$fields[$name] = 'COALESCE(SUM(CASE WHEN wagp_valid_until <= ' .
 				$db->addQuotes( $now + $seconds ) . ' THEN 1 ELSE 0 END), 0)';
@@ -48,6 +49,27 @@ final class ArgumentGraphCheckpointAssessment {
 	 * This intentionally does not repair or acknowledge any tokens.
 	 */
 	public static function observe( IDatabase $db, string $language, int $maxSeconds = 300 ): array {
+		return self::check( $db, $language, $maxSeconds, null, null );
+	}
+
+	/**
+	 * Atomic publication primitive for a separately reviewed contract.
+	 * The future caller must own the installation lock, independently
+	 * verify deployment, migration provenance, capture, runtime and
+	 * permission contract, and commit immediately. An old JSON report
+	 * cannot serve as authority. Not exposed by the experimental CLI;
+	 * its only caller today is the disposable installation test.
+	 */
+	public static function publishReviewed( IDatabase $db, string $language, string $contract,
+		int $expectedEpoch, int $maxSeconds = 300 ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ) {
+			throw new InvalidArgumentException( 'Expected reviewed contract and positive epoch' );
+		}
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch );
+	}
+
+	private static function check( IDatabase $db, string $language, int $maxSeconds,
+		?string $contract, ?int $expectedEpoch ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
 			$db->trxLevel() ) {
 			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
@@ -55,7 +77,7 @@ final class ArgumentGraphCheckpointAssessment {
 		$started = time();
 		$start = hrtime( true );
 		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $language, $maxSeconds, $started
+			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
@@ -68,6 +90,9 @@ final class ArgumentGraphCheckpointAssessment {
 				'potential_valid_until' => null, 'coverage_certified' => false,
 				'full_validation_performed' => false, 'checkpoint_written' => false,
 			];
+			if ( $expectedEpoch !== null && $epoch !== $expectedEpoch ) {
+				return [ 'status' => 'blocked', 'reason' => 'superseded-epoch' ] + $report;
+			}
 			if ( $pending ) {
 				return [ 'status' => 'blocked', 'reason' => $pending[0]['namespace'] < 0 ?
 					'global-pending' : 'pending' ] + $report;
@@ -96,6 +121,35 @@ final class ArgumentGraphCheckpointAssessment {
 			$until = min( $started + $maxSeconds, $expiry['min_valid_until'] );
 			if ( $until <= time() ) {
 				return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
+			}
+			if ( $contract !== null ) {
+				// The current control row and dirty ranges are already
+				// locked. Do not overwrite another contract or adopt an
+				// inconsistent pre-existing publication.
+				$control = $db->newSelectQueryBuilder()
+					->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
+					->from( GraphChangeJournal::TABLE )
+					->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+					->forUpdate()->caller( __METHOD__ )->fetchRow();
+				$empty = $control && $control->wagc_checkpoint === null &&
+					$control->wagc_contract === null && (int)$control->wagc_valid_until === 0;
+				$owned = $control && (int)$control->wagc_checkpoint === $epoch &&
+					$control->wagc_contract === $contract && (int)$control->wagc_valid_until > 0;
+				if ( !$empty && !$owned ) {
+					return [ 'status' => 'blocked', 'reason' => 'foreign-or-inconsistent-checkpoint' ] + $report;
+				}
+				$now = time();
+				if ( $until <= $now ) {
+					return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
+				}
+				if ( !GraphChangeJournal::checkpoint( $db, $epoch, $contract, $until, $now ) ) {
+					// Under the locked boundary this is unexpected.
+					// Abort rather than return a possibly changed gate.
+					throw new RuntimeException( 'Locked checkpoint publication failed' );
+				}
+				$report['checkpoint_written'] = true;
+				$report['potential_valid_until'] = $until;
+				return [ 'status' => 'checkpoint-written', 'reason' => null ] + $report;
 			}
 			$report['potential_valid_until'] = $until;
 			return [ 'status' => 'observed-clean', 'reason' => null ] + $report;

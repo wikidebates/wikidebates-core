@@ -35,7 +35,7 @@ if mode == 'assess':
 if mode == 'maintain':
 	assert option('--repair-rounds') == '2'
 	assert option('--renew-limit') == '20'
-	assert option('--renew-before') == '600'
+	assert option('--renew-before') == os.environ.get('FAKE_WINDOW', '600')
 if mode == 'migrate':
 	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
 	pair = os.environ.get('FAKE_INITIALIZED') if language == 'en' else None
@@ -157,6 +157,12 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	assert len(list((directory / "maintenance-runs").glob("report-*.zip"))) == 3
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--renew-before", "1209601", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "604800", extra={"FAKE_WINDOW":"604800"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
 	invoke(directory, "--mode", "assess", "--assess-seconds", "0", ok=False)
 	assert calls() == []
 	invoke(directory, "--mode", "status", "--assess-seconds", "120", ok=False)

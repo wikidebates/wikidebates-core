@@ -83,7 +83,7 @@ def main():
 		if pair is not None and (args.mode != "migrate" or args.restart_scan or
 			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
 			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
-	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 86400)):
+	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 1209600)):
 		value = getattr(args, name)
 		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
 			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")

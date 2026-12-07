@@ -2798,7 +2798,7 @@ never cleared as a shortcut. This is candidate maintenance, not a proof
 of complete capture or of permanent graph freshness.
 
 The optional `--repair-rounds` (1–100, default 3), `--renew-limit`
-(0–100, default 50) and `--renew-before` (0–86400 seconds, default 3600)
+(0–100, default 50) and `--renew-before` (0–1209600 seconds, default 3600)
 are available in maintain mode only. A round retains the existing
 maximum scope/chunk bounds; it is not a wall-clock deadline. A second
 launcher is excluded by the existing private lock. A blocked or failed
@@ -2836,3 +2836,31 @@ atomic boundary with a reviewed production capture/runtime contract.
 The existing migration report and deployment review remain mandatory.
 No source/renderer/manifest/schema bytes change in this maintenance-only
 step, so the existing v3 private runtime binding can be reused.
+
+
+### Renewal sizing and atomic checkpoint publication primitive
+
+The real FR/EN observations of 2026-12-07 have a clustered expiry on
+2027-01-06: use a configurable early-renewal window rather than waiting
+for the last hour. The existing per-pass limit of 100 is unchanged.
+The window can now be up to 14 days; default remains one hour.
+Assessment counts include 7-day and 14-day cumulative windows. Worker
+reports include elapsed repair and total pass times and pending counts
+before and after (separate observations, not a transactional seal).
+A proposed starting cadence is 15 minutes with a 7-day horizon and
+100 renewal identities per wiki per pass; this is a capacity estimate
+only, subject to measured repair throughput and ordinary edit priority.
+Do not install an automatic task during deployments or until explicitly
+authorized. No TTL is artificially extended.
+
+`ArgumentGraphCheckpointAssessment::publishReviewed` reuses the full
+compact assessment, checks the expected epoch, and writes the bounded
+checkpoint in the SAME transaction as the short clean-epoch locks.
+It cannot overwrite a foreign or inconsistent checkpoint. Tests use
+a real disposable MariaDB installation and verify the committed control
+row in an independent session. No CLI path invokes it. Production use
+still requires a reviewed runtime transition, a caller that can manage
+owned checkpoints safely (the experimental installation currently
+refuses published checkpoints), complete deployment/permission/capture
+review and cache/fallback coordination. This helper cannot by itself
+grant reader authority, and historical assessment reports never grant it.

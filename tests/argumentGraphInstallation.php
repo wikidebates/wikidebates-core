@@ -111,6 +111,43 @@ try {
 		'Prospective deadline bounded by earliest source and policy limit' );
 	same( $epoch, GraphChangeJournal::epoch( $db ), 'Assessment does not advance repair epoch' );
 	$commit();
+	// Only this disposable MariaDB fixture exercises publication.
+	// An independent session must see the exact bounded checkpoint.
+	$contract = hash( 'sha256', 'fixture only reviewed checkpoint' );
+	$stale = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch + 1 );
+	$commit();
+	same( 'superseded-epoch', $stale['reason'], 'Historical assessment cannot publish against another epoch' );
+	same( false, $stale['checkpoint_written'], 'Wrong epoch has no write' );
+	$sealed = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch, 120 );
+	$commit();
+	same( 'checkpoint-written', $sealed['status'], 'Compact coverage and clean epoch sealed atomically' );
+	same( true, $sealed['checkpoint_written'], 'Fixture publication records checkpoint' );
+	same( false, $sealed['coverage_certified'], 'SQL primitive is not production certification' );
+	check( $sealed['potential_valid_until'] <= $sealed['expiry']['min_valid_until'] &&
+		$sealed['potential_valid_until'] <= $sealed['observed_at'] + 120,
+		'Published deadline is bounded by global minimum expiry and policy' );
+	$currentControl = $observer->query( "SELECT wagc_checkpoint,wagc_contract,wagc_valid_until
+		FROM wk_argument_graph_change WHERE wagc_namespace=-1" )->fetch_assoc();
+	same( $epoch, (int)$currentControl['wagc_checkpoint'], 'Independent reader sees exact committed epoch' );
+	same( $contract, $currentControl['wagc_contract'], 'Independent reader sees reviewed fixture contract' );
+	same( $sealed['potential_valid_until'], (int)$currentControl['wagc_valid_until'],
+		'Independent reader sees exact deadline' );
+	$foreignSeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language,
+		str_repeat( 'f', 64 ), $epoch );
+	$commit();
+	same( 'foreign-or-inconsistent-checkpoint', $foreignSeal['reason'], 'Cannot replace another contract' );
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Foreign attempt preserves existing fence' );
+	$commit();
+	$reject( static fn () => $owner->verifyInstalled(), 'Unexpected published checkpoint' );
+	$commit();
+	// Reset only the disposable fixture, using ordinary epoch invalidation.
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch ): void {
+		same( $epoch, GraphChangeJournal::epoch( $db, true ), 'Lock fixture epoch' );
+		GraphChangeJournal::advance( $db, $epoch );
+	}, \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
 	// Simulate expiry without a native page edit. Compact assessment
 	// must refuse even if the journal is empty.
 	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ], [ 'wagp_page' => $id ], __METHOD__ );
@@ -120,6 +157,9 @@ try {
 	same( 'blocked', $expired['status'], 'Expired source closes prospective gate' );
 	same( 1, $expired['expiry']['expired'], 'Expired negative source counted' );
 	same( null, $expired['potential_valid_until'], 'No deadline on expired source' );
+	$expiredSeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch );
+	$commit();
+	same( false, $expiredSeal['checkpoint_written'], 'Expired inventory cannot publish' );
 	$db->doAtomicSection( __METHOD__, static fn () =>
 		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 	$commit();
@@ -127,6 +167,9 @@ try {
 	$commit();
 	same( 'pending', $dirty['reason'], 'Dirty journal vetoes even read-only assessment' );
 	same( 1, $dirty['pending_count'], 'Pending identity preserved' );
+	$dirtySeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch );
+	$commit();
+	same( false, $dirtySeal['checkpoint_written'], 'Pending identity vetoes publication' );
 	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
 		'Actual expiry repaired through existing worker' );
 	$commit();
