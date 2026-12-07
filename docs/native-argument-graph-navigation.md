@@ -260,3 +260,23 @@ No real review descriptor or checkpoint has been issued.
 The disposable MariaDB test covers exact binding, wrong runtime and
 scope, production-domain publication, dirty-token refusal, owned
 revocation, resuming the old repair path and post-publication drift.
+
+
+### Isolate legacy semantic persistence during coexistence
+
+The actual native SMW set parser function can arrange deferred semantic
+persistence. An uncached page-view output and a LinksUpdate render-reason
+gate alone are therefore not sufficient to guarantee that native parent
+selection never changes the legacy store. When SMW remains loaded and
+native navigation succeeds, the argument renderer now uses a separate
+legacy-only ParentRelations instance for SMW's property payload. The
+HTML, parent cards, breadcrumbs and SEO continue to use the native
+observation. No additional read or changed payload occurs on disabled or
+fallback paths, and no SMW reads or writes occur when SMW is absent.
+
+This deliberately retains the legacy navigation queries during the first
+coexistence pilot. Do not treat its page-view latency as the final
+SMW-free performance. Once semantic consumers and persistence are retired,
+remove the legacy write path rather than keeping two navigation readers.
+The bilingual fixture compares the complete SMW property payload even
+when native and legacy choose different roots and argument parents.

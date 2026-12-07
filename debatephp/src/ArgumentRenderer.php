@@ -901,6 +901,11 @@ class ArgumentRenderer {
 				return;
 			}
 		}
+		$this->ensureLegacyBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
+	}
+
+	/** The legacy breadcrumb reader is also used for isolated SMW writes. */
+	private function ensureLegacyBreadcrumbSelection($pv, ParentRelations $cache, ?array &$cats, $lang, array $PF): void {
 		$cache->breadcrumbChains = [];
 		$cache->breadcrumbDebates = [];
 		if (!$this->hasSMW()) {
@@ -1273,6 +1278,15 @@ class ArgumentRenderer {
 	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
 		$props = [];
 		if ($this->hasSMW()) {
+			// During the coexistence pilot, SQL is an HTML/SEO reader only.
+			// SMW's parser function can schedule persistence from parser
+			// output, so never feed a different native parent or chain into
+			// the legacy store, even on a nominal page-view parse.
+			if ($cache?->nativeNavigation) {
+				$cache = new ParentRelations();
+				$legacyCategories = [];
+				$this->ensureLegacyBreadcrumbSelection($pv, $cache, $legacyCategories, $lang, $PF);
+			}
 			$this->ensureDebateParents($pv, $cache, $PF);
 			$this->ensureArgumentParents($pv, $cache, $PF);
 			{

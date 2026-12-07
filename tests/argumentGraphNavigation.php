@@ -128,10 +128,26 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$renderer = new ArgumentRenderer( $native );
 	same( $expected, $renderer->render(), 'All navigation HTML and JSON-LD match existing renderer: ' . $lang );
 	same( [ [ $title, $lang ] ], $native->reads, 'Exactly one complete navigation observation' );
-	same( [], $native->effects['ask'], 'Complete navigation avoids all three parent/breadcrumb reads' );
+	$legacyQueries = $legacy->effects['ask'];
+	$nativeQueries = $native->effects['ask'];
+	sort( $legacyQueries );
+	sort( $nativeQueries );
+	same( $legacyQueries, $nativeQueries, 'Coexistence keeps the legacy reads solely for SMW writes' );
 	foreach ( [ 'set', 'seo', 'preprocess', 'variables' ] as $effect ) {
 		same( $legacy->effects[$effect], $native->effects[$effect], 'Existing ' . $effect . ' preserved' );
 	}
+	// Real EN 9424-type divergence: HTML can display a different valid
+	// shorter root, but the SMW payload must remain the legacy payload.
+	$differentNative = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ],
+		[ 'Native justification' ], [ 'Native objection' ],
+		[ 'Native debate⟭' . $title ], [ 'Native debate' ] );
+	$divergent = new NativeNavigationFixture( $case, $rows, $differentNative );
+	$divergentHtml = ( new ArgumentRenderer( $divergent ) )->render();
+	check( $divergentHtml !== $expected && str_contains( $divergentHtml, 'Native debate' ),
+		'The displayed navigation really uses the differing native result' );
+	same( $legacy->effects['set'], $divergent->effects['set'],
+		'Differing native parent and breadcrumb values never enter SMW writes' );
+	same( [ [ $title, $lang ] ], $divergent->reads, 'SMW write isolation never calls the native reader again' );
 	$renderer->render();
 	same( [ [ $title, $lang ], [ $title, $lang ] ], $native->reads, 'No navigation retained between renders' );
 	$fallback = new NativeNavigationFixture( $case, $rows, null );
@@ -159,6 +175,6 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$emptyNative = new NativeNavigationFixture( $case, [], $empty );
 	same( ( new ArgumentRenderer( $emptyLegacy ) )->render(), ( new ArgumentRenderer( $emptyNative ) )->render(),
 		'Complete empty navigation preserves orphan behavior' );
-	same( [], $emptyNative->effects['ask'], 'Authorized empty result avoids fallback queries' );
+	same( $emptyLegacy->effects['ask'], $emptyNative->effects['ask'], 'Even complete native emptiness preserves legacy write reads' );
 }
 echo "OK: optional native navigation, all roles, breadcrumbs, fallback, no-SMW and per-render isolation\n";
