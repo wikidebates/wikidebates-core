@@ -2705,3 +2705,29 @@ checkpoint: completeness of mutation capture, no-call evidence, and
 compatibility with the actual web runtime remain separate obligations.
 The migration is also not a scheduler; automatic renewal and reader
 activation must be explicitly implemented and tested afterwards.
+
+
+#### Cross-batch terminal check and explicit migration restart
+
+The first production v3 migration stopped on `terminal-state-mismatch`:
+a source can reference a target whose state will be refreshed in a later
+batch. The strict stored audit remains unchanged by default. Only the
+verified migration path defers checks of terminal graph states outside
+the current batch. All current public identities, literal occurrences,
+redirect hops, input bytes and actual edge rows are still checked per
+batch. The verified dirty repair follows the same rule.
+
+After migration and ordinary journal repair, check every resolved
+argument and wrong-kind terminal from compact SQL rows, including the
+last hop of redirects. This read-only scan runs in the same primary
+snapshot before the existing clean-epoch lock. A new dirty token or
+different epoch vetoes the observation. Missing, stale, expired,
+malformed or wrong-kind terminal states and budget exhaustion block
+migration success. There is no second parse of the corpus. Report
+terminal counts, bounded numeric source IDs and scan duration.
+
+If a corrected runtime must resume an unfinished verified migration,
+use the explicit `--mode migrate --confirm migrate-experiment --restart-scan`
+once. This resets only the bound cursor, never drops or reinstalls
+tables, and refuses a different database, schema, capture or campaign.
+Subsequent invocations omit `--restart-scan` to resume the same runtime.

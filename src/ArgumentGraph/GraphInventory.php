@@ -11,7 +11,7 @@ final class GraphInventory {
 	 * exactly bound verified scan; never adopt a cursor from another runtime.
 	 * The caller persists this state atomically before refreshing any rows.
 	 */
-	public static function migrationState( array $previous, array $binding, int $through ): array {
+	public static function migrationState( array $previous, array $binding, int $through, bool $restart = false ): array {
 		$identity = array_diff_key( $binding, [ 'runtime_sha256' => true ] );
 		foreach ( $identity as $key => $value ) {
 			if ( ( $previous[$key] ?? null ) !== $value ) {
@@ -23,12 +23,12 @@ final class GraphInventory {
 			!is_bool( $previous['scan_complete'] ?? null ) ) {
 			throw new \RuntimeException( 'Invalid previous migration state' );
 		}
-		if ( ( $previous['migration'] ?? null ) === 'verified-refresh-v1' &&
-			$runtime === $binding['runtime_sha256'] ) {
+		$isMigration = ( $previous['migration'] ?? null ) === 'verified-refresh-v1';
+		if ( $isMigration && $runtime === $binding['runtime_sha256'] && !$restart ) {
 			return $previous;
 		}
-		if ( !$previous['scan_complete'] ) {
-			throw new \RuntimeException( 'Finish the previous bound scan before a runtime transition' );
+		if ( !$previous['scan_complete'] && !( $isMigration && $restart ) ) {
+			throw new \RuntimeException( 'Finish the previous bound scan or explicitly restart its verified migration' );
 		}
 		return $binding + [ 'migration' => 'verified-refresh-v1', 'previous_runtime_sha256' => $runtime,
 			'through' => $through, 'after' => 0, 'scan_complete' => false ];

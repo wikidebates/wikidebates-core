@@ -120,6 +120,35 @@ $clean = static function () use ( $run ): array {
 $db->update( GraphStore::PAGES, [ 'wagp_format' => 'wikidebates-argument-map-v2' ],
 	[ 'wagp_page' => [ $childId, $parentId, $plainRevision->getPageId() ] ], __METHOD__ );
 $commit();
+// The parent may precede its target (or participate in a cycle). A strict
+// per-lot terminal check must fail while the target is still v2.
+$parentPrepared = GraphStore::preparePage( $parentId, false, true, true );
+$commit();
+try {
+	$db->doAtomicSection( __METHOD__, static function () use ( $parentPrepared, $language ): void {
+		same( 'unchanged-edges', GraphStore::applyPrepared( $parentPrepared ), 'Parent refreshed first' );
+		GraphStoredAudit::verifyPrepared( [ $parentPrepared ], $language );
+	}, IDatabase::ATOMIC_CANCELABLE );
+	throw new RuntimeException( 'Strict refresh unexpectedly accepted v2 terminal' );
+} catch ( RuntimeException $e ) {
+	check( str_contains( $e->getMessage(), 'terminal-state-mismatch' ), 'Strict batch rejects v2 terminal' );
+}
+$commit();
+same( 'wikidebates-argument-map-v2', $db->newSelectQueryBuilder()->select( 'wagp_format' )
+	->from( GraphStore::PAGES )->where( [ 'wagp_page' => $parentId ] )->caller( __METHOD__ )->fetchField(),
+	'Rejected strict transaction rolled back' );
+$commit();
+$partial = $db->doAtomicSection( __METHOD__, static function () use ( $parentPrepared, $language ): array {
+	same( 'unchanged-edges', GraphStore::applyPrepared( $parentPrepared ), 'Verified parent-only migration' );
+	return GraphStoredAudit::verifyPrepared( [ $parentPrepared ], $language, true );
+}, IDatabase::ATOMIC_CANCELABLE );
+same( 2, $partial['deferred_terminal_occurrences'], 'Both direct and redirected terminal checks deferred' );
+$commit();
+$pendingTerminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+same( 'discrepancies', $pendingTerminals['status'], 'Final check cannot pass during mixed v2/v3' );
+same( 2, $pendingTerminals['mismatch_occurrences'], 'Both references to unrefreshed child detected' );
+same( [ $parentId ], $pendingTerminals['source_sample'], 'Numeric parent diagnostic' );
+$commit();
 $prepared = [];
 foreach ( [ $childId, $parentId, $plainRevision->getPageId(), $aliasRevision->getPageId() ] as $id ) {
 	$prepared[] = GraphStore::preparePage( $id, false, true, true );
@@ -138,6 +167,11 @@ same( 3, $verified['fresh']['matching-candidate'], 'Prepared parses reused witho
 same( 3, $verified['template_witnessed_sources'], 'Actual template fetches witnessed' );
 same( 2, $verified['literal']['agrees'], 'All argumentative sources independently witnessed' );
 same( false, $verified['coverage_certified'], 'One verified refresh does not certify coverage' );
+$commit();
+$terminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+same( 'observations-match', $terminals['status'], 'All terminal states agree after both lots' );
+same( 2, $terminals['checked_occurrences'], 'Direct and redirected arguments checked, not missing target' );
+same( 0, $terminals['mismatch_occurrences'], 'No terminal mismatch after migration' );
 $commit();
 $bad = $prepared;
 unset( $bad[0]['template_evidence'] );
@@ -516,6 +550,9 @@ $update( GraphStore::PAGES, [
 	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
 ], [ 'wagp_page' => $childId ] );
 $expectIssue( $parentId, 'terminal-state-mismatch' );
+same( 'discrepancies', GraphStoredAudit::terminalCoverage( $db, $language, time() )['status'],
+	'Global final check also rejects corrupted terminal kind' );
+$commit();
 $update( GraphStore::PAGES, [
 	'wagp_kind' => $childState['wagp_kind'], 'wagp_status' => $childState['wagp_status'],
 ], [ 'wagp_page' => $childId ] );

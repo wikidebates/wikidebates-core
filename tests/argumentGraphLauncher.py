@@ -28,6 +28,8 @@ if os.environ.get('FAKE_SAME') == '1':
 if mode in ('run', 'migrate', 'reconcile', 'rollback'):
 	assert option('--expected-database') == database
 	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'migrate':
+	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
 if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 	if language == 'fr':
 		assert option('--refresh-pages') == os.environ['FAKE_REFRESH']
@@ -93,12 +95,17 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
 		extra={"FAKE_BLOCKED":"en"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en migrate"]
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--restart-scan", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment", "--restart-scan",
+		extra={"FAKE_RESTART":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
 	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment")
 	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 9
+	assert len(list(directory.glob("report-*.zip"))) == 10
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

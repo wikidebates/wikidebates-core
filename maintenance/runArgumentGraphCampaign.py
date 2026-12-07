@@ -73,8 +73,8 @@ def main():
 			not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,99}", raw) or
 			max(map(int, raw.split(","))) > 4294967295):
 			parser.error("Refresh IDs require reconcile mode and bounded positive page IDs")
-	if args.restart_scan and args.mode != "run":
-		parser.error("--restart-scan requires --mode run")
+	if args.restart_scan and args.mode not in ("run", "migrate"):
+		parser.error("--restart-scan requires --mode run or migrate")
 	php = shutil.which(args.php)
 	if not php:
 		parser.error("PHP executable not found")
@@ -137,6 +137,8 @@ def launch(args, php, mw, root, state_dir):
 				command.append("--restart-scan")
 		elif mode == "migrate":
 			command.extend(["--confirm", "migrate-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.restart_scan:
+				command.append("--restart-scan")
 		elif mode == "reconcile":
 			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
 			refresh = getattr(args, "refresh_" + language)

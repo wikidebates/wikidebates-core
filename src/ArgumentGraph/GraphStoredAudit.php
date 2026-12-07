@@ -47,7 +47,8 @@ final class GraphStoredAudit {
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
-		bool $fresh = false, bool $storage = false, ?array $prepared = null ): array {
+		bool $fresh = false, bool $storage = false, ?array $prepared = null,
+		bool $deferTerminalStates = false ): array {
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -55,6 +56,9 @@ final class GraphStoredAudit {
 			if ( !is_int( $id ) || $id < 1 ) {
 				throw new \InvalidArgumentException( 'Invalid source ID' );
 			}
+		}
+		if ( $deferTerminalStates && $prepared === null ) {
+			throw new \InvalidArgumentException( 'Terminal deferral is restricted to a verified migration batch' );
 		}
 		if ( $prepared !== null && ( !$fresh || !$storage ||
 			array_diff( $ids, array_keys( $prepared ) ) ) ) {
@@ -226,14 +230,7 @@ final class GraphStoredAudit {
 						throw new \UnexpectedValueException( 'Inconsistent terminal resolution' );
 					}
 					if ( in_array( $resolution, [ 'argument', 'wrong-kind' ], true ) ) {
-						if ( !is_int( $terminal['id'] ?? null ) || $terminal['id'] < 1 ||
-							!is_int( $terminal['revision'] ?? null ) || !is_string( $terminal['title'] ?? null ) ) {
-							throw new \UnexpectedValueException( 'Invalid resolved identity' );
-						}
-						$ends[$id][] = [
-							'id' => $terminal['id'], 'revision' => $terminal['revision'], 'title' => $terminal['title'],
-							'kind' => $resolution === 'argument' ? RelationRows::ARGUMENT : RelationRows::DEBATE,
-						];
+						$ends[$id][] = self::terminalClaim( $edge, $terminal );
 					}
 				} catch ( \JsonException | \UnexpectedValueException $e ) {
 					$mark( $id, 'invalid-edge-contract' );
@@ -357,8 +354,13 @@ final class GraphStoredAudit {
 		// classification made when resolving the edge. A dynamic wrapper
 		// can make a literal target classification disagree with its parse.
 		$terminalIds = $terminalStates = [];
+		$deferred = 0;
 		foreach ( $ends as $entries ) {
 			foreach ( $entries as $entry ) {
+				if ( $deferTerminalStates && !isset( $prepared[$entry['id']] ) ) {
+					$deferred++;
+					continue;
+				}
 				$terminalIds[$entry['id']] = true;
 			}
 		}
@@ -373,11 +375,10 @@ final class GraphStoredAudit {
 		}
 		foreach ( $ends as $id => $entries ) {
 			foreach ( $entries as $entry ) {
-				$row = $terminalStates[$entry['id']] ?? null;
-				if ( !$row || (int)$row->wagp_revision !== $entry['revision'] ||
-					$row->wagp_title !== $entry['title'] || (int)$row->wagp_kind !== $entry['kind'] ||
-					$row->wagp_status !== 'candidate' || $row->wagp_language !== $language ||
-					$row->wagp_format !== ArgumentMapProjection::DATA_KEY || (int)$row->wagp_valid_until <= $now ) {
+				if ( $deferTerminalStates && !isset( $prepared[$entry['id']] ) ) {
+					continue;
+				}
+				if ( !self::terminalStateMatches( $terminalStates[$entry['id']] ?? null, $entry, $language, $now ) ) {
 					$mark( $id, 'terminal-state-mismatch' );
 				}
 			}
@@ -423,6 +424,91 @@ final class GraphStoredAudit {
 			'fresh_matched_by_kind' => $freshMatchedKinds,
 			'storage' => $storageCounts,
 			'template_witnessed_sources' => $templateWitnessed, 'template_fetches' => $templateFetches,
+		] + ( $deferTerminalStates ? [ 'deferred_terminal_occurrences' => $deferred ] : [] );
+	}
+
+	private static function terminalClaim( array $edge, array $terminal ): array {
+		$resolution = $edge['wage_resolution'];
+		if ( !in_array( $resolution, [ 'argument', 'wrong-kind' ], true ) ||
+			( $terminal['status'] ?? null ) !== $resolution ||
+			!is_int( $terminal['id'] ?? null ) || $terminal['id'] < 1 ||
+			!is_int( $terminal['revision'] ?? null ) || $terminal['revision'] < 1 ||
+			!is_string( $terminal['title'] ?? null ) || $terminal['title'] === '' ||
+			( $resolution === 'argument' ? $edge['wage_child'] !== $terminal['id'] : $edge['wage_child'] !== null ) ) {
+			throw new \UnexpectedValueException( 'Invalid resolved identity' );
+		}
+		return [
+			'id' => $terminal['id'], 'revision' => $terminal['revision'], 'title' => $terminal['title'],
+			'kind' => $resolution === 'argument' ? RelationRows::ARGUMENT : RelationRows::DEBATE,
+		];
+	}
+
+	private static function terminalStateMatches( ?object $row, array $entry, string $language, int $now ): bool {
+		return $row !== null && (int)$row->wagp_revision === $entry['revision'] &&
+			$row->wagp_title === $entry['title'] && (int)$row->wagp_kind === $entry['kind'] &&
+			$row->wagp_status === 'candidate' && $row->wagp_language === $language &&
+			$row->wagp_format === ArgumentMapProjection::DATA_KEY && (int)$row->wagp_valid_until > $now;
+	}
+
+	/**
+	 * Finish the deferred cross-batch check using compact SQL rows only.
+	 * Caller owns one consistent primary snapshot, and must subsequently
+	 * lock the same clean epoch before accepting this observation. No parse,
+	 * no source text, no checkpoint and no permission to enable readers.
+	 */
+	public static function terminalCoverage( IDatabase $db, string $language, int $now ): array {
+		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
+			throw new \InvalidArgumentException( 'Invalid terminal coverage language or time' );
+		}
+		$states = [];
+		foreach ( $db->newSelectQueryBuilder()->select( [
+			'wagp_page', 'wagp_revision', 'wagp_title', 'wagp_kind', 'wagp_status', 'wagp_language',
+			'wagp_format', 'wagp_valid_until',
+		] )->from( GraphStore::PAGES )->limit( 100001 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$states[(int)$row->wagp_page] = $row;
+			if ( count( $states ) > 100000 ) {
+				return [ 'status' => 'state-budget', 'checked_occurrences' => 0, 'coverage_certified' => false ];
+			}
+		}
+		$checked = $mismatches = 0;
+		$badSources = [];
+		foreach ( $db->newSelectQueryBuilder()->select( [
+			'wage_parent', 'wage_target_title', 'wage_target_page', 'wage_target_revision',
+			'wage_child', 'wage_resolution', 'wage_trace',
+		] )->from( GraphStore::EDGES )->where( [ 'wage_resolution' => [ 'argument', 'wrong-kind' ] ] )
+			->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->limit( 250001 )
+			->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			if ( $checked >= 250000 ) {
+				return [ 'status' => 'edge-budget', 'checked_occurrences' => $checked, 'coverage_certified' => false ];
+			}
+			$checked++;
+			$edge = (array)$row;
+			foreach ( [ 'wage_target_page', 'wage_target_revision', 'wage_child' ] as $field ) {
+				$edge[$field] = $edge[$field] === null ? null : (int)$edge[$field];
+			}
+			try {
+				if ( RelationRows::targetObservations( [ $edge ] ) === null ) {
+					throw new \UnexpectedValueException( 'Invalid terminal observation' );
+				}
+				$trace = $edge['wage_trace'] === null ? [ [
+					'title' => $edge['wage_target_title'], 'id' => $edge['wage_target_page'],
+					'revision' => $edge['wage_target_revision'], 'status' => $edge['wage_resolution'],
+				] ] : json_decode( $edge['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+				$entry = self::terminalClaim( $edge, end( $trace ) );
+				if ( self::terminalStateMatches( $states[$entry['id']] ?? null, $entry, $language, $now ) ) {
+					continue;
+				}
+			} catch ( \JsonException | \UnexpectedValueException $e ) {
+				// Malformed claims are discrepancies, not omitted edges.
+			}
+			$mismatches++;
+			$badSources[(int)$row->wage_parent] = true;
+		}
+		return [
+			'status' => $mismatches ? 'discrepancies' : 'observations-match',
+			'checked_occurrences' => $checked, 'mismatch_occurrences' => $mismatches,
+			'mismatch_sources' => count( $badSources ), 'source_sample' => array_slice( array_keys( $badSources ), 0, 100 ),
+			'coverage_certified' => false,
 		];
 	}
 
@@ -431,7 +517,7 @@ final class GraphStoredAudit {
 	 * The caller owns an atomic write transaction and must roll it back if
 	 * this throws. No second parse, checkpoint or claim of global coverage.
 	 */
-	public static function verifyPrepared( array $sources, string $language ): array {
+	public static function verifyPrepared( array $sources, string $language, bool $deferTerminalStates = false ): array {
 		$db = GraphStore::database();
 		if ( !$db->trxLevel() || !$sources || count( $sources ) > 10 ) {
 			throw new \InvalidArgumentException( 'Expected a bounded prepared batch in a write transaction' );
@@ -466,7 +552,8 @@ final class GraphStoredAudit {
 			return [ 'sources' => 0, 'excluded' => count( $excluded ), 'edges' => 0,
 				'literal' => [], 'storage' => [], 'coverage_certified' => false ];
 		}
-		$report = self::inspectBatch( array_keys( $prepared ), $language, MWTimestamp::time(), true, true, true, $prepared );
+		$report = self::inspectBatch( array_keys( $prepared ), $language, MWTimestamp::time(), true, true, true,
+			$prepared, $deferTerminalStates );
 		if ( $report['status'] !== 'observations-match' ||
 			( $report['fresh']['matching-candidate'] ?? 0 ) !== count( $prepared ) ||
 			( $report['template_witnessed_sources'] ?? 0 ) !== count( $prepared ) ||

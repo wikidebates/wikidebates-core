@@ -118,4 +118,16 @@ rejects( static fn () => GraphInventory::migrationState( $migration,
 	array_replace( $binding, [ 'runtime_sha256' => str_repeat( '1', 64 ) ] ), 130 ), 'Changed runtime cannot adopt unfinished cursor' );
 rejects( static fn () => GraphInventory::migrationState( $old,
 	array_replace( $binding, [ 'database_sha256' => str_repeat( '2', 64 ) ] ), 130 ), 'Wrong database cannot adopt migration' );
-echo "OK: explicit migration binding, resume and wrong-runtime/database refusal\n";
+$newBinding = array_replace( $binding, [ 'runtime_sha256' => str_repeat( '1', 64 ) ] );
+$restarted = GraphInventory::migrationState( $migration, $newBinding, 130, true );
+same( 0, $restarted['after'], 'Explicit verified restart resets only cursor' );
+same( 130, $restarted['through'], 'Explicit restart obtains current inventory bound' );
+same( $binding['runtime_sha256'], $restarted['previous_runtime_sha256'], 'Previous attempted runtime retained' );
+same( false, $restarted['scan_complete'], 'Restart requires verification again' );
+rejects( static fn () => GraphInventory::migrationState( $migration,
+	array_replace( $newBinding, [ 'database_sha256' => str_repeat( '2', 64 ) ] ), 130, true ),
+	'Even explicit restart refuses a different database' );
+rejects( static fn () => GraphInventory::migrationState(
+	array_replace( $old, [ 'scan_complete' => false ] ), $newBinding, 130, true ),
+	'Do not adopt an unfinished unverified reconstruction' );
+echo "OK: explicit migration binding, resume, controlled restart and wrong-runtime/database refusal\n";
