@@ -609,7 +609,12 @@
 		var cacheKey = WK.wkPageParseCache.key( params );
 		if ( retry ) WK.wkPageParseCache.remove( cacheKey );
 		if ( !prefetch ) WK.wkCancelPagePrefetch( [ cacheKey ] );
-		return Promise.resolve( WK.wkParsePage( params, { maxAge: 60000, prefetch: !!prefetch } ) ).then( function ( data ) {
+		// jQuery's then() schedules a timer even for a resolved cache hit.
+		// Bridge its done/fail callbacks directly so cached transitions can
+		// finish in the same rendering turn, without a second response cache.
+		return new Promise( function ( resolve, reject ) {
+			WK.wkParsePage( params, { maxAge: 60000, prefetch: !!prefetch } ).done( resolve ).fail( reject );
+		} ).then( function ( data ) {
 			var meta = data && data.reading;
 			if ( meta && meta.source === 'deferred-no-html' ) throw new Error( 'cache-miss' );
 			if ( !meta ) throw new Error( 'cache-api-unavailable' );
