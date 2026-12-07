@@ -196,3 +196,47 @@ transactional coverage certificate; exact audit counts are deliberately
 null in the selective result. Both paths remain non-authoritative.
 Recheck result sets and timings before connecting the production portal.
 No reader activation, SMW write removal or new table/cache.
+
+
+## Selective-reader production comparison and portal candidate
+
+The metadata-selective.tar.gz report (Farm ca263336 / Core a93a92d6,
+candidate commit 2d41bc7a, blob 034777d0) ran the original 32 query cases
+three times per reader: 96/96 exact page/revision/keyword-count comparisons,
+no incomplete scoped markers or errors. FR median two-keyword argument
+search 375.481 -> 2.710 ms; one keyword 373.850 -> 13.574 ms; author
+372.885 -> 9.597 ms; cloud 380.170 -> 17.148 ms. EN two-keyword search
+124.737 -> 2.426 ms. Broad unfiltered results remain comparable.
+
+The candidate renderer exposes explicit native-advanced, native-keywords
+and native-cloud modes without changing the existing SMW-backed modes.
+The current requester and anonymous read checks remain mandatory, and an
+incomplete scoped marker observation is an explicit error, not an empty
+result. Shared parser caching is disabled on these candidate paths pending
+the production permission/freshness review. No new cache or table.
+The unlisted MetadataResults special page repeats the complete literal
+criteria for each 250-result window, bounds offsets, and disables client
+caching. Pagination is live rather than a stored snapshot; an edit can
+change subsequent windows. Result links retain the hover-map contract.
+Related links keep the existing Page Forms routes and literal keyword
+prefixes. English search forms are not created by this candidate.
+
+The SVG cloud uses the same family of independent d3-cloud placement
+algorithms, Impact font with fallback, Tableau10 colours, historical
+dimensions and logarithmic weights. It deliberately counts all matching
+pages instead of the legacy 50-page sample, keeps the 1,000-tag cap, and
+uses a responsive viewport. The accessible HTML disclosure always
+contains all retained tags even when some do not fit the graphic or
+JavaScript is disabled. Upstream d3-cloud v1.2.7 and d3-dispatch v3.0.1
+are vendored as small ResourceLoader modules with the upstream licence
+texts and blob identities; only CommonJS import/export adapters are
+changed in the upstream sources. There is no dependency on SRF or the
+full D3 bundle in the candidate paths. Pixel parity is not asserted:
+placement is randomized as it was before, and the sample is broader.
+
+The existing FR/EN metadata integration tests now exercise actual parser
+output without SMW/SRF, exact links, incomplete-scope rejection and
+250/251-result HTML. The disposable HTTP browser fixture exercises the
+ResourceLoader SVG, fallback links with/without JavaScript, and the new
+special page. These are candidate tests; production forms/templates and
+semantic writes remain unchanged until the coordinated migration.
