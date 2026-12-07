@@ -147,3 +147,21 @@ The currently assumed direct category membership, exact byte matching,
 binary result ordering and scan cost still need comparison against
 actual configured SMW and production MariaDB. No SRF replacement or
 form migration is activated by this commit.
+
+
+## Native presentation model
+
+The validated 9cd30440 full-stack artifact (run 47832208831, artifact
+16066080092) contains the actual previous HTML in search-template-parity.json.
+The independent presentation model preserves 250-result windows, uses the
+MediaWiki category collation for result grouping, and implements the
+historical SRF 6.0.2 dimensions, logarithmic font sizing and 1,000 most
+frequent tag cap. Reference source: SemanticResultFormats production commit
+7c91f61d3cf54fa377de74f69fdb59e03ad52774, formats/tagcloud/TagCloud.php,
+getTagSizes/getParamDefinitions. Equal-frequency ties at the cap are
+explicitly deterministic; compare real ordering before activation. The
+legacy random SVG layout uses the independent d3-cloud algorithm, not a
+semantic query requirement. The native renderer still needs that visual
+layout (including an accessible link fallback) and a native further-results
+route; neither a new endpoint nor a production parser switch is introduced
+by this commit. No pixel-equivalence claim.

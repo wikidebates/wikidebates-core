@@ -161,3 +161,28 @@ $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced' ) ), 'Hidden source excluded even from broad SQL search' );
 echo "OK: native shadow search, coverage and keyword counts ($language, " . $db->getType() . ")\n";
+
+
+// Native presentation model, no SMW/SRF. Use MediaWiki's own collation.
+$collation = $services->getCollationFactory()->getCategoryCollation();
+$window = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchPresentation::resultWindow(
+	$advanced['pages'], $collation );
+same( 2, $window['total'], 'Native presentation count' );
+same( [ 'WD facet alpha', 'WD facet gamma' ],
+	array_column( array_merge( ...array_column( $window['groups'], 'pages' ) ), 'title' ),
+	'Native grouped result window keeps the known result titles' );
+same( null, $window['next'], 'No further-results link for a short result list' );
+$synthetic = [];
+for ( $i = 251; $i >= 1; $i-- ) {
+	$synthetic[] = [ 'id' => $i, 'title' => sprintf( 'WD result %03d', $i ), 'revision' => $i ];
+}
+$first = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchPresentation::resultWindow( $synthetic, $collation );
+$second = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchPresentation::resultWindow( $synthetic, $collation, 250 );
+same( [ 251, 250, null ], [ $first['total'], $first['next'], $first['previous'] ], 'First 250-result window' );
+same( [ 251, null, 0 ], [ $second['total'], $second['next'], $second['previous'] ], 'Final one-result window' );
+same( [ 'WD result 251' ],
+	array_column( array_merge( ...array_column( $second['groups'], 'pages' ) ), 'title' ), 'No skipped or repeated result' );
+$cloud = \MediaWiki\Extension\Wikidebates\Search\MetadataSearchPresentation::cloud( $related['keywords'] );
+same( [ 'wd-one' => 150.0, 'wd-shared' => 200.0, 'wd-two' => 150.0 ],
+	array_map( 'floatval', array_column( $cloud['tags'], 'size', 'keyword' ) ), 'Native keyword sizes from actual indexed page counts' );
+echo "OK: native result windows and keyword weights without SMW/SRF ($language)\n";
