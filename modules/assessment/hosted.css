@@ -1,11 +1,15 @@
-.wk-assessment-hosted { overflow-wrap: anywhere; }
-.wk-assessment-hosted fieldset { border: 0; padding: 0; margin: 1.5em 0 1em; min-width: 0; }
-.wk-assessment-hosted legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
+.wk-assessment-hosted .wk-assessment-banner,
+.wk-assessment-hosted .wk-assessment-evaluation,
+.wk-assessment-hosted .wk-assessment-summary { overflow-wrap: anywhere; }
+.wk-assessment-hosted .wk-assessment-evaluation fieldset { border: 0; padding: 0; margin: 1.5em 0 1em; min-width: 0; }
+.wk-assessment-hosted .wk-assessment-evaluation legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
 .wk-assessment-hosted .wk-assessment-choices,
 .wk-assessment-hosted .wde-assessment-actions { display: flex; flex-wrap: wrap; gap: .5em; }
 /* Let MediaWiki's CdxButton own typography, padding, colors, focus and
    disabled states. Only constrain wrapping inside the reading panel. */
-.wk-assessment-hosted .cdx-button,
+.wk-assessment-hosted .wk-assessment-choice,
+.wk-assessment-hosted .wde-assessment-actions > .cdx-button,
+.wk-assessment-hosted .wk-assessment-review-link,
 .wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 /* Preserve the native palette. The upstream light hover tokens can fall
    below 4.5:1; use the corresponding native active tokens for hover. */
@@ -23,7 +27,10 @@
 #wk-reading-mode .wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"]:focus-visible {
     outline: 2px solid currentColor; outline-offset: 2px;
 }
-.wk-assessment-hosted [hidden] { display: none !important; }
+.wk-assessment-hosted .wk-assessment-evaluation[hidden],
+.wk-assessment-hosted .wk-assessment-evaluation [hidden],
+.wk-assessment-hosted .wde-assessment-actions[hidden],
+.wk-assessment-hosted .wde-assessment-actions > [hidden] { display: none !important; }
 .wk-assessment-hosted .wk-assessment-banner {
     font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
     --wd-icon-size: 24px; --wd-arg-icon-size: 24px;
@@ -38,7 +45,7 @@
 .wk-assessment-hosted:has(.wk-assessment-fragment[aria-busy="true"]) > .wde-assessment-actions {
     visibility: hidden;
 }
-.wk-assessment-hosted h3.wk-icon-argument {
+.wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument {
     --wd-arg-icon-size: 19px;
     padding-inline-start: calc(19px + .5em);
 }
@@ -66,7 +73,7 @@
 .wk-assessment-hosted .wk-assessment-result--con::before { background: #d92343; }
 /* Keep numeric meters for assistive technology; the pie and its textual
    percentages already present the same information visually. */
-.wk-assessment-hosted meter { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.wk-assessment-hosted .wk-assessment-summary > meter { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .wk-assessment-hosted .wk-assessment-detail-list { padding-inline-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-detail-row { border-bottom: 1px solid var(--border-color-subtle,#eaecf0); padding-block: .5em; }
 .wk-assessment-hosted .wk-assessment-detail-points { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-block-start: .25em; font-weight: bold; }

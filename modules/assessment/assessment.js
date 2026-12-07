@@ -101,7 +101,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
     }
     function render(focus=false){
-        view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
+        view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
         const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
@@ -221,7 +221,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
-        view='summary';reviewing=false;body.replaceChildren();actions.replaceChildren();updateProgress();
+        view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
         if(hosted)setHostedHeading(m.summary,null,focus);
         if(hosted){

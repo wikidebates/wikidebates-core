@@ -334,6 +334,13 @@ h2.wk-icon-before {
 	outline-offset: -2px;
 }
 
+/* Focusable reading titles use the same keyboard indication in both modes. */
+.wk-reading-h1__title:focus-visible,
+.wk-reading-full-title:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 3px;
+}
+
 /* The reading region receives programmatic focus, not a control focus ring. */
 #wk-reading-content:focus {
 	outline: none;

@@ -1184,3 +1184,32 @@ test( 'hosted activity shares the full mobile title, fade, side and exit gesture
 		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
 	}
 } );
+
+// A questionnaire must not restyle the native argument nested in its panel.
+test( 'hosted assessment CSS leaves native argument content styled by the reader', async ( t ) => {
+	const { page, open, settle } = await fixture( t );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+	await open( 'Argument' );
+	const html = '<div id="native-probe"><h3 class="wk-icon-argument">Title</h3><details><summary>Details</summary>Text</details><label>Label</label><meter min="0" max="10" value="5"></meter><fieldset><legend>Legend</legend><button class="cdx-button">Button</button></fieldset></div>';
+	const styles = () => page.evaluate( () => {
+		const props = [ 'display', 'position', 'fontWeight', 'fontSize', 'marginBlockStart', 'paddingInlineStart', 'overflowWrap', 'whiteSpace', 'maxWidth', 'clipPath' ];
+		return Array.from( document.querySelectorAll( '#native-probe, #native-probe *' ), node => {
+			const css = getComputedStyle( node );
+			return props.map( prop => css[ prop ] );
+		} );
+	} );
+	await page.evaluate( html => { document.getElementById( 'wk-reading-content' ).insertAdjacentHTML( 'beforeend', html ); }, html );
+	const ordinary = await styles();
+	await page.evaluate( html => {
+		Wikidebates.wkCloseReadingMode();
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const panel = document.createElement( 'section' );
+			panel.className = 'wde-activity wde-assessment wk-assessment-hosted';
+			panel.innerHTML = '<div><div class="wk-assessment-fragment">' + html + '</div></div>';
+			content.appendChild( panel );
+		} } );
+	}, html );
+	await settle();
+	assert.deepEqual( await styles(), ordinary );
+} );
