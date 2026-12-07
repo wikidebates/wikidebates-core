@@ -46,24 +46,64 @@ def load(path):
 	return json.loads(path.read_text(encoding="utf-8"))
 
 
+def reviewed_inputs(args, root, mw, state_dir, plan):
+	# A reviewed pass must use the official deployed code, not an
+	# arbitrary experimental checkout or a newly created campaign.
+	if root != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
+		raise RuntimeError("Reviewed maintenance must use the deployed Wikidebates checkout")
+	keys = {"language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256",
+		"producer_runtime_sha256", "maintenance_runtime_sha256", "review_sha256"}
+	schema_keys = {"wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"}
+	reviews = {}
+	for language in ("en", "fr"):
+		path = getattr(args, language + "_review").expanduser().absolute()
+		if path.parent.resolve(strict=True) != path.parent or path.parent.stat().st_uid != os.getuid() or \
+			stat.S_IMODE(path.parent.stat().st_mode) != 0o700 or path.is_symlink() or not path.is_file() or \
+			path.stat().st_uid != os.getuid() or path.stat().st_size > 16384:
+			raise RuntimeError("Expected private canonical review descriptor")
+		review = load(path)
+		state = load(state_dir / (language + ".json"))
+		if not isinstance(review, dict) or set(review) != keys or not isinstance(state, dict) or \
+			review["language"] != language or review["campaign_id"] != plan["tokens"][language] or \
+			review["database_sha256"] != plan["databases"][language] or \
+			not re.fullmatch(r"[0-9a-f]{32}", str(review["campaign_id"])) or \
+			any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
+				for key in keys - {"language", "campaign_id", "schema_sha256"}) or \
+			not isinstance(review["schema_sha256"], dict) or set(review["schema_sha256"]) != schema_keys or \
+			any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+				for value in review["schema_sha256"].values()):
+			raise RuntimeError("Invalid reviewed maintenance descriptor for " + language)
+		if state.get("migration") != "verified-refresh-v1" or state.get("scan_complete") is not True or \
+			type(state.get("after")) is not int or type(state.get("through")) is not int or \
+			not 0 <= state["after"] <= state["through"] or \
+			any(state.get(key) != review[key] for key in
+				("language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256")) or \
+			state.get("runtime_sha256") != review["producer_runtime_sha256"]:
+			raise RuntimeError("Review does not match completed migration for " + language)
+		reviews[language] = (path, review)
+	return reviews
+
+
 def main():
 	os.umask(0o077)
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--assess-seconds", type=int)
 	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
+	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
+		parser.add_argument("--" + language + "-review", type=Path)
 		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
@@ -76,6 +116,15 @@ def main():
 		"reconcile": "reconcile-experiment", "maintain": "maintain-experiment", "rollback": "rollback-experiment"
 	}[args.mode]:
 		parser.error("Explicit confirmation required")
+	if args.mode == "maintain-reviewed":
+		if args.reviewed_checkpoint_seconds is None or not 0 <= args.reviewed_checkpoint_seconds <= 3600 or \
+			not args.fr_review or not args.en_review or args.confirm != (
+				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else "maintain-reviewed-graph") or \
+			(args.reviewed_checkpoint_seconds == 0 and any(getattr(args, name) is not None
+				for name in ("repair_rounds", "renew_limit", "renew_before"))):
+			parser.error("Reviewed maintenance requires both private reviews, bounded seconds and explicit confirmation; zero revokes only")
+	elif args.reviewed_checkpoint_seconds is not None or args.fr_review or args.en_review:
+		parser.error("Reviewed options require maintain-reviewed mode")
 	for language in ("fr", "en"):
 		raw = getattr(args, "refresh_" + language)
 		if raw is not None and (args.mode != "reconcile" or
@@ -88,8 +137,8 @@ def main():
 			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
 	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 1209600)):
 		value = getattr(args, name)
-		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
-			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")
+		if value is not None and (args.mode not in ("maintain", "maintain-reviewed") or not minimum <= value <= maximum):
+			parser.error("--" + name.replace("_", "-") + " requires maintenance mode and a bounded value")
 	if args.experimental_checkpoint_seconds is not None and (args.mode != "maintain" or
 		not 0 <= args.experimental_checkpoint_seconds <= 3600 or
 		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
@@ -144,14 +193,20 @@ def launch(args, php, mw, root, state_dir):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
 			"databases": None}
 		save(plan_path, plan)
+	reviews = {}
+	if args.mode == "maintain-reviewed":
+		if not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(languages) or \
+			not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(languages):
+			raise RuntimeError("Original bilingual installation plan required")
+		reviews = reviewed_inputs(args, root, mw, state_dir, plan)
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
-	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode == "maintain" else state_dir
+	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
 
@@ -189,6 +244,14 @@ def launch(args, php, mw, root, state_dir):
 		elif mode == "maintain":
 			command.extend(["--confirm", "maintain-experiment", "--state", str(state_dir / (language + ".json"))])
 			for name in ("repair_rounds", "renew_limit", "renew_before", "experimental_checkpoint_seconds"):
+				value = getattr(args, name)
+				if value is not None:
+					command.extend(["--" + name.replace("_", "-"), str(value)])
+		elif mode == "maintain-reviewed":
+			command.extend(["--confirm", args.confirm, "--state", str(state_dir / (language + ".json")),
+				"--reviewed-maintenance-file", str(reviews[language][0]),
+				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
+			for name in ("repair_rounds", "renew_limit", "renew_before"):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
@@ -232,7 +295,7 @@ def launch(args, php, mw, root, state_dir):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -240,7 +303,8 @@ def launch(args, php, mw, root, state_dir):
 		return last
 
 	try:
-		preflight_mode = "status" if args.mode == "rollback" else "preflight"
+		preflight_mode = "status" if args.mode == "rollback" or (
+			args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds == 0) else "preflight"
 		databases = {}
 		for language in languages:
 			result = invoke(language, preflight_mode)
@@ -248,30 +312,33 @@ def launch(args, php, mw, root, state_dir):
 			summary["wikis"][language] = {"preflight": True}
 			if preflight_mode == "preflight" and result.get("ready") is not True:
 				raise RuntimeError("Preflight not ready")
+			if args.mode == "maintain-reviewed" and (result.get("database_sha256") != reviews[language][1]["database_sha256"] or
+				(preflight_mode == "preflight" and result.get("runtime_sha256") != reviews[language][1]["maintenance_runtime_sha256"])):
+				raise RuntimeError("Reviewed installation/runtime preflight differs for " + language)
 		if databases["fr"] == databases["en"]:
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
 		blocked = False
-		if args.mode in ("run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 			for language in languages:
 				try:
 					result = invoke(language, args.mode, databases[language])
 				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-					if args.mode not in ("maintain", "assess", "transition"):
+					if args.mode not in ("maintain", "maintain-reviewed", "assess", "transition"):
 						raise
-					summary["wikis"][language][{"maintain": "maintenance_status", "assess": "assessment_status",
+					summary["wikis"][language][{"maintain": "maintenance_status", "maintain-reviewed": "maintenance_status", "assess": "assessment_status",
 						"transition": "transition_status"}[args.mode]] = "stopped"
 					summary["wikis"][language]["error_class"] = type(error).__name__
 					blocked = True
 					continue
 				summary["wikis"][language][args.mode] = True
-				if args.mode == "maintain":
+				if args.mode in ("maintain", "maintain-reviewed"):
 					status = result.get("status")
 					if status not in ("idle", "processed", "pending", "blocked"):
 						raise RuntimeError("Unexpected maintenance status")
@@ -282,6 +349,13 @@ def launch(args, php, mw, root, state_dir):
 							raise RuntimeError("Unexpected experimental checkpoint status")
 						summary["wikis"][language]["experimental_checkpoint_status"] = seal["status"]
 						blocked |= seal["status"] == "blocked"
+					if args.mode == "maintain-reviewed":
+						seal = result.get("reviewed_maintenance_checkpoint")
+						allowed = ("absent", "revoked") if args.reviewed_checkpoint_seconds == 0 else ("checkpoint-written", "blocked")
+						if not isinstance(seal, dict) or seal.get("status") not in allowed:
+							raise RuntimeError("Unexpected reviewed maintenance checkpoint status")
+						summary["wikis"][language]["reviewed_maintenance_checkpoint_status"] = seal["status"]
+						blocked |= seal["status"] == "blocked" or status not in ("idle", "processed")
 					blocked |= status == "blocked"
 				if args.mode == "transition":
 					status = result.get("status")
@@ -325,7 +399,7 @@ def launch(args, php, mw, root, state_dir):
 					output.write(file, file.name)
 		print("REPORT=" + str(archive), flush=True)
 		print("PRIVATE_LOGS=" + str(reports), flush=True)
-		if args.mode == "maintain":
+		if args.mode in ("maintain", "maintain-reviewed"):
 			# Retain a bounded history in this dedicated private directory only.
 			# Never delete campaign state, or historical migration reports.
 			runs = sorted(path for path in reports_root.iterdir() if

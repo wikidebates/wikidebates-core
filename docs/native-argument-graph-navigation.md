@@ -383,7 +383,7 @@ Use one reviewed pass per wiki, with `--mode maintain-reviewed`,
 and `--reviewed-checkpoint-seconds` (1-3600), plus the existing
 language, campaign-id, expected-database and state arguments. The
 existing bounded repair-rounds, renew-limit and renew-before options
-remain available. No Python experimental launcher changes are needed.
+remain available. The bilingual launcher now supports the same reviewed mode.
 After a clean pass the existing compact SQL coverage and expiry
 assessment publishes an owned, separately domain-separated seal. Dirty
 or incomplete results fail closed; an owned blocked seal is revoked and
@@ -404,3 +404,33 @@ admission, scheduling/monitoring and the actual no-SMW cutover remain
 separate work. The disposable MariaDB fixture exercises domain
 separation, exact binding/refusal, clean publication, dirty veto,
 verified repair, new epoch and owned revocation.
+
+
+### Periodic bilingual orchestration
+
+Run `maintenance/runArgumentGraphCampaign.py` from the official deployed
+`extensions/Wikidebates` checkout, with the original campaign directory,
+MediaWiki root, PHP 8.4 CLI and exact existing FR/EN selectors. Use
+`--mode maintain-reviewed --confirm maintain-reviewed-graph`,
+`--reviewed-checkpoint-seconds 300` (or another reviewed bounded lifetime)
+and both `--fr-review` and `--en-review` private descriptor paths.
+The launcher refuses a different checkout, campaign, database, saved
+migration or missing review, and checks both initialized runtime
+digests before either positive pass. The PHP command still performs
+all transaction/installation/runtime checks under its own named lock.
+It never uses preflight as publication authority. A failure on one
+wiki returns nonzero and the other pass is still attempted when both
+preflights succeeded. Reports remain private and the existing
+48-pass retention and launcher lock are reused.
+
+The scheduler must run the same pinned deployed command under the
+existing wiki maintenance account, with a bounded process lifetime,
+an interval shorter than the checkpoint lifetime, and monitoring of
+nonzero exit, backlog, expiry and seal freshness. Stop the old private
+producer before starting the reviewed worker; never allow an automatic
+review rewrite after a deployment changes the initialized runtime.
+Measure both pass durations and renewal throughput before choosing a
+production interval. Use explicit revocation (same reviews, zero
+seconds and `--confirm revoke-reviewed-graph`) without repair options;
+this uses status preflight so drift does not prevent revocation.
+No production scheduler is enabled by merging this code.
