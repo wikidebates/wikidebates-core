@@ -27,12 +27,12 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, reconcile, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
-		$this->addOption( 'confirm', 'install-experiment for run; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
+		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
 		$this->addOption( 'refresh-pages', 'Comma-separated known page IDs for explicit targeted reconciliation only', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
 		$this->addOption( 'repair-rounds', 'Maximum targeted repair campaigns per run (default 100)', false, true );
@@ -123,17 +123,18 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'reconcile', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
+			( $mode === 'migrate' && $this->getOption( 'confirm' ) !== 'migrate-experiment' ) ||
 			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
 			( $mode !== 'run' && $this->hasOption( 'restart-scan' ) ) ||
 			( $mode !== 'reconcile' && $this->hasOption( 'refresh-pages' ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'reconcile' ], true ) );
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile' ], true ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -166,7 +167,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$this->reconcileCampaign( $language, $token );
 				return;
 			}
-			$this->runCampaign( $language, $token );
+			$this->runCampaign( $language, $token, $mode === 'migrate' );
 		} catch ( Throwable $error ) {
 			$failed = true;
 			$this->emit( 'stopped', [ 'error_class' => get_class( $error ),
@@ -191,7 +192,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		return $runtime;
 	}
 
-	private function runCampaign( string $language, string $token ): void {
+	private function runCampaign( string $language, string $token, bool $migration = false ): void {
 		$db = GraphStore::database();
 		$pause = $this->number( 'pause-ms', 50, 0, 1000 );
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
@@ -204,6 +205,12 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $previous['database_sha256'] ?? null ) !== $status['database_sha256'] || !$status['tables'] ) ) {
 			throw new RuntimeException( 'State belongs to a different or removed installation' );
 		}
+		if ( $migration && ( !$previous || !$status['tables'] ) ) {
+			throw new RuntimeException( 'Migration requires the original completed installed campaign; no DDL allowed' );
+		}
+		if ( !$migration && isset( $previous['migration'] ) && !$this->hasOption( 'restart-scan' ) ) {
+			throw new RuntimeException( 'Use migrate to resume a verified refresh' );
+		}
 		$installed = $status['tables'] ? $this->installation->verifyInstalled() : $this->installation->install();
 		$this->emit( 'installed', $installed );
 		$binding = [
@@ -211,6 +218,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 			'capture_sha256' => $installed['capture']['metadata_sha256'],
 			'schema_sha256' => $installed['schema_sha256'], 'runtime_sha256' => $runtime['runtime_sha256'],
 		];
+		if ( $migration ) {
+			$next = GraphInventory::migrationState( $previous, $binding, GraphInventory::upperBound( $db, true ) );
+			$this->commit();
+			if ( $next !== $previous ) {
+				$this->saveState( $next );
+			}
+			$previous = $next;
+		}
 		if ( $previous !== null && $this->hasOption( 'restart-scan' ) ) {
 			// A changed private checkout requires a full rescan, never a
 			// resumed cursor. The installation/schema identity must still match.
@@ -241,6 +256,25 @@ class RunArgumentGraphCampaign extends Maintenance {
 					break;
 				}
 				$writes = [];
+				if ( $migration ) {
+					$verified = $excluded = 0;
+					foreach ( array_chunk( $ids, 10 ) as $chunk ) {
+						$report = $this->refreshChunk( $chunk, $language );
+						foreach ( $report['writes'] as $kind => $number ) {
+							$writes[$kind] = ( $writes[$kind] ?? 0 ) + $number;
+						}
+						$verified += $report['sources'];
+						$excluded += $report['excluded'];
+						$state['after'] = end( $chunk );
+					}
+					$this->saveState( $state );
+					$this->emit( 'migration-progress', [ 'after' => $state['after'], 'through' => $state['through'],
+						'writes' => $writes, 'verified_sources' => $verified, 'excluded_sources' => $excluded ] );
+					if ( $pause ) {
+						usleep( $pause * 1000 );
+					}
+					continue;
+				}
 				foreach ( $ids as $id ) {
 					// Observe and commit the read snapshot before acquiring
 					// writer locks. Retry only a concurrently changed source.
@@ -282,6 +316,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->saveState( $state );
 		}
 		$this->emit( 'rebuild-complete', [ 'after' => $state['after'], 'through' => $state['through'] ] );
+		if ( $migration ) {
+			$this->reconcileCampaign( $language, $token, true );
+			return;
+		}
 		for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
 			$this->drain( $rounds );
 			$observed = $this->installation->verifyInstalled();
@@ -312,11 +350,61 @@ class RunArgumentGraphCampaign extends Maintenance {
 	}
 
 	/**
+	 * Refresh one bounded chunk. All projections are built outside writer
+	 * locks; the exact SQL state, literal witness and traced input bytes
+	 * are checked once before commit, using those same observations.
+	 */
+	private function refreshChunk( array $ids, string $language ): array {
+		$db = GraphStore::database();
+		for ( $attempt = 0; $attempt < 3; $attempt++ ) {
+			$this->installation->assertLock();
+			$this->commit();
+			$prepared = [];
+			foreach ( $ids as $id ) {
+				$source = GraphStore::preparePage( $id, false, true, true );
+				if ( !GraphStore::actionable( $source ) ) {
+					$this->commit();
+					if ( in_array( $source['status'], [ 'changed-observation', 'source-changed-or-redirect' ], true ) ) {
+						continue 2;
+					}
+					$this->emit( 'migration-source-unavailable', [
+						'source_id' => $id, 'status' => $source['status'],
+						'parser_limit_issues' => $source['parser_limit_issues'] ?? [],
+					] );
+					throw new RuntimeException( 'Unresolved refresh source ' . $id . ': ' . $source['status'] );
+				}
+				$prepared[] = $source;
+			}
+			$this->commit();
+			$this->installation->assertLock();
+			$this->commit();
+			try {
+				$report = $db->doAtomicSection( __METHOD__, static function () use ( $prepared, $language ): array {
+					$writes = [];
+					foreach ( $prepared as $source ) {
+						$result = GraphStore::applyPrepared( $source );
+						if ( !in_array( $result, [ 'staged', 'unchanged-edges', 'excluded-cleared' ], true ) ) {
+							throw new GraphRefreshRetry( 'Concurrent refresh source ' . $source['id'] );
+						}
+						$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
+					}
+					return GraphStoredAudit::verifyPrepared( $prepared, $language ) + [ 'writes' => $writes ];
+				}, IDatabase::ATOMIC_CANCELABLE );
+				$this->commit();
+				return $report;
+			} catch ( GraphRefreshRetry $e ) {
+				$this->commit();
+			}
+		}
+		throw new RuntimeException( 'Concurrent refresh chunk did not stabilize: ' . implode( ',', $ids ) );
+	}
+
+	/**
 	 * Catch up an existing completed reconstruction without repeating its
 	 * inventory scan or issuing any checkpoint. A changed runtime is observed
 	 * but does not silently rebind the reconstruction state.
 	 */
-	private function reconcileCampaign( string $language, string $token ): void {
+	private function reconcileCampaign( string $language, string $token, bool $migration = false ): void {
 		$db = GraphStore::database();
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
 		$runtime = $this->runtimePreflight( $language );
@@ -331,6 +419,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
 			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
+		}
+		if ( $migration && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+			( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
+			throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
 		}
 		$this->emit( 'reconciliation-start', [
 			'runtime_matches_reconstruction' => $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
@@ -354,7 +446,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->emit( 'refresh-requested', $result );
 		}
 		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
-			$this->drain( $rounds );
+			$this->drain( $rounds, $migration );
 			$observed = $this->installation->verifyInstalled();
 			if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||
 				$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
@@ -430,8 +522,11 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$gaps = $report['structural_gaps'];
 			$blocked = $evidenceFailures || $report['unresolved_sample'] || $gaps['source_gap'] !== null ||
 				$gaps['obsolete_state'] !== null || $gaps['orphan_edge'] !== null;
-			$this->emit( 'reconciled', [
-				'status' => $blocked ? 'experimental-reconciliation-blocked' : 'experimental-reconciliation-observed',
+			$this->emit( $migration ? 'migrated' : 'reconciled', [
+				'status' => $migration ?
+					( $blocked ? 'experimental-migration-blocked' : 'experimental-migration-observed' ) :
+					( $blocked ? 'experimental-reconciliation-blocked' : 'experimental-reconciliation-observed' ),
+				'verified_refresh' => $migration,
 				'full_validation_performed' => false,
 				'epoch' => $epoch,
 				'unresolved_sample_count' => count( $report['unresolved_sample'] ),
@@ -443,14 +538,20 @@ class RunArgumentGraphCampaign extends Maintenance {
 		throw new RuntimeException( 'Concurrent changes prevented a short clean reconciliation boundary' );
 	}
 
-	private function drain( int $rounds ): void {
+	private function drain( int $rounds, bool $verify = false ): void {
 		for ( $i = 1; $i <= $rounds; $i++ ) {
 			$this->installation->assertLock();
 			$this->commit();
-			$result = GraphRepairBatch::runCampaign( 100, 25, false, 4000, null, true );
+			$result = GraphRepairBatch::runCampaign( 100, $verify ? 10 : 25, false, 4000, null, true, $verify );
 			$this->emit( 'repair', [ 'round' => $i ] + $result );
 			if ( $result['status'] === 'empty' ) {
 				return;
+			}
+			if ( $verify && ( $result['status'] === 'superseded-epoch' ||
+				( $result['status'] === 'unavailable-source' &&
+					in_array( $result['reason'] ?? 'changed-observation',
+						[ 'changed-observation', 'source-changed-or-redirect' ], true ) ) ) ) {
+				continue;
 			}
 			if ( !in_array( $result['status'], [ 'reconciled-candidates', 'superseded-token' ], true ) ) {
 				throw new RuntimeException( 'Repair stopped without clearing unresolved journal: ' . $result['status'] );
@@ -458,6 +559,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 		throw new RuntimeException( 'Repair budget exhausted; journal retained for resume' );
 	}
+}
+
+/** Roll back only a concurrently changed refresh chunk before retry. */
+final class GraphRefreshRetry extends RuntimeException {
 }
 
 $maintClass = RunArgumentGraphCampaign::class;

@@ -99,3 +99,23 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	}
 }
 echo "OK: FR/EN typed occurrences, empty vs unavailable, bounded redirects, compact traces and SQLite schema\n";
+
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
+
+$binding = [ 'campaign_id' => str_repeat( 'a', 32 ), 'language' => 'fr',
+	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+	'schema_sha256' => [ 'table' => str_repeat( 'd', 64 ) ], 'runtime_sha256' => str_repeat( 'e', 64 ) ];
+$old = array_replace( $binding, [ 'runtime_sha256' => str_repeat( 'f', 64 ) ] ) +
+	[ 'through' => 100, 'after' => 100, 'scan_complete' => true ];
+$migration = GraphInventory::migrationState( $old, $binding, 120 );
+same( 0, $migration['after'], 'Explicit new runtime begins a new verified pass' );
+same( 120, $migration['through'], 'New inventory bound' );
+same( $old['runtime_sha256'], $migration['previous_runtime_sha256'], 'Previous binding retained' );
+$migration['after'] = 40;
+same( $migration, GraphInventory::migrationState( $migration, $binding, 130 ), 'Resume exact bound verified pass' );
+rejects( static fn () => GraphInventory::migrationState( $migration,
+	array_replace( $binding, [ 'runtime_sha256' => str_repeat( '1', 64 ) ] ), 130 ), 'Changed runtime cannot adopt unfinished cursor' );
+rejects( static fn () => GraphInventory::migrationState( $old,
+	array_replace( $binding, [ 'database_sha256' => str_repeat( '2', 64 ) ] ), 130 ), 'Wrong database cannot adopt migration' );
+echo "OK: explicit migration binding, resume and wrong-runtime/database refusal\n";

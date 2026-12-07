@@ -47,7 +47,7 @@ final class GraphStoredAudit {
 
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
-		bool $fresh = false, bool $storage = false ): array {
+		bool $fresh = false, bool $storage = false, ?array $prepared = null ): array {
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -55,6 +55,10 @@ final class GraphStoredAudit {
 			if ( !is_int( $id ) || $id < 1 ) {
 				throw new \InvalidArgumentException( 'Invalid source ID' );
 			}
+		}
+		if ( $prepared !== null && ( !$fresh || !$storage ||
+			array_diff( $ids, array_keys( $prepared ) ) ) ) {
+			throw new \InvalidArgumentException( 'Prepared observations require complete fresh/storage evidence' );
 		}
 		$db = GraphStore::database();
 		$states = $edges = $titles = $issues = $sources = $dependencies = $targets = $ends = $hops = [];
@@ -271,7 +275,11 @@ final class GraphStoredAudit {
 				// inventory audit. Unlike checking listed observations,
 				// this can expose missing dependencies and false no-calls.
 				// It is not independent of revision/blob/template caches.
-				$inspection = GraphCandidate::inspect( $titles[$key], false, true, $storage );
+				// A dedicated refresh already parsed this exact revision before
+				// taking writer locks. Reuse its traced observation, never parse
+				// a second time inside the write transaction.
+				$inspection = $prepared === null ?
+					GraphCandidate::inspect( $titles[$key], false, true, $storage ) : $prepared[$id];
 				$candidate = $inspection['candidate'] ?? null;
 				if ( !$candidate instanceof GraphCandidate || ( $inspection['origin'] ?? null ) !== 'private-projection' ) {
 					$status = 'unavailable';
@@ -416,6 +424,57 @@ final class GraphStoredAudit {
 			'storage' => $storageCounts,
 			'template_witnessed_sources' => $templateWitnessed, 'template_fetches' => $templateFetches,
 		];
+	}
+
+	/**
+	 * Independent post-write comparison of a bounded freshly parsed batch.
+	 * The caller owns an atomic write transaction and must roll it back if
+	 * this throws. No second parse, checkpoint or claim of global coverage.
+	 */
+	public static function verifyPrepared( array $sources, string $language ): array {
+		$db = GraphStore::database();
+		if ( !$db->trxLevel() || !$sources || count( $sources ) > 10 ) {
+			throw new \InvalidArgumentException( 'Expected a bounded prepared batch in a write transaction' );
+		}
+		$prepared = [];
+		$excluded = [];
+		foreach ( $sources as $source ) {
+			$id = $source['id'];
+			$candidate = $source['candidate'];
+			if ( $candidate instanceof GraphCandidate ) {
+				if ( $source['origin'] !== 'private-projection' ||
+					( $source['template_evidence']['status'] ?? null ) !== 'agrees' ||
+					$candidate->language !== $language || $candidate->identity['pageId'] !== $id ) {
+					throw new \RuntimeException( 'Missing traced refresh evidence for source ' . $id );
+				}
+				$prepared[$id] = $source;
+			} elseif ( in_array( $source['status'], [ 'missing-source', 'outside-main', 'redirect-source' ], true ) ) {
+				$excluded[] = $id;
+			} else {
+				throw new \RuntimeException( 'Unverified refresh exclusion for source ' . $id );
+			}
+		}
+		if ( $excluded ) {
+			foreach ( [ [ GraphStore::PAGES, 'wagp_page' ], [ GraphStore::EDGES, 'wage_parent' ] ] as [ $table, $field ] ) {
+				if ( $db->newSelectQueryBuilder()->select( $field )->from( $table )
+					->where( [ $field => $excluded ] )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false ) {
+					throw new \RuntimeException( 'Excluded refresh source retained graph rows' );
+				}
+			}
+		}
+		if ( !$prepared ) {
+			return [ 'sources' => 0, 'excluded' => count( $excluded ), 'edges' => 0,
+				'literal' => [], 'storage' => [], 'coverage_certified' => false ];
+		}
+		$report = self::inspectBatch( array_keys( $prepared ), $language, MWTimestamp::time(), true, true, true, $prepared );
+		if ( $report['status'] !== 'observations-match' ||
+			( $report['fresh']['matching-candidate'] ?? 0 ) !== count( $prepared ) ||
+			( $report['template_witnessed_sources'] ?? 0 ) !== count( $prepared ) ||
+			array_diff_key( $report['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] ) ) {
+			throw new \RuntimeException( 'Prepared refresh comparison failed for sources ' .
+				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $report['issues'] ?? [] ) );
+		}
+		return $report + [ 'excluded' => count( $excluded ), 'coverage_certified' => false ];
 	}
 
 	private static function hasPending( IDatabase $db ): bool {

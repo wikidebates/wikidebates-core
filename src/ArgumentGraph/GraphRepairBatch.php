@@ -96,10 +96,11 @@ final class GraphRepairBatch {
 		] + $counts;
 	}
 
-	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false ): array {
+	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false,
+		bool $verify = false ): array {
 		$prepared = [];
 		foreach ( $ids as $id ) {
-			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate );
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify );
 			if ( !GraphStore::actionable( $source ) ) {
 				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
 					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
@@ -274,10 +275,10 @@ final class GraphRepairBatch {
 		return true;
 	}
 
-	private function applyChunk( bool $final, ?array $renewal = null ): array {
+	private function applyChunk( bool $final, ?array $renewal = null, bool $verify = false ): array {
 		$db = GraphStore::database();
 		try {
-			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal ): array {
+			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal, $verify ): array {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
 					throw new GraphRepairAbort( 'superseded-epoch' );
 				}
@@ -308,6 +309,8 @@ final class GraphRepairBatch {
 					}
 					$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
 				}
+				$verified = $verify ? GraphStoredAudit::verifyPrepared( $this->prepared,
+					MediaWikiServices::getInstance()->getContentLanguage()->getCode() ) : null;
 				// Independently check the newly written rows and the actual
 				// model definitions before acknowledging the observed tokens.
 				// No parse or whole-wiki validation occurs under these locks.
@@ -371,7 +374,8 @@ final class GraphRepairBatch {
 					// Never adopt a competing worker's epoch after commit.
 					'epoch' => $epoch,
 					'coverage_certified' => false,
-				] + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
+				] + ( $verified === null ? [] : [ 'verified' => $verified['sources'],
+					'verified_exclusions' => $verified['excluded'] ] ) + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
 					'valid_until' => in_array( $renewalStatus, [ 'carried-forward', 'retained-pending' ], true ) ?
 						$until : null ] );
 			}, IDatabase::ATOMIC_CANCELABLE );
@@ -395,8 +399,11 @@ final class GraphRepairBatch {
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
-		bool $forcePrivate = false ): array {
+		bool $forcePrivate = false, bool $verify = false ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
+		if ( $verify && ( !$forcePrivate || $chunkSize > 10 ) ) {
+			throw new \InvalidArgumentException( 'Verified repair requires bounded private projections' );
+		}
 		if ( $maxChunks < 1 || $maxChunks > 10000 ) {
 			throw new \InvalidArgumentException( 'Invalid campaign chunk budget' );
 		}
@@ -429,20 +436,25 @@ final class GraphRepairBatch {
 				$commit();
 				return [ 'status' => $status ] + $counts;
 			}
-			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing, $forcePrivate );
+			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing, $forcePrivate, $verify );
 			$commit();
 			if ( $source['status'] !== 'prepared' ) {
 				return $source + $counts;
 			}
 			$final = $offset + count( $source['prepared'] ) === $total;
 			$chunk = new self( $epoch, $changes, $source['prepared'] );
-			$result = $chunk->applyChunk( $final );
+			$result = $chunk->applyChunk( $final, null, $verify );
 			$commit();
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return [ 'status' => $result['status'] ] + $counts;
 			}
 			$epoch = $result['epoch'];
 			$counts['processed_sources'] += $result['sources'];
+			if ( $verify ) {
+				foreach ( [ 'verified', 'verified_exclusions' ] as $key ) {
+					$counts[$key] = ( $counts[$key] ?? 0 ) + $result[$key];
+				}
+			}
 			$counts['committed_chunks']++;
 			$counts['acknowledged'] = $result['acknowledged'];
 			foreach ( $result['writes'] as $kind => $number ) {

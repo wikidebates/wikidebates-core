@@ -115,6 +115,40 @@ $clean = static function () use ( $run ): array {
 	same( false, $result['coverage_certified'], 'Clean audit must not certify coverage' );
 	return $result;
 };
+// Simulate the installed v2 format, then refresh with exactly one
+// traced v3 parse per source. Keep all existing ordered edges intact.
+$db->update( GraphStore::PAGES, [ 'wagp_format' => 'wikidebates-argument-map-v2' ],
+	[ 'wagp_page' => [ $childId, $parentId, $plainRevision->getPageId() ] ], __METHOD__ );
+$commit();
+$prepared = [];
+foreach ( [ $childId, $parentId, $plainRevision->getPageId(), $aliasRevision->getPageId() ] as $id ) {
+	$prepared[] = GraphStore::preparePage( $id, false, true, true );
+}
+$commit();
+$verified = $db->doAtomicSection( __METHOD__, static function () use ( $prepared, $language ): array {
+	foreach ( $prepared as $source ) {
+		same( $source['candidate'] ? 'unchanged-edges' : 'excluded-cleared',
+			GraphStore::applyPrepared( $source ), 'Refresh retains existing ordered edges' );
+	}
+	return GraphStoredAudit::verifyPrepared( $prepared, $language );
+}, IDatabase::ATOMIC_CANCELABLE );
+same( 3, $verified['sources'], 'Three actual v3 states independently checked' );
+same( 1, $verified['excluded'], 'Redirect remains outside source inventory' );
+same( 3, $verified['fresh']['matching-candidate'], 'Prepared parses reused without repeating them' );
+same( 3, $verified['template_witnessed_sources'], 'Actual template fetches witnessed' );
+same( 2, $verified['literal']['agrees'], 'All argumentative sources independently witnessed' );
+same( false, $verified['coverage_certified'], 'One verified refresh does not certify coverage' );
+$commit();
+$bad = $prepared;
+unset( $bad[0]['template_evidence'] );
+try {
+	$db->doAtomicSection( __METHOD__, static fn () => GraphStoredAudit::verifyPrepared( $bad, $language ),
+		IDatabase::ATOMIC_CANCELABLE );
+	throw new RuntimeException( 'Missing refresh evidence was accepted' );
+} catch ( RuntimeException $e ) {
+	check( str_contains( $e->getMessage(), 'Missing traced refresh evidence' ), 'Refuse untraced observation' );
+}
+$commit();
 $initial = $clean();
 same( 3, $initial['sources'], 'Every staged argument and plain page examined' );
 same( 3, $initial['edges'], 'Direct, redirect and red-link occurrences checked' );

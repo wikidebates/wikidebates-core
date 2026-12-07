@@ -151,7 +151,8 @@ final class GraphStore {
 	 * Prepare a candidate before acquiring graph writer locks. Used by the
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
-	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false ): array {
+	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false,
+		bool $traceTemplates = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -171,7 +172,7 @@ final class GraphStore {
 		$origin = 'none';
 		if ( $status === 'inspect' ) {
 			$inspection = GraphCandidate::inspect(
-				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate );
+				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;
@@ -182,6 +183,7 @@ final class GraphStore {
 			}
 		}
 		return [ 'id' => $id, 'status' => $status, 'origin' => $origin, 'candidate' => $candidate ] +
+			( $traceTemplates && $candidate ? [ 'template_evidence' => $inspection['template_evidence'] ] : [] ) +
 			( $status === 'parser-limit' ? [ 'parser_limit_issues' => $inspection['parser_limit_issues'] ] : [] );
 	}
 

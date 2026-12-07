@@ -2673,3 +2673,35 @@ as v3: the format and runtime contracts must be validated on the
 current deployment before any reader activation. Reuse the installed
 tables and ordinary journal; a version transition must refresh and
 verify the existing rows, not reinstall the schema.
+
+
+### Verified single-pass migration of the existing installation
+
+Use the original campaign directory and selectors with
+`--mode migrate --confirm migrate-experiment`. No table or trigger DDL is
+performed. The existing completed scan must belong to the same owned
+database, capture and schema. An explicit runtime transition atomically
+starts a new cursor, retaining the previous runtime digest; an interrupted
+verified scan resumes only with the same current binding. EN is the canary:
+FR is not started if EN stops or reports a blocker.
+
+The v2-to-v3 transition does not just relabel old states. Each bounded
+chunk of up to ten sources is freshly projected once with traced template
+fetches, outside writer locks. The existing GraphStore write preserves
+identical ordered edges. Before the chunk commits, the existing independent
+stored audit checks source/target identities, redirect hops, literal
+occurrences, SQL row bytes, and observed source/template storage, reusing
+the prepared projection rather than parsing a second time. Unknown positive
+literal evidence, unverified input storage and hidden sources stop the
+chunk; no cursor is advanced for rejected work. Physical exclusions use
+the existing locked deletion check and must leave no source rows.
+
+Ordinary dirty tokens remain pending until the existing repair campaign has
+verified its affected sources and acknowledged the exact tokens. The final
+short reconciliation reports gaps and unresolved relations. The command
+does not repeat two full fresh validation passes after migration. A
+successful result is `experimental-migration-observed`, not a first
+checkpoint: completeness of mutation capture, no-call evidence, and
+compatibility with the actual web runtime remain separate obligations.
+The migration is also not a scheduler; automatic renewal and reader
+activation must be explicitly implemented and tested afterwards.
