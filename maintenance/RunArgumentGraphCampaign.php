@@ -1,6 +1,9 @@
 <?php
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
+use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -24,12 +27,12 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, reconcile, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
-		$this->addOption( 'confirm', 'install-experiment for run; rollback-experiment for rollback', false, true );
+		$this->addOption( 'confirm', 'install-experiment for run; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
 		$this->addOption( 'repair-rounds', 'Maximum targeted repair campaigns per run (default 100)', false, true );
 		$this->addOption( 'pause-ms', 'Pause after committed batches of 50 IDs (default 50)', false, true );
@@ -119,14 +122,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'reconcile', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
+			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
+			( $mode !== 'run' && $this->hasOption( 'restart-scan' ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run' ], true ) );
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'reconcile' ], true ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -155,6 +160,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 				return;
 			}
 			$this->stateFile();
+			if ( $mode === 'reconcile' ) {
+				$this->reconcileCampaign( $language, $token );
+				return;
+			}
 			$this->runCampaign( $language, $token );
 		} catch ( Throwable $error ) {
 			$failed = true;
@@ -298,6 +307,100 @@ class RunArgumentGraphCampaign extends Maintenance {
 			}
 		}
 		throw new RuntimeException( 'Concurrent changes prevented a clean validation boundary; resume or rollback' );
+	}
+
+	/**
+	 * Catch up an existing completed reconstruction without repeating its
+	 * inventory scan or issuing any checkpoint. A changed runtime is observed
+	 * but does not silently rebind the reconstruction state.
+	 */
+	private function reconcileCampaign( string $language, string $token ): void {
+		$db = GraphStore::database();
+		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
+		$runtime = $this->runtimePreflight( $language );
+		if ( !is_file( $this->statePath ) ) {
+			throw new RuntimeException( 'Completed reconstruction state required for reconciliation' );
+		}
+		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
+		$installed = $this->installation->verifyInstalled();
+		if ( !is_array( $state ) || ( $state['scan_complete'] ?? false ) !== true ||
+			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
+			( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
+			( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
+			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
+			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
+		}
+		$this->emit( 'reconciliation-start', [
+			'runtime_matches_reconstruction' => $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
+			'previous_scan_complete' => true,
+			'metadata_sha256' => $installed['capture']['metadata_sha256'],
+		] );
+		for ( $attempt = 1; $attempt <= 3; $attempt++ ) {
+			$this->drain( $rounds );
+			$observed = $this->installation->verifyInstalled();
+			if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||
+				$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
+				throw new RuntimeException( 'Installation metadata changed during reconciliation' );
+			}
+			// Only the short existing clean-epoch boundary is used. Do not
+			// parse, repair or inspect the whole corpus under these locks.
+			$epoch = GraphChangeJournal::epoch( $db );
+			$this->commit();
+			$boundaryStart = hrtime( true );
+			$report = $db->doAtomicSection( __METHOD__, static function () use ( $db, $epoch, $language ): array {
+				$boundary = GraphChangeJournal::lockCleanEpoch( $db, $epoch );
+				if ( $boundary !== 'locked' ) {
+					return [ 'boundary' => $boundary, 'epoch' => $epoch ];
+				}
+				$gaps = GraphCoverage::inspect( $db, $language, time() );
+				return [
+					'boundary' => $boundary, 'epoch' => $epoch,
+					'structural_gaps' => $gaps,
+					'sources' => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::PAGES )
+						->caller( __METHOD__ )->fetchField(),
+					'edges' => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::EDGES )
+						->caller( __METHOD__ )->fetchField(),
+				] + GraphCoverage::unresolvedEdges( $db );
+			}, IDatabase::ATOMIC_CANCELABLE );
+			$this->commit();
+			$this->emit( 'reconciliation-boundary', [ 'attempt' => $attempt,
+				'boundary_ms' => round( ( hrtime( true ) - $boundaryStart ) / 1e6, 3 ),
+			] + $report );
+			if ( $report['boundary'] !== 'locked' ) {
+				if ( !in_array( $report['boundary'], [ 'pending', 'superseded-epoch' ], true ) ) {
+					throw new RuntimeException( 'Reconciliation boundary unavailable: ' . $report['boundary'] );
+				}
+				continue;
+			}
+			// Independently re-observe only the unresolved sources. Even if
+			// they have no valid terminal, retain the actual relation.
+			$ids = array_values( array_unique( array_column( $report['unresolved_sample'], 'source_id' ) ) );
+			foreach ( [ 'source_gap', 'obsolete_state', 'orphan_edge' ] as $kind ) {
+				$id = $report['structural_gaps'][$kind];
+				if ( $id !== null && !in_array( $id, $ids, true ) ) {
+					$ids[] = $id;
+				}
+			}
+			foreach ( $ids as $id ) {
+				$this->installation->assertLock();
+				$this->commit();
+				$evidence = GraphStoredAudit::inspectBatch( [ $id ], $language, time(), true, true, true );
+				$this->commit();
+				$this->emit( 'reconciliation-source', [ 'source_id' => $id ] + $evidence );
+			}
+			$gaps = $report['structural_gaps'];
+			$blocked = $report['unresolved_sample'] || $gaps['source_gap'] !== null ||
+				$gaps['obsolete_state'] !== null || $gaps['orphan_edge'] !== null;
+			$this->emit( 'reconciled', [
+				'status' => $blocked ? 'experimental-reconciliation-blocked' : 'experimental-reconciliation-observed',
+				'full_validation_performed' => false,
+				'epoch' => $epoch,
+				'unresolved_sample_count' => count( $report['unresolved_sample'] ),
+				'structural_gaps' => $gaps,
+			] );
+			return;
+		}
+		throw new RuntimeException( 'Concurrent changes prevented a short clean reconciliation boundary' );
 	}
 
 	private function drain( int $rounds ): void {

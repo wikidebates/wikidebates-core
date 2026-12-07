@@ -2609,3 +2609,29 @@ uses the same directory and selectors. After a successful rollback use
 a new campaign directory for any new installation. The existing
 single-wiki CLI remains available for emergency independent rollback.
 No reader, checkpoint, SMW property, config parameter or PR #310 change.
+
+
+### Repair-only recovery after a completed reconstruction
+
+Use the same private campaign directory and selectors with the explicit
+`--mode reconcile --confirm reconcile-experiment` launcher mode. Both
+completed FR/EN scan states, original database fingerprints, ownership,
+schema and capture definitions must match. This does not reinstall
+anything, reset cursors or repeat a full validation. It drains the
+existing dirty journal with fresh targeted projections, retries only
+the short locked boundary if new ordinary tokens arrive, reports
+structural gaps and bounded unresolved relation occurrences by numeric
+ID, then independently re-observes those affected sources outside the
+lock. Unknown target kinds remain unresolved rather than becoming
+negative edges. A blocked report is archived and the launcher exits
+nonzero after both wikis have been processed. The runtime binding is
+not silently changed. The previous scan is not a new certification:
+even a clean short boundary cannot replace full independent literal,
+fresh and storage evidence, and no checkpoint or reader is enabled.
+
+This recovery mode specifically addresses the 2026-12-07 campaign:
+the EN full audit matched; the FR full audits completed but the dirty
+journal filled during both long passes. The short reconciliation
+should identify remaining target/structural blockers before any
+additional full validation, not attempt to infer completeness from
+aggregate old reports.

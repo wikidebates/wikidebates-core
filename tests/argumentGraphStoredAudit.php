@@ -14,6 +14,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInputEvidence;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
@@ -518,9 +519,19 @@ $unverified = $save( $parent, '{{' . $config['argumentTemplate'] . '|justificati
 	$plain->getPrefixedText() . '⟬Unknown kind⟬⟭}}' );
 $stage( $parentId );
 $expectIssue( $parentId, 'unresolved-target-kind' );
+$unresolvedRows = GraphCoverage::unresolvedEdges( $db );
+same( [ [
+	'source_id' => $parentId, 'role' => RelationRows::JUSTIFICATION, 'position' => 1,
+	'target_id' => $plainRevision->getPageId(), 'target_revision' => $plainRevision->getId(),
+	'resolution' => 'unverified',
+] ], $unresolvedRows['unresolved_sample'], 'Exact unresolved source/occurrence/target diagnostics' );
+same( false, $unresolvedRows['unresolved_sample_truncated'], 'Small sample not truncated' );
+$commit();
 $save( $parent, $parentSource );
 $stage( $parentId );
 $clean();
+same( [], GraphCoverage::unresolvedEdges( $db )['unresolved_sample'], 'Restored graph retains no unresolved diagnostics' );
+$commit();
 
 $identity = [ 'namespace' => NS_MAIN, 'title' => $parent->getDBkey(), 'page' => $parentId ];
 $record = static function () use ( $db, $identity, $commit ): void {

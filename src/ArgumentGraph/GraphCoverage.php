@@ -73,6 +73,33 @@ final class GraphCoverage {
 		return $value === false ? null : (int)$value;
 	}
 
+	/** Bounded numeric diagnostics of unresolved relation occurrences; no titles or text. */
+	public static function unresolvedEdges( IDatabase $db ): array {
+		$unresolved = [];
+		$rows = $db->newSelectQueryBuilder()->select( [
+			'wage_parent', 'wage_type', 'wage_position', 'wage_target_page',
+			'wage_target_revision', 'wage_resolution',
+		] )->from( GraphStore::EDGES )
+			->where( "(wage_target_title IS NOT NULL OR wage_resolution <> 'invalid') " .
+				"AND wage_resolution NOT IN ('argument','wrong-kind','missing','broken-redirect')" )
+			->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->limit( 101 )
+			->caller( __METHOD__ )->fetchResultSet();
+		foreach ( $rows as $row ) {
+			$unresolved[] = [
+				'source_id' => (int)$row->wage_parent,
+				'role' => (int)$row->wage_type,
+				'position' => (int)$row->wage_position,
+				'target_id' => $row->wage_target_page === null ? null : (int)$row->wage_target_page,
+				'target_revision' => $row->wage_target_revision === null ? null : (int)$row->wage_target_revision,
+				'resolution' => $row->wage_resolution,
+			];
+		}
+		return [
+			'unresolved_sample' => array_slice( $unresolved, 0, 100 ),
+			'unresolved_sample_truncated' => count( $unresolved ) > 100,
+		];
+	}
+
 	/** For audit/benchmark only; three statements, not an atomic publication seal. */
 	public static function inspect( IDatabase $db, string $language, int $now ): array {
 		return [

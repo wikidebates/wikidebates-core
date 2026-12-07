@@ -25,14 +25,14 @@ if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
 database = ('a' if language == 'en' else 'b') * 64
 if os.environ.get('FAKE_SAME') == '1':
 	database = 'a' * 64
-if mode in ('run', 'rollback'):
+if mode in ('run', 'reconcile', 'rollback'):
 	assert option('--expected-database') == database
-	assert option('--confirm') == ('install-experiment' if mode == 'run' else 'rollback-experiment')
+	assert option('--confirm') == {{'run':'install-experiment','reconcile':'reconcile-experiment','rollback':'rollback-experiment'}}[mode]
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','reconcile':'reconciled','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
-	ready=True,status='experimental-observations-match')
+	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else 'experimental-observations-match')
 print(json.dumps(event))
 """
 with tempfile.TemporaryDirectory() as temporary:
@@ -73,9 +73,14 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "run", "--confirm", "install-experiment")
 	assert calls() == ["en preflight", "fr preflight", "en run", "fr run"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
+		extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 5
+	assert len(list(directory.glob("report-*.zip"))) == 7
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

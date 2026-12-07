@@ -51,7 +51,7 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "reconcile", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
@@ -60,8 +60,8 @@ def main():
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
-	if args.mode in ("run", "rollback") and args.confirm != {
-		"run": "install-experiment", "rollback": "rollback-experiment"
+	if args.mode in ("run", "reconcile", "rollback") and args.confirm != {
+		"run": "install-experiment", "reconcile": "reconcile-experiment", "rollback": "rollback-experiment"
 	}[args.mode]:
 		parser.error("Explicit confirmation required")
 	if args.restart_scan and args.mode != "run":
@@ -99,8 +99,8 @@ def launch(args, php, mw, root, state_dir):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode == "rollback":
-		raise RuntimeError("Original campaign.json is required for bilingual rollback")
+	elif args.mode in ("reconcile", "rollback"):
+		raise RuntimeError("Original campaign.json is required for reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
 			"databases": None}
@@ -126,6 +126,8 @@ def launch(args, php, mw, root, state_dir):
 			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
 			if args.restart_scan:
 				command.append("--restart-scan")
+		elif mode == "reconcile":
+			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
 		elif mode == "rollback":
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None
@@ -155,7 +157,7 @@ def launch(args, php, mw, root, state_dir):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "reconcile": "reconciled", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -175,17 +177,24 @@ def launch(args, php, mw, root, state_dir):
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode == "rollback" and plan["databases"] is None:
+		if args.mode in ("reconcile", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
-		if args.mode in ("run", "rollback"):
+		blocked = False
+		if args.mode in ("run", "reconcile", "rollback"):
 			for language in languages:
-				invoke(language, args.mode, databases[language])
+				result = invoke(language, args.mode, databases[language])
 				summary["wikis"][language][args.mode] = True
-		summary["status"] = "complete"
-		return 0
+				if args.mode == "reconcile":
+					status = result.get("status")
+					if status not in ("experimental-reconciliation-observed", "experimental-reconciliation-blocked"):
+						raise RuntimeError("Unexpected reconciliation status")
+					summary["wikis"][language]["reconciliation_status"] = status
+					blocked |= status == "experimental-reconciliation-blocked"
+		summary["status"] = "blocked" if blocked else "complete"
+		return 1 if blocked else 0
 	except BaseException as error:
 		summary["status"] = "stopped"
 		summary["error_class"] = type(error).__name__
