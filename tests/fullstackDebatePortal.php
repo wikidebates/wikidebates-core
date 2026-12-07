@@ -256,10 +256,12 @@ same( [], $links( $render( $completeFilter . '|topic=missing' ) ), 'Native empty
 // The intentionally divergent store annotation is visible only to the audit.
 fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag . $annotation( $topicB ) );
 fsFlush();
+$store->clear();
 same( [], $links( $render( $completeFilter . '|topic=' . $topicB ) ), 'Complete native portal ignores obsolete semantic topic annotations' );
 check( !$audit()['parity'], 'Audit still observes the legacy disagreement' );
 fsSave( 'WD Audit Alpha', $nativeSource( $topicA ) . $tag );
 fsFlush();
+$store->clear();
 
 
 $topicFilters = [ 'section' => $auditCategory ];
