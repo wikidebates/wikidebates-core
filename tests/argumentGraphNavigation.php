@@ -2,6 +2,7 @@
 
 require __DIR__ . '/bootstrap.php';
 require dirname( __DIR__ ) . '/debatephp/tests/argument_context.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphTransitionProbe.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
@@ -45,6 +46,23 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	];
 	$navigation = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		[ 'Debate A⟭' . $title, 'Debate B⟭Parent A⟭' . $title ], [ 'Debate A', 'Debate B' ] );
+	$probeContext = new LegacyNavigationFixture( $case, $rows );
+	$probe = new ArgumentGraphLegacyNavigationProbe( $probeContext, static fn ( array $query, string $origin ): array =>
+		[ 'result' => $probeContext->readSemantic( $query, $origin ), 'cached' => false, 'truncated' => false ] );
+	$observed = $probe->observe( $title, $lang );
+	same( 'observed', $observed['status'], 'Legacy probe uses actual parent selection methods' );
+	same( 'exact', ArgumentGraphTransitionProbe::compare( $navigation, $observed['navigation'] )['status'],
+		'Diagnostic matches known bilingual navigation' );
+	same( [], $probeContext->effects['set'], 'Diagnostic never calls semantic writes' );
+	$reordered = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
+		array_reverse( $navigation->breadcrumbChains ), array_reverse( $navigation->breadcrumbDebates ) );
+	same( 'order-only', ArgumentGraphTransitionProbe::compare( $navigation, $reordered )['status'],
+		'Ordering difference is not a membership difference' );
+	same( 'different', ArgumentGraphTransitionProbe::compare( $navigation,
+		new ParentNavigation( [], [], [], [], [], [] ) )['status'], 'Missing parents are not equal' );
+	$truncated = new ArgumentGraphLegacyNavigationProbe( $probeContext, static fn ( array $query, string $origin ): array =>
+		[ 'result' => $probeContext->readSemantic( $query, $origin ), 'cached' => true, 'truncated' => true ] );
+	same( 'legacy-truncated', $truncated->observe( $title, $lang )['status'], 'Truncated SMW result is not parity evidence' );
 	$legacy = new LegacyNavigationFixture( $case, $rows );
 	$expected = ( new ArgumentRenderer( $legacy ) )->render();
 	$native = new NativeNavigationFixture( $case, $rows, $navigation );

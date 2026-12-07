@@ -52,10 +52,11 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "assess", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--assess-seconds", type=int)
+	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
@@ -93,6 +94,8 @@ def main():
 		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 			for name in ("repair_rounds", "renew_limit", "renew_before")))):
 		parser.error("--experimental-checkpoint-seconds requires maintain mode, 0–3600; zero revokes only")
+	if args.sample_per_kind is not None and (args.mode != "transition" or not 1 <= args.sample_per_kind <= 30):
+		parser.error("--sample-per-kind requires transition mode and 1-30")
 	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
 		parser.error("--assess-seconds requires assess mode and 1–3600 seconds")
 	if args.verified_repair and args.mode != "reconcile":
@@ -132,7 +135,7 @@ def launch(args, php, mw, root, state_dir):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "maintain", "assess", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
@@ -180,6 +183,10 @@ def launch(args, php, mw, root, state_dir):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
+		elif mode == "transition":
+			command.extend(["--state", str(state_dir / (language + ".json"))])
+			if args.sample_per_kind is not None:
+				command.extend(["--sample-per-kind", str(args.sample_per_kind)])
 		elif mode == "assess":
 			command.extend(["--state", str(state_dir / (language + ".json"))])
 			if args.assess_seconds is not None:
@@ -213,7 +220,7 @@ def launch(args, php, mw, root, state_dir):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "assess": "assessed", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -233,20 +240,21 @@ def launch(args, php, mw, root, state_dir):
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode in ("migrate", "reconcile", "maintain", "assess", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
 		blocked = False
-		if args.mode in ("run", "migrate", "reconcile", "maintain", "assess", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
 			for language in languages:
 				try:
 					result = invoke(language, args.mode, databases[language])
 				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-					if args.mode not in ("maintain", "assess"):
+					if args.mode not in ("maintain", "assess", "transition"):
 						raise
-					summary["wikis"][language]["maintenance_status" if args.mode == "maintain" else "assessment_status"] = "stopped"
+					summary["wikis"][language][{"maintain": "maintenance_status", "assess": "assessment_status",
+						"transition": "transition_status"}[args.mode]] = "stopped"
 					summary["wikis"][language]["error_class"] = type(error).__name__
 					blocked = True
 					continue
@@ -263,6 +271,13 @@ def launch(args, php, mw, root, state_dir):
 						summary["wikis"][language]["experimental_checkpoint_status"] = seal["status"]
 						blocked |= seal["status"] == "blocked"
 					blocked |= status == "blocked"
+				if args.mode == "transition":
+					status = result.get("status")
+					if status not in ("sample-observed", "sample-discrepancies", "blocked") or \
+						result.get("runtime_rebound") is not False or result.get("checkpoint_written") is not False:
+						raise RuntimeError("Unexpected transition diagnostic")
+					summary["wikis"][language]["transition_status"] = status
+					blocked |= status != "sample-observed"
 				if args.mode == "assess":
 					status = result.get("status")
 					if status not in ("observed-clean", "blocked") or result.get("checkpoint_written") is not False:

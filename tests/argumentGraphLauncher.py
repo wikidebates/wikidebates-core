@@ -28,6 +28,10 @@ if os.environ.get('FAKE_SAME') == '1':
 if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
 	assert option('--expected-database') == database
 	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'transition':
+	assert option('--expected-database') == database
+	assert option('--sample-per-kind') == '8'
+	assert '--confirm' not in sys.argv
 if mode == 'assess':
 	assert option('--expected-database') == database
 	assert option('--assess-seconds') == '120'
@@ -58,7 +62,7 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','assess':'assessed','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'maintain':
@@ -68,6 +72,10 @@ if mode == 'maintain':
 			('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
 if mode == 'assess':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
+	event['checkpoint_written'] = False
+if mode == 'transition':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'sample-observed'
+	event['runtime_rebound'] = False
 	event['checkpoint_written'] = False
 print(json.dumps(event))
 """
@@ -199,9 +207,19 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *assess, extra={"FAKE_FAILURE":"en assess"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "status", "--sample-per-kind", "8", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--sample-per-kind", "31", ok=False)
+	assert calls() == []
+	transition = ("--mode", "transition", "--sample-per-kind", "8")
+	invoke(directory, *transition)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	invoke(directory, *transition, extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 15
+	assert len(list(directory.glob("report-*.zip"))) == 17
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

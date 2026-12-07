@@ -120,3 +120,24 @@ foreign checkpoint refusal and idempotent revocation. The bilingual
 launcher checks option validation, forwarding and blocked results.
 This branch incorporates current main and the foundation; the validated
 maintenance-only foundation remains available for the old runtime.
+
+
+### Read-only transition and SMW comparison
+
+The bilingual launcher mode `transition` uses the existing completed
+migration and owned unsealed installation, but deliberately does not
+require the candidate runtime hash to match the old one. It verifies
+that installation metadata is unchanged, samples up to 10 sources per
+kind (1–30 configurable), and checks fresh private projection, literal
+evidence and storage evidence using the existing auditor. For sampled
+arguments it invokes the actual legacy renderer's parent/breadcrumb
+selection methods against SMW, without rendering the article or writing
+its semantic data. It compares all six ordered lists, separating
+membership differences, ordering-only changes, query errors and
+truncation. Timings are diagnostic (SMW may return cached results);
+no page titles or raw query errors are exported. Source mutations or
+repair epochs observed during the sample invalidate it. Other parser
+hooks and SMW may use their normal caches during these private reads.
+No state cursor, graph row, checkpoint, deployment or reader activation
+is changed. A clean sample is not a proof of universal runtime
+equivalence; never automatically rebind the migration on that basis.
