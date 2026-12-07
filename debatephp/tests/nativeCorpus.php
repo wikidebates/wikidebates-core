@@ -6,7 +6,7 @@
  */
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
 
-$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference']);
+$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
 if ($root === false) {
 	throw new InvalidArgumentException('Unknown source checkout');
@@ -128,11 +128,19 @@ function nativeCorpus(): array {
 }
 
 /** Test-only restoration of the single historical topic in known standalone fixtures. */
-function frozenTopicEffects( array $effects, array $case, string $language ): array {
+function frozenTopicEffects( array $effects, array $case, string $language, bool $allowFormer = false ): array {
 	$retired = [ 'Sujet de débat' => true, 'Debate topic' => true ];
 	foreach ( $effects['set'] as &$properties ) {
-		if ( array_intersect_key( $properties, $retired ) !== [] ) {
-			throw new LogicException( 'Renderer emits retired semantic topic' );
+		$present = array_intersect_key( $properties, $retired );
+		if ( $present !== [] ) {
+			$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+			// Only the separate adjacent base may still contain this exact
+			// historical annotation. Never accept it in the current renderer.
+			if ( !$allowFormer || $case['module'] !== 'Debate' ||
+				( $case['args']['topic'] ?? null ) !== 'Sujet' || $present !== [ $former => 'Sujet' ] ) {
+				throw new LogicException( 'Renderer emits unexpected retired semantic topic' );
+			}
+			continue;
 		}
 		if ( $case['module'] !== 'Debate' || !isset( $case['args']['topic'] ) ) {
 			continue;
@@ -279,6 +287,10 @@ $retiredMapNames = array_fill_keys([
 	'Pro list', 'Con list', 'Justification list', 'Objection list'
 ], true);
 $retirementReference = isset($options['retirement-reference']);
+$adjacentReference = isset($options['adjacent-reference']);
+if ( $adjacentReference && !$retirementReference ) {
+	throw new InvalidArgumentException( 'Adjacent reference requires a separate historical checkout' );
+}
 if ($retirementReference && $root === realpath(dirname(__DIR__, 2))) {
 	throw new InvalidArgumentException('Retirement projection is only permitted for a separate historical checkout');
 }
@@ -302,9 +314,11 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
-				if ( $root === realpath( dirname( __DIR__, 2 ) ) ) {
+				if ( $adjacentReference || $root === realpath( dirname( __DIR__, 2 ) ) ) {
+					// The adjacent base already retired sections, so compare
+					// both sides using the same frozen comparison convention.
 					$result = frozenSectionEffects( $result, $case, $language );
-					$result = frozenTopicEffects( $result, $case, $language );
+					$result = frozenTopicEffects( $result, $case, $language, $adjacentReference );
 				}
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}
