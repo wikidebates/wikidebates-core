@@ -2838,3 +2838,23 @@ until a reviewed runtime transition is available. Deterministic path ties
 and complete native parent lists can differ from legacy SMW's ordering
 and 200-result cap; actual bilingual parity and intentional differences
 must be assessed before enabling the provider.
+
+
+### Current checkpoint-bound navigation observation
+
+The optional current reader obtains the MW 1.43 primary autocommit
+connection pool, never the parser's existing RR transaction. It rejects
+any transaction or transaction-round flag on that handle. The existing
+reverse CTE is tied to a single repair epoch and expected contract.
+In bounded indexed batches it verifies all reached node identities
+against current page/revision rows, expiry, format and anonymous read
+permission. A changed subject title or revision, missing or hidden
+ancestor, unavailable graph or incomplete result rejects the entire
+observation. A final same-epoch fence check vetoes edits and repairs
+committed during the multi-statement observation.
+
+The result remains explicitly non-authoritative. The actual web
+provider, complete capture/permission/runtime contract, global minimum
+expiry, controlled first publication and cache contract are still
+required. Do not expose this candidate as a renderer result just because
+the matching test fence and current-node checks succeeded.

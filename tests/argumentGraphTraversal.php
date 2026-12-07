@@ -259,6 +259,10 @@ $commit();
 $publish();
 $assertOpen( 'Matching checkpoint' );
 $proofEpoch = $reach( 23, 10 )['repair_epoch'];
+same( 'candidate', GraphTraversal::walk( $db, 10, 'up', 100000, $contract, $now, false, $proofEpoch )['status'],
+	'Expected epoch binds recursive walk' );
+same( 'unavailable', GraphTraversal::walk( $db, 10, 'up', 100000, $contract, $now, false, $proofEpoch + 1 )['status'],
+	'Old or different epoch cannot bind recursive walk' );
 same( false, $reach( 10, 23 )['reachable'], 'Complete reverse frontier proves disjoint resolved components' );
 same( [ 'down' => 0, 'up' => 1 ], $reach( 10, 23 )['expanded'], 'Isolated reverse endpoint requires one expansion' );
 same( true, $reach( 10, 15 )['reachable'], 'Direct path found' );

@@ -284,9 +284,9 @@ final class GraphTraversal {
 	 * The old optimizer-chosen join is retained only for comparison.
 	 */
 	private static function walkSql( IDatabase $db, int $id, string $direction, int $maxRows,
-		?string $contract, ?int $now, bool $legacyPlan ): string {
+		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null ): string {
 		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
-		$condition = self::readCondition( $db, $contract, $now );
+		$condition = self::readCondition( $db, $contract, $now, $expectedEpoch );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$fields = self::nodeFields( 's' );
@@ -353,12 +353,12 @@ final class GraphTraversal {
 	 */
 	public static function walk( IDatabase $db, int $id, string $direction = 'up',
 		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null,
-		bool $legacyPlan = false ): array {
+		bool $legacyPlan = false, ?int $expectedEpoch = null ): array {
 		self::validate( $id, $direction, $maxRows );
 		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
 			return self::unavailable( 'unsupported-database' );
 		}
-		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan );
+		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch );
 		$rows = $db->query( $sql, __METHOD__ );
 
 		$nodes = $adjacency = $observed = [];

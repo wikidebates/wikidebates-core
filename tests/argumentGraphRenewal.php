@@ -17,6 +17,7 @@ use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -30,6 +31,7 @@ use MediaWiki\Title\Title;
 use MediaWiki\User\User;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
+use Wikimedia\Rdbms\ILoadBalancer;
 
 $services = MediaWikiServices::getInstance();
 $db = GraphStore::database();
@@ -197,9 +199,41 @@ same( [ $parentId ], $walk['direct'][RelationRows::JUSTIFICATION], 'New actual p
 same( false, $walk['authoritative'], 'Even carried-forward test checkpoint is nonauthoritative' );
 $commit();
 
+if ( $db->getType() === 'mysql' ) {
+	$readDb = $services->getDBLoadBalancer()->getConnectionRef(
+		ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+	$current = static fn ( ?string $key = null, ?int $revision = null, ?string $hash = null ): array =>
+		GraphParentNavigation::observeCurrentOnPrimary( $readDb, $childId,
+			$key ?? $childTitle->getDBkey(), $revision ?? $child->getId(), $language, $hash ?? $contract );
+	$observed = $current();
+	same( 'candidate', $observed['status'], 'Current public navigation on separate primary autocommit handle' );
+	same( [ $parentTitle->getPrefixedText() ], $observed['navigation']->justificationParents, 'Actual parent' );
+	same( 2, $observed['current_public_nodes_observed'], 'Every reached node verified against current public rows' );
+	same( false, $observed['authoritative'], 'Fixture checkpoint grants no production authority' );
+	same( 'subject-changed', $current( 'Different_title' )['reason'], 'Renamed subject refused' );
+	same( 'subject-changed', $current( null, $child->getId() + 1 )['reason'], 'Historical subject refused' );
+	same( 'unavailable', $current( null, null, str_repeat( 'f', 64 ) )['status'], 'Wrong contract refused' );
+	$readDb->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	same( 'fresh-primary-required', $current()['reason'], 'Existing read transaction refused' );
+	$readDb->cancelAtomic( __METHOD__ );
+	// Deliberate direct graph-table corruption in this disposable fixture.
+	// An otherwise matching synthetic checkpoint must not mask stale nodes.
+	$db->update( GraphStore::PAGES, [ 'wagp_revision' => $parent->getId() + 1 ],
+		[ 'wagp_page' => $parentId ], __METHOD__ );
+	$commit();
+	same( 'current-state-or-fence-unavailable', $current()['reason'], 'Stale ancestor rejected, not removed' );
+	$db->update( GraphStore::PAGES, [ 'wagp_revision' => $parent->getId() ],
+		[ 'wagp_page' => $parentId ], __METHOD__ );
+	$commit();
+	same( 'candidate', $current()['status'], 'Restored fixture identity observed' );
+}
+
 // Another valid local repair preserves the exact original deadline.
 $save( $parentTitle, '{{Argument|objections={{Objection|page=WD incremental child}}}}' );
 $cold( $parentId );
+if ( $db->getType() === 'mysql' ) {
+	same( 'unavailable', $current()['status'], 'Committed edit vetoes a previously observed parent' );
+}
 $result = $renew();
 same( 'carried-forward', $result['renewal'], 'Repeated local renewal succeeds' );
 same( $expiry, $result['valid_until'], 'Repeated edit cannot extend the original deadline' );
