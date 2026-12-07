@@ -7,6 +7,7 @@ use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
 use MediaWiki\Request\DerivativeRequest;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
@@ -71,7 +72,7 @@ class FragmentService {
 		$request = $context->getRequest();
 		// Same-origin mw.Api AJAX requests may include X-Requested-With; that header
 		// does not indicate personalization. Keep the cookie/session/rights guards.
-		$eligible = $config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
+		$eligible = !GraphNavigationCache::pilotTitle( $title ) && $config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
 			!$request->getSession()->isPersistent() && !$request->getHeader('Cookie') &&
 			!$request->getHeader('Authorization') && !$request->getHeader('Range') && empty($_SERVER['REMOTE_USER']) &&
 			empty($_SERVER['PHP_AUTH_USER']) &&
@@ -218,7 +219,8 @@ class FragmentService {
 	public static function capture($context, string $html, int $expires, int $revision, string $touched, string $generation): void {
 		if ($expires <= time() || $context->getUser()->isRegistered()) { return; }
 		$title = $context->getTitle();
-		if (!$title || !$title->canExist() || $title->isRedirect() || $html === '') { return; }
+		if (!$title || !$title->canExist() || $title->isRedirect() || $html === '' ||
+			GraphNavigationCache::pilotTitle( $title )) { return; }
 		$derived = new DerivativeContext($context);
 		$derived->setRequest(new DerivativeRequest($context->getRequest(), [
 			'action' => 'wikidebatesreading', 'page' => $title->getPrefixedText()]));

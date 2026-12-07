@@ -1,0 +1,317 @@
+# Native argument graph navigation
+
+This document complements [the graph foundation](native-argument-graph.md).
+
+
+### Optional native navigation renderer boundary (separate draft)
+
+`GraphParentNavigation::observe` converts the existing indexed reverse
+CTE into the four direct parent lists and the selected breadcrumb chains
+and debates. It retains the current near-root/deep-root selection rule,
+deduplicates relation occurrences within each role, and uses canonical
+DB-key titles rather than custom relation labels. Its result is always
+a candidate, never authoritative, including when a synthetic fence
+matches or all six lists are empty.
+
+`NativeParentNavigationContext` is an optional renderer capability.
+One complete result can populate the existing per-render ParentRelations
+cache, retaining the current banners, orphan handling, long-chain
+category, bottom navigation, SEO and remaining semantic writes. Null
+falls back to the existing SMW path. No production MediaWikiContext
+implements the capability yet. A production provider must independently
+establish freshness, permissions, cache invalidation and a real
+checkpoint; it cannot unwrap an experimental candidate into a successful
+read. The displayed-title projection and map reader are unchanged.
+
+This separate branch deliberately changes renderer/runtime source bytes.
+Do not run the periodic worker from it against the earlier private
+migration binding. Continue using the maintenance-only #308 revision
+until a reviewed runtime transition is available. Deterministic path ties
+and complete native parent lists can differ from legacy SMW's ordering
+and 200-result cap; actual bilingual parity and intentional differences
+must be assessed before enabling the provider.
+
+
+### Current checkpoint-bound navigation observation
+
+The optional current reader obtains the MW 1.43 primary autocommit
+connection pool, never the parser's existing RR transaction. It rejects
+any transaction or transaction-round flag on that handle. The existing
+reverse CTE is tied to a single repair epoch and expected contract.
+In bounded indexed batches it verifies all reached node identities
+against current page/revision rows, expiry, format and anonymous read
+permission. A changed subject title or revision, missing or hidden
+ancestor, unavailable graph or incomplete result rejects the entire
+observation. A final same-epoch fence check vetoes edits and repairs
+committed during the multi-statement observation.
+
+The result remains explicitly non-authoritative. The actual web
+provider, complete capture/permission/runtime contract, global minimum
+expiry, controlled first publication and cache contract are still
+required. Do not expose this candidate as a renderer result just because
+the matching test fence and current-node checks succeeded.
+
+
+### Bounded cache isolation (not production reader activation)
+
+The checkpoint-bound reader emits a prospective cache stamp with subject
+page ID, canonical DB key, revision, exact repair epoch, expected contract
+and deadline bounded by both the checkpoint and every observed node's
+expiry. It still returns `authoritative:false`. A separate reviewed
+provider must authorize the result before recording any stamp.
+
+`GraphNavigationCache` records this metadata in ParserOutput and caps its
+expiry. An actual MW 1.43 RejectParserCacheValue hook rejects expired,
+wrong-epoch, dirty, malformed or wrong-subject entries. Its query uses a
+fresh primary autocommit handle and current subject visibility. No
+queries are added for ordinary unmarked/non-pilot output. Turning the
+pilot off also rejects any marked output. Unmarked legacy/fallback
+entries for the pilot are refused rather than reused indefinitely.
+No page_touched write, automatic purge or cache-wide invalidation.
+
+The two new settings specify exact main-namespace DB keys (keep the pilot
+small) and the expected reviewed contract. Both default off; neither
+enables native readers. Existing IsFileCacheable gates also veto the
+Vector and Minerva full HTML caches for those titles; the reading API
+bypasses shared fragment and file reads and publication there. Normal
+OutputPage rendering lowers CDN age to zero and disables client caching
+for the pilot. The parser cache remains available with a matching stamp.
+
+Before any actual pilot, the farm must also bypass pre-existing upstream
+HTTP cache entries and the early core If-Modified-Since/304 path for the
+pilot URLs. MW 1.43 checkLastModified ignores the return value of the
+timestamp hook, so this is not solved by that hook or by late OutputPage
+headers. Audit REST/API/transclusion paths and enforce that an authorized
+provider can only render the selected current top-level subject.
+Do not enable the pilot configuration or grant graph read authority yet.
+
+A global repair epoch invalidates all *marked pilot* entries when any
+capture/repair advances it. This conservative policy is suitable for a
+limited experiment, not yet a full-wiki cache performance strategy.
+For general rollout investigate a durable per-descendant navigation
+generation covering both removed and added paths, without feeding
+ordinary cache invalidations back into the capture journal.
+
+
+### Owned experimental checkpoint lifecycle
+
+The navigation draft now has an explicit, optional maintenance setting
+`--experimental-checkpoint-seconds` (1–3600). It derives a distinct
+experimental contract from the exact completed migration binding
+(campaign, language, runtime, database, schema and capture digests).
+It cannot be supplied by an arbitrary command-line hash. The default
+maintenance path remains unsealed and refuses existing checkpoints.
+Every opted-in pass checks the exact installation and initialized
+runtime, performs ordinary verified repairs, repeats the compact
+terminal/coverage/expiry audit, and publishes at the clean epoch.
+A pending or failed pass must not extend the checkpoint. An explicit
+zero revokes only the same owned checkpoint, preserving journal and
+graph rows; ordinary repair options are refused with zero.
+The exceptional cleanup path first rolls back any failed transaction,
+rechecks installation ownership and metadata, then revokes. If the
+installation itself changed, cleanup may refuse and must be investigated;
+the old deadline is still bounded. No production reader may accept
+this experimental contract. Do not schedule it on the existing real
+installation before reviewing and explicitly binding the new runtime.
+
+The MariaDB installation fixture covers first publication, idle renewal,
+dirty-token veto, verified repair and republication, incomplete pass,
+foreign checkpoint refusal and idempotent revocation. The bilingual
+launcher checks option validation, forwarding and blocked results.
+This branch incorporates current main and the foundation; the validated
+maintenance-only foundation remains available for the old runtime.
+
+
+### Read-only transition and SMW comparison
+
+The bilingual launcher mode `transition` uses the existing completed
+migration and owned unsealed installation, but deliberately does not
+require the candidate runtime hash to match the old one. It verifies
+that installation metadata is unchanged, samples up to 10 sources per
+kind (1–30 configurable), and checks fresh private projection, literal
+evidence and storage evidence using the existing auditor. For sampled
+arguments it invokes the actual legacy renderer's parent/breadcrumb
+selection methods against SMW, without rendering the article or writing
+its semantic data. It compares all six ordered lists, separating
+membership differences, ordering-only changes, query errors and
+truncation. Timings are diagnostic (SMW may return cached results);
+no page titles or raw query errors are exported. Source mutations or
+repair epochs observed during the sample invalidate it. Other parser
+hooks and SMW may use their normal caches during these private reads.
+No state cursor, graph row, checkpoint, deployment or reader activation
+is changed. A clean sample is not a proof of universal runtime
+equivalence; never automatically rebind the migration on that basis.
+
+
+### Early conditional HTTP response
+
+Farm draft [#456](https://github.com/wikidebates/wikidebates-mediawiki-farm/pull/456)
+implements the documented `OutputPageCheckLastModified` abort return and
+respects `disableClientCache()` before a 304. The registered graph hook
+uses that veto for the selected pilot titles only and sets no-cache
+headers, without changing `page_touched` or inventing a future timestamp.
+The extension test covers the actual registered hook; the farm test
+covers `OutputPage::checkLastModified()` itself. Both changes are required
+before the pilot. Upstream Cloudflare/server cache bypass remains a
+separate deployment prerequisite, not something the PHP hook proves.
+
+
+### Focused discrepancy evidence
+
+The first real FR/EN transition sample (50 sources, 309 outgoing
+occurrences) had zero projection discrepancies. All 20 direct parent
+memberships matched; FR page IDs 11763 and 15660 had ordering-only
+differences, EN 9424 had a different selected debate and chain.
+Use `transition --focus-fr 11763,15660 --focus-en 9424` (both required
+when focusing; no sample-per-kind). Only the selected argument sources
+are initially audited. When navigation differs, bounded ID-only evidence
+distinguishes public current title resolution, missing staged edges,
+valid staged shortest/longer paths, and an unavailable path. It includes
+the observed root distance and a fresh audit of up to 40 involved public
+sources. No titles or raw SMW values are exported. This is diagnostic
+evidence, not a production permission decision or proof of freshness.
+The maintenance state, index and checkpoint remain unchanged.
+
+
+### Real discrepancy review and first reader wiring (disabled)
+
+The focused bilingual report from 2026-12-07 confirms:
+- FR 11763: same two objection parents, reverse order.
+- FR 15660: same four debate paths, different order.
+- EN 9424: both paths are valid; legacy chooses root 8505 at six
+  edges, while native chooses root 8535 at five. All ten involved
+  source projections match. This is the intended closest-debate rule,
+  not a projection fault. Keep stable native page-ID ordering for
+  equally valid lists and true shortest distance for deep fallback.
+
+The actual MediaWikiContext now implements the optional navigation
+interface. Its first pilot is deliberately limited to exact configured
+main-namespace titles, current anonymous GET page views, the Argument
+template directly expanded from the root frame, and one observed
+argument projection. Historical views, edit/preview/LinksUpdate,
+nested argument frames, repeated invocation and missing/expired/dirty
+or wrong-contract results keep the legacy path. The default does no
+graph query. Successful pilot output is explicitly uncacheable and
+volatile; the earlier cache-stamp work is retained for later reviewed
+shared-cache use.
+
+`WikidebatesNativeGraphNavigationReview` defaults to false. Its exact
+descriptor includes language, campaign ID, original producer runtime,
+database, capture and schema digests, reviewed deployment digest and
+review digest. The reader derives a distinct production-domain hash
+which must match the configured cache contract and live SQL fence.
+This descriptor is an administrator approval input, not a self-certifying
+manifest. NO actual production publisher exists yet, and a campaign's
+experimental checkpoint cannot authorize the reader. A disposable
+fixture exercises the gate with a synthetic reviewed-domain seal.
+
+Before enabling, review the exact producer-to-deployment transition,
+verify the production publication binding and the actual permission
+and SMW coexistence/LinksUpdate behavior, and bypass upstream HTTP
+caches for the pilot. Uncacheable first-pilot output trades cache reuse
+for checking all current ancestor permissions. This changes reader
+runtime bytes; keep the validated private maintenance checkout for the
+existing index until a deliberate transition is approved.
+
+
+### Bounded reviewed-domain publisher (first pilot only)
+
+The descriptor now also includes the exact ordered list `pilot_titles`
+(1–10 canonical main-namespace DB keys). The web reader requires the
+configured title list to equal the approved list. Widening the scope
+changes the v2 production-domain hash and invalidates the old seal.
+
+The dedicated PHP campaign mode `navigation-checkpoint` is separate
+from the experimental bilingual launcher. It requires the original
+private completed state, expected database, campaign ID, an explicit
+private 0600 review descriptor JSON in a canonical 0700 directory, and
+`--navigation-checkpoint-seconds` (1–300 with
+`--confirm publish-navigation-pilot`, or 0 with
+`--confirm revoke-navigation-pilot`). The review file has exactly the
+same fields as the configured descriptor, including the independent
+administrative review digest. It is not created by the CLI.
+
+Publication checks the owned live tables and all 21 capture triggers
+against both saved producer provenance and the review; the initialized
+candidate runtime must match the reviewed deployment digest. The exact
+configured descriptor, contract and title scope must match. It checks
+canonical indexed argument subjects, performs the compact coverage and
+global minimum expiry assessment under the existing clean-epoch
+publication boundary, and repeats the guard. A blocked or failed
+publication attempts exact owned revocation, never acknowledges pending
+tokens, changes the scan cursor, or performs DDL. Expiry is always
+bounded by the shorter of 300 seconds, the requested duration and the
+earliest source deadline.
+
+This is not a continuous maintenance transition. For a first short
+pilot, pause the old private worker, verify a clean current installation,
+perform the separately reviewed deployment and upstream cache bypass,
+publish only from the actual reviewed deployment, and revoke with the
+retained descriptor before restarting the original worker. Zero-second
+revocation does not require the reader to remain configured or the
+deployment runtime to still match, but refuses a foreign installation
+or checkpoint. Expiry alone is not sufficient to resume the old worker
+because it also refuses expired foreign contracts. Do not run this
+mode against production until the deployment, permissions, SMW write
+coexistence and HTTP path have been reviewed. The CLI cannot attest the
+bytes executed by existing PHP-FPM/OPcache processes or CDN behavior.
+No real review descriptor or checkpoint has been issued.
+
+The disposable MariaDB test covers exact binding, wrong runtime and
+scope, production-domain publication, dirty-token refusal, owned
+revocation, resuming the old repair path and post-publication drift.
+
+
+### Isolate legacy semantic persistence during coexistence
+
+The actual native SMW set parser function can arrange deferred semantic
+persistence. An uncached page-view output and a LinksUpdate render-reason
+gate alone are therefore not sufficient to guarantee that native parent
+selection never changes the legacy store. When SMW remains loaded and
+native navigation succeeds, the argument renderer now uses a separate
+legacy-only ParentRelations instance for SMW's property payload. The
+HTML, parent cards, breadcrumbs and SEO continue to use the native
+observation. No additional read or changed payload occurs on disabled or
+fallback paths, and no SMW reads or writes occur when SMW is absent.
+
+This deliberately retains the legacy navigation queries during the first
+coexistence pilot. Do not treat its page-view latency as the final
+SMW-free performance. Once semantic consumers and persistence are retired,
+remove the legacy write path rather than keeping two navigation readers.
+The bilingual fixture compares the complete SMW property payload even
+when native and legacy choose different roots and argument parents.
+
+
+### Combined navigation and edit guard candidate
+
+The combined draft starts at validated #334 commit `36ce7a8`, which
+already incorporates main `715d357` and the complete newer graph
+maintenance implementation. It replays only the cycle-specific changes
+from #324 commit `76a8e16` (the edit guard, attachment/automatic parent
+handling, redirect read proofs, messages, fixtures and CI). It does not
+replace newer graph, metadata, parser or unrelated main code with the
+older integrated branch. The bilingual MariaDB graph/cycle integration
+fixture is included in the existing native graph workflow.
+
+Navigation checkpoint authority is for the bounded current-view reader
+only; it does not authorize an edit. The literal guard remains the sole
+cycle decision and retains its transaction-bound primary observations.
+Its known move, restore, import and low-level unguarded write coverage
+gaps remain explicit. No certified negative SQL save shortcut or global
+cycle guarantee is introduced. Installation, data, configuration,
+original maintenance checkout and migration cursor remain unchanged.
+
+
+### Real coexistence laboratory
+
+The combined candidate adds a separate bilingual MariaDB/SMW 7.4.1
+fixture to the existing isolated map-performance workflow. It loads the
+actual renderer with the reviewed-domain configuration, stages three
+real synthetic sources, and exercises an anonymous page-view through
+MediaWiki's parser. The deliberately SMW-only parent must disappear from
+native HTML, not from the semantic payload. It compares all user SMW
+properties before/after deferred updates, checks the LinksUpdate reason,
+and performs a real subsequent save to verify changed keywords persist
+and the capture journal vetoes the old seal. The fixture seal is synthetic
+and is not evidence that production has been certified. No new runtime
+configuration or production behavior is introduced by this test.

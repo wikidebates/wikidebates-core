@@ -2,6 +2,7 @@
 namespace MediaWiki\Extension\DebatePHP;
 
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationPilot;
 use MediaWiki\Extension\Wikidebates\Seo\PublicationDate;
 use MediaWiki\Json\FormatJson;
 use MediaWiki\MediaWikiServices;
@@ -11,7 +12,7 @@ use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext, NativeParentNavigationContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -31,6 +32,10 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		// Keep the historical parameter-frame identity without reading a wiki module.
 		$this->module = $caller->newChild($nodes, $title);
 		$this->i18n = I18n::bundled(true);
+	}
+	public function readParentNavigation( string $title, string $language ): ?ParentNavigation {
+		return $this->argumentMode ?
+			GraphNavigationPilot::read( $this->parser, $this->caller, $title, $language ) : null;
 	}
 	/** Read a full map through the same shared list reader as the hover API. */
 	public function readArgumentMap(string $page, string $language): string {

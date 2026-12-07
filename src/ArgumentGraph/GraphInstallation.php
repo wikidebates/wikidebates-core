@@ -1,0 +1,273 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Explicit CLI-only MariaDB staging installation. No runtime registration.
+ * DDL commits implicitly: the owner comment identifies our tables even if
+ * the process is interrupted between CREATE and its next PHP instruction.
+ * Never adopt unowned tables or silently replace any trigger.
+ */
+final class GraphInstallation {
+	private const TABLES = [
+		'change' => GraphChangeJournal::TABLE,
+		'page' => GraphStore::PAGES,
+		'edge' => GraphStore::EDGES,
+	];
+	private string $lock;
+	private string $owner;
+
+	public function __construct( private readonly IDatabase $db, string $token ) {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
+			!preg_match( '/\A[0-9a-f]{32}\z/D', $token ) || !$db->getDBname() ) {
+			throw new \InvalidArgumentException( 'Expected CLI, MariaDB and a 32-hex campaign identifier' );
+		}
+		$this->owner = 'wikidebates-graph-experiment:' . $token;
+		$this->lock = 'wd-graph-' . substr( hash( 'sha256', $db->getDBname() ), 0, 48 );
+		foreach ( array_merge( array_values( self::TABLES ), array_column( GraphSqlCapture::expected(), 'table' ) ) as $table ) {
+			if ( $db->tableName( $table, 'raw' ) !== $table ) {
+				throw new \RuntimeException( 'Unsupported table mapping' );
+			}
+		}
+	}
+
+	private function commit(): void {
+		MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	}
+
+	/** Serialize cooperating installers, rebuilders and rollback processes. */
+	public function acquire(): void {
+		$this->commit();
+		if ( !$this->db->lock( $this->lock, __METHOD__, 0 ) ) {
+			throw new \RuntimeException( 'Another graph campaign holds the database lock' );
+		}
+		$this->commit();
+		$this->assertLock();
+		$this->commit();
+	}
+
+	public function assertLock(): void {
+		$row = $this->db->query( 'SELECT IS_USED_LOCK(' . $this->db->addQuotes( $this->lock ) .
+			')=CONNECTION_ID() AS owned', __METHOD__, IDatabase::QUERY_NO_RETRY )->fetchObject();
+		if ( !$row || (int)$row->owned !== 1 ) {
+			throw new \RuntimeException( 'Graph campaign connection lock lost' );
+		}
+	}
+
+	public function release( bool $abort = false ): void {
+		if ( $abort ) {
+			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+		} else {
+			$this->commit();
+		}
+		if ( !$this->db->unlock( $this->lock, __METHOD__ ) ) {
+			throw new \RuntimeException( 'Graph campaign lock release failed' );
+		}
+		$this->commit();
+	}
+
+	/** Fail early rather than hold a DDL metadata lock queue indefinitely. */
+	public function configure(): void {
+		$this->assertLock();
+		$this->commit();
+		$this->db->query( 'SET SESSION lock_wait_timeout=5', __METHOD__ );
+		$this->db->query( 'SET SESSION innodb_lock_wait_timeout=5', __METHOD__ );
+		$this->commit();
+	}
+
+	public function identity(): string {
+		$row = $this->db->query( 'SELECT DATABASE() AS db_name, @@hostname AS host_name,
+			@@server_id AS server_id, VERSION() AS server_version', __METHOD__ )->fetchObject();
+		if ( !$row || $row->db_name !== $this->db->getDBname() ||
+			!str_contains( strtolower( $row->server_version ), 'mariadb' ) ) {
+			throw new \RuntimeException( 'Unexpected selected database or server' );
+		}
+		return hash( 'sha256', serialize( (array)$row ) );
+	}
+
+	private function tableRows(): array {
+		$quoted = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ),
+			array_values( self::TABLES ) ) );
+		$rows = [];
+		foreach ( $this->db->query( "SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type,
+			ENGINE AS engine, TABLE_COMMENT AS table_comment FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($quoted)", __METHOD__ ) as $row ) {
+			$rows[$row->table_name] = (array)$row;
+		}
+		return $rows;
+	}
+
+	/** Metadata only; do not print database name, user, raw DDL or titles. */
+	public function status(): array {
+		$tables = $this->tableRows();
+		$foreign = [];
+		foreach ( $tables as $name => $row ) {
+			if ( $row['table_type'] !== 'BASE TABLE' || strtoupper( $row['engine'] ?? '' ) !== 'INNODB' ||
+				$row['table_comment'] !== $this->owner ) {
+				$foreign[] = $name;
+			}
+		}
+		$capture = GraphSqlCapture::inspect( $this->db );
+		return [
+			'tables' => array_keys( $tables ), 'foreign_tables' => $foreign,
+			'capture' => $capture, 'database_sha256' => $this->identity(),
+			'coverage_certified' => false,
+		];
+	}
+
+	private function safeSubset( array $status ): void {
+		$capture = $status['capture'];
+		if ( $status['foreign_tables'] || !isset( $capture['missing_triggers'] ) ||
+			$capture['different_triggers'] || $capture['unexpected_visible_triggers'] ||
+			array_diff( $capture['missing_or_non_innodb_tables'], array_values( self::TABLES ) ) ||
+			( $capture['matched_triggers'] && !in_array( GraphChangeJournal::TABLE, $status['tables'], true ) ) ) {
+			throw new \RuntimeException( 'Conflicting tables, triggers or storage engines; refusing DDL' );
+		}
+	}
+
+	private function preflight(): void {
+		$row = $this->db->query( 'SELECT @@session.tx_isolation AS isolation_level,
+			@@global.log_bin AS binary_log', __METHOD__ )->fetchObject();
+		if ( !$row || strtoupper( $row->isolation_level ) !== 'REPEATABLE-READ' || (int)$row->binary_log !== 0 ) {
+			throw new \RuntimeException( 'Expected REPEATABLE-READ and disabled binary log for this experiment' );
+		}
+		if ( count( GraphSqlCapture::expected() ) !== 21 ) {
+			throw new \RuntimeException( 'Unexpected trigger contract size' );
+		}
+	}
+
+	private function ddl( string $sql ): void {
+		$this->assertLock();
+		$this->commit();
+		if ( $this->db->trxLevel() ) {
+			throw new \RuntimeException( 'DDL requires an independent transaction boundary' );
+		}
+		$this->db->query( $sql, __METHOD__, IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+		$this->commit();
+	}
+
+	/** Check both wikis before the first production DDL, without taking a write lock. */
+	public function readiness(): array {
+		$this->preflight();
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( ( $status['tables'] || $status['capture']['matched_triggers'] ) &&
+			( count( $status['tables'] ) !== count( self::TABLES ) ||
+				$status['capture']['status'] !== 'metadata-match' ) ) {
+			throw new \RuntimeException( 'Partial installation; rollback before running' );
+		}
+		$this->commit();
+		return $status + [ 'ready' => true ];
+	}
+
+	/**
+	 * Start only from an entirely absent installation. A partial owned
+	 * installation can be rolled back, but is never used for staging.
+	 */
+	public function install(): array {
+		$this->assertLock();
+		$this->preflight();
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( $status['tables'] || $status['capture']['matched_triggers'] ) {
+			throw new \RuntimeException( 'Installation already exists or is partial; use resume or rollback' );
+		}
+		$this->commit();
+		try {
+			foreach ( self::TABLES as $suffix => $name ) {
+				$file = dirname( __DIR__, 2 ) . "/sql/mysql/argument-graph-$suffix.sql";
+				$sql = file_get_contents( $file );
+				if ( !is_string( $sql ) || !str_starts_with( $sql, "CREATE TABLE /*_*/$name (" ) ||
+					!str_ends_with( trim( $sql ), '/*$wgDBTableOptions*/;' ) ) {
+					throw new \RuntimeException( 'Unexpected graph DDL source' );
+				}
+				$sql = str_replace( [ '/*_*/', '/*i*/', '/*$wgDBTableOptions*/' ],
+					[ '', '', 'ENGINE=InnoDB COMMENT=' . $this->db->addQuotes( $this->owner ) ], trim( $sql ) );
+				$this->ddl( rtrim( $sql, ';' ) );
+			}
+			GraphChangeJournal::initialize( $this->db );
+			$this->commit();
+			foreach ( GraphSqlCapture::expected() as $name => $definition ) {
+				$this->ddl( GraphSqlCapture::statement( $name, $definition ) );
+			}
+			return $this->verifyInstalled();
+		} catch ( \Throwable $error ) {
+			// DDL cannot be rolled back transactionally. Attempt only the
+			// guarded inverse operations, retaining the original exception.
+			try {
+				MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+				$this->rollback();
+			} catch ( \Throwable $cleanup ) {
+				throw new \RuntimeException( 'Install failed; guarded cleanup failed: ' . get_class( $cleanup ) .
+					'; use explicit rollback before retrying', 0, $error );
+			}
+			throw $error;
+		}
+	}
+
+	public function verifyInstalled( ?string $experimentalContract = null ): array {
+		if ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) {
+			throw new \InvalidArgumentException( 'Invalid expected experimental checkpoint contract' );
+		}
+		$this->assertLock();
+		$this->preflight();
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( count( $status['tables'] ) !== count( self::TABLES ) ||
+			$status['capture']['status'] !== 'metadata-match' ) {
+			throw new \RuntimeException( 'Incomplete graph installation; no staging allowed' );
+		}
+		$schemas = [];
+		foreach ( self::TABLES as $name ) {
+			$row = (array)$this->db->query( "SHOW CREATE TABLE $name", __METHOD__ )->fetchRow();
+			$schemas[$name] = hash( 'sha256', serialize( $row ) );
+		}
+		$epoch = GraphChangeJournal::epoch( $this->db );
+		$control = $this->db->query( "SELECT wagc_checkpoint, wagc_contract, wagc_valid_until
+			FROM wk_argument_graph_change WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0",
+			__METHOD__ )->fetchObject();
+		$empty = $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
+			(int)$control->wagc_valid_until === 0;
+		$owned = $control && $experimentalContract !== null && $control->wagc_contract === $experimentalContract &&
+			(int)$control->wagc_checkpoint === $epoch && (int)$control->wagc_valid_until > 0;
+		if ( !$empty && !$owned ) {
+			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );
+		}
+		$this->commit();
+		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch ];
+	}
+
+	/** Remove only exact matching triggers and our owned tables, in that order. */
+	public function rollback(): array {
+		$this->assertLock();
+		$status = $this->status();
+		$this->safeSubset( $status );
+		$missing = $status['capture']['missing_triggers'];
+		foreach ( array_reverse( array_keys( GraphSqlCapture::expected() ) ) as $name ) {
+			if ( !in_array( $name, $missing, true ) ) {
+				$this->ddl( "DROP TRIGGER $name" );
+			}
+		}
+		// If even one trigger remains, never remove the journal it needs.
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( $status['capture']['matched_triggers'] !== 0 ) {
+			throw new \RuntimeException( 'Trigger removal incomplete; tables retained' );
+		}
+		foreach ( array_reverse( array_values( self::TABLES ) ) as $name ) {
+			if ( in_array( $name, $status['tables'], true ) ) {
+				$this->ddl( "DROP TABLE $name" );
+			}
+		}
+		$status = $this->status();
+		$this->safeSubset( $status );
+		if ( $status['tables'] || $status['capture']['matched_triggers'] ) {
+			throw new \RuntimeException( 'Rollback incomplete' );
+		}
+		$this->commit();
+		return $status;
+	}
+}

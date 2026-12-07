@@ -109,6 +109,9 @@ final class ArgumentMapProjection {
 		$parser->startExternalParse($title, $options, Parser::OT_HTML, true, $revisionId);
 		foreach (['argument' => 'Argument', 'debate' => 'Debate'] as $kind => $module) {
 			$parser->setFunctionHook($kind, static function(Parser $parser, $frame, array $nodes) use ($kind, $module): array {
+				// Record every invocation: an empty cached transclusion expansion
+				// must not hide a second call. Keep the v3 raw-title projection.
+				$frame->setVolatile();
 				$entry = isset($nodes[0]) ? trim($frame->expand($nodes[0]), NativeText::ASCII_WHITESPACE) : '';
 				if ($entry !== '' && $entry !== 'render') {
 					throw new \InvalidArgumentException('#' . $kind . ': expected render');
@@ -139,6 +142,14 @@ final class ArgumentMapProjection {
 			$output->updateCacheExpiry(0);
 		}
 		return $output;
+	}
+
+	/** Detailed staging diagnostic; the public v3 map contract is unchanged. */
+	public static function inspectOutput( ParserOutput $output ): array {
+		if ( $output->getExtensionData( self::MULTIPLE_KEY ) ) {
+			return [ 'status' => 'multiple-native-calls' ];
+		}
+		return $output->getExtensionData( self::DATA_KEY ) ?? [ 'status' => 'no-native-call' ];
 	}
 
 	public static function fromOutput(ParserOutput $output): array {

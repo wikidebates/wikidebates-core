@@ -47,6 +47,8 @@
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
 		],
 		"AuthChangeFormFields": "MediaWiki\\Extension\\Wikidebates\\Hooks::onAuthChangeFormFields",
+		"OutputPageCheckLastModified": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onOutputPageCheckLastModified",
+		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
 		"ArticleRevisionVisibilitySet": [
@@ -84,7 +86,9 @@
 		],
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
 		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
-		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates"
+		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
+		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
+		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
@@ -1055,6 +1059,18 @@
 		"DebatePHPDiagnostics": {
 			"value": false,
 			"description": "Log renderer integration diagnostics to the DebatePHP debug channel."
+		},
+		"WikidebatesNativeGraphNavigationReview": {
+			"value": false,
+			"description": "Explicit reviewed production navigation descriptor. Disabled by default; requires a separate production checkpoint publication and the selected cache pilot titles."
+		},
+		"WikidebatesNativeGraphCachePilotTitles": {
+			"value": [],
+			"description": "Experimental cache isolation only; exact main-namespace DB keys. Does not enable SQL navigation."
+		},
+		"WikidebatesNativeGraphCachePilotContract": {
+			"value": false,
+			"description": "Expected reviewed graph contract for pilot cache stamps; false rejects marked entries. Not a reader enable flag."
 		},
 		"WikidebatesReadingFragments": {
 			"value": true

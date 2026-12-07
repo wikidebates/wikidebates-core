@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Private bilingual graph staging launcher. No production deployment by default."""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+def private_dir(path):
+	path = path.expanduser().absolute()
+	path.mkdir(mode=0o700, parents=False, exist_ok=True)
+	if path.is_symlink() or path.resolve() != path or path.stat().st_uid != os.getuid() or \
+		stat.S_IMODE(path.stat().st_mode) != 0o700:
+		raise RuntimeError("Expected a private canonical directory with mode 0700")
+	return path
+
+
+def save(path, data):
+	fd, name = tempfile.mkstemp(prefix=".campaign-", dir=path.parent)
+	try:
+		with os.fdopen(fd, "w", encoding="utf-8") as file:
+			json.dump(data, file, indent="\t")
+			file.write("\n")
+			file.flush()
+			os.fsync(file.fileno())
+		os.replace(name, path)
+	finally:
+		if os.path.exists(name):
+			os.unlink(name)
+
+
+def load(path):
+	if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+		raise RuntimeError("Expected a private regular campaign state file")
+	return json.loads(path.read_text(encoding="utf-8"))
+
+
+def main():
+	os.umask(0o077)
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--mediawiki", required=True, type=Path)
+	parser.add_argument("--directory", required=True, type=Path)
+	parser.add_argument("--php", default="php")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"], default="status")
+	parser.add_argument("--confirm")
+	parser.add_argument("--verified-repair", action="store_true")
+	parser.add_argument("--assess-seconds", type=int)
+	parser.add_argument("--sample-per-kind", type=int)
+	parser.add_argument("--experimental-checkpoint-seconds", type=int)
+	parser.add_argument("--repair-rounds", type=int)
+	parser.add_argument("--renew-limit", type=int)
+	parser.add_argument("--renew-before", type=int)
+	parser.add_argument("--restart-scan", action="store_true")
+	for language in ("fr", "en"):
+		parser.add_argument("--" + language + "-config", type=Path)
+		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
+		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
+		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
+		selector = parser.add_mutually_exclusive_group()
+		selector.add_argument("--" + language + "-wiki")
+		selector.add_argument("--" + language + "-server")
+	args = parser.parse_args()
+	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
+		"run": "install-experiment", "migrate": "migrate-experiment",
+		"reconcile": "reconcile-experiment", "maintain": "maintain-experiment", "rollback": "rollback-experiment"
+	}[args.mode]:
+		parser.error("Explicit confirmation required")
+	for language in ("fr", "en"):
+		raw = getattr(args, "refresh_" + language)
+		if raw is not None and (args.mode != "reconcile" or
+			not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,99}", raw) or
+			max(map(int, raw.split(","))) > 4294967295):
+			parser.error("Refresh IDs require reconcile mode and bounded positive page IDs")
+		pair = getattr(args, "resume_initialized_" + language)
+		if pair is not None and (args.mode != "migrate" or args.restart_scan or
+			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
+			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
+	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 1209600)):
+		value = getattr(args, name)
+		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
+			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")
+	if args.experimental_checkpoint_seconds is not None and (args.mode != "maintain" or
+		not 0 <= args.experimental_checkpoint_seconds <= 3600 or
+		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
+			for name in ("repair_rounds", "renew_limit", "renew_before")))):
+		parser.error("--experimental-checkpoint-seconds requires maintain mode, 0–3600; zero revokes only")
+	focus = [args.focus_en, args.focus_fr]
+	if any(raw is not None for raw in focus):
+		if args.mode != "transition" or args.sample_per_kind is not None or any(
+			raw is None or not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,29}", raw)
+			or max(map(int, raw.split(","))) > 4294967295
+			or len(set(raw.split(","))) != len(raw.split(",")) for raw in focus
+		):
+			parser.error("Provide distinct --focus-fr and --focus-en argument IDs in transition mode only")
+	if args.sample_per_kind is not None and (args.mode != "transition" or not 1 <= args.sample_per_kind <= 30):
+		parser.error("--sample-per-kind requires transition mode and 1-30")
+	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
+		parser.error("--assess-seconds requires assess mode and 1–3600 seconds")
+	if args.verified_repair and args.mode != "reconcile":
+		parser.error("--verified-repair requires reconcile mode")
+	if args.restart_scan and args.mode not in ("run", "migrate"):
+		parser.error("--restart-scan requires --mode run or migrate")
+	php = shutil.which(args.php)
+	if not php:
+		parser.error("PHP executable not found")
+	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"], check=True)
+	mw = args.mediawiki.resolve(strict=True)
+	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
+		parser.error("MediaWiki installation or vendor directory missing")
+	root = Path(__file__).resolve().parent
+	state_dir = private_dir(args.directory)
+	lock_path = state_dir / "launcher.lock"
+	# One cooperating launcher per private campaign directory.
+	with lock_path.open("a", encoding="utf-8") as lock:
+		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		return launch(args, php, mw, root, state_dir)
+
+
+def launch(args, php, mw, root, state_dir):
+	languages = ("en", "fr")
+	config = {}
+	for language in languages:
+		config[language] = {
+			"base": str((getattr(args, language + "_config") or mw / "LocalSettings.php").resolve(strict=True)),
+			"wiki": getattr(args, language + "_wiki"),
+			"server": getattr(args, language + "_server"),
+		}
+	if config["en"] == config["fr"]:
+		raise RuntimeError("Specify separate FR/EN configs or explicit wiki/server selectors")
+	binding = {"mediawiki": str(mw), "config": config}
+	plan_path = state_dir / "campaign.json"
+	if plan_path.exists():
+		plan = load(plan_path)
+		if plan.get("binding") != binding:
+			raise RuntimeError("Campaign settings differ; use the original selectors")
+	elif args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
+		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
+	else:
+		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
+			"databases": None}
+		save(plan_path, plan)
+	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode == "maintain" else state_dir
+	reports = private_dir(reports_root / stamp)
+	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+
+	def invoke(language, mode, expected=None):
+		settings = config[language]
+		env = os.environ.copy()
+		env.update(MW_INSTALL_PATH=str(mw), WD_GRAPH_BASE_SETTINGS=settings["base"],
+			WD_GRAPH_SERVER=settings["server"] or "")
+		command = [php, str(root / "RunArgumentGraphCampaign.php"), "--conf", str(root / "ArgumentGraphSettings.php"),
+			"--language", language, "--campaign-id", plan["tokens"][language], "--mode", mode]
+		if settings["wiki"]:
+			command.extend(["--wiki", settings["wiki"]])
+		if settings["server"]:
+			command.extend(["--server", settings["server"]])
+		if expected:
+			command.extend(["--expected-database", expected])
+		if mode == "run":
+			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.restart_scan:
+				command.append("--restart-scan")
+		elif mode == "migrate":
+			command.extend(["--confirm", "migrate-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.restart_scan:
+				command.append("--restart-scan")
+			pair = getattr(args, "resume_initialized_" + language)
+			if pair is not None:
+				command.extend(["--resume-initialized-runtime", pair])
+		elif mode == "reconcile":
+			command.extend(["--confirm", "reconcile-experiment", "--state", str(state_dir / (language + ".json"))])
+			if args.verified_repair:
+				command.append("--verified-repair")
+			refresh = getattr(args, "refresh_" + language)
+			if refresh is not None:
+				command.extend(["--refresh-pages", refresh])
+		elif mode == "maintain":
+			command.extend(["--confirm", "maintain-experiment", "--state", str(state_dir / (language + ".json"))])
+			for name in ("repair_rounds", "renew_limit", "renew_before", "experimental_checkpoint_seconds"):
+				value = getattr(args, name)
+				if value is not None:
+					command.extend(["--" + name.replace("_", "-"), str(value)])
+		elif mode == "transition":
+			command.extend(["--state", str(state_dir / (language + ".json"))])
+			if args.sample_per_kind is not None:
+				command.extend(["--sample-per-kind", str(args.sample_per_kind)])
+			focus = getattr(args, "focus_" + language)
+			if focus is not None:
+				command.extend(["--transition-pages", focus])
+		elif mode == "assess":
+			command.extend(["--state", str(state_dir / (language + ".json"))])
+			if args.assess_seconds is not None:
+				command.extend(["--assess-seconds", str(args.assess_seconds)])
+		elif mode == "rollback":
+			command.extend(["--confirm", "rollback-experiment"])
+		last = None
+		print("=== " + language + " / " + mode + " ===", flush=True)
+		with (reports / (language + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
+			(reports / (language + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
+			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
+				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+			try:
+				for line in process.stdout:
+					raw.write(line)
+					try:
+						event = json.loads(line)
+					except (ValueError, TypeError):
+						continue
+					if not isinstance(event, dict) or event.get("coverage_certified") is not False or \
+						event.get("readers_enabled") is not False or "event" not in event:
+						continue
+					# Keep raw error output private; exclude arbitrary exception text from archive.
+					event.pop("detail", None)
+					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
+					structured.flush()
+					last = event
+					print(json.dumps(event, ensure_ascii=False), flush=True)
+				code = process.wait()
+			except BaseException:
+				process.terminate()
+				process.wait()
+				raise
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
+		if code or not last or last.get("event") != expected_event:
+			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
+		if mode == "run" and last.get("status") != "experimental-observations-match":
+			raise RuntimeError(language + " did not complete experimental validation")
+		return last
+
+	try:
+		preflight_mode = "status" if args.mode == "rollback" else "preflight"
+		databases = {}
+		for language in languages:
+			result = invoke(language, preflight_mode)
+			databases[language] = result["database_sha256"]
+			summary["wikis"][language] = {"preflight": True}
+			if preflight_mode == "preflight" and result.get("ready") is not True:
+				raise RuntimeError("Preflight not ready")
+		if databases["fr"] == databases["en"]:
+			raise RuntimeError("FR and EN resolved to the same database")
+		if plan["databases"] is not None and plan["databases"] != databases:
+			raise RuntimeError("Selected databases differ from original campaign")
+		if args.mode in ("migrate", "reconcile", "maintain", "assess", "transition", "rollback") and plan["databases"] is None:
+			raise RuntimeError("No previous installation preflight recorded")
+		if plan["databases"] is None:
+			plan["databases"] = databases
+			save(plan_path, plan)
+		blocked = False
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "assess", "transition", "rollback"):
+			for language in languages:
+				try:
+					result = invoke(language, args.mode, databases[language])
+				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+					if args.mode not in ("maintain", "assess", "transition"):
+						raise
+					summary["wikis"][language][{"maintain": "maintenance_status", "assess": "assessment_status",
+						"transition": "transition_status"}[args.mode]] = "stopped"
+					summary["wikis"][language]["error_class"] = type(error).__name__
+					blocked = True
+					continue
+				summary["wikis"][language][args.mode] = True
+				if args.mode == "maintain":
+					status = result.get("status")
+					if status not in ("idle", "processed", "pending", "blocked"):
+						raise RuntimeError("Unexpected maintenance status")
+					summary["wikis"][language]["maintenance_status"] = status
+					if args.experimental_checkpoint_seconds is not None:
+						seal = result.get("experimental_checkpoint")
+						if not isinstance(seal, dict) or seal.get("status") not in ("checkpoint-written", "blocked", "absent", "revoked"):
+							raise RuntimeError("Unexpected experimental checkpoint status")
+						summary["wikis"][language]["experimental_checkpoint_status"] = seal["status"]
+						blocked |= seal["status"] == "blocked"
+					blocked |= status == "blocked"
+				if args.mode == "transition":
+					status = result.get("status")
+					if status not in ("sample-observed", "sample-discrepancies", "blocked") or \
+						result.get("runtime_rebound") is not False or result.get("checkpoint_written") is not False:
+						raise RuntimeError("Unexpected transition diagnostic")
+					summary["wikis"][language]["transition_status"] = status
+					blocked |= status != "sample-observed"
+				if args.mode == "assess":
+					status = result.get("status")
+					if status not in ("observed-clean", "blocked") or result.get("checkpoint_written") is not False:
+						raise RuntimeError("Unexpected checkpoint assessment")
+					summary["wikis"][language]["assessment_status"] = status
+					blocked |= status == "blocked"
+				if args.mode == "migrate":
+					status = result.get("status")
+					if status not in ("experimental-migration-observed", "experimental-migration-blocked"):
+						raise RuntimeError("Unexpected migration status")
+					summary["wikis"][language]["migration_status"] = status
+					if status == "experimental-migration-blocked":
+						blocked = True
+						break
+				if args.mode == "reconcile":
+					status = result.get("status")
+					if status not in ("experimental-reconciliation-observed", "experimental-reconciliation-blocked"):
+						raise RuntimeError("Unexpected reconciliation status")
+					summary["wikis"][language]["reconciliation_status"] = status
+					blocked |= status == "experimental-reconciliation-blocked"
+		summary["status"] = "blocked" if blocked else "complete"
+		return 1 if blocked else 0
+	except BaseException as error:
+		summary["status"] = "stopped"
+		summary["error_class"] = type(error).__name__
+		raise
+	finally:
+		save(reports / "summary.json", summary)
+		archive = reports_root / ("report-" + stamp + ".zip")
+		with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as output:
+			for file in sorted(reports.iterdir()):
+				if file.suffix in (".json", ".jsonl"):
+					output.write(file, file.name)
+		print("REPORT=" + str(archive), flush=True)
+		print("PRIVATE_LOGS=" + str(reports), flush=True)
+		if args.mode == "maintain":
+			# Retain a bounded history in this dedicated private directory only.
+			# Never delete campaign state, or historical migration reports.
+			runs = sorted(path for path in reports_root.iterdir() if
+				re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", path.name) and
+				path.is_dir() and not path.is_symlink())
+			for old in runs[:-48]:
+				old_archive = reports_root / ("report-" + old.name + ".zip")
+				if old_archive.is_file() and not old_archive.is_symlink():
+					shutil.rmtree(old)
+					old_archive.unlink()
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main())
+	except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+		print(str(error), file=sys.stderr)
+		sys.exit(1)

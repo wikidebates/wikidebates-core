@@ -1,0 +1,322 @@
+<?php
+
+/** Only the private disposable MariaDB fixture may run this DDL test. */
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphProductionCheckpoint.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+
+if ( !$testSocket || !preg_match( '/^wd_isolated_[0-9a-f]{16}$/D', $testDatabase ) ) {
+	throw new RuntimeException( 'Expected isolated MariaDB installation fixture' );
+}
+checkIsolatedSocket( $testSocket );
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$reject = static function ( callable $callback, string $message ): void {
+	try {
+		$callback();
+	} catch ( RuntimeException $e ) {
+		check( str_contains( $e->getMessage(), $message ), 'Expected refusal: ' . $message );
+		return;
+	}
+	throw new RuntimeException( 'Missing refusal: ' . $message );
+};
+$owner = new GraphInstallation( $db, str_repeat( 'a', 32 ) );
+$foreign = new GraphInstallation( $db, str_repeat( 'b', 32 ) );
+same( true, $owner->readiness()['ready'], 'Read-only readiness before installation' );
+same( [], $owner->status()['tables'], 'Readiness creates no graph tables' );
+$commit();
+$owner->acquire();
+try {
+	$owner->configure();
+	$initial = $owner->status();
+	same( [], $initial['tables'], 'No staging tables' );
+	same( 0, $initial['capture']['matched_triggers'], 'No graph capture' );
+	$installed = $owner->install();
+	same( 3, count( $installed['tables'] ), 'Three owned InnoDB tables' );
+	same( 21, $installed['capture']['matched_triggers'], 'All selected triggers installed' );
+	same( 'metadata-match', $installed['capture']['status'], 'Actual metadata agreement' );
+	same( 1, $installed['epoch'], 'Initialized journal' );
+	$reject( static fn () => $owner->install(), 'already exists' );
+	$reject( static fn () => $foreign->rollback(), 'Conflicting' );
+	$commit();
+	$observer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$lock = 'wd-graph-' . substr( hash( 'sha256', $testDatabase ), 0, 48 );
+	same( 0, (int)$observer->query( "SELECT GET_LOCK('$lock',0) AS ok" )->fetch_assoc()['ok'],
+		'Independent campaign cannot acquire named lock' );
+
+	$user = User::newSystemUser( 'WD installation fixture', [ 'steal' => false ] );
+	check( $user !== null, 'Fixture user exists' );
+	$title = Title::newFromText( 'WD installed graph source' );
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page.' ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph installation fixture' ) );
+	check( $updater->wasSuccessful(), 'Real MediaWiki save with installed triggers' );
+	$revision = $updater->getNewRevision();
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+	$pending = GraphChangeJournal::pending( $db );
+	check( in_array( $revision->getPageId(), array_column( $pending, 'page' ), true ), 'Real save captured' );
+	$commit();
+
+	$repair = GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true );
+	same( 'reconciled-candidates', $repair['status'], 'Fresh targeted repair through installed tables' );
+	check( $repair['acknowledged'] > 0, 'Exact dirty tokens acknowledged' );
+	same( [], GraphChangeJournal::pending( $db ), 'Journal drained' );
+	$commit();
+	$id = $revision->getPageId();
+	$expiry = (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField();
+	check( $expiry > time(), 'Fresh source has a future expiry' );
+	same( [], ArgumentGraphMaintenancePass::dueIds( $db, $expiry - 1, 1 ), 'Not due before expiry' );
+	same( [ $id ], ArgumentGraphMaintenancePass::dueIds( $db, $expiry, 1 ), 'Exact expiry included' );
+	same( [], ArgumentGraphMaintenancePass::dueIds( $db, $expiry, 0 ), 'Renewal can be disabled' );
+	same( [], GraphChangeJournal::pending( $db ), 'Expiry selection does not write tokens' );
+	$commit();
+	$refresh = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id, 2000000000, $id ] ),
+		\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	same( [ $id ], $refresh['recorded'], 'Known page explicitly marked for ordinary repair' );
+	same( [ 2000000000 ], $refresh['absent'], 'Absent page without old state does not fabricate an identity' );
+	$commit();
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Explicit refresh uses existing fresh repair path' );
+	same( [], GraphChangeJournal::pending( $db ), 'Explicit refresh tokens acknowledged' );
+	$commit();
+	$language = $services->getContentLanguage()->getCode();
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$assessment = ArgumentGraphCheckpointAssessment::observe( $db, $language, 120 );
+	$commit();
+	same( 'observed-clean', $assessment['status'], 'Compact assessment of actual installed graph' );
+	same( 1, $assessment['expiry']['sources'], 'Negative source counts towards lifetime' );
+	same( false, $assessment['checkpoint_written'], 'Assessment writes no checkpoint' );
+	check( $assessment['potential_valid_until'] <= $assessment['expiry']['min_valid_until'] &&
+		$assessment['potential_valid_until'] <= $assessment['observed_at'] + 120,
+		'Prospective deadline bounded by earliest source and policy limit' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Assessment does not advance repair epoch' );
+	$commit();
+	// Only this disposable MariaDB fixture exercises publication.
+	// An independent session must see the exact bounded checkpoint.
+	$contract = hash( 'sha256', 'fixture only reviewed checkpoint' );
+	$stale = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch + 1 );
+	$commit();
+	same( 'superseded-epoch', $stale['reason'], 'Historical assessment cannot publish against another epoch' );
+	same( false, $stale['checkpoint_written'], 'Wrong epoch has no write' );
+	$sealed = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch, 120 );
+	$commit();
+	same( 'checkpoint-written', $sealed['status'], 'Compact coverage and clean epoch sealed atomically' );
+	same( true, $sealed['checkpoint_written'], 'Fixture publication records checkpoint' );
+	same( false, $sealed['coverage_certified'], 'SQL primitive is not production certification' );
+	check( $sealed['potential_valid_until'] <= $sealed['expiry']['min_valid_until'] &&
+		$sealed['potential_valid_until'] <= $sealed['observed_at'] + 120,
+		'Published deadline is bounded by global minimum expiry and policy' );
+	$currentControl = $observer->query( "SELECT wagc_checkpoint,wagc_contract,wagc_valid_until
+		FROM wk_argument_graph_change WHERE wagc_namespace=-1" )->fetch_assoc();
+	same( $epoch, (int)$currentControl['wagc_checkpoint'], 'Independent reader sees exact committed epoch' );
+	same( $contract, $currentControl['wagc_contract'], 'Independent reader sees reviewed fixture contract' );
+	same( $sealed['potential_valid_until'], (int)$currentControl['wagc_valid_until'],
+		'Independent reader sees exact deadline' );
+	$foreignSeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language,
+		str_repeat( 'f', 64 ), $epoch );
+	$commit();
+	same( 'foreign-or-inconsistent-checkpoint', $foreignSeal['reason'], 'Cannot replace another contract' );
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Foreign attempt preserves existing fence' );
+	$commit();
+	$reject( static fn () => $owner->verifyInstalled(), 'Unexpected published checkpoint' );
+	$commit();
+	$owner->verifyInstalled( $contract );
+	$reject( static fn () => ArgumentGraphCheckpointCycle::revoke( $db, str_repeat( 'f', 64 ) ), 'foreign' );
+	$commit();
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Wrong owner cannot revoke' );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Owned fixture checkpoint revoked' );
+	$commit();
+	same( 'absent', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Idempotent revocation' );
+	$commit();
+	// Complete maintenance -> checkpoint -> edit -> repair -> new seal
+	// uses actual MediaWiki tables and 21 real capture triggers.
+	$state = [
+		'campaign_id' => str_repeat( 'a', 32 ), 'language' => $language, 'scan_complete' => true,
+		'migration' => 'verified-refresh-v1', 'runtime_sha256' => str_repeat( 'c', 64 ),
+		'database_sha256' => $installed['database_sha256'],
+		'capture_sha256' => $installed['capture']['metadata_sha256'],
+		'schema_sha256' => $installed['schema_sha256'],
+	];
+	$contract = ArgumentGraphCheckpointCycle::contract( $state );
+	check( $contract !== ArgumentGraphCheckpointCycle::contract( [ 'runtime_sha256' => str_repeat( 'd', 64 ) ] + $state ),
+		'Experimental checkpoint contract bound to migration runtime' );
+	$guard = static fn () => $owner->verifyInstalled( $contract );
+	$pass = static function ( int $rounds = 1 ) use ( $db, $language, $contract, $commit, $guard ): array {
+		$result = ArgumentGraphMaintenancePass::run( $db, $rounds, 0, 0, $commit, $guard,
+			static function ( string $event, array $data ): void {} );
+		return ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 120, $result, $commit, $guard );
+	};
+	$first = $pass();
+	same( 'checkpoint-written', $first['status'], 'Idle verified maintenance publishes only experimental checkpoint' );
+	$again = $pass();
+	same( 'checkpoint-written', $again['status'], 'Owned checkpoint can be renewed without repair' );
+	same( $first['epoch'], $again['epoch'], 'Idle renewal does not invalidate current graph epoch' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Dirty token immediately closes old checkpoint' );
+	$commit();
+	$repaired = $pass();
+	same( 'checkpoint-written', $repaired['status'], 'Verified repair republishes checkpoint atomically' );
+	check( $repaired['epoch'] > $first['epoch'], 'Old repair epoch never revived' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$blockedPass = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 120,
+		[ 'status' => 'pending', 'journal_pending_observed' => true ], $commit, $guard );
+	same( 'blocked', $blockedPass['status'], 'Incomplete maintenance never republishes' );
+	same( 'revoked', $blockedPass['revocation'], 'Incomplete maintenance revokes old checkpoint' );
+	same( 1, count( GraphChangeJournal::pending( $db ) ), 'Revocation preserves outstanding token' );
+	$commit();
+	same( 'checkpoint-written', $pass()['status'], 'Next verified pass repairs pending token' );
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Leave fixture unsealed' );
+	$commit();
+	// Exercise the reviewed-domain publisher against the actual installed
+	// MariaDB fixture; these synthetic approval/runtime values are tests only.
+	$state += [ 'after' => $id, 'through' => $id ];
+	$review = [
+		'language' => $language, 'campaign_id' => $state['campaign_id'],
+		'database_sha256' => $state['database_sha256'], 'capture_sha256' => $state['capture_sha256'],
+		'schema_sha256' => $state['schema_sha256'], 'producer_runtime_sha256' => $state['runtime_sha256'],
+		'deployment_sha256' => str_repeat( 'd', 64 ), 'review_sha256' => str_repeat( 'e', 64 ),
+		'pilot_titles' => [ $title->getDBkey() ],
+	];
+	$production = ArgumentGraphProductionCheckpoint::binding( $state, $owner->verifyInstalled(),
+		$review, $language, $state['campaign_id'] );
+	check( $production !== $contract, 'Production and experimental seals have distinct domains' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::binding( [ 'scan_complete' => false ] + $state,
+		$installed, $review, $language, $state['campaign_id'] ), 'Completed producer' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::binding( $state, $installed,
+		[ 'database_sha256' => str_repeat( 'f', 64 ) ] + $review, $language, $state['campaign_id'] ),
+		'Production installation binding differs' );
+	$runtime = [ 'status' => 'runtime-observed', 'runtime_sha256' => $review['deployment_sha256'] ];
+	ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review, $production,
+		$review['pilot_titles'], $language );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::assertDeployment( $review,
+		[ 'runtime_sha256' => str_repeat( 'f', 64 ) ] + $runtime, $review, $production,
+		$review['pilot_titles'], $language ), 'Reviewed deployment' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review,
+		$production, [ 'Unapproved_title' ], $language ), 'Reviewed deployment' );
+	$productionGuard = static function () use ( $owner, $state, $review, $production, $language, $runtime ): void {
+		ArgumentGraphProductionCheckpoint::binding( $state, $owner->verifyInstalled( $production ),
+			$review, $language, $state['campaign_id'] );
+		ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review, $production,
+			$review['pilot_titles'], $language );
+	};
+	$productionRevoke = static function () use ( $db, $owner, $production, $commit ): string {
+		$owner->verifyInstalled( $production );
+		$commit();
+		$status = ArgumentGraphCheckpointCycle::revoke( $db, $production );
+		$commit();
+		return $status;
+	};
+	$publishProduction = static fn ( callable $guard ) => ArgumentGraphProductionCheckpoint::publish(
+		$db, $language, $production, 120, $commit, $guard, $productionRevoke );
+	$published = $publishProduction( $productionGuard );
+	same( 'checkpoint-written', $published['status'], 'Reviewed production publisher writes bounded seal' );
+	check( GraphChangeJournal::matchesFence( $db, $production, time() ), 'Production seal visible' );
+	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Experimental seal not revived' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$blocked = $publishProduction( $productionGuard );
+	same( 'blocked', $blocked['status'], 'Dirty journal refuses production publication' );
+	same( 'revoked', $blocked['revocation'], 'Blocked publisher revokes its own seal' );
+	same( 1, count( GraphChangeJournal::pending( $db ) ), 'Production revocation preserves dirty token' );
+	$commit();
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Old unsealed repair path resumes after production revocation' );
+	$commit();
+	$guards = 0;
+	$reject( static function () use ( $publishProduction, $productionGuard, &$guards ): void {
+		$publishProduction( static function () use ( $productionGuard, &$guards ): void {
+			$productionGuard();
+			if ( ++$guards === 2 ) {
+				throw new RuntimeException( 'Fixture deployment drift' );
+			}
+		} );
+	}, 'Fixture deployment drift' );
+	check( !GraphChangeJournal::matchesFence( $db, $production, time() ), 'Post-publication drift revokes seal' );
+	$commit();
+	$owner->verifyInstalled();
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	// Simulate expiry without a native page edit. Compact assessment
+	// must refuse even if the journal is empty.
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ], [ 'wagp_page' => $id ], __METHOD__ );
+	$commit();
+	$expired = ArgumentGraphCheckpointAssessment::observe( $db, $language );
+	$commit();
+	same( 'blocked', $expired['status'], 'Expired source closes prospective gate' );
+	same( 1, $expired['expiry']['expired'], 'Expired negative source counted' );
+	same( null, $expired['potential_valid_until'], 'No deadline on expired source' );
+	$expiredSeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch );
+	$commit();
+	same( false, $expiredSeal['checkpoint_written'], 'Expired inventory cannot publish' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$dirty = ArgumentGraphCheckpointAssessment::observe( $db, $language );
+	$commit();
+	same( 'pending', $dirty['reason'], 'Dirty journal vetoes even read-only assessment' );
+	same( 1, $dirty['pending_count'], 'Pending identity preserved' );
+	$dirtySeal = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch );
+	$commit();
+	same( false, $dirtySeal['checkpoint_written'], 'Pending identity vetoes publication' );
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Actual expiry repaired through existing worker' );
+	$commit();
+	$verified = $owner->verifyInstalled();
+	same( $installed['schema_sha256'], $verified['schema_sha256'], 'Schema unchanged by repair' );
+	same( $installed['capture']['metadata_sha256'], $verified['capture']['metadata_sha256'], 'Capture unchanged by repair' );
+
+	// An unrelated trigger vetoes rollback; no DDL must be performed.
+	$observer->query( 'CREATE TRIGGER wd_install_fixture_extra AFTER INSERT ON page FOR EACH ROW SET @fixture=1' );
+	$reject( static fn () => $owner->rollback(), 'Conflicting' );
+	$commit();
+	$observer->query( 'DROP TRIGGER wd_install_fixture_extra' );
+	same( 21, $owner->verifyInstalled()['capture']['matched_triggers'], 'Conflict left graph triggers intact' );
+
+	// An interrupted/partial install cannot be used for staging, but its
+	// owned matching subset can be removed safely.
+	$name = array_key_first( GraphSqlCapture::expected() );
+	$observer->query( "DROP TRIGGER $name" );
+	$reject( static fn () => $owner->verifyInstalled(), 'Incomplete' );
+	$commit();
+	$removed = $owner->rollback();
+	same( [], $removed['tables'], 'Owned tables removed' );
+	same( 0, $removed['capture']['matched_triggers'], 'Triggers removed before journal' );
+	same( [], $owner->rollback()['tables'], 'Rollback is idempotent' );
+	$count = $observer->query( 'SELECT COUNT(*) AS n FROM page WHERE page_id=' .
+		(int)$revision->getPageId() )->fetch_assoc();
+	same( 1, (int)$count['n'], 'Native wiki page preserved' );
+	$observer->close();
+} finally {
+	$owner->release();
+}
+echo "OK: owned installation, lock, real capture, fresh repair, conflicts, partial rollback and native page preservation\n";

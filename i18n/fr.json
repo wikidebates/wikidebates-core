@@ -522,10 +522,6 @@
 	"wikidebates-native-search-debate-item": "Débat",
 	"wikidebates-native-search-argument-item": "Argument",
 	"wikidebates-native-search-disabled": "Les suggestions de recherche Wikidébats sont désactivées.",
-	"metadataresults": "Résultats de recherche",
-	"wikidebates-search-previous": "Résultats précédents",
-	"wikidebates-search-more": "Résultats suivants",
-	"wikidebates-search-all-cloud-tags": "Tous les mots-clés du nuage",
 	"wikidebates-search-related": "Mots-clés connexes",
 	"wk-assessment-local": "Vos choix restent dans ce navigateur pendant cette activité. Ils ne sont ni enregistrés dans le wiki ni transmis. Les poids expriment vos appréciations, pas une vérité ou une note personnelle.",
 	"wk-assessment-static": "Sans interface interactive, lisez les arguments et examinez séparément leur bien-fondé et leur importance.",
@@ -603,5 +599,13 @@
 	"wk-assessment-hosted-details": "Résultats détaillés",
 	"wk-assessment-hosted-formula": "Pour chaque argument, le nombre de points est le résultat de l'opération : '''coefficient de bienfondé × coefficient d'importance'''.",
 	"wk-assessment-hosted-side": "Arguments « $1 »",
-	"wk-assessment-hosted-pointcount": "$1 points"
+	"wk-assessment-hosted-pointcount": "$1 points",
+	"wikidebates-argument-relation-cycle": "Cette modification créerait une relation circulaire entre des arguments. Retirez la nouvelle relation à l’origine du cycle avant d’enregistrer.",
+	"wikidebates-argument-relation-budget": "Le nombre de relations à vérifier dépasse la limite de sécurité. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-unverified": "Impossible de vérifier les nouvelles relations entre arguments. Les modifications n’ont pas été enregistrées.",
+	"wikidebates-argument-relation-changed": "Les relations d’un argument ont changé pendant leur vérification. Vérifiez vos modifications, puis réessayez d’enregistrer.",
+	"metadataresults": "Résultats de recherche",
+	"wikidebates-search-previous": "Résultats précédents",
+	"wikidebates-search-more": "Résultats suivants",
+	"wikidebates-search-all-cloud-tags": "Tous les mots-clés du nuage"
 }

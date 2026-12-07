@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Exercise bilingual orchestration without any SQL or live wiki."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
+FAKE = """#!{python}
+import json, os, sys
+from pathlib import Path
+if sys.argv[1] == '-r':
+	sys.exit(0)
+def option(name):
+	return sys.argv[sys.argv.index(name)+1]
+language = option('--language')
+mode = option('--mode')
+with open(os.environ['FAKE_TRACE'], 'a') as log:
+	log.write(language + ' ' + mode + '\\n')
+if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
+	sys.exit(4)
+database = ('a' if language == 'en' else 'b') * 64
+if os.environ.get('FAKE_SAME') == '1':
+	database = 'a' * 64
+if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
+	assert option('--expected-database') == database
+	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'transition':
+	assert option('--expected-database') == database
+	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
+	if focus:
+		assert option('--transition-pages') == focus
+		assert '--sample-per-kind' not in sys.argv
+	else:
+		assert option('--sample-per-kind') == '8'
+		assert '--transition-pages' not in sys.argv
+	assert '--confirm' not in sys.argv
+if mode == 'assess':
+	assert option('--expected-database') == database
+	assert option('--assess-seconds') == '120'
+	assert '--confirm' not in sys.argv
+if mode == 'maintain':
+	seal = os.environ.get('FAKE_SEAL')
+	assert ('--experimental-checkpoint-seconds' in sys.argv) == (seal is not None)
+	if seal is not None:
+		assert option('--experimental-checkpoint-seconds') == seal
+	if seal == '0':
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	else:
+		assert option('--repair-rounds') == '2'
+		assert option('--renew-limit') == '20'
+		assert option('--renew-before') == os.environ.get('FAKE_WINDOW', '600')
+if mode == 'migrate':
+	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
+	pair = os.environ.get('FAKE_INITIALIZED') if language == 'en' else None
+	assert ('--resume-initialized-runtime' in sys.argv) == (pair is not None)
+	if pair is not None:
+		assert option('--resume-initialized-runtime') == pair
+if mode == 'reconcile':
+	assert ('--verified-repair' in sys.argv) == (os.environ.get('FAKE_VERIFIED') == '1')
+if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
+	if language == 'fr':
+		assert option('--refresh-pages') == os.environ['FAKE_REFRESH']
+	else:
+		assert '--refresh-pages' not in sys.argv
+assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
+assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
+	coverage_certified=False,readers_enabled=False,database_sha256=database,
+	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
+if mode == 'maintain':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+	if os.environ.get('FAKE_SEAL') is not None:
+		event['experimental_checkpoint'] = {{'status': 'revoked' if os.environ['FAKE_SEAL'] == '0' else
+			('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'assess':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
+	event['checkpoint_written'] = False
+if mode == 'transition':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'sample-observed'
+	event['runtime_rebound'] = False
+	event['checkpoint_written'] = False
+print(json.dumps(event))
+"""
+with tempfile.TemporaryDirectory() as temporary:
+	root = Path(temporary)
+	mw = root / "mw"
+	(mw / "maintenance").mkdir(parents=True)
+	(mw / "vendor").mkdir()
+	for f in ("maintenance/Maintenance.php", "vendor/autoload.php", "LocalSettings.php"):
+		(mw / f).touch()
+	fake = root / "php"
+	fake.write_text(FAKE.format(python=sys.executable))
+	fake.chmod(0o700)
+	trace = root / "trace"
+	env = os.environ | {"FAKE_TRACE": str(trace)}
+	def invoke(directory, *args, extra=None, ok=True):
+		command = [sys.executable, str(LAUNCHER), "--mediawiki", str(mw), "--directory", str(directory),
+			"--php", str(fake), "--en-server", "en.example.test", "--fr-server", "fr.example.test", *args]
+		result = subprocess.run(command, env=env | (extra or {}), capture_output=True, text=True)
+		assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
+		return result
+	def calls():
+		text = trace.read_text().splitlines() if trace.exists() else []
+		trace.write_text("")
+		return text
+	directory = root / "campaign"
+	invoke(directory, "--mode", "run", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"fr preflight"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_SAME":"1"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"en run"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en run"]
+	plan = json.loads((directory / "campaign.json").read_text())
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en run", "fr run"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
+		extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	invoke(directory, "--mode", "status", "--verified-repair", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--verified-repair",
+		extra={"FAKE_VERIFIED":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "status", "--refresh-fr", "1", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "1,0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "28177,38462",
+		extra={"FAKE_REFRESH":"28177,38462"})
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	invoke(directory, "--mode", "migrate", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en migrate"]
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--restart-scan", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment", "--restart-scan",
+		extra={"FAKE_RESTART":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	pair = "c" * 64 + ":" + "d" * 64
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", pair, "--restart-scan", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
+		"--resume-initialized-en", pair, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", "c" * 64 + ":" + "c" * 64, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", pair, extra={"FAKE_INITIALIZED": pair})
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	invoke(directory, "--mode", "maintain", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--renew-limit", "101", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--renew-limit", "20", ok=False)
+	assert calls() == []
+	maintain = ("--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "600")
+	invoke(directory, *maintain)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_FAILURE":"en maintain"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	assert len(list((directory / "maintenance-runs").glob("report-*.zip"))) == 3
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--renew-before", "1209601", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "604800", extra={"FAKE_WINDOW":"604800"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "assess", "--experimental-checkpoint-seconds", "120", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "3601", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120", extra={"FAKE_SEAL":"120"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120",
+		extra={"FAKE_SEAL":"120", "FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--experimental-checkpoint-seconds", "0", extra={"FAKE_SEAL":"0"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "assess", "--assess-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", "--assess-seconds", "120", ok=False)
+	assert calls() == []
+	assess = ("--mode", "assess", "--assess-seconds", "120")
+	invoke(directory, *assess)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_FAILURE":"en assess"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "status", "--sample-per-kind", "8", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--sample-per-kind", "31", ok=False)
+	assert calls() == []
+	transition = ("--mode", "transition", "--sample-per-kind", "8")
+	invoke(directory, *transition)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	invoke(directory, *transition, extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,11763", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,15660",
+		extra={"FAKE_FOCUS_EN":"9424", "FAKE_FOCUS_FR":"11763,15660"})
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
+	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
+	assert len(list(directory.glob("report-*.zip"))) == 18
+	for archive in directory.glob("report-*.zip"):
+		with zipfile.ZipFile(archive) as report:
+			assert report.testzip() is None
+			assert "summary.json" in report.namelist()
+			assert not any(name.endswith(".log") or name == "campaign.json" for name in report.namelist())
+print("OK: bilingual preflight, explicit confirmation, stop, resume, rollback and private report archives")

@@ -1,0 +1,107 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\DebatePHP\ParentNavigation;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\Parser;
+use MediaWiki\Parser\PPFrame;
+use MediaWiki\Parser\PPFrame_Hash;
+use MediaWiki\Parser\PPTemplateFrame_Hash;
+use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\DBError;
+
+/**
+ * Initial, explicitly scoped current-page navigation reader. No writes
+ * or checkpoint publication. The production descriptor must be enabled
+ * separately from cache isolation and must match the reviewed SQL seal,
+ * never the experimental campaign's checkpoint hash.
+ */
+final class GraphNavigationPilot {
+	public static function read( Parser $parser, PPFrame $frame, string $title, string $language ): ?ParentNavigation {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$review = $config->get( GraphNavigationReview::CONFIG );
+		if ( $review === false ) {
+			return null;
+		}
+		return self::readForView( $parser, $frame, RequestContext::getMain(), $title, $language,
+			$review, $config->get( GraphNavigationCache::PILOT_CONTRACT ) );
+	}
+
+	/**
+	 * Explicit request/approval boundary, also exercised on a disposable
+	 * MariaDB fixture. The web caller supplies trusted local configuration.
+	 */
+	public static function readForView( Parser $parser, PPFrame $frame, RequestContext $context,
+		string $title, string $language, mixed $review, mixed $configuredContract ): ?ParentNavigation {
+		$contract = GraphNavigationReview::contract( $review, $language );
+		if ( $contract === null || $contract !== $configuredContract ||
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ||
+			MediaWikiServices::getInstance()->getMainConfig()->get( GraphNavigationCache::PILOT_TITLES ) !==
+				$review['pilot_titles'] ) {
+			return null;
+		}
+		$page = $parser->getTitle();
+		if ( !GraphNavigationCache::pilotTitle( $page ) || $page->getPrefixedText() !== $title ||
+			$parser->getOutputType() !== Parser::OT_HTML || $parser->getOptions()->getRenderReason() !== 'page-view' ||
+			!$context->hasTitle() || !$context->getTitle()->equals( $page ) ) {
+			return null;
+		}
+		$request = $context->getRequest();
+		if ( $request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ||
+			!$context->getUser()->isAnon() || $parser->getUserIdentity()->getId() !== 0 ) {
+			return null;
+		}
+		foreach ( [ 'oldid', 'diff', 'direction', 'section', 'veaction', 'printable' ] as $parameter ) {
+			if ( $request->getCheck( $parameter ) ) {
+				return null;
+			}
+		}
+		// In the supported MW 1.43 legacy parser the Argument model must
+		// be expanded directly from the root page frame. Never serve a
+		// transcluded argument using the outer article's page identity.
+		$model = AutoParentLink::supportedConfig( $language )['argumentTemplate'] ?? null;
+		if ( !is_string( $model ) || !$frame instanceof PPTemplateFrame_Hash || $frame->depth !== 1 ||
+			!$frame->parent instanceof PPFrame_Hash || $frame->parent->depth !== 0 ||
+			!$frame->getTitle() instanceof Title || !$frame->parent->getTitle() instanceof Title ||
+			!$frame->parent->getTitle()->equals( $page ) ||
+			!$frame->getTitle()->equals( Title::makeTitle( NS_TEMPLATE, $model ) ) ) {
+			return null;
+		}
+		$revision = $parser->getRevisionId();
+		if ( !is_int( $revision ) || $revision < 1 ) {
+			return null;
+		}
+		$output = $parser->getOutput();
+		$projection = ArgumentMapProjection::inspectOutput( $output );
+		if ( ( $projection['status'] ?? null ) !== 'candidate' ||
+			( $projection['data']['kind'] ?? null ) !== 'argument' ||
+			( $projection['data']['language'] ?? null ) !== $language ||
+			$output->getExtensionData( GraphNavigationCache::DATA_KEY ) !== null ) {
+			return null;
+		}
+		try {
+			$id = $page->getArticleID();
+			if ( $id < 1 ) {
+				return null;
+			}
+			$result = GraphParentNavigation::observeCurrent( $id, $page->getDBkey(), $revision, $language, $contract );
+		} catch ( DBError $error ) {
+			return null;
+		}
+		if ( $result['status'] !== 'candidate' || !isset( $result['navigation'], $result['cache_stamp'] ) ) {
+			return null;
+		}
+		// First pilot is intentionally uncached: a fresh read checks every
+		// reached page's permission. Do not share SQL-rendered parser
+		// output with LinksUpdate or other request types until that broader
+		// cache/SMW coexistence contract has been reviewed.
+		GraphNavigationCache::record( $output, $result['cache_stamp'] );
+		$output->updateCacheExpiry( 0 );
+		$frame->setVolatile();
+		return $result['navigation'];
+	}
+}

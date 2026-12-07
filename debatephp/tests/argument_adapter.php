@@ -140,6 +140,7 @@ namespace {
 	require __DIR__ . '/bootstrap.php';
 	require __DIR__ . '/../../src/AutoParentLink.php';
 	require __DIR__ . '/../../src/ArgumentEntryPoint.php';
+	require __DIR__ . '/../../src/ArgumentGraph/GraphNavigationPilot.php';
 	require __DIR__ . '/semantic_api_double.php';
 	use MediaWiki\Extension\DebatePHP\{Hooks,MediaWikiContext};
 	use MediaWiki\Parser\{Parser,PPFrame};
@@ -156,6 +157,7 @@ namespace {
 	$f = new PPFrame(['summary' => 'inherited', 'keywords' => 'mot']);
 	$c = new MediaWikiContext($p, $f, [$node('summary', 'A=B|C'), $node('creation-date', ' 2025-01-01 ')], true, null, 'Argument');
 	$check($f->childTitle === 'Module:Argument', 'Wrong module frame');
+	$check($c->readParentNavigation('Argument de démonstration', 'fr') === null, 'Disabled native navigation falls back without database access');
 	$check($p->fetched === [], 'Runtime must not read Lua pages');
 	$check($c->arguments()['summary'] === 'A=B|C', 'Expanded delimiters changed parameter boundaries');
 	$check($c->arguments()['keywords'] === 'mot', 'Parent arguments missing');
