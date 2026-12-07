@@ -33,9 +33,16 @@ if mode == 'assess':
 	assert option('--assess-seconds') == '120'
 	assert '--confirm' not in sys.argv
 if mode == 'maintain':
-	assert option('--repair-rounds') == '2'
-	assert option('--renew-limit') == '20'
-	assert option('--renew-before') == os.environ.get('FAKE_WINDOW', '600')
+	seal = os.environ.get('FAKE_SEAL')
+	assert ('--experimental-checkpoint-seconds' in sys.argv) == (seal is not None)
+	if seal is not None:
+		assert option('--experimental-checkpoint-seconds') == seal
+	if seal == '0':
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	else:
+		assert option('--repair-rounds') == '2'
+		assert option('--renew-limit') == '20'
+		assert option('--renew-before') == os.environ.get('FAKE_WINDOW', '600')
 if mode == 'migrate':
 	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
 	pair = os.environ.get('FAKE_INITIALIZED') if language == 'en' else None
@@ -56,6 +63,9 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+	if os.environ.get('FAKE_SEAL') is not None:
+		event['experimental_checkpoint'] = {{'status': 'revoked' if os.environ['FAKE_SEAL'] == '0' else
+			('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
 if mode == 'assess':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
 	event['checkpoint_written'] = False
@@ -162,6 +172,20 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == []
 	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
 		"--renew-limit", "20", "--renew-before", "604800", extra={"FAKE_WINDOW":"604800"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "assess", "--experimental-checkpoint-seconds", "120", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "3601", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120", extra={"FAKE_SEAL":"120"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120",
+		extra={"FAKE_SEAL":"120", "FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--experimental-checkpoint-seconds", "0", extra={"FAKE_SEAL":"0"})
 	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
 	invoke(directory, "--mode", "assess", "--assess-seconds", "0", ok=False)
 	assert calls() == []

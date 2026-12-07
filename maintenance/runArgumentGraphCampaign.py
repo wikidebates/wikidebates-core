@@ -56,6 +56,7 @@ def main():
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--assess-seconds", type=int)
+	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
@@ -87,6 +88,11 @@ def main():
 		value = getattr(args, name)
 		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
 			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")
+	if args.experimental_checkpoint_seconds is not None and (args.mode != "maintain" or
+		not 0 <= args.experimental_checkpoint_seconds <= 3600 or
+		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
+			for name in ("repair_rounds", "renew_limit", "renew_before")))):
+		parser.error("--experimental-checkpoint-seconds requires maintain mode, 0–3600; zero revokes only")
 	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
 		parser.error("--assess-seconds requires assess mode and 1–3600 seconds")
 	if args.verified_repair and args.mode != "reconcile":
@@ -170,7 +176,7 @@ def launch(args, php, mw, root, state_dir):
 				command.extend(["--refresh-pages", refresh])
 		elif mode == "maintain":
 			command.extend(["--confirm", "maintain-experiment", "--state", str(state_dir / (language + ".json"))])
-			for name in ("repair_rounds", "renew_limit", "renew_before"):
+			for name in ("repair_rounds", "renew_limit", "renew_before", "experimental_checkpoint_seconds"):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
@@ -250,6 +256,12 @@ def launch(args, php, mw, root, state_dir):
 					if status not in ("idle", "processed", "pending", "blocked"):
 						raise RuntimeError("Unexpected maintenance status")
 					summary["wikis"][language]["maintenance_status"] = status
+					if args.experimental_checkpoint_seconds is not None:
+						seal = result.get("experimental_checkpoint")
+						if not isinstance(seal, dict) or seal.get("status") not in ("checkpoint-written", "blocked", "absent", "revoked"):
+							raise RuntimeError("Unexpected experimental checkpoint status")
+						summary["wikis"][language]["experimental_checkpoint_status"] = seal["status"]
+						blocked |= seal["status"] == "blocked"
 					blocked |= status == "blocked"
 				if args.mode == "assess":
 					status = result.get("status")

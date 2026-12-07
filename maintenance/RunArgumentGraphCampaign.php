@@ -17,6 +17,7 @@ require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/mainte
 require_once __DIR__ . '/ArgumentGraphRuntimeBinding.php';
 require_once __DIR__ . '/ArgumentGraphMaintenancePass.php';
 require_once __DIR__ . '/ArgumentGraphCheckpointAssessment.php';
+require_once __DIR__ . '/ArgumentGraphCheckpointCycle.php';
 
 /**
  * One dedicated process per wiki; no web registration or first checkpoint.
@@ -36,6 +37,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
+		$this->addOption( 'experimental-checkpoint-seconds', 'Maintain only: publish an experimental checkpoint for 1-3600 seconds, or 0 to revoke only; never authorizes web readers', false, true );
 		$this->addOption( 'assess-seconds', 'Maximum prospective checkpoint lifetime, observation only (default 300)', false, true );
 		$this->addOption( 'renew-limit', 'Maximum sources queued for expiry renewal per maintenance pass (default 50, zero disables)', false, true );
 		$this->addOption( 'renew-before', 'Queue observations expiring within this many seconds (default 3600)', false, true );
@@ -141,6 +143,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 				!$this->hasOption( 'expected-database' ) ) ) ||
 			( $mode === 'assess' && !$this->hasOption( 'expected-database' ) ) ||
 			( $mode !== 'assess' && $this->hasOption( 'assess-seconds' ) ) ||
+			( $mode !== 'maintain' && $this->hasOption( 'experimental-checkpoint-seconds' ) ) ||
 			( $mode !== 'maintain' && ( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
@@ -501,12 +504,18 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$verify = $migration || $maintain || $this->hasOption( 'verified-repair' );
 		$db = GraphStore::database();
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
-		$runtime = $this->runtimePreflight( $language );
+		$seconds = $maintain && $this->hasOption( 'experimental-checkpoint-seconds' ) ?
+			$this->number( 'experimental-checkpoint-seconds', 0, 0, 3600 ) : null;
+		if ( $seconds === 0 && ( $this->hasOption( 'repair-rounds' ) || $this->hasOption( 'renew-limit' ) ||
+			$this->hasOption( 'renew-before' ) ) ) {
+			throw new RuntimeException( 'Checkpoint revocation is a separate pass; no repair options' );
+		}
 		if ( !is_file( $this->statePath ) ) {
 			throw new RuntimeException( 'Completed reconstruction state required for reconciliation' );
 		}
 		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
-		$installed = $this->installation->verifyInstalled();
+		$contract = $seconds !== null && is_array( $state ) ? ArgumentGraphCheckpointCycle::contract( $state ) : null;
+		$installed = $this->installation->verifyInstalled( $contract );
 		if ( !is_array( $state ) || ( $state['scan_complete'] ?? false ) !== true ||
 			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
 			( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
@@ -514,9 +523,41 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
 		}
-		if ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
-			( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
-			throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
+		// Revocation can remove our own old checkpoint even if the current
+		// projection runtime no longer matches. It cannot acknowledge tokens.
+		$verifyInstallation = function () use ( $installed, $contract ): void {
+			$current = $this->installation->verifyInstalled( $contract );
+			if ( $current['database_sha256'] !== $installed['database_sha256'] ||
+				$current['schema_sha256'] !== $installed['schema_sha256'] ||
+				$current['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
+				throw new RuntimeException( 'Maintenance installation changed' );
+			}
+		};
+		$revoke = function () use ( $db, $contract, $verifyInstallation ): string {
+			// Roll back failed operations before checking metadata again.
+			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+			$verifyInstallation();
+			$this->commit();
+			$result = ArgumentGraphCheckpointCycle::revoke( $db, $contract );
+			$this->commit();
+			return $result;
+		};
+		if ( $seconds === 0 ) {
+			$this->emit( 'maintained', [ 'status' => 'idle', 'checkpoint_written' => false,
+				'experimental_checkpoint' => [ 'status' => $revoke() ], 'revocation_only' => true ] );
+			return;
+		}
+		try {
+			$runtime = $this->runtimePreflight( $language );
+			if ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+				( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
+				throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
+			}
+		} catch ( Throwable $error ) {
+			if ( $contract !== null ) {
+				$this->emit( 'checkpoint-revoked', [ 'status' => $revoke() ] );
+			}
+			throw $error;
 		}
 		$this->emit( 'reconciliation-start', [
 			'runtime_matches_reconstruction' => $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
@@ -526,12 +567,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( $maintain ) {
 			// Check the fully initialized private runtime and exact installed
 			// schema before and after each bounded repair campaign.
-			$guard = function ( bool $acknowledged = false ) use ( $db, $installed, $runtime, $language ): void {
-				$observed = $this->installation->verifyInstalled();
-				if ( $observed['schema_sha256'] !== $installed['schema_sha256'] ||
-					$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
-					throw new RuntimeException( 'Maintenance installation changed' );
-				}
+			$guard = function ( bool $acknowledged = false ) use ( $db, $verifyInstallation, $runtime, $language ): void {
+				$verifyInstallation();
 				try {
 					$current = $this->runtimePreflight( $language );
 					if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
@@ -552,12 +589,27 @@ class RunArgumentGraphCampaign extends Maintenance {
 					throw $error;
 				}
 			};
-			$result = ArgumentGraphMaintenancePass::run( $db,
-				$this->number( 'repair-rounds', 3, 1, 100 ),
-				$this->number( 'renew-limit', 50, 0, 100 ),
-				$this->number( 'renew-before', 3600, 0, 1209600 ),
-				fn () => $this->commit(), $guard,
-				fn ( string $event, array $data ) => $this->emit( $event, $data ) );
+			try {
+				$result = ArgumentGraphMaintenancePass::run( $db,
+					$this->number( 'repair-rounds', 3, 1, 100 ),
+					$this->number( 'renew-limit', 50, 0, 100 ),
+					$this->number( 'renew-before', 3600, 0, 1209600 ),
+					fn () => $this->commit(), $guard,
+					fn ( string $event, array $data ) => $this->emit( $event, $data ) );
+				if ( $contract !== null ) {
+					$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
+						$result, fn () => $this->commit(), $guard );
+					$result['experimental_checkpoint'] = $seal;
+					if ( $seal['status'] === 'blocked' ) {
+						$result['status'] = 'blocked';
+					}
+				}
+			} catch ( Throwable $error ) {
+				if ( $contract !== null ) {
+					$this->emit( 'checkpoint-revoked', [ 'status' => $revoke() ] );
+				}
+				throw $error;
+			}
 			$this->emit( 'maintained', $result );
 			return;
 		}

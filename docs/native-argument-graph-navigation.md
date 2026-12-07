@@ -91,3 +91,32 @@ limited experiment, not yet a full-wiki cache performance strategy.
 For general rollout investigate a durable per-descendant navigation
 generation covering both removed and added paths, without feeding
 ordinary cache invalidations back into the capture journal.
+
+
+### Owned experimental checkpoint lifecycle
+
+The navigation draft now has an explicit, optional maintenance setting
+`--experimental-checkpoint-seconds` (1–3600). It derives a distinct
+experimental contract from the exact completed migration binding
+(campaign, language, runtime, database, schema and capture digests).
+It cannot be supplied by an arbitrary command-line hash. The default
+maintenance path remains unsealed and refuses existing checkpoints.
+Every opted-in pass checks the exact installation and initialized
+runtime, performs ordinary verified repairs, repeats the compact
+terminal/coverage/expiry audit, and publishes at the clean epoch.
+A pending or failed pass must not extend the checkpoint. An explicit
+zero revokes only the same owned checkpoint, preserving journal and
+graph rows; ordinary repair options are refused with zero.
+The exceptional cleanup path first rolls back any failed transaction,
+rechecks installation ownership and metadata, then revokes. If the
+installation itself changed, cleanup may refuse and must be investigated;
+the old deadline is still bounded. No production reader may accept
+this experimental contract. Do not schedule it on the existing real
+installation before reviewing and explicitly binding the new runtime.
+
+The MariaDB installation fixture covers first publication, idle renewal,
+dirty-token veto, verified repair and republication, incomplete pass,
+foreign checkpoint refusal and idempotent revocation. The bilingual
+launcher checks option validation, forwarding and blocked results.
+This branch incorporates current main and the foundation; the validated
+maintenance-only foundation remains available for the old runtime.
