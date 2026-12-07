@@ -13,11 +13,12 @@ function svgElement( name, attrs ) {
 }
 
 function localHref( link ) {
-	if ( !link ) {
+	const href = link && link.getAttribute( 'href' );
+	if ( !href ) {
 		return null;
 	}
 	try {
-		const url = new URL( link.getAttribute( 'href' ), document.baseURI );
+		const url = new URL( href, document.baseURI );
 		if ( url.origin === location.origin && [ 'http:', 'https:' ].includes( url.protocol ) &&
 			!url.username && !url.password ) {
 			return url.href;
