@@ -66,8 +66,10 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$unicode = 'L’argument';
 	$unicodeContext = new LegacyNavigationFixture( [ 'title' => $unicode, 'args' => [ 'lang' => $lang ] ], [] );
 	$unicodeProbe = new ArgumentGraphLegacyNavigationProbe( $unicodeContext, static fn ( array $query, string $origin ): array =>
-		[ 'result' => new SemanticReadResult( null, true ), 'cached' => false, 'truncated' => false ] );
+		[ 'result' => new SemanticReadResult( null ), 'cached' => false, 'truncated' => false ] );
 	same( 'observed', $unicodeProbe->observe( $unicode, $lang )['status'], 'Unicode apostrophe is not a forbidden delimiter byte' );
+	// The fake store does not certify empty unions: keep both legacy fallback queries.
+	same( 7, $unicodeProbe->observe( $unicode, $lang )['queries'], 'Uncertified empty results retain both role fallbacks' );
 	same( 'legacy-unavailable', $unicodeProbe->observe( 'Title⟭separator', $lang )['status'], 'Literal breadcrumb delimiter rejected' );
 	$legacy = new LegacyNavigationFixture( $case, $rows );
 	$expected = ( new ArgumentRenderer( $legacy ) )->render();
