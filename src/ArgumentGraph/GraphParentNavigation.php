@@ -37,7 +37,7 @@ final class GraphParentNavigation {
 	 */
 	public static function observeCurrent( int $id, string $dbKey, int $revision, string $language,
 		string $contract, int $maxRows = 10000 ): array {
-		$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnectionRef(
+		$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
 			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
 		return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows );
 	}
@@ -124,7 +124,7 @@ final class GraphParentNavigation {
 			}
 			$predicate = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
 			$row = $db->query( "SELECT CASE WHEN $predicate THEN 1 ELSE 0 END AS matched",
-				__METHOD__ )->fetchRow();
+				__METHOD__ )->fetchObject();
 			if ( !$row || (int)$row->matched !== 1 || $minimum <= time() ) {
 				return self::unavailable( 'superseded-observation' );
 			}

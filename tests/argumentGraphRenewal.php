@@ -200,13 +200,13 @@ same( false, $walk['authoritative'], 'Even carried-forward test checkpoint is no
 $commit();
 
 if ( $db->getType() === 'mysql' ) {
-	$readDb = $services->getDBLoadBalancer()->getConnectionRef(
+	$readDb = $services->getDBLoadBalancer()->getConnection(
 		ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
 	$current = static fn ( ?string $key = null, ?int $revision = null, ?string $hash = null ): array =>
 		GraphParentNavigation::observeCurrentOnPrimary( $readDb, $childId,
 			$key ?? $childTitle->getDBkey(), $revision ?? $child->getId(), $language, $hash ?? $contract );
 	$observed = $current();
-	same( 'candidate', $observed['status'], 'Current public navigation on separate primary autocommit handle' );
+	same( 'candidate', $observed['status'], 'Current public navigation on separate primary autocommit handle: ' . ( $observed['reason'] ?? 'ok' ) );
 	same( [ $parentTitle->getPrefixedText() ], $observed['navigation']->justificationParents, 'Actual parent' );
 	same( 2, $observed['current_public_nodes_observed'], 'Every reached node verified against current public rows' );
 	same( false, $observed['authoritative'], 'Fixture checkpoint grants no production authority' );
