@@ -132,6 +132,19 @@ $shadow = static function ( string $mode, array $params = [] ) use ( $context, $
 		'authors' => 'Ada',
 	], $language ), $mode );
 };
+$candidate = static function ( string $mode, array $params = [] ) use ( $context, $language ): array {
+	return MetadataIndex::searchCandidate( $context, SearchCriteria::fromParams( $params + [
+		'type' => 'arguments', 'sections' => 'WD Section A, WD Section B', 'keywords' => 'wd-common',
+		'authors' => 'Ada',
+	], $language ), $mode );
+};
+$compare = static function ( string $mode, array $params = [] ) use ( $shadow, $candidate ): array {
+	$expected = $shadow( $mode, $params );
+	$expected['coverage'] = null;
+	$observed = $candidate( $mode, $params );
+	same( $expected, $observed, 'Selective reader preserves audit result (except exact coverage counts)' );
+	return $observed;
+};
 $titles = static fn ( array $result ): array => array_column( $result['pages'], 'title' );
 $advanced = $shadow( 'advanced' );
 same( [ 'WD facet alpha', 'WD facet gamma' ], $titles( $advanced ), 'Advanced OR sections, AND author and keyword' );
@@ -149,6 +162,30 @@ same( [ 'wd-one' => 1, 'wd-shared' => 2, 'wd-two' => 1 ],
 	array_column( $related['keywords'], 'pages', 'keyword' ), 'Keyword counts by distinct page, selected keywords excluded' );
 same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced', [ 'sections' => 'WD Section A' ] ) ),
 	'Advanced section and author intersection' );
+foreach ( [
+	[ 'advanced', [] ],
+	[ 'advanced', [ 'keywords' => 'wd-common, wd-shared' ] ],
+	[ 'advanced', [ 'authors' => 'Ada, Grace' ] ],
+	[ 'advanced', [ 'sections' => 'WD Section A' ] ],
+	[ 'advanced', [ 'keywords' => '', 'authors' => '' ] ],
+	[ 'advanced', [ 'sections' => '', 'keywords' => '', 'authors' => '' ] ],
+	[ 'advanced', [ 'keywords' => 'nonexistent' ] ],
+	[ 'advanced', [ 'keywords' => 'wd-common, wd-common', 'authors' => 'Ada, Ada' ] ],
+	[ 'cloud', [] ],
+	[ 'related', [ 'sections' => 'WD Section A' ] ],
+	[ 'related', [ 'keywords' => '', 'authors' => 'Ada' ] ],
+] as [ $mode, $params ] ) {
+	$compare( $mode, $params );
+}
+// A missing marker outside the matching result must still prevent a
+// complete observation, including for a search that has no indexed match.
+$db->delete( MetadataIndex::TABLE, [ 'wpm_page' => $id( 'WD facet delta' ), 'wpm_field' => 0 ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( false, $compare( 'advanced' )['current_complete_markers'], 'Detect missing marker on nonmatching page' );
+same( false, $compare( 'advanced', [ 'keywords' => 'nonexistent' ] )['current_complete_markers'],
+	'Empty indexed match still checks the scope' );
+MetadataIndex::refresh( $id( 'WD facet delta' ), $language );
+same( true, $compare( 'advanced' )['current_complete_markers'], 'Nonmatching marker repaired' );
 $db->delete( MetadataIndex::TABLE, [ 'wpm_page' => $id( 'WD facet gamma' ), 'wpm_field' => 0 ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $incomplete = $shadow( 'advanced' );
@@ -160,6 +197,10 @@ $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_page' => $id( 'WD facet gamma' ) ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced' ) ), 'Hidden source excluded even from broad SQL search' );
+same( [ 'WD facet alpha' ], $titles( $compare( 'advanced' ) ), 'Hidden result excluded by selective search' );
+same( true, $compare( 'advanced' )['current_complete_markers'], 'Hidden page does not invalidate public coverage' );
+same( false, $compare( 'advanced', [ 'sections' => '', 'keywords' => 'Other', 'authors' => '' ] )['current_complete_markers'],
+	'Partial marker detected even with selective lookup' );
 echo "OK: native shadow search, coverage and keyword counts ($language, " . $db->getType() . ")\n";
 
 
