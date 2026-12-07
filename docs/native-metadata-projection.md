@@ -280,7 +280,7 @@ SearchPortal method calls SMW or SRF after this change. Preserve the
 old result and cloud-keyword link adapters, which do not query SMW,
 for archived or historical wrappers. Keep the exact pre-retirement
 SMW/SRF comparison renderer only as an explicitly loaded test fixture
-under a distinct parser-function name (wksearch-reference), so its
-original parity checks still run without reintroducing a production
-fallback. The SQLite/MariaDB metadata lab checks all three aliases
+which overrides the wksearch hook only inside the disposable historical
+SMW/SRF test processes. The original parity checks still run without
+reintroducing a production fallback. The SQLite/MariaDB metadata lab checks all three aliases
 against the native modes with SMW and SRF absent.

@@ -171,8 +171,7 @@ foreach ( $cases as $name => $text ) {
 foreach ( $manifest as $name => $expected ) {
 	// Reproduce the historical migration with the isolated reference,
 	// not the production parser hook which is now SQL-only.
-	$new = TemplateMigration::replaceBody( $sources[$name], str_replace(
-		'{{#wksearch:', '{{#wksearch-reference:', TemplateMigration::adapter( $expected['mode'] ) ) );
+	$new = TemplateMigration::replaceBody( $sources[$name], TemplateMigration::adapter( $expected['mode'] ) );
 	fsSave( 'Modèle:' . $name, $new );
 }
 fsFlush();

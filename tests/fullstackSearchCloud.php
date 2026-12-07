@@ -80,7 +80,7 @@ $parse = static function ( string $wikitext ) use ( $services ) {
 		$wikitext, Title::newFromText( 'WD Search cloud output' ), ParserOptions::newFromAnon()
 	);
 };
-$render = static fn ( string $params ) => $parse( '{{#wksearch-reference:' . $params . '}}' );
+$render = static fn ( string $params ) => $parse( '{{#wksearch:' . $params . '}}' );
 $dom = static function ( string $html ): DOMXPath {
 	$doc = new DOMDocument();
 	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
@@ -169,8 +169,8 @@ $noKeywords = $render( 'keywords|type=' . $base . '|sections=WD Cloud topics' )-
 same( 0, $dom( $noKeywords )->query( '//div[@style="margin: 1em 0;"]/a' )->length,
 	'No related suggestion list when no keyword is selected' );
 
-$two = $parse( '{{#wksearch-reference:cloud|type=' . $base . '|sections=WD Cloud topics|keywords=income}}' .
-	"\n\n" . '{{#wksearch-reference:cloud|type=' . $base . '|sections=WD Cloud topics|keywords=work}}' )->getText();
+$two = $parse( '{{#wksearch:cloud|type=' . $base . '|sections=WD Cloud topics|keywords=income}}' .
+	"\n\n" . '{{#wksearch:cloud|type=' . $base . '|sections=WD Cloud topics|keywords=work}}' )->getText();
 $xpath = $dom( $two );
 $clouds = $cloudNodes( $xpath );
 same( 2, $clouds->length, 'Two independent clouds in a single parser invocation' );

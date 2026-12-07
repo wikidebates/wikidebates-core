@@ -24,7 +24,7 @@ use SMW\Services\ServicesFactory;
  */
 final class LegacySearchPortalReference {
 	public static function register( Parser $parser ): void {
-		$parser->setFunctionHook( 'wksearch-reference', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
+		$parser->setFunctionHook( 'wksearch', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
 	}
 
 	public static function render( Parser $parser, PPFrame $frame, array $args ): string {
@@ -229,7 +229,7 @@ final class LegacySearchPortalReference {
 			Html::element( 'p', [], $count . ' pages' ) );
 		$result = self::ask( $parser, [
 			$condition, 'link=none', 'format=category', 'columns=1',
-			'template=#wksearch-reference:result', 'limit=250',
+			'template=#wksearch:result', 'limit=250',
 			"default=''" . self::message( 'none', $criteria->language ) . "''",
 		] );
 		return ( $prefix === '' ? '' : $parser->insertStripItem( $prefix ) ) . $result;
@@ -319,7 +319,7 @@ final class LegacySearchPortalReference {
 			$cloud = self::ask( $parser, [
 				$criteria->condition( 'cloud' ), '?' . $names['keyword'],
 				'format=tagcloud', 'mincount=1', 'excludetags=' . implode( ';', $criteria->keywords ),
-				'link=all', 'widget=wordcloud', 'template=#wksearch-reference:cloud-keyword',
+				'link=all', 'widget=wordcloud', 'template=#wksearch:cloud-keyword',
 				'userparam=' . $criteria->cloudContext(), 'tagorder=alphabetical', 'increase=log',
 				'height=' . $height, 'width=' . $width, 'minsize=' . $min, 'maxsize=' . $max,
 			] );
