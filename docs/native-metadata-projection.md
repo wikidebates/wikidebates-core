@@ -129,3 +129,21 @@ bibliographic value or edit the source. The delimiter value remains an
 explicitly partial observation. Projection version 2 excludes any version
 1 rows from candidate readers. The production corpus has not yet been
 rechecked with this code; the new tests use equivalent reduced fixtures.
+
+
+## Shadow search query engine
+
+The internal MetadataIndex::searchShadow reader is not wired into the
+existing search portal. It reads the public, current page/category
+universe independently of the value rows, reports missing/partial/other
+markers (including an entirely absent backfill), and preserves the
+existing Boolean contracts: OR on sections for advanced, AND for
+related/cloud, AND on all selected keywords/authors, omission of authors
+for related. One exact indexed lookup per filtered field, followed by
+distinct per-page keyword counts and selected-keyword exclusion. All
+observations are explicitly non-authoritative. Coverage is scoped to the
+queried page universe and is not a continuous completeness certificate.
+The currently assumed direct category membership, exact byte matching,
+binary result ordering and scan cost still need comparison against
+actual configured SMW and production MariaDB. No SRF replacement or
+form migration is activated by this commit.

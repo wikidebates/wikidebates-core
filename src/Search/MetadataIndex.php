@@ -264,4 +264,161 @@ final class MetadataIndex {
 		}
 		return array_keys( $ids );
 	}
+
+	/**
+	 * Bounded, internal comparison reader. This is deliberately not a
+	 * production parser function: the coverage report must be examined
+	 * before trusting the result. Membership is direct categorylinks;
+	 * parity with SMW's configured category semantics remains a release gate.
+	 */
+	public static function searchShadow( IContextSource $context, SearchCriteria $criteria, string $mode ): array {
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		if ( $criteria->language !== $language || !in_array( $language, [ 'fr', 'en' ], true ) ||
+			!in_array( $criteria->type, [ 'arguments', 'debates' ], true ) ||
+			!in_array( $mode, [ 'advanced', 'related', 'cloud' ], true ) ) {
+			throw new \InvalidArgumentException( 'Invalid shadow metadata search' );
+		}
+		foreach ( [ $criteria->sections, $criteria->keywords, $criteria->authors ] as $values ) {
+			if ( count( $values ) > 32 ) {
+				throw new \InvalidArgumentException( 'Too many metadata search values' );
+			}
+			foreach ( $values as $value ) {
+				SearchCriteria::assertLiteral( $value );
+			}
+		}
+		$db = self::database();
+		self::requireIndex( $db );
+		// Read the page universe independently of indexed rows. An empty
+		// or absent index must never masquerade as an empty search result.
+		$query = $db->newSelectQueryBuilder()
+			->select( [ 'p.page_id', 'p.page_title', 'p.page_namespace', 'p.page_latest',
+				'p.page_is_redirect', 'marker' => 'm.wpm_value' ] )
+			->from( 'page', 'p' )
+			->join( 'revision', 'r', 'r.rev_id = p.page_latest AND r.rev_page = p.page_id' )
+			->join( 'categorylinks', 'cl', 'cl.cl_from = p.page_id' )
+			->leftJoin( self::TABLE, 'm', 'm.wpm_page = p.page_id AND m.wpm_revision = p.page_latest' .
+				' AND m.wpm_field = 0 AND m.wpm_version = ' . self::VERSION .
+				' AND m.wpm_hash = ' . $db->addQuotes( hash( 'sha256', '' ) ) )
+			->where( [ 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
+				'cl.cl_to' => PortalPages::categoryKey( $criteria->typeLabel() ) ] )
+			->orderBy( [ 'p.page_title', 'p.page_id' ] )->limit( self::SCAN_CAP + 1 )->caller( __METHOD__ );
+		$sections = array_values( array_unique( array_map( [ PortalPages::class, 'categoryKey' ], $criteria->sections ) ) );
+		if ( $sections && $mode === 'advanced' ) {
+			$query->join( 'categorylinks', 's', 's.cl_from = p.page_id' )
+				->andWhere( [ 's.cl_to' => $sections ] )->distinct();
+		} else {
+			foreach ( $sections as $i => $section ) {
+				$alias = 's' . $i;
+				$query->join( 'categorylinks', $alias, $alias . '.cl_from = p.page_id' )
+					->andWhere( [ $alias . '.cl_to' => $section ] );
+			}
+		}
+		$readable = self::readable( $context );
+		$coverage = [ 'eligible' => 0, 'complete' => 0, 'partial' => 0, 'missing' => 0, 'other' => 0 ];
+		$pages = [];
+		$scanned = 0;
+		foreach ( $query->fetchResultSet() as $row ) {
+			if ( ++$scanned > self::SCAN_CAP ) {
+				throw new \RuntimeException( 'Metadata candidate scan bound exceeded' );
+			}
+			if ( !$readable( $row ) ) {
+				continue;
+			}
+			$id = (int)$row->page_id;
+			if ( isset( $pages[$id] ) ) {
+				continue;
+			}
+			$coverage['eligible']++;
+			$status = match ( $row->marker ) {
+				'complete:' . $criteria->type => 'complete',
+				'partial:' . $criteria->type => 'partial',
+				null => 'missing',
+				default => 'other',
+			};
+			$coverage[$status]++;
+			$pages[$id] = [
+				'id' => $id,
+				'title' => str_replace( '_', ' ', $row->page_title ),
+				'revision' => (int)$row->page_latest,
+			];
+		}
+
+		// One indexed query per selected FIELD, not per selected value.
+		// Primary key uniqueness gives one row per page/field/value;
+		// requiring every requested hash implements logical AND.
+		$filters = [ 'keywords' => $criteria->keywords ];
+		if ( $mode !== 'related' ) {
+			$filters['authors'] = $criteria->authors;
+		}
+		foreach ( $filters as $field => $values ) {
+			if ( !$values || !$pages ) {
+				continue;
+			}
+			$wanted = [];
+			foreach ( array_unique( $values, SORT_STRING ) as $value ) {
+				$hash = hash( 'sha256', $value );
+				if ( isset( $wanted[$hash] ) && $wanted[$hash] !== $value ) {
+					throw new \RuntimeException( 'Metadata hash collision' );
+				}
+				$wanted[$hash] = $value;
+			}
+			$matches = [];
+			$rows = self::current( $db, self::fieldId( $field ), $language, $criteria->type )
+				->andWhere( [ 'm.wpm_hash' => array_keys( $wanted ) ] )
+				->limit( self::SCAN_CAP + 1 )->fetchResultSet();
+			$scanned = 0;
+			foreach ( $rows as $row ) {
+				if ( ++$scanned > self::SCAN_CAP ) {
+					throw new \RuntimeException( 'Metadata filter scan bound exceeded' );
+				}
+				$id = (int)$row->page_id;
+				if ( isset( $pages[$id] ) && $pages[$id]['revision'] === (int)$row->page_latest &&
+					( $wanted[$row->wpm_hash] ?? null ) === $row->wpm_value ) {
+					$matches[$id][$row->wpm_hash] = true;
+				}
+			}
+			foreach ( $pages as $id => $page ) {
+				if ( count( $matches[$id] ?? [] ) !== count( $wanted ) ) {
+					unset( $pages[$id] );
+				}
+			}
+		}
+
+		$counts = [];
+		if ( $mode !== 'advanced' && $pages ) {
+			$query = self::current( $db, self::FIELDS['keywords'], $language, $criteria->type );
+			// A selective filter uses a bounded IN list. Broad searches
+			// make one field scan rather than thousands of small queries.
+			if ( count( $pages ) <= 1000 ) {
+				$query->andWhere( [ 'p.page_id' => array_keys( $pages ) ] );
+			}
+			$excluded = array_fill_keys( array_map( static fn ( string $value ): string =>
+				hash( 'sha256', $value ), $criteria->keywords ), true );
+			$scanned = 0;
+			foreach ( $query->limit( self::SCAN_CAP + 1 )->fetchResultSet() as $row ) {
+				if ( ++$scanned > self::SCAN_CAP ) {
+					throw new \RuntimeException( 'Metadata keyword scan bound exceeded' );
+				}
+				$id = (int)$row->page_id;
+				if ( !isset( $pages[$id] ) || $pages[$id]['revision'] !== (int)$row->page_latest ||
+					isset( $excluded[$row->wpm_hash] ) ) {
+					continue;
+				}
+				$counts[$row->wpm_hash] ??= [ 'keyword' => $row->wpm_value, 'pages' => 0 ];
+				$counts[$row->wpm_hash]['pages']++;
+			}
+		}
+		$counts = array_values( $counts );
+		usort( $counts, static fn ( array $a, array $b ): int =>
+			strcoll( $a['keyword'], $b['keyword'] ) ?: strcmp( $a['keyword'], $b['keyword'] ) );
+		return [
+			'authoritative' => false,
+			'current_complete_markers' => $coverage['eligible'] === $coverage['complete'],
+			'coverage' => $coverage,
+			'count' => count( $pages ),
+			'pages' => array_values( $pages ),
+			'keywords' => $counts,
+		];
+	}
+
 }

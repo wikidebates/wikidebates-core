@@ -40,7 +40,7 @@ $slot = $fr ? 'références-bibliographiques' : 'bibliography';
 $ref = $fr ? 'Référence bibliographique' : 'Bibliographical reference';
 $webSlot = $fr ? 'références-sitographiques' : 'webliography';
 $webRef = $fr ? 'Référence sitographique' : 'Web reference';
-fsSave( 'Template:Argument', '<includeonly>[[Category:' . $names['arguments'] . ']]</includeonly>' );
+fsSave( 'Template:Argument', '<includeonly>[[Category:' . $names['arguments'] . ']]{{{sections|}}}</includeonly>' );
 fsSave( 'Template:' . $debateRoot, '<includeonly>[[Category:' . $names['debates'] . ']]</includeonly>' );
 $source = static fn ( string $name, string $key, string $book ): string =>
 	'{{Argument|' . $keyword . '=' . $key . '|' . $slot . '={{' . $ref . '|' . $author .
@@ -111,3 +111,53 @@ fsSave( 'WD meta one', '#REDIRECT [[WD meta two]]' );
 fsFlush();
 same( [], $suggest( 'authors', 'new' ), 'Redirect conversion removes previous values' );
 echo "OK: shadow metadata index ($language, " . $db->getType() . ")\n";
+
+
+// Native query comparison: no SMW, no parser-function switch.
+foreach ( [
+	[ 'WD facet alpha', 'Ada', 'wd-common, wd-shared, wd-one', [ 'WD Section A', 'WD Section B' ] ],
+	[ 'WD facet beta', 'Grace', 'wd-common, wd-shared, wd-two', [ 'WD Section A' ] ],
+	[ 'WD facet gamma', 'Ada', 'wd-common, wd-three', [ 'WD Section B' ] ],
+	[ 'WD facet delta', 'Ada', 'wd-four', [ 'WD Section A', 'WD Section B' ] ],
+] as [ $title, $person, $keywords, $sections ] ) {
+	$categories = implode( '', array_map( static fn ( string $section ): string =>
+		'[[Category:' . $section . ']]', $sections ) );
+	fsSave( $title, substr( $source( $person, $keywords, 'WD source' ), 0, -2 ) .
+		'|sections=' . $categories . '}}' );
+}
+fsFlush();
+$shadow = static function ( string $mode, array $params = [] ) use ( $context, $language ): array {
+	return MetadataIndex::searchShadow( $context, SearchCriteria::fromParams( $params + [
+		'type' => 'arguments', 'sections' => 'WD Section A, WD Section B', 'keywords' => 'wd-common',
+		'authors' => 'Ada',
+	], $language ), $mode );
+};
+$titles = static fn ( array $result ): array => array_column( $result['pages'], 'title' );
+$advanced = $shadow( 'advanced' );
+same( [ 'WD facet alpha', 'WD facet gamma' ], $titles( $advanced ), 'Advanced OR sections, AND author and keyword' );
+same( 2, $advanced['count'], 'No duplicate from both selected sections' );
+same( 4, $advanced['coverage']['eligible'], 'Coverage independent of selected value matches' );
+same( true, $advanced['current_complete_markers'], 'All scoped markers current and complete' );
+same( false, $advanced['authoritative'], 'Shadow result not certified for production' );
+same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced', [ 'keywords' => 'wd-common, wd-shared' ] ) ),
+	'All selected keywords required' );
+same( [], $titles( $shadow( 'advanced', [ 'authors' => 'Ada, Grace' ] ) ), 'All selected authors required' );
+same( [ 'WD facet alpha' ], $titles( $shadow( 'cloud' ) ), 'Cloud requires both selected sections' );
+$related = $shadow( 'related', [ 'sections' => 'WD Section A' ] );
+same( [ 'WD facet alpha', 'WD facet beta' ], $titles( $related ), 'Related ignores authors' );
+same( [ 'wd-one' => 1, 'wd-shared' => 2, 'wd-two' => 1 ],
+	array_column( $related['keywords'], 'pages', 'keyword' ), 'Keyword counts by distinct page, selected keywords excluded' );
+same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced', [ 'sections' => 'WD Section A' ] ) ),
+	'Advanced section and author intersection' );
+$db->delete( MetadataIndex::TABLE, [ 'wpm_page' => $id( 'WD facet gamma' ), 'wpm_field' => 0 ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$incomplete = $shadow( 'advanced' );
+same( false, $incomplete['current_complete_markers'], 'Missing marker never certifies coverage' );
+same( 1, $incomplete['coverage']['missing'], 'Report missing marker even if value rows still exist' );
+MetadataIndex::refresh( $id( 'WD facet gamma' ), $language );
+same( true, $shadow( 'advanced' )['current_complete_markers'], 'Refresh restores current marker' );
+$db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
+	[ 'rev_page' => $id( 'WD facet gamma' ) ], __METHOD__ );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+same( [ 'WD facet alpha' ], $titles( $shadow( 'advanced' ) ), 'Hidden source excluded even from broad SQL search' );
+echo "OK: native shadow search, coverage and keyword counts ($language, " . $db->getType() . ")\n";
