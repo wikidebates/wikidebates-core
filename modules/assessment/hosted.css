@@ -23,7 +23,6 @@
 #wk-reading-mode .wk-assessment-hosted .wk-assessment-choice[aria-pressed="true"]:focus-visible {
     outline: 2px solid currentColor; outline-offset: 2px;
 }
-.skin-minerva #wk-reading-mode[data-wk-reading-activity] #wk-reading-content { scroll-padding-block-start: 64px; }
 .wk-assessment-hosted [hidden] { display: none !important; }
 .wk-assessment-hosted .wk-assessment-banner {
     font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;

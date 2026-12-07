@@ -1137,3 +1137,50 @@ test( 'Vector hover uses the user language in its element-local cache and reject
 	await page.waitForFunction( () => document.querySelector( '#browser-hover .hover-wrapper' )?.textContent === 'French result' );
 	assert.equal( await page.evaluate( () => tooltipRequests.length ), 2, 'the shared parse cache already holds the French response' );
 } );
+
+// Regression: hosted assessment uses the exact ordinary mobile heading and viewport.
+test( 'hosted activity shares the full mobile title, fade, side and exit gestures', async ( t ) => {
+	const { page, open, metrics, scroll, settle } = await fixture( t, 'minerva', false, true );
+	await open( longTitle );
+	const ordinary = await metrics();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( title => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const probe = document.createElement( 'div' );
+			probe.style.height = '1800px';
+			probe.innerHTML = '<span id="body-line">Argument</span>';
+			content.appendChild( probe );
+			Wikidebates.wkReadingSetActivityHeading( title, 'con', true );
+		} } );
+	}, longTitle );
+	await settle();
+	const activity = await metrics();
+	assert.equal( activity.titleHeight, ordinary.titleHeight );
+	assert.equal( activity.headerHeight, ordinary.headerHeight );
+	assert.equal( activity.contentTop, ordinary.contentTop );
+	assert.equal( await page.textContent( 'h1.wk-reading-full-title' ), longTitle );
+	assert.equal( await page.locator( '.wk-reading-full-title.is-con,.wk-reading-h1__title.is-con' ).count(), 2 );
+	assert.equal( await page.getAttribute( '.wk-reading-h1__title', 'aria-hidden' ), 'true' );
+	assert.equal( ( await scroll( activity.exit + 32 ) ).opacity, 1 );
+	assert.equal( ( await scroll( 0 ) ).opacity, 0 );
+	await page.evaluate( () => history.back() );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+	for ( const direction of [ 1, -1 ] ) {
+		await page.evaluate( direction => {
+			Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+				const probe = document.createElement( 'div' );
+				probe.style.height = '1800px'; content.appendChild( probe );
+			} } );
+			const content = document.getElementById( 'wk-reading-content' );
+			if ( direction < 0 ) content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 250 + direction * 80 ); send( 'touchend', 250 + direction * 80 );
+		}, direction );
+		await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+	}
+} );

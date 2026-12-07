@@ -17,7 +17,8 @@ const m=Object.fromEntries(['start','resume','notice','unavailable','prompt'].ma
 // File resolution, including shared repositories, belongs to MediaWiki.
 m.adviceIconUrl=mw.util.getUrl('Special:FilePath/Conseil.svg');
 m.title=mw.message('wk-assessment-hosted-title').text();m.error=mw.message('wk-assessment-hosted-error').text();
-const reading=Object.fromEntries(['loading','error','retry','open','cachemiss','cacheunavailable'].map(k=>[k,mw.message('wk-assessment-reading-'+k).text()]));
+const reading=Object.fromEntries(['loading','retry'].map(k=>[k,mw.message('wk-assessment-reading-'+k).text()]));
+for(const k of ['error','cachemiss','cacheunavailable'])reading[k]=mw.message('wk-assessment-hosted-reading-'+k).text();
 const reader=native.createReader(mw,document,reading);
 mw.hook('wikipage.content').add(content=>{
     const root=content&&content[0];

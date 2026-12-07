@@ -68,7 +68,9 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
+        const heading=()=>panel().querySelector(skin==='minerva'?'.wk-reading-full-title':'.wk-reading-h1__title');
         async function open(){
+            await waitFor(()=>!window.Wikidebates.WK_READING.state._wkHistorySkipNextPop);
             opener.focus();opener.click();
             await waitFor(()=>panel()&&btn(player.founded)&&!btn(player.founded).disabled);
         }
@@ -78,6 +80,10 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(pendingEvaluation.hidden);
         assert.ok(btn(player.founded).disabled);
         assert.equal(panel().querySelector('.wk-assessment-fragment').getAttribute('aria-busy'),'true');
+        assert.equal(panel().querySelector('.wk-assessment-fragment').textContent,'');
+        assert.equal(panel().querySelector('.wk-assessment-fragment a'),null);
+        await waitFor(()=>panel().querySelector('.wk-reading-loading-indicator'));
+        assert.equal(panel().querySelector('.wk-assessment-fragment').textContent,'');
         assert.equal(panel().querySelector('.wk-reading-h1__title').textContent,'Fixture A');
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         releaseFirst();
@@ -88,7 +94,10 @@ for(const skin of ['vector-2022','minerva']){
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
-        assert.ok(panel().querySelector('.wk-reading-h1__title.wk-icon-argument.is-pro[role="heading"][aria-level="1"]'));
+        assert.ok(heading().matches('.wk-icon-argument.is-pro'));
+        if(skin==='minerva')assert.equal(panel().querySelector('.wk-reading-h1__title').getAttribute('aria-hidden'),'true');
+        else assert.equal(heading().getAttribute('role'),'heading');
+        assert.equal(panel().querySelector('.wk-reading-loading-indicator'),null);
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
         const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
@@ -99,12 +108,15 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(icon.alt,'');assert.equal(icon.width,45);
             assert.equal(icon.referrerPolicy,'no-referrer');
         }
-        const argumentTitle=panel().querySelector('.wk-reading-h1__title');
+        const argumentTitle=heading();
         assert.equal(argumentTitle.textContent,'Fixture A');
         assert.equal(argumentTitle.querySelector('a'),null);
         assert.equal(argumentTitle.getAttribute('aria-hidden'),null);
-        assert.equal(argumentTitle.closest('#wk-reading-content'),null);
-        assert.equal(argumentTitle.parentElement.nextElementSibling.id,'wk-reading-content');
+        if(skin==='minerva')assert.equal(argumentTitle.parentElement.id,'wk-reading-content');
+        else{
+            assert.equal(argumentTitle.closest('#wk-reading-content'),null);
+            assert.equal(argumentTitle.parentElement.nextElementSibling.id,'wk-reading-content');
+        }
         assert.equal(panel().querySelector('.wk-assessment-debate-title,.wk-assessment-argument-title'),null);
         assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.classList.contains('wk-assessment-banner'),true);
         assert.ok(!panel().textContent.includes('Fictitious debate'));
@@ -129,13 +141,14 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'));
             const click=$.Event('click');$(link).trigger(click);assert.equal(click.isDefaultPrevented(),false);
         }
-        assert.equal(requests.length,1);
+        assert.equal(requests.length,2,'Next argument is prefetched after first load');
         assert.ok(btn(player.important).closest('fieldset').hidden);
         btn(player.founded).click();
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
         assert.equal(btn(player.reset).hidden,false);
         assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
+        assert.ok(!btn(player.reset).classList.contains('cdx-button--action-destructive'));
         assert.ok(!btn(player.founded).classList.contains('cdx-button--weight-primary'));
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
@@ -143,8 +156,10 @@ for(const skin of ['vector-2022','minerva']){
         const scroller=panel().querySelector('#wk-reading-content');
         scroller.scrollTop=250;
         btn(player.important).click();
-        const nextHeading=panel().querySelector('.wk-reading-h1__title');
+        const nextHeading=heading();
         assert.equal(nextHeading.textContent,'Fixture B');
+        assert.ok(nextHeading.matches('.wk-icon-argument.is-con:not(.is-pro)'));
+        assert.ok(panel().querySelector('.wk-reading-panel').matches('.is-con:not(.is-pro)'));
         assert.equal(D.activeElement,nextHeading);
         assert.equal(scroller.scrollTop,0);
         assert.ok(panel().querySelector('.wk-assessment-evaluation').hidden);
@@ -171,7 +186,7 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
-        const summaryTitle=panel().querySelector('.wk-reading-h1__title');
+        const summaryTitle=heading();
         assert.equal(summaryTitle.textContent,player.summary);
         assert.equal(summaryTitle.classList.contains('wk-icon-argument'),false);
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
@@ -188,6 +203,17 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wde-assessment-actions').contains(btn(player.reset)));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
         assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
+        assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
+        btn('Fixture A').click();
+        await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
+        assert.equal(heading().textContent,'Fixture A');
+        btn(player.results).click();
+        assert.equal(heading().textContent,player.summary);
+        btn('Fixture A').click();
+        await waitFor(()=>btn(player.unknown)&&!btn(player.unknown).disabled);
+        btn(player.unknown).click();
+        assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
+        assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,2);
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);

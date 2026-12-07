@@ -586,7 +586,12 @@
 	function wkReadingRenderActivityFragment( target, fragment ) {
 		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ||
 			typeof fragment !== 'string' || !fragment.trim() ) return false;
+		// A mobile activity may replace the whole scroll body. Keep its native
+		// semantic heading when doing so, just as ordinary reading restores it.
+		var fullTitle = target === wkReadingActivity.ui.content &&
+			target.firstElementChild && target.firstElementChild.matches( '.wk-reading-full-title' ) ? target.firstElementChild : null;
 		wkReadingSetFragmentHtml( target, fragment );
+		if ( fullTitle ) target.insertBefore( fullTitle, target.firstChild );
 		wkReadingActivityLinks( target );
 		return true;
 	}

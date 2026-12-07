@@ -33,18 +33,27 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		const root = D.querySelector( '#wk-reading-mode[data-wk-reading-activity]' );
 		assert.ok( root );
 		assert.equal( D.activeElement.id, 'wk-reading-content' );
-		const title = root.querySelector( '.wk-reading-h1__title' );
+		const heading = () => root.querySelector( skin === 'minerva' ? '.wk-reading-full-title' : '.wk-reading-h1__title' );
+		let title = heading();
 		assert.equal( title.textContent, 'Fictitious activity' );
-		assert.equal( title.closest( '#wk-reading-content' ), null );
+		if ( skin === 'minerva' ) {
+			assert.equal( title.parentElement.id, 'wk-reading-content' );
+			assert.equal( root.querySelector( '.wk-reading-h1__title' ).getAttribute( 'aria-hidden' ), 'true' );
+		} else assert.equal( title.closest( '#wk-reading-content' ), null );
 		assert.equal( title.getAttribute( 'aria-hidden' ), null );
 		assert.equal( WK.wkReadingSetActivityHeading( 'Current argument', 'con', true ), true );
+		title = heading();
 		assert.equal( title.textContent, 'Current argument' );
 		assert.ok( title.classList.contains( 'is-con' ) );
 		assert.equal( D.activeElement, title );
 		assert.equal( WK.wkReadingSetActivityHeading( 'Bilan', null, false ), true );
+		title = heading();
 		assert.equal( title.textContent, 'Bilan' );
 		assert.ok( !title.classList.contains( 'wk-icon-argument' ) );
 		assert.equal( root.querySelectorAll( '.wk-reading-h1__title' ).length, 1 );
+		assert.equal( root.querySelectorAll( '.wk-reading-full-title' ).length, skin === 'minerva' ? 1 : 0 );
+		assert.equal( window.history.state.wkReadingActivity, 1 );
+		assert.deepEqual( Object.keys( window.history.state ).sort(), [ 'wkReading', 'wkReadingActivity', 'wkReadingSession', 'wkReadingStep' ] );
 		assert.equal( D.querySelectorAll( '#wk-reading-mode' ).length, 1 );
 		assert.equal( D.getElementById( 'wk-reading-left' ), null );
 		assert.equal( D.getElementById( 'wk-reading-navbtn' ), null );
@@ -63,6 +72,7 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		await tick();
 		assert.equal( requests, 0 );
 		assert.equal( window.location.href, before );
+		const popped = new Promise( resolve => window.addEventListener( 'popstate', resolve, { once: true } ) );
 		D.dispatchEvent( new window.KeyboardEvent( 'keydown', { key: 'Escape', bubbles: true, cancelable: true } ) );
 		assert.equal( D.querySelector( '#wk-reading-mode' ), null );
 		assert.equal( D.activeElement.id, 'opener' );
@@ -70,6 +80,14 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		assert.equal( closed, 1 );
 		assert.equal( WK.wkReadingSetActivityHeading( 'Closed', null, true ), false );
 		assert.equal( WK.wkReadingRenderActivityFragment( D.body, '<p>Forbidden</p>' ), false );
+		await popped;
+		assert.equal( window.history.state, null );
+		assert.equal( WK.wkOpenReadingActivity( { title: 'Reopen', mount() {}, onClose() { closed++; } } ), true );
+		const back = new Promise( resolve => window.addEventListener( 'popstate', resolve, { once: true } ) );
+		window.history.back();
+		await back;
+		assert.equal( D.querySelector( '#wk-reading-mode' ), null );
+		assert.equal( closed, 2 );
 	} );
 }
 

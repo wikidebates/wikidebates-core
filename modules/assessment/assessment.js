@@ -5,7 +5,7 @@ let serial=0;
 function mount(host, definition, m, reader, personal, displayPrompt, options={}) {
     const hosted=options.hosted===true;
     const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
-    let index=0, labelSerial=0, view='argument', personalController=null;
+    let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
     const revisions=new Map();
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
@@ -62,10 +62,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();revisionNotice.textContent='';index=0;render(true);
+        state.clear();revisions.clear();revisionNotice.textContent='';reviewing=false;index=0;render(true);
     });
     if(hosted){
-        reset.classList.add('cdx-button--action-destructive','cdx-button--weight-quiet');
+        reset.classList.add('cdx-button--weight-quiet');
         panel.append(body,actions);
     }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
     const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
@@ -88,7 +88,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
                 revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                revisionNotice.textContent='';index=0;render(true);
+                revisionNotice.textContent='';reviewing=false;index=0;render(true);
             }
         });
     }
@@ -164,15 +164,22 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(hosted)advance();
             });
         fs.append(foundation.row,importance.row);body.append(fs);
-        const previous=button(m.previous,()=>{index--;render(true);});previous.disabled=index===0;
+        const previous=button(m.previous,()=>{index--;render(true);});previous.disabled=index===0||reviewing;
         function advance(){
             if(!state.complete(a.id)||(hosted&&!loaded))return;
+            if(reviewing){
+                if(state.summary()){renderSummary();return;}
+                reviewing=false;
+                index=data.arguments.findIndex(arg=>!state.complete(arg.id));
+                if(index>=0)render(true);
+                return;
+            }
             if(index===data.arguments.length-1){
                 if(state.summary())renderSummary();
                 else if(hosted){index=data.arguments.findIndex(arg=>!state.complete(arg.id));if(index>=0)render(true);}
             }else{index++;render(true);}
         }
-        const next=button(index===data.arguments.length-1?m.results:m.next,advance);
+        const next=button(reviewing||index===data.arguments.length-1?m.results:m.next,advance);
         actions.append(previous,next);
         if(hosted){
             previous.classList.add('cdx-button--weight-quiet');
@@ -205,6 +212,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 }
                 revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
                 loaded=true;update();
+                const nextArgument=data.arguments[index+1];
+                if(hosted&&!reviewing&&nextArgument&&nextArgument.page&&reader.prefetch)reader.prefetch(nextArgument.page);
             });
             else fragmentHost.append(el('p',a.page));
         }
@@ -212,7 +221,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
-        view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
+        view='summary';reviewing=false;body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
         if(hosted)setHostedHeading(m.summary,null,focus);
         if(hosted){
@@ -261,7 +270,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 '; '+m.points+' : '+row.weight;
             if(hosted){
                 li.className='wk-assessment-detail-row';
-                const content=el('div'),action=button(data.arguments[i].label,()=>{index=i;render(true);});
+                const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
                 action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
                 content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
                 if(row.importance!==null){
@@ -288,13 +297,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }else{
             const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
         }
-        const back=button(m.back,()=>{index=0;render(true);});
-        actions.append(back);
         if(hosted){
-            back.classList.add('cdx-button--weight-quiet');
             actions.append(reset);
-            actions.hidden=false;
-        }
+            actions.hidden=reset.hidden;
+        }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }
     host.replaceChildren(panel);render();
