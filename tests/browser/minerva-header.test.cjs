@@ -1256,7 +1256,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		await settle();
 		const progress = page.locator( '.wk-assessment-progress' );
 		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
-		const foundation = page.locator( '.wk-assessment-choice' ).filter( { hasText: /^Founded$/ } );
+		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
 		const before = await foundation.boundingBox();
 		assert.ok( before );
 		await foundation.press( 'Enter' );
