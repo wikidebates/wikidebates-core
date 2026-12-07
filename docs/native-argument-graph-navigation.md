@@ -212,3 +212,51 @@ caches for the pilot. Uncacheable first-pilot output trades cache reuse
 for checking all current ancestor permissions. This changes reader
 runtime bytes; keep the validated private maintenance checkout for the
 existing index until a deliberate transition is approved.
+
+
+### Bounded reviewed-domain publisher (first pilot only)
+
+The descriptor now also includes the exact ordered list `pilot_titles`
+(1–10 canonical main-namespace DB keys). The web reader requires the
+configured title list to equal the approved list. Widening the scope
+changes the v2 production-domain hash and invalidates the old seal.
+
+The dedicated PHP campaign mode `navigation-checkpoint` is separate
+from the experimental bilingual launcher. It requires the original
+private completed state, expected database, campaign ID, an explicit
+private 0600 review descriptor JSON in a canonical 0700 directory, and
+`--navigation-checkpoint-seconds` (1–300 with
+`--confirm publish-navigation-pilot`, or 0 with
+`--confirm revoke-navigation-pilot`). The review file has exactly the
+same fields as the configured descriptor, including the independent
+administrative review digest. It is not created by the CLI.
+
+Publication checks the owned live tables and all 21 capture triggers
+against both saved producer provenance and the review; the initialized
+candidate runtime must match the reviewed deployment digest. The exact
+configured descriptor, contract and title scope must match. It checks
+canonical indexed argument subjects, performs the compact coverage and
+global minimum expiry assessment under the existing clean-epoch
+publication boundary, and repeats the guard. A blocked or failed
+publication attempts exact owned revocation, never acknowledges pending
+tokens, changes the scan cursor, or performs DDL. Expiry is always
+bounded by the shorter of 300 seconds, the requested duration and the
+earliest source deadline.
+
+This is not a continuous maintenance transition. For a first short
+pilot, pause the old private worker, verify a clean current installation,
+perform the separately reviewed deployment and upstream cache bypass,
+publish only from the actual reviewed deployment, and revoke with the
+retained descriptor before restarting the original worker. Zero-second
+revocation does not require the reader to remain configured or the
+deployment runtime to still match, but refuses a foreign installation
+or checkpoint. Expiry alone is not sufficient to resume the old worker
+because it also refuses expired foreign contracts. Do not run this
+mode against production until the deployment, permissions, SMW write
+coexistence and HTTP path have been reviewed. The CLI cannot attest the
+bytes executed by existing PHP-FPM/OPcache processes or CDN behavior.
+No real review descriptor or checkpoint has been issued.
+
+The disposable MariaDB test covers exact binding, wrong runtime and
+scope, production-domain publication, dirty-token refusal, owned
+revocation, resuming the old repair path and post-publication drift.

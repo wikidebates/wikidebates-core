@@ -292,7 +292,7 @@ if ( $db->getType() === 'mysql' ) {
 	// The production descriptor and checkpoint are synthetic ONLY in
 	// this disposable fixture. Real deployments have no publisher yet.
 	$review = [
-		'language' => $language, 'campaign_id' => str_repeat( 'a', 32 ),
+		'language' => $language, 'campaign_id' => str_repeat( 'a', 32 ), 'pilot_titles' => [ $childTitle->getDBkey() ],
 		'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
 		'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'deployment_sha256' => str_repeat( 'e', 64 ),
 		'review_sha256' => str_repeat( 'f', 64 ), 'schema_sha256' => [

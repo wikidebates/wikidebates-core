@@ -36,7 +36,7 @@ final class NativeNavigationFixture extends LegacyNavigationFixture implements N
 }
 
 $review = [
-	'language' => 'en', 'campaign_id' => str_repeat( 'a', 32 ),
+	'language' => 'en', 'campaign_id' => str_repeat( 'a', 32 ), 'pilot_titles' => [ 'A_child_argument' ],
 	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
 	'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'deployment_sha256' => str_repeat( 'e', 64 ),
 	'review_sha256' => str_repeat( 'f', 64 ), 'schema_sha256' => [
@@ -49,6 +49,11 @@ $hash = GraphNavigationReview::contract( $review, 'en' );
 check( is_string( $hash ) && strlen( $hash ) === 64, 'Reviewed navigation domain has valid hash' );
 same( $hash, GraphNavigationReview::contract( array_reverse( $review, true ), 'en' ), 'Canonical review field order' );
 same( null, GraphNavigationReview::contract( false, 'en' ), 'Disabled review grants nothing' );
+same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [] ] + $review, 'en' ), 'Empty pilot scope refused' );
+same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A child argument' ] ] + $review, 'en' ), 'Non-DB-key scope refused' );
+same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A', 'A' ] ] + $review, 'en' ), 'Duplicate pilot scope refused' );
+check( $hash !== GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A_child_argument', 'Another_argument' ] ] + $review, 'en' ),
+	'Changing the approved scope requires a different checkpoint' );
 same( null, GraphNavigationReview::contract( $review, 'fr' ), 'Wrong wiki language refused' );
 same( null, GraphNavigationReview::contract( [ 'extra' => true ] + $review, 'en' ), 'Unknown approval field refused' );
 same( null, GraphNavigationReview::contract( [ 'deployment_sha256' => 'invalid' ] + $review, 'en' ), 'Malformed deployment binding refused' );

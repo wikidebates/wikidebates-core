@@ -39,7 +39,9 @@ final class GraphNavigationPilot {
 		string $title, string $language, mixed $review, mixed $configuredContract ): ?ParentNavigation {
 		$contract = GraphNavigationReview::contract( $review, $language );
 		if ( $contract === null || $contract !== $configuredContract ||
-			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
+			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ||
+			MediaWikiServices::getInstance()->getMainConfig()->get( GraphNavigationCache::PILOT_TITLES ) !==
+				$review['pilot_titles'] ) {
 			return null;
 		}
 		$page = $parser->getTitle();

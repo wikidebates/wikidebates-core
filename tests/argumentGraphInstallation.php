@@ -6,12 +6,14 @@ require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphProductionCheckpoint.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -193,6 +195,75 @@ try {
 	same( 'checkpoint-written', $pass()['status'], 'Next verified pass repairs pending token' );
 	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Leave fixture unsealed' );
 	$commit();
+	// Exercise the reviewed-domain publisher against the actual installed
+	// MariaDB fixture; these synthetic approval/runtime values are tests only.
+	$state += [ 'after' => $id, 'through' => $id ];
+	$review = [
+		'language' => $language, 'campaign_id' => $state['campaign_id'],
+		'database_sha256' => $state['database_sha256'], 'capture_sha256' => $state['capture_sha256'],
+		'schema_sha256' => $state['schema_sha256'], 'producer_runtime_sha256' => $state['runtime_sha256'],
+		'deployment_sha256' => str_repeat( 'd', 64 ), 'review_sha256' => str_repeat( 'e', 64 ),
+		'pilot_titles' => [ $title->getDBkey() ],
+	];
+	$production = ArgumentGraphProductionCheckpoint::binding( $state, $owner->verifyInstalled(),
+		$review, $language, $state['campaign_id'] );
+	check( $production !== $contract, 'Production and experimental seals have distinct domains' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::binding( [ 'scan_complete' => false ] + $state,
+		$installed, $review, $language, $state['campaign_id'] ), 'Completed producer' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::binding( $state, $installed,
+		[ 'database_sha256' => str_repeat( 'f', 64 ) ] + $review, $language, $state['campaign_id'] ),
+		'Production installation binding differs' );
+	$runtime = [ 'status' => 'runtime-observed', 'runtime_sha256' => $review['deployment_sha256'] ];
+	ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review, $production,
+		$review['pilot_titles'], $language );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::assertDeployment( $review,
+		[ 'runtime_sha256' => str_repeat( 'f', 64 ) ] + $runtime, $review, $production,
+		$review['pilot_titles'], $language ), 'Reviewed deployment' );
+	$reject( static fn () => ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review,
+		$production, [ 'Unapproved_title' ], $language ), 'Reviewed deployment' );
+	$productionGuard = static function () use ( $owner, $state, $review, $production, $language, $runtime ): void {
+		ArgumentGraphProductionCheckpoint::binding( $state, $owner->verifyInstalled( $production ),
+			$review, $language, $state['campaign_id'] );
+		ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime, $review, $production,
+			$review['pilot_titles'], $language );
+	};
+	$productionRevoke = static function () use ( $db, $owner, $production, $commit ): string {
+		$owner->verifyInstalled( $production );
+		$commit();
+		$status = ArgumentGraphCheckpointCycle::revoke( $db, $production );
+		$commit();
+		return $status;
+	};
+	$publishProduction = static fn ( callable $guard ) => ArgumentGraphProductionCheckpoint::publish(
+		$db, $language, $production, 120, $commit, $guard, $productionRevoke );
+	$published = $publishProduction( $productionGuard );
+	same( 'checkpoint-written', $published['status'], 'Reviewed production publisher writes bounded seal' );
+	check( GraphChangeJournal::matchesFence( $db, $production, time() ), 'Production seal visible' );
+	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Experimental seal not revived' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$blocked = $publishProduction( $productionGuard );
+	same( 'blocked', $blocked['status'], 'Dirty journal refuses production publication' );
+	same( 'revoked', $blocked['revocation'], 'Blocked publisher revokes its own seal' );
+	same( 1, count( GraphChangeJournal::pending( $db ) ), 'Production revocation preserves dirty token' );
+	$commit();
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Old unsealed repair path resumes after production revocation' );
+	$commit();
+	$guards = 0;
+	$reject( static function () use ( $publishProduction, $productionGuard, &$guards ): void {
+		$publishProduction( static function () use ( $productionGuard, &$guards ): void {
+			$productionGuard();
+			if ( ++$guards === 2 ) {
+				throw new RuntimeException( 'Fixture deployment drift' );
+			}
+		} );
+	}, 'Fixture deployment drift' );
+	check( !GraphChangeJournal::matchesFence( $db, $production, time() ), 'Post-publication drift revokes seal' );
+	$commit();
+	$owner->verifyInstalled();
 	$epoch = GraphChangeJournal::epoch( $db );
 	$commit();
 	// Simulate expiry without a native page edit. Compact assessment

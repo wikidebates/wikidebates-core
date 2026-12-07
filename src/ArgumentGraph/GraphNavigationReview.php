@@ -15,14 +15,27 @@ final class GraphNavigationReview {
 	public static function contract( mixed $review, string $language ): ?string {
 		$digests = [ 'database_sha256', 'capture_sha256', 'producer_runtime_sha256',
 			'deployment_sha256', 'review_sha256' ];
-		$keys = [ 'language', 'campaign_id', 'schema_sha256', ...$digests ];
+		$keys = [ 'language', 'campaign_id', 'schema_sha256', 'pilot_titles', ...$digests ];
 		if ( !is_array( $review ) || count( $review ) !== count( $keys ) ||
 			array_diff_key( array_fill_keys( $keys, true ), $review ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || $review['language'] !== $language ||
 			!is_string( $review['campaign_id'] ) || !preg_match( '/^[0-9a-f]{32}$/D', $review['campaign_id'] ) ) {
 			return null;
 		}
-		$parts = [ 'wikidebates-graph-reviewed-navigation-v1', $language, $review['campaign_id'] ];
+		$titles = $review['pilot_titles'];
+		if ( !is_array( $titles ) || !array_is_list( $titles ) || !$titles || count( $titles ) > 10 ) {
+			return null;
+		}
+		foreach ( $titles as $title ) {
+			if ( !is_string( $title ) || $title === '' || strlen( $title ) > 255 ||
+				preg_match( '//u', $title ) !== 1 || preg_match( '/[\s\x00-\x1f\x7f#]/u', $title ) ) {
+				return null;
+			}
+		}
+		if ( count( array_unique( $titles ) ) !== count( $titles ) ) {
+			return null;
+		}
+		$parts = [ 'wikidebates-graph-reviewed-navigation-v2', $language, $review['campaign_id'], $titles ];
 		foreach ( $digests as $key ) {
 			if ( !is_string( $review[$key] ) || !preg_match( '/^[0-9a-f]{64}$/D', $review[$key] ) ) {
 				return null;
