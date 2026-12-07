@@ -28,6 +28,10 @@ if os.environ.get('FAKE_SAME') == '1':
 if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
 	assert option('--expected-database') == database
 	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'assess':
+	assert option('--expected-database') == database
+	assert option('--assess-seconds') == '120'
+	assert '--confirm' not in sys.argv
 if mode == 'maintain':
 	assert option('--repair-rounds') == '2'
 	assert option('--renew-limit') == '20'
@@ -47,11 +51,14 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','assess':'assessed','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+if mode == 'assess':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
+	event['checkpoint_written'] = False
 print(json.dumps(event))
 """
 with tempfile.TemporaryDirectory() as temporary:
@@ -150,9 +157,21 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	assert len(list((directory / "maintenance-runs").glob("report-*.zip"))) == 3
+	invoke(directory, "--mode", "assess", "--assess-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", "--assess-seconds", "120", ok=False)
+	assert calls() == []
+	assess = ("--mode", "assess", "--assess-seconds", "120")
+	invoke(directory, *assess)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_FAILURE":"en assess"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 12
+	assert len(list(directory.glob("report-*.zip"))) == 15
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

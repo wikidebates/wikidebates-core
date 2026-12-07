@@ -16,6 +16,7 @@ use MediaWiki\MediaWikiServices;
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
 require_once __DIR__ . '/ArgumentGraphRuntimeBinding.php';
 require_once __DIR__ . '/ArgumentGraphMaintenancePass.php';
+require_once __DIR__ . '/ArgumentGraphCheckpointAssessment.php';
 
 /**
  * One dedicated process per wiki; no web registration or first checkpoint.
@@ -29,12 +30,13 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, assess, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
+		$this->addOption( 'assess-seconds', 'Maximum prospective checkpoint lifetime, observation only (default 300)', false, true );
 		$this->addOption( 'renew-limit', 'Maximum sources queued for expiry renewal per maintenance pass (default 50, zero disables)', false, true );
 		$this->addOption( 'renew-before', 'Queue observations expiring within this many seconds (default 3600)', false, true );
 		$this->addOption( 'verified-repair', 'Reconcile with the completed migration runtime and independently verified dirty batches' );
@@ -129,7 +131,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
@@ -137,6 +139,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
 			( $mode === 'maintain' && ( $this->getOption( 'confirm' ) !== 'maintain-experiment' ||
 				!$this->hasOption( 'expected-database' ) ) ) ||
+			( $mode === 'assess' && !$this->hasOption( 'expected-database' ) ) ||
+			( $mode !== 'assess' && $this->hasOption( 'assess-seconds' ) ) ||
 			( $mode !== 'maintain' && ( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
@@ -145,7 +149,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain' ], true ) );
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess' ], true ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -178,6 +182,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 				return;
 			}
 			$this->stateFile();
+			if ( $mode === 'assess' ) {
+				$this->assessCheckpoint( $language, $token );
+				return;
+			}
 			if ( in_array( $mode, [ 'reconcile', 'maintain' ], true ) ) {
 				$this->reconcileCampaign( $language, $token, false, $mode === 'maintain' );
 				return;
@@ -192,6 +200,54 @@ class RunArgumentGraphCampaign extends Maintenance {
 		} finally {
 			$this->installation->release( $failed );
 		}
+	}
+
+	private function assessCheckpoint( string $language, string $token ): void {
+		$db = GraphStore::database();
+		$runtime = $this->runtimePreflight( $language );
+		$installed = $this->installation->verifyInstalled();
+		if ( !is_file( $this->statePath ) ) {
+			throw new RuntimeException( 'Completed verified migration state required' );
+		}
+		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
+		if ( !is_array( $state ) || ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+			( $state['scan_complete'] ?? null ) !== true ||
+			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
+			( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
+			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ||
+			( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
+			( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) {
+			throw new RuntimeException( 'Assessment requires the original completed migration binding' );
+		}
+		$this->commit();
+		$report = ArgumentGraphCheckpointAssessment::observe( $db, $language,
+			$this->number( 'assess-seconds', 300, 1, 3600 ) );
+		$this->commit();
+		$after = $this->runtimePreflight( $language );
+		$current = $this->installation->verifyInstalled();
+		if ( $after['runtime_sha256'] !== $runtime['runtime_sha256'] ||
+			$current['database_sha256'] !== $installed['database_sha256'] ||
+			$current['schema_sha256'] !== $installed['schema_sha256'] ||
+			$current['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
+			throw new RuntimeException( 'Assessment context changed' );
+		}
+		// Never present an elapsed or superseded observation as a current
+		// opportunity to publish. This is still NOT a publication CAS.
+		if ( $report['status'] === 'observed-clean' &&
+			( $report['potential_valid_until'] <= time() || $current['epoch'] !== $report['epoch'] ||
+				GraphChangeJournal::pending( $db, 1 ) ) ) {
+			$report['status'] = 'blocked';
+			$report['reason'] = 'superseded-after-assessment';
+			$report['potential_valid_until'] = null;
+		}
+		$this->commit();
+		$this->emit( 'assessed', $report + [
+			'language' => $language, 'runtime_sha256' => $runtime['runtime_sha256'],
+			'database_sha256' => $installed['database_sha256'], 'schema_sha256' => $installed['schema_sha256'],
+			'capture_sha256' => $installed['capture']['metadata_sha256'],
+			'completed_migration_cursor' => true,
+			'production_contract_reviewed' => false,
+		] );
 	}
 
 	private function runtimePreflight( string $language ): array {

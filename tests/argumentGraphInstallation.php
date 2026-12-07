@@ -4,6 +4,7 @@
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -96,6 +97,38 @@ try {
 	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
 		'Explicit refresh uses existing fresh repair path' );
 	same( [], GraphChangeJournal::pending( $db ), 'Explicit refresh tokens acknowledged' );
+	$commit();
+	$language = $services->getContentLanguage()->getCode();
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$assessment = ArgumentGraphCheckpointAssessment::observe( $db, $language, 120 );
+	$commit();
+	same( 'observed-clean', $assessment['status'], 'Compact assessment of actual installed graph' );
+	same( 1, $assessment['expiry']['sources'], 'Negative source counts towards lifetime' );
+	same( false, $assessment['checkpoint_written'], 'Assessment writes no checkpoint' );
+	check( $assessment['potential_valid_until'] <= $assessment['expiry']['min_valid_until'] &&
+		$assessment['potential_valid_until'] <= $assessment['observed_at'] + 120,
+		'Prospective deadline bounded by earliest source and policy limit' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Assessment does not advance repair epoch' );
+	$commit();
+	// Simulate expiry without a native page edit. Compact assessment
+	// must refuse even if the journal is empty.
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ], [ 'wagp_page' => $id ], __METHOD__ );
+	$commit();
+	$expired = ArgumentGraphCheckpointAssessment::observe( $db, $language );
+	$commit();
+	same( 'blocked', $expired['status'], 'Expired source closes prospective gate' );
+	same( 1, $expired['expiry']['expired'], 'Expired negative source counted' );
+	same( null, $expired['potential_valid_until'], 'No deadline on expired source' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$dirty = ArgumentGraphCheckpointAssessment::observe( $db, $language );
+	$commit();
+	same( 'pending', $dirty['reason'], 'Dirty journal vetoes even read-only assessment' );
+	same( 1, $dirty['pending_count'], 'Pending identity preserved' );
+	same( 'reconciled-candidates', GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true )['status'],
+		'Actual expiry repaired through existing worker' );
 	$commit();
 	$verified = $owner->verifyInstalled();
 	same( $installed['schema_sha256'], $verified['schema_sha256'], 'Schema unchanged by repair' );

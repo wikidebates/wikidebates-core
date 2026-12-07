@@ -2809,3 +2809,30 @@ coverage. The last 48 paired reports and private logs are retained
 under `maintenance-runs`, separate from migration history. To check
 terminal coverage explicitly, use reconciliation with `--verified-repair`.
 A changed runtime must be reviewed before reusing a migration binding.
+
+
+### Compact checkpoint readiness and renewal sizing (read-only)
+
+Use `--mode assess` with the original launcher directory and selectors.
+The command requires the completed verified migration cursor, exact
+initialized runtime, original owner, database, schema and trigger
+metadata. It does NOT repair, acknowledge, reset, publish, or install
+anything. The report counts all state expiries (including no-native-call
+states), expired and due within 5 minutes, 1 hour, 6 hours and 24 hours.
+The counts are cumulative, not disjoint. They size the periodic worker
+without parsing the corpus. Both languages are assessed independently
+after both database preflights. A blocked wiki makes the paired command
+exit nonzero, but the other is still assessed.
+
+On a clean journal, the compact structural and terminal checks run in
+the same RR primary snapshot, before the short current clean-epoch lock.
+A new token or changed repair epoch vetoes the observation. The
+prospective deadline is at most the earliest source expiry and
+`--assess-seconds` (1–3600, default 300) from observation start.
+The context is rechecked after releasing the SQL locks. A returned
+`observed-clean` report is only a historical observation: it does not
+grant a production certificate, and a later publication must repeat the
+atomic boundary with a reviewed production capture/runtime contract.
+The existing migration report and deployment review remain mandatory.
+No source/renderer/manifest/schema bytes change in this maintenance-only
+step, so the existing v3 private runtime binding can be reused.

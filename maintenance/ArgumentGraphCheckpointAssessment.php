@@ -1,0 +1,105 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Compact read-only assessment of the existing verified migration.
+ * The caller owns the installation lock and checks exact runtime and
+ * capture metadata before and after the snapshot. No checkpoint is
+ * written: even a clean observation is not a production certificate.
+ */
+final class ArgumentGraphCheckpointAssessment {
+	/** Cumulative expiry counts, including negative/no-native-call states. */
+	public static function expiry( IDatabase $db, int $now ): array {
+		if ( $now < 1 ) {
+			throw new InvalidArgumentException( 'Invalid assessment clock' );
+		}
+		$fields = [
+			'sources' => 'COUNT(*)',
+			'min_valid_until' => 'MIN(wagp_valid_until)',
+			'max_valid_until' => 'MAX(wagp_valid_until)',
+		];
+		$windows = [ 'expired' => 0, 'within_5m' => 300, 'within_1h' => 3600,
+			'within_6h' => 21600, 'within_24h' => 86400 ];
+		foreach ( $windows as $name => $seconds ) {
+			$fields[$name] = 'COALESCE(SUM(CASE WHEN wagp_valid_until <= ' .
+				$db->addQuotes( $now + $seconds ) . ' THEN 1 ELSE 0 END), 0)';
+		}
+		$row = $db->newSelectQueryBuilder()->select( $fields )->from( GraphStore::PAGES )
+			->caller( __METHOD__ )->fetchRow();
+		$result = [ 'sources' => (int)$row->sources,
+			'min_valid_until' => $row->min_valid_until === null ? null : (int)$row->min_valid_until,
+			'max_valid_until' => $row->max_valid_until === null ? null : (int)$row->max_valid_until ];
+		foreach ( $windows as $name => $seconds ) {
+			$result[$name] = (int)$row->$name;
+		}
+		return $result;
+	}
+
+	/**
+	 * Read a fresh RR snapshot, then take the short current clean-epoch
+	 * lock. Do all compact scans BEFORE locking the dirty-key ranges.
+	 * A concurrently committed graph write or dirty token vetoes the
+	 * observation. The caller must commit immediately after return.
+	 * This intentionally does not repair or acknowledge any tokens.
+	 */
+	public static function observe( IDatabase $db, string $language, int $maxSeconds = 300 ): array {
+		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
+			$db->trxLevel() ) {
+			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
+		}
+		$started = time();
+		$start = hrtime( true );
+		$result = $db->doAtomicSection( __METHOD__, static function () use (
+			$db, $language, $maxSeconds, $started
+		): array {
+			$epoch = GraphChangeJournal::epoch( $db );
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			$expiry = self::expiry( $db, $started );
+			$report = [
+				'epoch' => $epoch, 'observed_at' => $started, 'expiry' => $expiry,
+				'pending_count' => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
+					->from( GraphChangeJournal::TABLE )->where( 'wagc_namespace <> -1' )
+					->caller( __METHOD__ )->fetchField(),
+				'potential_valid_until' => null, 'coverage_certified' => false,
+				'full_validation_performed' => false, 'checkpoint_written' => false,
+			];
+			if ( $pending ) {
+				return [ 'status' => 'blocked', 'reason' => $pending[0]['namespace'] < 0 ?
+					'global-pending' : 'pending' ] + $report;
+			}
+			if ( !$expiry['sources'] || $expiry['min_valid_until'] === null ) {
+				return [ 'status' => 'blocked', 'reason' => 'empty-inventory' ] + $report;
+			}
+			$report['structural_gaps'] = GraphCoverage::inspect( $db, $language, $started );
+			$unresolved = GraphCoverage::unresolvedEdges( $db );
+			$report['unresolved_sample_count'] = count( $unresolved['unresolved_sample'] );
+			$report['unresolved_sample_truncated'] = $unresolved['unresolved_sample_truncated'];
+			$report['terminal_coverage'] = GraphStoredAudit::terminalCoverage( $db, $language, $started );
+			if ( $expiry['expired'] || $report['structural_gaps']['source_gap'] !== null ||
+				$report['structural_gaps']['obsolete_state'] !== null ||
+				$report['structural_gaps']['orphan_edge'] !== null ||
+				$report['unresolved_sample_count'] || $report['terminal_coverage']['status'] !== 'observations-match' ) {
+				return [ 'status' => 'blocked', 'reason' => 'coverage-or-expiry' ] + $report;
+			}
+			$boundaryStart = hrtime( true );
+			$boundary = GraphChangeJournal::lockCleanEpoch( $db, $epoch );
+			$report['boundary'] = $boundary;
+			$report['boundary_ms'] = round( ( hrtime( true ) - $boundaryStart ) / 1e6, 3 );
+			if ( $boundary !== 'locked' ) {
+				return [ 'status' => 'blocked', 'reason' => $boundary ] + $report;
+			}
+			$until = min( $started + $maxSeconds, $expiry['min_valid_until'] );
+			if ( $until <= time() ) {
+				return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
+			}
+			$report['potential_valid_until'] = $until;
+			return [ 'status' => 'observed-clean', 'reason' => null ] + $report;
+		}, IDatabase::ATOMIC_CANCELABLE );
+		return $result + [ 'assessment_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ) ];
+	}
+}
