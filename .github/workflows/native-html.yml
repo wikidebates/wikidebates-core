@@ -115,7 +115,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "php tests/mediawiki.php\nphp tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/pageTitleSuggestionsMediaWiki.php fr\nphp tests/pageTitleSuggestionsMediaWiki.php en"
+					"run": "php tests/mediawiki.php\nphp tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/pageTitleSuggestionsMediaWiki.php fr\nphp tests/pageTitleSuggestionsMediaWiki.php en\nphp tests/metadataIndexMediaWiki.php fr\nphp tests/metadataIndexMediaWiki.php en"
 				},
 				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",
@@ -154,7 +154,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "php tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/bibliographyMariaDB.php\nphp tests/pageTitleSuggestionsMediaWiki.php fr\nphp tests/pageTitleSuggestionsMediaWiki.php en"
+					"run": "php tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/bibliographyMariaDB.php\nphp tests/pageTitleSuggestionsMediaWiki.php fr\nphp tests/pageTitleSuggestionsMediaWiki.php en\nphp tests/metadataIndexMediaWiki.php fr\nphp tests/metadataIndexMediaWiki.php en"
 				}
 			],
 			"strategy": {

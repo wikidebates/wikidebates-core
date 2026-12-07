@@ -58,3 +58,45 @@ author/keyword lists, exact comma-containing titles, web/video/incomplete
 references, escaped entities, unsupported syntax, multiple roots,
 duplicate named parameters, and unchanged reference-index extraction.
 No production switch or SMW write retirement is part of this draft.
+
+
+## Real-corpus observation and shadow SQL design (2026-12-07)
+
+The supplied metadata-pilot archive completed successfully on both wikis:
+29,214 / 8,656 scanned pages, no unreadable pages, changed revisions or
+new pages beyond the upper bound. All 31 form revision preconditions
+passed. The existing edition index matched every observed source hash:
+9,185 / 5,597 rows and zero mismatch pages. Native / legacy keyword
+associations match exactly (44,107 FR and 22,365 EN). Native metadata
+totals 84,954 / 56,879 page-value pairs. Of 5,402 legacy-only pairs,
+5,254 were exact comma-separated fragments of a current native value on
+the same page, 145 were on partially extracted pages and three were
+article spacing/format-character variants. 26 FR and 31 EN canonical
+pages remain partial (not a certified complete projection). Review those
+specific revisions, not a new whole-corpus inventory.
+
+One derived table wk_page_metadata is justified: the existing edition
+index has intentionally different identity and coverage; page_props
+cannot represent an inverted many-valued field efficiently. One row per
+exact page/field/value, plus field-zero observation marker per public
+source including an empty or partial projection. Exact values are
+unchanged; folded prefix spelling is not an identity. Version and
+revision prevent stale rows from being served. The schema contains an
+exact hash index and a folded prefix index. Reuse the existing
+bibliography lifecycle hooks with independent transactions and error
+handling. Explicit maintenance backfill (default read-only, --write only
+after installing the table); no page saves, reparse, new cache or
+configuration. Never mix these rows with complete editions.
+
+The new readers are internal shadow methods only. They join the current
+public revision, require direct category membership and anonymous and
+requester read permission. Suggestion bounds and exact literal filters
+are explicit. A partial marker is not a coverage guarantee; the
+candidate may observe independent supported values but is not yet a
+production reader. Before activation, resolve or explicitly account for
+partial sources, validate current markers, category semantics and
+case/accent equality against actual queries, and measure MariaDB plans.
+Tests exercise SQLite and isolated MariaDB without SMW, including save,
+stale revision, hidden content, redirect, empty/partial markers and
+edition-index isolation. No form, API, parser-function or renderer
+switch is included.
