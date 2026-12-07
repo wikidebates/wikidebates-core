@@ -23,6 +23,7 @@ if (!in_array($contextMode, ['native', 'native-schema'], true)) {
 require_once __DIR__ . '/frozenParentTrace.php';
 require_once __DIR__ . '/frozenNumberTrace.php';
 require_once __DIR__ . '/frozenSectionTrace.php';
+require_once __DIR__ . '/frozenTitleTrace.php';
 require $root . '/debatephp/tests/argument_context.php';
 set_error_handler(static function($severity, $message, $file, $line) {
 	if (!(error_reporting() & $severity)) {
@@ -45,6 +46,12 @@ trait NativeCorpusFixtures {
 	}
 
 	protected function fixtureRows(array $query): array {
+		// Check the actual query before the historical syntax projection.
+		if ($GLOBALS['root'] === realpath(dirname(__DIR__, 2)) &&
+			preg_match('/(?:\[\[|\?)\s*(?:Argument page name|Nom de page d\'argument|Debate name|Nom de débat)\s*(?:::|=|\||$)/mu',
+				implode("\n", $query))) {
+			throw new LogicException('Renderer queries a retired semantic page title');
+		}
 		// Keep the independent frozen trace comparable across the syntax cleanup.
 		$this->effects['ask'][] = frozenParentTrace($query);
 		if ($this->fixture['ask_error'] ?? false) {
@@ -314,6 +321,9 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
+				if ($root === realpath(dirname(__DIR__, 2))) {
+					$result = frozenTitleEffects($result, $case, $language, isset($result['text']));
+				}
 				if ( $adjacentReference || $root === realpath( dirname( __DIR__, 2 ) ) ) {
 					// The adjacent base already retired sections, so compare
 					// both sides using the same frozen comparison convention.

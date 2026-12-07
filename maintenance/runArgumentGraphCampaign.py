@@ -52,9 +52,10 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "assess", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
+	parser.add_argument("--assess-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
@@ -82,10 +83,12 @@ def main():
 		if pair is not None and (args.mode != "migrate" or args.restart_scan or
 			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
 			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
-	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 86400)):
+	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 1209600)):
 		value = getattr(args, name)
 		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
 			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")
+	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
+		parser.error("--assess-seconds requires assess mode and 1–3600 seconds")
 	if args.verified_repair and args.mode != "reconcile":
 		parser.error("--verified-repair requires reconcile mode")
 	if args.restart_scan and args.mode not in ("run", "migrate"):
@@ -123,7 +126,7 @@ def launch(args, php, mw, root, state_dir):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "maintain", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "assess", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
@@ -171,6 +174,10 @@ def launch(args, php, mw, root, state_dir):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
+		elif mode == "assess":
+			command.extend(["--state", str(state_dir / (language + ".json"))])
+			if args.assess_seconds is not None:
+				command.extend(["--assess-seconds", str(args.assess_seconds)])
 		elif mode == "rollback":
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None
@@ -200,7 +207,7 @@ def launch(args, php, mw, root, state_dir):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "assess": "assessed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -220,20 +227,20 @@ def launch(args, php, mw, root, state_dir):
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode in ("migrate", "reconcile", "maintain", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "assess", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
 		blocked = False
-		if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "assess", "rollback"):
 			for language in languages:
 				try:
 					result = invoke(language, args.mode, databases[language])
 				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-					if args.mode != "maintain":
+					if args.mode not in ("maintain", "assess"):
 						raise
-					summary["wikis"][language]["maintenance_status"] = "stopped"
+					summary["wikis"][language]["maintenance_status" if args.mode == "maintain" else "assessment_status"] = "stopped"
 					summary["wikis"][language]["error_class"] = type(error).__name__
 					blocked = True
 					continue
@@ -243,6 +250,12 @@ def launch(args, php, mw, root, state_dir):
 					if status not in ("idle", "processed", "pending", "blocked"):
 						raise RuntimeError("Unexpected maintenance status")
 					summary["wikis"][language]["maintenance_status"] = status
+					blocked |= status == "blocked"
+				if args.mode == "assess":
+					status = result.get("status")
+					if status not in ("observed-clean", "blocked") or result.get("checkpoint_written") is not False:
+						raise RuntimeError("Unexpected checkpoint assessment")
+					summary["wikis"][language]["assessment_status"] = status
 					blocked |= status == "blocked"
 				if args.mode == "migrate":
 					status = result.get("status")

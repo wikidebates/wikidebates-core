@@ -90,6 +90,10 @@ class ArgumentTestContext implements ArgumentContext {
 		return '';
 	}
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
+		if (preg_match('/(?:\[\[|\?)\s*(?:Argument page name|Nom de page d\'argument|Debate name|Nom de débat)\s*(?:::|=|\||$)/mu',
+			implode("\n", $query))) {
+			throw new LogicException('Renderer queries a retired semantic page title');
+		}
 		// Only the immutable oracle supplies answers keyed by historical queries.
 		$trace = isset($this->case['answers']) ? frozenParentTrace($query) : $query;
 		$key = implode("\n", $trace); $this->effects['ask'][] = $trace;
@@ -169,14 +173,18 @@ foreach (['fr', 'en'] as $lang) {
 }
 require_once __DIR__ . '/frozenNumberTrace.php';
 require_once __DIR__ . '/frozenSectionTrace.php';
+require_once __DIR__ . '/frozenTitleTrace.php';
 $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); $out = [];
 foreach ($cases as $case) {
 	$row = [];
 	foreach ([ArgumentRenderer::class] as $renderer) {
 		$c = new ArgumentTestContext($case);
 		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects,
-			'frozen_effects' => frozenNumberEffects( frozenSectionEffects( $c->effects, $case, $c->language( $case['args'] ) ),
-				$c->initializationLookups, $c->language( $case['args'] ) )]; }
+			'frozen_effects' => frozenNumberEffects(
+				frozenSectionEffects(
+					frozenTitleEffects($c->effects, $case, $c->language($case['args']), true),
+					$case, $c->language($case['args'])),
+				$c->initializationLookups, $c->language($case['args']))]; }
 		catch (Throwable $e) { $row[] = ['error' => (string)$e]; }
 	}
 	$out[] = $row;

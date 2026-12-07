@@ -45,6 +45,7 @@ class Hooks {
 	public static function onParserFirstCallInit( Parser $parser ): void {
 		RecentDebateChanges::register( $parser );
 		DebatePortal::register( $parser );
+		PageTypeLookup::register( $parser );
 		RecentDebatePortal::register( $parser );
 		Search\SearchPortal::register( $parser );
 		\MediaWiki\Extension\DebatePHP\Hooks::onParserFirstCallInit( $parser );

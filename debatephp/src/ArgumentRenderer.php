@@ -1272,7 +1272,6 @@ class ArgumentRenderer {
 
 	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
 		$props = [];
-		$props[$PF['prop_arg_name']] = $pv['rawTitle'];
 		if ($this->hasSMW()) {
 			$this->ensureDebateParents($pv, $cache, $PF);
 			$this->ensureArgumentParents($pv, $cache, $PF);
@@ -1357,7 +1356,9 @@ class ArgumentRenderer {
 				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
 			}
 		}
-		$this->smwSetSafe($props);
+		if ($props !== []) {
+			$this->smwSetSafe($props);
+		}
 	}
 
 	protected function seoL($lang = null, $key = null, ...$rest) {
@@ -1773,7 +1774,6 @@ class ArgumentRenderer {
 		$PF['cat_has_detailed_debate'] = $this->L($lang, 'categories', 'has_detailed_debate');
 		$PF['cat_content_to_transfer'] = $this->L($lang, 'categories', 'content_to_transfer');
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
-		$PF['prop_arg_name'] = $this->L($lang, 'props', 'arg_page_name');
 		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
 		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
 		$PF['prop_author'] = $this->L($lang, 'props', 'author');
