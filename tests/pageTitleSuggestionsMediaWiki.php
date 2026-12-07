@@ -31,6 +31,8 @@ fsSave( 'Ecole ordinaire', $arg );
 fsSave( 'École accentuée', $arg );
 fsSave( 'God created a world', $arg );
 fsSave( "God's nature", $arg );
+fsSave( 'WD editorial A & B', $arg );
+fsSave( "WD editorial / L'histoire ?", $debate );
 fsSave( 'God cannot do everything', $arg );
 fsSave( 'É ancien alias', '#REDIRECT [[God created a world]]' );
 fsSave( 'Éthique question ?', $debate );
@@ -102,4 +104,25 @@ same( '', $lookup( 'Template:Éthique modèle', 'arguments' ), 'Namespace restri
 same( '', $lookup( 'Secret title', 'arguments' ), 'Hidden title does not match' );
 same( '', $lookup( 'Ancien nom', 'arguments' ), 'Redirect is not an editorial argument' );
 same( '', $lookup( 'Éthique alpha', 'other' ), 'Unknown kind does not match' );
+same( '1', $lookup( 'God&#39;s nature', 'arguments' ), 'Escaped apostrophe is a literal title' );
+same( '1', $lookup( 'WD editorial A &#38; B', 'arguments' ), 'Escaped ampersand is a literal title' );
+same( '', $lookup( 'Éthique alpha&#35;Section', 'arguments' ), 'Encoded fragment is rejected' );
+same( '', $lookup( 'Éthique alpha#Section', 'arguments' ), 'Literal fragment is rejected' );
+same( '', $lookup( '&#91;&#91;Éthique alpha&#93;&#93;', 'arguments' ), 'Encoded link syntax is rejected' );
+same( '', $lookup( 'Template&#58;Éthique modèle', 'arguments' ), 'Encoded namespace cannot bypass the main namespace restriction' );
+foreach ( [
+	[ "God's nature", 'arguments' ],
+	[ 'WD editorial A & B', 'arguments' ],
+	[ "WD editorial / L'histoire ?", 'debates' ],
+] as [ $name, $kind ] ) {
+	// PAGENAME itself supplies the escaped string, not an artificial
+	// pre-decoded input. Check both type predicates in the same parser.
+	$output = $services->getParserFactory()->create()->parse(
+		'{{#wkpagetype:{{PAGENAME}}|arguments}}/{{#wkpagetype:{{PAGENAME}}|debates}}',
+		Title::newFromText( $name ), \MediaWiki\Parser\ParserOptions::newFromAnon()
+	);
+	same( $kind === 'arguments' ? '1/' : '/1', trim( strip_tags( $output->getText() ) ),
+		'Real PAGENAME escapes in editorial predicate: ' . $name );
+	same( 0, $output->getCacheExpiry(), 'Editorial predicate remains uncached' );
+}
 echo "OK: native page title suggestions ($language, " . $db->getType() . ")\n";

@@ -110,3 +110,17 @@ Before marking this candidate ready: verify the eight actual forms, native
 API, and French move-page advice on the installed version, and review residual
 consumers. The previous technical namespace inventory was lexical, not a proof
 that no dynamic or main-namespace consumers exist. No graph changes (#324).
+
+## Production verification: escaped title correction
+
+The operator's live verification passed the four FR field constructions and
+four native API calls but stopped at the argument `Dieu a voulu l'homme` in
+Movepagetext. MediaWiki 1.43.12 `CoreParserFunctions::pagename` calls
+`wfEscapeWikiText`, which returns `&#39;` for an apostrophe and `&#38;` for
+an ampersand. The former ArgumentCandidates::title precheck rejected the
+hash in those entities. PageTypeLookup now passes the argument to the native
+Title parser, which decodes and validates the input, then explicitly checks
+main namespace, local identity and absence of a nonempty fragment. No change
+to the shared ArgumentCandidates validation. Tests exercise actual PAGENAME
+expansion, encoded delimiters, fragment and namespace rejection. Recheck the
+complete migrated Movepagetext on production with the candidate before merge.
