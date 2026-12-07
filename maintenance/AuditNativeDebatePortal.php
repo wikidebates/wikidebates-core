@@ -11,7 +11,7 @@ final class AuditNativeDebatePortal extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Read-only comparison of SMW portal membership and native page_props topics.' );
-		$this->addOption( 'all-filters', 'Also compare all standard sections and progress categories.' );
+		$this->addOption( 'all-filters', 'Also compare all standard section/progress filters and their intersections.' );
 		$this->addOption( 'examples', 'Maximum public title examples per issue (0-100).', false, true );
 	}
 
@@ -28,6 +28,9 @@ final class AuditNativeDebatePortal extends Maintenance {
 			}
 			foreach ( [ 'constructed', 'under-construction', 'draft', 'without-progress' ] as $progress ) {
 				$filters[] = [ 'progress' => $progress ];
+				foreach ( array_keys( MessageCatalog::json( 'resources/debate-portal-sections.json' ) ) as $section ) {
+					$filters[] = [ 'progress' => $progress, 'section' => $section ];
+				}
 			}
 		}
 		$ok = true;

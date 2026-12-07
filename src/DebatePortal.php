@@ -92,8 +92,14 @@ final class DebatePortal {
 				}
 			}
 			$filters = self::filters( $params, $lang->getCode() );
-			$rows = self::read( $filters );
-			$public = self::publicRows( $rows, $services );
+			$public = self::nativePublicRows( $filters, $services );
+			if ( $public === null ) {
+				// Temporary compatibility during retirement: an incomplete
+				// projection must never become a shorter public list.
+				$parser->getOutput()->updateCacheExpiry( 0 );
+				wfDebugLog( 'Wikidebates', 'Debate portal uses legacy reader for an incomplete native projection' );
+				$public = self::publicRows( self::read( $filters ), $services );
+			}
 			$html = self::renderRows( $parser, $public, $lang );
 		} catch ( \InvalidArgumentException $e ) {
 			$parser->getOutput()->updateCacheExpiry( 0 );
@@ -205,7 +211,7 @@ final class DebatePortal {
 		if ( $result->numRows() > self::MAX_SCAN ) {
 			throw new \RuntimeException( 'Incomplete native portal query' );
 		}
-		$topics = $unknown = [];
+		$topics = $unknown = $pages = [];
 		foreach ( $result as $row ) {
 			$title = Title::newFromRow( $row );
 			if ( !$title || !$permissions->userCan( 'read', $anonymous, $title ) ) {
@@ -217,13 +223,35 @@ final class DebatePortal {
 			if ( is_array( $data ) && array_keys( $data ) === [ 'topic' ] &&
 				is_string( $data['topic'] ) ) {
 				$topics[$key] = self::normalizeTopics( [ $data['topic'] ] );
+				$pages[$key] = [ 'title' => $title, 'id' => (int)$row->page_id ];
 			} else {
 				$unknown[$key] = $value === null ? 'unindexed' :
 					( $data === [ 'ambiguous' => true ] ? 'ambiguous' :
 						( $data === [ 'unsupported' => true ] ? 'unsupported' : 'invalid' ) );
 			}
 		}
-		return [ 'topics' => $topics, 'unknown' => $unknown ];
+		return [ 'topics' => $topics, 'unknown' => $unknown, 'pages' => $pages ];
+	}
+
+	/**
+	 * Use the same literal topic selection and actual page identities as the
+	 * previous reader. null means a detected incomplete projection, not an
+	 * empty result. The ordinary complete path performs no SMW query.
+	 */
+	private static function nativePublicRows( array $filters, MediaWikiServices $services ): ?array {
+		$native = self::nativeTopics( $filters, $services );
+		if ( $native['unknown'] ) {
+			return null;
+		}
+		$collator = new \Collator( MessageCatalog::language( $services->getContentLanguage()->getCode() ) );
+		$rows = [];
+		foreach ( $native['topics'] as $key => $topics ) {
+			$topic = self::selectTopic( $topics, $filters['topic'], $collator );
+			if ( $topic !== null ) {
+				$rows[] = $native['pages'][$key] + [ 'topic' => $topic ];
+			}
+		}
+		return $rows;
 	}
 
 	/**
@@ -250,17 +278,26 @@ final class DebatePortal {
 		return self::normalizeTopics( $values );
 	}
 
-	/** Literal, case-insensitive prefix; Page Forms ranks and limits results. */
+	/** Literal prefix, ignoring accents and case while preserving returned topic spelling. */
 	public static function nativeTopicSuggestions( string $prefix, array $params = [] ): array {
 		$prefix = trim( $prefix );
 		if ( $prefix === '' || !mb_check_encoding( $prefix, 'UTF-8' ) || mb_strlen( $prefix ) > 255 ) {
 			return [];
 		}
-		$prefix = \Normalizer::normalize( $prefix, \Normalizer::FORM_C );
-		return array_values( array_filter( self::nativeTopicValues( $params ), static function ( string $value ) use ( $prefix ): bool {
-			$normalized = \Normalizer::normalize( $value, \Normalizer::FORM_C );
-			return $normalized !== false && $prefix !== false && mb_stripos( $normalized, $prefix, 0, 'UTF-8' ) === 0;
-		} ) );
+		// The legacy French Keyword index transliterated its search key.
+		// Use a local ICU transform, not SMW and not the display value.
+		$transliterator = \Transliterator::create( 'Any-Latin; Latin-ASCII' );
+		$searchKey = static function ( string $value ) use ( $transliterator ): string {
+			$value = mb_strtolower( \Normalizer::normalize( $value, \Normalizer::FORM_C ) ?: $value, 'UTF-8' );
+			$ascii = $transliterator ? $transliterator->transliterate( $value ) : false;
+			return mb_convert_kana( $ascii === false ? $value : $ascii, 'a', 'UTF-8' );
+		};
+		$prefix = $searchKey( $prefix );
+		if ( $prefix === '' ) {
+			return [];
+		}
+		return array_values( array_filter( self::nativeTopicValues( $params ),
+			static fn ( string $value ): bool => str_starts_with( $searchKey( $value ), $prefix ) ) );
 	}
 
 	private static function normalizeTopics( array $topics ): array {
@@ -273,7 +310,7 @@ final class DebatePortal {
 	/**
 	 * Read-only deployment audit. Compare complete topic sets, not just the
 	 * first displayed value, so every literal topic filter remains equivalent.
-	 * The ordinary portal continues using SMW until this audit is certified.
+	 * The legacy reader is retained only for parity audits and transitional fallback.
 	 * Return only public page names and classifications, never topic text.
 	 */
 	public static function auditNative( array $params = [], int $exampleLimit = 20 ): array {

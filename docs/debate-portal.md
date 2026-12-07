@@ -1,8 +1,8 @@
 # Native debate portal (French and English)
 
 The shared parser function renders the count and list previously supplied by
-the wiki template. It uses the existing native SMW query interface and content
-language catalogue. No Variables, Lua, nested #ask or result template is needed.
+the wiki template. It uses the native MediaWiki page_props and categorylinks reader on complete
+projections, with a temporary SMW fallback only for detected incomplete projections. No Variables, Lua, nested #ask or result template is needed.
 
 ## Wiki usage
 
@@ -102,3 +102,24 @@ checked. Legacy autocomplete may contain values outside the native debate
 collection, SMW Keyword normalization or underscore conversion. Differences
 require explicit review, not automatic deletion. This read path does not solve
 secondary-data freshness during concurrent edits on its own.
+
+## Native portal read path
+
+Production audit on 2026-12-07: 206 FR and 29 EN public debates were fully
+projected; no ambiguous, invalid, unsupported or unindexed member remained.
+All 23 standard filter audits per wiki matched the old membership and literal
+topic sets. The audit now also tests all 72 section/progress intersections.
+The ordinary complete portal uses one bounded primary SQL membership query,
+reuses the checked public page identities and retains all existing ordering,
+HTML, grouping and literal filters. No per-request SMW query is performed.
+For an explicitly incomplete selected collection, the temporary legacy reader
+preserves compatibility and the result is not cached. Without SMW, incomplete
+collections report the existing unavailable message. Remove this fallback only
+after the remaining readers and writes are retired. Custom literal category
+filters use direct native membership; the current standard filters were
+certified but arbitrary local category hierarchy semantics require review.
+MediaWiki secondary-data freshness remains eventual; a portal cache can still
+need purging. Suggestions match a literal prefix with ICU transliteration,
+case folding and kana width normalization while returning exact source spelling.
+The exact topic filter itself does not change semantics. SMW writes continue
+until the live forms and portal are validated.
