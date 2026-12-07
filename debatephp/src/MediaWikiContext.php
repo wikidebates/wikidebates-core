@@ -324,6 +324,10 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	}
 
 	public function smwSet(array $data): void {
+		$data = SemanticProperties::withoutIndexedMetadata( $data );
+		if ( $data === [] ) {
+			return;
+		}
 		if (!$this->smwAvailable()) { $this->telemetry?->problem('semantic', 'service-unavailable'); return; }
 		$started = $this->telemetry?->start();
 		$failed = true;

@@ -3,6 +3,21 @@ namespace MediaWiki\Extension\DebatePHP;
 
 /** Ordered semantic properties: a scalar or a zero-based list of values per property. */
 final class SemanticProperties {
+	/**
+	 * Seven literal metadata fields are now owned by the native page
+	 * metadata index. Restrict this retirement to the named renderer
+	 * properties, in both languages; relation annotations are untouched.
+	 */
+	public static function withoutIndexedMetadata( array $properties ): array {
+		return array_diff_key( $properties, array_fill_keys( [
+			'Mot-clé', 'Keyword', 'Auteur', 'Author',
+			"Nom d'ouvrage", 'Work name', "Nom d'article", 'Article name',
+			"Maison d'édition", 'Publishing house',
+			"Lieu d'édition", 'Place of publication',
+			'Nom de site Internet', 'Website name',
+		], true ) );
+	}
+
 	public static function add(array &$properties, mixed $key, mixed $value, bool $multiple): void {
 		if ($key === null || $key === false || $key === '' || $value === null) {
 			return;

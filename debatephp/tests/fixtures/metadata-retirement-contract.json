@@ -1,0 +1,250 @@
+{
+	"format": 1,
+	"reference_commit": "3ee51ad136f2ce67bcc894e28c8f67e99a5a4c12",
+	"reference_run": 47844981817,
+	"reference_artifact": 16071631734,
+	"reference_sha256": "db760e58e2b706befc4ec0504f057504ac19247efe0617a4dce367078912bc1b",
+	"remaining_property_digest": "e9db25b7deb1c83c3b05b0b0f920f6484cfc5ef42b17697739fcd926eea8a36d",
+	"parser_cases": [
+		"Dieu existe-t-il ?",
+		"Faut-il accepter l'immigration ?",
+		"Un revenu de base doit-il être instauré ?",
+		"Pour ou contre l'IA générative ?",
+		"Ecosia est-il un moteur de recherche écologique ?",
+		"Doubles expansions multiples",
+		"Paramètres anglais hérités",
+		"Bibliographie complète",
+		"Bibliographie lien seul",
+		"Sitographie auteurs côtés",
+		"Wikipedia connexes rubriques",
+		"Ébauche minimale",
+		"Utilisateur:Test apostrophe & pourcent % / sous-page",
+		"Titre et références avec accolades",
+		"Paramètre spécial dépendance",
+		"Chaînes homonymes de fonctions PHP",
+		"rich native argument en",
+		"rich native debate en",
+		"native reference edges en",
+		"rich native argument fr",
+		"rich native debate fr",
+		"native reference edges fr",
+		"WD FS complete debate en",
+		"WD FS complete argument en",
+		"WD FS complete debate fr",
+		"WD FS complete argument fr",
+		"WD FS escaping and parameter boundaries",
+		"WD FS duplicate arguments and zero",
+		"argument summary",
+		"argument zero",
+		"argument quote",
+		"argument quotes-many",
+		"argument title-Court",
+		"argument title-Deux mots",
+		"argument title-Cela est vrai.",
+		"argument title-Ça suffit",
+		"argument title-Au contraire, cet argument est faux",
+		"argument title-Un titre etc.",
+		"argument title-Un titre &amp; des accents éàç",
+		"argument title-Un titre/avec ? # fragment",
+		"argument serialized-0",
+		"argument serialized-1",
+		"argument serialized-2",
+		"argument serialized-3",
+		"argument serialized-4",
+		"argument serialized-5",
+		"argument serialized-6",
+		"argument serialized-7",
+		"argument serialized-8",
+		"argument serialized-9",
+		"argument serialized-10",
+		"argument serialized-11",
+		"argument serialized-12",
+		"argument serialized-13",
+		"argument serialized-14",
+		"argument serialized-15",
+		"argument serialized-16",
+		"argument serialized-17",
+		"argument serialized-18",
+		"argument serialized-19",
+		"argument serialized-20",
+		"argument serialized-21",
+		"argument serialized-22",
+		"argument serialized-23",
+		"argument serialized-24",
+		"argument serialized-25",
+		"argument serialized-26",
+		"argument serialized-27",
+		"argument serialized-28",
+		"argument serialized-29",
+		"argument serialized-30",
+		"argument serialized-31",
+		"argument serialized-32",
+		"argument serialized-33",
+		"argument serialized-34",
+		"argument serialized-35",
+		"argument serialized-36",
+		"argument serialized-37",
+		"argument serialized-38",
+		"argument serialized-39",
+		"WD FS repeated quotes"
+	],
+	"stored_cases": [
+		"rich native argument en",
+		"rich native debate en",
+		"rich native argument fr",
+		"rich native debate fr",
+		"WD FS complete debate en",
+		"WD FS complete argument en",
+		"WD FS complete debate fr",
+		"WD FS complete argument fr"
+	],
+	"error_ids": [
+		"_ERR220f3d3750583b9db48568a0b5b9a5f1",
+		"_ERR520e4f2ceb71d6a5a6ed8812cec7b0da",
+		"_ERR57543d11b831e1ee9ae99428cbda154d",
+		"_ERR6207fe478e269e7547bda70a46607a49",
+		"_ERR6ad9bd1978ca8a81871d01f88e5892b6",
+		"_ERRa7edb62db6ca011bfc401aee3f7c6093",
+		"_ERRaa79089b01f08c87350b39fb09f46190",
+		"_ERRc0392bd5170d9c4f57137667fbb3d2c3",
+		"_ERRca578948a9c865416d6ae01399535366",
+		"_ERRf7c7bdaca8756c2f8b191a3c33191d21"
+	],
+	"parser_errors": {
+		"Faut-il accepter l'immigration ?": [
+			6
+		],
+		"Utilisateur:Test apostrophe & pourcent % / sous-page": [
+			0
+		],
+		"WD FS escaping and parameter boundaries": [
+			0
+		],
+		"argument serialized-0": [
+			0
+		],
+		"argument serialized-2": [
+			1,
+			2,
+			6
+		],
+		"argument serialized-3": [
+			0,
+			1,
+			2,
+			6
+		],
+		"argument serialized-4": [
+			9
+		],
+		"argument serialized-5": [
+			7,
+			8
+		],
+		"argument serialized-6": [
+			4
+		],
+		"argument serialized-7": [
+			9
+		],
+		"argument serialized-8": [
+			5,
+			7,
+			9
+		],
+		"argument serialized-9": [
+			5
+		],
+		"argument serialized-13": [
+			0,
+			1,
+			2,
+			6
+		],
+		"argument serialized-15": [
+			3,
+			5,
+			9
+		],
+		"argument serialized-16": [
+			7
+		],
+		"argument serialized-17": [
+			9
+		],
+		"argument serialized-18": [
+			0,
+			6
+		],
+		"argument serialized-19": [
+			2
+		],
+		"argument serialized-22": [
+			8,
+			9
+		],
+		"argument serialized-23": [
+			4,
+			7,
+			8
+		],
+		"argument serialized-24": [
+			1,
+			2
+		],
+		"argument serialized-25": [
+			9
+		],
+		"argument serialized-26": [
+			4,
+			8,
+			9
+		],
+		"argument serialized-28": [
+			4,
+			8,
+			9
+		],
+		"argument serialized-29": [
+			3,
+			4
+		],
+		"argument serialized-30": [
+			0
+		],
+		"argument serialized-31": [
+			9
+		],
+		"argument serialized-32": [
+			5,
+			9
+		],
+		"argument serialized-34": [
+			0
+		],
+		"argument serialized-35": [
+			0,
+			6
+		],
+		"argument serialized-36": [
+			3,
+			4,
+			5,
+			8,
+			9
+		],
+		"argument serialized-37": [
+			7,
+			9
+		],
+		"argument serialized-38": [
+			3,
+			7,
+			8,
+			9
+		],
+		"argument serialized-39": [
+			0
+		]
+	}
+}
