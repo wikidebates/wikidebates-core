@@ -283,8 +283,19 @@ $initHtml = $initRenderer->render();
 $equal(1, $initContext->initQueries, 'Initialization does one uncached lookup');
 $equal(1, $initContext->edits, 'Initialization still renders its edit button');
 $equal(true, str_contains($initHtml, 'Parent title'), 'Initialization shows the found parent');
-$equal(false, array_key_exists('Argument number', end($initContext->effects['set'])), 'No semantic argument number');
-$equal(false, array_key_exists('Debate number', end($initContext->effects['set'])), 'No semantic debate number');
+$equal([], $initContext->effects['set'], 'Title-only initialization requires no semantic write');
+foreach (['fr', 'en'] as $language) {
+	$context = new ArgumentTestContext(['title' => 'Child', 'args' => ['lang' => $language, 'keywords' => 'One']]);
+	(new ArgumentRenderer($context))->render();
+	$equal([[$language === 'fr' ? 'Mot-clé' : 'Keyword' => ['One']]],
+		$context->effects['set'], 'Retain the actual keyword without writing the title');
+	$context = new ArgumentTestContext(['title' => 'Debate', 'args' => ['lang' => $language]]);
+	(new \MediaWiki\Extension\DebatePHP\DebateRenderer($context))->render();
+	$equal([[
+		$language === 'fr' ? "Fil d'Ariane" : 'Breadcrumb' => 'Debate',
+		$language === 'fr' ? 'Débat parent' : 'Parent debate' => 'Debate'
+	]], $context->effects['set'], 'Keep debate breadcrumb and parent annotations only');
+}
 $initContext->queryFailure = new RuntimeException('Recoverable query');
 $initContext->editFailure = new RuntimeException('Recoverable edit');
 $recovered = $initRenderer->render();

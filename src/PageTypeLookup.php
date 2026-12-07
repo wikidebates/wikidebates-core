@@ -6,6 +6,7 @@ use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\Wikidebates\Search\SearchCriteria;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
+use MediaWiki\Title\Title;
 
 /** Native predicate for the editorial recommendations in Movepagetext. */
 final class PageTypeLookup {
@@ -23,8 +24,12 @@ final class PageTypeLookup {
 			!in_array( $lang, [ 'fr', 'en' ], true ) ) {
 			return '';
 		}
-		$title = ArgumentCandidates::title( trim( $name ) );
-		if ( !$title ) {
+		// PAGENAME returns wikitext-escaped entities (e.g. &#39; and
+		// &#38;). Use MediaWiki's title parser to decode and validate them
+		// once, instead of rejecting their # before normalization.
+		$title = Title::newFromText( trim( $name ) );
+		if ( !$title || $title->getNamespace() !== NS_MAIN ||
+			$title->isExternal() || $title->getFragment() !== '' ) {
 			return '';
 		}
 		try {

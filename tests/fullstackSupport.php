@@ -127,6 +127,21 @@ function fsAssertNoRetiredNumberFields(array $snapshot, string $where): void {
 	}
 }
 
+/** Canonical page titles are now supplied by native MediaWiki identity. */
+function fsRetiredTitleKeys(): array {
+	return array_fill_keys([
+		'Argument_page_name', "Nom_de_page_d'argument", 'Debate_name', 'Nom_de_débat'
+	], true);
+}
+
+function fsAssertNoRetiredTitleFields(array $snapshot, string $where): void {
+	same([], array_intersect_key($snapshot['properties'], fsRetiredTitleKeys()),
+		'No retired title fields: ' . $where);
+	foreach ($snapshot['subobjects'] as $name => $child) {
+		fsAssertNoRetiredTitleFields($child, $where . '/' . $name);
+	}
+}
+
 /** The section choices now use native categories only. */
 function fsRetiredSectionKeys(): array {
 	return array_fill_keys( [ 'Rubrique', 'Section' ], true );
