@@ -951,13 +951,14 @@
 		var ui = UI.ensureUi( { activity: true, title: options.title } );
 		if ( !ui || !ui.root || !ui.content ) return false;
 		wkReadingReturnFocus = previousFocus !== D.body ? previousFocus : null;
-		wkReadingActivity = { root: ui.root, onClose: options.onClose };
+		wkReadingActivity = { root: ui.root, ui: ui, onClose: options.onClose };
 		wkReadingSetActive( true );
 		wkReadingBindScrollTrap( ui );
 		ui.content.tabIndex = -1;
 		ui.content.setAttribute( 'role', 'region' );
 		ui.content.setAttribute( 'aria-label', options.title );
 		try {
+			wkReadingSetActivityHeading( options.title );
 			options.mount( ui.content );
 			wkReadingActivityLinks( ui.content );
 			WK.readingActions.focus( ui.content );
@@ -966,6 +967,17 @@
 			wkCloseReadingMode( { fromPop: true } );
 			return false;
 		}
+	}
+
+	function wkReadingSetActivityHeading( title, side, focus ) {
+		if ( !wkReadingActivity || typeof title !== 'string' || !title.trim() ) return false;
+		var ui = wkReadingActivity.ui;
+		if ( !ui.root.isConnected ) return false;
+		var heading = WK.readingActions.setActivityHeading( ui, title, side );
+		if ( !heading ) return false;
+		ui.content.scrollTop = 0;
+		if ( focus ) WK.readingActions.focus( heading );
+		return true;
 	}
 
 	function wkOpenReadingModeFromPageTitle( argPage, chainOpt, options ) {
@@ -1193,6 +1205,7 @@
 
 	WK.wkReadingRenderStack = wkReadingRenderStack;
 	WK.wkOpenReadingActivity = wkOpenReadingActivity;
+	WK.wkReadingSetActivityHeading = wkReadingSetActivityHeading;
 	WK.wkReadingRenderActivityFragment = wkReadingRenderActivityFragment;
 	WK.wkReadingLoadActivityFragment = wkReadingLoadActivityFragment;
 	WK.wkReadingActivityLinks = wkReadingActivityLinks;
