@@ -4,7 +4,9 @@
 Use the same PHP driver and fixtures for both source checkouts. The test driver
 projects the validated parent-query syntax change into its frozen trace and
 removes only the retired map properties from the historical reference payload;
-all remaining effects are compared exactly. Timings use unmodified renderers.
+the adjacent base and candidate use the same frozen section/topic trace convention.
+Only the separate base may retain the exact former topic annotation.
+All remaining effects are compared exactly. Timings use unmodified renderers.
 """
 import argparse
 import hashlib
@@ -74,7 +76,7 @@ def run(root, output, label, context, opcache, repeats, warmup):
 			'php', '-d', f'opcache.enable_cli={opcache}', str(DRIVER),
 			f'--root={root}', f'--context={context}',
 			f'--repeats={repeats}', f'--warmup={warmup}',
-			*(['--retirement-reference'] if label == 'base' else []),
+			*(['--retirement-reference', '--adjacent-reference'] if label == 'base' else []),
 		], stdout=stream, check=True)
 	with path.open(encoding='utf-8') as stream:
 		result = json.load(stream)

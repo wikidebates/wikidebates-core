@@ -968,10 +968,7 @@ class DebateRenderer {
 			$this->context->recordDebateTopic( NativeText::field( $args['topic'] ?? null ) );
 		}
 		$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'debates') . ']]');
-		if (($args['topic'] ?? null) !== null && ($args['topic'] ?? null) !== false && trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'debate_topic'), ($args['topic'] ?? null), false);
-		}
-		else {
+		if (($args['topic'] ?? null) === null || ($args['topic'] ?? null) === false || trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) === '') {
 			$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'topic_missing') . ']]');
 		}
 		if (($args['expanded-topic'] ?? null) !== null && ($args['expanded-topic'] ?? null) !== false && trim(($args['expanded-topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {

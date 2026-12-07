@@ -6,7 +6,7 @@
  */
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
 
-$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference']);
+$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
 if ($root === false) {
 	throw new InvalidArgumentException('Unknown source checkout');
@@ -127,6 +127,52 @@ function nativeCorpus(): array {
 	return $cases;
 }
 
+/** Test-only restoration of the single historical topic in known standalone fixtures. */
+function frozenTopicEffects( array $effects, array $case, string $language, bool $allowFormer = false ): array {
+	$retired = [ 'Sujet de débat' => true, 'Debate topic' => true ];
+	foreach ( $effects['set'] as &$properties ) {
+		$present = array_intersect_key( $properties, $retired );
+		if ( $present !== [] ) {
+			$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+			// Only the separate adjacent base may still contain this exact
+			// historical annotation. Never accept it in the current renderer.
+			if ( !$allowFormer || $case['module'] !== 'Debate' ||
+				( $case['args']['topic'] ?? null ) !== 'Sujet' || $present !== [ $former => 'Sujet' ] ) {
+				throw new LogicException( 'Renderer emits unexpected retired semantic topic' );
+			}
+			continue;
+		}
+		if ( $case['module'] !== 'Debate' || !isset( $case['args']['topic'] ) ) {
+			continue;
+		}
+		// The frozen debate fixtures with a topic all contain this literal
+		// and a keyword list. Restore its exact position in the old trace.
+		if ( $case['args']['topic'] !== 'Sujet' ) {
+			throw new LogicException( 'Unknown frozen topic fixture' );
+		}
+		$anchor = $language === 'fr' ? 'Mot-clé' : 'Keyword';
+		$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+		if ( !array_key_exists( $anchor, $properties ) ) {
+			throw new LogicException( 'Missing frozen topic anchor' );
+		}
+		$restored = [];
+		foreach ( $properties as $key => $value ) {
+			$restored[$key] = $value;
+			if ( $key === $anchor ) {
+				$restored[$former] = 'Sujet';
+			}
+		}
+		$properties = $restored;
+	}
+	unset( $properties );
+	foreach ( $effects['ask'] as $query ) {
+		if ( preg_match( '/(?:\[\[|\?)\s*(?:Sujet de débat|Debate topic)\s*(?:::|=|\||$)/mu', implode( "\n", $query ) ) ) {
+			throw new LogicException( 'Renderer queries retired semantic topic' );
+		}
+	}
+	return $effects;
+}
+
 function nativeRender(array $case, string $class, string $contextMode = 'native', ?array &$lookups = null): array {
 	$context = match ($contextMode) {
 		'native' => new NativeCorpusContext($case),
@@ -241,6 +287,10 @@ $retiredMapNames = array_fill_keys([
 	'Pro list', 'Con list', 'Justification list', 'Objection list'
 ], true);
 $retirementReference = isset($options['retirement-reference']);
+$adjacentReference = isset($options['adjacent-reference']);
+if ( $adjacentReference && !$retirementReference ) {
+	throw new InvalidArgumentException( 'Adjacent reference requires a separate historical checkout' );
+}
 if ($retirementReference && $root === realpath(dirname(__DIR__, 2))) {
 	throw new InvalidArgumentException('Retirement projection is only permitted for a separate historical checkout');
 }
@@ -264,8 +314,11 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
-				if ( $root === realpath( dirname( __DIR__, 2 ) ) ) {
+				if ( $adjacentReference || $root === realpath( dirname( __DIR__, 2 ) ) ) {
+					// The adjacent base already retired sections, so compare
+					// both sides using the same frozen comparison convention.
 					$result = frozenSectionEffects( $result, $case, $language );
+					$result = frozenTopicEffects( $result, $case, $language, $adjacentReference );
 				}
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}

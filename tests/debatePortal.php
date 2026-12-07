@@ -19,10 +19,10 @@ foreach ( $sections as $key => $names ) {
 	}
 }
 same( [
-	'categories' => [ 'Débats' ], 'property' => 'Sujet de débat', 'topic' => '',
+	'categories' => [ 'Débats' ], 'topic' => '',
 ], DebatePortal::filters( [ 'avancement' => 'Tout', 'rubrique' => 'Toutes' ], 'fr' ), 'Historical defaults' );
 same( [
-	'categories' => [ 'Debates', 'Debate drafts', 'Politics' ], 'property' => 'Debate topic', 'topic' => 'A|B=C',
+	'categories' => [ 'Debates', 'Debate drafts', 'Politics' ], 'topic' => 'A|B=C',
 ], DebatePortal::filters( [ 'avancement' => 'Ébauches de débats', 'rubrique' => 'Politique', 'sujet' => 'A|B=C' ], 'en' ), 'Translated legacy filters' );
 same( [ 'Debates', 'Debates under construction' ], DebatePortal::filters( [ 'progress' => 'under-construction' ], 'en' )['categories'], 'Native progress name' );
 same( [ 'Debates', 'Economy' ], DebatePortal::filters( [ 'section' => 'Économie' ], 'en' )['categories'], 'Exact English economy category' );

@@ -5,20 +5,15 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\MediaWikiContext;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
-use SMW\DataItems\Blob;
-use SMW\DataItems\WikiPage;
-use SMW\Services\ServicesFactory;
 
-/** One content-language portal for the FR and EN semantic collections. */
+/** One content-language portal backed by native MediaWiki categories and page properties. */
 final class DebatePortal {
-	private const BATCH_SIZE = 200;
 	private const MAX_SCAN = 10000;
 	private const PROGRESS = [
 		'constructed' => 'Debate.categories.constructed',
@@ -52,7 +47,6 @@ final class DebatePortal {
 		}
 		return [
 			'categories' => array_values( array_unique( $categories ) ),
-			'property' => $names['Debate.props.debate_topic'][$language],
 			'topic' => trim( $params['topic'] ?? $params['sujet'] ?? '' ),
 		];
 	}
@@ -94,11 +88,8 @@ final class DebatePortal {
 			$filters = self::filters( $params, $lang->getCode() );
 			$public = self::nativePublicRows( $filters, $services );
 			if ( $public === null ) {
-				// Temporary compatibility during retirement: an incomplete
-				// projection must never become a shorter public list.
-				$parser->getOutput()->updateCacheExpiry( 0 );
-				wfDebugLog( 'Wikidebates', 'Debate portal uses legacy reader for an incomplete native projection' );
-				$public = self::publicRows( self::read( $filters ), $services );
+				// Never present an incomplete projection as a valid shorter list.
+				throw new \RuntimeException( 'Incomplete native debate portal' );
 			}
 			$html = self::renderRows( $parser, $public, $lang );
 		} catch ( \InvalidArgumentException $e ) {
@@ -113,77 +104,6 @@ final class DebatePortal {
 				wfMessage( 'wikidebates-debate-portal-unavailable' )->inLanguage( $lang )->text() );
 		}
 		return [ $html, 'noparse' => true, 'isHTML' => true ];
-	}
-
-	/**
-	 * Native SMW query, not a nested #ask expansion. Read the actual subject
-	 * identity instead of trusting a duplicate semantic page-name property.
-	 * The topic filter is literal data, never interpolated into query syntax.
-	 */
-	private static function read( array $filters, bool $allTopics = false ): array {
-		if ( !NativeSemanticApi::available() ) {
-			throw new \RuntimeException( 'SMW unavailable' );
-		}
-		$condition = implode( '', array_map( [ self::class, 'categoryCondition' ], $filters['categories'] ) );
-		$store = ServicesFactory::getInstance()->getStore();
-		$rows = [];
-		$offset = 0;
-		$collator = new \Collator( MessageCatalog::language(
-			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
-		) );
-		do {
-			$result = NativeSemanticApi::query( $store, [
-				$condition, '?' . $filters['property'] . '=portal-topic',
-				'mainlabel=-', 'link=none', 'order=asc',
-				'limit=' . self::BATCH_SIZE, 'offset=' . $offset,
-			] );
-			if ( $result->getErrors() || $result->getQuery()->getOffset() !== $offset ||
-				$result->getQuery()->getLimit() <= 0 ) {
-				throw new \RuntimeException( 'Invalid SMW result' );
-			}
-			$count = $result->getCount();
-			while ( ( $fields = $result->getNext() ) !== false ) {
-				if ( count( $fields ) !== 1 ) {
-					throw new \RuntimeException( 'Unexpected SMW portal printouts' );
-				}
-				$field = $fields[0];
-				$subject = $field->getResultSubject();
-				if ( $subject->getNamespace() !== NS_MAIN || $subject->getInterwiki() !== '' ||
-					$subject->getSubobjectName() !== '' ) {
-					continue;
-				}
-				$key = $subject->getDBkey();
-				$topics = [];
-				while ( ( $item = $field->getNextDataItem() ) !== false ) {
-					if ( $item instanceof Blob ) {
-						$topics[] = $item->getString();
-					} elseif ( $item instanceof WikiPage && $item->getTitle() ) {
-						$topics[] = $item->getTitle()->getPrefixedText();
-					} else {
-						throw new \RuntimeException( 'Unsupported debate topic datatype' );
-					}
-				}
-				if ( $allTopics ) {
-					$rows[$key] = array_merge( $rows[$key] ?? [], $topics );
-					continue;
-				}
-				$topic = self::selectTopic( $topics, $filters['topic'], $collator );
-				if ( $topic !== null ) {
-					$rows[$key] = $topic;
-				}
-			}
-			$offset += $count;
-			$more = $result->hasFurtherResults();
-			// A site-level SMW cap may reduce the final batch; do not present
-			// a potentially truncated count as complete.
-			if ( $count === $result->getQuery()->getLimit() && $count < self::BATCH_SIZE ) {
-				throw new \RuntimeException( 'Portal query reached the configured SMW limit' );
-			}
-			if ( $more && ( !$count || $offset >= self::MAX_SCAN ) ) {
-				throw new \RuntimeException( 'Incomplete portal query' );
-			}
-		} while ( $more );
-		return $rows;
 	}
 
 	/** Read complete public membership and native topic projections in one bounded SQL query. */
@@ -236,7 +156,7 @@ final class DebatePortal {
 	/**
 	 * Use the same literal topic selection and actual page identities as the
 	 * previous reader. null means a detected incomplete projection, not an
-	 * empty result. The ordinary complete path performs no SMW query.
+	 * empty result. An incomplete collection is reported as unavailable.
 	 */
 	private static function nativePublicRows( array $filters, MediaWikiServices $services ): ?array {
 		$native = self::nativeTopics( $filters, $services );
@@ -307,67 +227,31 @@ final class DebatePortal {
 		return $values;
 	}
 
-	/**
-	 * Read-only deployment audit. Compare complete topic sets, not just the
-	 * first displayed value, so every literal topic filter remains equivalent.
-	 * The legacy reader is retained only for parity audits and transitional fallback.
-	 * Return only public page names and classifications, never topic text.
-	 */
-	public static function auditNative( array $params = [], int $exampleLimit = 20 ): array {
+	/** Read-only native coverage audit. This does not claim semantic parity or revision freshness. */
+	public static function auditCoverage( array $params = [], int $exampleLimit = 20 ): array {
 		if ( $exampleLimit < 0 || $exampleLimit > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid example limit' );
 		}
 		$services = MediaWikiServices::getInstance();
 		$filters = self::filters( $params, $services->getContentLanguage()->getCode() );
 		$start = hrtime( true );
-		$legacy = self::read( $filters, true );
-		$public = PortalPages::read( $services, array_keys( $legacy ) );
-		$legacy = array_intersect_key( $legacy, $public );
-		$legacyMs = ( hrtime( true ) - $start ) / 1e6;
-		$start = hrtime( true );
 		$native = self::nativeTopics( $filters, $services );
-		$nativeMs = ( hrtime( true ) - $start ) / 1e6;
-		$members = $native['topics'] + $native['unknown'];
-		$counts = [
-			'legacy_only' => 0, 'native_only' => 0, 'unindexed' => 0,
-			'ambiguous' => 0, 'unsupported' => 0, 'invalid' => 0,
-			'topic_mismatch' => 0, 'multiple_legacy_topics' => 0,
-		];
+		$counts = [ 'unindexed' => 0, 'ambiguous' => 0, 'unsupported' => 0, 'invalid' => 0 ];
 		$examples = [];
-		$issue = static function ( string $type, string $key ) use ( &$counts, &$examples, $exampleLimit ): void {
-			$counts[$type]++;
-			if ( count( $examples[$type] ?? [] ) < $exampleLimit ) {
-				$examples[$type][] = $key;
-			}
-		};
-		foreach ( array_keys( array_diff_key( $legacy, $members ) ) as $key ) {
-			$issue( 'legacy_only', (string)$key );
-		}
-		foreach ( array_keys( array_diff_key( $members, $legacy ) ) as $key ) {
-			$issue( 'native_only', (string)$key );
-		}
 		foreach ( $native['unknown'] as $key => $reason ) {
-			$issue( $reason, (string)$key );
-		}
-		foreach ( $legacy as $key => $values ) {
-			$values = self::normalizeTopics( $values );
-			if ( count( $values ) > 1 ) {
-				$issue( 'multiple_legacy_topics', (string)$key );
-			}
-			if ( isset( $native['topics'][$key] ) && $values !== $native['topics'][$key] ) {
-				$issue( 'topic_mismatch', (string)$key );
+			$counts[$reason]++;
+			if ( count( $examples[$reason] ?? [] ) < $exampleLimit ) {
+				$examples[$reason][] = $key;
 			}
 		}
 		return [
 			'categories' => $filters['categories'],
-			'legacy_public' => count( $legacy ),
-			'native_public' => count( $members ),
+			'native_public' => count( $native['topics'] ) + count( $native['unknown'] ),
 			'complete_projections' => count( $native['topics'] ),
 			'issues' => $counts,
 			'examples' => $examples,
-			'parity' => array_sum( $counts ) === 0,
-			'legacy_ms' => round( $legacyMs, 3 ),
-			'native_ms' => round( $nativeMs, 3 ),
+			'complete' => !$native['unknown'],
+			'native_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ),
 		];
 	}
 
@@ -384,16 +268,6 @@ final class DebatePortal {
 		usort( $topics, static fn ( string $a, string $b ): int =>
 			$collator->compare( $a, $b ) ?: strcmp( $a, $b ) );
 		return $topics[0];
-	}
-
-	/** One primary visibility lookup per batch; do not expose hidden or stale page identities. */
-	private static function publicRows( array $rows, MediaWikiServices $services ): array {
-		$public = PortalPages::read( $services, array_keys( $rows ) );
-		foreach ( $public as $key => &$row ) {
-			$row['topic'] = $rows[$key];
-		}
-		unset( $row );
-		return array_values( $public );
 	}
 
 	/** Heading for a topic: accent/case-insensitive Latin initials, with Unicode letters retained. */

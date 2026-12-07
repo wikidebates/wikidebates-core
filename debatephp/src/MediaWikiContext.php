@@ -52,7 +52,7 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 
 	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';
 
-	/** Record a complete native topic projection, without changing semantic reads/writes. */
+	/** Record the native topic projection owned by MediaWiki LinksUpdate. */
 	public function recordDebateTopic( string $topic ): void {
 		$title = $this->parser->getTitle();
 		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
