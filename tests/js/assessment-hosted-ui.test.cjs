@@ -371,3 +371,78 @@ test('Vector pinned assessment list navigates the same camp, handles loading err
     assert.equal(D.getElementById('wk-reading-left'),null);
     assert.equal(D.documentElement.classList.contains('wk-reading-left-in-vector'),false);
 });
+
+test('hosted historical result uses the original strict thresholds, neutral ties and local detailed wording',async t=>{
+    const env=await environment('<div id="host"></div>',{skin:'vector-2022'});
+    t.after(env.close);
+    const {window}=env,D=window.document,host=D.getElementById('host');
+    const catalog=JSON.parse(fs.readFileSync(require('node:path').resolve(dir,'../../i18n/fr.json'),'utf8'));
+    const m={};
+    for(const [key,value] of Object.entries(catalog)){
+        if(key.startsWith('wk-assessment-'))m[key.slice('wk-assessment-'.length)]=value;
+        if(key.startsWith('wk-assessment-hosted-'))m[key.slice('wk-assessment-hosted-'.length)]=value;
+    }
+    const translate=(key,...params)=>{
+        assert.ok(Object.hasOwn(catalog,'wk-assessment-hosted-'+key),key);
+        return catalog['wk-assessment-hosted-'+key].replace(/\$([1-9]\d*)/g,(_,n)=>String(params[Number(n)-1]));
+    };
+    Object.assign(m,{banner:(s,n,total)=>s+' '+n+'/'+total,adviceIntro:m.adviceintro,noWeight:m.noweight,oneSide:m.oneside,notApplicable:m.notapplicable,
+        hostedDetails:m.details,sideHeading:side=>translate('side',side),pointCount:n=>n+(n<=1?' point':' points'),history:(key,...params)=>translate('history-'+key,...params)});
+    const player=load('assessment.js');
+    function weights(total){
+        const result=[];
+        for(const n of [12,8,6,4,2,1])while(total>=n){result.push(n);total-=n;}
+        return result.length?result:[0];
+    }
+    const choices={0:['unknown',null],1:['debatable','little'],2:['founded','little'],4:['founded','some'],6:['debatable','very'],8:['founded','important'],12:['founded','very']};
+    function exercise(pro,con,expected,oneSide=false){
+        let title='';
+        const args=[['pro',weights(pro)],...oneSide?[]:[['con',weights(con)]]].flatMap(([side,list])=>list.map((weight,i)=>({id:side+'-'+i,side,label:'Argument '+side+' '+i,summary:'Fictitious content',justifications:[],objections:[],weight})));
+        const data={schemaVersion:1,id:'fixture',type:'assessment',title:'Question fictive ?',prompt:'Question fictive ?',arguments:args.map(({weight,...a})=>a)};
+        const click=key=>{
+            const b=Array.from(host.querySelectorAll('button.wk-assessment-choice')).find(n=>n.textContent===m[key]&&!n.disabled);
+            assert.ok(b,key);b.click();
+        };
+        player.mount(host,data,m,null,null,null,{hosted:true,setHeading:(label)=>{title=label;return true;}});
+        for(const a of args){
+            assert.equal(title,a.label);
+            const [foundation,importance]=choices[a.weight];
+            click(foundation);if(importance)click(importance);
+        }
+        assert.equal(title,m.summary);
+        const summary=host.querySelector('.wk-assessment-summary');
+        const result=summary.querySelector('.wk-assessment-history-result');
+        const analysis=Array.from(summary.querySelectorAll('p')).find(n=>n.firstChild?.textContent===m.history('analysis'));
+        if(expected==='zero'){
+            assert.equal(result,null);assert.equal(analysis,undefined);
+            assert.ok(summary.textContent.includes(m.history('zero')));
+            assert.ok(summary.textContent.includes(m.noWeight));
+            assert.equal(summary.querySelector('.wk-assessment-share'),null);
+            assert.ok(summary.textContent.includes("vous n'avez pas d'opinion sur cet argument."));
+        }else if(oneSide){
+            assert.equal(result,null);assert.equal(analysis,undefined);
+            assert.ok(summary.textContent.includes(m.oneSide));
+        }else{
+            const leading=pro>con?'pour':'contre';
+            const score=Math.round(Math.max(pro,con)/(pro+con)*100);
+            if(expected==='tie'){
+                assert.equal(result,null);
+                assert.ok(summary.textContent.includes(m.tie));
+            }else assert.equal(result.textContent,m.history('result',leading,score));
+            const arg=expected==='81'?data.title:expected==='61'?(leading==='pour'?'contre':'pour'):leading;
+            assert.equal(analysis.textContent,m.history('analysis')+' '+m.history('analysis-'+expected,arg));
+            assert.ok(summary.querySelector('.wk-assessment-share'));
+        }
+        assert.ok(summary.textContent.includes(m.rounding));
+        assert.ok(summary.querySelector('.wk-assessment-detail-row strong'));
+        assert.ok(!summary.textContent.includes("'''"));
+        assert.equal(summary.querySelectorAll('.wk-assessment-review-link').length,args.length);
+        assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
+    }
+    for(const [pct,expected] of [[100,'91'],[91,'91'],[90,'81'],[81,'81'],[80,'71'],[71,'71'],[70,'61'],[61,'61'],[60,'51'],[51,'51'],[50,'tie']]){
+        exercise(pct,100-pct,expected);
+        if(pct!==50)exercise(100-pct,pct,expected);
+    }
+    exercise(0,0,'zero');
+    exercise(12,0,'oneSide',true);
+});
