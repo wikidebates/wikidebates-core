@@ -1,5 +1,4 @@
 .wk-assessment-hosted { overflow-wrap: anywhere; }
-.wk-assessment-hosted .wk-assessment-debate-title { margin-block: .7em .35em; }
 .wk-assessment-hosted fieldset { border: 0; padding: 0; margin: 1.5em 0 1em; min-width: 0; }
 .wk-assessment-hosted legend { font-weight: bold; font-size: 115%; margin-block-end: 1em; }
 .wk-assessment-hosted .wk-assessment-choices,
@@ -37,29 +36,6 @@
 .wk-assessment-hosted .wk-assessment-banner::before {
     position: static; flex: 0 0 24px; width: 24px; height: 24px; transform: none;
 }
-/* Use the native reading icon size and a single gap. Keeping the icon in
-   its own box avoids the Minerva/site heading indentation on the text. */
-.wk-assessment-hosted .wk-assessment-argument-title {
-    display: flex; align-items: flex-start; gap: .4em;
-    padding-inline-start: 0; text-indent: 0;
-}
-.wk-assessment-hosted .wk-assessment-argument-icon {
-    position: relative; display: inline-block; flex: none;
-    inline-size: var(--wk-reading-h1-title-icon-size);
-    block-size: var(--wk-reading-h1-title-icon-size);
-    margin-block-start: max(0px, calc((1lh - var(--wk-reading-h1-title-icon-size)) / 2));
-    padding: 0;
-    --wd-icon-size: var(--wk-reading-h1-title-icon-size);
-    --wd-arg-icon-size: var(--wk-reading-h1-title-icon-size);
-    --wd-icon-width: var(--wd-icon-size); --wd-icon-height: var(--wd-icon-size);
-    --wd-icon-gap: 0px; --wd-arg-icon-left: 0px; --wd-icon-left: 0px;
-    --wd-icon-top: 0px; --wd-icon-transform: none;
-}
-.wk-assessment-hosted .wk-assessment-argument-icon::before {
-    position: absolute; inset-block-start: 0; inset-inline-start: 0;
-    margin: 0; transform: none;
-}
-.wk-assessment-hosted .wk-assessment-argument-label { min-width: 0; }
 .wk-assessment-hosted:has(.wk-assessment-fragment[aria-busy="true"]) > .wde-assessment-actions {
     visibility: hidden;
 }
@@ -79,8 +55,12 @@
 .wk-assessment-hosted .wk-assessment-advice-copy { min-width: 0; flex: 1; }
 .wk-assessment-hosted .wk-assessment-advice-copy > p:first-child { margin-block-start: 0; }
 .wk-assessment-hosted .wk-assessment-advice-copy > p:last-child { margin-block-end: 0; }
-.wk-assessment-hosted .wk-assessment-summary-title { margin-block: 1em .5em; }
-.wk-assessment-share { width: min(300px, 85%); aspect-ratio: 1; margin: 1em auto; border-radius: 50%; background: conic-gradient(#02a68f 0 var(--wk-assessment-pro-share), #d92343 var(--wk-assessment-pro-share) 100%); }
+.wk-assessment-share { position: relative; width: min(300px, 85%); aspect-ratio: 1; margin: 1em auto; border-radius: 50%; background: conic-gradient(#02a68f 0 var(--wk-assessment-pro-share), #d92343 var(--wk-assessment-pro-share) 100%); }
+.wk-assessment-share-label {
+    position: absolute; transform: translate(-50%, -50%);
+    white-space: nowrap; font-weight: bold; color: #fff;
+    text-shadow: -1px -1px 1px #000, 1px -1px 1px #000, -1px 1px 1px #000, 1px 1px 1px #000;
+}
 .wk-assessment-hosted .wk-assessment-result { font-size: 125%; font-weight: bold; }
 .wk-assessment-hosted .wk-assessment-result::before { content: ''; display: inline-block; inline-size: .75em; block-size: .75em; margin-inline-end: .45em; border: 1px solid currentColor; border-radius: .15em; vertical-align: baseline; }
 .wk-assessment-hosted .wk-assessment-result--pro::before { background: #02a68f; }

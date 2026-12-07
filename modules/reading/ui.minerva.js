@@ -77,11 +77,8 @@
 
 		var ui2 = { root: root, panel: panel, left: left, stack: stack, siblings: siblings, content: content };
 
-		var header = ensureH1Dom( ui2 );
-		if ( activity ) {
-			header.querySelector( '.wk-reading-h1__title' ).textContent = options.title;
-			header.style.setProperty( '--wk-reading-title-opacity', '1' );
-		} else {
+		ensureH1Dom( ui2 );
+		if ( !activity ) {
 			updateH1Actions( ui2 );
 			wkReadingBindLeftSheet( ui2 );
 			wkReadingBindSiblingSwipeMinerva( ui2 );

@@ -181,5 +181,36 @@
 		} );
 	}
 
-	WK.readingActions = { bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus };
+	// Activities use the same persistent heading slot as ordinary reading.
+	// Unlike Minerva's ordinary scroll/fade title, the activity has exactly
+	// one semantic title: the visible native header, never a body duplicate.
+	function setActivityHeading( ui, text, side ) {
+		if ( !ui || !ui.root || !ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return null;
+		var bar = ui.panel.querySelector( '.wk-reading-h1' );
+		if ( !bar ) {
+			bar = D.createElement( 'div' );
+			bar.className = 'wk-reading-h1';
+			ui.panel.insertBefore( bar, ui.content );
+		}
+		var title = bar.querySelector( '.wk-reading-h1__title' );
+		if ( !title ) {
+			title = D.createElement( 'div' );
+			bar.appendChild( title );
+		}
+		var argument = side === 'pro' || side === 'con';
+		title.className = 'wk-reading-h1__title' + ( argument ? ' wk-icon-before wk-icon-argument is-' + side : '' );
+		title.textContent = text;
+		title.title = text;
+		title.removeAttribute( 'aria-hidden' );
+		title.setAttribute( 'role', 'heading' );
+		title.setAttribute( 'aria-level', '1' );
+		title.tabIndex = -1;
+		// Native pictogram selectors also use the reader panel's current side.
+		ui.panel.classList.toggle( 'is-pro', side === 'pro' );
+		ui.panel.classList.toggle( 'is-con', side === 'con' );
+		bar.style.setProperty( '--wk-reading-title-opacity', '1' );
+		return title;
+	}
+
+	WK.readingActions = { bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus, setActivityHeading: setActivityHeading };
 }() );

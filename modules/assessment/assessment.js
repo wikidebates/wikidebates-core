@@ -56,7 +56,6 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const choice=hosted?buttonChoices:labelSelect;
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
     const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
-    if(hosted)title.className='wk-assessment-debate-title';
     progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
     const reset=button(m.reset,()=>{
@@ -98,12 +97,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted)reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
-    function focusPageHeading(heading,focus){
-        if(!hosted){if(focus)heading.focus();return;}
-        // Reset only the reading surface, not the underlying debate.
-        if(focus)heading.focus({preventScroll:true});
-        const scroller=host.closest('#wk-reading-content');
-        if(scroller)scroller.scrollTop=0;
+    function setHostedHeading(label,side,focus){
+        if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
     }
     function render(focus=false){
         view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
@@ -112,21 +107,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
         if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';}
-        const argumentTitle=el(hosted?'h2':'h4');
-        if(hosted){
-            argumentTitle.className='wk-assessment-argument-title';
-            argumentTitle.tabIndex=-1;
-            // Keep the wiki's actual argument pictogram, but do not inherit
-            // heading-specific icon indentation a second time.
-            const icon=sideClass(el('span'),a.side);
-            icon.classList.add('wk-assessment-argument-icon');icon.setAttribute('aria-hidden','true');
-            const label=el('span',a.label);label.className='wk-assessment-argument-label';
-            argumentTitle.append(icon,label);
-            body.prepend(argumentTitle,title);
-        }else{
-            argumentTitle.textContent=a.label;
-            body.append(argumentTitle);
-        }
+        if(hosted)setHostedHeading(a.label,a.side,focus);
+        else body.append(el('h4',a.label));
         let loaded=!a.page;
         const fragmentHost=el('div');
         if(a.page){
@@ -226,14 +208,13 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             });
             else fragmentHost.append(el('p',a.page));
         }
-        focusPageHeading(hosted?argumentTitle:h,focus);
+        if(!hosted&&focus)h.focus();
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
         view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
-        if(hosted)body.append(title);
-        const h=heading(hosted?m.summary:m.weights,false,hosted?'h2':'h3');
-        if(hosted)h.className='wk-assessment-summary-title';
+        const h=hosted?null:heading(m.weights,false);
+        if(hosted)setHostedHeading(m.summary,null,focus);
         if(hosted){
             body.append(el('p',m.weights));
             if(result.percentages){
@@ -241,6 +222,20 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const value=100*result.totals.pro/(result.totals.pro+result.totals.con);
                 share.style.setProperty('--wk-assessment-pro-share',value+'%');
                 share.setAttribute('aria-label',m.pro+' : '+result.percentages.pro+' %; '+m.con+' : '+result.percentages.con+' %');
+                // Historical pie labels, positioned at the actual sector centres.
+                // Keep exact sector sizes even when rounded labels sum to 101.
+                for(const side of ['pro','con']){
+                    if(!result.totals[side])continue;
+                    const pct=side==='pro'?value:100-value;
+                    const angle=(side==='pro'?value/2:value+(100-value)/2)*Math.PI/50;
+                    const radius=pct===100?0:pct<10?40:29;
+                    const label=el('span',result.percentages[side]+' %');
+                    label.className='wk-assessment-share-label is-'+side;
+                    label.setAttribute('aria-hidden','true');
+                    label.style.left=(50+radius*Math.sin(angle))+'%';
+                    label.style.top=(50-radius*Math.cos(angle))+'%';
+                    share.append(label);
+                }
                 body.append(share);
             }
         }
@@ -300,7 +295,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             actions.append(reset);
             actions.hidden=false;
         }
-        focusPageHeading(h,focus);
+        if(!hosted&&focus)h.focus();
     }
     host.replaceChildren(panel);render();
     return {resume(){if(view==='summary')renderSummary(false);else render(false);},
