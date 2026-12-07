@@ -35,3 +35,9 @@ html.wk-reading-active .mw-footer-container {
 #wk-reading-mode .wk-reading-panel.is-loading {
 	min-height: 100%;
 }
+
+/* The activity uses the same absolute positioning, containing block and
+   horizontal geometry as ordinary reading. Only stretch its scroll panel. */
+#wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
+	flex: 1;
+}

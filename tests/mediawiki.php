@@ -417,4 +417,97 @@ foreach (['debate', 'argument'] as $kind) {
 
 
 
+// The standard MediaWiki CI runs without SMW. The topic projection must
+// be available independently and use the normal page_props update lifecycle.
+$topicProp = \MediaWiki\Extension\DebatePHP\MediaWikiContext::DEBATE_TOPIC_PROPERTY;
+$topicSource = static fn ( string $language, string $topic ): string =>
+	'{{#debate:render|lang=' . $language . '|topic=' . $topic . '}}';
+$topicParser = static function ( string $source, string $name = 'WD topic preview' ) use ( $services, $topicProp ) {
+	$output = $services->getParserFactory()->create()->parse(
+		$source, Title::newFromText( $name ), ParserOptions::newFromAnon()
+	);
+	$value = $output->getPageProperty( $topicProp );
+	return $value === null ? null : json_decode( $value, true, 16, JSON_THROW_ON_ERROR );
+};
+foreach ( [ 'fr', 'en' ] as $language ) {
+	foreach ( [ 'Éthique & société', '0', '', 'A=B' ] as $topic ) {
+		same( [ 'topic' => $topic ], $topicParser( $topicSource( $language, $topic ) ),
+			'Native topic projection without SMW: ' . $language . ' / ' . $topic );
+	}
+	same( [ 'unsupported' => true ], $topicParser( $topicSource( $language, '<nowiki>literal</nowiki>' ) ),
+		'Parser-local strip tokens are not stored as topics' );
+	same( [ 'ambiguous' => true ],
+		$topicParser( $topicSource( $language, 'A' ) . $topicSource( $language, 'B' ) ),
+		'Multiple debate renderers are marked ambiguous' );
+	same( null, $topicParser( $topicSource( $language, 'A' ), 'Template:WD topic preview' ),
+		'Only main namespace topics are indexed' );
+	same( null, $topicParser( '{{#argument:render|lang=' . $language . '}}' ), 'No topic on argument' );
+}
+$topicUser = \MediaWiki\User\User::newSystemUser( 'WD topic projection fixture', [ 'steal' => false ] );
+check( $topicUser !== null, 'Native topic fixture user' );
+$topicTitle = Title::newFromText( 'WD native topic persistence' );
+foreach ( [
+	[ $topicSource( 'fr', 'Éthique & société' ), [ 'topic' => 'Éthique & société' ] ],
+	[ $topicSource( 'fr', '0' ), [ 'topic' => '0' ] ],
+	[ $topicSource( 'fr', '' ), [ 'topic' => '' ] ],
+	[ 'No renderer', null ],
+] as [ $source, $expected ] ) {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $topicTitle )->newPageUpdater( $topicUser );
+	$updater->setContent( \MediaWiki\Revision\SlotRecord::MAIN, new \MediaWiki\Content\WikitextContent( $source ) );
+	$updater->saveRevision( \MediaWiki\CommentStore\CommentStoreComment::newUnsavedComment( 'Topic fixture' ) );
+	check( $updater->wasSuccessful() && $updater->wasRevisionCreated(), 'Topic fixture saved' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	\MediaWiki\Deferred\DeferredUpdates::doUpdates();
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$stored = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+		->select( 'pp_value' )->from( 'page_props' )->join( 'page', null, 'page_id = pp_page' )
+		->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $topicTitle->getDBkey(),
+			'pp_propname' => $topicProp ] )->caller( __METHOD__ )->fetchField();
+	same( $expected, $stored === false ? null : json_decode( $stored, true, 16, JSON_THROW_ON_ERROR ),
+		'Persisted native topic follows each revision' );
+}
+
+
+// Render a complete native portal on the real no-SMW test installation.
+$portalLang = $services->getContentLanguage()->getCode();
+$portalCategory = 'WD native portal no SMW';
+$portalRender = static function ( string $params ) use ( $services, $portalCategory ): string {
+	return $services->getParserFactory()->create()->parse(
+		'{{#debateportal:|section=' . $portalCategory . $params . '}}',
+		Title::newFromText( 'WD native portal rendered' ), ParserOptions::newFromAnon()
+	)->getText();
+};
+$savePortal = static function ( string $name, string $source ) use ( $services, $topicUser ): void {
+	$updater = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $name ) )->newPageUpdater( $topicUser );
+	$updater->setContent( \MediaWiki\Revision\SlotRecord::MAIN, new \MediaWiki\Content\WikitextContent( $source ) );
+	$updater->saveRevision( \MediaWiki\CommentStore\CommentStoreComment::newUnsavedComment( 'Native portal fixture' ) );
+	check( $updater->wasSuccessful() && $updater->wasRevisionCreated(), 'Native portal fixture saved' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	\MediaWiki\Deferred\DeferredUpdates::doUpdates();
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+};
+foreach ( [ 'Alpha' => 'Éthique & société', 'Zero' => '0', 'Empty' => '' ] as $suffix => $topic ) {
+	$savePortal( 'WD native portal ' . $suffix,
+		$topicSource( $portalLang, $topic ) . '[[Category:' . $portalCategory . ']]' );
+}
+$portalLinks = static function ( string $html ): array {
+	$doc = new DOMDocument();
+	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+	$xpath = new DOMXPath( $doc );
+	$result = [];
+	foreach ( $xpath->query( '//div[@class="wk-debate-portal"]//li/span[@class="hover-map"]/a' ) as $link ) {
+		$result[] = $link->textContent;
+	}
+	return $result;
+};
+same( [ 'WD native portal Zero', 'WD native portal Alpha', 'WD native portal Empty' ],
+	$portalLinks( $portalRender( '' ) ), 'Complete native portal works with no SMW' );
+same( [ 'WD native portal Alpha' ], $portalLinks( $portalRender( '|topic=Éthique & société' ) ),
+	'Native portal exact literal topic selection' );
+same( [], $portalLinks( $portalRender( '|topic=Ethique & societe' ) ),
+	'Portal filters remain literal; only suggestions ignore accents' );
+same( [ 'Éthique & société' ], \MediaWiki\Extension\Wikidebates\DebatePortal::nativeTopicSuggestions(
+	'eth', [ 'section' => $portalCategory ] ), 'Native suggestions retain accented spelling without SMW' );
+echo "OK: complete native portal and accent-independent suggestions without SMW\n";
+
 echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single extension load, hooks, policy and no runtime Lua dependencies\n";

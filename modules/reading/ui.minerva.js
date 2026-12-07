@@ -17,7 +17,7 @@
 	var wkReadingBindLeftSheet = M.bindLeftSheet;
 	var wkReadingBindSiblingSwipeMinerva = M.bindGestures;
 
-	function ensureUi() {
+	function ensureUi( options ) {
 		var body = wkReadingGetBodyContent();
 		if ( !body ) return null;
 
@@ -32,15 +32,19 @@
 				content: D.getElementById( UI_IDS.contentId )
 			};
 
-			wkReadingBindLeftSheet( ui );
-			wkReadingBindSiblingSwipeMinerva( ui );
-			wkReadingBindTitleFade( ui );
+			if ( !root.hasAttribute( 'data-wk-reading-activity' ) ) {
+				wkReadingBindLeftSheet( ui );
+				wkReadingBindSiblingSwipeMinerva( ui );
+				wkReadingBindTitleFade( ui );
+			}
 
 			return ui;
 		}
 
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
+		var activity = !!( options && options.activity );
+		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
 		panel.className = 'wk-reading-panel';
@@ -67,17 +71,19 @@
 
 		panel.appendChild( content );
 		root.appendChild( panel );
-		root.appendChild( left );
+		if ( !activity ) root.appendChild( left );
 
 		body.insertBefore( root, body.firstChild );
 
 		var ui2 = { root: root, panel: panel, left: left, stack: stack, siblings: siblings, content: content };
 
 		ensureH1Dom( ui2 );
-		updateH1Actions( ui2 );
-		wkReadingBindLeftSheet( ui2 );
-		wkReadingBindSiblingSwipeMinerva( ui2 );
-		wkReadingBindTitleFade( ui2 );
+		if ( !activity ) {
+			updateH1Actions( ui2 );
+			wkReadingBindLeftSheet( ui2 );
+			wkReadingBindSiblingSwipeMinerva( ui2 );
+			wkReadingBindTitleFade( ui2 );
+		}
 
 		return ui2;
 	}

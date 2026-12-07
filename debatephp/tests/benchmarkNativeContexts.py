@@ -4,9 +4,12 @@
 Use the same PHP driver and fixtures for both source checkouts. The test driver
 projects the validated parent-query syntax change into its frozen trace and
 removes only the retired map properties from the historical reference payload;
-all remaining effects are compared exactly. Timings use unmodified renderers.
+the adjacent base and candidate use the same frozen section/topic trace convention.
+Only the separate base may retain the exact former topic annotation.
+All remaining effects are compared exactly. Timings use unmodified renderers.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -26,12 +29,44 @@ def signature(row):
 def compare(before, after, label):
 	if before.keys() != after.keys():
 		raise ValueError(f'{label}: different fixture sets')
+	delta = {}
+	title_delta = {}
 	for name in before:
 		if before[name].keys() != after[name].keys() or set(before[name]) != set(MODES):
 			raise ValueError(f'{label}: {name}: different renderer modes')
 		for mode in MODES:
-			if signature(before[name][mode]) != signature(after[name][mode]):
-				raise ValueError(f'{label}: {name}/{mode}: different HTML or effects')
+			old, old_queries = signature(before[name][mode])
+			new, new_queries = signature(after[name][mode])
+			if old_queries != new_queries or old.keys() != new.keys():
+				raise ValueError(f'{label}: {name}/{mode}: changed query trace or fields')
+			changes = {k: [old[k], new[k]] for k in old if old[k] != new[k]}
+			if changes:
+				if not changes.keys() <= {'text', 'variables', 'preprocess'}:
+					raise ValueError(f'{label}: {name}/{mode}: unexpected effect change')
+				if after[name][mode].get('historical_title_sha256') == old:
+					if set(changes) != {'text', 'preprocess'}:
+						raise ValueError(f'{label}: {name}/{mode}: unexpected initialization effects')
+					title_delta[name] = changes
+				else:
+					delta[name] = changes
+	if title_delta:
+		# Exact paired fingerprints retrieved from CI run 47709558715.
+		# In addition, the historical reconstruction above must reproduce
+		# every old field, not just the two changed fingerprints.
+		actual = {'cases': len(title_delta), 'sha256': hashlib.sha256(json.dumps(title_delta, ensure_ascii=False,
+			sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()}
+		if actual != {'cases': 11, 'sha256': '305b0ad20c09342576d9fc10217a623391529e90714b0673f4096c9dad7b73a1'}:
+			raise ValueError(f'{label}: unexpected paired automatic-title delta: {actual}')
+		print(f'{label}: exact verified automatic-title migration ({len(title_delta)} cases)')
+	if delta:
+		# No fuzzy normalization: accept only the complete exact old/new digest
+		# of the reviewed quotation migration, or identical fingerprints.
+		fixture = json.loads((DRIVER.parent / 'fixtures' / 'quotation-typography-contract.json').read_text(encoding='utf-8'))
+		actual = {'cases': len(delta), 'sha256': hashlib.sha256(json.dumps(delta, ensure_ascii=False,
+			sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()}
+		if actual != fixture['benchmark_delta']:
+			raise ValueError(f'{label}: unexpected paired render delta: {actual}')
+		print(f'{label}: exact verified quotation migration ({len(delta)} cases)')
 
 
 def run(root, output, label, context, opcache, repeats, warmup):
@@ -41,7 +76,7 @@ def run(root, output, label, context, opcache, repeats, warmup):
 			'php', '-d', f'opcache.enable_cli={opcache}', str(DRIVER),
 			f'--root={root}', f'--context={context}',
 			f'--repeats={repeats}', f'--warmup={warmup}',
-			*(['--retirement-reference'] if label == 'base' else []),
+			*(['--retirement-reference', '--adjacent-reference'] if label == 'base' else []),
 		], stdout=stream, check=True)
 	with path.open(encoding='utf-8') as stream:
 		result = json.load(stream)

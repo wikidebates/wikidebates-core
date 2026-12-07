@@ -625,3 +625,41 @@ obligatoire après un nouvel export ; ni l'ancien rapport ni
 l'approbation ne peuvent être réutilisés. Ne pas mélanger ces plans
 avec la normalisation clavier. Aucune tâche automatique, écriture
 directe de l'index ou modification du schéma n'est introduite.
+
+## Conventions de mise en forme des références
+
+Les dates numériques françaises avec des tirets jour-mois-année sont reconnues
+pour comparer les dates, mais leur écriture est refusée : utiliser `08/10/2021`
+ou `8 octobre 2021`. Une date déjà correcte ne doit pas être modifiée sans
+raison. Une preuve `date_equivalence` (avec `note`) n'est admise que pour deux
+dates complètes et non ambiguës correspondant au même jour, jamais pour un
+autre champ ni pour compléter la précision d'une date.
+
+Les champs manquants sont insérés à leur emplacement canonique, distinct
+pour une citation et une référence bibliographique. Lorsqu'une occurrence
+fait déjà l'objet d'une correction de métadonnées, le précontrôle normalise
+aussi un préfixe de pagination simple (`p. 169` devient `169`), sans changer
+le numéro ni la plage. Les cas complexes restent inchangés. Les empreintes
+du précontrôle incluent ces transformations : recalculer et approuver un
+nouveau précontrôle après toute mise à jour du moteur de réconciliation.
+
+Les résumés publics distinguent complétion, correction et harmonisation.
+L'empreinte d'approbation reste dans le journal technique. Les modifications
+sont marquées comme robot uniquement si le compte dispose du droit `bot`.
+
+## Noms des auteurs : uniquement la liste des noms
+
+Les paramètres `auteurs` et `authors` ne contiennent que les noms des auteurs,
+individuels ou collectifs, effectivement responsables de l'ouvrage ou de
+l'article. Pour un ouvrage collectif, conserver les noms des responsables
+crédités sans l'indication de rôle (`dir.`, `ed.`, `eds.`). Les préfaciers,
+postfaciers, traducteurs et autres intervenants secondaires ne sont pas ajoutés
+à la liste du seul fait de ce rôle. Ne pas déplacer leurs mentions vers un autre
+champ. Les titres professionnels et les marques comme `et al.` ne sont pas des
+noms ; une attribution incomplète doit être vérifiée, sans inventer des auteurs.
+
+La préparation des complétions et l'écriture des corrections automatiques
+refusent les annotations explicites de rôle. Ce contrôle n'essaie pas de deviner
+si un nom non étiqueté est celui d'un auteur, d'un traducteur ou d'un préfacier.
+Les corrections anciennes et les formulaires manuels ne sont pas réécrits par
+ce garde-fou ; une campagne distincte corrige les données existantes.

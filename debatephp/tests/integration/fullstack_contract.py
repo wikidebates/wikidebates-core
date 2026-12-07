@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Frozen real MediaWiki/SMW native render contract; no Lua or oracle dependency."""
 from copy import deepcopy
+from html import escape
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +23,29 @@ NUMBER_NAMES = {
 }
 NUMBER_PROPERTIES = set(NUMBER_NAMES.values())
 SIDE_AUTHOR_PROPERTIES = {'Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'}
+SECTION_PROPERTIES = {'Rubrique', 'Section'}
+SECTION_REFERENCE = json.loads(SNAPSHOT.with_name('section-retirement-contract.json').read_text(encoding='utf-8'))
+assert SECTION_REFERENCE['reference_commit'] == 'e6afc1a8827cd5dd0fc2e91e5aa4f0689ac9ce42'
+assert SECTION_REFERENCE['reference_run'] == 47716881682
+SECTION_FIXTURES = SECTION_REFERENCE['cases']
+assert len(SECTION_FIXTURES) == 51
+TOPIC_PROPERTIES = {'Sujet_de_débat', 'Debate_topic'}
+TOPIC_REFERENCE = json.loads(SNAPSHOT.with_name('topic-retirement-contract.json').read_text(encoding='utf-8'))
+assert TOPIC_REFERENCE['reference_commit'] == '3b4095750c60e1da95f553fb0b8a937c02f572b1'
+assert TOPIC_REFERENCE['reference_run'] == 47722955212
+TOPIC_FIXTURES = TOPIC_REFERENCE['cases']
+assert len(TOPIC_FIXTURES) == 25
+TOPIC_ERROR_FIXTURES = TOPIC_REFERENCE['error_subobjects']
+assert set(TOPIC_ERROR_FIXTURES) == {'WD FS escaping and parameter boundaries'}
+
+
+def former_properties(name):
+	sections = SECTION_FIXTURES.get(name, {})
+	topics = TOPIC_FIXTURES.get(name, {})
+	return {field: {**sections.get(field, {}), **topics.get(field, {})}
+		for field in sections.keys() | topics.keys()}
+
+
 # Exact former Page values from the immutable reference fixtures (the full-stack
 # lab content language is English; only explicit lang=fr calls use FR names).
 # These are comparison-only: actual parser and SQL snapshots must omit them.
@@ -69,16 +93,44 @@ def own_form_id(url, page_id):
 
 def html_contract(html, page_id):
 	events = []
-	for event in html_key(html):
+	source = html_key(html)
+	# MediaWiki generates the heading anchor and its TOC target from the
+	# renamed text. Only these exact, related DOM events may be projected.
+	has_assessment = any(e[0] == 'open' and e[1] == 'h2' and
+		'wk-icon-selfeval' in (dict(e[2]).get('class') or '').split() for e in source)
+	assessment_heading = False
+	assessment_toc_link = False
+	assessment_toc_text = False
+	for event in source:
 		if event[0] == 'open':
 			tag, attrs = event[1:]
+			classes = (dict(attrs).get('class') or '').split()
+			if tag == 'h2':
+				assessment_heading = 'wk-icon-selfeval' in classes
+			if assessment_heading and tag == 'span' and 'mw-headline' in classes:
+				attrs = [(k, 'Testez-vous' if k == 'id' and v == 'Situez-vous' else v) for k, v in attrs]
+			if has_assessment and tag == 'a' and dict(attrs).get('href') == '#Situez-vous':
+				assessment_toc_link = True
+				attrs = [(k, '#Testez-vous' if k == 'href' else v) for k, v in attrs]
+			if assessment_toc_link and tag == 'span' and 'toctext' in classes:
+				assessment_toc_text = True
 			attrs = [(k, own_form_id(v, page_id) if k in ('href', 'data-href') else v) for k, v in attrs]
 			event = ('open', tag, attrs)
+		elif event == ('close', 'h2'):
+			assessment_heading = False
+		elif event == ('close', 'a'):
+			assessment_toc_link = assessment_toc_text = False
+		elif (assessment_heading or assessment_toc_text) and event[0] == 'text':
+			label = event[1].strip()
+			if label == 'Testez-vous':
+				raise ValueError('Obsolete French assessment heading')
+			if label == 'Situez-vous':
+				event = ('text', event[1].replace('Situez-vous', 'Testez-vous', 1))
 		events.append(event)
 	return events
 
 
-def semantic_contract(snapshot, page_id):
+def semantic_contract(snapshot, page_id, former_properties=None):
 	result = deepcopy(snapshot)
 	# Assert absence in the actual snapshot, including persisted SMW data.
 	# Restore only the known historic fixture value in the comparison copy.
@@ -87,6 +139,13 @@ def semantic_contract(snapshot, page_id):
 		raise ValueError('Retired side author property present in full-stack snapshot')
 	if NUMBER_PROPERTIES.intersection(properties):
 		raise ValueError('Retired semantic page number present in full-stack snapshot')
+	if SECTION_PROPERTIES.intersection(properties):
+		raise ValueError('Retired semantic section present in full-stack snapshot')
+	if TOPIC_PROPERTIES.intersection(properties):
+		raise ValueError('Retired semantic topic present in full-stack snapshot')
+	if former_properties:
+		assert former_properties.keys() <= SECTION_PROPERTIES | TOPIC_PROPERTIES
+		properties.update(former_properties)
 	for name, number in NUMBER_NAMES.items():
 		if name in properties:
 			properties[number] = [[9, '@subject#0##']]
@@ -99,7 +158,7 @@ def digest(value):
 		separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
-def projected_fields(variant, page_id):
+def projected_fields(variant, page_id, former_properties=None):
 	result = {}
 	for key, value in variant.items():
 		if key == 'milliseconds':
@@ -107,12 +166,42 @@ def projected_fields(variant, page_id):
 		if key == 'html':
 			value = html_contract(value, page_id)
 		elif key in ('semantic_snapshot', 'stored_semantics'):
-			value = semantic_contract(value, page_id)
+			value = semantic_contract(value, page_id, (former_properties or {}).get(key))
+		elif key == 'properties' and isinstance(value, dict) and 'wikidebates-debate-topic' in value:
+			# The new property has separate value/persistence tests and its
+			# presence is checked against the real native renderer in PHP.
+			# Compare every historical page property unchanged.
+			value = dict(value)
+			topic = json.loads(value.pop('wikidebates-debate-topic'))
+			if not (topic in ({'ambiguous': True}, {'unsupported': True}) or
+				(isinstance(topic, dict) and set(topic) == {'topic'} and isinstance(topic['topic'], str))):
+				raise ValueError('Malformed native debate topic projection')
+			if not value:
+				value = []
 		elif key == 'templates':
 			value = {ns: sorted(pages) for ns, pages in (value or {}).items()}
 		elif key == 'links':
 			value = sorted((link[0], link[1]) for link in value)
 		result[key] = value
+	return result
+
+
+def restore_former_topic_errors(variant, name):
+	# The immutable pre-retirement artifact contains one error subobject
+	# produced by the invalid topic value A=B | C & "D". Only that exact
+	# subobject disappeared; the unrelated invalid keyword error remains.
+	former = TOPIC_ERROR_FIXTURES.get(name, {})
+	if not former:
+		return variant
+	result = dict(variant)
+	for field, errors in former.items():
+		assert field == 'semantic_snapshot'
+		snapshot = deepcopy(result[field])
+		assert all(value == {'properties': [], 'subobjects': []} for value in errors.values())
+		if errors.keys() & snapshot['subobjects'].keys():
+			raise ValueError('Retired topic error remains in full-stack snapshot')
+		snapshot['subobjects'].update(errors)
+		result[field] = snapshot
 	return result
 
 
@@ -125,7 +214,9 @@ def entry(row):
 		raise ValueError('Invalid fixture source digest')
 	return {'name': row['name'], 'title': row['title'], 'source_sha256': source,
 		'seo_fixture': row['seo_fixture'],
-		'fields': {k: digest(v) for k, v in projected_fields(row['variants']['optimized'], page_id).items()}}
+		'fields': {k: digest(v) for k, v in projected_fields(
+			restore_former_topic_errors(row['variants']['optimized'], row['name']), page_id,
+			former_properties(row['name'])).items()}}
 
 
 def validate_rows(rows):
@@ -137,6 +228,37 @@ def validate_rows(rows):
 	if sum('stored_semantics' in row['fields'] for row in entries) != 14:
 		raise ValueError('Missing persisted semantic snapshots')
 	return entries
+
+
+# Exact fixture-local inverse of the one removed Page Forms hidden input.
+# This is not a general HTML normalization. All historical hashes remain
+# unchanged, and the actual rendered HTML must contain only the target.
+INITIALIZATION_INPUTS = {
+	'argument init-fr': ('Argument_pour', 'titre-affiché'),
+	'argument init-en': ('Pro_argument', 'displayed-title'),
+	'argument initialization-fr-pro': ('Argument_pour', 'titre-affiché'),
+	'argument initialization-fr-con': ('Argument_contre', 'titre-affiché'),
+	'argument initialization-fr-justification': ('Justification', 'titre-affiché'),
+	'argument initialization-fr-objection': ('Objection', 'titre-affiché'),
+	'argument initialization-en-pro': ('Pro_argument', 'displayed-title'),
+	'argument initialization-en-con': ('Con_argument', 'displayed-title'),
+	'argument initialization-en-justification': ('Justification', 'displayed-title'),
+	'argument initialization-en-objection': ('Objection', 'displayed-title'),
+}
+
+
+def historical_initialization_html(name, html, title):
+	role, label = INITIALIZATION_INPUTS[name]
+	prefix = role + '[99]'
+	page = f'<input type="hidden" value="{escape(title, quote=True)}" name="{prefix}[page]" />'
+	former = page.replace('[page]"', f'[{label}]"')
+	if html.count(page) != 1 or any(f'name="{prefix}[{key}]"' in html for key in ('titre-affiché', 'displayed-title')):
+		raise ValueError('Missing page-only initialization field: ' + name)
+	pos = html.index(page)
+	form = html.rfind('<form class="autoedit-data">', 0, pos)
+	if form < 0 or '</form>' in html[form:pos] or '</form>' not in html[pos:]:
+		raise ValueError('Initialization input not in autoedit form: ' + name)
+	return html.replace(page, page + former, 1)
 
 
 def verify(renders_path, snapshot_path=SNAPSHOT):
@@ -179,6 +301,19 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		if row['name'] == 'argument init-today':
 			assert row['source_sha256'] == 'd862360fcd92708b0a9965eaf070393e2a333e2def38c1350dd61fdd84e07702'
 			row['fields']['expiry'] = digest(0)
+	quotation = json.loads(SNAPSHOT.with_name('quotation-typography-contract.json').read_text(encoding='utf-8'))
+	assert quotation['format'] == 1
+	quote_fields = quotation['fullstack_html']
+	assert set(quote_fields) <= {row['name'] for row in expected}
+	for row in expected:
+		if row['name'] in quote_fields:
+			old, new = quote_fields[row['name']]
+			assert row['fields']['html'] == old
+			row['fields']['html'] = new
+	assert (SECTION_FIXTURES.keys() | TOPIC_FIXTURES.keys() | TOPIC_ERROR_FIXTURES.keys()) <= {row['name'] for row in expected}
+	assert not TOPIC_ERROR_FIXTURES.keys() & SIDE_AUTHOR_FIXTURES.keys()
+	for row in actual:
+		assert former_properties(row['name']).keys() <= row['fields'].keys()
 	if len(expected) != len(actual):
 		raise ValueError('Unexpected contract size')
 	for want, got, row in zip(expected, actual, rows, strict=True):
@@ -191,12 +326,16 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 		former = SIDE_AUTHOR_FIXTURES.get(want['name'], {})
 		for field in ('semantic_snapshot', 'stored_semantics'):
 			if former and field in got['fields'] and got['fields'][field] != want['fields'][field]:
-				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'])
+				comparison = semantic_contract(row['variants']['optimized'][field], row['subject_id'],
+					former_properties(row['name']).get(field))
 				comparison['properties'].update({
 					key: [[9, title + '#0##'] for title in sorted(titles)]
 					for key, titles in former.items()
 				})
 				got['fields'][field] = digest(comparison)
+		if want['name'] in INITIALIZATION_INPUTS:
+			restored = historical_initialization_html(want['name'], row['variants']['optimized']['html'], row['title'])
+			got['fields']['html'] = digest(html_contract(restored, row['subject_id']))
 		if want != got:
 			keys = sorted(k for k in want['fields'].keys() | got['fields'].keys()
 				if want['fields'].get(k) != got['fields'].get(k))
@@ -224,14 +363,53 @@ def self_test():
 		pass
 	else:
 		raise AssertionError('Retired property not rejected')
-	for name in SIDE_AUTHOR_PROPERTIES:
+	assert semantic_contract({'properties': {'Author': [[9, 'Author#0##']]}}, 31,
+		{'Section': [[9, 'Science#0##']]})['properties'] == {
+		'Author': [[9, 'Author#0##']], 'Section': [[9, 'Science#0##']]}
+	# Only the one known topic error is restored in a comparison copy.
+	error_name = 'WD FS escaping and parameter boundaries'
+	error = TOPIC_ERROR_FIXTURES[error_name]['semantic_snapshot']
+	raw = {'semantic_snapshot': {'properties': {}, 'subobjects': {
+		'other-error': {'properties': [], 'subobjects': []}}}}
+	restored = restore_former_topic_errors(raw, error_name)
+	assert restored['semantic_snapshot']['subobjects'] == {**raw['semantic_snapshot']['subobjects'], **error}
+	assert restore_former_topic_errors(raw, 'unrelated case') is raw
+	try:
+		restore_former_topic_errors(restored, error_name)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Retired topic error not rejected')
+	for name in SECTION_PROPERTIES | SIDE_AUTHOR_PROPERTIES | TOPIC_PROPERTIES:
 		try:
 			semantic_contract({'properties': {name: [[9, 'Author#0##']]}}, 31)
 		except ValueError:
 			pass
 		else:
 			raise AssertionError('Retired side author property not rejected')
+	assert projected_fields({'properties': {'displaytitle': 'A',
+		'wikidebates-debate-topic': '{"topic":"0"}'}}, 31) == {'properties': {'displaytitle': 'A'}}
+	assert projected_fields({'properties': {'wikidebates-debate-topic': '{"topic":""}'}}, 31) == {'properties': []}
+	assert projected_fields({'properties': {'other-new-property': 'A'}}, 31) == {'properties': {'other-new-property': 'A'}}
+	try:
+		projected_fields({'properties': {'wikidebates-debate-topic': '{"topic":1}'}}, 31)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Malformed native topic accepted')
 	assert digest(html_contract('<p>Changed</p>', 31)) != digest(html_contract('<p>Original</p>', 31))
+	assert html_contract('<h2 class="wk-icon-selfeval"><span>Situez-vous</span></h2>',31) == html_key('<h2 class="wk-icon-selfeval"><span>Testez-vous</span></h2>')
+	assert html_contract('<h2>Situez-vous</h2><p>Situez-vous</p>',31) == html_key('<h2>Situez-vous</h2><p>Situez-vous</p>')
+	section = '<a href="#Situez-vous"><span class="toctext">Situez-vous</span></a><h2 class="wk-icon-selfeval"><span class="mw-headline" id="Situez-vous">Situez-vous</span></h2>'
+	assert html_contract(section,31) == html_key(section.replace('Situez-vous','Testez-vous'))
+	link = '<a href="#Situez-vous">Situez-vous</a>'
+	assert html_contract(link,31) == html_key(link)
+	try:
+		html_contract('<h2 class="wk-icon-selfeval">Testez-vous</h2>',31)
+	except ValueError:
+		pass
+	else:
+		raise AssertionError('Obsolete assessment heading accepted')
 
 
 if __name__ == '__main__':

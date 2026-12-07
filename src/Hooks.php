@@ -69,6 +69,17 @@ class Hooks {
 		if ( $linked === false ) {
 			ArgumentCreation::recordLinkFailure( $wikiPage->getTitle(), (int)$revisionRecord->getId() );
 		}
+		// A normal edit can turn a direct child into a redirect. Native
+		// link invalidation on creation/deletion covers moves and red links,
+		// but ordinary edits only invalidate transclusions and redirects.
+		if ( $wikiPage->getTitle()->getNamespace() === NS_MAIN &&
+			$wikiPage->isRedirect() && !$editResult->isNew() ) {
+			try {
+				$wikiPage->getTitle()->touchLinks();
+			} catch ( \Throwable $e ) {
+				wfDebugLog( 'Wikidebates', 'Redirect backlink invalidation failed: ' . $e->getMessage() );
+			}
+		}
 		// Direct edits (not dependent SMW changes or purges) enter the journal.
 		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
 	}

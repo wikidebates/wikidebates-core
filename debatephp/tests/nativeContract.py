@@ -19,7 +19,7 @@ def verify_frozen(rows):
 		if set(modes) != set(MODES):
 			raise ValueError(f'{name}: unexpected renderer mode')
 		entries.append((name, {mode: {
-			'sha256': modes[mode]['sha256'],
+			'sha256': modes[mode].get('historical_title_sha256', modes[mode]['sha256']),
 			'ask_queries': modes[mode].get('frozen_ask_queries', modes[mode]['ask_queries']),
 		} for mode in MODES}))
 	blocks = []
@@ -30,7 +30,12 @@ def verify_frozen(rows):
 	retirement = json.loads(RETIREMENT.read_text(encoding='utf-8'))
 	assert retirement['format'] == 1
 	assert retirement['reference_commit'] == 'a7f95875df031adde80568402855a58bd3271800'
-	frozen_blocks = retirement['native_blocks']
+	# Preserve the historical snapshot; this subsequent migration was captured
+	# from a paired FR/EN run. Only generated quotation wrappers changed.
+	quotation = json.loads(FIXTURE.with_name('quotation-typography-contract.json').read_text(encoding='utf-8'))
+	assert quotation['format'] == 1
+	assert len(retirement['native_blocks']) == len(quotation['native_blocks'])
+	frozen_blocks = quotation['native_blocks']
 	if len(blocks) != len(expected['blocks']) or len(blocks) != len(frozen_blocks):
 		raise ValueError('Native render block count differs')
 	for index, (actual, frozen) in enumerate(zip(blocks, frozen_blocks)):

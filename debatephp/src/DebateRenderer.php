@@ -507,10 +507,10 @@ class DebateRenderer {
 		}
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$out[] = (', « [' . $link . ' ' . $article . '] »');
+				$out[] = (', ' . $this->quotedText('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$out[] = (', « ' . $article . ' »');
+				$out[] = (', ' . $this->quotedText($article, $lang));
 			}
 		}
 		if (($work !== '')) {
@@ -965,12 +965,10 @@ class DebateRenderer {
 		$maps = $this->computeArgumentMapsFromArgs($args, $lang);
 		if ($this->context instanceof MediaWikiContext) {
 			$this->context->recordArgumentMap('debate', $lang, $maps['pro']['items'], $maps['con']['items']);
+			$this->context->recordDebateTopic( NativeText::field( $args['topic'] ?? null ) );
 		}
 		$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'debates') . ']]');
-		if (($args['topic'] ?? null) !== null && ($args['topic'] ?? null) !== false && trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'debate_topic'), ($args['topic'] ?? null), false);
-		}
-		else {
+		if (($args['topic'] ?? null) === null || ($args['topic'] ?? null) === false || trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) === '') {
 			$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'topic_missing') . ']]');
 		}
 		if (($args['expanded-topic'] ?? null) !== null && ($args['expanded-topic'] ?? null) !== false && trim(($args['expanded-topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
@@ -996,7 +994,13 @@ class DebateRenderer {
 			$f_debat = $this->L($lang, 'text', 'self_eval_debate_field');
 			$box = [];
 			$box[] = ('<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' . $this->L($lang, 'text', 'self_eval_title') . '</h2>');
-			$startBtn = $this->wkAddDataGetButton($this->L($lang, 'forms', 'self_eval_home_title'), $target, $this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'), [($ns . '[' . $f_debat . ']') => $pv['rawTitle']]);
+			if ($this->context instanceof DebateAssessmentContext && $this->context->usesPrivateAssessment()) {
+				// Wikitext-safe inert placeholder: never expose the legacy write path.
+				$startBtn = '<div class="wk-assessment-start-placeholder"><span class="wk-btn__label">' .
+					$this->L($lang, 'text', 'self_eval_start_label') . '</span></div>';
+			} else {
+				$startBtn = $this->wkAddDataGetButton($this->L($lang, 'forms', 'self_eval_home_title'), $target, $this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'), [($ns . '[' . $f_debat . ']') => $pv['rawTitle']]);
+			}
 			$box[] = ('<div class="boite-info navigation-not-searchable noprint">' . $this->L($lang, 'text', 'self_eval_blurb') . $startBtn . '</div>');
 			$pieces[] = implode('', $box);
 		}

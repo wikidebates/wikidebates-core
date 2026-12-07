@@ -11,19 +11,29 @@ if ( !$wdArgumentLab || !str_starts_with( basename( $wdArgumentLab ), 'wd-argume
 	throw new RuntimeException( 'Only a disposable MediaWiki HTTP lab without site settings is supported' );
 }
 
+$wdArgumentDb = getenv( 'WD_ARGUMENT_HTTP_DB' ) ?: 'sqlite';
+if ( !in_array( $wdArgumentDb, [ 'sqlite', 'mariadb' ], true ) ||
+	( $wdArgumentDb === 'mariadb' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) ) {
+	throw new RuntimeException( 'Only SQLite or the isolated semantic MariaDB service is supported' );
+}
+
 define( 'MW_CONFIG_CALLBACK', 'wdArgumentHttpSettings' );
 function wdArgumentHttpSettings( $settings ): void {
 	$root = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
 	$semantic = getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1';
+	$maria = getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb';
 	$settings->overrideConfigValues( [
 		'Server' => 'http://127.0.0.1:8080',
 		'ScriptPath' => '',
 		'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => 'Disposable AddArgument lab',
 		'LanguageCode' => getenv( 'WD_ARGUMENT_HTTP_LANGUAGE' ),
-		'DBtype' => 'sqlite',
+		'DBtype' => $maria ? 'mysql' : 'sqlite',
 		'DBname' => 'wd_argument_http',
-		'DBserver' => '',
+		'DBserver' => $maria ? '127.0.0.1:3307' : '',
+		'DBuser' => $maria ? 'wd_argument_http' : '',
+		'DBpassword' => $maria ? 'disposable-argument-http' : '',
+		'DBTableOptions' => 'ENGINE=InnoDB, DEFAULT CHARSET=binary',
 		'SQLiteDataDir' => $root,
 		'SecretKey' => 'disposable-addargument-test-only',
 		'CacheDirectory' => $root,
@@ -40,8 +50,8 @@ function wdArgumentHttpSettings( $settings ): void {
 			'exception' => $root . '/exceptions.log',
 			'error' => $root . '/exceptions.log',
 		],
-		'WikidebatesReadingFragments' => false,
-		'WikidebatesReadingCacheDirectory' => false,
+		'WikidebatesReadingFragments' => $semantic,
+		'WikidebatesReadingCacheDirectory' => $root . '/reading-cache',
 		'WikidebatesCachePreparationDirectory' => false,
 	] );
 	wfLoadSkin( 'Vector' );
@@ -67,6 +77,50 @@ function wdArgumentHttpSettings( $settings ): void {
 				$status->fatal( 'wikidebates-addargument-edit-refused' );
 				return false;
 			}
+			return true;
+		};
+	}
+
+	// Real MariaDB race: a second committed connection changes page_touched
+	// after the native edit has established a repeatable-read snapshot and
+	// before PageUpdater locks the page row. No exception is fabricated.
+	if ( PHP_SAPI === 'cli-server' && $semantic && $maria ) {
+		$GLOBALS['wgHooks']['EditPage::attemptSave'][] = static function ( $editPage ) use ( $root ): bool {
+			$title = $editPage->getTitle();
+			$name = $title->getText();
+			$transient = $name === 'WD actual rename race b transient';
+			$persistent = $name === 'WD actual rename race c persistent';
+			if ( !$transient && !$persistent ) {
+				return true;
+			}
+			static $attempts = [];
+			$attempts[$name] = ( $attempts[$name] ?? 0 ) + 1;
+			file_put_contents( $root . '/actual-rename-attempts.log', $name . "\n", FILE_APPEND );
+			if ( $transient && $attempts[$name] > 1 ) {
+				return true;
+			}
+			$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+			// Limit strict snapshot isolation to the deliberate race, not
+			// fixture creation and unrelated native MediaWiki transactions.
+			$db->query( 'SET SESSION innodb_snapshot_isolation = ON', __METHOD__ );
+			$old = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_touched' ] )->from( 'page' )
+				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $title->getDBkey() ] )
+				->caller( __METHOD__ )->fetchRow();
+			if ( !$old || !$db->trxLevel() ) {
+				throw new RuntimeException( 'MariaDB race requires an active native transaction and snapshot' );
+			}
+			$writer = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+				'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+			$writer->exec( 'SET SESSION innodb_lock_wait_timeout = 3' );
+			$next = DateTimeImmutable::createFromFormat( '!YmdHis', $old->page_touched, new DateTimeZone( 'UTC' ) )
+				->modify( '+1 second' )->format( 'YmdHis' );
+			$update = $writer->prepare( 'UPDATE page SET page_touched = ? WHERE page_id = ? AND page_touched = ?' );
+			$update->execute( [ $next, $old->page_id, $old->page_touched ] );
+			if ( $update->rowCount() !== 1 ) {
+				throw new RuntimeException( 'MariaDB race writer did not update exactly one page row' );
+			}
+			// PDO autocommit is enabled. The edit must now encounter a genuine
+			// snapshot-isolation conflict when acquiring its native write lock.
 			return true;
 		};
 	}

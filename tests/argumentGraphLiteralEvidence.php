@@ -69,6 +69,9 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	check( $projection !== null, 'Literal argument recognized' );
 	same( [ 'Target A', 'Target A' ], array_column( $projection['left'], 'page' ), 'Duplicates retained, label-only ignored' );
 	same( [ 'Displayed label', 'Target A' ], array_column( $projection['left'], 'title' ), 'Label distinct from target' );
+	same( false, $projection['left'][0]['automaticTitle'] ?? false, 'Custom title remains explicit in v3' );
+	same( true, $projection['left'][1]['automaticTitle'] ?? false, 'Missing label keeps automatic-title origin in v3' );
+	same( true, $projection['right'][0]['automaticTitle'] ?? false, 'Objection retains automatic-title origin' );
 	same( [ 'Target B' ], array_column( $projection['right'], 'page' ), 'Objection retained' );
 	$rows = RelationRows::build( $projection, $language, $normalize, static fn () => [ 'status' => 'missing' ] );
 	check( Literal::agrees( $projection, $rows['kind'], $rows['edges'], $normalize ), 'Independent occurrence comparison' );

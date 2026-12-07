@@ -1,0 +1,125 @@
+<?php
+
+/** Exercise production maintenance's read/lock/revalidate boundary. */
+require __DIR__ . '/bootstrap.php';
+if ( PHP_SAPI !== 'cli' || getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	throw new RuntimeException( 'Only the disposable semantic HTTP lab is supported.' );
+}
+define( 'MEDIAWIKI', true );
+define( 'MW_ENTRY_POINT', 'cli' );
+define( 'MW_INSTALL_PATH', $wdArgumentInstall );
+require MW_INSTALL_PATH . '/includes/BootstrapHelperFunctions.php';
+require MW_INSTALL_PATH . '/includes/Setup.php';
+require dirname( __DIR__ ) . '/bootstrap.php';
+require dirname( __DIR__ ) . '/fullstackSupport.php';
+
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$lang = $services->getContentLanguage()->getCode();
+$config = AutoParentLink::supportedConfig( $lang );
+$fsUser = $services->getUserFactory()->newFromName( 'ArgumentHttpEditor' );
+$context = new RequestContext();
+$context->setUser( $fsUser );
+$runner = new ArgumentTargetMaintenance( $context );
+$summary = $lang === 'fr' ? 'résumé' : 'summary';
+$label = $config['childDisplayTitleParam'];
+$warning = $config['childWarningsParam'];
+$map = array_values( $config['types'] )[0];
+$first = 'WD maintenance conflict first target';
+$second = 'WD maintenance conflict second target';
+$alias = 'WD maintenance conflict alias';
+$parent = 'WD maintenance conflict parent';
+$badAlias = 'WD maintenance conflict ordinary alias';
+$badPage = 'WD maintenance conflict ordinary page';
+foreach ( [ $first, $second ] as $target ) {
+	fsSave( $target, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Concurrency fixture}}' );
+	fsFlush();
+}
+fsSave( $alias, '#REDIRECT [[' . $first . ']]' );
+fsFlush();
+fsSave( $badPage, 'An ordinary page, not an argument.' );
+fsFlush();
+fsSave( $badAlias, '#REDIRECT [[' . $badPage . ']]' );
+fsFlush();
+$block = static fn ( string $target, string $display ): string => '{{' . $map['template'] .
+	"\n|page=$target\n|$label=$display\n|$warning=Warning fixture\n}}";
+$source = '{{' . $map['parentTemplate'] . "\n|" . $map['parameter'] . "=\n" .
+	$block( $alias, 'Contextual title' ) . "\n" . $block( $badAlias, 'Ordinary page' ) . "\n}}";
+fsSave( $parent, $source );
+fsFlush();
+$lookup = $services->getRevisionLookup();
+$record = static function ( string $name ) use ( $lookup ): array {
+	Title::clearCaches();
+	$rev = $lookup->getRevisionByTitle( Title::newFromText( $name ), 0, IDBAccessObject::READ_LATEST );
+	return [ 'id' => (int)$rev->getPageId(), 'revision' => (int)$rev->getId(),
+		'text' => $rev->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText() ];
+};
+$before = $record( $parent );
+$plan = $runner->plan( $before['id'] );
+check( $plan && $plan['count'] === 1 && str_contains( $plan['text'], "|page=$first\n" ) &&
+	str_contains( $plan['text'], "|page=$badAlias\n" ), 'Only a valid argument redirect is planned' );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+// A new committed redirect revision retargets the same alias after preview.
+fsSave( $alias, '#REDIRECT [[' . $second . ']]' );
+fsFlush();
+same( 'stale', $runner->apply( $plan )['status'], 'Reviewed target changed; refuse the entire parent edit' );
+same( $before, $record( $parent ), 'Retargeting cannot rewrite the parent using an old plan' );
+$plan = $runner->plan( $before['id'] );
+check( $plan && str_contains( $plan['text'], "|page=$second\n" ), 'Fresh plan resolves the new authoritative target' );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+// A normal concurrent parent edit must also invalidate the reviewed plan.
+$modified = $source . "\n<!-- independent parent edit -->";
+fsSave( $parent, $modified );
+fsFlush();
+$changed = $record( $parent );
+same( 'stale', $runner->apply( $plan )['status'], 'Reviewed parent revision changed; no merge' );
+same( $changed, $record( $parent ), 'Concurrent revision remains untouched' );
+$plan = $runner->plan( $before['id'] );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$result = $runner->apply( $plan );
+same( 'saved', $result['status'], 'New independently reviewed plan can be saved' );
+same( str_replace( "|page=$alias\n", "|page=$second\n", $modified ), $record( $parent )['text'],
+	'New plan retains independent edit, custom label, warning and nonargument link' );
+check( $runner->plan( $before['id'] ) === null, 'Re-running cannot rewrite a canonical target or a nonargument link' );
+echo "Maintenance stale parent and retargeted alias protections verified ($lang)\n";
+
+// One renamed argument, including repeated aliases, in each actual section.
+// Inspect the committed native revision comment, not a formatted preview.
+$secondAlias = 'WD maintenance conflict second alias';
+fsSave( $secondAlias, '#REDIRECT [[' . $second . ']]' );
+fsFlush();
+$sections = $lang === 'fr' ?
+	[ 'Arguments « pour »', 'Arguments « contre »', 'Justifications', 'Objections' ] :
+	[ 'Pros', 'Cons', 'Justifications', 'Objections' ];
+foreach ( array_values( $config['types'] ) as $index => $role ) {
+	$name = 'WD maintenance summary role ' . $index;
+	$prefix = '{{' . $role['parentTemplate'];
+	if ( $role['parentTemplate'] === $config['argumentTemplate'] ) {
+		$prefix .= '|' . $summary . '=Summary fixture';
+	}
+	$relation = static fn ( string $target ): string => '{{' . $role['template'] .
+		"\n|page=$target\n|$label=Contextual title\n}}";
+	$source = $prefix . "\n|" . $role['parameter'] . "=\n" .
+		$relation( $alias ) . "\n" . $relation( $secondAlias ) . "\n}}";
+	fsSave( $name, $source );
+	fsFlush();
+	$before = $record( $name );
+	$plan = $runner->plan( $before['id'] );
+	check( $plan && $plan['count'] === 2, 'Two aliases to the same argument are planned' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$result = $runner->apply( $plan );
+	same( 'saved', $result['status'], 'Section summary fixture saved' );
+	$revision = $lookup->getRevisionById( $result['new_revision'], IDBAccessObject::READ_LATEST );
+	$expected = '/* ' . $sections[$index] . ' */ ' . ( $lang === 'fr' ?
+		"Page renommée : « $second »" : "Page renamed: “{$second}”" );
+	same( $expected, $revision->getComment()->text, 'Exact localized section and deduplicated canonical title' );
+	same( str_replace( [ "|page=$alias\n", "|page=$secondAlias\n" ], "|page=$second\n", $source ),
+		$record( $name )['text'], 'Summary change preserves the source rewrite contract' );
+}
+echo "Maintenance summaries verified for all four sections ($lang)\n";

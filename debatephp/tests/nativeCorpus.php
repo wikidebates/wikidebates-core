@@ -6,7 +6,7 @@
  */
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
 
-$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference']);
+$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
 if ($root === false) {
 	throw new InvalidArgumentException('Unknown source checkout');
@@ -22,6 +22,7 @@ if (!in_array($contextMode, ['native', 'native-schema'], true)) {
 }
 require_once __DIR__ . '/frozenParentTrace.php';
 require_once __DIR__ . '/frozenNumberTrace.php';
+require_once __DIR__ . '/frozenSectionTrace.php';
 require $root . '/debatephp/tests/argument_context.php';
 set_error_handler(static function($severity, $message, $file, $line) {
 	if (!(error_reporting() & $severity)) {
@@ -126,6 +127,52 @@ function nativeCorpus(): array {
 	return $cases;
 }
 
+/** Test-only restoration of the single historical topic in known standalone fixtures. */
+function frozenTopicEffects( array $effects, array $case, string $language, bool $allowFormer = false ): array {
+	$retired = [ 'Sujet de débat' => true, 'Debate topic' => true ];
+	foreach ( $effects['set'] as &$properties ) {
+		$present = array_intersect_key( $properties, $retired );
+		if ( $present !== [] ) {
+			$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+			// Only the separate adjacent base may still contain this exact
+			// historical annotation. Never accept it in the current renderer.
+			if ( !$allowFormer || $case['module'] !== 'Debate' ||
+				( $case['args']['topic'] ?? null ) !== 'Sujet' || $present !== [ $former => 'Sujet' ] ) {
+				throw new LogicException( 'Renderer emits unexpected retired semantic topic' );
+			}
+			continue;
+		}
+		if ( $case['module'] !== 'Debate' || !isset( $case['args']['topic'] ) ) {
+			continue;
+		}
+		// The frozen debate fixtures with a topic all contain this literal
+		// and a keyword list. Restore its exact position in the old trace.
+		if ( $case['args']['topic'] !== 'Sujet' ) {
+			throw new LogicException( 'Unknown frozen topic fixture' );
+		}
+		$anchor = $language === 'fr' ? 'Mot-clé' : 'Keyword';
+		$former = $language === 'fr' ? 'Sujet de débat' : 'Debate topic';
+		if ( !array_key_exists( $anchor, $properties ) ) {
+			throw new LogicException( 'Missing frozen topic anchor' );
+		}
+		$restored = [];
+		foreach ( $properties as $key => $value ) {
+			$restored[$key] = $value;
+			if ( $key === $anchor ) {
+				$restored[$former] = 'Sujet';
+			}
+		}
+		$properties = $restored;
+	}
+	unset( $properties );
+	foreach ( $effects['ask'] as $query ) {
+		if ( preg_match( '/(?:\[\[|\?)\s*(?:Sujet de débat|Debate topic)\s*(?:::|=|\||$)/mu', implode( "\n", $query ) ) ) {
+			throw new LogicException( 'Renderer queries retired semantic topic' );
+		}
+	}
+	return $effects;
+}
+
 function nativeRender(array $case, string $class, string $contextMode = 'native', ?array &$lookups = null): array {
 	$context = match ($contextMode) {
 		'native' => new NativeCorpusContext($case),
@@ -144,6 +191,42 @@ function nativeRender(array $case, string $class, string $contextMode = 'native'
 	}
 	$lookups = $context->initializationLookups ?? null;
 	return $result + $context->effects;
+}
+
+/** Reconstruct only the single removed query parameter for frozen comparison.
+ * The actual candidate output and all timed renders remain unchanged.
+ */
+function historicalInitializationTitle(array $result, array $case): ?array {
+	if ($case['module'] !== 'Argument') {
+		return null;
+	}
+	$names = ['init-today', 'init-fr', 'init-en'];
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['pro', 'con', 'justification', 'objection'] as $role) {
+			$names[] = 'initialization-' . $lang . '-' . $role;
+		}
+	}
+	if (!in_array($case['name'], $names, true)) {
+		return null;
+	}
+	// The native corpus fixes publication_date to 2025, including init-today.
+	$role = explode('@', $case['args']['initialization'], 2)[0];
+	$label = ($case['args']['lang'] ?? 'fr') === 'fr' ? 'titre-affiché' : 'displayed-title';
+	$prefix = $role . '[99]';
+	$page = $prefix . '[page]=' . $case['title'];
+	$current = '| query string = ' . $page . '| link text = ';
+	$former = '| query string = ' . $page . '&' . $prefix . '[' . $label . ']=' . $case['title'] . '| link text = ';
+	$result['text'] = str_replace($current, $former, $result['text'], $textCount);
+	$preprocessCount = 0;
+	foreach ($result['preprocess'] as &$text) {
+		$text = str_replace($current, $former, $text, $count);
+		$preprocessCount += $count;
+	}
+	unset($text);
+	if ($textCount !== 1 || $preprocessCount !== 1) {
+		throw new LogicException('Expected exactly one page-only initialization query: ' . $case['name']);
+	}
+	return $result;
 }
 
 function cpuMicroseconds(): int {
@@ -204,6 +287,10 @@ $retiredMapNames = array_fill_keys([
 	'Pro list', 'Con list', 'Justification list', 'Objection list'
 ], true);
 $retirementReference = isset($options['retirement-reference']);
+$adjacentReference = isset($options['adjacent-reference']);
+if ( $adjacentReference && !$retirementReference ) {
+	throw new InvalidArgumentException( 'Adjacent reference requires a separate historical checkout' );
+}
 if ($retirementReference && $root === realpath(dirname(__DIR__, 2))) {
 	throw new InvalidArgumentException('Retirement projection is only permitted for a separate historical checkout');
 }
@@ -227,14 +314,42 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
+				if ( $adjacentReference || $root === realpath( dirname( __DIR__, 2 ) ) ) {
+					// The adjacent base already retired sections, so compare
+					// both sides using the same frozen comparison convention.
+					$result = frozenSectionEffects( $result, $case, $language );
+					$result = frozenTopicEffects( $result, $case, $language, $adjacentReference );
+				}
 				$result = frozenNumberEffects($result, $lookups, $language);
+			}
+			// The authorized French section rename is the only title delta.
+			// Compare the exact historical heading bytes, not a global string
+			// substitution. Timed runs and the actual renderer stay untouched.
+			if (isset($result['text']) && $case['module'] === 'Debate') {
+				$prefix = '<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">';
+				$oldHeading = $prefix . 'Testez-vous</h2>';
+				$newHeading = $prefix . 'Situez-vous</h2>';
+				if ($root === realpath(dirname(__DIR__, 2)) && str_contains($result['text'], $oldHeading)) {
+					throw new RuntimeException('Obsolete French assessment heading');
+				}
+				$result['text'] = str_replace($newHeading, $oldHeading, $result['text']);
 			}
 			$hashes = [];
 			foreach ($result as $key => $value) {
 				$hashes[$key] = hash('sha256', serialize($value));
 			}
 			$row[$mode] = ['sha256' => $hashes, 'ask_queries' => $actualAsk, 'frozen_ask_queries' => $result['ask']];
-			unset($result);
+			if (!$retirementReference) {
+				$historical = historicalInitializationTitle($result, $case);
+				if ($historical !== null) {
+					$comparison = [];
+					foreach ($historical as $key => $value) {
+						$comparison[$key] = hash('sha256', serialize($value));
+					}
+					$row[$mode]['historical_title_sha256'] = $comparison;
+				}
+			}
+			unset($result, $historical, $comparison);
 			if ($repeats) {
 				for ($i = 0; $i < $warmup; $i++) {
 					nativeRender($case, $class, $contextMode);

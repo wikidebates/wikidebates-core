@@ -164,7 +164,7 @@ final class GraphLiteralEvidence {
 				( !str_contains( $value, '⟭' ) && ( $argument || !str_contains( $value, '⟬' ) ) ) ) {
 				return null;
 			}
-			return SerializedData::argumentItems( $value, $argument );
+			return SerializedData::argumentItems( $value, $argument, true );
 		}
 		$children = TemplateSyntax::literalTemplates( $value );
 		if ( !$children ) {
@@ -190,7 +190,7 @@ final class GraphLiteralEvidence {
 		}
 		// This deliberately uses the native list decoder: an empty page
 		// field is NOT a link to the displayed label. Keep occurrences/order.
-		return SerializedData::argumentItems( $expanded, $argument );
+		return SerializedData::argumentItems( $expanded, $argument, true );
 	}
 
 	/**

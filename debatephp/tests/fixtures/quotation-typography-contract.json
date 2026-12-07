@@ -1,0 +1,309 @@
+{
+	"format": 1,
+	"reference_commit": "9f2b8b86a63783522baec51056466006e488bae6",
+	"capture_commit": "e18f6650d8c33b70ac173d2449d866c1e59c6ecd",
+	"native_capture_run": 47584672611,
+	"fullstack_reference_run": 47578630904,
+	"fullstack_capture_run": 47584672610,
+	"native_blocks": [
+		"6669b504fe23330c2e56145711a6d6deeac366fa343913a8a354f32e08012fb2",
+		"3722464093c4f630d8e9fbdb5e22daac47632a9320e096843a1fcf12d34d00db",
+		"f0b50fa7d8c503006f17d747719b6669d9c231f4fcba58df1b914795dc20436b",
+		"f389d437871fd7a0409bc1b2207eda1e29115dc6571c5da8bf23ab0b8e265697",
+		"d460be4fbb8d3bdacadf2e6463f79180c4ceae3e64cd623bfd639483ae4424d8",
+		"0146c4bc1b136844ec647befb8f03505f1ab72066419d172ce63a730fc26685c",
+		"ebc91c4017272f319966fd5d973f46ad0e02b93963516a5498ee19b9b97d9340",
+		"c0e4ab9af1c9cde52215106d66635784105b44f34e23c4d75e7599c797526d37",
+		"8c92f6764ff42d5b8092701c2139a0c4ca4f45dd38f2f014f5c33be5905292bc",
+		"a6fa1b5b66919cb1c6bb482587ea515cabd11a435626a726ca9bd916900d44f7",
+		"1dac4e5c0505ee3d79c5fc84c3c7a1f85b6c0a0d8298411566966926a5571e80",
+		"2870bf46a716b890b501129158986085439f57e44fbecbdfce03d4ec9fc7ee46",
+		"c9b395fe6517d869c0ddaeac194aaf7bda5a7646cdde1d5bbcd23d987aa1c2b3"
+	],
+	"benchmark_delta": {
+		"cases": 47,
+		"sha256": "c175082c5419a5699933eb0e3a94953a932d43cbdbdc70615e05942ab678613c"
+	},
+	"fullstack_html": {
+		"Bibliographie complète": [
+			"f2ed3c2e8e8dda2bb7b6bf45419801bb54194e02ff3163f9cd33f9bc034350af",
+			"4d1109dd97d4cade4a7e6b02a8e45b19fa53be9524d659eab9d2c7eb333818c5"
+		],
+		"Bibliographie lien seul": [
+			"561cae0adfa5f028d10a36fba60a802abfd027a6dc21986d796dae6e1faa1b5e",
+			"3becac7691246593cfa6b7507ac34275628d5e0356c6279276ad4d86de9ff085"
+		],
+		"Titre et références avec accolades": [
+			"f88a78b7876fbdba357355a8e2f4036c3f87d916607220c7bc09415656cb7aa1",
+			"d8a503433abeab689b704161b3ef95b421c03ba9b133c07c33c7a5acfaaa6eee"
+		],
+		"rich native argument en": [
+			"6e3625f2019ae4c336bef703ac1b0c9f0bbd9b231af326c517a534b01deca943",
+			"2419b85184b169cdca8a0f720a61999e0521f2f6ff5f243f505c3696d1a57c86"
+		],
+		"rich native debate en": [
+			"20f4c186c2caa13df23b2682ebc2249b7bb4840428c041cf5b496bbd3af8bdae",
+			"3a8d4f0c1e4a91cb718106988911e5ca4195ca1b2b29143226001b6ed81e88be"
+		],
+		"native reference edges en": [
+			"56fa7e0adec8346667566351b9f686373c5de3092ca7d247a8fc3ced9d1f6dcc",
+			"6ab61df99fcc3747c3352b9270e5d1294bdb400bce5d8b286f8d4f095a6830c8"
+		],
+		"WD FS complete debate en": [
+			"86d1cb5cbdf4ca5f5ec080854580359fc64896b57aa6af7624230c5e84d0e741",
+			"27cdcac1f08e80450f0b040eeb172c3d0f688e8788912a567b34e7d86bd43bf0"
+		],
+		"WD FS complete argument en": [
+			"6aee3fd3ca441c8139ec3bce41fd4b16594879af43838002d6d7ee40c391a070",
+			"f3ad8d885fdbcb2ce4560981f203ef0cbf9e8ba2ee451ab592649408d0c3b063"
+		],
+		"argument init-en": [
+			"825a3007d1776fd2ad08fc778387db68ad8fd6e2eb0614e71f0091aa5610f98f",
+			"cabd089924c5149cfd50eb36a5ce54d8dd3e8c3e7430498541f5a43edb30fd90"
+		],
+		"argument references": [
+			"50fce9d25c47b45efd60e65c24999ef17ae0a25a0c20798de7cc8e8619d14138",
+			"d019d9c9bddcf31049de897886b05fa680f8576fbc51067de9dc59623c871c02"
+		],
+		"argument quote": [
+			"b00ddb577f17ec44251398acb0658855b16b6363b0f93b165c7278a5d5451ff5",
+			"0a4f8b90613e215409f82fcecbc0fdd1c3cb894833a8a0ecb1c3540940b63f20"
+		],
+		"argument quotes-many": [
+			"7eb0a1c1a178f79e8a66789b76f9e242b3cfcb0d8a895e345c58e7568d89951b",
+			"0aba5950b4d1243c10e9a344e6ed9d1f25babb099dacb81ccbd4da3945a5cc00"
+		],
+		"argument initialization-en-pro": [
+			"825a3007d1776fd2ad08fc778387db68ad8fd6e2eb0614e71f0091aa5610f98f",
+			"cabd089924c5149cfd50eb36a5ce54d8dd3e8c3e7430498541f5a43edb30fd90"
+		],
+		"argument initialization-en-con": [
+			"150fd42548f7a8f82c30a1a794dd093932c15184ba9a338c14a1cbd81717c228",
+			"8800e07902a9f42980371a2e29fbfc343f31b00cfd21d68f547875b9dd5bf0d7"
+		],
+		"argument initialization-en-justification": [
+			"506c7e4c8c4fb51d5530b6cb1c8cadce4704d108ad20baa2d2dbabc8b6971de6",
+			"5cd5f4aa4fcc36b27a60a0778dd51d3fcabd631203a3ca2144af250527b3624f"
+		],
+		"argument initialization-en-objection": [
+			"f392509f267d62be606e4ac060429f2683b9d4657c4ba3cf91f5b9fc73739dae",
+			"48f9ae30e15827a0e0c143b67980d01fda4238544141b8c5147d9e896abaf553"
+		],
+		"argument serialized-0": [
+			"22a15afaa687c8a3b4ace562d4b94134b6e8f8bcdbfb740718c78bccfe1cd245",
+			"87ba5e1c3b50793cad359b39178d67dbc50c10aa2dadc00ad2fcc260f35c05a4"
+		],
+		"argument serialized-1": [
+			"2ee898a5888e8ad5c60b2f6a09a2cdef212698367d810d7ba84e48dbfb90109c",
+			"640b4fe2c0f15ad5ae5cb83004c970fb4bd2f4081f9c15e6f6593980d740f522"
+		],
+		"argument serialized-2": [
+			"540d856830e4793195eadd3d6aedc4512175347bf9ba9be927d026d3bd4ed074",
+			"5f49e809126158c348e817862ca5ffdea57deee6b6c7f32ecd8edf5fc605571e"
+		],
+		"argument serialized-3": [
+			"3d84f6938c34773fbf78f0f67bd3d8e7dd1aed2fd36e99d38ebcb42ece00723f",
+			"dda6cb529a97e0dc38f7c5e53f5dfefb05adfe01c970a2bf835ebe5223f089d0"
+		],
+		"argument serialized-13": [
+			"ec03b5439b6138ba1442572ff68d3cac30090106f2dcde7fa9a56fd8fc882caf",
+			"abc2caa1e82d8e2a094c9d90935fafd1ccd7f8ddafb5c995dac1b45d8a6d0416"
+		],
+		"argument serialized-14": [
+			"2980eccf482f5025cee26d16896d13be2a408bfdbd92ebc3c841defcc8689fdd",
+			"bba2ee123aa2d9507e41853d4c2d44cc04c0a3ba0ea69d5cae3d1ec4537941a1"
+		],
+		"argument serialized-18": [
+			"ac30e7e641546f5fbbdc590f65953239c843ba5b297fb19a6169e30ee52a04ef",
+			"27ecb716115a8aef0ea52490cad1f91ea6db68c53eb079005bd1486d3d93c863"
+		],
+		"argument serialized-19": [
+			"f2e38b47ba47084fdaa3b1ffda0080aa1adc26cd137cc00ad70d24834e47d788",
+			"42d79baf75bbb68a69277f4358cedd9b550a9b076b70b8b49a70183bfb9157ab"
+		],
+		"argument serialized-24": [
+			"53afe474b245e53174515f02f2f4a9ed5dc540a191aaee5e9a0e077d5e39c578",
+			"1f3e9ef4b8aab88391fe2f5f92a013d3208c29bac907b2fb8811997399ab4c10"
+		],
+		"argument serialized-34": [
+			"ca91cef36c1c644fac6d13cce2d219d74085f6030e408cfa4852c3794a0cf74b",
+			"5ccb97953d8647b8d54dfdbd0785a6bd136f38acc11387e6fdbf219d181aec46"
+		],
+		"argument serialized-35": [
+			"f5d10576d59641bf45840d200a395e399110152f6901c72065ecc3d9240236e1",
+			"3f65bf7b2ed842de91ee3f90963b3ec5371a6d048664b55231fdda353f57feb9"
+		],
+		"argument serialized-39": [
+			"79aa8f3363fe26282cfa239031a82184fbf020ddef3d79408ef355b5f323e3f7",
+			"209be67b0acc1a725d8e0d8c9cf3085cf8494e3cd294b6cde071a4741ff74d40"
+		],
+		"WD FS repeated quotes": [
+			"abb053bd2d0646416a102397dece2f6f0a4056bc43f542b4bd364ee007a3ae04",
+			"917f67575f033b5992e5f7e7b7bd4c06f3d099abe82798a0eb3d9a5c4c35fcd6"
+		]
+	},
+	"argument_fields": {
+		"init-en": {
+			"preprocess": [
+				"8ec90cec8db068cd45e06df7113210f0c45aed4259ef5be2f82e86a15e80f4d6",
+				"a87651a5fb528ef10c1519da2047e4e1174a6283a618efb1a625cddbdbd35611"
+			],
+			"text": [
+				"c32cc41acb0a2b834398ee269a78a98fd8147c6b3fcdbaf16db7325bee8e900e",
+				"4f63fc22880b5807c5c4ff38c123fe12791bb25a2b5b66055cc1ac580c25df77"
+			]
+		},
+		"initialization-en-con": {
+			"preprocess": [
+				"d00c621e7b4f816b168701e0386498cb44a69d7a5862b0de4b9f167b6f609a63",
+				"5a1667cbcd2ee05791821b8a2c84a2c7db151abec11decd82f1c4eba0dacbd02"
+			],
+			"text": [
+				"12610d9221e6850a4c0f8f3e26ed6600baebdbb0b066ada6617000b8f9ef5828",
+				"1df6ddf00967223e4d9b9a490716e8f1744a31e81d925e82afaef5a3cc8e03ae"
+			]
+		},
+		"initialization-en-justification": {
+			"preprocess": [
+				"219d65d5e5c5dbbf852cb8c0f2fb438ab754a27f417e37c7dc9d5c1761e920ef",
+				"3f1bee461c34be679a11b06c798a9e91fca1fceacceb03d5f0af64158b4f0a21"
+			],
+			"text": [
+				"31742a982d145ac0965f3772b455133207015157851c63a9a03fd7ea2acb93f9",
+				"3ae0b62972229c4d606db9c17a2ff260df893ad6af148d6f7d0d77c1f60e8ab0"
+			]
+		},
+		"initialization-en-objection": {
+			"preprocess": [
+				"39b55b6dd4945ba506d00cd4dd161f7beb1b3c4a5111d5dc9dbb7aa444c8f841",
+				"aa7e9e04afde229add33b88dc5342c4985066c51f99cc469ec017f3a8903ab95"
+			],
+			"text": [
+				"ba6698801db85f28572a0010f85b95a35067c2e821dc0578d24fc754a48bad46",
+				"5fa6c4405c6168a90846703c52dadd2ace388428242f6911d511cd306805a7fd"
+			]
+		},
+		"initialization-en-pro": {
+			"preprocess": [
+				"98150130bdb486ebf51c453219f29fcdbf5b8776a5e26a8c850f2890285f061f",
+				"9169dbec6b7172b9d80ead54996c1c1df4fd32fc3c265de2c774acc4930d380b"
+			],
+			"text": [
+				"ff4d514c0fd33135e6cc56039a4cf67115642a7bef89dd623c7f6b3cb851750d",
+				"847dce5fcf5fb5ee43545c71f72ce6690a21046c69e2cbe1616f7a9b3854a0bd"
+			]
+		},
+		"serialized-0": {
+			"text": [
+				"52a3828bccecbeae6497ed0bbb1486e5490bc6a6bf3c3cba25a318a2bdc23dbf",
+				"e954eb00582d49b1fbf68306dc46c125ccda746c5a11ce7ea07f36291bb542ad"
+			]
+		},
+		"serialized-1": {
+			"text": [
+				"24a705c91a85c73dd5e9058bf5036043d4e7b1cc9ee5730e691a8c871fb96769",
+				"a0fee95e83c51eafc13293651a3b07eccc78d7b11658b1c5422efd8e9c1c7ce6"
+			],
+			"variables": [
+				"0c4f5aad493387a3cc1d6e2d60a9c4e4fea8806d51d2f250832f92bd3758709e",
+				"69864029aa1f7472ac7ff7dbfece3cd2cf071c9e36bc4f615f45819b11f3de2e"
+			]
+		},
+		"serialized-13": {
+			"text": [
+				"9072b18ec9cc0c2c616a6a11128a5fff15992c30a06047e635f45b642183fabc",
+				"89a457262f8ddb71fa37885dd46bfa333b1ad5e004b4f5352c94098c09e6cedc"
+			],
+			"variables": [
+				"91e6b8d44b1782eb580e3fc8d90dfb5c623e8eb0fd8d19f8e5ac482c67f7f463",
+				"ec82c8cc4d452c2ef1e5225cf26b8dfee4d3c222f24e190e4066f62bc920922d"
+			]
+		},
+		"serialized-14": {
+			"text": [
+				"c69df639dff7dd77b37445f808eca3577065c7c2ca99f706064a8230468a11ce",
+				"5c4e8db874ec14c5776416b5202e627a68a5feade86938c9e5a0dcef3de9db92"
+			]
+		},
+		"serialized-18": {
+			"text": [
+				"c7693872fea9967ffc14c9d6c84687ed084e381625db96916048b8674e94b94d",
+				"8c682a8ee292b08fe2104d72f88109be0dbf7b65902782f7f0a0fc60c88af961"
+			],
+			"variables": [
+				"748fee577cc30ef58f2209feb6ae1e522ff1b5f532192c0f75d86f86ee44b5ba",
+				"4f3f2539ed938e23837b6f14a8827dd9afa97208ad35d2ceac1de6966d6654bb"
+			]
+		},
+		"serialized-19": {
+			"text": [
+				"7eb63d21fe3f8807e014646f6f88012b6276230b00c349199dc7efc804740d75",
+				"f7212ef26eb4e35d6db889535edc09c2697acc8e4bfa85e70837b46228e0e610"
+			],
+			"variables": [
+				"4344124c2225a00a07650e17a77ee0780e00145ca79989c3a0376f8fbf9279df",
+				"f7d47a3999f6b323a11b380ca95121c13a6ea72a79c0814eebac852622bbf502"
+			]
+		},
+		"serialized-2": {
+			"text": [
+				"fb629e59ee4db2461f9851f5cb241198b541b9a4c514b7275edc95ff9a32995c",
+				"d8cb23e39f6ee84dccc2b57ca2c2a454ea3e0296ae69c7f748f3b52319a522df"
+			],
+			"variables": [
+				"45f594e3c8ed9480e81ab3bdc361a37876939c0302fe81fab62babc81498c154",
+				"31355bb7239c5ce0e05bbeef4a50f607a13471b14c4b11a904eaefe6da831bb4"
+			]
+		},
+		"serialized-24": {
+			"text": [
+				"0704b4c8e8c31b656073cc9270dc7126a0bc63ff2e008d0de7c0b79d76f303e0",
+				"e233a59e719cf662776e84e32b556c3c78c161e0aad17e125264afa4677f26eb"
+			],
+			"variables": [
+				"09827ab2ce4d21ccc51172ccc9de74e11be4502e9eb9103a46de7d3d92458fed",
+				"8a6b5db097c92da603aadea1cb718fcd155b523a3c480cadc7ca652c0520a51c"
+			]
+		},
+		"serialized-3": {
+			"text": [
+				"b7f8ec7a18502dba469241bd426a2cfb505357ff4e9a08be34eccf413b6d5e5f",
+				"48961035ce060555473822fbfbb04ac96802b7a2b8bcc39f2628597ec9965470"
+			],
+			"variables": [
+				"3c959bd1ef3e7021795e6e379698b2f5f2085f612cc7c7a249c3b247f713cb56",
+				"926d492592a70aebc359d7fbdd42e1eea90720a1def4e8f4453062ca619508d0"
+			]
+		},
+		"serialized-34": {
+			"text": [
+				"4f96b8b432896bf8dfb1987e9105b4bb0386d66c5d968bc4438b4dcffcc6ff2a",
+				"1e93a9b86b0004accbe5c82b41bb463f456a78f029cfab1e058be513e56135ae"
+			],
+			"variables": [
+				"7ad4cf688d442dc075b94e0e0282437522d95475caf049fa9fcfb451cd60f654",
+				"58348c80aa494113c0e280b03d081d7c1292f419d56a691782ae6f736f65bf11"
+			]
+		},
+		"serialized-35": {
+			"text": [
+				"0f0c694116da4e5dc1e2ae8b24af445cd4b9b4944ad0fc4cf05874b7e4301535",
+				"ae099bd2695d8ebfaf9dae6e3dca516ae1284bdfb5ff4cb3ddbc41544dfd1621"
+			],
+			"variables": [
+				"fb9f1db6a8af41df94f3d1dfaea8f046ef97c427490f4e85ddc002ca615cc520",
+				"6c64ec07aa583d26c2e354ee154e7fb1d6a71f4e6b0921b4c3379f39b65774f4"
+			]
+		},
+		"serialized-39": {
+			"text": [
+				"6424171c434fb29625d2092798dc3bde3dfc03402bd18237d31a7ea7ad1e2182",
+				"a69f236f92025da13fb5638ce1998cf84d6060325ebd0c5c04cf5533da904ad3"
+			]
+		}
+	},
+	"argument_capture_jobs": [
+		145877801218,
+		145877801323
+	]
+}

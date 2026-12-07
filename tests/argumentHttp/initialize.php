@@ -4,8 +4,31 @@ require __DIR__ . '/bootstrap.php';
 if ( PHP_SAPI !== 'cli' || file_exists( $wdArgumentLab . '/wd_argument_http.sqlite' ) ) {
 	throw new RuntimeException( 'Refusing to initialize an existing database or non-CLI request' );
 }
-$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
-$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+if ( $wdArgumentDb === 'mariadb' ) {
+	// Fixed loopback CI service and an empty disposable schema only.
+	$db = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+		'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+	$version = $db->query( 'SELECT VERSION()' )->fetchColumn();
+	if ( !str_contains( $version, 'MariaDB' ) || $db->query( 'SHOW TABLES' )->fetchColumn() !== false ) {
+		throw new RuntimeException( 'Expected an empty disposable MariaDB schema' );
+	}
+	$isolation = $db->query( 'SELECT @@tx_isolation' )->fetchColumn();
+	$snapshotIsolation = (int)$db->query( 'SELECT @@innodb_snapshot_isolation' )->fetchColumn();
+	if ( $isolation !== 'REPEATABLE-READ' ) {
+		throw new RuntimeException( 'Expected MariaDB REPEATABLE-READ' );
+	}
+	$schema = str_replace( [ '/*_*/', '/*$wgDBTableOptions*/' ], [ '', 'ENGINE=InnoDB, DEFAULT CHARSET=binary' ],
+		file_get_contents( $wdArgumentInstall . '/maintenance/tables-generated.sql' ) );
+	foreach ( preg_split( '/;\\s*(?:\\r?\\n|$)/', $schema ) as $statement ) {
+		if ( trim( $statement ) !== '' ) {
+			$db->exec( $statement );
+		}
+	}
+	echo "Disposable MariaDB $version; isolation=$isolation; innodb_snapshot_isolation=$snapshotIsolation\n";
+} else {
+	$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
+	$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+}
 $db = null;
 define( 'MEDIAWIKI', true );
 define( 'MW_ENTRY_POINT', 'cli' );
@@ -30,6 +53,9 @@ $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
 $userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( $wdArgumentDb === 'mariadb' ) {
+	$userNames[] = 'ArgumentHttpConflictEditor';
+}
 if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// Keep the editorial punctuation moves within an independent user's
 	// native move rate limit. Do not relax MediaWiki's security limits.
@@ -61,6 +87,23 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n{{{standard input|save}}}" );
 	fsSave( 'WD HTTP failed link parent', '{{' . $config['debateTemplate'] . '}}' );
 	fsFlush();
+	require __DIR__ . '/renameTargetsFixtures.php';
+	if ( $wdArgumentDb === 'mariadb' ) {
+		$raceChild = 'WD actual rename race argument';
+		$raceMap = array_values( $config['types'] )[0];
+		$raceLabel = $config['childDisplayTitleParam'];
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Actual race fixture}}' );
+		fsFlush();
+		foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+			$display = $raceChild;
+			fsSave( 'WD actual rename race ' . $suffix, '{{' . $config['debateTemplate'] .
+				"\n|" . $raceMap['parameter'] . '={{' . $raceMap['template'] .
+				"\n|page=$raceChild\n|$raceLabel=$display\n}}\n}}" );
+			fsFlush();
+		}
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Linked actual race fixture}}' );
+		fsFlush();
+	}
 	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
 	return;
 }
@@ -146,6 +189,11 @@ $save( Title::newFromText( 'WD HTTP rename mixed parent' ),
 		$block( $roles[2], $renameOld, $renameOld ) . "\n|" . $roles[3]['parameter'] . "=\n" .
 		$block( $roles[3], $renameOld, $renameOld ) . "\n}}" );
 $save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
+// A reviewed alias can change target before the editorial confirmation.
+$retargetAlias = 'WD HTTP rename retarget alias';
+$save( Title::newFromText( $retargetAlias ), '#REDIRECT [[' . $renameOld . ']]' );
+$save( Title::newFromText( 'WD HTTP rename retarget parent' ),
+	$parentText( $roles[0], $block( $roles[0], $retargetAlias, $renameOld ) ) );
 $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),

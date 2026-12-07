@@ -15,11 +15,11 @@ use MediaWiki\Title\Title;
  * belong to the full article, not the map. No semantic read or write here.
  */
 final class ArgumentMapProjection {
-	public const DATA_KEY = 'wikidebates-argument-map-v2';
-	private const MULTIPLE_KEY = 'wikidebates-argument-map-multiple-v2';
+	public const DATA_KEY = 'wikidebates-argument-map-v3';
+	private const MULTIPLE_KEY = 'wikidebates-argument-map-multiple-v3';
 
 	/** @return array{left:array,right:array} */
-	public static function items(Context $context, string $kind, array $args): array {
+	public static function items(Context $context, string $kind, array $args, bool $resolve = true): array {
 		$debate = $kind === 'debate';
 		$keys = $debate ? ['pro-arguments', 'con-arguments'] : ['justifications', 'objections'];
 		$result = [];
@@ -28,9 +28,10 @@ final class ArgumentMapProjection {
 			if ($debate && $raw !== '') {
 				$raw = $context->expandField($raw, 'debate.arguments.' . ($i === 0 ? 'pro' : 'con'));
 			}
-			$result[$side] = SerializedData::argumentItems($raw, !$debate);
+			$result[$side] = SerializedData::argumentItems($raw, !$debate, true);
 		}
-		return $result;
+		return $resolve && $context instanceof MediaWikiContext
+			? $context->resolveArgumentDisplayedTitles( $result ) : $result;
 	}
 
 	/**
@@ -46,8 +47,20 @@ final class ArgumentMapProjection {
 	}
 
 	public static function compact(string $kind, string $language, array $left, array $right): array {
-		$column = static fn(array $items): array => array_map(static fn(array $item): array =>
-			['page' => self::mapField($item['page']), 'title' => self::mapField($item['title'])], $items);
+		// Store origin, not a mutable canonical destination. Old map cache
+		// entries cannot be reused under the new projection schema.
+		$column = static fn( array $items ): array => array_map( static function ( array $item ): array {
+			$page = self::mapField( $item['page'] );
+			if ( ( $item['automaticTitle'] ?? false ) === true ) {
+				$result = [ 'page' => $page, 'title' => $page ];
+				// Do not introduce a redirect lookup by stripping unsafe marks.
+				if ( $page === $item['page'] ) {
+					$result['automaticTitle'] = true;
+				}
+				return $result;
+			}
+			return [ 'page' => $page, 'title' => self::mapField( $item['title'] ) ];
+		}, $items );
 		return ['kind' => $kind, 'language' => $language, 'left' => $column($left), 'right' => $column($right)];
 	}
 
@@ -96,9 +109,8 @@ final class ArgumentMapProjection {
 		$parser->startExternalParse($title, $options, Parser::OT_HTML, true, $revisionId);
 		foreach (['argument' => 'Argument', 'debate' => 'Debate'] as $kind => $module) {
 			$parser->setFunctionHook($kind, static function(Parser $parser, $frame, array $nodes) use ($kind, $module): array {
-				// This callback records an observation as a side effect. Reusing an
-				// empty-frame transclusion expansion would hide repeated calls.
-				// Volatility propagates to ancestor frames, not the page cache TTL.
+				// Record every invocation: an empty cached transclusion expansion
+				// must not hide a second call. Keep the v3 raw-title projection.
 				$frame->setVolatile();
 				$entry = isset($nodes[0]) ? trim($frame->expand($nodes[0]), NativeText::ASCII_WHITESPACE) : '';
 				if ($entry !== '' && $entry !== 'render') {
@@ -107,7 +119,7 @@ final class ArgumentMapProjection {
 				unset($nodes[0]);
 				$context = new MediaWikiContext($parser, $frame, $nodes, false, null, $module);
 				$args = $context->arguments();
-				$items = self::items($context, $kind, $args);
+				$items = self::items($context, $kind, $args, false);
 				self::record($parser->getOutput(), self::compact($kind, $context->language($args),
 					$items['left'], $items['right']));
 				return ['', 'noparse' => true, 'isHTML' => false];
@@ -132,7 +144,7 @@ final class ArgumentMapProjection {
 		return $output;
 	}
 
-	/** Detailed staging diagnostic; the public map contract below is unchanged. */
+	/** Detailed staging diagnostic; the public v3 map contract is unchanged. */
 	public static function inspectOutput( ParserOutput $output ): array {
 		if ( $output->getExtensionData( self::MULTIPLE_KEY ) ) {
 			return [ 'status' => 'multiple-native-calls' ];

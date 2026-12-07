@@ -97,6 +97,9 @@
 				},
 				"list_conjunction_text": {
 					"message": "wikidebates-common-text-list-conjunction-text"
+				},
+				"quoted_text": {
+					"message": "wikidebates-common-text-quoted-text"
 				}
 			}
 		},

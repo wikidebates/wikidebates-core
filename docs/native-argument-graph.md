@@ -2651,3 +2651,25 @@ without graph state or orphan edges are reported as excluded.
 No source page is edited, no checkpoint is issued, and the original
 runtime binding is not rewritten. A clean targeted report is not a
 full-corpus audit or certification.
+
+
+### Synchronization with main and the v3 title projection
+
+The completed 2026-12-07 targeted reconciliation on b648136 observed
+24,319 FR and 8,246 EN states, 26,788 FR and 9,609 EN edges, a clean
+journal boundary in each wiki, no structural gaps or unresolved
+targets, and independent agreement for every requested permanent
+source. Five temporary test pages were excluded. These observations
+were on the old v2 projection and were not a checkpoint.
+
+Main's automatic displayed-title changes introduce the v3 projection.
+Keep its raw target identity and explicit automatic-title origin,
+while retaining the graph-specific multiple-call check and detailed
+output inspection. The independent literal decoder now tracks title
+origin in the same way. Graph relation rows still store ordered raw
+target identities, not mutable display labels. No graph table or
+capture DDL changes are needed. Do not silently relabel old v2 states
+as v3: the format and runtime contracts must be validated on the
+current deployment before any reader activation. Reuse the installed
+tables and ordinary journal; a version transition must refresh and
+verify the existing rows, not reinstall the schema.

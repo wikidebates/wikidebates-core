@@ -6,6 +6,7 @@
 	var W = window;
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
+	var stopActivityViewport = null;
 
 	var UI_IDS = {
 		rootId: 'wk-reading-mode',
@@ -44,7 +45,35 @@
 		return D.querySelector( '.mw-page-container' ) || D.body;
 	}
 
-	function ensureUi() {
+	// Keep the activity visible vertically without changing the native reader's
+	// containing block. A fixed-position root would escape Vector's article column.
+	function wkReadingBindActivityViewport( root ) {
+		function sync( event ) {
+			if ( !root.isConnected ) return;
+			// Element scroll events do not bubble. Capture ancestor scrolling,
+			// including programmatic scrollIntoView on the locked page. Internal
+			// reader scrolling does not move its containing block.
+			if ( event && event.type === 'scroll' &&
+				event.target instanceof W.Node && root.contains( event.target ) ) return;
+			var top = parseFloat( W.getComputedStyle( root ).top );
+			var offset = root.getBoundingClientRect().top;
+			if ( Number.isFinite( top ) && Math.abs( offset ) > 0.5 ) {
+				root.style.top = ( top - offset ) + 'px';
+			}
+		}
+
+		// The active class is set by Core synchronously after ensureUi().
+		var frame = W.requestAnimationFrame( sync );
+		W.addEventListener( 'scroll', sync, true );
+		W.addEventListener( 'resize', sync );
+		return function () {
+			W.cancelAnimationFrame( frame );
+			W.removeEventListener( 'scroll', sync, true );
+			W.removeEventListener( 'resize', sync );
+		};
+	}
+
+	function ensureUi( options ) {
 		var body = D.querySelector( '#bodyContent' );
 		if ( !body ) return null;
 
@@ -62,6 +91,8 @@
 
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
+		var activity = !!( options && options.activity );
+		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
 		panel.className = 'wk-reading-panel';
@@ -97,11 +128,11 @@
 		left.appendChild( stack );
 		left.appendChild( siblings );
 
-		var pinned = wkReadingGetVectorPinnedContainer();
+		var pinned = activity ? null : wkReadingGetVectorPinnedContainer();
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
-		} else {
+		} else if ( !activity ) {
 			panel.appendChild( left );
 		}
 
@@ -110,6 +141,7 @@
 		root.appendChild( panel );
 
 		body.insertBefore( root, body.firstChild );
+		if ( activity ) stopActivityViewport = wkReadingBindActivityViewport( root );
 
 		close.addEventListener( 'click', function ( e ) {
 			e.preventDefault();
@@ -308,6 +340,10 @@
 	}
 
 	function closeUi() {
+		if ( stopActivityViewport ) {
+			stopActivityViewport();
+			stopActivityViewport = null;
+		}
 		var root = D.getElementById( UI_IDS.rootId );
 
 		var close = D.getElementById( UI_IDS.closeId );

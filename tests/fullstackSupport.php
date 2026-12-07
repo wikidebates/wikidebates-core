@@ -127,6 +127,32 @@ function fsAssertNoRetiredNumberFields(array $snapshot, string $where): void {
 	}
 }
 
+/** The section choices now use native categories only. */
+function fsRetiredSectionKeys(): array {
+	return array_fill_keys( [ 'Rubrique', 'Section' ], true );
+}
+
+function fsAssertNoRetiredSections( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredSectionKeys() ),
+		'No retired section fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredSections( $child, $where . '/' . $name );
+	}
+}
+
+/** Debate topics now use the native page property only. */
+function fsRetiredTopicKeys(): array {
+	return array_fill_keys( [ 'Sujet_de_débat', 'Debate_topic' ], true );
+}
+
+function fsAssertNoRetiredTopics( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredTopicKeys() ),
+		'No retired topic fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredTopics( $child, $where . '/' . $name );
+	}
+}
+
 /** Semantic fields removed from the pro/con web reference sections. */
 function fsRetiredSideAuthorKeys(): array {
 	return array_fill_keys(['Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'], true);

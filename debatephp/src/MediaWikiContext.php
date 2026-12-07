@@ -11,7 +11,7 @@ use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -43,12 +43,48 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		}
 		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title);
 		return $result['status'] === 'candidate' && $result['data']['language'] === $language
-			? ArgumentMapMarkup::full($result['data']) : '';
+			? ArgumentMapMarkup::full( MediaWikiDisplayedTitles::resolve( $this->parser, $result['data'] ) ) : '';
+	}
+
+	public function resolveArgumentDisplayedTitles( array $columns ): array {
+		return MediaWikiDisplayedTitles::resolve( $this->parser, $columns );
+	}
+
+	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';
+
+	/** Record the native topic projection owned by MediaWiki LinksUpdate. */
+	public function recordDebateTopic( string $topic ): void {
+		$title = $this->parser->getTitle();
+		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
+			return;
+		}
+		$output = $this->parser->getOutput();
+		// An empty topic is a completed projection, distinct from an absent
+		// property on a page that has not been refreshed. Multiple renderer
+		// invocations cannot prove a single authoritative topic.
+		if ( $output->getPageProperty( self::DEBATE_TOPIC_PROPERTY ) !== null ) {
+			$data = [ 'ambiguous' => true ];
+		} elseif ( str_contains( $topic, Parser::MARKER_PREFIX ) || str_contains( $topic, Parser::MARKER_SUFFIX ) ) {
+			// Parser-local strip tokens must never be treated as portable topics.
+			$data = [ 'unsupported' => true ];
+		} else {
+			$data = [ 'topic' => trim( $topic, NativeText::ASCII_WHITESPACE ) ];
+		}
+		$output->setPageProperty( self::DEBATE_TOPIC_PROPERTY,
+			json_encode( $data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 	}
 
 	public function recordArgumentMap(string $kind, string $language, array $left, array $right): void {
 		ArgumentMapProjection::record($this->parser->getOutput(),
 			ArgumentMapProjection::compact($kind, $language, $left, $right));
+	}
+
+	public function usesPrivateAssessment(): bool {
+		$title = $this->parser->getTitle();
+		return $title && $title->getNamespace() === NS_MAIN &&
+			\MediaWiki\Extension\Wikidebates\Assessment\Hooks::configuredPilotAllows(
+				MediaWikiServices::getInstance()->getMainConfig(), $title->getDBkey()
+			);
 	}
 
 	public function arguments(): array {

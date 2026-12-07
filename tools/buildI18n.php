@@ -32,7 +32,12 @@ $browser = array_keys(array_filter($messages, static fn($key) => str_starts_with
 $browser = array_merge($browser, array_keys($map['browser_aliases']));
 sort($browser);
 $summaries = array_values(array_filter($browser, static fn($key) => str_starts_with($key, 'wk-summary-')));
-$common = array_values(array_filter($browser, static fn($key) => !str_starts_with($key, 'wk-summary-')));
+$assessment = array_values(array_filter($browser, static fn($key) => str_starts_with($key, 'wk-assessment-')));
+$common = array_values(array_filter($browser, static fn($key) =>
+	!str_starts_with($key, 'wk-summary-') && !str_starts_with($key, 'wk-assessment-')));
+// Private questionnaire messages are lazy: only its launch module loads them.
+$manifest['ResourceModules']['ext.wikidebates.assessment.launch']['messages'] = $assessment;
+$manifest['ResourceModules']['ext.wikidebates.assessment.launch']['class'] = 'MediaWiki\\Extension\\Wikidebates\\I18nModule';
 $manifest['ResourceModules']['ext.wikidebates.common.i18n']['messages'] = $common;
 $manifest['ResourceModules']['ext.wikidebates.common.i18n']['class'] = 'MediaWiki\\Extension\\Wikidebates\\I18nModule';
 $manifest['ResourceModules']['ext.wikidebates.features.editForm']['messages'] = $summaries;

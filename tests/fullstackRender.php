@@ -79,6 +79,15 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	if ($mode === 'optimized') {
 		$GLOBALS['wdMapProjectionObservation'] =
 			\MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($out);
+		$projection = $GLOBALS['wdMapProjectionObservation'];
+		$nativeTopic = $out->getPageProperty(MediaWikiContext::DEBATE_TOPIC_PROPERTY);
+		if ($projection['status'] === 'candidate' && $parser->getTitle()->getNamespace() === NS_MAIN) {
+			if ($projection['data']['kind'] === 'debate') {
+				check(is_string($nativeTopic), 'Native debate topic projection exists: ' . $title);
+			} else {
+				same(null, $nativeTopic, 'Argument has no native debate topic: ' . $title);
+			}
+		}
 	}
 	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
 	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
@@ -195,12 +204,14 @@ foreach ($cases as $case) {
 			fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
 			fsAssertNoRetiredNumberFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
 			fsAssertNoRetiredSideAuthors($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+			fsAssertNoRetiredSections( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
+			fsAssertNoRetiredTopics( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
 		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
 		unset($before['milliseconds'], $after['milliseconds']);
-		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys());
+		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys(), fsRetiredSectionKeys(), fsRetiredTopicKeys());
 		same($before, $after, 'Exact native before/after HTML, JSON-LD, semantics, variables and dependencies: ' . $row['name']);
 	}
 	if (str_contains($row['name'], 'semantic parent graph')) {
@@ -244,6 +255,8 @@ foreach ($cases as $index => $case) {
 			fsAssertNoRetiredMapFields($stored, $name . '/persisted');
 			fsAssertNoRetiredNumberFields($stored, $name . '/persisted');
 			fsAssertNoRetiredSideAuthors($stored, $name . '/persisted');
+			fsAssertNoRetiredSections( $stored, $name . '/persisted' );
+			fsAssertNoRetiredTopics( $stored, $name . '/persisted' );
 		}
 		same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
 		$results[$index]['variants'][$mode]['stored_semantics'] = $stored;

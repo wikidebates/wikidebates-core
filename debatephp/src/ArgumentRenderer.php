@@ -189,10 +189,10 @@ class ArgumentRenderer {
 		$link = $item['link'];
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$out[] = (', « [' . $link . ' ' . $article . '] »');
+				$out[] = (', ' . $this->quotedText('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$out[] = (', « ' . $article . ' »');
+				$out[] = (', ' . $this->quotedText($article, $lang));
 			}
 		}
 		if (($work !== '')) {
@@ -847,10 +847,6 @@ class ArgumentRenderer {
 		}
 		$prefix = $initType . '[99]';
 		$queryParts = [$prefix . '[' . $this->L($lang, 'params', 'page') . ']=' . $title];
-		$displayedTitleParam = trim($this->L($lang, 'params', 'displayed_title'), NativeText::ASCII_WHITESPACE);
-		if ($displayedTitleParam !== '') {
-			$queryParts[] = $prefix . '[' . $displayedTitleParam . ']=' . $title;
-		}
 		$qs = implode('&', $queryParts);
 		$warnTitle = sprintf($PF['init_warning_title'] ?? '%s', $formName);
 		$warnIntro = $PF['init_warning_intro'];
@@ -859,7 +855,11 @@ class ArgumentRenderer {
 		$okText = sprintf($PF['init_ok_text'] ?? '%s', $parentPage);
 		$summary = $PF[$summaryKey];
 		if ($summary !== '') {
-			$summary .= ' : « ' . $title . ' »';
+			if ($lang === 'fr') {
+				$summary .= ' : ' . $this->quotedText($title, $lang);
+			} else {
+				$summary = rtrim($summary, ' :') . ': ' . $this->quotedText($title, $lang);
+			}
 		}
 		$params = ['form' => $formName, 'target' => $parentPage, 'query string' => $qs,
 			'link text' => $yesText, 'link type' => 'button', 'tooltip' => $yesTooltip, 'ok text' => $okText];
@@ -1179,7 +1179,7 @@ class ArgumentRenderer {
 				$warnHtml = ('<div>' . implode('', $b) . '</div>');
 			}
 		}
-		$bq = ('<blockquote data-wk-cite="' . (string)$idx . '">' . $warnHtml . '« ' . $quote . ' »' . '</blockquote>');
+		$bq = ('<blockquote data-wk-cite="' . (string)$idx . '">' . $warnHtml . $this->quotedText($quote, $lang) . '</blockquote>');
 		$ref = [];
 		$ref[] = ('<div class="reference-citation" data-wk-cite="' . (string)$idx . '">');
 		if (($authors !== '')) {
@@ -1191,10 +1191,10 @@ class ArgumentRenderer {
 		}
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$ref[] = (', « [' . $link . ' ' . $article . '] »');
+				$ref[] = (', ' . $this->quotedText('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$ref[] = (', « ' . $article . ' »');
+				$ref[] = (', ' . $this->quotedText($article, $lang));
 			}
 		}
 		if (($work !== '')) {
@@ -1338,21 +1338,6 @@ class ArgumentRenderer {
 			$values = $this->uniqueStrings($this->csvValues($raw, ','));
 			if ($values !== []) {
 				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
-			}
-		}
-		{
-			if (((($args['sections'] ?? null) !== null && ($args['sections'] ?? null) !== false) && (($args['sections'] ?? null) !== ''))) {
-				$lst = [];
-				foreach ($this->csvValues(($args['sections'] ?? null), ',') as $_ => $r) {
-					$r = $this->safeRubriqueValue($r);
-					if (($r !== '')) {
-						$lst[] = $r;
-					}
-				}
-				$lst = $this->uniqueStrings($lst);
-				if ((((count($lst) > 0) && ($PF['prop_section'] !== null && $PF['prop_section'] !== false)) && ($PF['prop_section'] !== ''))) {
-					$props[$PF['prop_section']] = $lst;
-				}
 			}
 		}
 		$this->smwSetSafe($props);
@@ -1786,7 +1771,6 @@ class ArgumentRenderer {
 		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
 		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
 		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
-		$PF['prop_section'] = $this->L($lang, 'props', 'section');
 		$PF['cat_initialized'] = $this->L($lang, 'categories', 'initialized');
 		$PF['cat_uninitialized'] = $this->L($lang, 'categories', 'uninitialized');
 		$PF['init_warning_title'] = $this->L($lang, 'text', 'init_warning_title');
