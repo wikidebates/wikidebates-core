@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
@@ -15,6 +16,7 @@ use MediaWiki\Title\Title;
 use SMW\DataItems\Property;
 use SMW\SQLStore\SQLStore;
 use SMW\Services\ServicesFactory;
+use Wikimedia\Rdbms\IDatabase;
 
 /** Recent debate collections, direct homepage previews and on-demand public expansions. */
 final class RecentDebatePortal {
@@ -207,10 +209,18 @@ final class RecentDebatePortal {
 	 */
 	public static function scanHumanSources( MediaWikiServices $services, array $names,
 		int $batchSize = self::REVISION_BATCH ): \Generator {
+		foreach ( self::scanHumanSourceRows( $services, $names, $batchSize ) as $row ) {
+			yield $row['title'];
+		}
+	}
+
+	/** Same human timeline, retaining exact identities for a fresh graph observation. */
+	public static function scanHumanSourceRows( MediaWikiServices $services, array $names,
+		int $batchSize = self::REVISION_BATCH, ?IDatabase $db = null ): \Generator {
 		if ( $batchSize < 1 || $batchSize > self::REVISION_BATCH ) {
 			throw new \InvalidArgumentException( 'Invalid revision batch size' );
 		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$db ??= $services->getConnectionProvider()->getPrimaryDatabase();
 		$bots = RecentEditPolicy::botActorIds( $db );
 		$human = RecentEditPolicy::humanConditions( $db, 'r', $bots );
 		$membership = $db->newSelectQueryBuilder()
@@ -259,10 +269,31 @@ final class RecentDebatePortal {
 				$seen[$id] = true;
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
-					yield $title->getDBkey();
+					yield [ 'id' => $id, 'title' => $title->getDBkey(),
+						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched ];
 				}
 			}
 		} while ( $count === $batchSize );
+	}
+
+	/**
+	 * Diagnostic native ranking pair, never selected by the live renderer.
+	 * Both limits use one ordered sample and one graph epoch; do not merge
+	 * two independently observed prefixes or substitute an empty list.
+	 */
+	public static function observeGraphRankings( MediaWikiServices $services, string $language,
+		string $contract ): array {
+		$result = GraphRecentDebates::observe( $services, self::names( $language ), $language,
+			$contract, self::SAMPLE['active'] );
+		if ( $result['status'] !== 'candidate' ) {
+			return $result;
+		}
+		$collator = new \Collator( MessageCatalog::language( $language ) );
+		return $result + [
+			'modified' => self::rankParents( array_slice( $result['parents'], 0, self::SAMPLE['modified'], true ),
+				false, $collator ),
+			'active' => self::rankParents( $result['parents'], true, $collator ),
+		];
 	}
 
 	/** One batched exact-identity read of the current Page-valued parent relations. */

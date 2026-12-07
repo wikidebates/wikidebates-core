@@ -9,7 +9,6 @@ use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\EditPage\EditPage;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Request\DerivativeRequest;
@@ -31,7 +30,7 @@ final class ArgumentRename {
 
 	/** Native move hook: also covers moves with no eligible displayed titles. */
 	public static function onPageMoveCompleting( $old, $new, $user, $pageid, $redirid, $reason, $revision ): void {
-		if ( !NativeSemanticApi::available() || $old->getNamespace() !== NS_MAIN ||
+		if ( $old->getNamespace() !== NS_MAIN ||
 			$new->getNamespace() !== NS_MAIN ) {
 			return;
 		}
@@ -51,7 +50,7 @@ final class ArgumentRename {
 		$sources = $redirid ? [
 			[ 'title' => Title::newFromLinkTarget( $old ), 'id' => (int)$redirid, 'revision' => null ],
 		] : [];
-		ArgumentSemanticRefresh::afterRename( $child, (int)$pageid, $sources );
+		ArgumentRelationRefresh::afterRename( $child, (int)$pageid, $sources );
 	}
 
 	public static function onSpecialMovepageAfterMove( $movePage, Title $oldTitle, Title $newTitle ): void {
@@ -376,7 +375,7 @@ final class ArgumentRename {
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
 		DeferredUpdates::addCallableUpdate( static function () use ( $proposal, &$result, &$sources, $finish ): void {
 			if ( $sources ) {
-				ArgumentSemanticRefresh::afterRename(
+				ArgumentRelationRefresh::afterRename(
 					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
 				);
 			}
