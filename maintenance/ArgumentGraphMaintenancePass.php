@@ -1,0 +1,117 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * One periodic candidate-maintenance pass on an already validated private
+ * experimental installation. The caller owns the installation named lock.
+ * No cursor reset, table/trigger DDL, checkpoint or reader authority.
+ */
+final class ArgumentGraphMaintenancePass {
+	/** Earliest expiry first; no reparse or locking scan of wiki content. */
+	public static function dueIds( IDatabase $db, int $cutoff, int $limit ): array {
+		if ( $cutoff < 1 || $limit < 0 || $limit > 100 ) {
+			throw new InvalidArgumentException( 'Invalid bounded expiry selection' );
+		}
+		if ( $limit === 0 ) {
+			return [];
+		}
+		$ids = [];
+		foreach ( $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+			->where( 'wagp_valid_until <= ' . $db->addQuotes( $cutoff ) )
+			->orderBy( [ 'wagp_valid_until', 'wagp_page' ] )->limit( $limit )
+			->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$ids[] = (int)$row->wagp_page;
+		}
+		return $ids;
+	}
+
+	/**
+	 * Prefer actual mutations. If the journal was empty, enqueue at most one
+	 * bounded expiry batch using the ordinary durable journal. Expiry is
+	 * not proof of unchanged dependencies; use the same repair planner and
+	 * independent literal/input/SQL witnesses as for real mutations.
+	 *
+	 * A round may contain a large template fanout: the existing repair
+	 * worker splits it into verified ten-source transactions. Never clear
+	 * a partial scope or retry its first chunk forever on a tiny time budget.
+	 * An incomplete/global/unavailable scope is explicitly blocked.
+	 */
+	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
+		callable $commit, callable $guard, callable $progress ): array {
+		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
+			$renewBefore < 0 || $renewBefore > 86400 ) {
+			throw new InvalidArgumentException( 'Invalid maintenance budget' );
+		}
+		$guard();
+		$commit();
+		$renewed = 0;
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		if ( !$pending ) {
+			$ids = self::dueIds( $db, time() + $renewBefore, $renewLimit );
+			$commit();
+			if ( $ids ) {
+				$guard();
+				$commit();
+				$requested = $db->doAtomicSection( __METHOD__, static fn () =>
+					GraphRepairBatch::requestRefresh( $db, $ids ), IDatabase::ATOMIC_CANCELABLE );
+				$commit();
+				$renewed = count( $requested['recorded'] );
+				$progress( 'maintenance-renewal', [
+					'selected' => count( $ids ), 'queued' => $renewed,
+					'absent' => count( $requested['absent'] ),
+				] );
+			}
+		}
+		$commit();
+		$counts = [ 'renewal_queued' => $renewed, 'rounds' => 0, 'acknowledged' => 0,
+			'processed_sources' => 0, 'coverage_certified' => false ];
+		$status = 'idle';
+		$reason = null;
+		for ( $i = 1; $i <= $rounds; $i++ ) {
+			$guard();
+			$commit();
+			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
+			// A runtime change observed after writes must stop this pass.
+			// Nothing here authorizes serving any candidate, even on idle.
+			$guard();
+			$commit();
+			if ( $repair['status'] === 'empty' ) {
+				break;
+			}
+			$counts['rounds']++;
+			$counts['acknowledged'] += $repair['acknowledged'] ?? 0;
+			$counts['processed_sources'] += $repair['processed_sources'] ?? 0;
+			$progress( 'maintenance-repair', [ 'round' => $i ] + $repair );
+			if ( $repair['status'] === 'reconciled-candidates' ) {
+				$status = 'processed';
+				continue;
+			}
+			$reason = $repair['status'];
+			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch' ], true ) ||
+				( $reason === 'unavailable-source' && in_array( $repair['reason'] ?? '',
+					[ 'changed-observation', 'source-changed-or-redirect' ], true ) ) ) {
+				$status = 'pending';
+				continue;
+			}
+			$status = 'blocked';
+			break;
+		}
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$due = self::dueIds( $db, time() + $renewBefore, 1 );
+		$commit();
+		if ( $status !== 'blocked' ) {
+			$status = $pending ? 'pending' : ( $counts['rounds'] ? 'processed' : 'idle' );
+		}
+		return [
+			'status' => $status, 'reason' => $pending || $status === 'blocked' ? $reason : null,
+			'journal_pending_observed' => (bool)$pending,
+			'global_pending_observed' => $pending && $pending[0]['namespace'] < 0,
+			'expiry_due_observed' => (bool)$due,
+			'full_validation_performed' => false,
+		] + $counts;
+	}
+}

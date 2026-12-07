@@ -25,9 +25,13 @@ if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
 database = ('a' if language == 'en' else 'b') * 64
 if os.environ.get('FAKE_SAME') == '1':
 	database = 'a' * 64
-if mode in ('run', 'migrate', 'reconcile', 'rollback'):
+if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
 	assert option('--expected-database') == database
-	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','rollback':'rollback-experiment'}}[mode]
+	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'maintain':
+	assert option('--repair-rounds') == '2'
+	assert option('--renew-limit') == '20'
+	assert option('--renew-before') == '600'
 if mode == 'migrate':
 	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
 	pair = os.environ.get('FAKE_INITIALIZED') if language == 'en' else None
@@ -43,9 +47,11 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
+if mode == 'maintain':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 print(json.dumps(event))
 """
 with tempfile.TemporaryDirectory() as temporary:
@@ -128,6 +134,22 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
 		"--resume-initialized-en", pair, extra={"FAKE_INITIALIZED": pair})
 	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	invoke(directory, "--mode", "maintain", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--renew-limit", "101", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--renew-limit", "20", ok=False)
+	assert calls() == []
+	maintain = ("--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "600")
+	invoke(directory, *maintain)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_FAILURE":"en maintain"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	assert len(list((directory / "maintenance-runs").glob("report-*.zip"))) == 3
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
 	assert len(list(directory.glob("report-*.zip"))) == 12

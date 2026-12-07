@@ -15,6 +15,7 @@ use MediaWiki\MediaWikiServices;
 
 require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/maintenance/Maintenance.php';
 require_once __DIR__ . '/ArgumentGraphRuntimeBinding.php';
+require_once __DIR__ . '/ArgumentGraphMaintenancePass.php';
 
 /**
  * One dedicated process per wiki; no web registration or first checkpoint.
@@ -28,12 +29,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
-		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; rollback-experiment for rollback', false, true );
+		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
+		$this->addOption( 'renew-limit', 'Maximum sources queued for expiry renewal per maintenance pass (default 50, zero disables)', false, true );
+		$this->addOption( 'renew-before', 'Queue observations expiring within this many seconds (default 3600)', false, true );
 		$this->addOption( 'verified-repair', 'Reconcile with the completed migration runtime and independently verified dirty batches' );
 		$this->addOption( 'refresh-pages', 'Comma-separated known page IDs for explicit targeted reconciliation only', false, true );
 		$this->addOption( 'restart-scan', 'Explicitly discard the saved scan cursor (not the journal or tables)' );
@@ -126,12 +129,15 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
 			( $mode === 'migrate' && $this->getOption( 'confirm' ) !== 'migrate-experiment' ) ||
 			( $mode === 'reconcile' && $this->getOption( 'confirm' ) !== 'reconcile-experiment' ) ||
+			( $mode === 'maintain' && ( $this->getOption( 'confirm' ) !== 'maintain-experiment' ||
+				!$this->hasOption( 'expected-database' ) ) ) ||
+			( $mode !== 'maintain' && ( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
 				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
@@ -139,7 +145,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile' ], true ) );
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain' ], true ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -172,8 +178,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 				return;
 			}
 			$this->stateFile();
-			if ( $mode === 'reconcile' ) {
-				$this->reconcileCampaign( $language, $token );
+			if ( in_array( $mode, [ 'reconcile', 'maintain' ], true ) ) {
+				$this->reconcileCampaign( $language, $token, false, $mode === 'maintain' );
 				return;
 			}
 			$this->runCampaign( $language, $token, $mode === 'migrate' );
@@ -434,8 +440,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 	 * inventory scan or issuing any checkpoint. A changed runtime is observed
 	 * but does not silently rebind the reconstruction state.
 	 */
-	private function reconcileCampaign( string $language, string $token, bool $migration = false ): void {
-		$verify = $migration || $this->hasOption( 'verified-repair' );
+	private function reconcileCampaign( string $language, string $token, bool $migration = false,
+		bool $maintain = false ): void {
+		$verify = $migration || $maintain || $this->hasOption( 'verified-repair' );
 		$db = GraphStore::database();
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
 		$runtime = $this->runtimePreflight( $language );
@@ -460,6 +467,27 @@ class RunArgumentGraphCampaign extends Maintenance {
 			'previous_scan_complete' => true,
 			'metadata_sha256' => $installed['capture']['metadata_sha256'],
 		] );
+		if ( $maintain ) {
+			// Check the fully initialized private runtime and exact installed
+			// schema before and after each bounded repair campaign.
+			$guard = function () use ( $installed, $runtime, $language ): void {
+				$current = $this->runtimePreflight( $language );
+				$observed = $this->installation->verifyInstalled();
+				if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ||
+					$observed['schema_sha256'] !== $installed['schema_sha256'] ||
+					$observed['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
+					throw new RuntimeException( 'Maintenance runtime or installation changed' );
+				}
+			};
+			$result = ArgumentGraphMaintenancePass::run( $db,
+				$this->number( 'repair-rounds', 3, 1, 100 ),
+				$this->number( 'renew-limit', 50, 0, 100 ),
+				$this->number( 'renew-before', 3600, 0, 86400 ),
+				fn () => $this->commit(), $guard,
+				fn ( string $event, array $data ) => $this->emit( $event, $data ) );
+			$this->emit( 'maintained', $result );
+			return;
+		}
 		$refreshIds = [];
 		if ( $this->hasOption( 'refresh-pages' ) ) {
 			$raw = (string)$this->getOption( 'refresh-pages' );

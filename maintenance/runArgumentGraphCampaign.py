@@ -52,9 +52,12 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
+	parser.add_argument("--repair-rounds", type=int)
+	parser.add_argument("--renew-limit", type=int)
+	parser.add_argument("--renew-before", type=int)
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
@@ -64,9 +67,9 @@ def main():
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
-	if args.mode in ("run", "migrate", "reconcile", "rollback") and args.confirm != {
+	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
 		"run": "install-experiment", "migrate": "migrate-experiment",
-		"reconcile": "reconcile-experiment", "rollback": "rollback-experiment"
+		"reconcile": "reconcile-experiment", "maintain": "maintain-experiment", "rollback": "rollback-experiment"
 	}[args.mode]:
 		parser.error("Explicit confirmation required")
 	for language in ("fr", "en"):
@@ -79,6 +82,10 @@ def main():
 		if pair is not None and (args.mode != "migrate" or args.restart_scan or
 			not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", pair) or pair[:64] == pair[65:]):
 			parser.error("Initialized runtime resume requires migrate, distinct reviewed digests and no restart")
+	for name, minimum, maximum in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 86400)):
+		value = getattr(args, name)
+		if value is not None and (args.mode != "maintain" or not minimum <= value <= maximum):
+			parser.error("--" + name.replace("_", "-") + " requires maintain mode and a bounded value")
 	if args.verified_repair and args.mode != "reconcile":
 		parser.error("--verified-repair requires reconcile mode")
 	if args.restart_scan and args.mode not in ("run", "migrate"):
@@ -116,14 +123,15 @@ def launch(args, php, mw, root, state_dir):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
 			"databases": None}
 		save(plan_path, plan)
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
-	reports = private_dir(state_dir / stamp)
+	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode == "maintain" else state_dir
+	reports = private_dir(reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
 
 	def invoke(language, mode, expected=None):
@@ -157,6 +165,12 @@ def launch(args, php, mw, root, state_dir):
 			refresh = getattr(args, "refresh_" + language)
 			if refresh is not None:
 				command.extend(["--refresh-pages", refresh])
+		elif mode == "maintain":
+			command.extend(["--confirm", "maintain-experiment", "--state", str(state_dir / (language + ".json"))])
+			for name in ("repair_rounds", "renew_limit", "renew_before"):
+				value = getattr(args, name)
+				if value is not None:
+					command.extend(["--" + name.replace("_", "-"), str(value)])
 		elif mode == "rollback":
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None
@@ -186,7 +200,7 @@ def launch(args, php, mw, root, state_dir):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -206,16 +220,30 @@ def launch(args, php, mw, root, state_dir):
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode in ("migrate", "reconcile", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
 		blocked = False
-		if args.mode in ("run", "migrate", "reconcile", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback"):
 			for language in languages:
-				result = invoke(language, args.mode, databases[language])
+				try:
+					result = invoke(language, args.mode, databases[language])
+				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+					if args.mode != "maintain":
+						raise
+					summary["wikis"][language]["maintenance_status"] = "stopped"
+					summary["wikis"][language]["error_class"] = type(error).__name__
+					blocked = True
+					continue
 				summary["wikis"][language][args.mode] = True
+				if args.mode == "maintain":
+					status = result.get("status")
+					if status not in ("idle", "processed", "pending", "blocked"):
+						raise RuntimeError("Unexpected maintenance status")
+					summary["wikis"][language]["maintenance_status"] = status
+					blocked |= status == "blocked"
 				if args.mode == "migrate":
 					status = result.get("status")
 					if status not in ("experimental-migration-observed", "experimental-migration-blocked"):
@@ -238,13 +266,24 @@ def launch(args, php, mw, root, state_dir):
 		raise
 	finally:
 		save(reports / "summary.json", summary)
-		archive = state_dir / ("report-" + stamp + ".zip")
+		archive = reports_root / ("report-" + stamp + ".zip")
 		with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as output:
 			for file in sorted(reports.iterdir()):
 				if file.suffix in (".json", ".jsonl"):
 					output.write(file, file.name)
 		print("REPORT=" + str(archive), flush=True)
 		print("PRIVATE_LOGS=" + str(reports), flush=True)
+		if args.mode == "maintain":
+			# Retain a bounded history in this dedicated private directory only.
+			# Never delete campaign state, or historical migration reports.
+			runs = sorted(path for path in reports_root.iterdir() if
+				re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", path.name) and
+				path.is_dir() and not path.is_symlink())
+			for old in runs[:-48]:
+				old_archive = reports_root / ("report-" + old.name + ".zip")
+				if old_archive.is_file() and not old_archive.is_symlink():
+					shutil.rmtree(old)
+					old_archive.unlink()
 
 
 if __name__ == "__main__":

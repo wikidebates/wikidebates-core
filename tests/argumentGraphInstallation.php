@@ -3,6 +3,7 @@
 /** Only the private disposable MariaDB fixture may run this DDL test. */
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -78,6 +79,14 @@ try {
 	same( [], GraphChangeJournal::pending( $db ), 'Journal drained' );
 	$commit();
 	$id = $revision->getPageId();
+	$expiry = (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField();
+	check( $expiry > time(), 'Fresh source has a future expiry' );
+	same( [], ArgumentGraphMaintenancePass::dueIds( $db, $expiry - 1, 1 ), 'Not due before expiry' );
+	same( [ $id ], ArgumentGraphMaintenancePass::dueIds( $db, $expiry, 1 ), 'Exact expiry included' );
+	same( [], ArgumentGraphMaintenancePass::dueIds( $db, $expiry, 0 ), 'Renewal can be disabled' );
+	same( [], GraphChangeJournal::pending( $db ), 'Expiry selection does not write tokens' );
+	$commit();
 	$refresh = $db->doAtomicSection( __METHOD__, static fn () =>
 		GraphRepairBatch::requestRefresh( $db, [ $id, 2000000000, $id ] ),
 		\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );

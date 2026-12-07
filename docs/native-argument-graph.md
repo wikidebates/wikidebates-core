@@ -2774,3 +2774,38 @@ The supplied final digest must match exactly, as must the existing
 installation and complete cursor. Prior initialization bridge retained.
 Unexpected runtime drift after repair is reported structurally and still
 blocks the migration.
+
+
+### Bounded periodic staging maintenance (not reader activation)
+
+The explicit launcher mode `--mode maintain --confirm maintain-experiment`
+requires the original bilingual campaign, completed verified migration
+and the exact initialized runtime, database, schema and capture digests.
+It is intended for a private checkout scheduled by the operator. It
+does not install the cron, change LocalSettings, reconstruct the corpus,
+or issue or extend any checkpoint. An existing checkpoint is refused.
+Do not run it during a deployment, schema change or independent graph
+writer.
+
+Each invocation gives ordinary dirty identities priority. If the queue is
+empty, it selects up to 50 observations expiring within the next hour,
+earliest expiry first, and records ordinary durable refresh tokens.
+The verified repair worker uses ten-source transactions, exact token
+acknowledgements, and fresh literal, template and SQL evidence. A template
+change may still require a large fanout. No whole-corpus parse or terminal
+coverage scan is done on idle passes. A pending or blocked journal is
+never cleared as a shortcut. This is candidate maintenance, not a proof
+of complete capture or of permanent graph freshness.
+
+The optional `--repair-rounds` (1–100, default 3), `--renew-limit`
+(0–100, default 50) and `--renew-before` (0–86400 seconds, default 3600)
+are available in maintain mode only. A round retains the existing
+maximum scope/chunk bounds; it is not a wall-clock deadline. A second
+launcher is excluded by the existing private lock. A blocked or failed
+individual wiki does not prevent attempting the other after both
+database preflights succeed. Status `pending` is retryable, `blocked`
+or `stopped` needs review. Neither `idle` nor `processed` certifies
+coverage. The last 48 paired reports and private logs are retained
+under `maintenance-runs`, separate from migration history. To check
+terminal coverage explicitly, use reconciliation with `--verified-repair`.
+A changed runtime must be reviewed before reusing a migration binding.
