@@ -50,3 +50,44 @@ provider, complete capture/permission/runtime contract, global minimum
 expiry, controlled first publication and cache contract are still
 required. Do not expose this candidate as a renderer result just because
 the matching test fence and current-node checks succeeded.
+
+
+### Bounded cache isolation (not production reader activation)
+
+The checkpoint-bound reader emits a prospective cache stamp with subject
+page ID, canonical DB key, revision, exact repair epoch, expected contract
+and deadline bounded by both the checkpoint and every observed node's
+expiry. It still returns `authoritative:false`. A separate reviewed
+provider must authorize the result before recording any stamp.
+
+`GraphNavigationCache` records this metadata in ParserOutput and caps its
+expiry. An actual MW 1.43 RejectParserCacheValue hook rejects expired,
+wrong-epoch, dirty, malformed or wrong-subject entries. Its query uses a
+fresh primary autocommit handle and current subject visibility. No
+queries are added for ordinary unmarked/non-pilot output. Turning the
+pilot off also rejects any marked output. Unmarked legacy/fallback
+entries for the pilot are refused rather than reused indefinitely.
+No page_touched write, automatic purge or cache-wide invalidation.
+
+The two new settings specify exact main-namespace DB keys (keep the pilot
+small) and the expected reviewed contract. Both default off; neither
+enables native readers. Existing IsFileCacheable gates also veto the
+Vector and Minerva full HTML caches for those titles; the reading API
+bypasses shared fragment and file reads and publication there. Normal
+OutputPage rendering lowers CDN age to zero and disables client caching
+for the pilot. The parser cache remains available with a matching stamp.
+
+Before any actual pilot, the farm must also bypass pre-existing upstream
+HTTP cache entries and the early core If-Modified-Since/304 path for the
+pilot URLs. MW 1.43 checkLastModified ignores the return value of the
+timestamp hook, so this is not solved by that hook or by late OutputPage
+headers. Audit REST/API/transclusion paths and enforce that an authorized
+provider can only render the selected current top-level subject.
+Do not enable the pilot configuration or grant graph read authority yet.
+
+A global repair epoch invalidates all *marked pilot* entries when any
+capture/repair advances it. This conservative policy is suitable for a
+limited experiment, not yet a full-wiki cache performance strategy.
+For general rollout investigate a durable per-descendant navigation
+generation covering both removed and added paths, without feeding
+ordinary cache invalidations back into the capture journal.

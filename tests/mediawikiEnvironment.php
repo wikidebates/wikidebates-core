@@ -95,6 +95,10 @@ function wikidebatesTestConfig($settings): void {
 		'JobRunRate' => 0,
 		// The isolated lab inspects legacy jobs without consuming them implicitly.
 		'JobTypesExcludedFromDefaultQueue' => ['wikidebatesSemanticCachePurge'],
+		...(defined('WD_TEST_GRAPH_NAVIGATION_CACHE') ? [
+			'WikidebatesNativeGraphCachePilotTitles' => ['WD_incremental_child'],
+			'WikidebatesNativeGraphCachePilotContract' => hash('sha256', 'fixture only local renewal ' . (getenv('WD_TEST_LANGUAGE') ?: 'en'))
+		] : []),
 		'WikidebatesReadingFragments' => $semanticCacheLab,
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab ? $temporary : false,
 		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,

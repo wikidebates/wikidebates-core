@@ -7,6 +7,9 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 }
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
+if ( getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
+	define( 'WD_TEST_GRAPH_NAVIGATION_CACHE', true );
+}
 require __DIR__ . '/mediawikiEnvironment.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
@@ -18,6 +21,8 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Extension\Wikidebates\Reading\ReadingHooks;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -225,7 +230,45 @@ if ( $db->getType() === 'mysql' ) {
 	$db->update( GraphStore::PAGES, [ 'wagp_revision' => $parent->getId() ],
 		[ 'wagp_page' => $parentId ], __METHOD__ );
 	$commit();
-	same( 'candidate', $current()['status'], 'Restored fixture identity observed' );
+	$observed = $current();
+	same( 'candidate', $observed['status'], 'Restored fixture identity observed' );
+	$stamp = $observed['cache_stamp'];
+	check( $stamp['valid_until'] <= $expiry, 'Cache stamp bounded by checkpoint expiry' );
+	check( GraphNavigationCache::matchesOnPrimary( $readDb, $stamp, $childId,
+		$childTitle->getDBkey(), $child->getId(), $contract ), 'Current cache stamp matches primary' );
+	check( !GraphNavigationCache::matchesOnPrimary( $readDb, $stamp, $childId,
+		$childTitle->getDBkey(), $child->getId(), false ), 'Disabled or different contract rejects stamp' );
+	check( !GraphNavigationCache::matchesOnPrimary( $readDb, [ 'valid_until' => time() ] + $stamp, $childId,
+		$childTitle->getDBkey(), $child->getId(), $contract ), 'Expired stamp rejected' );
+	check( GraphNavigationCache::pilotTitle( $childTitle ), 'Explicit pilot title selected' );
+	check( !GraphNavigationCache::pilotTitle( $parentTitle ), 'Unrelated title not selected' );
+	$article = new class( $childTitle ) {
+		public function __construct( private Title $title ) {}
+		public function getTitle(): Title {
+			return $this->title;
+		}
+	};
+	same( false, ReadingHooks::onIsFileCacheable( $article ), 'Pilot vetoes pre-existing full HTML caches' );
+	$cache = $services->getParserCache();
+	$childPage = $services->getPageStore()->getPageById( $childId, IDBAccessObject::READ_LATEST );
+	$childOptions = ParserOptions::newFromAnon();
+	$childOptions->setRenderReason( 'wikidebates-argument-map' );
+	$childOutput = ArgumentMapProjection::parse( '{{Argument}}', $childTitle, $child->getId(), $childOptions );
+	$cache->save( $childOutput, $childPage, $childOptions );
+	$commit();
+	check( !$cache->get( $childPage, $childOptions ), 'Unmarked pre-pilot or fallback ParserCache output refused' );
+	$commit();
+	// Test-only marker on a real serializable ParserOutput.
+	GraphNavigationCache::record( $childOutput, $stamp );
+	$cache->save( $childOutput, $childPage, $childOptions );
+	$commit();
+	$cached = $cache->get( $childPage, $childOptions );
+	check( $cached && $cached->getExtensionData( GraphNavigationCache::DATA_KEY ) === $stamp,
+		'Matching stamped ParserCache output accepted by registered hook' );
+	$commit();
+	$ambiguous = clone $childOutput;
+	GraphNavigationCache::record( $ambiguous, [ 'epoch' => $stamp['epoch'] + 1 ] + $stamp );
+	same( 0, $ambiguous->getCacheExpiry(), 'Multiple inconsistent stamps cannot be cached' );
 }
 
 // Another valid local repair preserves the exact original deadline.
@@ -233,9 +276,17 @@ $save( $parentTitle, '{{Argument|objections={{Objection|page=WD incremental chil
 $cold( $parentId );
 if ( $db->getType() === 'mysql' ) {
 	same( 'unavailable', $current()['status'], 'Committed edit vetoes a previously observed parent' );
+	check( !GraphNavigationCache::matchesOnPrimary( $readDb, $stamp, $childId,
+		$childTitle->getDBkey(), $child->getId(), $contract ), 'Dirty journal vetoes cached navigation' );
+	check( !$cache->get( $childPage, $childOptions ), 'Actual ParserCache rejects old navigation before repair' );
+	$commit();
 }
 $result = $renew();
 same( 'carried-forward', $result['renewal'], 'Repeated local renewal succeeds' );
+if ( $db->getType() === 'mysql' ) {
+	check( !GraphNavigationCache::matchesOnPrimary( $readDb, $stamp, $childId,
+		$childTitle->getDBkey(), $child->getId(), $contract ), 'Completed repair does not revive old epoch cache' );
+}
 same( $expiry, $result['valid_until'], 'Repeated edit cannot extend the original deadline' );
 check( $fence(), 'Renewal avoids whole-wiki revalidation for this fixture' );
 

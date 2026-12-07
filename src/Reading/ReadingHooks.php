@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
 
 class ReadingHooks {
 	public static bool $warming = false;
@@ -12,6 +13,10 @@ class ReadingHooks {
 
 	/** Reuse the ParserOutput already supplied to this OutputPage; never fetch it a second time. */
 	public static function onOutputPageParserOutput($out, $parserOutput): void {
+		if ( GraphNavigationCache::pilotTitle( $out->getTitle() ) ) {
+			$out->disableClientCache();
+			$out->lowerCdnMaxage( 0 );
+		}
 		self::$parserOutputs ??= new \WeakMap();
 		$candidates = self::$parserOutputs[$out] ?? [];
 		$candidates[] = $parserOutput;
@@ -25,6 +30,10 @@ class ReadingHooks {
 	 */
 	public static function onIsFileCacheable($article): ?bool {
 		try {
+			// Vector and Minerva both honor IsFileCacheable before replay.
+			if ( GraphNavigationCache::pilotTitle( $article->getTitle() ) ) {
+				return false;
+			}
 			return AnonymousCacheSafety::matchesView($article->getTitle(),
 				(int)$article->getPage()->getLatest(),
 				(string)$article->getPage()->getTouched()) ? null : false;
@@ -65,7 +74,8 @@ class ReadingHooks {
 			// Only argument pages in the main namespace can yield a reading
 			// fragment; do not inspect full HTML on categories, project pages or
 			// ordinary debates when their ParserOutput already tells us so.
-			if (!$title || !$title->canExist() || $title->getNamespace() !== NS_MAIN) { return; }
+			if (!$title || !$title->canExist() || $title->getNamespace() !== NS_MAIN ||
+				GraphNavigationCache::pilotTitle( $title )) { return; }
 			$categoryKey = ArgumentCategory::dbKey($context->getConfig());
 			$page = null;
 			$po = null;

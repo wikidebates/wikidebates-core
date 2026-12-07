@@ -54,11 +54,11 @@ final class GraphParentNavigation {
 			$maxRows < 1 || $maxRows > 100000 ) {
 			throw new \InvalidArgumentException( 'Invalid checkpoint-bound navigation input' );
 		}
-		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
-			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
-			return self::unavailable( 'fresh-primary-required' );
-		}
 		try {
+			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+				return self::unavailable( 'fresh-primary-required' );
+			}
 			$now = time();
 			$epoch = GraphChangeJournal::epoch( $db );
 			$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch );
@@ -123,12 +123,21 @@ final class GraphParentNavigation {
 				return self::unavailable( 'expired-or-snapshot-changed' );
 			}
 			$predicate = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
-			$row = $db->query( "SELECT CASE WHEN $predicate THEN 1 ELSE 0 END AS matched",
-				__METHOD__ )->fetchObject();
-			if ( !$row || (int)$row->matched !== 1 || $minimum <= time() ) {
+			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+				->from( GraphChangeJournal::TABLE )->where( [
+					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate,
+				] )->caller( __METHOD__ )->fetchField();
+			$until = min( $minimum, (int)$deadline );
+			if ( $deadline === false || $until <= time() ) {
 				return self::unavailable( 'superseded-observation' );
 			}
-			return $result + [ 'repair_epoch' => $epoch, 'current_public_nodes_observed' => count( $walk['nodes'] ) ];
+			return $result + [ 'repair_epoch' => $epoch,
+				'current_public_nodes_observed' => count( $walk['nodes'] ),
+				'cache_stamp' => [
+					'page_id' => $id, 'title' => $dbKey, 'revision' => $revision,
+					'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,
+				],
+			];
 		} catch ( \Wikimedia\Rdbms\DBError $error ) {
 			// A disconnected or missing graph must never become empty parents.
 			// No caller transaction is modified on this isolated read path.
