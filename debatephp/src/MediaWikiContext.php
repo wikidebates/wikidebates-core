@@ -43,7 +43,11 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		}
 		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title);
 		return $result['status'] === 'candidate' && $result['data']['language'] === $language
-			? ArgumentMapMarkup::full($result['data']) : '';
+			? ArgumentMapMarkup::full( MediaWikiDisplayedTitles::resolve( $this->parser, $result['data'] ) ) : '';
+	}
+
+	public function resolveArgumentDisplayedTitles( array $columns ): array {
+		return MediaWikiDisplayedTitles::resolve( $this->parser, $columns );
 	}
 
 	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';

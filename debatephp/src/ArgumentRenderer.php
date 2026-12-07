@@ -847,10 +847,6 @@ class ArgumentRenderer {
 		}
 		$prefix = $initType . '[99]';
 		$queryParts = [$prefix . '[' . $this->L($lang, 'params', 'page') . ']=' . $title];
-		$displayedTitleParam = trim($this->L($lang, 'params', 'displayed_title'), NativeText::ASCII_WHITESPACE);
-		if ($displayedTitleParam !== '') {
-			$queryParts[] = $prefix . '[' . $displayedTitleParam . ']=' . $title;
-		}
 		$qs = implode('&', $queryParts);
 		$warnTitle = sprintf($PF['init_warning_title'] ?? '%s', $formName);
 		$warnIntro = $PF['init_warning_intro'];

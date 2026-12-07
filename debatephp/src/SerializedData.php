@@ -21,7 +21,7 @@ final class SerializedData {
 		return array_combine(range(1, count($parts)), $parts);
 	}
 	/** @return list<array{page:string,title:string,warnings:string}> */
-	public static function argumentItems(?string $text, bool $requireItemSeparator): array {
+	public static function argumentItems(?string $text, bool $requireItemSeparator, bool $trackAutomatic = false): array {
 		$text = trim($text ?? '', self::WHITESPACE); $out = [];
 		if ($text === '' || ($requireItemSeparator ? !str_contains($text, '⟭')
 			: (!str_contains($text, '⟭') && !str_contains($text, '⟬')))) { return []; }
@@ -32,6 +32,9 @@ final class SerializedData {
 			$title = trim($fields[1] ?? '', self::WHITESPACE);
 			$out[] = ['page' => $page, 'title' => $title === '' ? $page : $title,
 				'warnings' => trim($fields[2] ?? '', self::WHITESPACE)];
+			if ( $trackAutomatic && $title === '' ) {
+				$out[array_key_last( $out )]['automaticTitle'] = true;
+			}
 		}
 		return $out;
 	}

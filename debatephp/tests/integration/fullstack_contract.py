@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Frozen real MediaWiki/SMW native render contract; no Lua or oracle dependency."""
 from copy import deepcopy
+from html import escape
 import hashlib
 import json
 from pathlib import Path
@@ -189,6 +190,37 @@ def validate_rows(rows):
 	return entries
 
 
+# Exact fixture-local inverse of the one removed Page Forms hidden input.
+# This is not a general HTML normalization. All historical hashes remain
+# unchanged, and the actual rendered HTML must contain only the target.
+INITIALIZATION_INPUTS = {
+	'argument init-fr': ('Argument_pour', 'titre-affiché'),
+	'argument init-en': ('Pro_argument', 'displayed-title'),
+	'argument initialization-fr-pro': ('Argument_pour', 'titre-affiché'),
+	'argument initialization-fr-con': ('Argument_contre', 'titre-affiché'),
+	'argument initialization-fr-justification': ('Justification', 'titre-affiché'),
+	'argument initialization-fr-objection': ('Objection', 'titre-affiché'),
+	'argument initialization-en-pro': ('Pro_argument', 'displayed-title'),
+	'argument initialization-en-con': ('Con_argument', 'displayed-title'),
+	'argument initialization-en-justification': ('Justification', 'displayed-title'),
+	'argument initialization-en-objection': ('Objection', 'displayed-title'),
+}
+
+
+def historical_initialization_html(name, html, title):
+	role, label = INITIALIZATION_INPUTS[name]
+	prefix = role + '[99]'
+	page = f'<input type="hidden" value="{escape(title, quote=True)}" name="{prefix}[page]" />'
+	former = page.replace('[page]"', f'[{label}]"')
+	if html.count(page) != 1 or any(f'name="{prefix}[{key}]"' in html for key in ('titre-affiché', 'displayed-title')):
+		raise ValueError('Missing page-only initialization field: ' + name)
+	pos = html.index(page)
+	form = html.rfind('<form class="autoedit-data">', 0, pos)
+	if form < 0 or '</form>' in html[form:pos] or '</form>' not in html[pos:]:
+		raise ValueError('Initialization input not in autoedit form: ' + name)
+	return html.replace(page, page + former, 1)
+
+
 def verify(renders_path, snapshot_path=SNAPSHOT):
 	contract = json.loads(snapshot_path.read_text(encoding='utf-8'))
 	if contract['format'] != 1 or contract['baseline'] != BASELINE:
@@ -260,6 +292,9 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 					for key, titles in former.items()
 				})
 				got['fields'][field] = digest(comparison)
+		if want['name'] in INITIALIZATION_INPUTS:
+			restored = historical_initialization_html(want['name'], row['variants']['optimized']['html'], row['title'])
+			got['fields']['html'] = digest(html_contract(restored, row['subject_id']))
 		if want != got:
 			keys = sorted(k for k in want['fields'].keys() | got['fields'].keys()
 				if want['fields'].get(k) != got['fields'].get(k))

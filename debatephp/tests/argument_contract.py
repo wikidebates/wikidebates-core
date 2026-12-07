@@ -25,6 +25,31 @@ def fingerprint(result):
 		**{name: digest(value) for name, value in result['effects'].items()}}
 
 
+# Only these immutable initialization fixtures changed: the automatic
+# Page Forms query now carries the canonical target, not a duplicate label.
+INITIALIZATION_CASES = {'init-fr', 'init-en'} | {
+	'initialization-' + lang + '-' + role
+	for lang in ('fr', 'en') for role in ('pro', 'con', 'justification', 'objection')
+}
+
+
+def historical_initialization(result, case):
+	if case['name'] not in INITIALIZATION_CASES:
+		return result
+	role = case['args']['initialization'].split('@', 1)[0]
+	label = 'titre-affiché' if case['args']['lang'] == 'fr' else 'displayed-title'
+	prefix = role + '[99]'
+	page = prefix + '[page]=' + case['title']
+	current = '| query string = ' + page + '| link text = '
+	former = '| query string = ' + page + '&' + prefix + '[' + label + ']=' + case['title'] + '| link text = '
+	# Require exactly the new page-only query in both independent traces.
+	if result['text'].count(current) != 1 or sum(s.count(current) for s in result['effects']['preprocess']) != 1:
+		raise ValueError('Missing or duplicated page-only initialization query: ' + case['name'])
+	return {'text': result['text'].replace(current, former, 1),
+		'effects': {**result['effects'], 'preprocess': [
+			s.replace(current, former, 1) for s in result['effects']['preprocess']]}}
+
+
 def verify(php):
 	snapshot = json.loads(SNAPSHOT.read_text(encoding='utf-8'))
 	if snapshot['baseline'] != BASELINE or snapshot['format'] != 1:
@@ -65,7 +90,8 @@ def verify(php):
 			assert field in {'text', 'preprocess', 'variables'} and expected[field] == old
 			expected[field] = new
 		result = row[0]
-		got = fingerprint({'text': result['text'], 'effects': result['frozen_effects']})
+		got = fingerprint(historical_initialization(
+			{'text': result['text'], 'effects': result['frozen_effects']}, entry['case']))
 		if got != expected:
 			differences[name] = {key: [expected.get(key), got[key]] for key in got if got[key] != expected.get(key)}
 	if differences:

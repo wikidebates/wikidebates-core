@@ -448,11 +448,11 @@ function fsArgumentMapRedirectCases(): void {
 				$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 				check(str_contains($literal, '<b>Current label</b>') &&
 					!str_contains($literal, '>Current label</a>'), 'Exact title match preserves its label');
-				same(3, substr_count($literal, '<b>' . $current . '</b>'),
-					'Each matching redirect displays its actual destination title in bold, including an omitted label');
-				foreach (['First alias label', 'Second alias label', $alias] as $label) {
-					check(!str_contains($literal, '<b>' . $label . '</b>') && !str_contains($literal, '>' . $label . '</a>'),
-						'Redirect does not display its old label or a clickable link: ' . $label);
+				same(1, substr_count($literal, '<b>' . $current . '</b>'),
+					'Only the automatic label follows the canonical destination');
+				foreach ( [ 'First alias label', 'Second alias label' ] as $label ) {
+					check( str_contains( $literal, '<b>' . $label . '</b>' ) && !str_contains( $literal, '>' . $label . '</a>' ),
+						'Highlighted redirect preserves its explicit label: ' . $label );
 				}
 				foreach (['Other alias label', 'Double alias label', 'Broken alias label',
 					'Same label as current page', 'Hidden alias label'] as $label) {
@@ -471,9 +471,10 @@ function fsArgumentMapRedirectCases(): void {
 			}
 			check($dependency, 'Highlighted redirect revision recorded as a dependency');
 			$full = $api($page, '', 'full', $lang);
-			check(str_contains($full, '>First alias label</a>') && str_contains($full, '>' . $alias . '</a>') &&
+			check(str_contains($full, '>First alias label</a>') &&
+				str_contains(html_entity_decode( $full, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), '>' . $current . '</a>') &&
 				!str_contains($full, '<b>First alias label</b>'),
-				'Full map retains unchanged links and labels');
+				'Full map preserves explicit labels and resolves the automatic title');
 		}
 	} finally {
 		$visibility(0);
@@ -488,20 +489,22 @@ function fsArgumentMapRedirectCases(): void {
 		$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		// The formerly hidden redirect is public again and still points
 		// to the original destination. Only that alias should be bold.
-		same(1, substr_count($literal, '<b>' . $current . '</b>'),
-			'Restored public redirect displays the current destination title');
+		same(0, substr_count($literal, '<b>' . $current . '</b>'),
+			'Restored public redirect preserves its explicit label');
+		check( str_contains( $literal, '<b>Hidden alias label</b>' ), 'Restored alias is highlighted' );
 		check(str_contains($html, '<b>Current label</b>') &&
 			!str_contains($html, '>Hidden alias label</a>') &&
 			str_contains($html, '>First alias label</a>') &&
 			str_contains($html, '>Second alias label</a>') &&
-			str_contains($html, '>' . $alias . '</a>'),
+			str_contains($html, '>' . $other . '</a>'),
 			'Redirect retargeted away from current page becomes an ordinary link');
 		$html = $api($page, $other, $kind, $lang);
-		check(substr_count($html, '<b>' . $other . '</b>') === 4 &&
+		check(substr_count($html, '<b>' . $other . '</b>') === 1 &&
 			str_contains($html, '<b>Same label as current page</b>') &&
 			!str_contains($html, '<b>Current label</b>') &&
-			!str_contains($html, '<b>First alias label</b>') && !str_contains($html, '<b>Other alias label</b>'),
-			'Retargeted aliases display only the new destination; exact match keeps its label');
+			str_contains($html, '<b>First alias label</b>') && str_contains($html, '<b>Second alias label</b>') &&
+			str_contains($html, '<b>Other alias label</b>'),
+			'Retargeted aliases preserve explicit labels; only the automatic label follows the new destination');
 	}
 	echo "OK: contextual map direct redirect identity, both kinds and languages, visibility and retargeting\n";
 }
