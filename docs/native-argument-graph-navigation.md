@@ -141,3 +141,16 @@ hooks and SMW may use their normal caches during these private reads.
 No state cursor, graph row, checkpoint, deployment or reader activation
 is changed. A clean sample is not a proof of universal runtime
 equivalence; never automatically rebind the migration on that basis.
+
+
+### Early conditional HTTP response
+
+Farm draft [#456](https://github.com/wikidebates/wikidebates-mediawiki-farm/pull/456)
+implements the documented `OutputPageCheckLastModified` abort return and
+respects `disableClientCache()` before a 304. The registered graph hook
+uses that veto for the selected pilot titles only and sets no-cache
+headers, without changing `page_touched` or inventing a future timestamp.
+The extension test covers the actual registered hook; the farm test
+covers `OutputPage::checkLastModified()` itself. Both changes are required
+before the pilot. Upstream Cloudflare/server cache bypass remains a
+separate deployment prerequisite, not something the PHP hook proves.

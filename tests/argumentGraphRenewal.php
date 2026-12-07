@@ -16,6 +16,7 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Context\RequestContext;
+use MediaWiki\HookContainer\HookRunner;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -242,6 +243,21 @@ if ( $db->getType() === 'mysql' ) {
 		$childTitle->getDBkey(), $child->getId(), $contract ), 'Expired stamp rejected' );
 	check( GraphNavigationCache::pilotTitle( $childTitle ), 'Explicit pilot title selected' );
 	check( !GraphNavigationCache::pilotTitle( $parentTitle ), 'Unrelated title not selected' );
+	// The production farm must respect the documented hook veto before
+	// sending a 304. Stock upstream core in this test does not yet do so.
+	$hookRunner = new HookRunner( $services->getHookContainer() );
+	foreach ( [ [ $childTitle, false ], [ $parentTitle, true ] ] as [ $httpTitle, $allowed ] ) {
+		$httpContext = new RequestContext();
+		$httpContext->setTitle( $httpTitle );
+		$out = $httpContext->getOutput();
+		$out->enableClientCache();
+		$times = [ 'page' => '20260101000000' ];
+		same( $allowed, $hookRunner->onOutputPageCheckLastModified( $times, $out ),
+			'Registered early conditional response veto scoped to pilot' );
+		$out->considerCacheSettingsFinal();
+		same( $allowed, $out->couldBePublicCached(), 'Pilot conditional response disables HTTP caching' );
+		same( [ 'page' => '20260101000000' ], $times, 'No synthetic future modification timestamp' );
+	}
 	$article = new class( $childTitle ) {
 		public function __construct( private Title $title ) {}
 		public function getTitle(): Title {

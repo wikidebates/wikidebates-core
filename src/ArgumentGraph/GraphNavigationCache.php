@@ -34,6 +34,20 @@ final class GraphNavigationCache {
 		return in_array( $title->getDBkey(), $keys, true );
 	}
 
+	/**
+	 * Bypass the early conditional response for selected pilot pages.
+	 * Requires the farm's OutputPage fix which honors the documented
+	 * hook veto; stock MW 1.43 ignores that return value.
+	 */
+	public static function onOutputPageCheckLastModified( &$modifiedTimes, $out ): ?bool {
+		if ( !self::pilotTitle( $out->getTitle() ) ) {
+			return null;
+		}
+		$out->disableClientCache();
+		$out->lowerCdnMaxage( 0 );
+		return false;
+	}
+
 	private static function valid( mixed $stamp ): bool {
 		if ( !is_array( $stamp ) || count( $stamp ) !== 6 ) {
 			return false;
