@@ -613,5 +613,17 @@
 	"wikidebates-search-all-cloud-tags": "Disclosure label for all weighted keywords, including words not placed in the graphical cloud.",
 	"wikidebates-help-tooltip": "Accessible label for a native help tooltip button with an icon and no visible text.",
 	"wk-assessment-hosted-undo": "Quiet button to undo only the last assessment choice, in memory.",
-	"wk-assessment-hosted-advice": "Disclosure summary for the original assessment advice."
+	"wk-assessment-hosted-advice": "Disclosure summary for the original assessment advice.",
+	"wk-assessment-hosted-history-zero": "Historical hosted self-assessment wording from French template revision 235534. ",
+	"wk-assessment-hosted-history-result": "Historical hosted self-assessment wording from French template revision 235534. $1: leading side; $2: rounded percentage.",
+	"wk-assessment-hosted-history-analysis": "Historical hosted self-assessment wording from French template revision 235534. ",
+	"wk-assessment-hosted-history-analysis-91": "Historical hosted self-assessment wording from French template revision 235534. ",
+	"wk-assessment-hosted-history-analysis-81": "Historical hosted self-assessment wording from French template revision 235534. $1: debate title.",
+	"wk-assessment-hosted-history-analysis-71": "Historical hosted self-assessment wording from French template revision 235534. $1: leading side.",
+	"wk-assessment-hosted-history-analysis-61": "Historical hosted self-assessment wording from French template revision 235534. $1: opposite side.",
+	"wk-assessment-hosted-history-analysis-51": "Historical hosted self-assessment wording from French template revision 235534. $1: leading side.",
+	"wk-assessment-hosted-history-analysis-tie": "Historical hosted self-assessment wording from French template revision 235534. ",
+	"wk-assessment-hosted-history-detail-foundation": "Historical hosted self-assessment wording from French template revision 235534. $1: translated foundation adjective, lower case; triple apostrophes mark emphasis.",
+	"wk-assessment-hosted-history-detail-unknown": "Historical hosted self-assessment wording from French template revision 235534. Triple apostrophes mark emphasis.",
+	"wk-assessment-hosted-history-detail-importance": "Historical hosted self-assessment wording from French template revision 235534. $1: translated importance adjective, lower case; triple apostrophes mark emphasis."
 }

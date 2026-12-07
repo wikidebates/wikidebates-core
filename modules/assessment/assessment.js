@@ -307,6 +307,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
+        const historical=hosted&&typeof m.history==='function';
+        const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
         ++renderVersion;view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
         if(hosted){
@@ -314,7 +316,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             if(options.setSiblings)options.setSiblings(null,'',[],null,null);
         }
         if(hosted){
-            body.append(el('p',m.weights));
+            if(!historical||oneSide)body.append(el('p',m.weights));
             if(result.percentages){
                 const share=el('div');share.className='wk-assessment-share';share.setAttribute('role','img');
                 const value=100*result.totals.pro/(result.totals.pro+result.totals.con);
@@ -342,21 +344,45 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 body.append(share);
             }
         }
-        if(new Set(data.arguments.map(a=>a.side)).size===1)body.append(el('p',m.oneSide));
+        if(oneSide)body.append(el('p',m.oneSide));
         for(const side of ['pro','con']){
             const value=result.totals[side],pct=result.percentages;
             const count=hosted?m.pointCount(value):value+' '+m.points.toLowerCase();
             const label=el('p',m[side]+' : '+count+(pct?' ('+pct[side]+' %)':''));
             if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
-            body.append(label);
+            if(!historical||oneSide)body.append(label);
             if(pct){
                 const meter=el('meter');meter.min=0;meter.max=100;meter.value=pct[side];
                 meter.setAttribute('aria-label',m[side]+' : '+pct[side]+' %');body.append(meter);
             }
         }
-        if(!result.percentages)body.append(el('p',m.noWeight));
+        if(historical&&!oneSide){
+            if(!result.percentages){
+                body.append(el('p',m.history('zero')));
+                body.append(el('p',m.noWeight));
+            }else{
+                const pct=result.percentages;
+                const winner=pct.pro===pct.con?null:pct.pro>pct.con?'pro':'con';
+                const score=Math.max(pct.pro,pct.con);
+                if(winner){
+                    const lead=el('p',m.history('result',m[winner].toLowerCase(),score));
+                    lead.className='wk-assessment-history-result';body.append(lead);
+                }else body.append(el('p',m.tie));
+                // Historical text uses strictly greater-than boundaries on
+                // the rounded shares, not a diagnosis of the participant.
+                const interpretation=score>90?['91']:score>80?['81',data.title]:
+                    score>70?['71',m[winner].toLowerCase()]:
+                    score>60?['61',m[winner==='pro'?'con':'pro'].toLowerCase()]:
+                    score>50?['51',m[winner].toLowerCase()]:['tie'];
+                const analysis=el('p');
+                analysis.append(el('strong',m.history('analysis')),d.createTextNode(' '+m.history('analysis-'+interpretation[0],...interpretation.slice(1))));
+                body.append(analysis);
+            }
+        }else if(!result.percentages)body.append(el('p',m.noWeight));
         else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-        body.append(el('p',m.rounding),el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
+        const rounding=el('p',m.rounding);
+        if(historical)rounding.className='wk-assessment-history-note';
+        body.append(rounding,el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
         if(hosted)body.append(emphasis('p',m.formula));
         const details=(row,i)=>{
             const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
@@ -366,9 +392,19 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 li.className='wk-assessment-detail-row';
                 const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
                 action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
-                content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
-                if(row.importance!==null){
-                    content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
+                if(historical){
+                    content.append(action,d.createTextNode(' : '));
+                    const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
+                        m.history('detail-foundation',m[row.foundation].toLowerCase()));
+                    content.append(description);
+                    if(row.importance!==null)content.append(emphasis('span',m.history('detail-importance',
+                        m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]].toLowerCase())));
+                    else content.append(d.createTextNode('.'));
+                }else{
+                    content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
+                    if(row.importance!==null){
+                        content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
+                    }
                 }
                 const score=el('div');score.className='wk-assessment-detail-points';
                 const marks=el('span');marks.className='wk-assessment-point-marks';marks.setAttribute('aria-hidden','true');

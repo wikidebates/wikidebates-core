@@ -13,6 +13,7 @@ player.banner=(side,pos,total)=>mw.message('wk-assessment-hosted-banner',side,po
 player.hostedDetails=mw.message('wk-assessment-hosted-details').text();
 player.sideHeading=side=>mw.message('wk-assessment-hosted-side',side).text();
 player.pointCount=weight=>mw.message('wk-assessment-hosted-pointcount',weight).text();
+player.history=(key,...params)=>mw.message('wk-assessment-hosted-history-'+key,...params).text();
 const m=Object.fromEntries(['start','resume','notice','unavailable','prompt'].map(k=>[k,mw.message('wk-assessment-debate-'+k).text()]));
 // File resolution, including shared repositories, belongs to MediaWiki.
 m.adviceIconUrl=mw.util.getUrl('Special:FilePath/Conseil.svg');
