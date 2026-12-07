@@ -356,3 +356,51 @@ proposals and transactional identity checks. Test actual saves, moves,
 restore/delete, PageForms and stale parser/reading/HTTP output with and
 without SMW before disabling either extension. A global quarantine
 must remain blocked until independently repaired/reviewed.
+
+### Reviewed maintenance handoff (no public read authority)
+
+The dedicated campaign mode `maintain-reviewed` runs from the reviewed
+deployed Core checkout and uses the existing bounded verified repair
+worker. It does not re-run the corpus migration, rewrite the state
+cursor, install tables/triggers or silently rebind the original producer
+runtime. A private operator-reviewed descriptor must contain exactly
+language, campaign_id, database_sha256, capture_sha256, schema_sha256,
+producer_runtime_sha256, maintenance_runtime_sha256 and review_sha256.
+The original completed verified migration state and live installation
+must match the descriptor. The initialized CLI runtime must equal the
+separately approved maintenance runtime. The approval digest refers to
+the independent review of the producer/deployed projection and capture
+contract; the CLI does not create that approval or prove equivalence of
+changed projection code. A new runtime requires a new review.
+
+Use the existing CLI-only `ArgumentGraphSettings.php` wrapper for the
+deployed checkout (including parser limit reporting). Keep the original
+private 0600 state and descriptor in canonical 0700 directories. Retire
+the old scheduled private worker before handing off; the named lock
+serializes cooperating processes but is not a permanent scheduler lock.
+Use one reviewed pass per wiki, with `--mode maintain-reviewed`,
+`--confirm maintain-reviewed-graph`, `--reviewed-maintenance-file`
+and `--reviewed-checkpoint-seconds` (1-3600), plus the existing
+language, campaign-id, expected-database and state arguments. The
+existing bounded repair-rounds, renew-limit and renew-before options
+remain available. No Python experimental launcher changes are needed.
+After a clean pass the existing compact SQL coverage and expiry
+assessment publishes an owned, separately domain-separated seal. Dirty
+or incomplete results fail closed; an owned blocked seal is revoked and
+the reviewed CLI returns an error. Acknowledged repair under a changed
+runtime uses the existing global quarantine path. The deadline is
+bounded by the earliest source expiry. Ordinary wiki edits veto the
+seal immediately through the transactional journal.
+
+To revoke, use the same descriptor and `--reviewed-checkpoint-seconds 0`
+with `--confirm revoke-reviewed-graph`, without repair options. A foreign
+checkpoint must never be adopted or overwritten. Do not schedule or
+activate this mode on production until the exact runtime and old-worker
+handoff are reviewed. Retaining a completed cursor is not a substitute
+for a reviewed projection compatibility decision. The reviewed
+maintenance seal is not accepted by GraphNavigationReview or any
+existing public reader. Continuous public authority, general cache
+admission, scheduling/monitoring and the actual no-SMW cutover remain
+separate work. The disposable MariaDB fixture exercises domain
+separation, exact binding/refusal, clean publication, dirty veto,
+verified repair, new epoch and owned revocation.
