@@ -278,7 +278,7 @@
 		ui.siblings.appendChild( ul );
 
 		items.forEach( function ( it ) {
-			var key = select ? it.id : it.page;
+			var key = it && ( select ? it.id : it.page );
 			if ( !key ) return;
 
 			var li = D.createElement( 'li' );

@@ -97,6 +97,12 @@ for(const skin of ['vector-2022','minerva']){
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
         assert.ok(heading().matches('.wk-icon-argument.is-pro'));
+        if(skin==='minerva')assert.equal(D.getElementById('wk-reading-siblings'),null);
+        else{
+            assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
+            assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
+            assert.ok(D.querySelector('.wk-reading-siblings__list.is-pro'));
+        }
         if(skin==='minerva')assert.equal(panel().querySelector('.wk-reading-h1__title').getAttribute('aria-hidden'),'true');
         else assert.equal(heading().getAttribute('role'),'heading');
         assert.equal(panel().querySelector('.wk-reading-loading-indicator'),null);
@@ -184,6 +190,11 @@ for(const skin of ['vector-2022','minerva']){
         const nextHeading=heading();
         assert.equal(nextHeading.textContent,'Fixture B');
         assert.ok(nextHeading.matches('.wk-icon-argument.is-con:not(.is-pro)'));
+        if(skin!=='minerva'){
+            assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.con.toLowerCase()));
+            assert.equal(D.querySelector('.wk-reading-siblings__current').textContent,'Fixture B');
+            assert.ok(D.querySelector('.wk-reading-siblings__list.is-con:not(.is-pro)'));
+        }
         assert.ok(panel().querySelector('.wk-reading-panel').matches('.is-con:not(.is-pro)'));
         assert.equal(D.activeElement,nextHeading);
         assert.equal(scroller.scrollTop,0);
@@ -238,6 +249,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wk-assessment-share'));
         const summaryTitle=heading();
         assert.equal(summaryTitle.textContent,player.summary);
+        if(skin!=='minerva')assert.equal(D.getElementById('wk-reading-left').hidden,true);
         assert.equal(summaryTitle.classList.contains('wk-icon-argument'),false);
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         assert.equal(panel().querySelector('.wk-assessment-summary-title,.wk-assessment-debate-title'),null);
@@ -273,3 +285,89 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel(),null);
     });
 }
+
+test('Vector pinned assessment list navigates the same camp, handles loading errors and cannot omit arguments',async t=>{
+    const markup='<div class="vector-column-start"><div class="vector-sticky-pinned-container"><nav id="mw-panel-toc"></nav></div></div>'+
+        '<div id="bodyContent"><main id="root"><div class="mw-parser-output"><h2 class="wk-icon-selfeval">Testez-vous</h2>'+
+        '<div class="boite-info navigation-not-searchable noprint"><div class="wk-assessment-start-placeholder"><span class="wk-btn__label">Start</span></div></div>'+
+        '<div id="Argument_map" class="wk-arg-map--top"></div>'+
+        ['pro','con'].map(side=>'<ul class="argument-list is-'+side+'">'+
+            (side==='pro'?['A','B']:['C','D']).map((letter,i)=>'<li id="'+(side==='pro'?'Pro':'Con')+'_argument_'+(i+1)+'" class="argument level-1"><div class="argument-title"><a href="/wiki/Fixture_'+letter+'">Fixture '+letter+'</a></div></li>').join('')+'</ul>').join('')+'</div></main></div>';
+    const env=await environment(markup,{skin:'vector-2022',wgWikidebatesReadingFragments:true});
+    t.after(env.close);
+    const {window,$,run}=env,D=window.document;
+    window.scrollTo=()=>{};
+    const requests=[];let failB=true;
+    window.mw.Api=function(){this.get=params=>{
+        requests.push({...params});const deferred=$.Deferred();
+        if(params.page==='Fixture B'&&failB)deferred.reject('http');
+        else deferred.resolve({wikidebatesreading:{title:params.page,pageid:11,revid:21,source:'fragment-cache',html:'<h2 id="Summary">Native '+params.page+'</h2>'}});
+        return deferred.promise();
+    };};
+    run('modules/common/parse.js');run('modules/reading/core.js');run('modules/reading/ui.vector.js');run('modules/features/view.ns0.js');
+    const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));
+    const player={};
+    for(const [key,value] of Object.entries(catalog)){
+        if(key.startsWith('wk-assessment-'))player[key.slice('wk-assessment-'.length)]=value;
+        if(key.startsWith('wk-assessment-hosted-'))player[key.slice('wk-assessment-hosted-'.length)]=value;
+    }
+    Object.assign(player,{banner:(s,n,total)=>s+' '+n+'/'+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,
+        hostedDetails:player.details,sideHeading:side=>catalog['wk-assessment-hosted-side'].replace('$1',side),pointCount:n=>n+' points'});
+    const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error'};
+    const reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Erreur de chargement',retry:'Réessayer',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
+    const block=load('launch.js').attach(D.getElementById('root'),{origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fixture debate'},m,player,reader,window.mw);
+    const opener=block.querySelector('button');opener.click();
+    const panel=()=>D.getElementById('wk-reading-mode');
+    const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
+    const heading=()=>D.querySelector('.wk-reading-h1__title')?.textContent;
+    const sidebar=()=>D.getElementById('wk-reading-siblings');
+    const choose=text=>Array.from(sidebar().querySelectorAll('button')).find(b=>b.textContent===text);
+    const ready=async title=>waitFor(()=>heading()===title&&btn(player.unknown)&&!btn(player.unknown).disabled);
+    await ready('Fixture A');
+    assert.equal(sidebar().parentElement.parentElement,D.querySelector('.vector-column-start .vector-sticky-pinned-container'));
+    assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « pour »');
+    assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
+    assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
+    assert.equal(sidebar().querySelector('a'),null);
+    const history=window.history.length,historyState=JSON.stringify(window.history.state),url=window.location.href;
+    btn(player.founded).click();
+    choose('Fixture B').click();
+    await waitFor(()=>panel().querySelector('.wk-reading-error'));
+    assert.equal(heading(),'Fixture B');
+    assert.equal(sidebar().querySelector('[aria-current]').textContent,'Fixture B');
+    const warning=panel().querySelector('.wk-reading-error');
+    assert.ok(warning.matches('.cdx-message.cdx-message--block.cdx-message--warning[role="alert"]'));
+    assert.ok(warning.querySelector('.cdx-message__icon[aria-hidden="true"]'));
+    assert.ok(warning.querySelector('.cdx-message__content .wk-reading-retry.cdx-button'));
+    assert.equal(warning.querySelector('a'),null);
+    assert.ok(!panel().textContent.includes('Native Fixture A'));
+    assert.ok(panel().querySelector('.wk-assessment-evaluation').hidden);
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,0);
+    failB=false;
+    const retry=warning.querySelector('.wk-reading-retry');
+    retry.click();retry.click();
+    await ready('Fixture B');
+    assert.equal(panel().querySelector('.wk-reading-error'),null);
+    btn(player.unknown).click();
+    await ready('Fixture C');
+    assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
+    assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
+    assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
+    choose('Fixture D').click();await ready('Fixture D');
+    btn(player.unknown).click();await ready('Fixture A');
+    assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,2);
+    assert.equal(panel().querySelector('.wk-assessment-share'),null);
+    btn(player.important).click();await ready('Fixture C');
+    btn(player.unknown).click();
+    assert.equal(heading(),player.summary);
+    assert.equal(D.getElementById('wk-reading-left').hidden,true);
+    assert.equal(sidebar().children.length,0);
+    assert.equal(window.history.length,history);
+    assert.equal(JSON.stringify(window.history.state),historyState);
+    assert.equal(window.location.href,url);
+    assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
+    window.Wikidebates.wkCloseReadingMode();
+    assert.equal(D.getElementById('wk-reading-left'),null);
+    assert.equal(D.documentElement.classList.contains('wk-reading-left-in-vector'),false);
+});

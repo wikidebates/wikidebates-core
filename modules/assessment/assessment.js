@@ -241,18 +241,24 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             });
         fs.append(foundation.row,importance.row);body.append(fs);
         const previous=button(m.previous,()=>{if(hosted&&!current())return;index--;render(true);});previous.disabled=index===0||reviewing;
+        // A direct jump can leave gaps. Hosted auto-advance follows the
+        // unanswered arguments, wrapping once, and never shows a partial result.
+        function nextUnanswered(){
+            let next=data.arguments.findIndex((arg,i)=>i>index&&!state.complete(arg.id));
+            if(next<0)next=data.arguments.findIndex((arg,i)=>i!==index&&!state.complete(arg.id));
+            return next;
+        }
         function advance(){
             if(!state.complete(a.id)||(hosted&&(!loaded||!current())))return;
-            if(reviewing){
+            if(hosted){
                 if(state.summary()){renderSummary();return;}
                 reviewing=false;
-                index=data.arguments.findIndex(arg=>!state.complete(arg.id));
-                if(index>=0)render(true);
+                const target=nextUnanswered();
+                if(target>=0){index=target;render(true);}
                 return;
             }
             if(index===data.arguments.length-1){
                 if(state.summary())renderSummary();
-                else if(hosted){index=data.arguments.findIndex(arg=>!state.complete(arg.id));if(index>=0)render(true);}
             }else{index++;render(true);}
         }
         const next=button(reviewing||index===data.arguments.length-1?m.results:m.next,advance);
@@ -267,6 +273,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             foundation.setDisabled(!loaded);
             importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
             next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
+            if(hosted)next.textContent=nextUnanswered()<0?m.results:m.next;
             updateProgress();
             if(hosted){
                 previous.hidden=previous.disabled;
@@ -291,7 +298,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Preserve identity for one-step undo when the revision is unchanged.
                 if(!previous||previous.pageid!==meta.pageid||previous.revid!==meta.revid)revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
                 loaded=true;update();
-                const nextArgument=data.arguments[index+1];
+                const nextArgument=data.arguments[hosted?nextUnanswered():index+1];
                 if(hosted&&!reviewing&&nextArgument&&nextArgument.page&&reader.prefetch)reader.prefetch(nextArgument.page);
             });
             else fragmentHost.append(el('p',a.page));

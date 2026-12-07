@@ -268,13 +268,13 @@
 	function renderLoadError( target, text, retryLabel, retry, detail ) {
 		var notice = D.createElement( 'div' );
 		notice.className = 'wk-reading-error cdx-message cdx-message--block cdx-message--warning';
+		notice.setAttribute( 'role', 'alert' );
 		var icon = D.createElement( 'span' );
 		icon.className = 'cdx-message__icon';
 		icon.setAttribute( 'aria-hidden', 'true' );
 		var content = D.createElement( 'div' );
 		content.className = 'cdx-message__content';
 		var message = D.createElement( 'p' );
-		message.setAttribute( 'role', 'alert' );
 		message.textContent = text;
 		content.appendChild( message );
 		if ( typeof retry === 'function' ) {

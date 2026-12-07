@@ -60,6 +60,8 @@ for ( const fragments of [ false, true ] ) {
 		assert.doesNotMatch( content.textContent, /Original A content|Private diagnostic/ );
 		assert.equal( content.querySelector( 'h1' ).textContent, 'B' );
 		assert.equal( content.querySelector( '.wk-reading-error' ).getAttribute( 'role' ), 'alert' );
+		assert.ok( content.querySelector( '.wk-reading-error.cdx-message--warning .cdx-message__icon[aria-hidden="true"]' ) );
+		assert.ok( content.querySelector( '.wk-reading-error .cdx-message__content .wk-reading-retry.cdx-button' ) );
 		assert.equal( content.querySelector( '.wk-reading-error a' ).getAttribute( 'href' ), '/wiki/B' );
 		assert.equal( content.hasAttribute( 'aria-busy' ), false );
 		assert.equal( panel.classList.contains( 'is-loading' ), false );

@@ -1259,6 +1259,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
 		const before = await foundation.boundingBox();
 		assert.ok( before );
+		assert.ok( before.height >= 44, 'Evaluation buttons retain a 44px touch target' );
 		await foundation.press( 'Enter' );
 		const after = await foundation.boundingBox();
 		assert.equal( after.width, before.width );
@@ -1278,13 +1279,42 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 					const label = pie.querySelector( '.wk-assessment-share-label--outside' );
 					const r = label.getBoundingClientRect(), p = pie.getBoundingClientRect();
 					const style = getComputedStyle( label );
+					const inside = pie.querySelector( '.wk-assessment-share-label.is-pro' );
 					return { text: label.textContent, outside: r.bottom < p.top + 6, color: style.color,
+						insideColor: getComputedStyle( inside ).color,
 						contained: r.left >= 0 && r.right <= innerWidth, visible: r.width > 0 && r.height > 0 };
 				} );
 				assert.equal( measures.text, '8 %' );
 				assert.ok( measures.outside && measures.contained && measures.visible );
 				assert.equal( measures.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+				assert.equal( measures.insideColor, 'rgb(32, 33, 34)' );
 			}
 		}
 	} );
 }
+
+test( 'Vector native fallback sidebar is bounded and keeps long argument titles inside the reading panel', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 390, height: 700 } );
+	await page.evaluate( () => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', siblings: true, mount( content ) {
+			const items = Array.from( { length: 25 }, (_, i) => ( { id: String( i ), title: 'Long argument ' + i + ' with an intentionally long title ' + 'x'.repeat( 45 ) } ) );
+			Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, '0', () => {} );
+			content.innerHTML = '<div style="height:1200px">Argument content</div>';
+		} } );
+	} );
+	await settle();
+	const metrics = await page.evaluate( () => {
+		const left = document.getElementById( 'wk-reading-left' );
+		const content = document.getElementById( 'wk-reading-content' );
+		const item = left.querySelector( 'button.wk-reading-siblings__link' );
+		return { height: left.getBoundingClientRect().height, scrollHeight: left.scrollHeight,
+			width: left.clientWidth, scrollWidth: left.scrollWidth, contentHeight: content.clientHeight,
+			itemHeight: item.getBoundingClientRect().height, limit: innerHeight * .3 };
+	} );
+	assert.ok( metrics.height <= metrics.limit + 1 );
+	assert.ok( metrics.scrollHeight > metrics.height );
+	assert.ok( metrics.scrollWidth <= metrics.width + 1 );
+	assert.ok( metrics.contentHeight > 200 );
+	assert.ok( metrics.itemHeight > 24 );
+} );
