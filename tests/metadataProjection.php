@@ -125,7 +125,7 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		'<small>Collection: {{Other}}</small>', '<nowiki>Collection: note</nowiki>',
 		"''&#123;Other&#125;''", '[[Category:Example]]' ] as $gap ) {
 		$result = $project( $one . $gap . $two );
-		same( 'partial', $result['status'], 'Unreviewed interleaved content still refused' );
+		same( 'partial', $result['status'], 'Unreviewed interleaved content still refused: ' . $gap );
 		same( [], $result['values']['authors'], 'No guessing from unsafe gap' );
 	}
 	foreach ( [ '[[Other]]', '[https://example.test Example]', '[materialistes.com Title]',

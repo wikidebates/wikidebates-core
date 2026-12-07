@@ -186,13 +186,14 @@ final class MetadataProjection {
 	 * supported non-reference notes. Never descend into nested examples.
 	 */
 	private static function children( string $raw, string $type ): ?array {
-		$literal = TemplateSyntax::literalTemplates( $raw );
-		if ( $literal !== null || $type !== 'quote' ) {
-			return $literal;
+		if ( $type !== 'quote' ) {
+			return TemplateSyntax::literalTemplates( $raw );
 		}
+		// Always check the original gaps for quotes: the generic syntax
+		// helper intentionally masks nowiki as well as HTML comments.
 		$children = TemplateSyntax::templates( $raw );
 		if ( !$children ) {
-			return null;
+			return self::quoteGap( $raw ) ? [] : null;
 		}
 		$offset = 0;
 		foreach ( $children as $child ) {
