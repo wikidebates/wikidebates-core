@@ -165,3 +165,34 @@ semantic query requirement. The native renderer still needs that visual
 layout (including an accessible link fallback) and a native further-results
 route; neither a new endpoint nor a production parser switch is introduced
 by this commit. No pixel-equivalence claim.
+
+
+## Production validation and selective candidate
+
+Production metadata-validation.tar.gz (Farm ca263336 / Core a93a92d6,
+2026-12-07) recovered the original 32 query cases. All completed without
+errors. Current complete markers cover 24,098 FR arguments and 206 FR
+debates; 8,213 EN arguments and 29 EN debates. Zero stale/nonpublic rows,
+orphan values, partial/missing markers or invalid hashes/versions. Both
+Sanjay Gupta source corrections are current. All observed SMW page IDs
+are present in the native results; all 12 keyword-frequency comparisons
+on identical legacy page sets match. Broad SMW comparisons are truncated
+(5,250 advanced IDs or 50 cloud pages), not exact full-set comparisons.
+
+The measured FR two-keyword argument search returned 58 pages in 411 ms
+versus 7 ms for SMW. The full category and permission scan is too costly
+for selective searches. Prefix suggestions took 0.4–4.1 ms across both
+wikis; EXPLAIN uses wpm_prefix for all four examples and wpm_exact or a
+selective category/primary-key join for exact filters. No schema change
+or reindex is needed.
+
+Keep searchShadow with its exact readable-universe audit counts. The new
+internal searchCandidate shares the exact per-field/page/revision
+intersection and keyword aggregation but applies the candidate IDs before
+the broad permission scan. A separate scoped incomplete-marker probe
+must still detect a missing or partial page outside the result, including
+an empty candidate set. Its boolean is an observation, not a continuous
+transactional coverage certificate; exact audit counts are deliberately
+null in the selective result. Both paths remain non-authoritative.
+Recheck result sets and timings before connecting the production portal.
+No reader activation, SMW write removal or new table/cache.
