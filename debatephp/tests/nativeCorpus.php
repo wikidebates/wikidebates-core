@@ -22,6 +22,7 @@ if (!in_array($contextMode, ['native', 'native-schema'], true)) {
 }
 require_once __DIR__ . '/frozenParentTrace.php';
 require_once __DIR__ . '/frozenNumberTrace.php';
+require_once __DIR__ . '/frozenSectionTrace.php';
 require $root . '/debatephp/tests/argument_context.php';
 set_error_handler(static function($severity, $message, $file, $line) {
 	if (!(error_reporting() & $severity)) {
@@ -263,6 +264,9 @@ foreach ($cases as $case) {
 			$actualAsk = $result['ask'];
 			if ($lookups !== null) {
 				$language = (new NativeCorpusContext($case))->language($case['args']);
+				if ( $root === realpath( dirname( __DIR__, 2 ) ) ) {
+					$result = frozenSectionEffects( $result, $case, $language );
+				}
 				$result = frozenNumberEffects($result, $lookups, $language);
 			}
 			// The authorized French section rename is the only title delta.
