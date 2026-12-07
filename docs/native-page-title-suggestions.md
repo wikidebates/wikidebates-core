@@ -35,3 +35,28 @@ Before activation:
 
 This branch does not depend on the native graph work in Core #324, and must
 not retire any relationship properties.
+
+## Production consumer audit (2026-12-07)
+
+The owner supplied a read-only audit of 695 FR and 314 EN technical pages,
+with zero changed or unreadable records. FR has four live argument forms:
+Objections (281247), Justifications (281248), Arguments pour (281227),
+Arguments contre (281244). Justifications has both `property` and
+`values from property`; the other three have only `property`. EN has four
+analogous forms (10988, 10972, 18194, 18193) using `property=Argument title`
+(the relationship to the actual text property must be verified). All eight
+use one-token fields, no existing-values-only restriction; the delimiter
+is `@@@` for Justifications and `;` elsewhere. Keep every other parameter.
+
+The FR `MediaWiki:Movepagetext` revision 107616 additionally has two #ask
+predicates for the current page title and category. `#wkpagetype:title|debates`
+and `#wkpagetype:title|arguments` return 1 for matching public, nonredirect
+main-namespace pages and otherwise the empty string. Preserve the existing
+message text and title derivation in the first migration; verify subpage and
+query-parameter move URLs in the real UI. The predicate does not cache.
+
+The four localized name properties are Text (`_txt`). The earlier archived
+number/parent comparison and storage audit fixtures must be preserved or
+explicitly adapted in the eventual write-retirement PR. The lexical technical
+namespace audit does not establish that dynamic consumers or main-namespace
+semantic annotations are absent.

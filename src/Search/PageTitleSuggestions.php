@@ -35,6 +35,7 @@ final class PageTitleSuggestions {
 			return [];
 		}
 		$prefix = str_replace( ' ', '_', \Normalizer::normalize( $prefix, \Normalizer::FORM_C ) ?: $prefix );
+		$foldedPrefix = self::fold( $prefix );
 		$services = MediaWikiServices::getInstance();
 		$lang = $services->getContentLanguage()->getCode();
 		if ( !in_array( $lang, [ 'fr', 'en' ], true ) ) {
@@ -94,7 +95,7 @@ final class PageTitleSuggestions {
 					// SQLite has no Unicode accent-insensitive LIKE. Filter the
 					// bounded category scan in PHP in the disposable test backend.
 					if ( $db->getType() !== 'mysql' &&
-						!str_starts_with( self::fold( $cursor ), self::fold( $prefix ) ) ) {
+						!str_starts_with( self::fold( $cursor ), $foldedPrefix ) ) {
 						continue;
 					}
 					$title = Title::newFromRow( $row );

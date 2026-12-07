@@ -70,4 +70,22 @@ same( [ 'WD literal % marker', 'WD literal X marker' ], $find( 'arguments', 'wd_
 same( [], $find( 'arguments', '' ), 'No catalogue on empty query' );
 same( [], $find( 'arguments', ' ' ), 'No catalogue on whitespace' );
 same( [], $find( 'arguments', 'not found' ), 'No invented value' );
+// Real parser function for the exact category predicate used in Movepagetext.
+$lookup = static function ( string $name, string $kind ) use ( $services ): string {
+	$output = $services->getParserFactory()->create()->parse(
+		'{{#wkpagetype:' . $name . '|' . $kind . '}}',
+		Title::newFromText( 'WD editorial predicate' ),
+		\MediaWiki\Parser\ParserOptions::newFromAnon()
+	);
+	same( 0, $output->getCacheExpiry(), 'No cached type predicate' );
+	return trim( strip_tags( $output->getText() ) );
+};
+same( '1', $lookup( 'Éthique alpha', 'arguments' ), 'Native argument advice predicate' );
+same( '1', $lookup( 'Éthique question ?', 'debates' ), 'Native debate advice predicate' );
+same( '', $lookup( 'Éthique alpha', 'debates' ), 'Wrong type does not match' );
+same( '', $lookup( 'Éthique autre', 'arguments' ), 'Ordinary page does not match' );
+same( '', $lookup( 'Template:Éthique modèle', 'arguments' ), 'Namespace restriction' );
+same( '', $lookup( 'Secret title', 'arguments' ), 'Hidden title does not match' );
+same( '', $lookup( 'Ancien nom', 'arguments' ), 'Redirect is not an editorial argument' );
+same( '', $lookup( 'Éthique alpha', 'other' ), 'Unknown kind does not match' );
 echo "OK: native page title suggestions ($language, " . $db->getType() . ")\n";
