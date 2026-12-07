@@ -38,6 +38,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
 		$this->addOption( 'experimental-checkpoint-seconds', 'Maintain only: publish an experimental checkpoint for 1-3600 seconds, or 0 to revoke only; never authorizes web readers', false, true );
+		$this->addOption( 'transition-pages', 'Transition diagnostic: 1-30 explicit argument IDs instead of sampling', false, true );
 		$this->addOption( 'sample-per-kind', 'Transition diagnostic: 1-30 sampled source IDs per kind (default 10)', false, true );
 		$this->addOption( 'assess-seconds', 'Maximum prospective checkpoint lifetime, observation only (default 300)', false, true );
 		$this->addOption( 'renew-limit', 'Maximum sources queued for expiry renewal per maintenance pass (default 50, zero disables)', false, true );
@@ -143,7 +144,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'maintain' && ( $this->getOption( 'confirm' ) !== 'maintain-experiment' ||
 				!$this->hasOption( 'expected-database' ) ) ) ||
 			( in_array( $mode, [ 'assess', 'transition' ], true ) && !$this->hasOption( 'expected-database' ) ) ||
-			( $mode !== 'transition' && $this->hasOption( 'sample-per-kind' ) ) ||
+			( $mode !== 'transition' && ( $this->hasOption( 'sample-per-kind' ) || $this->hasOption( 'transition-pages' ) ) ) ||
+			( $this->hasOption( 'sample-per-kind' ) && $this->hasOption( 'transition-pages' ) ) ||
 			( $mode !== 'assess' && $this->hasOption( 'assess-seconds' ) ) ||
 			( $mode !== 'maintain' && $this->hasOption( 'experimental-checkpoint-seconds' ) ) ||
 			( $mode !== 'maintain' && ( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
@@ -233,8 +235,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 		// Unlike repair or publication, a changed runtime is expected here.
 		// Do not edit the migration cursor or accept it for the new runtime.
 		$this->commit();
+		$focus = null;
+		if ( $this->hasOption( 'transition-pages' ) ) {
+			$raw = (string)$this->getOption( 'transition-pages' );
+			if ( !preg_match( '/^[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,29}$/D', $raw ) ) {
+				throw new RuntimeException( 'Invalid transition pages' );
+			}
+			$focus = array_map( 'intval', explode( ',', $raw ) );
+		}
 		$report = ArgumentGraphTransitionProbe::run( $db, $language,
-			$this->number( 'sample-per-kind', 10, 1, 30 ), fn () => $this->commit() );
+			$this->number( 'sample-per-kind', 10, 1, 30 ), fn () => $this->commit(), $focus );
 		$after = $this->runtimePreflight( $language );
 		$current = $this->installation->verifyInstalled();
 		if ( $after['runtime_sha256'] !== $runtime['runtime_sha256'] ||

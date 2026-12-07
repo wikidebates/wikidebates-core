@@ -30,7 +30,13 @@ if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
 	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
 if mode == 'transition':
 	assert option('--expected-database') == database
-	assert option('--sample-per-kind') == '8'
+	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
+	if focus:
+		assert option('--transition-pages') == focus
+		assert '--sample-per-kind' not in sys.argv
+	else:
+		assert option('--sample-per-kind') == '8'
+		assert '--transition-pages' not in sys.argv
 	assert '--confirm' not in sys.argv
 if mode == 'assess':
 	assert option('--expected-database') == database
@@ -217,9 +223,16 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *transition, extra={"FAKE_BLOCKED":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,11763", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,15660",
+		extra={"FAKE_FOCUS_EN":"9424", "FAKE_FOCUS_FR":"11763,15660"})
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 17
+	assert len(list(directory.glob("report-*.zip"))) == 18
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

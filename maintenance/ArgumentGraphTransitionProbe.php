@@ -129,6 +129,60 @@ final class ArgumentGraphTransitionProbe {
 		return [ 'status' => $exact ? 'exact' : ( $sameMembers ? 'order-only' : 'different' ), 'fields' => $fields ];
 	}
 
+	/**
+	 * Bounded, ID-only evidence for differing navigation lists. The
+	 * resolver must return only verified publicly readable page IDs.
+	 * A valid staged path is not a production freshness certificate.
+	 */
+	public static function explainDifferences( ParentNavigation $legacy, ParentNavigation $native,
+		int $subject, array $roots, callable $resolve, callable $hasEdge ): array {
+		$comparison = self::compare( $legacy, $native );
+		$describe = static function ( string $value, bool $chain ) use ( $resolve, $roots, $subject, $hasEdge ): array {
+			$parts = $chain ? explode( '⟭', $value ) : [ $value ];
+			if ( count( $parts ) > 32 ) {
+				return [ 'status' => 'path-budget' ];
+			}
+			$ids = array_map( $resolve, $parts );
+			if ( in_array( null, $ids, true ) ) {
+				return [ 'status' => 'title-unavailable', 'page_ids' => $ids ];
+			}
+			if ( !$chain ) {
+				return [ 'status' => 'public-title', 'page_ids' => $ids ];
+			}
+			$root = $ids[0];
+			$length = count( $ids ) - 1;
+			$result = [ 'page_ids' => $ids, 'edges' => $length,
+				'graph_root_distance' => $roots[$root] ?? null ];
+			if ( !$length || $ids[$length] !== $subject ) {
+				return [ 'status' => 'wrong-subject-or-empty-path' ] + $result;
+			}
+			for ( $i = 0; $i < $length; $i++ ) {
+				if ( !$hasEdge( $ids[$i], $ids[$i + 1] ) ) {
+					return [ 'status' => 'missing-staged-edge', 'edge_index' => $i ] + $result;
+				}
+			}
+			if ( !isset( $roots[$root] ) ) {
+				return [ 'status' => 'not-observed-debate-root' ] + $result;
+			}
+			return [ 'status' => $length === $roots[$root] ? 'staged-shortest-path' : 'staged-longer-path' ] + $result;
+		};
+		$details = [];
+		foreach ( $comparison['fields'] as $field => $summary ) {
+			if ( $summary['exact'] ) {
+				continue;
+			}
+			foreach ( [ 'legacy' => $legacy, 'native' => $native ] as $reader => $navigation ) {
+				$values = $navigation->$field;
+				$details[$field][$reader] = [
+					'truncated' => count( $values ) > 20,
+					'entries' => array_map( static fn ( string $value ): array =>
+						$describe( $value, $field === 'breadcrumbChains' ), array_slice( $values, 0, 20 ) ),
+				];
+			}
+		}
+		return $details;
+	}
+
 	private static function compareSubject( IDatabase $db, int $id, string $language ): array {
 		$row = $db->newSelectQueryBuilder()->select( [ 'wagp_title', 'wagp_revision' ] )
 			->from( GraphStore::PAGES )->where( [ 'wagp_page' => $id, 'wagp_kind' => RelationRows::ARGUMENT ] )
@@ -179,7 +233,46 @@ final class ArgumentGraphTransitionProbe {
 		if ( $legacy['status'] !== 'observed' ) {
 			return [ 'status' => $legacy['status'] ] + $timing;
 		}
-		return self::compare( $legacy['navigation'], $native['navigation'] ) + $timing;
+		$comparison = self::compare( $legacy['navigation'], $native['navigation'] ) + $timing;
+		if ( $comparison['status'] === 'exact' ) {
+			return $comparison;
+		}
+		$public = $edges = [];
+		$resolve = static function ( string $text ) use ( &$public ): ?int {
+			if ( !array_key_exists( $text, $public ) ) {
+				$title = Title::newFromText( $text, NS_MAIN );
+				$identity = $title && $title->getNamespace() === NS_MAIN &&
+					!$title->isExternal() && $title->getFragment() === '' ?
+					AnonymousCacheSafety::forTitle( $title ) : null;
+				$public[$text] = $identity['pageId'] ?? null;
+			}
+			return $public[$text];
+		};
+		$hasEdge = static function ( int $parent, int $child ) use ( $db, &$edges ): bool {
+			$key = "$parent:$child";
+			return $edges[$key] ??= $db->newSelectQueryBuilder()
+				->select( 'wage_parent' )->from( GraphStore::EDGES )
+				->where( [ 'wage_parent' => $parent, 'wage_child' => $child,
+					'wage_resolution' => 'argument' ] )->caller( __METHOD__ )->fetchField() !== false;
+		};
+		$comparison['difference_evidence'] = self::explainDifferences(
+			$legacy['navigation'], $native['navigation'], $id, $native['roots'], $resolve, $hasEdge );
+		$comparison['observed_root_count'] = count( $native['roots'] );
+		$comparison['nearest_root_distance'] = $native['roots'] ? min( $native['roots'] ) : null;
+		// Check fresh literal/storage evidence for the public sources
+		// involved in the two competing paths, not the whole corpus.
+		$ids = array_values( array_unique( array_filter( array_values( $public ), 'is_int' ) ) );
+		sort( $ids, SORT_NUMERIC );
+		if ( $ids && count( $ids ) <= 40 ) {
+			$audit = GraphStoredAudit::inspectBatch( $ids, $language, time(), true, true, true );
+			$comparison['difference_source_audit'] = [
+				'page_ids' => $ids, 'status' => $audit['status'], 'issue_sources' => $audit['issue_sources'],
+				'issues' => $audit['issues'],
+			];
+		} else {
+			$comparison['difference_source_audit'] = [ 'status' => 'unavailable-or-budget', 'sources' => count( $ids ) ];
+		}
+		return $comparison;
 	}
 
 	/**
@@ -187,14 +280,35 @@ final class ArgumentGraphTransitionProbe {
 	 * and SMW queries may use their normal internal caches. Caller owns the
 	 * named lock; every result remains a bounded diagnostic observation.
 	 */
-	public static function run( IDatabase $db, string $language, int $perKind, callable $commit ): array {
+	public static function run( IDatabase $db, string $language, int $perKind, callable $commit,
+		?array $focus = null ): array {
 		$epoch = GraphChangeJournal::epoch( $db );
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		$commit();
 		if ( $pending ) {
 			return [ 'status' => 'blocked', 'reason' => 'pending-before-sample', 'epoch' => $epoch ];
 		}
-		$samples = self::sample( $db, $language, $perKind );
+		if ( $focus === null ) {
+			$samples = self::sample( $db, $language, $perKind );
+		} else {
+			if ( !$focus || !array_is_list( $focus ) || count( $focus ) > 30 ||
+				count( array_unique( $focus ) ) !== count( $focus ) ) {
+				throw new InvalidArgumentException( 'Expected 1-30 distinct focused argument IDs' );
+			}
+			foreach ( $focus as $id ) {
+				if ( !is_int( $id ) || $id < 1 || $id > 4294967295 ) {
+					throw new InvalidArgumentException( 'Invalid focused argument ID' );
+				}
+			}
+			$found = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::PAGES )
+				->where( [ 'wagp_page' => $focus, 'wagp_kind' => RelationRows::ARGUMENT,
+					'wagp_language' => $language ] )->caller( __METHOD__ )->fetchField();
+			if ( $found !== count( $focus ) ) {
+				$commit();
+				return [ 'status' => 'blocked', 'reason' => 'focused-argument-unavailable', 'epoch' => $epoch ];
+			}
+			$samples = [ 0 => [], RelationRows::DEBATE => [], RelationRows::ARGUMENT => $focus ];
+		}
 		$commit();
 		$audit = $navigation = $counts = [];
 		$stable = static function () use ( $db, $epoch, $commit ): bool {
@@ -229,6 +343,7 @@ final class ArgumentGraphTransitionProbe {
 		return [ 'status' => $issues || !$total ? 'sample-discrepancies' : 'sample-observed',
 			'epoch' => $epoch, 'sampled_by_kind' => array_map( 'count', $samples ),
 			'issue_sources' => $issues, 'projection_audit' => $audit, 'navigation_comparison' => $navigation,
+			'focused' => $focus !== null,
 			'navigation_counts' => $counts, 'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'runtime_rebound' => false, 'checkpoint_written' => false, 'full_validation_performed' => false ];
 	}

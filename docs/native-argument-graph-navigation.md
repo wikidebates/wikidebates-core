@@ -154,3 +154,20 @@ The extension test covers the actual registered hook; the farm test
 covers `OutputPage::checkLastModified()` itself. Both changes are required
 before the pilot. Upstream Cloudflare/server cache bypass remains a
 separate deployment prerequisite, not something the PHP hook proves.
+
+
+### Focused discrepancy evidence
+
+The first real FR/EN transition sample (50 sources, 309 outgoing
+occurrences) had zero projection discrepancies. All 20 direct parent
+memberships matched; FR page IDs 11763 and 15660 had ordering-only
+differences, EN 9424 had a different selected debate and chain.
+Use `transition --focus-fr 11763,15660 --focus-en 9424` (both required
+when focusing; no sample-per-kind). Only the selected argument sources
+are initially audited. When navigation differs, bounded ID-only evidence
+distinguishes public current title resolution, missing staged edges,
+valid staged shortest/longer paths, and an unavailable path. It includes
+the observed root distance and a fresh audit of up to 40 involved public
+sources. No titles or raw SMW values are exported. This is diagnostic
+evidence, not a production permission decision or proof of freshness.
+The maintenance state, index and checkpoint remain unchanged.

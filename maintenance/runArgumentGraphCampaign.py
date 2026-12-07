@@ -64,6 +64,7 @@ def main():
 	parser.add_argument("--restart-scan", action="store_true")
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
+		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
 		selector = parser.add_mutually_exclusive_group()
@@ -94,6 +95,14 @@ def main():
 		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 			for name in ("repair_rounds", "renew_limit", "renew_before")))):
 		parser.error("--experimental-checkpoint-seconds requires maintain mode, 0–3600; zero revokes only")
+	focus = [args.focus_en, args.focus_fr]
+	if any(raw is not None for raw in focus):
+		if args.mode != "transition" or args.sample_per_kind is not None or any(
+			raw is None or not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,29}", raw)
+			or max(map(int, raw.split(","))) > 4294967295
+			or len(set(raw.split(","))) != len(raw.split(",")) for raw in focus
+		):
+			parser.error("Provide distinct --focus-fr and --focus-en argument IDs in transition mode only")
 	if args.sample_per_kind is not None and (args.mode != "transition" or not 1 <= args.sample_per_kind <= 30):
 		parser.error("--sample-per-kind requires transition mode and 1-30")
 	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
@@ -187,6 +196,9 @@ def launch(args, php, mw, root, state_dir):
 			command.extend(["--state", str(state_dir / (language + ".json"))])
 			if args.sample_per_kind is not None:
 				command.extend(["--sample-per-kind", str(args.sample_per_kind)])
+			focus = getattr(args, "focus_" + language)
+			if focus is not None:
+				command.extend(["--transition-pages", focus])
 		elif mode == "assess":
 			command.extend(["--state", str(state_dir / (language + ".json"))])
 			if args.assess_seconds is not None:
