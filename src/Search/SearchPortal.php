@@ -12,16 +12,8 @@ use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
 use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
-use SMW\Query\PrintRequest;
-use SMW\Query\QueryProcessor;
-use SMW\Query\QueryResult;
-use SMW\Services\ServicesFactory;
 
-/**
- * PHP search/navigation behind the existing Page Forms contracts.
- * Keep SMW's category result printer and SRF's wordcloud widget, not a second
- * approximation of their collation, pagination, dimensions or client behavior.
- */
+/** Native search/navigation for the existing Page Forms contracts. */
 final class SearchPortal {
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook( 'wksearch', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
@@ -76,11 +68,10 @@ final class SearchPortal {
 			$criteria = SearchCriteria::fromParams( $params, $lang );
 			return match ( $mode ) {
 				'keyword-tree' => $parser->insertStripItem( self::keywordTree( $parser, $criteria ) ),
-				'advanced' => self::advanced( $parser, $criteria ),
-				'keywords' => self::keywordSearch( $parser, $criteria ),
-				'cloud' => self::cloudSearch( $parser, $criteria ),
+				'advanced', 'keywords', 'cloud',
 				'native-advanced', 'native-keywords', 'native-cloud' =>
-					$parser->insertStripItem( self::native( $parser, $criteria, $mode ) ),
+					$parser->insertStripItem( self::native( $parser, $criteria,
+						str_starts_with( $mode, 'native-' ) ? $mode : 'native-' . $mode ) ),
 				default => throw new \InvalidArgumentException( 'Unknown search renderer' ),
 			};
 		} catch ( \InvalidArgumentException $e ) {
@@ -199,7 +190,7 @@ final class SearchPortal {
 		return $html . self::keywordTree( $parser, $criteria );
 	}
 
-	/** Candidate-only entry points; the existing template modes remain on SMW. */
+	/** Both historical and explicit native modes use the same SQL reader. */
 	private static function native( Parser $parser, SearchCriteria $criteria, string $mode ): string {
 		// The reader checks both public and current-request permissions.
 		// Never persist this user-sensitive result in a shared parser cache.
@@ -249,133 +240,4 @@ final class SearchPortal {
 		return $html . MetadataSearchRenderer::results( $criteria, $advanced['pages'], 0, $parser );
 	}
 
-	/** Call the supported SMW hook definition in PHP, retaining query profiling,
-	 * dependencies, parser context, limits, and native result-printer output. */
-	private static function askRaw( Parser $parser, array $raw ): mixed {
-		if ( !class_exists( ServicesFactory::class ) ) {
-			throw new \RuntimeException( 'SMW unavailable' );
-		}
-		$factory = ServicesFactory::getInstance()->newParserFunctionFactory();
-		[ , $callback ] = $factory->getAskParserFunctionDefinition();
-		return $callback( $parser, ...$raw );
-	}
-
-	private static function ask( Parser $parser, array $raw ): string {
-		$output = self::askRaw( $parser, $raw );
-		if ( is_string( $output ) ) {
-			return $output;
-		}
-		if ( is_array( $output ) && is_string( $output[0] ?? null ) && ( $output['isHTML'] ?? false ) ) {
-			return $parser->insertStripItem( $output[0] );
-		}
-		throw new \RuntimeException( 'Unexpected SMW printer output' );
-	}
-
-	private static function advanced( Parser $parser, SearchCriteria $criteria ): string {
-		$names = SearchCriteria::names( $criteria->language );
-		$condition = $criteria->condition( 'advanced' );
-		$count = SearchCriteria::parseCount( self::askRaw( $parser, [
-			$condition, '?' . $names['keyword'], 'format=count',
-		] ) );
-		$prefix = $count === 0 ? '' : ( $count === 1 ? '1 page' :
-			Html::element( 'p', [], $count . ' pages' ) );
-		$result = self::ask( $parser, [
-			$condition, 'link=none', 'format=category', 'columns=1',
-			'template=#wksearch:result', 'limit=250',
-			"default=''" . self::message( 'none', $criteria->language ) . "''",
-		] );
-		return ( $prefix === '' ? '' : $parser->insertStripItem( $prefix ) ) . $result;
-	}
-
-	/** Read values in the same inline-query context and with the historical format
-	 * defaults, without rendering arrays or mutating Variables/Arrays state. */
-	private static function keywordValues( Parser $parser, SearchCriteria $criteria, string $mode ): array {
-		if ( !class_exists( ServicesFactory::class ) || !$parser->incrementExpensiveFunctionCount() ) {
-			throw new \RuntimeException( 'Semantic keyword query unavailable' );
-		}
-		$factory = ServicesFactory::getInstance();
-		if ( !$factory->getSettings()->get( 'smwgQEnabled' ) ) {
-			throw new \RuntimeException( 'Semantic queries disabled' );
-		}
-		$names = SearchCriteria::names( $criteria->language );
-		$raw = [ $criteria->condition( $mode ), '?' . $names['keyword'] ];
-		if ( $mode === 'related' ) {
-			$raw = [ ...$raw, 'format=array', 'order=desc', 'mainlabel=-', 'headers=hide',
-				'sep=,', 'manysep=,', 'default=' ];
-		} else {
-			$raw = [ ...$raw, 'format=tagcloud', 'mincount=1',
-				'excludetags=' . implode( ';', $criteria->keywords ) ];
-		}
-		[ $query, $processed ] = QueryProcessor::getQueryAndParamsFromFunctionParams(
-			$raw, SMW_OUTPUT_WIKI, QueryProcessor::INLINE_QUERY, false
-		);
-		$source = $factory->getQuerySourceFactory()->get( $processed['source']->getValue() );
-		$result = $source->getQueryResult( $query );
-		if ( !$result instanceof QueryResult || $query->getErrors() || $result->getErrors() ) {
-			throw new \RuntimeException( 'Invalid semantic keyword query' );
-		}
-		$values = [];
-		while ( ( $fields = $result->getNext() ) !== false ) {
-			foreach ( $fields as $field ) {
-				if ( $field->getPrintRequest()->getMode() === PrintRequest::PRINT_THIS ) {
-					continue;
-				}
-				while ( ( $value = $field->getNextDataValue() ) !== false ) {
-					$text = $value->getShortText( SMW_OUTPUT_WIKI, null );
-					$text = trim( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-					if ( $mode === 'related' ) {
-						// Legacy array output used commas as both value and item separator.
-						foreach ( explode( ',', $text ) as $part ) {
-							$values[] = trim( $part );
-						}
-					} else {
-						$values[] = $text;
-					}
-				}
-			}
-		}
-		// Like the other PHP portals, direct reads follow the existing page-local
-		// parser-cache snapshot policy; no new cache or cross-page purge is added.
-		return SearchCriteria::related( $values, $criteria->keywords );
-	}
-
-	private static function keywordSearch( Parser $parser, SearchCriteria $criteria ): string {
-		$html = self::prefix( $parser, $criteria );
-		if ( $criteria->keywords ) {
-			$links = [];
-			foreach ( self::keywordValues( $parser, $criteria, 'related' ) as $keyword ) {
-				try {
-					$links[] = self::keywordLink( $criteria, $keyword );
-				} catch ( \InvalidArgumentException $e ) {
-					// Stored values may contain operators not accepted as literal filters.
-					// Still show the text, never emit a broader executable search.
-					$links[] = htmlspecialchars( $keyword, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-				}
-			}
-			if ( $links ) {
-				$html .= Html::rawElement( 'div', [ 'style' => 'margin: 1em 0;' ],
-					Html::element( 'b', [], self::message( 'related', $criteria->language ) ) .
-					' : ' . implode( ', ', $links ) );
-			}
-		}
-		return $parser->insertStripItem( $html ) . self::advanced( $parser, $criteria );
-	}
-
-	private static function cloudSearch( Parser $parser, SearchCriteria $criteria ): string {
-		$prefix = $parser->insertStripItem( self::prefix( $parser, $criteria ) );
-		$values = self::keywordValues( $parser, $criteria, 'cloud' );
-		$cloud = '';
-		if ( $values ) {
-			[ $height, $width, $min, $max ] = SearchCriteria::cloudDimensions( count( $values ) );
-			$names = SearchCriteria::names( $criteria->language );
-			$cloud = self::ask( $parser, [
-				$criteria->condition( 'cloud' ), '?' . $names['keyword'],
-				'format=tagcloud', 'mincount=1', 'excludetags=' . implode( ';', $criteria->keywords ),
-				'link=all', 'widget=wordcloud', 'template=#wksearch:cloud-keyword',
-				'userparam=' . $criteria->cloudContext(), 'tagorder=alphabetical', 'increase=log',
-				'height=' . $height, 'width=' . $width, 'minsize=' . $min, 'maxsize=' . $max,
-			] );
-		}
-		return $prefix . $cloud . self::advanced( $parser, $criteria );
-	}
 }

@@ -271,3 +271,16 @@ review before release; new or altered subobjects fail the check.
 The current production SQL tables and articles need no rewrite.
 Do not merge until the remaining legacy search/metadata consumers
 have been accounted for and the new CI results reviewed.
+
+### Historical search aliases
+
+Route advanced, keywords and cloud through the same SQL implementation
+as native-advanced, native-keywords and native-cloud. No production
+SearchPortal method calls SMW or SRF after this change. Preserve the
+old result and cloud-keyword link adapters, which do not query SMW,
+for archived or historical wrappers. Keep the exact pre-retirement
+SMW/SRF comparison renderer only as an explicitly loaded test fixture
+under a distinct parser-function name (wksearch-reference), so its
+original parity checks still run without reintroducing a production
+fallback. The SQLite/MariaDB metadata lab checks all three aliases
+against the native modes with SMW and SRF absent.
