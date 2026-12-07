@@ -1213,3 +1213,78 @@ test( 'hosted assessment CSS leaves native argument content styled by the reader
 	await settle();
 	assert.deepEqual( await styles(), ordinary );
 } );
+
+// Synthetic browser checks; no opinion data, network content or site-specific CSS.
+for ( const skin of [ 'minerva', 'vector-2022' ] ) {
+	test( skin + ': assessment controls, narrow pie label and neutral progress stay readable in both themes', async ( t ) => {
+		const { page, settle } = await fixture( t, skin );
+		const fs = require( 'node:fs' );
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
+			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
+		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		// Isolate layout from external site styles while checking native theme tokens.
+		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-neutral:#404244; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.evaluate( ( { files, catalog } ) => {
+			const cache = {};
+			function load( name ) {
+				if ( cache[ name ] ) return cache[ name ].exports;
+				const module = cache[ name ] = { exports: {} };
+				const req = key => load( key === 'ext.wikidebates.assessment.model' ? 'assessment-model.js' : key.replace( /^\.\//, '' ) );
+				new Function( 'require', 'module', 'exports', files[ name ] )( req, module, module.exports );
+				return module.exports;
+			}
+			const m = {};
+			for ( const [ key, value ] of Object.entries( catalog ) ) {
+				if ( key.startsWith( 'wk-assessment-' ) ) m[ key.slice( 'wk-assessment-'.length ) ] = value;
+				if ( key.startsWith( 'wk-assessment-hosted-' ) ) m[ key.slice( 'wk-assessment-hosted-'.length ) ] = value;
+			}
+			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
+				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
+				sideHeading: side => side, pointCount: n => n + ' points' } );
+			const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+				arguments: [ { id: 'a', side: 'pro', label: 'Long argument title for the first choice', summary: 'Content', justifications: [], objections: [] },
+					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
+			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
+				const host = document.createElement( 'div' ); target.append( host );
+				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ) } );
+			} } );
+		}, { files, catalog } );
+		await page.setViewportSize( { width: 320, height: 700 } );
+		await settle();
+		const progress = page.locator( '.wk-assessment-progress' );
+		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
+		const foundation = page.locator( '.wk-assessment-choice' ).filter( { hasText: /^Founded$/ } );
+		const before = await foundation.boundingBox();
+		assert.ok( before );
+		await foundation.press( 'Enter' );
+		const after = await foundation.boundingBox();
+		assert.equal( after.width, before.width );
+		assert.equal( after.height, before.height );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-very'], exact: true } ).press( 'Enter' );
+		assert.equal( await progress.evaluate( e => e.value ), 1 );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-debatable'], exact: true } ).press( 'Enter' );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-little'], exact: true } ).press( 'Enter' );
+		await page.waitForSelector( '.wk-assessment-share-label--outside' );
+		for ( const width of [ 320, 390 ] ) {
+			await page.setViewportSize( { width, height: 700 } );
+			for ( const colorScheme of [ 'light', 'dark' ] ) {
+				await page.emulateMedia( { colorScheme } );
+				await settle();
+				const measures = await page.evaluate( () => {
+					const pie = document.querySelector( '.wk-assessment-share' );
+					const label = pie.querySelector( '.wk-assessment-share-label--outside' );
+					const r = label.getBoundingClientRect(), p = pie.getBoundingClientRect();
+					const style = getComputedStyle( label );
+					return { text: label.textContent, outside: r.bottom < p.top + 6, color: style.color,
+						contained: r.left >= 0 && r.right <= innerWidth, visible: r.width > 0 && r.height > 0 };
+				} );
+				assert.equal( measures.text, '8 %' );
+				assert.ok( measures.outside && measures.contained && measures.visible );
+				assert.equal( measures.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+			}
+		}
+	} );
+}
