@@ -28,6 +28,7 @@
 		updateH1Actions: null,
 		prependH1: null,
 		applyContentTypeClass: null,
+		setActivityHeading: null,
 		getParseParams: null,
 		closeUi: null
 	};
@@ -48,6 +49,7 @@
 		UI.updateH1Actions = adapter.updateH1Actions || null;
 		UI.prependH1 = adapter.prependH1 || null;
 		UI.applyContentTypeClass = adapter.applyContentTypeClass || null;
+		UI.setActivityHeading = adapter.setActivityHeading || null;
 		UI.getParseParams = adapter.getParseParams || null;
 		UI.closeUi = adapter.closeUi || null;
 	}
@@ -589,14 +591,20 @@
 		return true;
 	}
 
-	function wkReadingLoadActivityFragment( argPage, retry ) {
+	function wkReadingLoadActivityFragment( argPage, retry, prefetch ) {
 		if ( !wkReadingActivity || typeof argPage !== 'string' || !argPage.trim() ) {
 			return Promise.reject( new Error( 'reading-activity-unavailable' ) );
+		}
+		if ( prefetch ) {
+			var connection = W.navigator.connection;
+			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
+				connection.effectiveType === '2g' ) ) return Promise.resolve( null );
 		}
 		var params = wkReadingBuildParseRequestParams( argPage );
 		var cacheKey = WK.wkPageParseCache.key( params );
 		if ( retry ) WK.wkPageParseCache.remove( cacheKey );
-		return Promise.resolve( WK.wkParsePage( params, { maxAge: 60000 } ) ).then( function ( data ) {
+		if ( !prefetch ) WK.wkCancelPagePrefetch( [ cacheKey ] );
+		return Promise.resolve( WK.wkParsePage( params, { maxAge: 60000, prefetch: !!prefetch } ) ).then( function ( data ) {
 			var meta = data && data.reading;
 			if ( meta && meta.source === 'deferred-no-html' ) throw new Error( 'cache-miss' );
 			if ( !meta ) throw new Error( 'cache-api-unavailable' );
@@ -859,8 +867,8 @@
 		};
 	}
 
-	function wkReadingHistoryPushState( argPage, chain ) {
-		if ( !wkReadingHistoryIsOn() || !argPage || !chain || !chain.length ) return;
+	function wkReadingHistoryPushState( argPage, chain, activity ) {
+		if ( !wkReadingHistoryIsOn() || ( !activity && ( !argPage || !chain || !chain.length ) ) ) return;
 
 		try {
 			if ( !WK_READING.state._wkHistorySession ) {
@@ -869,7 +877,10 @@
 			}
 
 			var step = ( WK_READING.state._wkHistoryStep || 0 ) + 1;
-			var st = wkReadingHistoryBuildState( argPage, chain, step );
+			// The activity history entry contains no argument, answer or score.
+			var st = activity ? { wkReading: 1, wkReadingActivity: 1,
+				wkReadingSession: WK_READING.state._wkHistorySession, wkReadingStep: step } :
+				wkReadingHistoryBuildState( argPage, chain, step );
 
 			W.history.pushState( st, '', W.location.href );
 			WK_READING.state._wkHistoryStep = step;
@@ -962,6 +973,7 @@
 			options.mount( ui.content );
 			wkReadingActivityLinks( ui.content );
 			WK.readingActions.focus( ui.content );
+			wkReadingHistoryPushState( null, null, true );
 			return true;
 		} catch ( e ) {
 			wkCloseReadingMode( { fromPop: true } );
@@ -973,7 +985,7 @@
 		if ( !wkReadingActivity || typeof title !== 'string' || !title.trim() ) return false;
 		var ui = wkReadingActivity.ui;
 		if ( !ui.root.isConnected ) return false;
-		var heading = WK.readingActions.setActivityHeading( ui, title, side );
+		var heading = ( UI.setActivityHeading || WK.readingActions.setActivityHeading )( ui, title, side );
 		if ( !heading ) return false;
 		ui.content.scrollTop = 0;
 		if ( focus ) WK.readingActions.focus( heading );
@@ -1126,7 +1138,7 @@
 		wkReadingActivity = null;
 		var fromPop = !!( options && options.fromPop );
 		var shouldReturnToDebate = false;
-		var historyStep = activity ? 0 : ( Number( WK_READING.state._wkHistoryStep ) || 0 );
+		var historyStep = Number( WK_READING.state._wkHistoryStep ) || 0;
 
 		/*	Une fermeture volontaire quitte toute la session de lecture d’un coup.	*/
 		try {
@@ -1145,7 +1157,7 @@
 
 		WK_READING.state._wkOpenSeq = ( WK_READING.state._wkOpenSeq || 0 ) + 1;
 		WK_READING.state._wkCurrentPage = '';
-		if ( !activity ) WK.wkCancelPagePrefetch();
+		WK.wkCancelPagePrefetch();
 		wkReadingSetActive( false );
 
 		try {

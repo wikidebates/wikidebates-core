@@ -35,8 +35,8 @@
 			if ( !root.hasAttribute( 'data-wk-reading-activity' ) ) {
 				wkReadingBindLeftSheet( ui );
 				wkReadingBindSiblingSwipeMinerva( ui );
-				wkReadingBindTitleFade( ui );
 			}
+			wkReadingBindTitleFade( ui );
 
 			return ui;
 		}
@@ -81,9 +81,9 @@
 		if ( !activity ) {
 			updateH1Actions( ui2 );
 			wkReadingBindLeftSheet( ui2 );
-			wkReadingBindSiblingSwipeMinerva( ui2 );
-			wkReadingBindTitleFade( ui2 );
 		}
+		wkReadingBindSiblingSwipeMinerva( ui2 );
+		wkReadingBindTitleFade( ui2 );
 
 		return ui2;
 	}
@@ -92,27 +92,6 @@
 		if ( !target ) return false;
 		var root = D.getElementById( UI_IDS.rootId );
 		return !!( root && root.contains( target ) );
-	}
-
-	function applyContentTypeClass( ui, chain ) {
-		if ( !ui ) return;
-
-		var panel = D.getElementById( UI_IDS.panelId );
-		if ( !panel ) return;
-
-		panel.classList.remove( 'is-pro', 'is-con' );
-
-		if ( !chain || !chain.length ) return;
-
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			var it = chain[ i ];
-			if ( !it || !it.page ) continue;
-
-			if ( it.type === 'contre' ) panel.classList.add( 'is-con' );
-			else if ( it.type === 'pour' ) panel.classList.add( 'is-pro' );
-
-			break;
-		}
 	}
 
 	function getParseParams() {
@@ -131,7 +110,8 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
-		applyContentTypeClass: applyContentTypeClass,
+		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
+		setActivityHeading: M.header.setActivityHeading,
 		getParseParams: getParseParams,
 		closeUi: closeUi
 	};

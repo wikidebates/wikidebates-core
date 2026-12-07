@@ -117,6 +117,7 @@ body.wk-reading-active {
 	z-index: 2;
 	display: flex;
 	align-items: flex-start;
+	flex-shrink: 0;
 	margin-right: var( --wk-reading-h1-margin-right );
 	padding: var( --wk-reading-h1-padding );
 	border-bottom: 1px solid var( --border-color-base, #a2a9b1 );
@@ -134,13 +135,19 @@ body.wk-reading-active {
 	--wd-icon-top: var( --wk-reading-h1-title-icon-top );
 }
 
-/* Keep the one native activity heading outside the scrollable body. */
-#wk-reading-mode[data-wk-reading-activity] .wk-reading-h1 {
-	flex-shrink: 0;
+/* Plain reading headings have no icon gap. Both skins use the same token. */
+.wk-reading-h1__title:not( .wk-icon-argument ),
+.wk-reading-full-title:not( .wk-icon-argument ) {
+	--wk-reading-h1-title-padding-left: 0;
 }
 
-#wk-reading-mode[data-wk-reading-activity] .wk-reading-h1__title:not( .wk-icon-argument ) {
-	padding-inline-start: 0;
+/* Shared delayed reading feedback; no separate assessment theme or animation. */
+.wk-reading-loading-indicator {
+	display: block;
+	inline-size: min( 5rem, 100% );
+	block-size: 0.4rem;
+	margin: 1em auto;
+	accent-color: var( --color-progressive, #36c );
 }
 
 .wk-reading-h1__actions {
