@@ -4,6 +4,8 @@
 			"Wikidébats"
 		]
 	},
+	"wk-argument-title-unverified": "Error shown before submission when an initially equal explicit relation label cannot be classified after changing its target page. $1 is the new target page name.",
+	"wikidebates-argument-relation-page-required": "Error shown when an editable argument relation has a displayed title but no page.",
 	"wikidebates-desc": "{{desc|name=Wikidebates|url=https://example.invalid/}}",
 	"wikidebates-recent-changes-none": "Message shown when no recent contribution is found for the debate.",
 	"wikidebates-recent-changes-author-date": "Author and date displayed after a recent contribution. $1 is a wikitext link to the contributor. $2 is a date localized by MediaWiki.",

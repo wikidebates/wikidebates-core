@@ -96,8 +96,7 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		$original = '{{' . $relation['parentTemplate'] . "\n|" . $field . "=\n|other= untouched  \n}}\n<!-- suffix -->";
 		$plan = AutoParentLink::planLink( $original, 'Existing child', $type, $config );
 		same( 'insert', $plan['status'], 'Plan existing child: ' . $type );
-		$block = '{{' . $relation['template'] . "\n|" . $config['childPageParam'] . "=Existing child\n|"
-			. $config['childDisplayTitleParam'] . "=Existing child\n}}";
+		$block = '{{' . $relation['template'] . "\n|" . $config['childPageParam'] . "=Existing child\n}}";
 		same( str_replace( '|' . $field . '=', '|' . $field . '=' . $block, $original ),
 			$plan['text'], 'Only the requested parent field changes: ' . $type );
 		same( [ 'status' => 'already-linked' ],

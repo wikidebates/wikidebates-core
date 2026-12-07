@@ -40,6 +40,7 @@
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay"
 		],
+		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
@@ -129,6 +130,7 @@
 				"mediawiki.util"
 			],
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-breadcrumb-aria-label",
 				"wk-copy-argument-link",
 				"wk-edit",
@@ -284,6 +286,7 @@
 		"ext.wikidebates.i18n.fr": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",
@@ -639,6 +642,7 @@
 		"ext.wikidebates.i18n.en": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",

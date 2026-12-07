@@ -146,6 +146,42 @@ function nativeRender(array $case, string $class, string $contextMode = 'native'
 	return $result + $context->effects;
 }
 
+/** Reconstruct only the single removed query parameter for frozen comparison.
+ * The actual candidate output and all timed renders remain unchanged.
+ */
+function historicalInitializationTitle(array $result, array $case): ?array {
+	if ($case['module'] !== 'Argument') {
+		return null;
+	}
+	$names = ['init-today', 'init-fr', 'init-en'];
+	foreach (['fr', 'en'] as $lang) {
+		foreach (['pro', 'con', 'justification', 'objection'] as $role) {
+			$names[] = 'initialization-' . $lang . '-' . $role;
+		}
+	}
+	if (!in_array($case['name'], $names, true)) {
+		return null;
+	}
+	// The native corpus fixes publication_date to 2025, including init-today.
+	$role = explode('@', $case['args']['initialization'], 2)[0];
+	$label = ($case['args']['lang'] ?? 'fr') === 'fr' ? 'titre-affiché' : 'displayed-title';
+	$prefix = $role . '[99]';
+	$page = $prefix . '[page]=' . $case['title'];
+	$current = '| query string = ' . $page . '| link text = ';
+	$former = '| query string = ' . $page . '&' . $prefix . '[' . $label . ']=' . $case['title'] . '| link text = ';
+	$result['text'] = str_replace($current, $former, $result['text'], $textCount);
+	$preprocessCount = 0;
+	foreach ($result['preprocess'] as &$text) {
+		$text = str_replace($current, $former, $text, $count);
+		$preprocessCount += $count;
+	}
+	unset($text);
+	if ($textCount !== 1 || $preprocessCount !== 1) {
+		throw new LogicException('Expected exactly one page-only initialization query: ' . $case['name']);
+	}
+	return $result;
+}
+
 function cpuMicroseconds(): int {
 	$usage = getrusage();
 	return ($usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec']) * 1000000
@@ -246,7 +282,17 @@ foreach ($cases as $case) {
 				$hashes[$key] = hash('sha256', serialize($value));
 			}
 			$row[$mode] = ['sha256' => $hashes, 'ask_queries' => $actualAsk, 'frozen_ask_queries' => $result['ask']];
-			unset($result);
+			if (!$retirementReference) {
+				$historical = historicalInitializationTitle($result, $case);
+				if ($historical !== null) {
+					$comparison = [];
+					foreach ($historical as $key => $value) {
+						$comparison[$key] = hash('sha256', serialize($value));
+					}
+					$row[$mode]['historical_title_sha256'] = $comparison;
+				}
+			}
+			unset($result, $historical, $comparison);
 			if ($repeats) {
 				for ($i = 0; $i < $warmup; $i++) {
 					nativeRender($case, $class, $contextMode);

@@ -4,6 +4,8 @@
 			"Wikidébats"
 		]
 	},
+	"wk-argument-title-unverified": "Impossible de déterminer si l’ancien titre était automatique pour la relation vers « $1 ». Videz le champ du titre affiché pour utiliser le titre par défaut, ou saisissez explicitement le libellé à conserver.",
+	"wikidebates-argument-relation-page-required": "Indiquez le nom de la page de cet argument avant de l’enregistrer.",
 	"wikidebates-desc": "Fonctionnalités pour Wikidébats.",
 	"wikidebates-recent-changes-none": "Aucune contribution récente n'a été enregistrée.",
 	"wikidebates-recent-changes-author-date": "par $1, le $2",

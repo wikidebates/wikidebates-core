@@ -28,6 +28,7 @@ def compare(before, after, label):
 	if before.keys() != after.keys():
 		raise ValueError(f'{label}: different fixture sets')
 	delta = {}
+	title_delta = {}
 	for name in before:
 		if before[name].keys() != after[name].keys() or set(before[name]) != set(MODES):
 			raise ValueError(f'{label}: {name}: different renderer modes')
@@ -40,7 +41,21 @@ def compare(before, after, label):
 			if changes:
 				if not changes.keys() <= {'text', 'variables', 'preprocess'}:
 					raise ValueError(f'{label}: {name}/{mode}: unexpected effect change')
-				delta[name] = changes
+				if after[name][mode].get('historical_title_sha256') == old:
+					if set(changes) != {'text', 'preprocess'}:
+						raise ValueError(f'{label}: {name}/{mode}: unexpected initialization effects')
+					title_delta[name] = changes
+				else:
+					delta[name] = changes
+	if title_delta:
+		# Exact paired fingerprints retrieved from CI run 47709558715.
+		# In addition, the historical reconstruction above must reproduce
+		# every old field, not just the two changed fingerprints.
+		actual = {'cases': len(title_delta), 'sha256': hashlib.sha256(json.dumps(title_delta, ensure_ascii=False,
+			sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()}
+		if actual != {'cases': 11, 'sha256': '305b0ad20c09342576d9fc10217a623391529e90714b0673f4096c9dad7b73a1'}:
+			raise ValueError(f'{label}: unexpected paired automatic-title delta: {actual}')
+		print(f'{label}: exact verified automatic-title migration ({len(title_delta)} cases)')
 	if delta:
 		# No fuzzy normalization: accept only the complete exact old/new digest
 		# of the reviewed quotation migration, or identical fingerprints.
