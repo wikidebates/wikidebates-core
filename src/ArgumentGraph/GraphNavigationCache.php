@@ -23,12 +23,15 @@ final class GraphNavigationCache {
 
 	/** Exact main-namespace DB keys only. Empty by default. */
 	public static function pilotTitle( ?Title $title ): bool {
-		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
-			return false;
-		}
+		// The disabled feature must not inspect titles, require graph
+		// services or add database work to an ordinary cached view.
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		$keys = $config->get( self::PILOT_TITLES );
-		return is_array( $keys ) && in_array( $title->getDBkey(), $keys, true );
+		if ( !is_array( $keys ) || $keys === [] || !$title ||
+			$title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
+			return false;
+		}
+		return in_array( $title->getDBkey(), $keys, true );
 	}
 
 	private static function valid( mixed $stamp ): bool {
