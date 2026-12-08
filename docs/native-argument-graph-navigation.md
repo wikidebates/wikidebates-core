@@ -573,3 +573,9 @@ remain retryable. Dry-run performs no HTTP. Legacy force/existing-only
 operations refuse to run in reviewed mode; targeted historical repairs
 apply only to the legacy domain. No proof is manufactured by maintenance.
 This warms the exact HTTP variant, not every possible User-Agent/language.
+
+The farm's low-level native file-cache eligibility is closed in general
+reviewed mode except during the exact Article's scoped eligibility check.
+This covers the ActionEntryPoint shortcut (before ordinary Article read
+authorization), history, outage and legacy rebuild. The HTTP fixture plants
+actual old native view/history files before attempting reviewed reads.

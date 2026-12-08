@@ -26,6 +26,15 @@ final class GraphHtmlCache {
 		return self::$checking === $article;
 	}
 
+	/**
+	 * The farm's native low-level HTMLFileCache predicate is otherwise
+	 * closed in reviewed mode, including before Article authorization.
+	 * Permit it only for the exact Article's scoped eligibility callback.
+	 */
+	public static function checkingContext(object $context): bool {
+		return self::$checking !== null && self::$checking->getContext() === $context;
+	}
+
 	public static function candidate(object $out): bool {
 		return self::$candidates !== null && isset(self::$candidates[$out]);
 	}

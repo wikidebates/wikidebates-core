@@ -392,6 +392,7 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		$httpLab->seedLegacy( $b );
 		$httpLab->warm( $b, [ $alpha, $beta ] );
 		$httpLab->warm( $portalName, [ $alpha, $beta ] );
 		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );

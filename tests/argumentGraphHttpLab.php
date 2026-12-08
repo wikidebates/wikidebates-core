@@ -66,12 +66,13 @@ final class WDGraphHttpLab {
 		return is_file( $path ) ? count( file( $path ) ) : 0;
 	}
 
-	private function request( string $title, string $skin, array $extra = [] ): array {
+	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
-		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $title ] ),
+		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
+		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query ),
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
 				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', ...$extra ],
@@ -88,7 +89,10 @@ final class WDGraphHttpLab {
 		$cache = $headers['x-wikidebates-graph-html-cache'][0] ?? '';
 		$this->measurements[] = [ 'title' => $title, 'skin' => $skin, 'http' => $status,
 			'cache' => $cache, 'milliseconds' => round( $ms, 2 ) ];
-		check( is_string( $body ) && $status === 200, 'Real HTTP page ' . $title . ': ' . $status );
+		check( is_string( $body ) && $status === 200, 'Real HTTP page ' . $title . ': ' . $status .
+			' location=' . ( $headers['location'][0] ?? '-' ) );
+		check( !str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ),
+			'Reviewed HTTP must never replay an unmarked native file, even at early entry point' );
 		check( str_contains( $body, 'skin-' . $skin ), 'Expected actual skin ' . $skin );
 		check( !isset( $headers['x-minerva-file-cache'] ), 'Reviewed mode never reports a legacy cache hit' );
 		return [ 'body' => $body, 'cache' => $cache, 'headers' => $headers ];
@@ -112,6 +116,24 @@ final class WDGraphHttpLab {
 			'Reviewed file response is never storable by browser or CDN' );
 		check( !isset( $response['headers']['etag'] ) && !isset( $response['headers']['last-modified'] ),
 			'Reviewed file response does not use HTTP validators' );
+	}
+
+	/** Install actual legacy view/history filenames without using the reviewed store. */
+	public function seedLegacy( string $title ): void {
+		$key = \MediaWiki\Cache\CacheKeyHelper::getKeyForPage( \MediaWiki\Title\Title::newFromText( $title ) );
+		$filename = str_replace( '.', '%2E', urlencode( $key ) ) . '.html';
+		mkdir( $this->state . '/legacy/history', 0700 );
+		$body = '<html><body class="skin-vector">WD_STALE_LEGACY_HTML_SENTINEL' .
+			str_repeat( ' legacy', 150 ) . '</body></html>';
+		foreach ( [ '', '/history' ] as $part ) {
+			$path = $this->state . '/legacy' . $part . '/' . $filename;
+			check( file_put_contents( $path, $body ) === strlen( $body ), 'Legacy snapshot physically planted' );
+		}
+		// The early ActionEntryPoint path also serves history in unreviewed mode.
+		$history = $this->request( $title, 'vector', [], [ 'action' => 'history' ] );
+		check( $history['cache'] !== 'HIT', 'History never replays legacy or reviewed view HTML' );
+		check( is_file( $this->state . '/legacy/' . $filename ),
+			'Legacy view still exists; admission rather than a purge must reject it' );
 	}
 
 	public function warm( string $title, array $required, array $absent = [] ): void {
