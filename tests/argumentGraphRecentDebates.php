@@ -24,7 +24,10 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
 
+use MediaWiki\Api\ApiMain;
+use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
@@ -102,7 +105,8 @@ $saveAt = static function ( string $name, string $source, string $timestamp ): v
 		MWTimestamp::setFakeTime( false );
 	}
 };
-$saveAt( $b, $argument(), '20260105000000' );
+$childSource = $argument( '|summary=WD graph readable summary' );
+$saveAt( $b, $childSource, '20260105000000' );
 $saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000' );
 $saveAt( $alpha, $debate( $field( $roles[0], $a ) ), '20260101000000' );
 $saveAt( $beta, $debate( $field( $roles[1], $a ) ), '20260102000000' );
@@ -138,14 +142,14 @@ try {
 	$childTitle = Title::newFromText( $b );
 	$revision = $services->getRevisionLookup()->getRevisionByTitle( $childTitle );
 	check( $revision !== null, 'Current child revision' );
-	$render = static function ( string $source, string $reason = 'page-view' ) use (
+	$render = static function ( string $source, string $reason = 'page-view', bool $registered = false ) use (
 		$services, $context, $childTitle, $revision, $human
 	): ParserOutput {
 		$context->setTitle( $childTitle );
-		$context->setUser( $services->getUserFactory()->newAnonymous() );
+		$context->setUser( $registered ? $human : $services->getUserFactory()->newAnonymous() );
 		$context->setRequest( new FauxRequest() );
 		try {
-			$options = ParserOptions::newFromAnon();
+			$options = $registered ? ParserOptions::newFromContext( $context ) : ParserOptions::newFromAnon();
 			$options->setRenderReason( $reason );
 			return $services->getParserFactory()->create()->parse( $source, $childTitle, $options, true, true, $revision->getId() );
 		} finally {
@@ -154,13 +158,46 @@ try {
 	};
 	$portal = static fn (): ParserOutput => $render( '{{#recentdebates:modified|publish=no}}' );
 	$activePortal = static fn (): ParserOutput => $render( '{{#recentdebates:active|publish=no}}' );
-	$childRender = static fn (): ParserOutput => $render( $argument() );
+	$childRender = static fn (): ParserOutput => $render( $childSource );
+	$apiHtml = static function ( array $params, bool $registered = false ) use ( $context, $services, $human ): string {
+		$originalRequest = $context->getRequest();
+		$originalTitle = $context->getTitle();
+		$originalUser = $context->getUser();
+		$derived = new DerivativeContext( $context );
+		$derived->setUser( $registered ? $human : $services->getUserFactory()->newAnonymous() );
+		$derived->setRequest( new FauxRequest( $params + [
+			'action' => 'parse', 'prop' => 'text|revid', 'formatversion' => 2,
+		] ) );
+		// Match the reading service's synchronous internal API boundary.
+		$context->setRequest( $derived->getRequest() );
+		$context->setUser( $derived->getUser() );
+		try {
+			$api = new ApiMain( $derived, false, true );
+			$api->execute();
+			$result = $api->getResult()->getResultData( [ 'parse' ], [ 'Strip' => 'all' ] );
+			$html = $result['text'] ?? null;
+			check( is_string( $html ) && $html !== '', 'Real ApiParse returns HTML' );
+			return $html;
+		} finally {
+			$context->setRequest( $originalRequest );
+			$context->setTitle( $originalTitle );
+			$context->setUser( $originalUser );
+		}
+	};
+	$hasTitle = static fn ( string $html, string $title ): bool =>
+		str_contains( $html, $title ) || str_contains( $html, str_replace( ' ', '_', $title ) );
 	$shows = static fn ( ParserOutput $po, string $title ): bool =>
 		str_contains( $po->getText(), $title ) || str_contains( $po->getText(), str_replace( ' ', '_', $title ) );
 	$unavailable = $childRender();
 	check( str_contains( $unavailable->getText(), 'wk-graph-navigation-unavailable' ),
 		'Unavailable graph is not an orphan classification' );
 	same( 0, $unavailable->getCacheExpiry(), 'Unavailable graph output is not cacheable' );
+	$closedApi = $apiHtml( [ 'page' => $b ] );
+	check( str_contains( $closedApi, 'wk-graph-navigation-unavailable' ) &&
+		!$hasTitle( $closedApi, $alpha ) && !$hasTitle( $closedApi, $beta ),
+		'Closed saved-page API refuses stale navigation' );
+	check( str_contains( FragmentExtractor::canonical( $closedApi ), 'WD graph readable summary' ),
+		'Reading content remains available while graph navigation is closed' );
 	check( str_contains( $portal()->getText(), 'class="error"' ), 'Closed portal is an error, not empty ranking' );
 	check( str_contains( $activePortal()->getText(), 'class="error"' ), 'Closed active portal is also an error' );
 	$cold = $render( $argument(), 'wikidebates-argument-map' );
@@ -199,6 +236,28 @@ try {
 	check( $shows( $native, $alpha ) && $shows( $native, $beta ) &&
 		!str_contains( $native->getText(), 'wk-graph-navigation-unavailable' ), 'Both native roots visible in actual HTML' );
 	same( 0, $native->getCacheExpiry(), 'Native HTML not cached during transition' );
+	$registeredView = $render( $childSource, 'page-view', true );
+	check( $shows( $registeredView, $alpha ) && $shows( $registeredView, $beta ),
+		'Registered current page view uses public native relationships' );
+	foreach ( [ false, true ] as $registered ) {
+		foreach ( [ [ 'page' => $b ], [ 'pageid' => $childTitle->getArticleID() ] ] as $params ) {
+			$html = $apiHtml( $params, $registered );
+			check( $hasTitle( $html, $alpha ) && $hasTitle( $html, $beta ) &&
+				!str_contains( $html, 'wk-graph-navigation-unavailable' ),
+				'Real current saved-page ApiParse exposes both native roots' );
+			check( str_contains( FragmentExtractor::canonical( $html ), 'WD graph readable summary' ),
+				'Canonical reading content preserved for both API user types' );
+		}
+	}
+	foreach ( [
+		[ 'oldid' => $revision->getId() ],
+		[ 'text' => $childSource, 'title' => $b, 'revid' => $revision->getId(), 'preview' => 1 ],
+	] as $params ) {
+		$refused = $apiHtml( $params );
+		check( !$hasTitle( $refused, $alpha ) && !$hasTitle( $refused, $beta ) &&
+			str_contains( $refused, 'wk-graph-navigation-unavailable' ),
+			'Explicit oldid and supplied text/revid cannot impersonate current navigation' );
+	}
 	foreach ( [ $portal(), $activePortal() ] as $portalOutput ) {
 		check( $shows( $portalOutput, $alpha ) && $shows( $portalOutput, $beta ) &&
 			!str_contains( $portalOutput->getText(), 'class="error"' ), 'Real no-SMW recent portal renders native ranking' );
@@ -227,6 +286,12 @@ try {
 	check( str_contains( $childRender()->getText(), 'wk-graph-navigation-unavailable' ),
 		'Dirty graph no longer renders former parent links as current' );
 	check( str_contains( $portal()->getText(), 'class="error"' ), 'Dirty graph closes real portal' );
+	$dirtyApi = $apiHtml( [ 'page' => $b ] );
+	check( str_contains( $dirtyApi, 'wk-graph-navigation-unavailable' ) &&
+		!$hasTitle( $dirtyApi, $alpha ) && !$hasTitle( $dirtyApi, $beta ),
+		'Real ApiParse rejects previously read relationships after mutation' );
+	check( str_contains( FragmentExtractor::canonical( $dirtyApi ), 'WD graph readable summary' ),
+		'Dirty graph does not hide the main reading content' );
 	$commit();
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified incremental relation repair' );
@@ -241,6 +306,9 @@ try {
 	$updated = $childRender();
 	check( $shows( $updated, $alpha ) && !$shows( $updated, $beta ),
 		'Unedited child HTML reflects repaired native relationships' );
+	$updatedApi = $apiHtml( [ 'page' => $b ] );
+	check( $hasTitle( $updatedApi, $alpha ) && !$hasTitle( $updatedApi, $beta ),
+		'Unedited child saved-page API reflects repaired graph' );
 	$commit();
 
 	// Real argument move: parent and descendant are connected through the

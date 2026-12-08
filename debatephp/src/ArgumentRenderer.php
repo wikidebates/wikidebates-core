@@ -782,6 +782,12 @@ class ArgumentRenderer {
 	}
 
 	protected function renderDebatesParentsBottom($pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
+		if ($cache?->navigationUnavailable) {
+			// The reading fragment ends at this structural boundary even
+			// when parent navigation is unavailable. The explicit state is
+			// not a successful empty parent list or orphan classification.
+			return '<h2 id="Parent_debates" data-wk-graph-navigation="unavailable" style="display:none;"></h2>';
+		}
 		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}

@@ -481,3 +481,12 @@ ancestor identities and anonymous read permissions are checked as before.
 During the transition, ApiParse and the reading-fragment endpoint set
 private zero-age responses. No permanent parser, HTML or fragment cache
 admission is enabled by this change.
+
+The unavailable navigation state retains the hidden structural
+Parent_debates boundary with an explicit unavailable marker. It does
+not assert orphanhood. The reading fragment extractor can therefore
+still return the summary and other reading content during repairs.
+The bilingual disposable MariaDB fixture exercises actual ApiParse
+with page and pageid, anonymous and registered users, oldid and text
+preview refusals, and extraction before, during and after a repair.
+This does not replace a full HTTP Vector/Minerva reading-mode test.
