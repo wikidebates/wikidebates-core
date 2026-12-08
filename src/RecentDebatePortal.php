@@ -204,7 +204,7 @@ final class RecentDebatePortal {
 					GraphRenderCache::block( $parser );
 				} else {
 					GraphRenderCache::record( $parser, $proof['contract'], $proof['repair_epoch'],
-						$proof['valid_until'], $proof['cache_witness'] );
+						$proof['valid_until'], $proof['cache_witness'], $proof['cache_sample'] );
 				}
 			}
 			return self::output( $text );
@@ -390,7 +390,8 @@ final class RecentDebatePortal {
 			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
 		}
 		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
-			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'] ];
+			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
+			'cache_sample' => $result['cache_sample'] ];
 		return $rows;
 	}
 

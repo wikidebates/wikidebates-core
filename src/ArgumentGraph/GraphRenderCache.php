@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use MediaWiki\Extension\Wikidebates\RecentDebatePortal;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Registration\ExtensionRegistry;
@@ -73,19 +74,21 @@ final class GraphRenderCache {
 	 * one page must agree on the exact epoch and every overlapping node.
 	 * An oversize/mixed/unsupported witness is safe to render but not cache.
 	 */
-	public static function record( Parser $parser, string $contract, int $epoch, int $until, array $witness ): bool {
+	public static function record( Parser $parser, string $contract, int $epoch, int $until, array $witness,
+		?string $recentSample = null ): bool {
 		$subject = self::subject( $parser );
 		$nodes = self::nodes( $witness );
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 		if ( !self::enabled() || !$subject || $nodes === null || $epoch < 1 || $until <= time() ||
-			$contract !== GraphReadReview::configuredContract( $language ) ) {
+			$contract !== GraphReadReview::configuredContract( $language ) ||
+			( $recentSample !== null && !preg_match( '/^[0-9a-f]{64}$/D', $recentSample ) ) ) {
 			self::block( $parser );
 			return false;
 		}
 		$output = $parser->getOutput();
 		$previous = $output->getExtensionData( self::DATA_KEY );
 		$stamp = $subject + [ 'contract' => $contract, 'epoch' => $epoch, 'valid_until' => $until,
-			'nodes' => array_values( $nodes ) ];
+			'nodes' => array_values( $nodes ), 'recent_sample' => $recentSample ];
 		if ( $previous !== null ) {
 			if ( !is_array( $previous ) || array_diff_assoc( $subject, array_intersect_key( $previous, $subject ) ) ||
 				( $previous['contract'] ?? null ) !== $contract || ( $previous['epoch'] ?? null ) !== $epoch ||
@@ -94,6 +97,12 @@ final class GraphRenderCache {
 				self::block( $parser );
 				return false;
 			}
+			$oldSample = $previous['recent_sample'] ?? null;
+			if ( $oldSample !== null && $recentSample !== null && $oldSample !== $recentSample ) {
+				self::block( $parser );
+				return false;
+			}
+			$stamp['recent_sample'] = $recentSample ?? $oldSample;
 			foreach ( $old as $id => $node ) {
 				if ( isset( $nodes[$id] ) && $nodes[$id] !== $node ) {
 					self::block( $parser );
@@ -135,7 +144,7 @@ final class GraphRenderCache {
 			return;
 		}
 		$output->setExtensionData( self::DATA_KEY, $subject + [
-			'contract' => $contract, 'epoch' => null, 'valid_until' => null, 'nodes' => [],
+			'contract' => $contract, 'epoch' => null, 'valid_until' => null, 'nodes' => [], 'recent_sample' => null,
 		] );
 	}
 
@@ -147,7 +156,7 @@ final class GraphRenderCache {
 	 */
 	public static function admits( mixed $stamp, Title $title, int $id, int $revision,
 		string $touched, string $reason ): bool {
-		if ( !self::enabled() || !is_array( $stamp ) || count( $stamp ) !== 8 ||
+		if ( !self::enabled() || !is_array( $stamp ) || count( $stamp ) !== 9 ||
 			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
 			!preg_match( '/^[0-9]{14}$/D', $touched ) ||
 			!in_array( $reason, [ 'page-view', self::API_REASON ], true ) ||
@@ -155,6 +164,7 @@ final class GraphRenderCache {
 			( $stamp['title'] ?? null ) !== $title->getDBkey() ||
 			( $stamp['revision'] ?? null ) !== $revision || ( $stamp['reason'] ?? null ) !== $reason ||
 			!array_key_exists( 'epoch', $stamp ) || !array_key_exists( 'valid_until', $stamp ) ||
+			!array_key_exists( 'recent_sample', $stamp ) ||
 			( $nodes = self::nodes( $stamp['nodes'] ?? null ) ) === null ) {
 			return false;
 		}
@@ -166,8 +176,11 @@ final class GraphRenderCache {
 		}
 		$epoch = $stamp['epoch'];
 		$until = $stamp['valid_until'];
-		if ( $epoch === null ? ( $until !== null || $nodes !== [] ) :
-			( !is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until <= time() ) ) {
+		$recentSample = $stamp['recent_sample'];
+		if ( ( $recentSample !== null && ( !is_string( $recentSample ) ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $recentSample ) ) ) ||
+			( $epoch === null ? ( $until !== null || $nodes !== [] || $recentSample !== null ) :
+				( !is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until <= time() ) ) ) {
 			return false;
 		}
 		try {
@@ -221,6 +234,22 @@ final class GraphRenderCache {
 					$seen[$nodeId] = true;
 				}
 				if ( count( $seen ) !== count( $chunk ) ) {
+					return false;
+				}
+			}
+			if ( $recentSample !== null ) {
+				// Permissions and bot eligibility can change without an
+				// argument-graph mutation. Recheck sample membership/order,
+				// not just the previously selected public ancestors.
+				$sources = [];
+				foreach ( RecentDebatePortal::scanHumanSourceRows( $services,
+					RecentDebatePortal::names( $language ), 500, $db ) as $source ) {
+					$sources[] = $source;
+					if ( count( $sources ) === 250 ) {
+						break;
+					}
+				}
+				if ( GraphRecentDebates::sampleDigest( $sources ) !== $recentSample ) {
 					return false;
 				}
 			}

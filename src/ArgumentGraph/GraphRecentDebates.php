@@ -22,6 +22,11 @@ final class GraphRecentDebates {
 		return [ 'status' => 'unavailable', 'reason' => $reason, 'authoritative' => false ];
 	}
 
+	/** The exact ordered human sample, including revision and touched. */
+	public static function sampleDigest( array $sources ): string {
+		return hash( 'sha256', serialize( $sources ) );
+	}
+
 	private static function fresh( DBConnRef $db ): bool {
 		return $db->getType() === 'mysql' && $db->getReferenceRole() === ILoadBalancer::DB_PRIMARY &&
 			!$db->trxLevel() && !$db->getFlag( IDatabase::DBO_TRX );
@@ -168,7 +173,7 @@ final class GraphRecentDebates {
 			return [
 				'status' => 'candidate', 'authoritative' => false, 'parents' => $parents,
 				'repair_epoch' => $epoch, 'valid_until' => $until,
-				'cache_witness' => $witness,
+				'cache_witness' => $witness, 'cache_sample' => self::sampleDigest( $sources ),
 				'source_count' => count( $sources ), 'node_count' => count( $walk['nodes'] ),
 				'rows_read' => $walk['rows_read'], 'work' => $walk['work'],
 			];
