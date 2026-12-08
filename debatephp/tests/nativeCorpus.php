@@ -4,7 +4,7 @@
  * The same driver can load a second native source checkout for paired timings.
  * No MediaWiki installation, network or live semantic database is used.
  */
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateAssessmentContext, DebateRenderer, JsonData, NativeText, SemanticReadResult};
 
 $options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
@@ -297,6 +297,40 @@ function measureNativeRender(array $case, string $class, string $contextMode = '
 // Other isolated benchmarks reuse the exact same fixtures and timing driver.
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
 	return;
+}
+
+// The real renderer, not its historical comparison subclass, must still
+// expose the private launch on enabled non-draft debates only.
+if ($root === realpath(dirname(__DIR__, 2))) {
+	foreach (['fr', 'en'] as $lang) {
+		foreach ([true, false] as $enabled) {
+			foreach ([true, false] as $draft) {
+				$case = ['title' => 'Private assessment fixture', 'lang' => $lang,
+					'args' => ['lang' => $lang]];
+				$context = new class($case, $enabled) extends NativeCorpusContext implements DebateAssessmentContext {
+					public function __construct(array $case, private bool $enabled) { parent::__construct($case); }
+					public function usesPrivateAssessment(): bool { return $this->enabled; }
+				};
+				$args = $case['args'];
+				if ($draft) { $args['progress'] = $context->message('Debate.progress', $lang, 'draft'); }
+				$renderer = new class($context) extends DebateRenderer {
+					public function assessment(array $args, string $lang): string {
+						return $this->renderAssessmentSection($args, $this->context->pageVars(), $lang);
+					}
+				};
+				$section = $renderer->assessment($args, $lang);
+				if ($enabled && !$draft) {
+					$tooltip = NativeText::attribute($context->message('Debate.text', $lang, 'self_eval_start_tt'));
+					if (!str_contains($section, 'class="wk-assessment-start-placeholder" title="' . $tooltip . '"') ||
+						str_contains($section, 'wk-auto-id') || str_contains($section, 'Special:AddData')) {
+						throw new LogicException('Enabled debate must have only the native private launcher');
+					}
+				} elseif ($section !== '') {
+					throw new LogicException('Disabled or draft debate must not advertise an assessment');
+				}
+			}
+		}
+	}
 }
 
 // Exercise the retired annotations independently of the frozen historical corpus.
