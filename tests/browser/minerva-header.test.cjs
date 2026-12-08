@@ -1017,44 +1017,51 @@ test( 'an early title click in Chromium is remembered until the lazy UI resolves
 	assert.equal( await page.locator( '#lazy-click' ).getAttribute( 'aria-busy' ), null );
 } );
 
-test( 'a failed extra-content request stays retryable in Chromium without waiting for the throttle', async ( t ) => {
-	const { page } = await fixture( t, 'vector' );
-	await page.evaluate( () => {
-		const originalGet = mw.config.get;
-		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
-			? {} : originalGet( key );
-		mw.message = () => ( { exists: () => true } );
-		mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
-			'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
-		window.expandCalls = [];
-		mw.Api = function () {
-			this.post = ( params ) => {
-				const deferred = jQuery.Deferred();
-				window.expandCalls.push( { params, deferred } );
-				return deferred.promise();
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( 'a failed native extra-content request stays retryable in Chromium (' + skin + ')', async ( t ) => {
+		const { page } = await fixture( t, skin );
+		await page.evaluate( () => {
+			const originalGet = mw.config.get;
+			mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
+				? {} : originalGet( key );
+			mw.message = () => ( { exists: () => true } );
+			mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
+				'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
+			window.expandCalls = [];
+			mw.Api = function () {
+				this.post = ( params ) => {
+					const deferred = jQuery.Deferred();
+					window.expandCalls.push( { params, deferred } );
+					return deferred.promise();
+				};
 			};
+			document.getElementById( 'bodyContent' ).innerHTML =
+				'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
+				'<div class="more-content-wrapper"></div></section>';
+		} );
+		await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
+		await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 1 );
+		const expected = {
+			action: 'wikidebatesrecentdebates', mode: 'modified', ids: '17,42,3', uselang: 'fr', formatversion: 2
 		};
-		document.getElementById( 'bodyContent' ).innerHTML =
-			'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
-			'<div class="more-content-wrapper"></div></section>';
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 0 ].params ), expected );
+		assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
+		await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
+		await page.waitForSelector( '.wk-expand-status[role="alert"]' );
+		assert.equal( await page.isVisible( '#browser-more' ), true );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 2 );
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 1 ].params ), expected );
+		await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { wikidebatesrecentdebates: {
+			html: '<div class="mw-parser-output"><div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div></div>'
+		} } ); } );
+		await page.waitForSelector( '#recovered-more' );
+		assert.equal( await page.isVisible( '#browser-more' ), false );
+		assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
 	} );
-	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
-	await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 1 );
-	assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
-		'{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
-	assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
-	await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
-	await page.waitForSelector( '.wk-expand-status[role="alert"]' );
-	assert.equal( await page.isVisible( '#browser-more' ), true );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { parse: { text: '<div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div>' } } ); } );
-	await page.waitForSelector( '#recovered-more' );
-	assert.equal( await page.isVisible( '#browser-more' ), false );
-	assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
-} );
+}
 
 test( 'recent-contributions requests operate only on the clicked block in Chromium', async ( t ) => {
 	const { page } = await fixture( t, 'minerva' );
