@@ -30,7 +30,7 @@
 		var openByIndex = navigation.openByIndex;
 		var getSiblingTargets = navigation.getSiblingTargets;
 		var prefetchPage = navigation.prefetchPage;
-		var prefetchSiblings = navigation.prefetchSiblings;
+		if ( !activity ) ui.content._wkScheduleSiblingPrefetch = navigation.scheduleSiblings;
 		var setPeekContentByPage = previews.setContent;
 		var setDragOffset = previews.setOffset;
 		var resetDragOffset = previews.resetOffset;
@@ -92,10 +92,7 @@
 				return false;
 			}
 
-			var ok = openByIndex( items, next );
-			if ( ok ) W.setTimeout( prefetchSiblings, 0 );
-
-			return ok;
+			return openByIndex( items, next );
 		}
 
 		function atTop() {
@@ -496,7 +493,6 @@
 			endGesture();
 		}, { passive: true } );
 
-		if ( !activity ) W.setTimeout( prefetchSiblings, 0 );
 	}
 
 	M.bindGestures = wkReadingBindSiblingSwipeMinerva;
