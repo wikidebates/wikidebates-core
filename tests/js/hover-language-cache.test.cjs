@@ -530,3 +530,35 @@ test( 'legacy hover data cannot choose a remote host or turn a local link into a
 	assert.equal( Object.hasOwn( calls[ 0 ].params, 'text' ), false );
 	await reply( 0, '<p>Local content</p>' );
 } );
+
+
+test( 'reentering an active Wikipedia hover reuses its response before a held timer', async ( t ) => {
+	const { window, calls, enter, leave, reply, contents, holdTimer } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, 'https://en.wikipedia.org/wiki/Example_title' );
+	link.parentElement.className = 'hover-wikipedia';
+	await enter();
+	assert.equal( calls.length, 1 );
+	leave();
+	holdTimer();
+	link.href = 'https://en.wikipedia.org/wiki/Example__%20title';
+	await enter();
+	assert.equal( calls.length, 1, 'Reentry with equivalent title does not dispatch a second request' );
+	await reply( 0, '<p>Already active Wikipedia extract</p>' );
+	assert.match( contents(), /Already active Wikipedia extract/ );
+	leave();
+} );
+
+test( 'in-flight Wikipedia hover reuse keeps query and language guards', async ( t ) => {
+	const { window, calls, enter, leave, reply, contents, holdTimer, setLanguage } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, 'https://en.wikipedia.org/wiki/Example' );
+	link.parentElement.className = 'hover-wikipedia';
+	await enter();
+	leave();
+	holdTimer();
+	setLanguage( 'en' );
+	await enter();
+	await reply( 0, '<p>Old language response</p>' );
+	assert.doesNotMatch( contents(), /Old language response/ );
+	assert.equal( calls.length, 1 );
+	leave();
+} );

@@ -18,6 +18,9 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	same( '3', $query['exsentences'], 'Exactly the archived template sentence limit' );
 	check( !isset( $query['exchars'] ), 'No competing character limit' );
 	same( '1', $query['redirects'], 'Resolve Wikipedia article redirects' );
+	same( '60', $query['smaxage'], 'Allow Wikimedia shared GET cache' );
+	same( '60', $query['maxage'], 'Bound upstream cache lifetime' );
+	same( 'content', $query['uselang'], 'Stable content-language request' );
 }
 
 $rejected = false;

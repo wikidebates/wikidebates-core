@@ -10,6 +10,8 @@ use MediaWiki\Extension\DebatePHP\MessageCatalog;
 
 /** The public Wikipedia extract contract, without a MediaWiki parser or template. */
 final class WikipediaPreview {
+	public const MAX_RESPONSE_BYTES = 262144;
+
 	// No remote attributes, links, CSS, executable elements, or resource loads.
 	private const SAFE_TAGS = [
 		'p', 'div', 'span', 'b', 'strong', 'i', 'em', 'small', 'sub', 'sup', 'br',
@@ -45,6 +47,10 @@ final class WikipediaPreview {
 			'titles' => $article,
 			'format' => 'json',
 			'formatversion' => 2,
+			// Identical anonymous GETs may reuse Wikimedia's edge cache.
+			'maxage' => 60,
+			'smaxage' => 60,
+			'uselang' => 'content',
 			'maxlag' => 5
 		], '', '&', PHP_QUERY_RFC3986 );
 	}
@@ -54,7 +60,7 @@ final class WikipediaPreview {
 	 * Null means an upstream failure or unexpected response, not a missing article.
 	 */
 	public static function decodeResponse( string $body ): ?array {
-		if ( strlen( $body ) > 262144 ) {
+		if ( strlen( $body ) > self::MAX_RESPONSE_BYTES ) {
 			return null;
 		}
 		$data = json_decode( $body, true );
@@ -79,7 +85,8 @@ final class WikipediaPreview {
 			!is_string( $page['extract'] ?? null ) ) {
 			return null;
 		}
-		// TextExtracts has already applied exsentences=3. Sanitize on a
+		// Keep the legacy exsentences=3 request; TextExtracts only approximates
+		// sentences for HTML. Sanitize the returned fragment on a
 		// cold cache miss only, retaining the original paragraphs and emphasis.
 		$html = self::sanitizeExtract( $page['extract'] );
 		if ( $html === '' ) {

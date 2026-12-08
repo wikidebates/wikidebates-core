@@ -16,7 +16,8 @@ final class WikipediaPreviewCache {
 
 	/**
 	 * The transport callback is called only on a cache miss. It receives the fixed
-	 * Wikipedia URL and may return false on transport failure or throw a rate-limit error.
+	 * Wikipedia URL and returns a body plus an optional upstream cooldown.
+	 * A local rate-limit error can throw before any external request.
 	 */
 	public function get( string $language, string $article, callable $fetch ): array {
 		$article = WikipediaPreview::normalizeArticle( $article );
@@ -25,9 +26,25 @@ final class WikipediaPreviewCache {
 		}
 		// Versioned because older entries held plaintext, not sanitized HTML.
 		$key = $this->cache->makeGlobalKey( 'wikidebates', 'wikipedia-preview', '3', $language, sha1( $article ) );
+		$pauseKey = $this->cache->makeGlobalKey( 'wikidebates', 'wikipedia-preview-pause', $language );
 		$value = $this->cache->getWithSetCallback( $key, self::TTL,
-			static function ( $oldValue, &$ttl ) use ( $fetch, $language, $article ) {
-				$body = $fetch( WikipediaPreview::requestUrl( $language, $article ) );
+			function ( $oldValue, &$ttl ) use ( $fetch, $language, $article, $pauseKey ) {
+				// A cooldown applies only to cold misses on this language host.
+				// Previously cached previews are still served without network I/O.
+				if ( $this->cache->get( $pauseKey ) !== false ) {
+					$ttl = WANObjectCache::TTL_UNCACHEABLE;
+					return self::UNAVAILABLE;
+				}
+				$response = $fetch( WikipediaPreview::requestUrl( $language, $article ) );
+				$seconds = (int)( $response['retry_after'] ?? 0 );
+				if ( $seconds > 0 ) {
+					$this->cache->get( $pauseKey, $remaining );
+					// A later failure should not shorten an observed longer pause.
+					$this->cache->set( $pauseKey, true, max( $seconds, (int)ceil( $remaining ?? 0 ) ) );
+					$ttl = WANObjectCache::TTL_UNCACHEABLE;
+					return self::UNAVAILABLE;
+				}
+				$body = $response['body'] ?? null;
 				$result = is_string( $body ) ? WikipediaPreview::decodeResponse( $body ) : null;
 				if ( $result === null ) {
 					$ttl = self::FAILURE_TTL;

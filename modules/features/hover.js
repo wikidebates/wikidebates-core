@@ -64,7 +64,7 @@
 				var host = /^(fr|en)(?:\.m)?\.wikipedia\.org$/.exec( url.hostname );
 				if ( !host || ( url.protocol !== 'https:' && url.protocol !== 'http:' ) ||
 					url.port || url.username || url.password || url.pathname.indexOf( '/wiki/' ) !== 0 ) return null;
-				var article = decodeURIComponent( url.pathname.slice( 6 ) ).replace( /_/g, ' ' ).trim();
+				var article = decodeURIComponent( url.pathname.slice( 6 ) ).replace( /[ _]+/g, ' ' ).trim();
 				if ( !article || /[\[\]{}|<>#\x00-\x1f\x7f]/.test( article ) ) return null;
 				return { language: host[ 1 ], article: article };
 			} catch ( e ) {
@@ -201,6 +201,11 @@
 				var wikiCached = wiki ? WK.wkGetCachedWikipedia( wiki.query ) : null;
 				if ( wikiCached !== null && wkHasLinkPreview( wikiCached ) ) {
 					wkEnsureLocalHoverWrapper( $wrap ).attr( 'aria-hidden', 'false' ).html( wikiCached ).show();
+					return;
+				}
+				var wikiActive = wiki && WK.wkGetActiveWikipedia( wiki.query );
+				if ( wikiActive ) {
+					showHover( wiki, wikiActive );
 					return;
 				}
 			}
