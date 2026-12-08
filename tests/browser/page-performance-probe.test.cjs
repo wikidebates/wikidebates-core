@@ -84,8 +84,8 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 	const counts = { js: 0, reading: 0, recent: 0 };
 	const server = http.createServer( ( req, res ) => {
 		const url = new URL( req.url, 'http://127.0.0.1' );
-		const reply = ( type, body, cache = 'no-store' ) => {
-			res.writeHead( 200, { 'Content-Type': type, 'Cache-Control': cache } );
+		const reply = ( type, body, cache = 'no-store', extra = {} ) => {
+			res.writeHead( 200, { 'Content-Type': type, 'Cache-Control': cache, ...extra } );
 			res.end( body );
 		};
 		if ( url.pathname === '/wiki/Test' ) {
@@ -98,12 +98,13 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 				'<section id="mf-section-1" class="collapsible-block" hidden="until-found"><div class="argument-title" hidden><a href="#hidden">Hidden argument</a></div><div class="argument-title"><a href="#open">Open argument</a></div></section>' +
 				'<div id="wk-reading-content" hidden></div>' +
 				'<div><button class="more-content-button" data-recent-debates="created">More</button><div class="more-content-wrapper"></div></div>' +
-				'<script src="/w/load.php?only=scripts&modules=ext.probe.fixture"></script>' );
+				'<script src="/w/load.php?only=scripts&modules=ext.probe.fixture"></script>', 'no-store',
+				{ 'Set-Cookie': 'wd_probe=private-cookie-fixture; Path=/; HttpOnly; SameSite=Lax' } );
 		} else if ( url.pathname === '/w/load.php' ) {
 			counts.js++;
 			reply( 'application/javascript', 'document.querySelector(".section-heading").addEventListener("click",()=>document.querySelector("section").removeAttribute("hidden"));' +
 				'document.querySelector(".argument-title a[href=\'#open\']").addEventListener("click",async e=>{e.preventDefault();const el=document.querySelector("#wk-reading-content");el.hidden=false;el.setAttribute("aria-busy","true");' +
-				'el.textContent=(await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesreading"})})).json()).wikidebatesreading.html;el.removeAttribute("aria-busy");});' +
+				'el.textContent=(await (await fetch("/w/api.php",{method:"POST",headers:{"Cache-Control":"no-cache"},body:new URLSearchParams({action:"wikidebatesreading"})})).json()).wikidebatesreading.html;el.removeAttribute("aria-busy");});' +
 				'document.querySelector(".more-content-button").addEventListener("click",async e=>{const el=e.currentTarget;const html=await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesrecentdebates"})})).text();' +
 				'el.parentElement.querySelector(".more-content-wrapper").innerHTML=html;el.style.display="none";});', 'public, max-age=600' );
 		} else if ( url.pathname === '/w/api.php' && req.method === 'POST' ) {
@@ -115,6 +116,8 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 					reply( 'text/html', '<div class="wk-recent-debates-extra">More debates</div>' );
 				} else {
 					counts.reading++;
+					assert.equal( req.headers.cookie, 'wd_probe=private-cookie-fixture' );
+					assert.match( req.headers['cache-control'], /no-cache/i );
 					reply( 'application/json; charset=utf-8', JSON.stringify( {
 						wikidebatesreading: { html: 'Private fixture text', title: 'Private fixture title', source: 'fragment-cache' }
 					} ) );
@@ -150,7 +153,11 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 		assert.equal( report.reading[0].status, 200 );
 		assert.equal( report.reading[0].method, 'POST' );
 		assert.equal( report.reading[0].source, 'fragment-cache' );
-		assert.doesNotMatch( JSON.stringify( report ), /Private fixture/ );
+		assert.deepEqual( report.reading[0].requestPolicy, {
+			cookiePresent: true, authorizationPresent: false, rangePresent: false,
+			cacheControlVeto: true, unexpectedQuery: null
+		} );
+		assert.doesNotMatch( JSON.stringify( report ), /Private fixture|private-cookie-fixture|wd_probe=/ );
 		assert.equal( report.reading[0].finished, true );
 		assert.equal( report.reading[0].window, 'click-to-ready' );
 		assert.ok( Number.isFinite( report.reading[0].responseEnd ) );

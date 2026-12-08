@@ -197,6 +197,17 @@ size checks. Retain only the request method (GET/POST) and the existing,
 allowlisted reading source (fragment-cache, parser, vector-file, minerva-file);
 unknown, redirected, oversized, malformed or incomplete responses yield null.
 No extra request, production instrumentation or response HTML is retained.
+For a completed, non-redirected request, the opt-in report additionally
+reduces the recorded request headers to cookie/authorization/range presence
+and the no-cache/no-store directive flag. For GET it reports only whether
+an unexpected parameter name exists, using the current FragmentService
+allowlist; POST query admission is unknown. Unavailable headers remain null.
+No cookie values, credentials, header values, parameter names or URLs enter
+the report. These flags describe what the browser sent, not what the server
+received or whether a server-side session, graph proof, permission, config
+or storage guard accepted the request. The fixture intentionally exercises
+a synthetic HttpOnly cookie and cache-control directive without adding
+either to real measurement requests.
 A fragment-cache source is not proof of an HTTP cache hit, and a parser source
 does not by itself quantify CPU, SQL or a specific failed admission guard. The Playwright
 epoch-based request start is converted to the browser's performance time origin.

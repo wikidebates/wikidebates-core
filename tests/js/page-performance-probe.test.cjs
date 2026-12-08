@@ -217,7 +217,31 @@ test( 'store diagnosis distinguishes memory membership from persisted reusable m
 	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
 } );
 
-const { readingTiming, readingSourceFromBody } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+const { readingTiming, readingSourceFromBody, readingRequestPolicy } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+
+test( 'reading request policy reports booleans only and preserves unknown evidence', () => {
+	const url = 'https://wiki.test/w/api.php?action=wikidebatesreading&page=private-title&requestid=private-id';
+	assert.deepEqual( readingRequestPolicy( 'GET', url, { 'x-requested-with': 'XMLHttpRequest' } ), {
+		cookiePresent: false, authorizationPresent: false, rangePresent: false,
+		cacheControlVeto: false, unexpectedQuery: false
+	} );
+	const result = readingRequestPolicy( 'GET', url + '&private-key=private-value', {
+		cookie: 'private-cookie', authorization: 'private-auth', range: 'bytes=0-9',
+		'cache-control': 'max-age=0, NO-CACHE'
+	} );
+	assert.deepEqual( result, {
+		cookiePresent: true, authorizationPresent: true, rangePresent: true,
+		cacheControlVeto: true, unexpectedQuery: true
+	} );
+	assert.doesNotMatch( JSON.stringify( result ), /private-|XMLHttpRequest|https:|bytes=|NO-CACHE/ );
+	assert.equal( readingRequestPolicy( 'GET', url, { 'cache-control': 'max-age=0' } ).cacheControlVeto, false );
+	assert.equal( readingRequestPolicy( 'GET', url, { 'cache-control': 'no-store' } ).cacheControlVeto, true );
+	assert.equal( readingRequestPolicy( 'POST', url, {} ).unexpectedQuery, null );
+	assert.deepEqual( readingRequestPolicy( 'GET', 'invalid', null ), {
+		cookiePresent: null, authorizationPresent: null, rangePresent: null,
+		cacheControlVeto: null, unexpectedQuery: null
+	} );
+} );
 
 test( 'reading provenance is limited to known response sources and bounded valid JSON', () => {
 	const body = source => Buffer.from( JSON.stringify( {

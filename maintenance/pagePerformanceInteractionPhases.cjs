@@ -81,6 +81,42 @@ function readingSourceFromBody( body ) {
 	}
 }
 
+// Match only the browser-observable subset of FragmentService::read's
+// request guards. This is not a server-side eligibility decision: sessions,
+// graph review, permissions, proxy transformations and storage remain unknown.
+const READING_QUERY_KEYS = new Set( [ 'action', 'page', 'useskin', 'uselang', 'format',
+	'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin' ] );
+
+function readingRequestPolicy( method, url, headers ) {
+	let unexpectedQuery = null;
+	if ( method === 'GET' ) {
+		try {
+			unexpectedQuery = Array.from( new URL( url ).searchParams.keys() )
+				.some( key => !READING_QUERY_KEYS.has( key ) );
+		} catch ( _ ) {}
+	}
+	const present = name => headers === null ? null : !!headers[name];
+	return {
+		cookiePresent: present( 'cookie' ),
+		authorizationPresent: present( 'authorization' ),
+		rangePresent: present( 'range' ),
+		cacheControlVeto: headers === null ? null : /no-cache|no-store/i.test( headers['cache-control'] || '' ),
+		unexpectedQuery
+	};
+}
+
+async function observeReadingPolicy( request, row ) {
+	if ( row.redirected || !row.finished || row.failed ) return null;
+	let headers = null;
+	try {
+		// Playwright's ordinary headers() omits Cookie and other security
+		// headers. Read the actual recorded headers, once, only to reduce them
+		// to booleans. Never log or retain a header value or parameter name.
+		headers = await request.allHeaders();
+	} catch ( _ ) {}
+	return readingRequestPolicy( row.method, request.url(), headers );
+}
+
 async function observeReadingSource( request, row ) {
 	if ( !row.finished || row.failed || row.redirected || row.status !== 200 ) return null;
 	try {
@@ -130,7 +166,8 @@ function observeReadingRequests( page, classify ) {
 		} ) );
 		const reading = [];
 		for ( const { request, row } of observed ) {
-			reading.push( { ...row, source: await observeReadingSource( request, row ) } );
+			reading.push( { ...row, source: await observeReadingSource( request, row ),
+				requestPolicy: await observeReadingPolicy( request, row ) } );
 		}
 		return {
 			truncated, phases: clock.phases, reading,
@@ -159,4 +196,4 @@ function readingTiming( row, timing, clock, click, redirected ) {
 	return { ...row, redirected, window, start, requestStart, responseStart, responseEnd };
 }
 
-module.exports = { armPhase, observeReadingRequests, readingTiming, readingSourceFromBody };
+module.exports = { armPhase, observeReadingRequests, readingTiming, readingSourceFromBody, readingRequestPolicy };
