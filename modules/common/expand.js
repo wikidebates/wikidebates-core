@@ -23,7 +23,7 @@
 	 * Shared UI for two on-demand wikitext expansions. Keep the trigger available
 	 * on errors, and allow a real retry instead of replaying a throttled failure.
 	 */
-	function wkExpandWikitext( button, wrapperClass, dropClass, wikitext, bucket, expectedClass ) {
+	function wkExpandWikitext( button, wrapperClass, dropClass, wikitext, bucket, expectedClass, recentDebates ) {
 		var $button = jQuery( button );
 		if ( !$button.length || $button.data( 'wk-expand-loading' ) ) return;
 
@@ -50,7 +50,7 @@
 		} ).then( function () {
 			if ( !$button[ 0 ].isConnected ) return null;
 			if ( !$wrapper[ 0 ].isConnected ) throw new Error( 'wkExpand:missing-target' );
-			return WK.wkParseWikitext( wikitext, bucket, { retry: true } );
+			return WK.wkParseWikitext( wikitext, bucket, { retry: true, recentDebates: recentDebates } );
 		} ).then( function ( html ) {
 			if ( html === null ) return;
 			if ( !$button[ 0 ].isConnected ) return;

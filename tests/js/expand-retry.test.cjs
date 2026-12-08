@@ -21,6 +21,20 @@ const html = '<section id="first"><div class="more-content-button" data-recent-d
 	'<div class="latest-changes-button mw-ui-button" data-page="Debate B">Show B</div>' +
 	'<div class="latest-changes-wrapper"></div></section>';
 
+function response( params, html ) {
+	return params.action === 'wikidebatesrecentdebates' ?
+		{ wikidebatesrecentdebates: { html: html } } : { parse: { text: html } };
+}
+
+function assertRecentRequest( params, mode, ids, language = 'fr' ) {
+	assert.equal( params.action, 'wikidebatesrecentdebates' );
+	assert.equal( params.mode, mode );
+	assert.equal( params.ids, ids );
+	assert.equal( params.uselang, language );
+	assert.equal( params.formatversion, 2 );
+	assert.deepEqual( Object.keys( params ).sort(), [ 'action', 'formatversion', 'ids', 'mode', 'uselang' ] );
+}
+
 async function fixture( t, language = 'fr' ) {
 	const env = await environment( html, {
 		wgUserLanguage: language,
@@ -45,7 +59,7 @@ async function fixture( t, language = 'fr' ) {
 	run( 'modules/features/view.ns0.idle.js' );
 	return { ...env, calls, catalog,
 		click: ( selector ) => $( selector ).trigger( 'click' ),
-		resolve: ( n, html ) => calls[ n ].deferred.resolve( { parse: { text: html } } ),
+		resolve: ( n, html ) => calls[ n ].deferred.resolve( response( calls[ n ].params, html ) ),
 		reject: ( n ) => calls[ n ].deferred.reject( 'http' ) };
 }
 
@@ -55,7 +69,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 1, 'simultaneous clicks never send duplicate requests' );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.notEqual( $( '#first .more-content-button' ).css( 'display' ), 'none' );
 	assert.equal( $( '#first .wk-expand-status' ).text(), catalog[ 'wk-expand-loading' ] );
@@ -68,7 +82,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 2, 'an explicit retry bypasses the fifteen-second failure throttle' );
-	assert.equal( calls[ 1 ].params.text, calls[ 0 ].params.text );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3' );
 	resolve( 1, '<div class="wk-recent-debates-extra"><p id="loaded-more">Available</p></div>' );
 	await tick();
 	assert.equal( $( '#loaded-more' ).text(), 'Available' );
@@ -108,8 +122,8 @@ test( 'two independent more-content buttons never share their busy state', async
 	assert.equal( calls.length, 2 );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.equal( $( '#second .more-content-button' ).attr( 'aria-busy' ), 'true' );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
-	assert.equal( calls[ 1 ].params.text, '{{#recentdebates:created|view=extra|ids=19,21}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
+	assertRecentRequest( calls[ 1 ].params, 'created', '19,21' );
 	resolve( 1, '<div class="wk-recent-debates-extra">Second</div>' );
 	await tick();
 	assert.equal( $( '#second .more-content-button' ).css( 'display' ), 'none' );
@@ -151,7 +165,7 @@ test( 'unexpected successful markup insertion errors leave the original button r
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-disabled' ), undefined );
 } );
 
-test( 'native recent portal expands exact IDs, rejects parser errors and keeps a working retry', async ( t ) => {
+test( 'native recent portal expands exact IDs, rejects malformed native HTML and keeps a working retry', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
 	$( '#first .more-content-button' ).attr( {
 		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
@@ -159,7 +173,7 @@ test( 'native recent portal expands exact IDs, rejects parser errors and keeps a
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 1 );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
 	resolve( 0, '<div class="error">Unavailable</div>' );
 	await tick();
 	assert.equal( $( '#first .wk-expand-status' ).attr( 'role' ), 'alert' );
@@ -225,7 +239,7 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	window.mw.Api = function () {
 		this.post = params => {
 			posts.push( params );
-			return $.Deferred().resolve( { parse: { text: '<div class="wk-recent-debates-extra">Loaded</div>' } } ).promise();
+			return $.Deferred().resolve( response( params, '<div class="wk-recent-debates-extra">Loaded</div>' ) ).promise();
 		};
 	};
 	run( 'modules/common/i18n.js' );
@@ -253,6 +267,8 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	$( '#first .more-content-button' ).trigger( 'click' );
 	await tick();
 	assert.equal( posts.length, 2 );
+	assert.equal( posts[ 0 ].action, 'parse' );
+	assertRecentRequest( posts[ 1 ], 'modified', '17,42,3' );
 	assert.equal( modules.length, 2, 'The same engine is reused for other expansions' );
 } );
 
@@ -315,7 +331,7 @@ test( 'simultaneous expansions join one initial ResourceLoader request', async (
 	window.mw.loader.using=name=>{moduleRequests.push(name);return loading.promise();};
 	window.mw.Api=function(){this.post=params=>{
 		posts.push(params);
-		return $.Deferred().resolve({parse:{text:'<div class="wk-recent-debates-extra">Loaded</div>'}}).promise();
+		return $.Deferred().resolve( response( params, '<div class="wk-recent-debates-extra">Loaded</div>' ) ).promise();
 	};};
 	run('modules/common/i18n.js');
 	run('modules/common/parse-shared.js');
@@ -331,6 +347,56 @@ test( 'simultaneous expansions join one initial ResourceLoader request', async (
 	loading.resolve();
 	await tick();
 	assert.equal(posts.length,2);
+	assert.equal( posts[ 0 ].action, 'parse' );
+	assertRecentRequest( posts[ 1 ], 'modified', '17,42,3' );
 	assert.equal($('#latest-a .wk-expand-status').length,0);
 	assert.equal($('#first .wk-expand-status').length,0);
 });
+
+test( 'native snapshot validation rejects repeated and out-of-range IDs before dispatch', async ( t ) => {
+	const { $, calls, click } = await fixture( t );
+	for ( const ids of [ '1,1', '4294967296', '1,2,3,4,5,6,7', '01' ] ) {
+		$( '#first .more-content-button' ).attr( 'data-recent-debates-ids', ids );
+		click( '#first .more-content-button' );
+		await tick();
+	}
+	assert.equal( calls.length, 0 );
+} );
+
+test( 'same pending snapshot shares the native request, while a later activation revalidates', async ( t ) => {
+	const { $, calls, click, resolve, window } = await fixture( t, 'en' );
+	$( '#second .more-content-button' ).attr( {
+		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
+	} );
+	click( '#first .more-content-button' );
+	click( '#second .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 1 );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3', 'en' );
+	resolve( 0, '<div class="wk-recent-debates-extra">Public</div>' );
+	await tick();
+	assert.equal( $( '#first .wk-recent-debates-extra' ).text(), 'Public' );
+	assert.equal( $( '#second .wk-recent-debates-extra' ).text(), 'Public' );
+	const pending = window.Wikidebates.wkParseWikitext( '{{#recentdebates:modified|view=extra|ids=17,42,3}}', 'latest',
+		{ retry: true, recentDebates: { mode: 'modified', ids: '17,42,3' } } );
+	assert.equal( calls.length, 2 );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3', 'en' );
+	// A legacy parse-shaped response cannot be accepted by the native route.
+	calls[ 1 ].deferred.resolve( { parse: { text: 'Old response' } } );
+	await assert.rejects( pending, /invalid-response/ );
+} );
+
+test( 'native and legacy requests with the same expression never coalesce', async ( t ) => {
+	const { window, calls, resolve } = await fixture( t );
+	const text = '{{#recentdebates:modified|view=extra|ids=17,42,3}}';
+	const WK = window.Wikidebates;
+	const old = WK.wkParseWikitext( text, 'latest' );
+	const direct = WK.wkParseWikitext( text, 'latest', { recentDebates: { mode: 'modified', ids: '17,42,3' } } );
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 0 ].params.action, 'parse' );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3' );
+	resolve( 0, 'Legacy' );
+	resolve( 1, 'Native' );
+	assert.equal( await old, 'Legacy' );
+	assert.equal( await direct, 'Native' );
+} );
