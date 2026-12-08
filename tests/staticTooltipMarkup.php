@@ -42,3 +42,18 @@ $nested = '<span class="wk-help-tooltip"><span class="wk-help-content"><span cla
 same($nested, StaticTooltipMarkup::enhance($nested, 'fr'), 'Nested help remains readable without conflicting triggers');
 same('<p>Ordinary article</p>', StaticTooltipMarkup::enhance('<p>Ordinary article</p>', 'fr'), 'No-op without markers');
 echo "OK: native static HTML titles, help, references, fallback and preserved source bytes\n";
+
+
+// Optional cross-extension integration: the reader must be able to
+// enhance pending PageForms help without defining a second #info handler.
+$fragmentClass = new ReflectionClass(\MediaWiki\Extension\Wikidebates\Reading\FragmentService::class);
+$fragmentHelper = $fragmentClass->getMethod('enhancePageFormsHelp');
+$fragmentMarker = '<span class="pf-native-info" data-pf-info-pending="1"><span class="pf-native-info-content">Help</span></span>';
+$fragmentHelp = $fragmentHelper->invoke(null, $fragmentMarker);
+if (class_exists(\PFNativeInfo::class)) {
+	check(str_contains($fragmentHelp, 'data-wk-popover="help"'), 'PageForms native help uses reader popover contract');
+	check(str_contains($fragmentHelp, 'popovertarget='), 'PageForms native help is enhanced in fragments');
+} else {
+	same($fragmentMarker, $fragmentHelp, 'Older/absent PageForms leaves help text readable');
+}
+same('<p>Ordinary article</p>', $fragmentHelper->invoke(null, '<p>Ordinary article</p>'), 'No-op for ordinary fragments');
