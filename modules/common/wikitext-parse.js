@@ -133,7 +133,8 @@
 			inFlightKey: inFlightKey, keyLocal: keyLocal, cacheKey: cacheKey,
 			bucket: bucket, language: language, finished: false,
 			isMap: wkIsMapQuery( bucket, keyLocal ), map: options && options.map,
-			linkPreview: options && options.linkPreview
+			linkPreview: options && options.linkPreview,
+			wikipediaPreview: options && options.wikipediaPreview
 		};
 		job.promise = new Promise( function ( resolve, reject ) {
 			job.resolve = resolve;
@@ -207,7 +208,7 @@
 			};
 			// The map consumes only HTML. Skip MediaWiki's default link, section,
 			// category, template and other metadata, and the discarded debug report.
-			// Other parse clients (including Wikipedia hovers) keep their contract.
+			// Other generic parse clients keep their contract.
 			if ( job.isMap ) {
 				params.prop = 'text';
 				params.disablelimitreport = 1;
@@ -219,6 +220,13 @@
 					mode: job.map.mode, uselang: job.language, formatversion: 2
 				} ).then( function ( data ) {
 					return { parse: { text: data && data.wikidebatesargumentmap && data.wikidebatesargumentmap.html } };
+				} );
+			} else if ( job.wikipediaPreview ) {
+				request = wkGetApi().get( {
+					action: 'wikidebateswikipediapreview', article: job.wikipediaPreview.article,
+					language: job.wikipediaPreview.language, uselang: job.language, formatversion: 2
+				} ).then( function ( data ) {
+					return { parse: { text: data && data.wikidebateswikipediapreview && data.wikidebateswikipediapreview.html } };
 				} );
 			} else if ( job.linkPreview ) {
 				request = wkGetApi().get( {
@@ -238,7 +246,7 @@
 					if ( html && typeof html === 'object' ) html = html[ '*' ];
 					if ( typeof html !== 'string' ) throw new Error( 'wkParse:invalid-response' );
 					html = html.replace( /<!--[\S\s]*?-->/gm, '' );
-					if ( job.bucket !== 'latest' ) {
+					if ( job.bucket !== 'latest' && !( job.wikipediaPreview && html === '' ) ) {
 						var cache = wkGetBucketCache( job.bucket );
 						var max = WK_PARSE_CACHE_MAX[ job.bucket ];
 						if ( typeof max !== 'number' ) max = WK_PARSE_CACHE_MAX.def;

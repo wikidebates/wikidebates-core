@@ -45,7 +45,8 @@ async function fixture( t, config = {} ) {
 			const call = calls[ index ];
 			call.pending.resolve( call.params.action === 'wikidebatesargumentmap' ?
 				{ wikidebatesargumentmap: { html } } : call.params.action === 'wikidebateslinkpreview' ?
-				{ wikidebateslinkpreview: { html } } : { parse: { text: html } } );
+				{ wikidebateslinkpreview: { html } } : call.params.action === 'wikidebateswikipediapreview' ?
+				{ wikidebateswikipediapreview: { html } } : { parse: { text: html } } );
 			await tick();
 		},
 		contents: () => $( el ).find( '.hover-wrapper' ).html() || ''
@@ -366,15 +367,79 @@ test( 'an internal preview does not display a response after the link changes or
 	assert.doesNotMatch( contents(), /Late reply/ );
 } );
 
-test( 'Wikipedia still uses the original template instead of the internal semantic property', async ( t ) => {
-	const { window, calls, enter, reply, contents } = await fixture( t, linkPreviewConfig() );
-	const link = setLinkPreview( window, 'https://fr.wikipedia.org/wiki/Exemple' );
+test( 'Wikipedia uses its native API and the language and literal article of the link', async ( t ) => {
+	const { window, calls, enter, leave, reply, contents, setLanguage } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, 'https://fr.wikipedia.org/wiki/C%2B%2B_et_100%25#Section' );
 	link.parentElement.className = 'hover-wikipedia';
+	link.textContent = 'Different label';
+	setLanguage( 'en' );
+	assert.equal( calls.length, 0, 'No request without a hover' );
 	await enter();
 	assert.equal( calls.length, 1 );
-	assert.equal( calls[ 0 ].params.text, '{{Survol de lien Wikipédia|Exemple||}}' );
-	await reply( 0, '<b>Wikipedia</b>' );
-	assert.match( contents(), /Wikipedia/ );
+	assert.equal( calls[ 0 ].method, 'GET' );
+	assert.equal( calls[ 0 ].params.action, 'wikidebateswikipediapreview' );
+	assert.equal( calls[ 0 ].params.article, 'C++ et 100%' );
+	assert.equal( calls[ 0 ].params.language, 'fr' );
+	assert.equal( calls[ 0 ].params.uselang, 'en' );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'text' ), false );
+	await reply( 0, '<b>French Wikipedia</b>' );
+	assert.match( contents(), /French Wikipedia/ );
+	leave();
+	await enter();
+	assert.equal( calls.length, 1, 'Same Wikipedia target uses cached HTML' );
+	leave();
+	link.href = 'https://en.wikipedia.org/wiki/C%2B%2B_et_100%25';
+	await enter();
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 1 ].params.language, 'en' );
+	await reply( 1, '<b>English Wikipedia</b>' );
+	assert.match( contents(), /English Wikipedia/ );
+} );
+
+test( 'Wikipedia preview rejects untrusted or malformed link targets', async ( t ) => {
+	const { window, calls, enter, leave } = await fixture( t );
+	const link = setLinkPreview( window );
+	link.parentElement.className = 'hover-wikipedia';
+	for ( const href of [ 'https://example.test/wiki/Test', 'https://fr.wikipedia.org.example.test/wiki/Test',
+		'https://fr.wikipedia.org:8443/wiki/Test', 'https://user@fr.wikipedia.org/wiki/Test',
+		'https://fr.wikipedia.org/w/index.php?title=Test', 'https://fr.wikipedia.org/wiki/A%7CB',
+		'https://fr.wikipedia.org/wiki/%ZZ', 'https://de.wikipedia.org/wiki/Test' ] ) {
+		link.setAttribute( 'href', href );
+		await enter();
+		leave();
+	}
+	assert.equal( calls.length, 0 );
+} );
+
+test( 'empty Wikipedia previews remain hidden and are not permanently cached', async ( t ) => {
+	const { window, $, calls, enter, leave, reply, contents } = await fixture( t );
+	const link = setLinkPreview( window, 'https://en.wikipedia.org/wiki/Example' );
+	link.parentElement.className = 'hover-wikipedia';
+	await enter();
+	await reply( 0, '' );
+	assert.equal( $( '#hover .hover-wrapper' ).attr( 'aria-hidden' ), 'true' );
+	assert.equal( contents(), '' );
+	leave();
+	await enter();
+	assert.equal( calls.length, 2 );
+	await reply( 1, '<p>Found later</p>' );
+	assert.match( contents(), /Found later/ );
+} );
+
+test( 'a failed Wikipedia preview never invokes the generic parser', async ( t ) => {
+	const { window, calls, enter, leave, contents } = await fixture( t );
+	const link = setLinkPreview( window, 'https://en.wikipedia.org/wiki/Example' );
+	link.parentElement.className = 'hover-wikipedia';
+	await enter();
+	calls[ 0 ].pending.reject( 'unavailable' );
+	await tick();
+	assert.equal( calls.length, 1 );
+	assert.equal( contents(), '' );
+	leave();
+	link.href = 'https://en.wikipedia.org/wiki/Another';
+	await enter();
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 1 ].params.action, 'wikidebateswikipediapreview' );
 } );
 
 test( 'native link preview failure never falls back to action=parse', async ( t ) => {
