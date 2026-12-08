@@ -213,6 +213,13 @@ try {
 		usleep( 100000 );
 	}
 	ensure( $ready, 'Disposable server is listening' );
+	if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) {
+		ensure( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1', 'Net summary suite uses the native non-SMW lab' );
+		$browser = proc_open( [ 'node', __DIR__ . '/netSummaryBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
+		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
+			'Actual PageForms summary adapter and persisted revision comments' );
+		return;
+	}
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
 	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {

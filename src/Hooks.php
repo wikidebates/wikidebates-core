@@ -17,6 +17,7 @@ class Hooks {
 		$out->addJsConfigVars( 'wgWikidebatesWikiNames', MessageCatalog::siteNames(
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
 		) );
+		EditSummaryRules::configure( $out );
 		Seo\Metadata::beforePageDisplay( $out );
 		if ( $out->getTitle()?->isSpecial( 'Movepage' ) ) {
 			$out->addModules( 'ext.wikidebates.moveTitle' );
