@@ -1,5 +1,7 @@
 <?php
 
+use MediaWiki\Title\Title;
+
 /** Representative production field names and embedded templates, on the disposable lab only. */
 if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) !== '1' || PHP_SAPI !== 'cli' ) {
 	throw new RuntimeException( 'Only the disposable net-summary fixture may be initialized' );
