@@ -164,6 +164,24 @@ $buttonIds = static function ( string $html, string $mode ): string {
 	check( $button !== null && !$button->hasAttribute( 'data-page' ), 'Direct native expansion button' );
 	return $button->getAttribute( 'data-recent-debates-ids' );
 };
+	// Exercise actual ApiMain dispatch, not a mock of the public interface.
+$expandApi = static function ( string $mode, string $ids ): string {
+	$api = new \MediaWiki\Api\ApiMain( new \MediaWiki\Request\FauxRequest( [
+		'action' => 'wikidebatesrecentdebates', 'mode' => $mode, 'ids' => $ids, 'formatversion' => 2,
+	], true ) );
+	$api->execute();
+	$html = $api->getResult()->getResultData( [], [ 'Strip' => 'all' ] )['wikidebatesrecentdebates']['html'] ?? null;
+	check( is_string( $html ), 'Native expansion API returns HTML' );
+	return $html;
+};
+$canonicalExtra = static function ( string $html ): string {
+	$doc = new DOMDocument();
+	$doc->loadHTML( '<meta charset="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+	$xpath = new DOMXPath( $doc );
+	$node = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " wk-recent-debates-extra ")]' )->item( 0 );
+	check( $node !== null, 'Successful expansion marker' );
+	return preg_replace( '/>\s+</', '><', $doc->saveHTML( $node ) );
+};
 foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $initialSize, $extraSize ] ) {
 	$full = $links( $render( $mode ) );
 	$preview = $render( $mode . '|view=preview' );
@@ -171,6 +189,9 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 	$ids = $buttonIds( $preview, $mode );
 	$expected = array_slice( $full, $initialSize, $extraSize );
 	$extra = $render( $mode . '|view=extra|ids=' . $ids );
+	$direct = $expandApi( $mode, $ids );
+	same( $canonicalExtra( $extra ), $canonicalExtra( $direct ), 'API and parser expansion HTML match: ' . $mode );
+	same( $expected, $links( $direct ), 'API preserves exact order: ' . $mode );
 	check( str_contains( $extra, 'wk-recent-debates-extra' ), 'Successful expansion marker' );
 	same( $expected, $links( $extra ), 'Exact nonoverlapping expansion for ' . $mode );
 	// Reverse the ID order to prove expansion is not a new sorted ranking.
@@ -179,6 +200,40 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 		'Snapshot order retained for ' . $mode );
 	$unrelated = Title::newFromText( 'WD Recent Unrelated' )->getArticleID();
 	same( [], $links( $render( $mode . '|view=extra|ids=' . $unrelated ) ), 'Nondebate ID never rendered' );
+	same( [], $links( $expandApi( $mode, (string)$unrelated ) ), 'API excludes unrelated page' );
+	same( array_reverse( $expected ), $links( $expandApi( $mode, $reversed ) ), 'API preserves reversed snapshot' );
+	// Diagnostic only. Interleave both routes after warmup and report medians.
+	$parseMs = $nativeMs = [];
+	for ( $i = 0; $i < 9; $i++ ) {
+		$calls = [
+			'parse' => static function () use ( $mode, $ids ): array {
+				$api = new \MediaWiki\Api\ApiMain( new \MediaWiki\Request\FauxRequest( [
+					'action' => 'parse', 'contentmodel' => 'wikitext',
+					'text' => '{{#recentdebates:' . $mode . '|view=extra|ids=' . $ids . '}}',
+					'formatversion' => 2, 'useskin' => 'vector', 'usearticle' => 1, 'redirects' => 1,
+				], true ) );
+				$api->execute();
+				return $api->getResult()->getResultData( [], [ 'Strip' => 'all' ] );
+			},
+			'native' => static fn () => $expandApi( $mode, $ids ),
+		];
+		if ( $i % 2 ) { $calls = array_reverse( $calls, true ); }
+		foreach ( $calls as $route => $call ) {
+			$start = hrtime( true );
+			$result = $call();
+			$ms = ( hrtime( true ) - $start ) / 1e6;
+			if ( $route === 'parse' ) {
+				check( isset( $result['parse']['text'] ), 'Successful legacy benchmark request' );
+				if ( $i >= 2 ) { $parseMs[] = $ms; }
+			} elseif ( $i >= 2 ) { $nativeMs[] = $ms; }
+		}
+	}
+	sort( $parseMs ); sort( $nativeMs );
+	echo 'RECENT_EXPANSION_BENCHMARK ' . json_encode( [
+		'language' => $language, 'mode' => $mode, 'samples' => count( $parseMs ),
+		'parse_ms' => $parseMs, 'native_ms' => $nativeMs,
+		'parse_median_ms' => $parseMs[3], 'native_median_ms' => $nativeMs[3],
+	], JSON_THROW_ON_ERROR ) . "\n";
 }
 $active = $render( 'active|view=preview' );
 same( 5, count( $links( $active ) ), 'Active preview contains five results' );
