@@ -1265,6 +1265,7 @@
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
 		"wikidebateswikipediapreview": "MediaWiki\\Extension\\Wikidebates\\ApiWikipediaPreview",
+		"wikidebatesrecentdebates": "MediaWiki\\Extension\\Wikidebates\\ApiRecentDebateExpansion",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
 		"wikidebatesgroupedcompletion": "MediaWiki\\Extension\\Wikidebates\\Search\\ApiGroupedCompletion",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",

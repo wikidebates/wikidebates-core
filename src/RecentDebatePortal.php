@@ -166,9 +166,7 @@ final class RecentDebatePortal {
 			if ( $ids !== null ) {
 				// The click receives only the public page IDs selected by the preview.
 				// Do not recompute the expensive activity ranking or trust cached HTML.
-				$rows = $mode === 'created' ? self::created( $services, $names, $ids ) :
-					array_values( PortalPages::read( $services, $ids, $names['debates'], true ) );
-				$rows = self::orderSnapshot( $rows, $ids );
+				$rows = self::readExpansion( $services, $names, $mode, $ids );
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
@@ -195,8 +193,7 @@ final class RecentDebatePortal {
 						( $extra ? self::moreButton( $mode, $extra, $lang ) : $footer );
 				} else {
 					// The marker distinguishes successful empty results from a parser error.
-					$text = Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
-						( $extra ? self::listText( self::renderItems( $parser, $extra, $lang ), $lang ) : '' ) . $footer );
+					$text = self::extraText( $parser, $extra, $lang, $footer );
 				}
 			}
 			if ( $reviewed && GraphRenderCache::enabled() && $ids === null ) {
@@ -219,6 +216,34 @@ final class RecentDebatePortal {
 			return self::output( Html::element( 'div', [ 'class' => 'error' ],
 				self::message( 'wikidebates-debate-portal-unavailable', $lang ) ) );
 		}
+	}
+
+	/** Shared exact-ID expansion path: no activity reranking or semantic reads. */
+	private static function readExpansion( MediaWikiServices $services, array $names, string $mode, array $ids ): array {
+		$rows = $mode === 'created' ? self::created( $services, $names, $ids ) :
+			array_values( PortalPages::read( $services, $ids, $names['debates'], true ) );
+		return self::orderSnapshot( $rows, $ids );
+	}
+
+	private static function extraText( ?Parser $parser, array $rows, \Language $lang, string $footer ): string {
+		return Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
+			( $rows ? self::listText( self::renderItems( $parser, $rows, $lang ), $lang ) : '' ) . $footer );
+	}
+
+	/** API-only exact snapshot expansion. No Parser or ParserOutput is created. */
+	public static function renderExpansion( string $mode, string $value ): string {
+		$ids = self::expansionIds( $mode, $value );
+		$services = MediaWikiServices::getInstance();
+		$lang = $services->getContentLanguage();
+		$names = self::names( $lang->getCode() );
+		$portal = Title::newFromText( $names[$mode . '-page'] );
+		if ( !$portal || $portal->isExternal() || !$portal->canExist() ) {
+			throw new \RuntimeException( 'Invalid portal title' );
+		}
+		$rows = self::readExpansion( $services, $names, $mode, $ids );
+		$footer = self::footer( null, $mode, $portal, $lang );
+		return Html::rawElement( 'div', [ 'class' => 'mw-parser-output' ],
+			self::extraText( null, $rows, $lang, $footer ) );
 	}
 
 	private static function output( string $text ): array {
@@ -453,7 +478,7 @@ final class RecentDebatePortal {
 		return wfMessage( $key )->inLanguage( $lang )->plain();
 	}
 
-	private static function renderItems( Parser $parser, array $rows, \Language $lang ): array {
+	private static function renderItems( ?Parser $parser, array $rows, \Language $lang ): array {
 		$items = [];
 		$attribution = $hidden = null;
 		$authors = [];
@@ -494,7 +519,7 @@ final class RecentDebatePortal {
 				Html::element( 'div', [ 'class' => 'more-content-drop hide' ] ) ) );
 	}
 
-	private static function footer( Parser $parser, string $mode, Title $portal, \Language $lang ): string {
+	private static function footer( ?Parser $parser, string $mode, Title $portal, \Language $lang ): string {
 		$link = $mode === 'modified' ?
 			PortalPages::link( $parser, SpecialPage::getTitleFor( 'Recentchanges' ), self::message( 'recentchanges', $lang ) ) :
 			PortalPages::link( $parser, $portal, $portal->getText() );
