@@ -152,3 +152,80 @@ test( 'late child response and retry cannot restore an obsolete action context',
 	assert.equal( window.history.length, historyLength );
 	assert.doesNotMatch( D.querySelector( '#wk-reading-content' ).textContent, /Late child/ );
 } );
+
+
+// Large native lists exercise the common renderer through real ordinary
+// navigation and browser history, rather than a separate test-only renderer.
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': ordinary sibling navigation retains all unchanged DOM rows and links', async ( t ) => {
+		const { WK, D, window, reply, ready } = await reader( t, skin );
+		const entries = Array.from( { length: 60 }, ( _, i ) => ( { page: 'Fixture ' + i, title: 'Argument ' + i } ) );
+		const state = WK.WK_READING.state;
+		state.siblingsByDepth[ 1 ] = entries;
+		const open = ( i, side = 'pour' ) => WK.wkOpenReadingModeFromPageTitle( entries[ i ].page,
+			[ { page: '', title: 'Debate' }, { ...entries[ i ], type: side } ] );
+		open( 0 );
+		reply(); await ready();
+		const sidebar = D.getElementById( 'wk-reading-siblings' );
+		const list = sidebar.querySelector( 'ul' );
+		const label = sidebar.querySelector( '.wk-reading-siblings__label' );
+		const rows = Array.from( list.children );
+		const controls = rows.map( row => row.querySelector( '.wk-reading-siblings__title' ).firstElementChild );
+		const observer = new window.MutationObserver( () => {} );
+		observer.observe( sidebar, { subtree: true, childList: true, attributes: true, characterData: true } );
+		t.after( () => observer.disconnect() );
+
+		// Real link activation goes through the normal delegated click handler.
+		controls[ 1 ].click();
+		const mutations = observer.takeRecords();
+		assert.ok( mutations.length > 0 );
+		assert.ok( mutations.every( change => rows[ 0 ].contains( change.target ) || rows[ 1 ].contains( change.target ) ),
+			'Only the old and new current rows may mutate' );
+		assert.equal( sidebar.querySelector( 'ul' ), list );
+		assert.equal( sidebar.querySelector( '.wk-reading-siblings__label' ), label );
+		assert.ok( rows.every( ( row, i ) => list.children[ i ] === row ), 'All sixty list items are retained' );
+		assert.equal( controls.slice( 2 ).filter( ( control, i ) => rows[ i + 2 ].contains( control ) ).length, 58 );
+		assert.equal( list.querySelector( '[aria-current="location"]' ).textContent, 'Argument 1' );
+		assert.equal( rows[ 0 ].querySelector( 'a' ).dataset.page, 'Fixture 0' );
+		assert.equal( rows[ 0 ].querySelector( 'a' ).getAttribute( 'href' ), '/wiki/Fixture%200' );
+		assert.equal( list.querySelector( '.wk-reading-siblings__completed' ), null );
+		assert.equal( state._wkCurrentPage, 'Fixture 1' );
+		reply(); await ready();
+
+		// History restores a cloned snapshot. It must not rebuild the list.
+		window.history.back();
+		await waitFor( () => state._wkCurrentPage === 'Fixture 0' );
+		await ready();
+		assert.equal( sidebar.querySelector( 'ul' ), list );
+		assert.ok( rows.every( ( row, i ) => list.children[ i ] === row ) );
+		assert.equal( list.querySelector( '[aria-current="location"]' ).textContent, 'Argument 0' );
+		assert.equal( rows[ 59 ].querySelector( 'a' ), controls[ 59 ] );
+
+		// A renamed title patches text only, and an identical render is a no-op.
+		state.siblingsByDepth[ 1 ] = entries.map( ( entry, i ) => i === 59 ? { ...entry, title: 'Renamed argument' } : entry );
+		observer.takeRecords();
+		WK.wkOpenReadingModeFromPageTitle( 'Fixture 0', state.chain, { history: false } );
+		const renamed = observer.takeRecords();
+		assert.ok( renamed.length > 0 );
+		assert.ok( renamed.every( change => rows[ 59 ].contains( change.target ) ) );
+		assert.equal( rows[ 59 ].querySelector( 'a' ), controls[ 59 ] );
+		assert.equal( controls[ 59 ].textContent, 'Renamed argument' );
+		WK.wkOpenReadingModeFromPageTitle( 'Fixture 0', state.chain, { history: false } );
+		assert.equal( observer.takeRecords().length, 0, 'Identical render does not write to the sidebar' );
+		await ready();
+
+		// A different ordered list at the same depth, or another camp, needs
+		// a fresh list. This covers navigation into another branch of the tree.
+		state.siblingsByDepth[ 1 ] = [ entries[ 0 ], entries[ 2 ] ];
+		open( 0 );
+		const changed = sidebar.querySelector( 'ul' );
+		assert.notEqual( changed, list );
+		assert.deepEqual( Array.from( changed.children, row => row.textContent ), [ 'Argument 0', 'Argument 2' ] );
+		open( 0, 'contre' );
+		const con = sidebar.querySelector( 'ul' );
+		assert.notEqual( con, changed );
+		assert.ok( con.matches( '.is-con:not(.is-pro)' ) );
+		assert.equal( con.querySelector( '[aria-current]' ).textContent, 'Argument 0' );
+		await ready();
+	} );
+}

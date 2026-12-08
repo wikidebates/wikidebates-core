@@ -432,6 +432,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
     assert.equal(sidebar().querySelector('a'),null);
+    const proList=sidebar().querySelector('ul');
+    const proRows=Array.from(proList.children);
     const marks=()=>Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item')).filter(n=>n.querySelector('.wk-reading-siblings__completed')).map(n=>n.textContent);
     assert.deepEqual(marks(),[]);
     const history=window.history.length,historyState=JSON.stringify(window.history.state),url=window.location.href;
@@ -440,6 +442,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     choose('Fixture B').click();
     await waitFor(()=>panel().querySelector('.wk-reading-error'));
     assert.equal(heading(),'Fixture B');
+    assert.equal(sidebar().querySelector('ul'),proList);
+    assert.ok(proRows.every((row,i)=>proList.children[i]===row));
     assert.equal(sidebar().querySelector('[aria-current]').textContent,'Fixture B');
     if(skin==='minerva'){
         assert.equal(D.getElementById('wk-reading-left').inert,true);
@@ -464,6 +468,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
     assert.equal(panel().querySelector('.wk-assessment-progress').value,1);
     assert.deepEqual(marks(),['Fixture B'],'A completed zero-point evaluation is checked');
+    assert.equal(sidebar().querySelector('ul'),proList);
+    assert.ok(proRows.every((row,i)=>proList.children[i]===row));
     assert.equal(sidebar().querySelector('button[aria-label]').getAttribute('aria-label'),'Fixture B — '+player.completed);
     // Previous is actual navigation history: the jump back to A came from B.
     btn(player.previous).click();await ready('Fixture B');
@@ -477,6 +483,7 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
     assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
+    assert.notEqual(sidebar().querySelector('ul'),proList);
     assert.deepEqual(marks(),[]);
     choose('Fixture D').click();await ready('Fixture D');
     btn(player.unknown).click();await ready('Fixture C');

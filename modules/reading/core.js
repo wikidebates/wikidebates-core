@@ -12,6 +12,8 @@
 	var wkReadingCacheMeasurement = null;
 	var wkReadingReturnFocus = null;
 	var wkReadingActivity = null;
+	// The view belongs to a single live sidebar, never to the reading history.
+	var wkReadingSiblingViews = new WeakMap();
 
 	var WK_READING = {
 		enabled: true,
@@ -255,78 +257,144 @@
 		if ( items && items.length ) wkReadingStoreSiblingsAtDepth( depth, items );
 	}
 
-	// The native sibling list has one renderer for ordinary reading and
-	// hosted activities. Ordinary items are page links; an activity selects
-	// an in-memory item through a button, never through an answer-bearing URL.
+	// Shared by ordinary reading (links) and hosted activities (buttons).
+	// Keep every unaffected row and its controls in the DOM. Only a change
+	// of list structure, camp or navigation mode requires a new list.
+	function wkReadingPatchSiblingRow( view, row, item, current ) {
+		var isCurrent = row.key === current;
+		var title = item.title || '';
+		var assessment = view.activity && typeof item.completed === 'boolean';
+		var completed = assessment && item.completed;
+		var completedLabel = completed ? item.completedLabel : null;
+		var replaceControl = !row.control || row.current !== isCurrent;
+		if ( !replaceControl && row.title === title && row.assessment === assessment &&
+			row.completed === completed && row.completedLabel === completedLabel ) return;
+
+		if ( replaceControl ) {
+			var control = D.createElement( isCurrent ? 'div' : view.activity ? 'button' : 'a' );
+			control.className = isCurrent ? 'wk-reading-siblings__current' : 'wk-reading-siblings__link';
+			row.box.classList.toggle( 'is-current', isCurrent );
+			if ( isCurrent ) {
+				control.setAttribute( 'aria-current', 'location' );
+			} else if ( view.activity ) {
+				control.type = 'button';
+				control.addEventListener( 'click', function () {
+					// The assessment supplies a fresh callback on each argument.
+					// A retained control must use that callback, not an old closure.
+					if ( control.isConnected && row.control === control &&
+						wkReadingSiblingViews.get( view.container ) === view && view.select ) {
+						view.select( row.key );
+					}
+				} );
+			} else {
+				control.dataset.page = row.key;
+				control.href = mw.util.getUrl( row.key );
+			}
+			if ( row.control ) row.control.replaceWith( control );
+			else row.box.prepend( control );
+			row.control = control;
+		}
+		if ( replaceControl || row.title !== title ) row.control.textContent = title;
+
+		// Assessment-only semantics, without adding completion marks to the
+		// ordinary reader. An existing check is retained when the current changes.
+		if ( row.assessment !== assessment ) row.box.classList.toggle( 'wk-reading-siblings__title--assessment', assessment );
+		if ( completed ) {
+			if ( !row.check ) {
+				row.check = D.createElement( 'span' );
+				row.check.className = 'wk-reading-siblings__completed';
+				row.box.appendChild( row.check );
+			}
+			if ( replaceControl || !row.completed || row.completedLabel !== completedLabel ) {
+				if ( isCurrent ) {
+					row.check.removeAttribute( 'aria-hidden' );
+					row.check.setAttribute( 'role', 'img' );
+					row.check.setAttribute( 'aria-label', completedLabel );
+				} else {
+					row.check.removeAttribute( 'role' );
+					row.check.removeAttribute( 'aria-label' );
+					row.check.setAttribute( 'aria-hidden', 'true' );
+				}
+			}
+		} else if ( row.check ) {
+			row.check.remove();
+			row.check = null;
+		}
+		if ( completed && !isCurrent ) {
+			var accessibleLabel = title + ' — ' + completedLabel;
+			if ( row.control.getAttribute( 'aria-label' ) !== accessibleLabel ) {
+				row.control.setAttribute( 'aria-label', accessibleLabel );
+			}
+		} else if ( row.control.hasAttribute( 'aria-label' ) ) {
+			row.control.removeAttribute( 'aria-label' );
+		}
+		row.current = isCurrent;
+		row.title = title;
+		row.assessment = assessment;
+		row.completed = completed;
+		row.completedLabel = completedLabel;
+	}
+
 	function wkReadingRenderSiblingList( ui, items, current, side, label, select ) {
 		if ( !ui || !ui.siblings ) return;
-		ui.siblings.replaceChildren();
-		if ( !items || !items.length ) return;
+		var container = ui.siblings;
+		if ( !items || !items.length ) {
+			wkReadingSiblingViews.delete( container );
+			if ( container.hasChildNodes() ) container.replaceChildren();
+			return;
+		}
 
-		var sep = D.createElement( 'div' );
-		sep.className = 'wk-reading-siblings__sep';
-		ui.siblings.appendChild( sep );
+		var activity = typeof select === 'function';
+		side = side === 'con' ? 'con' : 'pro';
+		var entries = [];
+		items.forEach( function ( item ) {
+			var key = item && ( activity ? item.id : item.page );
+			if ( key ) entries.push( { key: key, item: item } );
+		} );
+		var view = wkReadingSiblingViews.get( container );
+		// Compare ordered keys, not object identity. Snapshots can be cloned
+		// during normal navigation and browser back/forward. Ordered comparison
+		// also preserves separate occurrences of the same ordinary page.
+		var reuse = view && view.side === side && view.activity === activity &&
+			view.label.parentNode === container && view.list.parentNode === container &&
+			view.rows.length === entries.length && view.list.children.length === entries.length &&
+			view.rows.every( function ( row, i ) {
+				return row.key === entries[ i ].key && view.list.children[ i ] === row.li;
+			} );
 
-		var h = D.createElement( 'div' );
-		h.className = 'wk-reading-siblings__label';
-		h.textContent = label;
-		ui.siblings.appendChild( h );
+		if ( !reuse ) {
+			var sep = D.createElement( 'div' );
+			sep.className = 'wk-reading-siblings__sep';
+			var h = D.createElement( 'div' );
+			h.className = 'wk-reading-siblings__label';
+			h.textContent = label;
+			var ul = D.createElement( 'ul' );
+			ul.className = 'wk-reading-siblings__list';
+			ul.classList.add( 'is-' + side );
+			view = { container: container, side: side, activity: activity, select: select,
+				label: h, list: ul, rows: [] };
+			entries.forEach( function ( entry ) {
+				var li = D.createElement( 'li' );
+				li.className = 'wk-reading-siblings__item';
+				var box = D.createElement( 'div' );
+				box.className = 'wk-reading-siblings__title wk-icon-before wk-icon-argument';
+				li.appendChild( box );
+				ul.appendChild( li );
+				view.rows.push( { key: entry.key, li: li, box: box, control: null, check: null } );
+			} );
+			wkReadingSiblingViews.set( container, view );
+			// Construct the list offscreen and attach it only after patching.
+			view.rows.forEach( function ( row, i ) {
+				wkReadingPatchSiblingRow( view, row, entries[ i ].item, current );
+			} );
+			container.replaceChildren( sep, h, ul );
+			return;
+		}
 
-		var ul = D.createElement( 'ul' );
-		ul.className = 'wk-reading-siblings__list';
-		ul.classList.add( side === 'con' ? 'is-con' : 'is-pro' );
-		ui.siblings.appendChild( ul );
-
-		items.forEach( function ( it ) {
-			var key = it && ( select ? it.id : it.page );
-			if ( !key ) return;
-
-			var li = D.createElement( 'li' );
-			li.className = 'wk-reading-siblings__item';
-			var box = D.createElement( 'div' );
-			box.className = 'wk-reading-siblings__title wk-icon-before wk-icon-argument';
-
-			if ( key === current ) {
-				box.classList.add( 'is-current' );
-				var cur = D.createElement( 'div' );
-				cur.className = 'wk-reading-siblings__current';
-				cur.setAttribute( 'aria-current', 'location' );
-				cur.textContent = it.title || '';
-				box.appendChild( cur );
-			} else {
-				var control = D.createElement( select ? 'button' : 'a' );
-				control.className = 'wk-reading-siblings__link';
-				control.textContent = it.title || '';
-				if ( select ) {
-					control.type = 'button';
-					control.addEventListener( 'click', function () {
-						if ( control.isConnected ) select( key );
-					} );
-				} else {
-					control.dataset.page = it.page;
-					control.href = mw.util.getUrl( it.page );
-				}
-				box.appendChild( control );
-			}
-			// Only assessment items explicitly provide a completion state.
-			// The ordinary reading list keeps exactly its existing structure.
-			if ( select && typeof it.completed === 'boolean' ) {
-				box.classList.add( 'wk-reading-siblings__title--assessment' );
-				if ( it.completed ) {
-					var check = D.createElement( 'span' );
-					check.className = 'wk-reading-siblings__completed';
-					if ( key === current ) {
-						check.setAttribute( 'role', 'img' );
-						check.setAttribute( 'aria-label', it.completedLabel );
-					} else {
-						check.setAttribute( 'aria-hidden', 'true' );
-						control.setAttribute( 'aria-label', it.title + ' — ' + it.completedLabel );
-					}
-					box.appendChild( check );
-				}
-			}
-			li.appendChild( box );
-			ul.appendChild( li );
+		view.select = select;
+		if ( view.label.textContent !== label ) view.label.textContent = label;
+		view.rows.forEach( function ( row, i ) {
+			wkReadingPatchSiblingRow( view, row, entries[ i ].item, current );
 		} );
 	}
 
@@ -354,7 +422,8 @@
 			items.length > 0 && typeof select === 'function';
 		if ( ui._wkLeftSetAvailable ) ui._wkLeftSetAvailable( visible );
 		else ui.left.hidden = !visible;
-		ui.siblings.setAttribute( 'aria-label', visible ? label : '' );
+		var ariaLabel = visible ? label : '';
+		if ( ui.siblings.getAttribute( 'aria-label' ) !== ariaLabel ) ui.siblings.setAttribute( 'aria-label', ariaLabel );
 		wkReadingRenderSiblingList( ui, visible ? items : [], current, side, label, select );
 		return true;
 	}
