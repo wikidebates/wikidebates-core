@@ -307,6 +307,57 @@ try {
 	$handoffNext = $handoffPass();
 	same( 'checkpoint-written', $handoffNext['status'], 'Verified repair republishes reviewed seal' );
 	check( $handoffNext['epoch'] > $handoffFirst['epoch'], 'Old epoch never reused during handoff' );
+	// Test the handoff against the real MariaDB control row.
+	$nextReview = [ 'review_sha256' => str_repeat( '6', 64 ) ] + $handoff +
+		[ 'maintenance_compatibility_sha256' => str_repeat( '7', 64 ) ];
+	$nextContract = ArgumentGraphReviewedMaintenance::contract( $nextReview, $language );
+	same( $reviewedContract, ArgumentGraphReviewedMaintenance::previousContract( $handoff, $nextReview, $language ),
+		'Both approved descriptors identify the exact predecessor' );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::previousContract( $handoff,
+		[ 'database_sha256' => str_repeat( '0', 64 ) ] + $nextReview, $language ), 'migration provenance' );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::previousContract( $handoff,
+		[ 'review_sha256' => $handoff['review_sha256'] ] + $nextReview, $language ), 'independently reviewed' );
+	$reject( static fn () => $owner->verifyInstalled( $nextContract ), 'Unexpected published checkpoint' );
+	$owner->verifyInstalled( $nextContract, $reviewedContract );
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$foreignSeal = ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $nextContract, $epoch, 120, str_repeat( '0', 64 ) );
+	$commit();
+	same( 'foreign-or-inconsistent-checkpoint', $foreignSeal['reason'], 'Cannot transfer an unapproved predecessor' );
+	check( GraphChangeJournal::matchesFence( $db, $reviewedContract, time() ), 'Foreign transfer preserves owned seal' );
+	$commit();
+	$transfer = ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $nextContract, $epoch, 120, $reviewedContract );
+	$commit();
+	same( 'checkpoint-written', $transfer['status'], 'Reviewed transfer committed' );
+	same( 'transferred', $transfer['handoff'], 'Predecessor replaced atomically' );
+	same( $epoch + 1, $transfer['epoch'], 'Handoff rotates cache generation' );
+	check( !GraphChangeJournal::matchesFence( $db, $reviewedContract, time() ), 'Old reader domain no longer valid' );
+	check( GraphChangeJournal::matchesFence( $db, $nextContract, time() ), 'New domain visible' );
+	$commit();
+	$retry = ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $nextContract, $transfer['epoch'], 120, $reviewedContract );
+	$commit();
+	same( 'already-current', $retry['handoff'], 'Interrupted caller can repeat the transfer' );
+	same( $transfer['epoch'], $retry['epoch'], 'Retry does not rotate again' );
+	$rollback = ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $reviewedContract, $retry['epoch'], 120, $nextContract );
+	$commit();
+	same( 'transferred', $rollback['handoff'], 'Rollback is another independently reviewed transfer' );
+	same( $retry['epoch'] + 1, $rollback['epoch'], 'Rollback never revives old cache generation' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$dirtyEpoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$dirtyTransfer = ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $nextContract, $dirtyEpoch, 120, $reviewedContract );
+	$commit();
+	same( 'pending', $dirtyTransfer['reason'], 'Dirty journal refuses transfer' );
+	same( 1, count( GraphChangeJournal::pending( $db ) ), 'Transfer does not acknowledge the edit' );
+	$commit();
+	same( 'checkpoint-written', $handoffPass()['status'], 'Ordinary maintenance repairs before handoff retry' );
 	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $reviewedContract ), 'Reviewed seal revoked explicitly' );
 	$commit();
 	$owner->verifyInstalled();

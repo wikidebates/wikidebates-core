@@ -45,6 +45,44 @@ final class ArgumentGraphReviewedMaintenance {
 		}
 	}
 
+	/** Both descriptors must already have been independently approved. */
+	public static function previousContract( array $previous, array $next, string $language ): string {
+		$old = self::contract( $previous, $language );
+		$new = self::contract( $next, $language );
+		if ( $old === null || $new === null || $old === $new ||
+			$previous['review_sha256'] === $next['review_sha256'] ) {
+			throw new RuntimeException( 'Handoff requires distinct independently reviewed contracts' );
+		}
+		foreach ( [ 'language', 'campaign_id', 'database_sha256', 'capture_sha256', 'producer_runtime_sha256' ] as $key ) {
+			if ( $previous[$key] !== $next[$key] ) {
+				throw new RuntimeException( 'Handoff cannot change migration provenance: ' . $key );
+			}
+		}
+		$oldSchema = $previous['schema_sha256'];
+		$newSchema = $next['schema_sha256'];
+		ksort( $oldSchema, SORT_STRING );
+		ksort( $newSchema, SORT_STRING );
+		if ( $oldSchema !== $newSchema ||
+			( GraphReadReview::readerContract( $previous, $language ) === null ) !==
+				( GraphReadReview::readerContract( $next, $language ) === null ) ) {
+			throw new RuntimeException( 'Handoff cannot change schema or reader authority domain' );
+		}
+		if ( isset( $previous['web_deployment_sha256'] ) &&
+			$previous['web_deployment_sha256'] !== $next['web_deployment_sha256'] &&
+			$previous['reader_review_sha256'] === $next['reader_review_sha256'] ) {
+			throw new RuntimeException( 'Changed web deployment requires separate reader review' );
+		}
+		return $old;
+	}
+
+	public static function assertHandoffConfiguration( array $review, string $language ): void {
+		$reader = GraphReadReview::readerContract( $review, $language );
+		if ( ( $reader !== null && GraphReadReview::configuredContract( $language ) !== $reader ) ||
+			( $reader === null && GraphReadReview::enabled() ) ) {
+			throw new RuntimeException( 'Handoff target does not match configured reader authority' );
+		}
+	}
+
 	public static function assertRuntime( array $review, array $runtime, string $language ): void {
 		$compatible = array_key_exists( 'maintenance_compatibility_sha256', $review );
 		$observed = $compatible ? 'maintenance_compatibility_sha256' : 'runtime_sha256';

@@ -208,9 +208,11 @@ final class GraphInstallation {
 		}
 	}
 
-	public function verifyInstalled( ?string $experimentalContract = null ): array {
-		if ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) {
-			throw new \InvalidArgumentException( 'Invalid expected experimental checkpoint contract' );
+	public function verifyInstalled( ?string $experimentalContract = null, ?string $previousContract = null ): array {
+		if ( ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) ||
+			( $previousContract !== null && ( $experimentalContract === null || $previousContract === $experimentalContract ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
+			throw new \InvalidArgumentException( 'Invalid expected checkpoint contract pair' );
 		}
 		$this->assertLock();
 		$this->preflight();
@@ -231,7 +233,8 @@ final class GraphInstallation {
 			__METHOD__ )->fetchObject();
 		$empty = $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
 			(int)$control->wagc_valid_until === 0;
-		$owned = $control && $experimentalContract !== null && $control->wagc_contract === $experimentalContract &&
+		$owned = $control && $experimentalContract !== null && $control->wagc_contract !== null &&
+			in_array( $control->wagc_contract, [ $experimentalContract, $previousContract ], true ) &&
 			(int)$control->wagc_checkpoint === $epoch && (int)$control->wagc_valid_until > 0;
 		if ( !$empty && !$owned ) {
 			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );
