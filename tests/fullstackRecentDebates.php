@@ -164,7 +164,7 @@ $buttonIds = static function ( string $html, string $mode ): string {
 	check( $button !== null && !$button->hasAttribute( 'data-page' ), 'Direct native expansion button' );
 	return $button->getAttribute( 'data-recent-debates-ids' );
 };
-	// Exercise actual ApiMain dispatch, not a mock of the public interface.
+// Exercise actual ApiMain dispatch, not a mock of the public interface.
 $expandApi = static function ( string $mode, string $ids ): string {
 	$api = new \MediaWiki\Api\ApiMain( new \MediaWiki\Request\FauxRequest( [
 		'action' => 'wikidebatesrecentdebates', 'mode' => $mode, 'ids' => $ids, 'formatversion' => 2,
@@ -202,6 +202,25 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 	same( [], $links( $render( $mode . '|view=extra|ids=' . $unrelated ) ), 'Nondebate ID never rendered' );
 	same( [], $links( $expandApi( $mode, (string)$unrelated ) ), 'API excludes unrelated page' );
 	same( array_reverse( $expected ), $links( $expandApi( $mode, $reversed ) ), 'API preserves reversed snapshot' );
+	// Revoke visibility without changing the page ID or latest revision.
+	// A second request with the very same snapshot must not leak cached HTML.
+	$firstId = (int)explode( ',', $ids )[0];
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$latest = (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+		->where( [ 'page_id' => $firstId ] )->caller( __METHOD__ )->fetchField();
+	$flags = (int)$db->newSelectQueryBuilder()->select( 'rev_deleted' )->from( 'revision' )
+		->where( [ 'rev_id' => $latest ] )->caller( __METHOD__ )->fetchField();
+	check( $latest > 0, 'Snapshot revision exists' );
+	try {
+		$db->newUpdateQueryBuilder()->update( 'revision' )
+			->set( [ 'rev_deleted' => $flags | \MediaWiki\Revision\RevisionRecord::DELETED_TEXT ] )
+			->where( [ 'rev_id' => $latest ] )->caller( __METHOD__ )->execute();
+		same( array_slice( $expected, 1 ), $links( $expandApi( $mode, $ids ) ), 'Live revision visibility rechecked on repeated API request' );
+	} finally {
+		$db->newUpdateQueryBuilder()->update( 'revision' )->set( [ 'rev_deleted' => $flags ] )
+			->where( [ 'rev_id' => $latest ] )->caller( __METHOD__ )->execute();
+	}
+	same( $expected, $links( $expandApi( $mode, $ids ) ), 'Restored public revision appears again' );
 	// Diagnostic only. Interleave both routes after warmup and report medians.
 	$parseMs = $nativeMs = [];
 	for ( $i = 0; $i < 9; $i++ ) {
@@ -210,7 +229,8 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 				$api = new \MediaWiki\Api\ApiMain( new \MediaWiki\Request\FauxRequest( [
 					'action' => 'parse', 'contentmodel' => 'wikitext',
 					'text' => '{{#recentdebates:' . $mode . '|view=extra|ids=' . $ids . '}}',
-					'formatversion' => 2, 'useskin' => 'vector', 'usearticle' => 1, 'redirects' => 1,
+					// This disposable parser lab does not install Vector.
+					'formatversion' => 2, 'usearticle' => 1, 'redirects' => 1,
 				], true ) );
 				$api->execute();
 				return $api->getResult()->getResultData( [], [ 'Strip' => 'all' ] );
@@ -224,6 +244,7 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 			$ms = ( hrtime( true ) - $start ) / 1e6;
 			if ( $route === 'parse' ) {
 				check( isset( $result['parse']['text'] ), 'Successful legacy benchmark request' );
+				same( $canonicalExtra( $direct ), $canonicalExtra( $result['parse']['text'] ), 'Actual legacy API HTML parity' );
 				if ( $i >= 2 ) { $parseMs[] = $ms; }
 			} elseif ( $i >= 2 ) { $nativeMs[] = $ms; }
 		}
@@ -234,6 +255,15 @@ foreach ( [ 'modified' => [ 5, 6 ], 'created' => [ 10, 15 ] ] as $mode => [ $ini
 		'parse_ms' => $parseMs, 'native_ms' => $nativeMs,
 		'parse_median_ms' => $parseMs[3], 'native_median_ms' => $nativeMs[3],
 	], JSON_THROW_ON_ERROR ) . "\n";
+}
+foreach ( [ [ 'active', '1' ], [ 'created', '1,1' ], [ 'modified', '1|view=full' ],
+	[ 'created', '4294967296' ], [ 'modified', '1,2,3,4,5,6,7' ] ] as [ $badMode, $badIds ] ) {
+	try {
+		$expandApi( $badMode, $badIds );
+		throw new RuntimeException( 'Invalid snapshot accepted by native API' );
+	} catch ( \MediaWiki\Api\ApiUsageException $expected ) {
+		// Real ApiMain validation, not just the snapshot helper.
+	}
 }
 $active = $render( 'active|view=preview' );
 same( 5, count( $links( $active ) ), 'Active preview contains five results' );
