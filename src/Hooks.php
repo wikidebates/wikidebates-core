@@ -24,6 +24,19 @@ class Hooks {
 		}
 
 		$skinName = $skin->getSkinName();
+		if ( in_array( $skinName, [ 'minerva', 'minervaneue', 'minervaNeue', 'vector', 'vector-2022' ], true ) ) {
+			// Enrich the complete article/form HTML once, before the skin and
+			// the shared reading-file capture. Cached parser HTML is accepted.
+			$html = $out->getHTML();
+			$enhanced = StaticTooltipMarkup::enhance( $html,
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode() );
+			if ( $enhanced !== $html ) {
+				$out->clearHTML();
+				$out->addHTML( $enhanced );
+			}
+			// CSS only; also needed when a fragment with a popover is opened.
+			$out->addModuleStyles( StaticTooltipMarkup::STYLES );
+		}
 
 		if ( in_array( $skinName, [ 'minerva', 'vector-2022' ], true ) &&
 			$out->getConfig()->get( 'WikidebatesNativeSearchEnabled' ) ) {

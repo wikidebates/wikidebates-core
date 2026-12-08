@@ -7,6 +7,7 @@ use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\StaticTooltipMarkup;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
@@ -32,8 +33,13 @@ class FragmentService {
 
 	private static function cachedResult(array $entry): array {
 		$metadata = $entry['metadata'];
-		unset($metadata['_graph_cache']);
-		return $metadata + ['html' => $entry['body'], 'source' => 'fragment-cache'];
+		$html = $entry['body'];
+		if (($metadata['_static_tooltips'] ?? null) !== 1) {
+			// Old cache files remain valid and need no purge.
+			$html = StaticTooltipMarkup::enhance($html);
+		}
+		unset($metadata['_graph_cache'], $metadata['_static_tooltips']);
+		return $metadata + ['html' => $html, 'source' => 'fragment-cache'];
 	}
 
 	public static function store(): FragmentStore {
@@ -185,11 +191,15 @@ class FragmentService {
 					(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON))) {
 				$result['_expires'] = 0;
 			}
+			if (isset($result['html']) && is_string($result['html'])) {
+				$result['html'] = StaticTooltipMarkup::enhance($result['html']);
+			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
 				try {
 					$published = $store->publish($title->getPrefixedDBkey(), $variant, $identity, $snapshot['generation'],
-						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])), $result['_expires']);
+						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
+						['_static_tooltips' => 1], $result['_expires']);
 				} catch (\Throwable $e) { self::log($e); }
 			}
 			if ($preparation !== null) {

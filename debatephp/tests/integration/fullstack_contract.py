@@ -403,6 +403,22 @@ def verify(renders_path, snapshot_path=SNAPSHOT):
 			old, new = quote_fields[row['name']]
 			assert row['fields']['html'] == old
 			row['fields']['html'] = new
+	# Expected-only change from the successful, independent #354 artifact:
+	# remove the exact obsolete section and its TOC item, renumber later entries.
+	# Every non-HTML field and all unaffected HTML fingerprints stay frozen.
+	assessment = json.loads(SNAPSHOT.with_name('assessment-retirement-contract.json').read_text(encoding='utf-8'))
+	assert assessment['format'] == 1
+	assert assessment['reference_commit'] == 'f4cd2017c24de61662bc15a53f41b65264803175'
+	assert assessment['reference_run'] == 48063369666
+	assert len(assessment['html']) == 42
+	assert set(assessment['html']) <= {row['name'] for row in expected}
+	for row in expected:
+		if row['name'] in assessment['html']:
+			old, new = assessment['html'][row['name']]
+			assert row['fields']['html'] == old
+			row['fields']['html'] = new
+	for row in rows:
+		assert 'wk-auto-id' not in row['variants']['optimized']['html']
 	assert TITLE_CASES.keys() == {row['name'] for row in expected}
 	assert (SECTION_FIXTURES.keys() | TOPIC_FIXTURES.keys() | TOPIC_ERROR_FIXTURES.keys()) <= {row['name'] for row in expected}
 	assert not TOPIC_ERROR_FIXTURES.keys() & SIDE_AUTHOR_FIXTURES.keys()

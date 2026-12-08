@@ -1,22 +1,40 @@
-# Native help tooltips (migration candidate)
+# Native static help and citation popovers
 
-Use `wk-help-tooltip` with exactly one direct `wk-help-content` child.
-For notes and empty icon-only triggers also add `wk-help-icon`. Preserve
-all visible help text, images and links. The lazy feature creates a real
-button, keeps the original DOM content, and supports pointer hover,
-click/touch, Enter/Space and Escape. It uses a browser popover where
-supported and a bounded fixed-position panel otherwise. With JS disabled,
-malformed or unsupported markup, the original content remains visible.
+Existing static help markup uses a wk-help-tooltip wrapper with one direct
+wk-help-content child. Use wk-help-icon for the separate icon trigger.
+The PHP output enhancement moves safe label markup into a native button,
+or adds an accessible help icon without nesting existing interactive links.
+Its popovertarget points to the original content, with popover="auto".
+No JavaScript tooltip feature or network request is required. Native
+click/touch, Enter/Space, Escape and light dismissal are supported. Browsers
+without popover support leave the original help content visible. Rich help
+is click-activated instead of the previous scripted automatic hover.
+Malformed or nested legacy markup is left readable.
 
-The FR/EN audit found three templates (Note, parameter help, help banner)
-and three forms (quotes, justifications, objections) per wiki that use
-the historical SMW help markup. Their revisions must be checked before
-source migration. No wiki sources or configuration are changed here.
-Keep the legacy SMW tooltip loader during coexistence for old parser
-outputs and actual SMW error markers; the new help markup never invokes
-it. Remove the legacy loader and obsolete CSS only after the remaining
-consumers and cached outputs are accounted for. Do not remove SMW yet.
+Plain edit, keyword and rename tooltips are transferred by the server to
+the final anchor title and data-tooltip attributes, preserving the original
+MediaWiki link and making icon-only controls accessible. This happens at the
+complete output HTML boundary to support old ParserOutput and form content,
+without changing wiki source, link tracking, parser contracts or SQL reads.
+Reference popovers in Vector use the existing reference-text element as the
+native panel: no duplicate bibliography, and a visible reference list when
+closed. The old citation anchor remains as fallback and is used by Minerva.
+Reader fragments receive the same PHP enhancement before cache publication;
+old fragment files are converted when read, without purge. The shared
+reader's ID scoping keeps copied cached fragments and swipe previews distinct.
 
-The DOM test and existing disposable FR/EN Vector/Minerva HTTP lab test
-the new implementation without SMW. Actual wiki template migration and
-visual review on the live skins are a later release gate.
+A lightweight CSS-only ResourceLoader module is loaded by the supported
+skins. The three dedicated scripted modules are retired. Full HTML files
+already cached before deployment can retain their older presentation until
+normal refresh; old links and help text remain usable without those scripts.
+The remaining SMW error/help markers are not assumed to be static native help:
+source migration of actual wiki templates and forms requires a separate
+inventory/verification. Dynamic map, Wikipedia and internal-link previews
+remain untouched.
+
+The server uses MediaWiki's Remex tokenizer on already sanitized HTML only
+when candidate markers exist. Byte-range edits preserve unrelated content,
+including JSON-LD. No external link or arbitrary HTML input is introduced.
+The real MediaWiki and browser regression tests cover title attributes,
+preservation of links and text, fallback, shared citation targets, keyboard
+activation and dismissal, and fragment ID isolation.
