@@ -13,7 +13,7 @@ class ReadingHooks {
 
 	/** Reuse the ParserOutput already supplied to this OutputPage; never fetch it a second time. */
 	public static function onOutputPageParserOutput($out, $parserOutput): void {
-		if ( GraphNavigationCache::pilotTitle( $out->getTitle() ) ) {
+		if ( GraphNavigationCache::protectsTitle( $out->getTitle() ) ) {
 			$out->disableClientCache();
 			$out->lowerCdnMaxage( 0 );
 		}
@@ -31,7 +31,7 @@ class ReadingHooks {
 	public static function onIsFileCacheable($article): ?bool {
 		try {
 			// Vector and Minerva both honor IsFileCacheable before replay.
-			if ( GraphNavigationCache::pilotTitle( $article->getTitle() ) ) {
+			if ( GraphNavigationCache::protectsTitle( $article->getTitle() ) ) {
 				return false;
 			}
 			return AnonymousCacheSafety::matchesView($article->getTitle(),
@@ -75,7 +75,7 @@ class ReadingHooks {
 			// fragment; do not inspect full HTML on categories, project pages or
 			// ordinary debates when their ParserOutput already tells us so.
 			if (!$title || !$title->canExist() || $title->getNamespace() !== NS_MAIN ||
-				GraphNavigationCache::pilotTitle( $title )) { return; }
+				GraphNavigationCache::protectsTitle( $title )) { return; }
 			$categoryKey = ArgumentCategory::dbKey($context->getConfig());
 			$page = null;
 			$po = null;

@@ -99,6 +99,9 @@ function wikidebatesTestConfig($settings): void {
 			'WikidebatesNativeGraphCachePilotTitles' => ['WD_incremental_child'],
 			'WikidebatesNativeGraphCachePilotContract' => hash('sha256', 'fixture only local renewal ' . (getenv('WD_TEST_LANGUAGE') ?: 'en'))
 		] : []),
+		...(defined('WD_TEST_GRAPH_READ_REVIEW') ? [
+			'WikidebatesNativeGraphReadReview' => WD_TEST_GRAPH_READ_REVIEW
+		] : []),
 		...(defined('WD_TEST_GRAPH_SMW_REVIEW') ? [
 			'WikidebatesNativeGraphCachePilotTitles' => WD_TEST_GRAPH_SMW_REVIEW['pilot_titles'],
 			'WikidebatesNativeGraphCachePilotContract' => WD_TEST_GRAPH_SMW_CONTRACT,

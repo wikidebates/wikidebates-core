@@ -7,6 +7,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\IDatabase;
 
 /** Shared, public page identity checks and direct HTML links for the portals. */
 final class PortalPages {
@@ -21,11 +22,12 @@ final class PortalPages {
 	}
 
 	/** Read exact local, public, nonredirect pages, optionally in a direct category. */
-	public static function read( MediaWikiServices $services, array $keys, ?string $category = null, bool $byId = false ): array {
+	public static function read( MediaWikiServices $services, array $keys, ?string $category = null, bool $byId = false,
+		?IDatabase $db = null ): array {
 		if ( !$keys ) {
 			return [];
 		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$db ??= $services->getConnectionProvider()->getPrimaryDatabase();
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$pages = [];

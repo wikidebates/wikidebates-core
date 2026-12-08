@@ -88,7 +88,8 @@
 		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
 		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
 		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
-		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave"
+		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
+		"ApiMakeParserOptions": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationPilot::onApiMakeParserOptions"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
@@ -1216,6 +1217,10 @@
 		},
 		"WikidebatesDebateAssessmentPilotTitles": {
 			"value": []
+		},
+		"WikidebatesNativeGraphReadReview": {
+			"value": false,
+			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		}
 	},
 	"manifest_version": 2,

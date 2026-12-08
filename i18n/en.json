@@ -625,5 +625,6 @@
 	"wk-assessment-hosted-history-analysis-tie": "You have a very nuanced point of view. You acknowledge good arguments on both sides. You are hesitant about the question. Perhaps you would be less so if presented with new arguments.",
 	"wk-assessment-hosted-history-detail-foundation": "you consider this argument '''$1'''",
 	"wk-assessment-hosted-history-detail-unknown": "you have '''no opinion''' on this argument",
-	"wk-assessment-hosted-history-detail-importance": " and '''$1'''."
+	"wk-assessment-hosted-history-detail-importance": " and '''$1'''.",
+	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable."
 }

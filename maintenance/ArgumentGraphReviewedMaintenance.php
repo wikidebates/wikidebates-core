@@ -1,42 +1,17 @@
 <?php
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 
 /**
  * Explicit review for handing off the completed migration to the deployed
  * maintenance code. The original migration cursor and provenance are not
- * rewritten. A reviewed-maintenance seal is NOT a web-reader contract.
+ * rewritten. Only an explicitly extended reader review selects the separate web domain.
  */
 final class ArgumentGraphReviewedMaintenance {
 	public static function contract( mixed $review, string $language ): ?string {
-		$digests = [ 'database_sha256', 'capture_sha256', 'producer_runtime_sha256',
-			'maintenance_runtime_sha256', 'review_sha256' ];
-		$keys = [ 'language', 'campaign_id', 'schema_sha256', ...$digests ];
-		if ( !is_array( $review ) || count( $review ) !== count( $keys ) ||
-			array_diff_key( array_fill_keys( $keys, true ), $review ) ||
-			!in_array( $language, [ 'fr', 'en' ], true ) || $review['language'] !== $language ||
-			!is_string( $review['campaign_id'] ) || !preg_match( '/^[0-9a-f]{32}$/D', $review['campaign_id'] ) ) {
-			return null;
-		}
-		$parts = [ 'wikidebates-graph-reviewed-maintenance-v1', $language, $review['campaign_id'] ];
-		foreach ( $digests as $key ) {
-			if ( !is_string( $review[$key] ) || !preg_match( '/^[0-9a-f]{64}$/D', $review[$key] ) ) {
-				return null;
-			}
-			$parts[] = $review[$key];
-		}
-		$schema = $review['schema_sha256'];
-		if ( !is_array( $schema ) || count( $schema ) !== 3 ) {
-			return null;
-		}
-		foreach ( [ GraphChangeJournal::TABLE, GraphStore::EDGES, GraphStore::PAGES ] as $table ) {
-			if ( !is_string( $schema[$table] ?? null ) || !preg_match( '/^[0-9a-f]{64}$/D', $schema[$table] ) ) {
-				return null;
-			}
-			$parts[] = $schema[$table];
-		}
-		return hash( 'sha256', serialize( $parts ) );
+		return GraphReadReview::maintenanceContract( $review, $language ) ??
+			GraphReadReview::readerContract( $review, $language );
 	}
 
 	public static function assertBinding( array $state, array $installed, array $review,

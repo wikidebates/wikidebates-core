@@ -9,6 +9,8 @@ use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
 class LegacyNavigationFixture extends ArgumentTestContext {
@@ -64,6 +66,24 @@ $experimental = ArgumentGraphCheckpointCycle::contract( [
 	'runtime_sha256' => $review['producer_runtime_sha256'],
 ] + $review );
 check( $experimental !== $hash, 'Experimental checkpoint cannot authorize production pilot' );
+$handoff = $review;
+unset( $handoff['pilot_titles'], $handoff['deployment_sha256'] );
+$handoff['maintenance_runtime_sha256'] = str_repeat( '7', 64 );
+$maintenance = GraphReadReview::maintenanceContract( $handoff, 'en' );
+$readReview = $handoff + [ 'web_deployment_sha256' => str_repeat( '8', 64 ),
+	'reader_review_sha256' => str_repeat( '9', 64 ) ];
+$readContract = GraphReadReview::readerContract( $readReview, 'en' );
+check( is_string( $maintenance ) && is_string( $readContract ) && $readContract !== $maintenance &&
+	$readContract !== $experimental && $readContract !== $hash, 'Separate full reader domain' );
+same( null, GraphReadReview::readerContract( $handoff, 'en' ), 'Maintenance alone cannot authorize readers' );
+same( null, GraphReadReview::readerContract( $readReview, 'fr' ), 'Wrong language cannot authorize readers' );
+same( null, GraphReadReview::readerContract( [ 'reader_review_sha256' => 'bad' ] + $readReview, 'en' ),
+	'Malformed review refuses authority' );
+same( null, GraphReadReview::readerContract( [ 'extra' => true ] + $readReview, 'en' ), 'Unknown field refuses authority' );
+same( $readContract, ArgumentGraphReviewedMaintenance::contract( $readReview, 'en' ),
+	'Reviewed publisher and reader derive exactly the same new domain' );
+same( $readContract, GraphReadReview::readerContract( array_reverse( $readReview, true ), 'en' ),
+	'Read review key order does not change domain' );
 
 foreach ( [ 'fr', 'en' ] as $lang ) {
 	$title = $lang === 'fr' ? 'Un argument enfant' : 'A child argument';

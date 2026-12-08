@@ -295,6 +295,25 @@ with tempfile.TemporaryDirectory() as temporary:
 		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
 		extra={"FAKE_REVIEWED_SECONDS":"0", "FAKE_DRIFT":"fr"})
 	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	# A complete independent reader review may extend the descriptor;
+	# a single extra digest or malformed digest must fail before PHP.
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(originals[path])
+		payload["web_deployment_sha256"] = "8" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		payload["reader_review_sha256"] = "9" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	for path, data in originals.items():
+		if path.name.endswith("-review.json"):
+			path.write_bytes(data)
 	assert all(path.read_bytes() == data for path, data in originals.items())
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
