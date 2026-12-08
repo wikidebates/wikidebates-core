@@ -638,5 +638,6 @@
 	"wk-summary-net-quote-modify": "Automatic edit summary for quote modify. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-reference-remove": "Automatic edit summary for reference remove. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-reference-modify": "Automatic edit summary for reference modify. $1, if used, is the configured field or item label, or a list of item labels.",
-	"wk-summary-net-interlanguage-modify": "Automatic edit summary for interlanguage modify. $1, if used, is the configured field or item label, or a list of item labels."
+	"wk-summary-net-interlanguage-modify": "Automatic edit summary for interlanguage modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wikidebates-wikipedia-preview-unavailable": "API error returned when the public Wikipedia extract service is temporarily unavailable."
 }

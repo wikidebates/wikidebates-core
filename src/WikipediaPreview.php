@@ -19,8 +19,10 @@ final class WikipediaPreview {
 		return 'https://' . $language . '.wikipedia.org/w/api.php?' . http_build_query( [
 			'action' => 'query',
 			'prop' => 'extracts',
+			// Archived Wikipedia hover template: intro=true, format=text, sentences=3.
 			'exintro' => 1,
 			'explaintext' => 1,
+			'exsentences' => 3,
 			'exlimit' => 1,
 			'redirects' => 1,
 			'titles' => $article,
@@ -60,26 +62,28 @@ final class WikipediaPreview {
 			!is_string( $page['extract'] ?? null ) ) {
 			return null;
 		}
-		// TextExtracts separates plaintext paragraphs with line breaks.
-		$paragraphs = preg_split( '/\R+/u', trim( $page['extract'] ), 2 );
-		$text = trim( $paragraphs[0] ?? '' );
+		// TextExtracts has already applied exsentences=3, including across
+		// paragraph boundaries. Do not truncate it again at a line break.
+		$text = trim( $page['extract'] );
 		if ( $text === '' ) {
 			return [];
 		}
 		return [ 'title' => $page['title'], 'text' => $text ];
 	}
 
-	public static function render( string $language, array $preview ): string {
+	public static function render( string $language, array $preview, string $requestedArticle ): string {
 		if ( !$preview || !in_array( $language, [ 'fr', 'en' ], true ) ) {
 			return '';
 		}
 		$articleUrl = 'https://' . $language . '.wikipedia.org/wiki/' .
-			rawurlencode( str_replace( ' ', '_', $preview['title'] ) );
+			rawurlencode( str_replace( ' ', '_', $requestedArticle ) );
 		$source = $language === 'fr' ? 'Wikipédia' : 'Wikipedia';
+		$label = $language === 'fr' ? 'Source : ' : 'Source: ';
 		$escape = static fn ( string $value ): string => htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 		// Never insert remote HTML or interpret an extract as wikitext.
-		return '<div class="mw-parser-output"><p>' . $escape( $preview['text'] ) . '</p>' .
-			'<small><a href="' . $escape( $articleUrl ) . '">' . $source . '</a> · ' .
-			'<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></small></div>';
+		return '<div class="mw-parser-output"><div class="interwikiextract">' .
+			$escape( $preview['text'] ) . '</div><p>' . $label .
+			'<a class="external text" href="' . $escape( $articleUrl ) . '">' . $source . '</a>' .
+			' <small>(<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)</small></p></div>';
 	}
 }

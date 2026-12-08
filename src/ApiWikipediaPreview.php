@@ -19,7 +19,7 @@ final class ApiWikipediaPreview extends ApiBase {
 
 		$services = MediaWikiServices::getInstance();
 		$cache = $services->getMainWANObjectCache();
-		$key = $cache->makeGlobalKey( 'wikidebates', 'wikipedia-preview', '1', $language, sha1( $article ) );
+		$key = $cache->makeGlobalKey( 'wikidebates', 'wikipedia-preview', '2', $language, sha1( $article ) );
 		$preview = $cache->getWithSetCallback( $key, 86400,
 			function ( $oldValue, &$ttl ) use ( $services, $language, $article ) {
 				if ( $this->getUser()->pingLimiter( 'wikidebateswikipediapreview' ) ) {
@@ -48,7 +48,7 @@ final class ApiWikipediaPreview extends ApiBase {
 			$this->dieWithError( 'wikidebates-wikipedia-preview-unavailable', 'unavailable' );
 		}
 		$this->getResult()->addValue( null, $this->getModuleName(), [
-			'html' => WikipediaPreview::render( $language, $preview )
+			'html' => WikipediaPreview::render( $language, $preview, $article )
 		] );
 	}
 
