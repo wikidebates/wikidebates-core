@@ -130,21 +130,53 @@ function captureLoaderStore() {
 		const number = value => Number.isSafeInteger( value ) && value >= 0 ? value : null;
 		const stats = {};
 		for ( const name of [ 'hits', 'misses', 'expired', 'failed' ] ) stats[name] = number( store.stats?.[name] );
+		// In-memory membership is not proof of persistence: MW removes the
+		// previous entry before attempting a quota-limited localStorage write.
+		// Observe only its own bounded record, never write, flush or export it.
+		let storageStatus = 'unavailable', persisted = null;
+		try {
+			if ( typeof store.key === 'string' && store.key.length <= 512 ) {
+				const raw = window.localStorage.getItem( store.key );
+				if ( raw === null ) {
+					storageStatus = 'absent';
+				} else if ( typeof raw !== 'string' || raw.length > 5 * 1024 * 1024 ) {
+					storageStatus = 'oversized';
+				} else {
+					storageStatus = 'malformed';
+					const data = JSON.parse( raw );
+					if ( data && data.items && typeof data.items === 'object' && !Array.isArray( data.items ) &&
+						Number.isSafeInteger( data.asOf ) && data.asOf > 0 ) {
+						if ( data.vary !== store.vary ) {
+							storageStatus = 'incompatible';
+						} else if ( Date.now() >= data.asOf * 1e7 + 259e7 ) {
+							storageStatus = 'expired';
+						} else {
+							storageStatus = 'valid';
+							persisted = data.items;
+						}
+					}
+				}
+			}
+		} catch ( _ ) {}
 		const modules = {};
-		for ( const name of [ 'jquery', 'vue', 'mobile.startup', 'skins.vector.search.codex.scripts' ] ) {
+		for ( const name of [ 'jquery', 'vue', 'mobile.startup', 'skins.vector.search.codex.scripts', 'mediawiki.util' ] ) {
 			const descriptor = registry[name];
 			const state = descriptor?.state;
+			const key = typeof descriptor?.version === 'string' ? name + '@' + descriptor.version : null;
+			const units = typeof descriptor?.declarator === 'function' ?
+				Function.prototype.toString.call( descriptor.declarator ).length : null;
 			modules[name] = {
 				state: [ 'registered', 'loading', 'loaded', 'executing', 'ready', 'error', 'missing' ].includes( state ) ? state : null,
-				declaratorCodeUnits: typeof descriptor?.declarator === 'function' ?
-					Function.prototype.toString.call( descriptor.declarator ).length : null,
-				storedCurrentVersion: typeof descriptor?.version === 'string' ?
-					Object.hasOwn( store.items, name + '@' + descriptor.version ) : null
+				declaratorCodeUnits: units,
+				withinMw143StoreSizeLimit: units === null ? null : units <= 100000,
+				storedCurrentVersion: key === null ? null : Object.hasOwn( store.items, key ),
+				persistedCurrentVersion: key === null ? null : persisted ?
+					Object.hasOwn( persisted, key ) : storageStatus === 'absent' ? false : null
 			};
 		}
 		return {
 			enabled: typeof store.enabled === 'boolean' ? store.enabled : null,
-			stats, queued: Array.isArray( store.queue ) ? store.queue.length : null,
+			storageStatus, stats, queued: Array.isArray( store.queue ) ? store.queue.length : null,
 			modules
 		};
 	} catch ( _ ) { return null; }

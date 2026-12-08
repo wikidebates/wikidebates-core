@@ -71,6 +71,15 @@ statistics, never code. MW 1.43's internal store rejects declarators over
 idle callback. HTTP resource sizes are not exactly declarator lengths.
 This is a plausible explanation for the intermittent standalone jQuery/Vue
 downloads in #378, not a reason to raise the core store limit.
+The diagnostic also checks the actual persisted MW store record, independently
+of in-memory membership, using only the loader's own key and a bounded read.
+It reports validity/mismatch/absence and selected current-version membership,
+without exporting the key, vary string, module code, or any other storage.
+The disposable FR/EN ResourceLoader experiment uses MW 1.43.12's exact loader
+blob (also present in the deployed Farm), the pinned Vector fork, and a small
+control module. It observes normal persistence and subsequent reuse, without
+forcing store writes. It is not a measurement of production cache behavior.
+
 Do not mix this optional instrumentation with latency baselines: observation
 itself can add overhead and the diagnostic deliberately allows a later close.
 The default schema-3 measurements remain unchanged.
