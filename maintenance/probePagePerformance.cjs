@@ -6,12 +6,13 @@
 const fs = require('node:fs');
 const { summarizeLongTasks, summarizeLoaderBundles } = require('./pagePerformanceProbeMetrics.cjs');
 const { measureInteraction } = require('./pagePerformanceProbeInteractions.cjs');
+const { observeLoaderCache, captureLoaderStore } = require( './pagePerformanceLoaderCache.cjs' );
 
 function parseOptions(args) {
 	const input = Object.create(null);
 	for (const item of args) {
-		const match = /^--(url|skin|out|rounds|argument|cache|interaction)=(.+)$/.exec(item);
-		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument, --cache, --interaction options.');
+		const match = /^--(url|skin|out|rounds|argument|cache|interaction|loader-cache)=(.+)$/.exec(item);
+		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument, --cache, --interaction, --loader-cache options.');
 		input[match[1]] = match[2];
 	}
 	const url = new URL(input.url);
@@ -30,7 +31,9 @@ function parseOptions(args) {
 	const interaction = input.interaction || (argument === 'yes' ? 'argument' : 'none');
 	if ( !['argument', 'menu', 'portal-modified', 'portal-created', 'none'].includes(interaction) ) throw new Error('Unsupported interaction.');
 	if ( interaction === 'menu' && skin !== 'minerva' ) throw new Error('Menu interaction requires Minerva.');
-	return {url:url.href,skin,rounds,argument:interaction==='argument',interaction,cache,out:input.out||null};
+	const loaderCache = input['loader-cache'] || 'no';
+	if ( !['yes', 'no'].includes( loaderCache ) ) throw new Error('--loader-cache must be yes or no.');
+	return {url:url.href,skin,rounds,argument:interaction==='argument',interaction,cache,loaderCache:loaderCache==='yes',out:input.out||null};
 }
 
 // Core Web Vitals lab approximations: do not report these as field data.
@@ -159,6 +162,7 @@ async function sample(browser, options, context, round) {
 			observer.observe({type:'largest-contentful-paint',buffered:true});
 		}catch(_){}
 	});
+	const loaderObserver = options.loaderCache ? await observeLoaderCache( context, page, origin ) : null;
 	try {
 		const response=await page.goto(options.url,{waitUntil:'load',timeout:30000});
 		if(!response||!response.ok()||new URL(page.url()).origin!==new URL(options.url).origin)throw new Error('Unverified navigation.');
@@ -196,6 +200,10 @@ async function sample(browser, options, context, round) {
 			resourceTimingTruncated: snapshot.probe.resourceBufferFull,
 			longTasks: summarizeLongTasks( snapshot.probe ),
 			resourceLoaderBundles: summarizeLoaderBundles( snapshot.resources, origin ) };
+		if ( loaderObserver ) {
+			measurements.resourceLoaderCache = loaderObserver.snapshot();
+			measurements.resourceLoaderModuleStore = { initial: await page.evaluate( captureLoaderStore ) };
+		}
 		const headers={};
 		for(const name of ['cache-control','cf-cache-status','age','x-cache','x-minerva-file-cache','x-minerva-file-cache-age']){
 			const value=await response.headerValue(name);
@@ -216,8 +224,18 @@ async function sample(browser, options, context, round) {
 				longTasks: summarizeLongTasks( observed )
 			};
 		}
+		if ( loaderObserver ) {
+			// MW 1.43 debounces module store writes for at least 2 s and then
+			// uses an idle callback. Allow ordinary persistence without forcing
+			// a write or extending the initial latency observation.
+			await page.waitForTimeout( 2500 );
+			measurements.resourceLoaderModuleStore.beforeClose = await page.evaluate( captureLoaderStore );
+		}
 		return {round,browserCache:round===1||options.cache==='fresh'?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience,interaction};
-	} finally { await page.close(); }
+	} finally {
+		if ( loaderObserver ) await loaderObserver.close();
+		await page.close();
+	}
 }
 
 async function run(options){

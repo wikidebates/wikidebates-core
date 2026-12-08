@@ -42,7 +42,7 @@ test( 'Browser performance probe reports separate resource costs and actual inte
 	} );
 	t.after( () => new Promise( resolve => server.close( resolve ) ) );
 	const result = await run( { url: 'http://127.0.0.1:' + server.address().port + '/wiki/Test',
-		skin: 'vector', rounds: 2, argument: true } );
+		skin: 'vector', rounds: 2, argument: true, loaderCache: true } );
 	assert.equal( result.schema, 3 );
 	assert.equal( result.cacheStrategy, 'sequence' );
 	assert.equal( result.samples.length, 2 );
@@ -69,6 +69,13 @@ test( 'Browser performance probe reports separate resource costs and actual inte
 	assert.equal( warm.measurements.javascriptTransferBytes, 0 );
 	assert.equal( warm.measurements.cssTransferBytes, 0 );
 	assert.deepEqual( counts, { css: 1, js: 1, api: 2 } );
+	for ( const sample of [ cold, warm ] ) {
+		assert.equal( sample.measurements.resourceLoaderCache.status, 'observed' );
+		assert.equal( sample.measurements.resourceLoaderCache.truncated, false );
+		assert.equal( sample.measurements.resourceLoaderCache.requests.length, 2 );
+		assert.ok( sample.measurements.resourceLoaderCache.requests.every( row => row.cache?.maxAge === 600 ) );
+	}
+	assert.ok( warm.measurements.resourceLoaderCache.requests.every( row => ['disk-cache', 'browser-cache'].includes( row.source ) ) );
 	console.log( 'PASS real loopback Chromium probe: cold/warm CSS/JS and actual POST interaction' );
 } );
 

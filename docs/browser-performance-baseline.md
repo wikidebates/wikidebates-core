@@ -53,6 +53,28 @@ The initial production reference (schema 2, 12 navigations) is preserved in
 including the original archive and checksum. The new mobile preparation and
 interaction metrics have no equivalent in that archive.
 
+## Optional ResourceLoader cache diagnosis
+
+Use `--loader-cache=yes` with `--interaction=none --cache=sequence` for a
+separate diagnostic campaign. The opt-in Chromium DevTools observation records
+bounded same-origin loader requests with sanitized packed module labels,
+version/language/skin, cache directive flags/ages, browser cache indicators,
+observed response and network status (including 304 when available) and
+encoded transfer length. Unknown, redirected and truncated observations are
+explicit. No raw URLs, cookies, arbitrary headers or bodies are written.
+Neither caching nor request headers are changed. A second read-only module
+store snapshot after an additional 2.5 seconds permits the ordinary debounced
+write without forcing it; snapshots report only selected module states,
+current-version membership, declarator code-unit length and numeric cache
+statistics, never code. MW 1.43's internal store rejects declarators over
+100,000 code units and debounces writes for at least two seconds before an
+idle callback. HTTP resource sizes are not exactly declarator lengths.
+This is a plausible explanation for the intermittent standalone jQuery/Vue
+downloads in #378, not a reason to raise the core store limit.
+Do not mix this optional instrumentation with latency baselines: observation
+itself can add overhead and the diagnostic deliberately allows a later close.
+The default schema-3 measurements remain unchanged.
+
 ## Interpretation and comparability
 
 - Keep the URL, exact deployed gitlinks, Chromium version, machine, connection,

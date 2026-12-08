@@ -9,6 +9,8 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 	assert.equal(options.skin,'minerva');
 	assert.equal(options.cache,'sequence');
 	assert.equal(options.interaction,'none');
+	assert.equal(options.loaderCache,false);
+	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--loader-cache=yes']).loaderCache,true);
 	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--skin=minerva','--interaction=menu','--cache=fresh']).cache,'fresh');
 	for(const args of [
 		['--url=https://name:pass@wiki.test/wiki/Debate'],
@@ -18,6 +20,7 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 		['--url=https://wiki.test/wiki/Debate','--rounds=1','--rounds=2'],
 		['--url=https://wiki.test/wiki/Debate','--skin=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--cache=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--loader-cache=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=menu'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--argument=yes','--interaction=none']
@@ -93,4 +96,80 @@ test( 'long tasks retain the blocking portion and never invent unsupported data'
 	assert.equal( summarizeLongTasks( { ...probe, truncated: true } ), null );
 	assert.equal( summarizeLongTasks( { ...probe, longTaskSupported: false } ), null );
 	assert.deepEqual( summarizeLongTasks( { ...probe, longTasks: [] } ), { count: 0, totalDurationMs: 0, blockingPortionMs: 0, maxDurationMs: 0 } );
+} );
+
+const { createLoaderObserver } = require( '../../maintenance/pagePerformanceLoaderCache.cjs' );
+
+test( 'loader cache diagnostics distinguish a revalidated cached 200 and never retain raw data', () => {
+	const origin = 'https://wiki.test';
+	const observer = createLoaderObserver( origin );
+	const emit = ( event, data ) => observer.listeners[ 'Network.' + event ]( data );
+	emit( 'requestWillBeSent', { requestId: 'private-id', request: {
+		method: 'GET', url: origin + '/w/load.php?modules=jquery&version=abc123&lang=fr&skin=vector&token=secret'
+	} } );
+	emit( 'responseReceivedExtraInfo', { requestId: 'private-id', statusCode: 304, headers: { 'Set-Cookie': 'secret' } } );
+	emit( 'responseReceived', { requestId: 'private-id', response: {
+		status: 200, fromDiskCache: true, headers: {
+			'Cache-Control': 'public, max-age=600, immutable', 'Age': '12', 'ETag': '"secret"',
+			'Set-Cookie': 'secret', 'CF-Cache-Status': 'HIT'
+		}
+	} } );
+	emit( 'loadingFinished', { requestId: 'private-id', encodedDataLength: 310 } );
+	emit( 'requestWillBeSent', { requestId: 'external', request: { method: 'GET', url: 'https://other.test/load.php?modules=secret' } } );
+	emit( 'requestWillBeSent', { requestId: 'post', request: { method: 'POST', url: origin + '/w/load.php?modules=secret' } } );
+	const report = observer.snapshot();
+	assert.equal( report.requests.length, 1 );
+	assert.equal( report.requests[0].source, 'revalidated' );
+	assert.equal( report.requests[0].responseStatus, 200 );
+	assert.equal( report.requests[0].networkStatus, 304 );
+	assert.equal( report.requests[0].cache.maxAge, 600 );
+	assert.equal( report.requests[0].cache.age, 12 );
+	assert.equal( report.requests[0].cache.etagPresent, true );
+	assert.equal( report.requests[0].version, 'abc123' );
+	assert.doesNotMatch( JSON.stringify( report ), /secret|private-id|https:|Set-Cookie/ );
+} );
+
+test( 'loader cache observer reports browser cache, redirects, failures and a bounded buffer', () => {
+	const origin = 'https://wiki.test';
+	const observer = createLoaderObserver( origin );
+	const emit = ( event, data ) => observer.listeners[ 'Network.' + event ]( data );
+	const request = requestId => emit( 'requestWillBeSent', { requestId, request: { method: 'GET', url: origin + '/load.php?modules=vue' } } );
+	request( 'cache' );
+	emit( 'requestServedFromCache', { requestId: 'cache' } );
+	request( 'redirect' );
+	emit( 'requestWillBeSent', { requestId: 'redirect', redirectResponse: {}, request: { method: 'GET', url: origin + '/other' } } );
+	emit( 'responseReceivedExtraInfo', { requestId: 'redirect', statusCode: 200 } );
+	request( 'failure' );
+	emit( 'loadingFailed', { requestId: 'failure', errorText: 'private detail' } );
+	for ( let i = 0; i < 520; i++ ) request( String( i ) );
+	const report = observer.snapshot();
+	assert.equal( report.truncated, true );
+	assert.equal( report.requests.length, 512 );
+	assert.deepEqual( report.requests.slice( 0, 3 ).map( row => row.source ), [ 'browser-cache', 'redirected-ambiguous', 'failed' ] );
+	assert.equal( report.requests[1].networkStatus, null );
+	assert.doesNotMatch( JSON.stringify( report ), /private detail/ );
+} );
+
+test( 'module-store diagnosis returns only selected states, sizes and current-version membership', () => {
+	const vm = require( 'node:vm' );
+	const { captureLoaderStore } = require( '../../maintenance/pagePerformanceLoaderCache.cjs' );
+	const jquery = function () { return 'private code'; };
+	const result = vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', {
+		window: { mw: { loader: {
+			store: { enabled: true, items: { 'jquery@current': 'private implementation', 'vue@old': 'private implementation', 'other@x': 'private implementation' },
+				stats: { hits: 3, misses: 4, expired: 1, failed: 0 }, queue: [ 'other' ] },
+			moduleRegistry: { jquery: { state: 'ready', version: 'current', declarator: jquery },
+				vue: { state: 'registered', version: 'new' } }
+		} } }
+	} );
+	assert.equal( result.modules.jquery.state, 'ready' );
+	assert.equal( result.modules.jquery.declaratorCodeUnits, jquery.toString().length );
+	assert.equal( result.modules.jquery.storedCurrentVersion, true );
+	assert.equal( result.modules.vue.storedCurrentVersion, false );
+	assert.equal( result.modules.vue.declaratorCodeUnits, null );
+	assert.equal( result.modules['mobile.startup'].state, null );
+	assert.equal( result.stats.hits, 3 );
+	assert.equal( result.queued, 1 );
+	assert.doesNotMatch( JSON.stringify( result ), /private code|private implementation|current@|other/ );
+	assert.equal( vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', { window: {} } ), null );
 } );
