@@ -34,6 +34,9 @@
 		// Both callers share the latest transport bucket. Only the contributions
 		// widget should defer its visible feedback; keep portal expansion as is.
 		var delayedFeedback = wrapperClass === 'latest-changes-wrapper';
+		var doc = $button[ 0 ].ownerDocument;
+		var restoreFocus = delayedFeedback && doc.activeElement === $button[ 0 ];
+		var replacement = null;
 		var $status = $button.next( '.wk-expand-status' );
 		var loadingTimer = null;
 		var msg = function ( key, fallback ) {
@@ -57,8 +60,10 @@
 			'aria-busy': 'true', 'aria-disabled': 'true'
 		} ).prop( 'disabled', true );
 		if ( delayedFeedback ) {
-			// Clear the previous error on retry. Do not insert any status node
-			// for a quick successful request, even while the transport loads.
+			// Hiding the trigger is the immediate acknowledgement of activation.
+			// A quick success needs no visible intermediate status.
+			$button.hide();
+			$wrapper.attr( 'aria-busy', 'true' );
 			$status.remove();
 			$status = jQuery();
 			loadingTimer = W.setTimeout( showLoading, RECENT_CONTRIBUTIONS_LOADING_DELAY );
@@ -80,7 +85,6 @@
 			if ( !$wrapper[ 0 ].isConnected ) throw new Error( 'wkExpand:missing-target' );
 			// Parse once in an inert template. Validate the response itself,
 			// before moving its original nodes into the live document.
-			var doc = $wrapper[ 0 ].ownerDocument;
 			var template = doc.createElement( 'template' );
 			template.innerHTML = html;
 			if ( expectedClass && !template.content.querySelector( '.' + expectedClass ) ) {
@@ -95,6 +99,7 @@
 			var fragment = doc.createDocumentFragment();
 			fragment.appendChild( wrapper );
 			WK.wkReplaceHtml( $wrapper, fragment );
+			replacement = wrapper;
 			$button.hide();
 			$status.remove();
 		} ).catch( function () {
@@ -107,6 +112,21 @@
 			if ( !$button[ 0 ].isConnected ) $status.remove();
 			$button.removeData( 'wk-expand-loading' ).removeAttr( 'aria-busy aria-disabled' )
 				.prop( 'disabled', false );
+			if ( delayedFeedback ) {
+				$wrapper.removeAttr( 'aria-busy' );
+				// Restore the original trigger on failure or abandoned insertion.
+				if ( !replacement ) $button.show();
+				// A hidden keyboard trigger loses focus. Return it to the retry
+				// control or the inserted content, without stealing moved focus.
+				if ( restoreFocus && ( doc.activeElement === doc.body ||
+					doc.activeElement === doc.documentElement || doc.activeElement === $button[ 0 ] ) ) {
+					var target = replacement || $button[ 0 ];
+					if ( target.isConnected ) {
+						if ( replacement ) target.tabIndex = -1;
+						target.focus( { preventScroll: true } );
+					}
+				}
+			}
 		} );
 	}
 
