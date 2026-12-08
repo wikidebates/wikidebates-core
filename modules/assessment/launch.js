@@ -68,11 +68,11 @@ function attach(root,env,m,player,reader,mw){
                         adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined
                     });
                 },
-                onClose(){
+                onClose(scrollTop){
                     opened=false;
-                    if(controller)controller.suspend();
+                    if(controller)controller.suspend(scrollTop);
                     toggle.setAttribute('aria-expanded','false');
-                    caption.textContent=controller?m.resume:label;
+                    caption.textContent=controller?(controller.isSummary()?player.results:m.resume):label;
                     toggle.setAttribute('aria-label',caption.textContent);
                 }
             });

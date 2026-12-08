@@ -1184,6 +1184,8 @@
 
 	function wkCloseReadingMode( options ) {
 		var activity = wkReadingActivity;
+		// Capture before deactivating or removing the scroll container.
+		var activityScrollTop = activity && activity.ui.content ? activity.ui.content.scrollTop : 0;
 		wkReadingActivity = null;
 		var fromPop = !!( options && options.fromPop );
 		var shouldReturnToDebate = false;
@@ -1219,7 +1221,7 @@
 		} catch ( e2 ) {}
 
 		if ( activity && typeof activity.onClose === 'function' ) {
-			try { activity.onClose(); } catch ( e3 ) {}
+			try { activity.onClose( activityScrollTop ); } catch ( e3 ) {}
 		}
 		WK.readingActions.focus( wkReadingReturnFocus );
 		wkReadingReturnFocus = null;

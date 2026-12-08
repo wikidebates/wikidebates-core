@@ -563,7 +563,6 @@
 	"wk-assessment-reading-open": "Open the argument page",
 	"wk-assessment-reading-expand": "Show this argument’s content",
 	"wk-assessment-reading-legacy": "Warning: this historical questionnaire may save your answers to publicly accessible pages. This fix only restores argument display.",
-	"wk-assessment-revised": "This argument has changed since you last read it. Please review it again: your previous assessment of this argument has been cleared.",
 	"wk-assessment-personal": "Optional personal backup",
 	"wk-assessment-personalhelp": "Save an encrypted file on your device, then reopen it here with the same password. No account or server upload. The password cannot be recovered. Do not share the file or password.",
 	"wk-assessment-password": "File password (at least 12 characters)",

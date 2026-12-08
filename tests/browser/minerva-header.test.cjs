@@ -1253,7 +1253,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
 			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
 				const host = document.createElement( 'div' ); target.append( host );
-				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+				controller = load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
 					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ) } );
 			} } );
 		}, { files, catalog } );
@@ -1486,10 +1486,17 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
 				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
 				sideHeading: side => side, pointCount: n => n + ' points' } );
-			let host;
-			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', siblings: true, mount( target ) {
-				host = document.createElement( 'div' ); target.append( host );
-			} } );
+			const host = document.createElement( 'div' );
+			let controller;
+			function open() {
+				if ( !Wikidebates.wkOpenReadingActivity( { title: 'Fixture', siblings: true, mount( target ) {
+					target.append( host );
+					if ( controller ) controller.resume();
+				}, onClose( top ) { if ( controller ) controller.suspend( top ); } } ) ) {
+					throw new Error( 'Cannot reopen fixture' );
+				}
+			}
+			open();
 			const click = ( key, choice = true ) => {
 				const b = Array.from( host.querySelectorAll( choice ? '.wk-assessment-choice' : 'button' ) ).find( n => n.textContent === m[ key ] && !n.disabled );
 				if ( !b ) throw new Error( 'Missing choice ' + key );
@@ -1523,8 +1530,24 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 				focused: document.activeElement === target()
 			} );
 			window.assessmentFixture = {
-				mount, click, location,
+				mount, click, location, open,
+				close() { Wikidebates.wkCloseReadingMode(); },
 				openReview() { target().click(); },
+				mountAsync() {
+					const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+						arguments: [ { id: 'async', side: 'pro', label: 'Long argument', page: 'Long argument' } ] };
+					controller = load( 'assessment.js' ).mount( host, data, m, {
+						display( target, page, parents, ready ) {
+							window.finishAssessmentFragment = () => {
+								target.innerHTML = '<div style="height:2000px">Long argument body</div>';
+								ready();
+							};
+						}
+					}, null, null, { hosted: true,
+						setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ),
+						setSiblings: ( ...args ) => Wikidebates.wkReadingSetActivitySiblings( ...args ) } );
+				},
+				scroll( top ) { if ( top !== undefined ) scroller().scrollTop = top; return scroller().scrollTop; },
 				positionReview() { scroller().scrollTop += location().offset - 140; return location(); },
 				pie( pro, con ) { mount( weights( pro ), weights( con ) ); }
 			};
@@ -1534,6 +1557,12 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		const before = await page.evaluate( () => assessmentFixture.positionReview() );
 		assert.ok( before.top > 0 );
 		assert.equal( before.rank, 8 );
+		await page.evaluate( () => assessmentFixture.close() );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => assessmentFixture.open() );
+		await settle();
+		const reopenedSummary = await page.evaluate( () => assessmentFixture.location() );
+		assert.ok( Math.abs( reopenedSummary.top - before.top ) <= 2, 'Closing and reopening the summary preserves its real scroll offset' );
 		await page.evaluate( () => { assessmentFixture.openReview(); assessmentFixture.click( 'results', false ); } );
 		await settle();
 		const unchanged = await page.evaluate( () => assessmentFixture.location() );
@@ -1549,6 +1578,27 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		assert.equal( revised.rank, 3, 'Changed score moves this argument in the sorted results' );
 		assert.ok( Math.abs( revised.offset - before.offset ) <= 2, 'The same argument stays at the same viewport offset' );
 		assert.ok( revised.top < before.top && revised.focused );
+		await page.evaluate( () => {
+			assessmentFixture.mountAsync();
+			finishAssessmentFragment();
+			assessmentFixture.scroll( 812 );
+		} );
+		await settle();
+		const argumentTop = await page.evaluate( () => assessmentFixture.scroll() );
+		assert.equal( argumentTop, 812 );
+		await page.evaluate( () => assessmentFixture.close() );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => assessmentFixture.open() );
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), 0, 'An unfinished fragment has not restored the offset yet' );
+		// Closing the loading placeholder again must not discard the offset.
+		await page.evaluate( () => assessmentFixture.close() );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => { assessmentFixture.open(); finishAssessmentFragment(); } );
+		await settle();
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), argumentTop, 'Restore real scroll after delayed native content' );
+		await page.evaluate( () => assessmentFixture.click( 'unknown' ) );
+		await settle();
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), 0, 'Normal progression still starts the summary at the top' );
 		for ( const width of [ 280, 320, 390, 768 ] ) {
 			await page.setViewportSize( { width, height: 700 } );
 			for ( const colorScheme of [ 'light', 'dark' ] ) {

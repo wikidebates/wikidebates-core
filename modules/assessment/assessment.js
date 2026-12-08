@@ -6,11 +6,12 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const hosted=options.hosted===true;
     const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
     let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
-    const revisions=new Map();
     // Navigation history stores only visited argument indices, never answers.
     const navigationHistory=[];
     // One in-memory return anchor, only while revising a completed summary.
     let summaryReturn=null;
+    // Only the current activity's scroll offset is kept, in memory.
+    let suspendedTop=0,pendingScroll=null;
     let renderVersion=0,ignorePointerUntil=0;
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
@@ -101,33 +102,22 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();navigationHistory.length=0;summaryReturn=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+        state.clear();navigationHistory.length=0;summaryReturn=null;suspendedTop=0;reviewing=false;index=0;render(true);
     });
     if(hosted){
         reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
         panel.append(body,actions);
     }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
-    const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
     if(personal){
         personalController=personal.attach(panel,data,{
-            snapshot:()=>({rows:state.snapshot(),revisions:Array.from(revisions,([id,rev])=>({id,...rev}))}),
+            // Retain the v1 archive shape for old encrypted files. The legacy
+            // field is always empty in new files and never affects choices.
+            snapshot:()=>({rows:state.snapshot(),revisions:[]}),
             restore(saved){
-                if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||saved.revisions.length>data.arguments.length||
+                if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||
                     !Array.isArray(saved.rows))throw new Error('Invalid saved progress');
-                const incoming=new Map();
-                for(const r of saved.revisions){
-                    if(!exact(r,['id','pageid','revid'])||!data.arguments.some(a=>a.id===r.id&&a.page)||incoming.has(r.id)||
-                        !Number.isSafeInteger(r.pageid)||r.pageid<1||!Number.isSafeInteger(r.revid)||r.revid<1)throw new Error('Invalid saved revision');
-                    incoming.set(r.id,{pageid:r.pageid,revid:r.revid});
-                }
-                for(const a of data.arguments.filter(a=>a.page)){
-                    const row=saved.rows.find(r=>r&&r.id===a.id);
-                    if(row&&row.foundation!==null&&!incoming.has(a.id))throw new Error('Missing saved revision');
-                }
-                // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
-                revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                navigationHistory.length=0;summaryReturn=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+                navigationHistory.length=0;summaryReturn=null;suspendedTop=0;reviewing=false;index=0;render(true);
             }
         });
     }
@@ -166,8 +156,21 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const offset=Math.max(0,Math.min(anchor.offset,Math.max(0,scroller.clientHeight-32)));
         scroller.scrollTop+=action.getBoundingClientRect().top-scroller.getBoundingClientRect().top-scroller.clientTop-offset;
     }
-    function render(focus=false){
+    function applyScroll(top){
+        const scroller=panel.closest('#wk-reading-content');
+        if(scroller&&top!==null)scroller.scrollTop=top;
+    }
+    function restorePendingScroll(){
+        if(pendingScroll===null)return;
+        // The native fragment may arrive asynchronously. Apply the offset
+        // only after it and the evaluation controls are visible.
+        const scroller=panel.closest('#wk-reading-content');
+        if(scroller&&scroller.scrollTop===0)applyScroll(pendingScroll);
+        pendingScroll=null;
+    }
+    function render(focus=false,resumeTop=null){
         const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
+        pendingScroll=hosted?resumeTop:null;
         view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
         const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
@@ -315,17 +318,11 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             }
         }
         update();
+        if(loaded)restorePendingScroll();
         if(a.page){
-            if(reader)reader.display(fragmentHost,a.page,[],meta=>{
+            if(reader)reader.display(fragmentHost,a.page,[],()=>{
                 if(hosted&&!current())return;
-                const previous=revisions.get(a.id);
-                if(previous&&(previous.pageid!==meta.pageid||previous.revid!==meta.revid)){
-                    state.clearArgument(a.id);
-                    foundation.setValue(null);importance.setValue(null);
-                    revisionNotice.textContent=m.revised||'';
-                }
-                if(!previous||previous.pageid!==meta.pageid||previous.revid!==meta.revid)revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
-                loaded=true;update();
+                loaded=true;update();restorePendingScroll();
                 const nextArgument=data.arguments[hosted?nextUnanswered():index+1];
                 if(hosted&&!reviewing&&nextArgument&&nextArgument.page&&reader.prefetch)reader.prefetch(nextArgument.page);
             });
@@ -333,8 +330,9 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }
         if(!hosted&&focus)h.focus();
     }
-    function renderSummary(focus=true){
+    function renderSummary(focus=true,resumeTop=null){
         const result=state.summary();if(!result)return;
+        pendingScroll=null;
         const historical=hosted&&typeof m.history==='function';
         const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
         ++renderVersion;view='summary';reviewing=false;navigationHistory.length=0;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
@@ -488,12 +486,26 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted){
             actions.append(reset);
             actions.hidden=reset.hidden;
-            restoreSummaryPosition(anchor,focus);
+            if(anchor)restoreSummaryPosition(anchor,focus);
+            else applyScroll(resumeTop);
         }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }
     host.replaceChildren(panel);render();
-    return {resume(){if(view==='summary')renderSummary(false);else render(false);},
-        suspend(){if(personalController&&personalController.suspend)personalController.suspend();}};
+    return {
+        isSummary:()=>view==='summary',
+        resume(){
+            if(view==='summary')renderSummary(false,suspendedTop);
+            else render(false,suspendedTop);
+        },
+        suspend(top){
+            if(hosted&&Number.isFinite(top)&&top>=0){
+                // If closed again while the resumed fragment is still loading,
+                // preserve the unconsumed offset rather than its placeholder's zero.
+                suspendedTop=top===0&&pendingScroll!==null?pendingScroll:top;
+            }
+            if(personalController&&personalController.suspend)personalController.suspend();
+        }
+    };
 }
 module.exports={validate,needsImportance,points,shares,session,mount};

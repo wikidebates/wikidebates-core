@@ -4,7 +4,7 @@ const definition=require('./debate-definition.js');
 const native=require('./native-reader.js');
 const keys=['local','static','pro','con','justifications','objections','foundation','importance','unfounded','debatable','founded','unknown',
     'none','little','some','important','very','choose','previous','next','results','back','reset','confirm','progress','argument',
-    'weights','points','noWeight','tie','rounding','details','notApplicable','oneSide','revised','personal','personalhelp','password','savefile','file','restorefile','saved','restored','saveerror','replaceanswers','unavailable','working'];
+    'weights','points','noWeight','tie','rounding','details','notApplicable','oneSide','personal','personalhelp','password','savefile','file','restorefile','saved','restored','saveerror','replaceanswers','unavailable','working'];
 const player=Object.fromEntries(keys.map(k=>[k,mw.message('wk-assessment-'+k.toLowerCase()).text()]));
 for(const k of ['evaluate','step1','step2','adviceIntro','advice1','advice2','advice3','advice4','summary','formula','completed']){
     player[k]=mw.message('wk-assessment-hosted-'+k.toLowerCase()).text();

@@ -22,7 +22,7 @@ function createReader(mw,doc,m){
             if(!inert.content.querySelector('[id="Summary"]'))throw new Error('Invalid native fragment');
             if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result.html))throw new Error('Inactive reader');
             finish();
-            if(onReady)onReady({pageid:result.pageid,revid:result.revid});
+            if(onReady)onReady();
         }).catch(error=>{
             finish();
             if(!valid())return;

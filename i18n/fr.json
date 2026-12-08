@@ -563,7 +563,6 @@
 	"wk-assessment-reading-open": "Ouvrir la page de l’argument",
 	"wk-assessment-reading-expand": "Afficher le contenu de cet argument",
 	"wk-assessment-reading-legacy": "Attention : ce questionnaire historique peut enregistrer vos réponses dans des pages publiquement accessibles. Ce correctif concerne seulement l’affichage des arguments.",
-	"wk-assessment-revised": "Le contenu de cet argument a changé depuis votre précédente lecture. Réexaminez-le : votre appréciation de cet argument a été effacée.",
 	"wk-assessment-personal": "Sauvegarde personnelle (facultative)",
 	"wk-assessment-personalhelp": "Enregistrez un fichier chiffré sur votre appareil, puis ouvrez-le ultérieurement ici avec le même mot de passe. Aucun compte ni envoi au serveur. Le mot de passe ne peut pas être récupéré. Ne partagez ni le fichier ni le mot de passe.",
 	"wk-assessment-password": "Mot de passe du fichier (12 caractères minimum)",

@@ -37,13 +37,14 @@ for(const skin of ['vector-2022','minerva']){
         const {window,$,run}=env,D=window.document;
         window.scrollTo=()=>{};
         const requests=[];
-        let releaseFirst;
+        let releaseFirst,now=1000,rev=21;
+        window.Date.now=()=>now;
         window.mw.Api=function(){this.get=params=>{
             requests.push({...params});
             const deferred=$.Deferred();
             const response={wikidebatesreading:{
-                title:params.page,pageid:params.page.endsWith('A')?11:12,revid:21,source:'fragment-cache',
-                html:'<h2 id="Summary">Native '+params.page+'</h2><span class="wk-adddata-link"><a href="/wiki/Special:AddData/Fictitious">Add data</a></span><ul class="argument-list is-pro"><li class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_child">Child</a><a class="bouton-modifier" href="/w/index.php?title=Fictitious_child&amp;action=edit">Modify</a></div></li></ul>'
+                title:params.page,pageid:params.page.endsWith('A')?11:12,revid:rev,source:'fragment-cache',
+                html:'<h2 id="Summary">Native '+params.page+'</h2><p>Content '+rev+'</p><span class="wk-adddata-link"><a href="/wiki/Special:AddData/Fictitious">Add data</a></span><ul class="argument-list is-pro"><li class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_child">Child</a><a class="bouton-modifier" href="/w/index.php?title=Fictitious_child&amp;action=edit">Modify</a></div></li></ul>'
             }};
             if(requests.length===1)releaseFirst=()=>deferred.resolve(response);
             else deferred.resolve(response);
@@ -228,6 +229,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         assert.equal(progress().value,1);
         checkAdvice();
+        panel().querySelector('#wk-reading-content').scrollTop=137;
         if(skin==='vector-2022'){
             panel().querySelector('.wk-reading-panel').click();
             assert.ok(panel(),'Click inside must not close');
@@ -243,6 +245,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
         assert.equal(heading().textContent,'Fixture A');
+        assert.equal(panel().querySelector('#wk-reading-content').scrollTop,137,'Reopening restores the previous argument scroll offset');
         checkAdvice();
         assert.equal(progress().value,1);
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
@@ -281,11 +284,30 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(reviewLink().tabIndex,0);
         assert.equal(reviewLink().nextSibling.nodeType,3);
         assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
+        panel().querySelector('#wk-reading-content').scrollTop=211;
+        window.Wikidebates.wkCloseReadingMode();
+        assert.equal(panel(),null);
+        assert.equal(opener.querySelector('.wk-btn__label').textContent,player.results);
+        assert.equal(opener.getAttribute('aria-label'),player.results);
+        await waitFor(()=>!window.Wikidebates.WK_READING.state._wkHistorySkipNextPop);
+        opener.click();
+        await waitFor(()=>panel()&&heading().textContent===player.summary);
+        assert.equal(panel().querySelector('#wk-reading-content').scrollTop,211,'Reopening the completed summary restores its scroll offset');
+        assert.equal(requests.length,2,'Opening the summary does not reread any argument');
+        // A later normal cache refresh may show updated article content, but
+        // must not erase the user's earlier evaluation or its completion mark.
+        now+=60001;rev=22;
         reviewLink().focus();
         reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
         await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
         assert.equal(btn(player.next),undefined);
         assert.equal(heading().textContent,'Fixture A');
+        assert.match(panel().textContent,/Content 22/);
+        assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
+        assert.equal(progress().value,2);
+        assert.ok(D.getElementById('wk-reading-siblings').querySelector('.wk-reading-siblings__completed'));
+        assert.equal(requests.length,3);
         if(skin==='minerva'){
             assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
             assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
@@ -301,7 +323,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
         assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
-        assert.equal(requests.length,2);
+        assert.equal(requests.length,3);
         assert.ok(Array.from(panel().querySelectorAll('.wk-assessment-detail-row')).every(row=>!row.querySelector('.wk-assessment-point-marks')),'No empty point icon groups at zero');
         let confirmations=0;
         window.confirm=()=>{confirmations++;return false;};
@@ -319,6 +341,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
         window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);
+        assert.equal(opener.getAttribute('aria-label'),m.resume,'The launcher returns to Resume after clearing the summary');
     });
 }
 
@@ -535,4 +558,25 @@ test('hosted historical result uses the original strict thresholds, neutral ties
     exercise(18,82,'81');exercise(82,18,'81');
     exercise(0,0,'zero');
     exercise(12,0,'oneSide',true);
+});
+
+
+test('shared assessment archives restore choices without consulting obsolete revision metadata',async t=>{
+    const env=await environment('<div id="host"></div>',{skin:'vector-2022'});
+    t.after(env.close);
+    const {window}=env,D=window.document,host=D.getElementById('host');
+    const data={schemaVersion:1,id:'fixture',type:'assessment',title:'Fixture',prompt:'Prompt',
+        arguments:[{id:'a',side:'pro',label:'Fixture A',page:'Fixture A'}]};
+    const m={founded:'Founded',unknown:'Unknown',important:'Important'};
+    let callbacks,ready;
+    const personal={attach(panel,definition,session){callbacks=session;return {};}};
+    const reader={display(target,page,parents,onReady){ready=onReady;}};
+    load('assessment.js').mount(host,data,m,reader,personal);
+    ready({pageid:1,revid:1});
+    callbacks.restore({rows:[{id:'a',foundation:'founded',importance:4}],revisions:[{id:'a',pageid:7,revid:2}]});
+    ready({pageid:9,revid:99});
+    assert.deepEqual(callbacks.snapshot(),{rows:[{id:'a',foundation:'founded',importance:4}],revisions:[]});
+    callbacks.restore(callbacks.snapshot());
+    ready({pageid:9,revid:100});
+    assert.deepEqual(callbacks.snapshot().rows,[{id:'a',foundation:'founded',importance:4}]);
 });
