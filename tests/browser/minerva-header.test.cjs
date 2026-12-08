@@ -1246,9 +1246,10 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 			}
 			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
 				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
-				sideHeading: side => side, pointCount: n => n + ' points' } );
+				sideHeading: side => side, pointCount: n => n + ' points',
+				history: ( key, ...params ) => catalog[ 'wk-assessment-hosted-history-' + key ].replace( /\$(\d+)/g, ( _, n ) => params[ Number( n ) - 1 ] ?? '' ) } );
 			const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
-				arguments: [ { id: 'a', side: 'pro', label: 'Long argument title for the first choice', summary: 'Content', justifications: [], objections: [] },
+				arguments: [ { id: 'a', side: 'pro', label: 'A deliberately long argument title that should wrap naturally across several lines', summary: 'Content', justifications: [], objections: [] },
 					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
 			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
 				const host = document.createElement( 'div' ); target.append( host );
@@ -1292,6 +1293,31 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		assert.match( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).backgroundImage ), /#con/ );
 		assert.equal( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).position ), 'static' );
 		assert.equal( await page.locator( '.wk-assessment-review-link' ).first().evaluate( e => getComputedStyle( e ).paddingInlineStart ), '0px' );
+		assert.equal( await page.getByRole( 'button', { name: catalog['wk-assessment-next'], exact: true } ).count(), 0 );
+		const layout = await page.locator( '.wk-assessment-detail-row' ).first().evaluate( row => {
+			const copy = row.querySelector( '.wk-assessment-detail-text' ), title = copy.firstChild;
+			// Use a narrow representative text column independently of skin geometry.
+			copy.style.inlineSize = '220px';
+			const boxes = Array.from( title.getClientRects() );
+			const colon = document.createRange();
+			colon.setStart( title.nextSibling, 1 );
+			colon.setEnd( title.nextSibling, 2 );
+			const mark = colon.getBoundingClientRect();
+			return {
+				lineCount: boxes.length,
+				colonText: colon.toString(),
+				colonOnTitleLine: Math.abs( mark.top - boxes[ boxes.length - 1 ].top ) < 3,
+				titleDisplay: getComputedStyle( title ).display,
+				textAlign: getComputedStyle( copy ).textAlign,
+				scoreMargin: getComputedStyle( row.querySelector( '.wk-assessment-detail-points' ) ).marginBlockStart
+			};
+		} );
+		assert.ok( layout.lineCount > 1, 'Long title participates in the surrounding inline text flow' );
+		assert.equal( layout.colonText, ':' );
+		assert.equal( layout.colonOnTitleLine, true, 'Colon never starts a line on its own' );
+		assert.equal( layout.titleDisplay, 'inline' );
+		assert.equal( layout.textAlign, 'start' );
+		assert.equal( layout.scoreMargin, '0px' );
 		for ( const width of [ 320, 390 ] ) {
 			await page.setViewportSize( { width, height: 700 } );
 			for ( const colorScheme of [ 'light', 'dark' ] ) {

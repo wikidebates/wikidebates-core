@@ -9,7 +9,6 @@
    disabled states. Only constrain wrapping inside the reading panel. */
 .wk-assessment-hosted .wk-assessment-choice,
 .wk-assessment-hosted .wde-assessment-actions > .cdx-button,
-.wk-assessment-hosted .wk-assessment-review-link,
 .wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .wk-assessment-hosted .wk-assessment-choice { min-block-size: 44px; }
 /* Preserve the native palette. The upstream light hover tokens can fall
@@ -117,8 +116,18 @@
    percentages already present the same information visually. */
 .wk-assessment-hosted .wk-assessment-summary > meter { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .wk-assessment-hosted .wk-assessment-detail-list { padding-inline-start: 1.5em; }
-.wk-assessment-hosted .wk-assessment-detail-row { border-bottom: 1px solid var(--border-color-subtle,#eaecf0); padding-block: .5em; }
-.wk-assessment-hosted .wk-assessment-detail-points { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-block-start: .25em; font-weight: bold; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-detail-row {
+    border-bottom: 1px solid var(--border-color-subtle,#eaecf0);
+    margin-block: 0; padding-block: .25em; text-align: start;
+}
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-detail-text {
+    margin: 0; padding: 0; text-align: start;
+    white-space: normal; overflow-wrap: break-word; line-height: inherit;
+}
+.wk-assessment-hosted .wk-assessment-detail-points {
+    display: flex; flex-wrap: wrap; align-items: center;
+    gap: .25em; margin-block: 0; font-weight: bold; text-align: start;
+}
 .wk-assessment-hosted .wk-assessment-point-marks { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 2px; }
 .wk-assessment-hosted .wk-assessment-point-mark {
     display: inline-block; position: relative; width: 20px; height: 20px; padding: 0;
@@ -131,12 +140,16 @@
 }
 .wk-assessment-hosted .wk-assessment-point-mark.is-pro { color: #02a68f; }
 .wk-assessment-hosted .wk-assessment-point-mark.is-con { color: #d92343; }
-/* Detailed-result titles look like inline links, but remain native buttons
-   because the action opens a local review, not a different page. */
-#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link.cdx-button {
-    display: inline; padding: 0; border: 0; min-inline-size: 0; min-block-size: 0;
-    background: transparent; font: inherit; font-weight: 600; line-height: inherit;
-    text-align: start; vertical-align: baseline; white-space: normal;
+/* A text-level, keyboard-accessible action: its words wrap in the same
+   line boxes as the punctuation and description, without Codex button metrics. */
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link {
+    display: inline; margin: 0; padding: 0; border: 0;
+    color: var(--color-progressive, #36c); cursor: pointer;
+    font-weight: 600; line-height: inherit; vertical-align: baseline;
+    white-space: normal; overflow-wrap: inherit;
 }
 #wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link:hover { text-decoration: underline; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link:focus-visible {
+    outline: 2px solid currentColor; outline-offset: 2px;
+}
 

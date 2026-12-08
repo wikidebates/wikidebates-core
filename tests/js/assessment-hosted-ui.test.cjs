@@ -141,7 +141,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(!panel().textContent.includes('Private assessment'));
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
-        assert.ok(btn(player.next).hidden);
+        assert.equal(btn(player.next),undefined);
         assert.equal(btn(player.reset),undefined);
         assert.ok(block.textContent.includes('Original message'));
         assert.equal(root.querySelectorAll('.wk-debate-assessment-launch').length,1);
@@ -246,7 +246,8 @@ for(const skin of ['vector-2022','minerva']){
         checkAdvice();
         assert.equal(progress().value,1);
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
-        btn(player.next).click();
+        assert.equal(btn(player.next),undefined,'No Next command even when revisiting a completed argument');
+        btn(player.important).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious B')&&!btn(player.unknown).disabled);
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
@@ -275,10 +276,15 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
         assert.ok(!btn(player.reset).classList.contains('cdx-button--action-destructive'));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
-        assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
+        const reviewLink=()=>Array.from(panel().querySelectorAll('.wk-assessment-review-link[role="button"]')).find(n=>n.textContent==='Fixture A');
+        assert.equal(reviewLink().tagName,'SPAN','Review title is text-level, not an atomic button');
+        assert.equal(reviewLink().tabIndex,0);
+        assert.equal(reviewLink().nextSibling.nodeType,3);
         assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
-        btn('Fixture A').click();
+        reviewLink().focus();
+        reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
         await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
+        assert.equal(btn(player.next),undefined);
         assert.equal(heading().textContent,'Fixture A');
         if(skin==='minerva'){
             assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
@@ -286,7 +292,10 @@ for(const skin of ['vector-2022','minerva']){
         }
         btn(player.results).click();
         assert.equal(heading().textContent,player.summary);
-        btn('Fixture A').click();
+        reviewLink().focus();
+        reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));
+        assert.equal(heading().textContent,player.summary,'Space activates on keyup, not keydown');
+        reviewLink().dispatchEvent(new window.KeyboardEvent('keyup',{key:' ',bubbles:true,cancelable:true}));
         await waitFor(()=>btn(player.unknown)&&!btn(player.unknown).disabled);
         btn(player.unknown).click();
         assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
@@ -399,7 +408,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     // Previous is actual navigation history: the jump back to A came from B.
     btn(player.previous).click();await ready('Fixture B');
     assert.equal(btn(player.unknown).getAttribute('aria-pressed'),'true');
-    btn(player.next).click();await ready('Fixture A');
+    assert.equal(btn(player.next),undefined);
+    btn(player.unknown).click();await ready('Fixture A');
     btn(player.important).click();await ready('Fixture C');
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);

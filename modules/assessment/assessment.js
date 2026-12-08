@@ -254,23 +254,28 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(state.summary())renderSummary();
             }else{index++;render(true);}
         }
-        const next=button(reviewing||index===data.arguments.length-1?m.results:m.next,advance);
-        actions.append(previous,next);
+        // In the hosted debate every completed choice advances automatically.
+        // Only a review opened from the completed summary needs a return to it
+        // without changing or reconfirming an existing choice.
+        const next=hosted?(reviewing?button(m.results,advance):null):
+            button(index===data.arguments.length-1?m.results:m.next,advance);
+        actions.append(previous);
+        if(next)actions.append(next);
         if(hosted){
             previous.classList.add('cdx-button--weight-quiet');
-            next.classList.add('cdx-button--weight-quiet');
+            if(next)next.classList.add('cdx-button--weight-quiet');
         }
         function update(){
             const active=needsImportance(state.read(a.id).foundation);
             foundation.setDisabled(!loaded);
             importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
-            next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
-            if(hosted)next.textContent=nextUnanswered()<0?m.results:m.next;
+            if(next)next.disabled=!loaded||!state.complete(a.id)||
+                ((hosted||index===data.arguments.length-1)&&!state.summary());
             updateProgress();
             if(hosted){
                 previous.hidden=previous.disabled;
-                next.hidden=next.disabled;
-                actions.hidden=previous.hidden&&next.hidden;
+                if(next)next.hidden=next.disabled;
+                actions.hidden=previous.hidden&&(!next||next.hidden);
                 // Reveal the final enabled controls only after inserting the
                 // argument, never while the loading placeholder is visible.
                 fs.hidden=!loaded;
@@ -380,8 +385,25 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 '; '+m.points+' : '+row.weight;
             if(hosted){
                 li.className='wk-assessment-detail-row';
-                const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
-                action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
+                const content=el('div'),action=el('span',data.arguments[i].label);
+                content.className='wk-assessment-detail-text';
+                // A native button is an atomic inline box even with display:inline:
+                // its title cannot flow naturally into the surrounding sentence.
+                // This local review action has inline text layout and button semantics.
+                action.className='wk-assessment-review-link';
+                action.setAttribute('role','button');
+                action.tabIndex=0;
+                const review=()=>{if(action.isConnected){reviewing=true;index=i;render(true);}};
+                action.addEventListener('click',review);
+                action.addEventListener('keydown',event=>{
+                    if(event.key==='Enter'||event.key===' '){
+                        event.preventDefault();
+                        if(event.key==='Enter'&&!event.repeat)review();
+                    }
+                });
+                action.addEventListener('keyup',event=>{
+                    if(event.key===' '){event.preventDefault();review();}
+                });
                 if(historical){
                     content.append(action,d.createTextNode('\u00a0: '));
                     const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
