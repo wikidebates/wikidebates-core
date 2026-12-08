@@ -514,3 +514,34 @@ echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single
 
 
 require __DIR__ . '/staticTooltipMarkup.php';
+require __DIR__ . '/wikipediaPreviewCache.php';
+require __DIR__ . '/wikipediaPreviewHttp.php';
+require __DIR__ . '/interwikiExtractUsageAudit.php';
+
+// Real stored current revision inventory, including system messages.
+$savePortal( 'WD audit interwiki active', '<nowiki>{{#InterwikiExtract:Science}}</nowiki>' );
+$savePortal( 'MediaWiki:Wd-audit-interwiki', '<nowiki>{{Wikipedia link hover|Science}}</nowiki>' );
+$savePortal( 'WD audit interwiki ordinary', 'Ordinary content' );
+$savePortal( 'Template:See also Wikipedia', 'Legacy banner fixture' );
+$savePortal( 'WD audit old banner caller', '{{See also Wikipedia|Article|Label}}' );
+$extractAuditEvents = [];
+$extractAuditSummary = \MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::scan(
+	$services->getConnectionProvider()->getPrimaryDatabase(), $services->getRevisionLookup(),
+	[], [], static function ( array $event ) use ( &$extractAuditEvents ): void {
+		$extractAuditEvents[] = $event;
+	}, 7 );
+check( $extractAuditSummary['full_current_scan'], 'Stable current-slot scan on disposable MediaWiki' );
+$extractAuditCandidates = array_column( array_filter( $extractAuditEvents,
+	static fn ( $event ) => $event['type'] === 'candidate' ), null, 'title' );
+check( isset( $extractAuditCandidates['WD audit interwiki active'], $extractAuditCandidates['MediaWiki:Wd-audit-interwiki'] ),
+	'Scan includes normal pages and interface messages' );
+check( !isset( $extractAuditCandidates['WD audit interwiki ordinary'] ), 'Ordinary page is not a candidate' );
+check( in_array( 'legacy_wikipedia_banner', $extractAuditCandidates['WD audit old banner caller']['signals'] ?? [], true ),
+	'Current source inventory detects the obsolete banner itself' );
+$extractDependencies = [];
+\MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::templateDependencies(
+	$services->getConnectionProvider()->getPrimaryDatabase(), static function ( array $event ) use ( &$extractDependencies ): void {
+		$extractDependencies[ $event['title'] ] = $event;
+	} );
+check( isset( $extractDependencies['WD audit old banner caller'] ), 'Stored template link inventory detects the actual banner transclusion' );
+echo "OK: real database current-slot and stored-template-link InterwikiExtracts retirement inventory\n";

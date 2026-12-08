@@ -28,6 +28,7 @@
 	var wkParseActive = 0;
 	var wkParseActiveMap = 0;
 	var WK_MAP_CACHE_TTL_MS = 60000;
+	var WK_WIKIPEDIA_CACHE_TTL_MS = 300000;
 	var wkParsePumping = false;
 	var WK_PARSE_FAIL_TTL_MS = 15000;
 	var WK_PARSE_FAIL_MAX = 128;
@@ -54,12 +55,16 @@
 		return bucket === 'hover' && text.indexOf( '{{#argumentmap:render|' ) === 0;
 	}
 
+	function wkIsWikipediaQuery( bucket, text ) {
+		return bucket === 'hover' && text.indexOf( 'wikipedia-preview:' ) === 0;
+	}
+
 	function wkCachedParse( bucket, text, language ) {
 		if ( bucket === 'latest' ) return null;
 		var cache = wkGetBucketCache( bucket );
 		var key = JSON.stringify( [ language, text ] );
 		var cached = wkCacheGetLRU( cache, key );
-		if ( cached === null || !wkIsMapQuery( bucket, text ) ) return cached;
+		if ( cached === null || ( !wkIsMapQuery( bucket, text ) && !wkIsWikipediaQuery( bucket, text ) ) ) return cached;
 		if ( cached.expires <= Date.now() ) {
 			cache.delete( key );
 			return null;
@@ -71,12 +76,25 @@
 		return wkCachedParse( 'hover', text, mw.config.get( 'wgUserLanguage' ) );
 	}
 
+	function wkGetCachedWikipedia( text ) {
+		return wkCachedParse( 'hover', text, mw.config.get( 'wgUserLanguage' ) );
+	}
+
 	// A repeated hover can subscribe immediately to work already dispatched.
 	// This is a read-only lookup: no enqueue, promotion, or network request.
-	function wkGetActiveMap( text ) {
+	function wkGetActiveHover( text ) {
 		var cacheKey = JSON.stringify( [ mw.config.get( 'wgUserLanguage' ), text ] );
-		var job = wkParseInFlight.get( JSON.stringify( [ 'hover', cacheKey ] ) );
+		return wkParseInFlight.get( JSON.stringify( [ 'hover', cacheKey ] ) );
+	}
+
+	function wkGetActiveMap( text ) {
+		var job = wkGetActiveHover( text );
 		return job && job.isMap && job.started ? job.promise : null;
+	}
+
+	function wkGetActiveWikipedia( text ) {
+		var job = wkGetActiveHover( text );
+		return job && job.wikipediaPreview && job.started ? job.promise : null;
 	}
 
 	function wkPruneParseFailures() {
@@ -138,6 +156,7 @@
 			bucket: bucket, language: language, finished: false,
 			isMap: wkIsMapQuery( bucket, keyLocal ), map: options && options.map,
 			linkPreview: options && options.linkPreview,
+			wikipediaPreview: options && options.wikipediaPreview,
 			recentDebates: recentDebates ? { mode: recentDebates.mode, ids: recentDebates.ids } : null
 		};
 		job.promise = new Promise( function ( resolve, reject ) {
@@ -212,7 +231,7 @@
 			};
 			// The map consumes only HTML. Skip MediaWiki's default link, section,
 			// category, template and other metadata, and the discarded debug report.
-			// Other parse clients (including Wikipedia hovers) keep their contract.
+			// Other generic parse clients keep their contract.
 			if ( job.isMap ) {
 				params.prop = 'text';
 				params.disablelimitreport = 1;
@@ -231,6 +250,13 @@
 					mode: job.map.mode, uselang: job.language, formatversion: 2
 				} ).then( function ( data ) {
 					return { parse: { text: data && data.wikidebatesargumentmap && data.wikidebatesargumentmap.html } };
+				} );
+			} else if ( job.wikipediaPreview ) {
+				request = wkGetApi().get( {
+					action: 'wikidebateswikipediapreview', article: job.wikipediaPreview.article,
+					language: job.wikipediaPreview.language, uselang: job.language, formatversion: 2
+				} ).then( function ( data ) {
+					return { parse: { text: data && data.wikidebateswikipediapreview && data.wikidebateswikipediapreview.html } };
 				} );
 			} else if ( job.linkPreview ) {
 				request = wkGetApi().get( {
@@ -254,12 +280,13 @@
 					}
 					if ( typeof html !== 'string' ) throw new Error( 'wkParse:invalid-response' );
 					html = html.replace( /<!--[\S\s]*?-->/gm, '' );
-					if ( job.bucket !== 'latest' ) {
+					if ( job.bucket !== 'latest' && !( job.wikipediaPreview && html === '' ) ) {
 						var cache = wkGetBucketCache( job.bucket );
 						var max = WK_PARSE_CACHE_MAX[ job.bucket ];
 						if ( typeof max !== 'number' ) max = WK_PARSE_CACHE_MAX.def;
-						wkCacheSetLRU( cache, max, job.cacheKey, job.isMap ?
-							{ html: html, expires: Date.now() + WK_MAP_CACHE_TTL_MS } : html );
+						var ttl = job.isMap ? WK_MAP_CACHE_TTL_MS : job.wikipediaPreview ? WK_WIKIPEDIA_CACHE_TTL_MS : 0;
+						wkCacheSetLRU( cache, max, job.cacheKey, ttl ?
+							{ html: html, expires: Date.now() + ttl } : html );
 					}
 				} catch ( error ) {
 					wkParseFinish( job, false, error );
@@ -291,7 +318,9 @@
 
 	WK.wkParseWikitext = wkParseWikitext;
 	WK.wkGetCachedMap = wkGetCachedMap;
+	WK.wkGetCachedWikipedia = wkGetCachedWikipedia;
 	WK.wkGetActiveMap = wkGetActiveMap;
+	WK.wkGetActiveWikipedia = wkGetActiveWikipedia;
 	WK.wkParseCancel = wkParseCancel;
 	W.wkParseWikitext = wkParseWikitext;
 	W.wkParseCancel = wkParseCancel;
