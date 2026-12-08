@@ -53,6 +53,19 @@ The initial production reference (schema 2, 12 navigations) is preserved in
 including the original archive and checksum. The new mobile preparation and
 interaction metrics have no equivalent in that archive.
 
+## Optional ResourceLoader cache diagnosis
+
+Use `--loader-cache=yes` with `--interaction=none --cache=sequence` for a
+separate diagnostic campaign. The opt-in Chromium DevTools observation records
+bounded same-origin loader requests with sanitized packed module labels,
+version/language/skin, cache directive flags/ages, browser cache indicators,
+observed response and network status (including 304 when available) and
+encoded transfer length. Unknown, redirected and truncated observations are
+explicit. No raw URLs, cookies, arbitrary headers or bodies are written.
+Neither caching nor request headers are changed. Do not mix this optional
+instrumentation with latency baselines: observation itself can add overhead.
+The default schema-3 measurements remain unchanged.
+
 ## Interpretation and comparability
 
 - Keep the URL, exact deployed gitlinks, Chromium version, machine, connection,
