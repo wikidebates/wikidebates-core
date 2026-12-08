@@ -101,6 +101,9 @@ final class GraphHtmlCache {
 		$fill = false;
 		try {
 			if (!self::supported($out) || headers_sent()) { return false; }
+			// A diagnostic MISS must mean a published file, not just an
+			// attempted render. Prewarm must never count a veto as a fill.
+			self::diagnostic($context, 'BYPASS; reason=not-stored');
 			$config = $context->getConfig();
 			$request = $context->getRequest();
 			$user = $context->getUser();
@@ -173,10 +176,9 @@ final class GraphHtmlCache {
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
-			self::diagnostic($context, 'MISS');
 			$capturedFill = $fill;
 			$started = ob_start(static function ($html, $phase) use (
-				$out, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill
+				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill
 			) {
 				try {
 					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
@@ -194,9 +196,12 @@ final class GraphHtmlCache {
 						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
 						return $html;
 					}
-					$store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
-						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp));
+					if ($store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
+						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp))) {
+						self::diagnostic($context, 'MISS');
+					}
 				} catch (\Throwable $error) {
+					self::diagnostic($context, 'BYPASS; reason=storage-error');
 					FragmentService::log($error);
 				} finally {
 					if ($phase & PHP_OUTPUT_HANDLER_FINAL) {

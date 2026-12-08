@@ -1,0 +1,66 @@
+<?php
+
+/** Router for the disposable graph fixture; never a production entry point. */
+$state = getenv( 'WD_GRAPH_HTTP_STATE' );
+if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
+	!is_string( $state ) || !preg_match( '~^/tmp/wikidebates-[a-f0-9]{16}/graph-http$~D', $state ) ||
+	( $_SERVER['REMOTE_ADDR'] ?? '' ) !== '127.0.0.1' ) {
+	http_response_code( 403 );
+	exit;
+}
+$cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 512, JSON_THROW_ON_ERROR );
+if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
+	filetype( $cfg['socket'] ) !== 'socket' ||
+	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) ) {
+	throw new RuntimeException( 'Not a marked private fixture' );
+}
+$path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
+if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
+if ( $path !== '/index.php' ) { http_response_code( 404 ); return; }
+define( 'MW_INSTALL_PATH', $cfg['install'] );
+define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
+$_SERVER['SCRIPT_NAME'] = '/index.php';
+$_SERVER['PHP_SELF'] = '/index.php';
+
+function wdGraphHttpSettings( $settings ): void {
+	global $state, $cfg;
+	$settings->overrideConfigValues( [
+		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
+		'Sitename' => 'Disposable graph HTTP', 'LanguageCode' => $cfg['language'],
+		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
+		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
+		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
+		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_NONE, 'ParserCacheType' => CACHE_DB,
+		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
+		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
+		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
+		'CacheEpoch' => '20200101000000', 'UseDatabaseMessages' => false, 'JobRunRate' => 0,
+		'ShowExceptionDetails' => true,
+		'WikidebatesNativeGraphReadReview' => $cfg['review'],
+		'WikidebatesNativeGraphCacheReuse' => true,
+		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
+		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $state . '/reading',
+		'MinervaFileCacheEnabled' => true, 'MinervaFileCacheDirectory' => $state . '/html',
+		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
+		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
+		'Hooks' => [
+			'getUserPermissionsErrors' => [ static function ( $title, $user, $action, &$result ) use ( $state, $cfg ) {
+				if ( $action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_MAIN &&
+					$title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) {
+					$result = 'badaccess-group0';
+					return false;
+				}
+			} ],
+			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );
+			} ],
+		],
+	] );
+	wfLoadSkin( 'Vector' );
+	wfLoadSkin( 'MinervaNeue' );
+	wfLoadExtension( 'MobileFrontend' );
+	wfLoadExtension( 'MinervaFileCache' );
+	wfLoadExtension( 'Wikidebates', dirname( __DIR__ ) . '/extension.json' );
+}
+require $cfg['install'] . '/index.php';

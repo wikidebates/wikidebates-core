@@ -10,6 +10,10 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 $reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
+$httpEnabled = getenv( 'WD_TEST_GRAPH_HTTP' ) === '1';
+if ( $httpEnabled && !$reuse ) {
+	throw new RuntimeException( 'HTTP lab requires the reviewed render cache' );
+}
 if ( $reuse ) {
 	define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
 }
@@ -27,6 +31,7 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 ] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
 use MediaWiki\Api\ApiMain;
 use MediaWiki\Context\DerivativeContext;
@@ -136,6 +141,7 @@ if ( $reuse ) {
 }
 $owner = new GraphInstallation( $db, str_repeat( 'd', 32 ) );
 $owner->acquire();
+$httpLab = null;
 try {
 	$owner->configure();
 	$owner->install();
@@ -382,6 +388,30 @@ try {
 		$commit();
 	}
 
+	if ( $httpEnabled ) {
+		$commit();
+		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
+			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		$httpLab->warm( $b, [ $alpha, $beta ] );
+		$httpLab->warm( $portalName, [ $alpha, $beta ] );
+		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );
+		$httpLab->setFlag( 'deny-parent', true );
+		try {
+			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+			$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
+			$httpLab->assertHit( $neutralName );
+		} finally { $httpLab->setFlag( 'deny-parent', false ); }
+		$httpLab->assertHit( $b );
+		$httpLab->assertHit( $portalName );
+		$httpLab->setFlag( 'disable-html', true );
+		try { $httpLab->assertBypass( $b ); }
+		finally { $httpLab->setFlag( 'disable-html', false ); }
+		$httpLab->setFlag( 'rotate-domain', true );
+		$httpLab->warm( $b, [ $alpha, $beta ] );
+		$httpLab->warm( $portalName, [ $alpha, $beta ] );
+		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );
+	}
+
 	$readDb = $services->getDBLoadBalancer()->getConnection(
 		ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
 	$names = RecentDebatePortal::names( $language );
@@ -400,6 +430,12 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	if ( $httpLab ) {
+		$commit();
+		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
+		$httpLab->assertHit( $neutralName );
+	}
 	if ( $reuse ) {
 		check( !$hit( $b ) && !$hit( $portalName ), 'Dirty journal vetoes real dependent ParserCache values' );
 		check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache survives dirty journal' );
@@ -445,6 +481,11 @@ try {
 		same( 'fragment-cache', $fragment()['source'], 'Fresh repaired fragment is reusable' );
 		$commit();
 	}
+	if ( $httpLab ) {
+		$commit();
+		$httpLab->warm( $b, [ $alpha ], [ $beta ] );
+		$httpLab->assertHit( $neutralName );
+	}
 	$updatedApi = $apiHtml( [ 'page' => $b ] );
 	check( $hasTitle( $updatedApi, $alpha ) && !$hasTitle( $updatedApi, $beta ),
 		'Unedited child saved-page API reflects repaired graph' );
@@ -486,6 +527,7 @@ try {
 	fsFlush();
 	$closed( $read(), 'Restore cannot reuse old checkpoint' );
 } finally {
-	$owner->release();
+	try { $httpLab?->close(); }
+	finally { $owner->release(); }
 }
 echo "OK: $language real no-SMW recent graph ranking, human order, save/repair, rename/redirect, delete and restore fence\n";
