@@ -48,6 +48,9 @@ $wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
 if ( $wgDefaultSkin === 'minerva' ) {
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadSkin( 'MinervaNeue' );
+	if ( getenv( 'WD_NATIVE_HEADER_MENUS' ) === '1' ) {
+		$wgMinervaShowCategories = [ 'base' => true, 'loggedin' => true, 'amc' => true ];
+	}
 } else {
 	wfLoadSkin( 'Vector' );
 }
@@ -123,6 +126,9 @@ save 'WD native help' '<span class="wk-help-tooltip wk-help-icon" id="wd-help-no
 <div class="wk-help-tooltip" id="wd-help-banner"><i>Instructions</i><div class="wk-help-content">More information</div></div>'
 if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
 	test -f "$mw/extensions/PageFormsWikidebates/extension.json"
+	if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 ]]; then
+		save 'User:Admin' 'Disposable user page'
+	fi
 	# Actual native renderer output, not manually reconstructed edit links.
 	for kind in debate argument; do
 		save "WD edit controls $kind" "$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"

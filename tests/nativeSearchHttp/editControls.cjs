@@ -18,6 +18,7 @@ assert.ok( [ 'vector-2022', 'minerva' ].includes( skin ) );
 assert.ok( [ 'fr', 'en' ].includes( language ) );
 const mobile = skin === 'minerva';
 const headerPlacement = process.env.WD_NATIVE_HEADER_PLACEMENT === '1';
+const headerMenus = process.env.WD_NATIVE_HEADER_MENUS === '1';
 const headings = 'h2.section-modifiable';
 const mobileHeading = 'h2.section-modifiable.section-heading, .section-heading:has(h2.section-modifiable)';
 const editLink = '.wk-adddata-link a[href], a.wk-adddata-link[href]';
@@ -148,6 +149,72 @@ async function verifyHeaderPlacement( page, kind ) {
 	assert.ok( !await page.locator( 'head title' ).textContent().then( t => /Rename|Renommer/.test( t ) ), 'Plain document title unaffected' );
 	console.log( 'PASS native header placement ' + language + '/' + skin + '/' + kind + ': ' + JSON.stringify( rows ) );
 	return rows;
+}
+
+async function verifyHeaderMenus( page, kind ) {
+	if ( !headerMenus ) return;
+	const menu = await page.evaluate( isMobile => {
+		const link = document.getElementById( 'modifier-langues-lien' );
+		const native = document.getElementById( 'wk-ca-form-edit' );
+		const overflow = document.querySelector( '#p-tb .menu__item--page-actions-overflow-editfull' );
+		return {
+			language: link ? { href: link.href, title: link.title, label: link.getAttribute( 'aria-label' ),
+				menu: !!link.closest( isMobile ? '#p-tb' : '#p-lang-btn .vector-dropdown-content' ),
+				count: document.querySelectorAll( '#modifier-langues-lien' ).length } : null,
+			source: !!document.querySelector( '#bouton-modifier-interlangue' ),
+			hasMenu: !!document.querySelector( isMobile ? '#p-tb' : '#p-lang-btn .vector-dropdown-content' ),
+			fullEdit: native ? { href: native.href, form: native.getAttribute( 'data-wk-native-edit' ),
+				count: document.querySelectorAll( '#wk-ca-form-edit' ).length } : null,
+			wikicode: overflow ? { href: overflow.href, icon: !!overflow.querySelector( '.minerva-icon--wikicode' ) } : null
+		};
+	}, mobile );
+	if ( kind === 'debate' && menu.hasMenu ) {
+		assert.ok( menu.language && menu.language.menu && !menu.source, 'Expected language editor in native menu: ' + JSON.stringify( menu ) );
+		assert.equal( menu.language.count, 1 );
+		assert.ok( menu.language.title && menu.language.label );
+		assert.ok( routeTarget( menu.language.href ).endsWith( '/WD edit controls debate' ) );
+	} else if ( kind === 'debate' ) {
+		assert.ok( menu.source, 'Unavailable language menu retains original marker' );
+	}
+	if ( mobile ) {
+		assert.ok( menu.fullEdit && menu.fullEdit.form === '1', 'Expected native full-form pencil: ' + JSON.stringify( menu ) );
+		assert.equal( menu.fullEdit.count, 1 );
+		const form = kind === 'argument' ? 'Argument' : language === 'fr' ? 'Débat' : 'Debate';
+		const title = routeTarget( menu.fullEdit.href );
+		const alias = title.match( /^[^:]+:([^/]+)\// );
+		assert.ok( alias && formEditAliases.has( alias[ 1 ].toLowerCase() ), title );
+		assert.ok( title.endsWith( '/' + form + '/WD edit controls ' + kind ), title );
+		assert.equal( new URL( menu.fullEdit.href ).searchParams.has( 'section' ), false, 'MobileFrontend must not rewrite this form URL' );
+		if ( menu.wikicode ) {
+			assert.ok( menu.wikicode.icon );
+			assert.equal( new URL( menu.wikicode.href ).searchParams.get( 'action' ), 'edit' );
+		}
+	}
+	console.log( 'PASS native header menus ' + language + '/' + skin + '/' + kind + ': ' + JSON.stringify( menu ) );
+	return menu;
+}
+
+async function verifyOtherUsers( browser ) {
+	if ( !headerMenus || !mobile ) return;
+	const anonymous = await newContext( browser, { javaScriptEnabled: false } );
+	try {
+		const page = await anonymous.newPage();
+		assert.equal( ( await page.goto( viewUrl( 'debate' ) ) ).status(), 200 );
+		assert.equal( await page.locator( '#wk-ca-form-edit' ).count(), 0, 'No authenticated full edit on anonymous output' );
+		assert.equal( await page.locator( '#p-tb #modifier-langues-lien' ).count(), 0, 'No authenticated language editor on anonymous output' );
+	} finally { await anonymous.close(); }
+	const context = await newContext( browser );
+	try {
+		await logIn( context );
+		const page = await context.newPage();
+		const url = origin + '/index.php?' + new URLSearchParams( { title: 'User:Admin', useskin: skin, useformat: 'mobile' } );
+		assert.equal( ( await page.goto( url ) ).status(), 200 );
+		const pencil = page.locator( '#wk-ca-form-edit' );
+		assert.equal( await pencil.count(), 1, 'User page has its own form pencil' );
+		const title = routeTarget( await pencil.evaluate( a => a.href ) );
+		assert.ok( title.endsWith( '/' + ( language === 'fr' ? "Page d'utilisateur" : 'User page' ) + '/' +
+			( language === 'fr' ? 'Utilisateur:Admin' : 'User:Admin' ) ), title );
+	} finally { await context.close(); }
 }
 
 async function readState( heading ) {
@@ -300,7 +367,7 @@ async function checkBeforeRuntime( browser ) {
 async function run( browser ) {
 	for ( const kind of [ 'debate', 'argument' ] ) {
 		const noJs = await newContext( browser, { javaScriptEnabled: false } );
-		let initial, initialHeaders;
+		let initial, initialHeaders, initialMenus;
 		try {
 			await logIn( noJs );
 			const page = await noJs.newPage();
@@ -308,6 +375,7 @@ async function run( browser ) {
 			initial = await snapshot( page );
 			verifyLinks( initial, kind );
 			initialHeaders = await verifyHeaderPlacement( page, kind );
+			initialMenus = await verifyHeaderMenus( page, kind );
 			// Prove the editor is an ordinary HTML anchor and sends the expected
 			// navigation, without relying on or submitting a real form.
 			const link = page.locator( headings ).first().locator( editLink ).first();
@@ -340,6 +408,9 @@ async function run( browser ) {
 				assert.deepEqual( await verifyHeaderPlacement( page, kind ), initialHeaders,
 					'Legacy fallback must not disturb already placed header controls' );
 			}
+			if ( headerMenus ) {
+				assert.deepEqual( await verifyHeaderMenus( page, kind ), initialMenus, 'Menus unchanged after client startup' );
+			}
 			assert.deepEqual( rendered.map( x => x.links ), initial.map( x => x.links ),
 				'No changed, lost or duplicated form link after scripts start' );
 			console.log( 'PASS H2 native edit controls ' + language + '/' + skin + '/' + kind + ': ' + JSON.stringify( rendered ) );
@@ -348,6 +419,7 @@ async function run( browser ) {
 		}
 	}
 	await checkBeforeRuntime( browser );
+	await verifyOtherUsers( browser );
 }
 (async () => {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
