@@ -78,7 +78,15 @@ without exporting the key, vary string, module code, or any other storage.
 The disposable FR/EN ResourceLoader experiment uses MW 1.43.12's exact loader
 blob (also present in the deployed Farm), the pinned Vector fork, and a small
 control module. It observes normal persistence and subsequent reuse, without
-forcing store writes. It is not a measurement of production cache behavior.
+forcing store writes. A separate paired laboratory run uses the ordinary lazy search activation
+and then temporarily assigns jquery and vue distinct, non-reserved public
+ResourceLoader groups in the disposable checkout only. This tests whether
+the first and second request have identical module identities and versions
+and whether Chromium can reuse the ordinary HTTP cache. The test restores
+the original definitions on exit. Compare all cold and warm request counts,
+transfers and cache sources; a reduction in duplicate transfer can cost an
+extra initial HTTP request. This is not a production grouping proposal or
+a measurement of production cache behavior.
 
 Do not mix this optional instrumentation with latency baselines: observation
 itself can add overhead and the diagnostic deliberately allows a later close.

@@ -13,6 +13,8 @@ assert.equal( process.env.WD_NATIVE_SEARCH_SKIN, 'vector-2022' );
 assert.ok( root && path.basename( root ).startsWith( 'wd-native-search-http.' ) &&
 	fs.readFileSync( path.join( root, '.disposable' ), 'utf8' ) === 'native-search-http' );
 const origin = 'http://127.0.0.1:8767';
+const mode = process.env.WD_LOADER_STORE_MODE || 'normal';
+assert.ok( [ 'normal', 'isolated' ].includes( mode ) );
 
 (async () => {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
@@ -28,7 +30,10 @@ const origin = 'http://127.0.0.1:8767';
 					assert.equal( response.status(), 200 );
 					await page.waitForFunction( () => window.mw?.loader?.getState( 'mediawiki.base' ) === 'ready' );
 					const initial = await page.evaluate( captureLoaderStore );
-					// These are explicit laboratory loads, not a production probe.
+					// Exercise the real lazy search, whose Vue request can be
+					// combined with Codex in a cold browser. Never type a query.
+					await page.locator( '.vector-search-box input[name="search"]:visible' ).first().click();
+					await page.waitForFunction( () => mw.loader.getState( 'skins.vector.search' ) === 'ready' );
 					await page.evaluate( () => mw.loader.using( [ 'jquery', 'vue', 'mediawiki.util' ] ) );
 					const afterLoad = await page.evaluate( captureLoaderStore );
 					assert.equal( afterLoad.enabled, true );
@@ -71,7 +76,17 @@ const origin = 'http://127.0.0.1:8767';
 					await page.close();
 				}
 			}
-			console.log( 'MW143_LOADER_STORE ' + JSON.stringify( { language: process.env.WD_NATIVE_SEARCH_LANGUAGE, browser: browser.version(), samples } ) );
+			console.log( 'MW143_LOADER_STORE ' + JSON.stringify( { mode, language: process.env.WD_NATIVE_SEARCH_LANGUAGE, browser: browser.version(), samples } ) );
+			if ( mode === 'isolated' ) {
+				for ( const name of [ 'jquery', 'vue' ] ) {
+					const requests = samples.map( sample => sample.network.requests.filter( row => row.packedModules === name ) );
+					assert.equal( requests[0].length, 1, name + ' cold standalone URL' );
+					assert.equal( requests[1].length, 1, name + ' warm standalone URL' );
+					assert.equal( requests[0][0].version, requests[1][0].version );
+					assert.ok( [ 'disk-cache', 'browser-cache', 'revalidated' ].includes( requests[1][0].source ),
+						name + ' warm HTTP reuse: ' + JSON.stringify( requests[1][0] ) );
+				}
+			}
 		} finally {
 			await context.close();
 		}
