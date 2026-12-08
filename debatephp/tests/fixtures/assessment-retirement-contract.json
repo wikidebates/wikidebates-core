@@ -1,0 +1,177 @@
+{
+  "format": 1,
+  "reference_commit": "f4cd2017c24de61662bc15a53f41b65264803175",
+  "reference_run": 48063369666,
+  "reference_artifact": 16168921496,
+  "reference_sha256": "c2157ccdbaef95d6b648da48fb78c4e06659a4094a90f60128c0f4927ecf758d",
+  "html": {
+    "Test vide": [
+      "e475b44d11d42885acf7a416990758878d3d499513cc73a88918fc7a3009b28f",
+      "426646806c2271bd412257e82b894c5bddf17816147dc610b4c2b5ae04dea775"
+    ],
+    "Dieu existe-t-il ?": [
+      "0a9cdbae6c4f1e35f5bf688b1974351b270b9fe51fb044c3b0ff53ff3a3e75c1",
+      "bd68c0f3b4df3f76d1f420fc2cc7cbda91ec7810b855e7354b8a1987fb83cd33"
+    ],
+    "Faut-il accepter l'immigration ?": [
+      "640e02ddc4d7c6020c1ecbc23f59b5e75855b725e1cc9ca41d3c5a9b4e32f00c",
+      "d1f054f0ba285489f0ff3bbe6fcbd262b25ad944259cc17b158d80c231ad534a"
+    ],
+    "Un revenu de base doit-il être instauré ?": [
+      "c7705051c406cc640ea7161c88e7b6b5e1828b3973e558f2784c6b2d5022b8ee",
+      "a6852837eb6271350d9a52bb094b4913188cd8d5cadb80f38ece07c4f13e3ef1"
+    ],
+    "Pour ou contre l'IA générative ?": [
+      "afdb8e44363b7e9055f51112b859d68b69ddf3749581868d50f56f26bec9bdb2",
+      "31f29bae6ffdec73338ef3cbd2607d07ff6f54b398a0ef67f7ed1e11558efac4"
+    ],
+    "Ecosia est-il un moteur de recherche écologique ?": [
+      "b58095e8c3fc218c9f63a8fa7fc46a220816ffd4bd980e8494c6103798ef0987",
+      "5ff905c3cb0351f0a943aed8fc0b7827eb1ca6ba6630e0464781ca2f153d48b7"
+    ],
+    "Contexte parent enfant": [
+      "3be6324e0e6fbd4773b1893fb28c34421340e6aec7644da20258cfdf2eb04007",
+      "6e45a238a43ee3a5ee76e5aea0f669ad537d5d9fd4591fcf306cde23016503bd"
+    ],
+    "Doubles expansions multiples": [
+      "c1e50c22c41a14d78619c5b77e4f35bd640de6de5d46336448d62a350b13fe26",
+      "b9cc4a273d42cd39455153eceeadb0ca731e888865d360aeb702fdd253996e25"
+    ],
+    "Priorité valeur vide": [
+      "39addeea20d30309f7bb6fd7bb94a9c7edfb3adf1c3ee4b1bd6ec7d22a7f0fde",
+      "4f775ccfd1f703be40a91b2386a43450effc417b72f0ceba12986e10b5f03f80"
+    ],
+    "Priorité explicite": [
+      "9ac5c3e857f1c695e7a9b4cf3006469f256248e374c99f351d84518a472d4bfa",
+      "ef453994aa8d5514a03a4282af7ff4c3ac26d826151f1629f809469de04f58d1"
+    ],
+    "Paramètres directs": [
+      "e8f2ea81786d343ff2fd0cff4b56e08b894003feabde845fdb51ea7265735a53",
+      "b2def47c28213636970bc31fd11934a4ac2f5a22abd8dfca3b134833ac57141c"
+    ],
+    "Tous bandeaux": [
+      "b414516dc8fff792075b76b72e5cefae6bfdf71e162a23d71395c05d4350790c",
+      "bfb8fc36f265e591e365f1f5b7fc1de480b7c146b7a13a9eb4b95e32a261debd"
+    ],
+    "Séparateurs incomplets": [
+      "0e71b8b57087d0a53852587df2250e4930191aa23a3e76d67f91a3563324cb3b",
+      "61775284cbbb3f80406f23d9eb4392cbe7cbbd2ac495126be528825b0f842152"
+    ],
+    "Bibliographie complète": [
+      "4d1109dd97d4cade4a7e6b02a8e45b19fa53be9524d659eab9d2c7eb333818c5",
+      "f69f15ecbe2f5adbc1ab88b19d2f81ec67823f82b557bada9f5c4c1ab563571d"
+    ],
+    "Bibliographie lien seul": [
+      "3becac7691246593cfa6b7507ac34275628d5e0356c6279276ad4d86de9ff085",
+      "e0fa4908a14b1d87442955b0e555b24dd30ef85bee4e2d1fced906ab96ec68c1"
+    ],
+    "Sitographie auteurs côtés": [
+      "955ddfb487a5119eaef0d27d4f7c95fc5411e0a72a4780aee591bcbbb34d8968",
+      "4b291dc4cdf0c0b87f51492e7e4fbfd33fa64a14e42d07f373d8455c7c4676e6"
+    ],
+    "Vidéographie mixte": [
+      "a99f2d45430321d82d2be1ba618b8d987b4b11edbbb00302e125c574cb9cfa9c",
+      "80261fa984477ededbeadae95a4e111903cbd00dd86a2c3b68be3359e4b4dba4"
+    ],
+    "Wikipedia connexes rubriques": [
+      "8f8c948d25bb9c34b411105fbb9885d07a403898c8124b9b6c2191ae36d5d403",
+      "59ee5b8bc19c5a16e7da707b1a030f6418156681d1ec57dcc8b1265e27156445"
+    ],
+    "Ébauche minimale": [
+      "916462bc0e4ad0e81d52f89b55b3a19298eb8499a4d19b44da05d446e9c0c7bd",
+      "8eb238f85ca8214687062b5b9235c440f3d0de45bcdbe641bd98ff7080a566a4"
+    ],
+    "Progression inconnue": [
+      "eb2196bbc0722df868bad190fcc4ad2969ec24d7cbfea5ad5e1ef796a1b57e0b",
+      "5e17ff9bb1a4beaf4a23647a3c55818d538b70c81cf88bc51e97c164b32b36b5"
+    ],
+    "Utilisateur:Test apostrophe & pourcent % / sous-page": [
+      "f3bb3ccaf54edc7312fc4ee94a2cc5bd50012a2df0438770764c0a1cd8775392",
+      "ffa4647f856d6d1f9cb1b2dce1b220dd42afd2bdbb2478d1281c4538a6265746"
+    ],
+    "Titre et références avec accolades": [
+      "d8a503433abeab689b704161b3ef95b421c03ba9b133c07c33c7a5acfaaa6eee",
+      "c8bb1f13646c443c00dc1ed1b1e95e9932a238e9b0e3cb43d36cbbb8bd7d74ad"
+    ],
+    "Citations et nowiki": [
+      "0204c304d2f1ab2417013b9b78cba76e6bf5348bf8d53af62591a8feb65d4145",
+      "7e2c548937c3987f11adf7f5ee219521626936cf40ddc0eacf4d7ccdcc0855b7"
+    ],
+    "Deux débats dans une page": [
+      "ccb40781c378ce86b39887a86e8c6b9ff61cd83548650f7bf8a66f9284f50215",
+      "db9f9cf6f990c663808b481850143641c16ce307d1bdeefe106ec85b599ca3cb"
+    ],
+    "Argument inutilisé avec effet": [
+      "ffc231c94b9d5a0d81e474d0817eb9c298f3a84f4ebd89764ddc3278999228ef",
+      "05e14b9dc362f9f823fd0ac1a4a099774be3ed6dafbe9721225bb4f0b188e18c"
+    ],
+    "Horodatage dynamique": [
+      "e1f8a4270ff3e2f0a8b21a9db94d0f243ea3e18c90a8d3b1e1c41d777eb4a866",
+      "614ecf1820f30fa966583b577ad0e5d97f524e81d75989fc36747b76842cd481"
+    ],
+    "Paramètre spécial dépendance": [
+      "4a724e6c872464eb4d1ce79b121275b969a6902d868e365081fbffea37300ab4",
+      "142b863bc341dc6103ada6d344de9e3a3ed6559bbe1f53c97580cad6b894c51c"
+    ],
+    "Arguments identiques et notes": [
+      "979225805bd192266aca66d688459fdf0683f5cdc87a6eed6383d1e03faacce5",
+      "190237e18cb5a72f07722550d7cec8a9b90cf71599f387abc542793612981d02"
+    ],
+    "Chaînes homonymes de fonctions PHP": [
+      "28ad3b0c1ceb2a71df293c7f5e0726b58fb55ecd14ed7d541ff42d60db86f672",
+      "59a7ef55cc37acb54b4041c53508cecfe94d1e41b542806d71381e817524f5f8"
+    ],
+    "Shortdesc avec pipe produit": [
+      "26ec191b853440ed86f18ce2c9321645c29b7cb47cb316c3c85139c79b0f9dc0",
+      "f18dd3d90070410bc64a05ee3e3dd07282af0394e435931609518d12aeb5fc6b"
+    ],
+    "Shortdesc avec nowiki": [
+      "89d6eed986b3638e7c90b4aa35fcc0a7a433f1be9c250b9c98b14c717c1bd91d",
+      "69373857276f0274688e532f564f3b8de25bc65433dc2d8889a8dc23aa5dfd6b"
+    ],
+    "Shortdesc avec note": [
+      "58156b7719c146b285a57eba236eae6901a43832a18aa36a8bb2ce7bfdc43097",
+      "b26a853bed45d524bf451cc54fa4e818a488f26b0e2ee51a8b8d4002f5f18bff"
+    ],
+    "Shortdesc espaces et entités": [
+      "890ba9c3620bb8db40c5cf35f9452607644d404866849f7fcb5594870df5689b",
+      "9b2ff20546fa467fe5e7203acd4c3ef8b8ceb4f1fde9d48c3ed97372d29b8944"
+    ],
+    "rich native debate en": [
+      "3a8d4f0c1e4a91cb718106988911e5ca4195ca1b2b29143226001b6ed81e88be",
+      "75a4da7467f12ce1d67468f4097aaf621322be55b788e7a7a29aa420d8e91ff8"
+    ],
+    "measured lists debate en": [
+      "15458b508564b87c80638b1d0c1708ed1ab88e4ec30bcf344222fd7991589d38",
+      "ac1ae2e52bae0762ef9a682bf2de203f99219a0a0501083ed6a175637d901702"
+    ],
+    "rich native debate fr": [
+      "889fe81c67fc041c2e97c0dbb915c772f1c754808c072b07c6008c36b40ef8b0",
+      "8fc7924712c063c081f09e5cac43792ac0445c44f8aac72d0ccff2f2dfc172b6"
+    ],
+    "measured lists debate fr": [
+      "41d2d0ebe12a4af401d5ee2c9dd5c3aabae53014955f6ab73c8bb904af6a93d9",
+      "5b02238fec2741eca2e5deb5f1162842713e2d55b06cd1b32e8a08d958b770f7"
+    ],
+    "WD FS empty debate en": [
+      "9e749ee2b36d085f4b3042d301371618f4d2dc1ed77b8e3112f3a9d5f575064d",
+      "fae3fba42eb0545c12db7e85cc865f6659d9edaaca8cf7f53c37269ed11dc5c0"
+    ],
+    "WD FS empty debate fr": [
+      "dce6a34b3995e80ff4f071a0a02a54c7004b8300376077aa3103995fe91c40b7",
+      "13193fc1029324b019c2074e7dc5ca7204f3e32a79fc32e67df4d10b9aa6b7b6"
+    ],
+    "WD FS complete debate fr": [
+      "da2609b91fb43298f36eddbf6a0d1806b9ee46644f57e01037b5bac4ed81310a",
+      "ee74ee26f037e5650649274cfe88ac4660f209c607ff27d958c074d08e388270"
+    ],
+    "WD FS French debate template": [
+      "291d7be91b35fef5da97c92425962486e2632bf44588be643c35757408b32044",
+      "7aca24f214c820b38738b434542b8a9a89fc1ee645cd90f2195b356ae8d1b6bd"
+    ],
+    "WD FS escaping and parameter boundaries": [
+      "dba12a67529f586885bc216d736de2ade68a3f3af2b2ad96a6f2cd05a2bb9a8d",
+      "97dcffedce73e8ea643873240e220a49e3bf72378115c0743031a868ed457ea6"
+    ]
+  }
+}

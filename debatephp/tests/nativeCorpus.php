@@ -96,6 +96,41 @@ class NativeCorpusSchemaContext extends NativeCorpusContext {
 	}
 }
 
+/** Comparison-only reconstruction of the removed form, never loaded in MediaWiki.
+ * Every other byte and side effect must match the actual disabled renderer.
+ */
+class FrozenHistoricalAssessmentRenderer extends DebateRenderer {
+	public static string $former = '';
+	protected function renderAssessmentSection(array $args, array $pv, string $lang): string {
+		self::$former = '';
+		if ($this->isProgress($lang, $args['progress'] ?? null, 'draft')) { return ''; }
+		$target = $this->L($lang, 'text', 'self_eval_ns_label') . ':' . $pv['rawTitle'] . ' (ID)';
+		$ns = $this->L($lang, 'text', 'self_eval_ns_label');
+		$field = $this->L($lang, 'text', 'self_eval_debate_field');
+		$button = $this->formerButton($this->L($lang, 'forms', 'self_eval_home_title'), $target,
+			$this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'),
+			[$ns . '[' . $field . ']' => $pv['rawTitle']]);
+		return self::$former = '<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' .
+			$this->L($lang, 'text', 'self_eval_title') . '</h2>' .
+			'<div class="boite-info navigation-not-searchable noprint">' .
+			$this->L($lang, 'text', 'self_eval_blurb') . $button . '</div>';
+	}
+	protected function formerButton($formName = null, $pageTitle = null, $label = null, $tooltip = null, ?array $query = null) {
+		$formName = NativeText::field($formName);
+		$pageTitle = NativeText::field($pageTitle);
+		$label = NativeText::field($label);
+		$tooltip = NativeText::field($tooltip);
+		if ((($formName === '') || ($pageTitle === ''))) {
+			return '';
+		}
+		$title = $this->wkAddDataPath($formName, $pageTitle);
+		$url = $this->context->fullUrl($title, $query ?? []) ?? 'nil';
+		$linkInner = ('<span class="wk-btn__icon" aria-hidden="true">➜</span>' . '<span class="wk-btn__label">' . $label . '</span>');
+		$link = ('[' . $url . ' ' . $linkInner . ']');
+		return ('<div class="wk-btn wk-auto-id mw-ui-button navigation-not-searchable"' . ($tooltip !== '' ? ' title="' . $this->escapeAttr($tooltip) . '"' : '') . '>' . $link . '</div>');
+	}
+}
+
 function nativeCorpus(): array {
 	$arguments = json_decode(file_get_contents(__DIR__ . '/fixtures/argument-cases.json'), true, 512, JSON_THROW_ON_ERROR);
 	foreach ($arguments as &$case) {
@@ -309,6 +344,27 @@ foreach ($cases as $case) {
 	foreach ($classes as $mode => $class) {
 		try {
 			$result = nativeRender($case, $class, $contextMode, $lookups);
+			if ($root === realpath(dirname(__DIR__, 2)) && $class === DebateRenderer::class && isset($result['text'])) {
+				// Validate the real output first. Preserve the frozen pre-retirement
+				// fingerprints through an exact, isolated inverse projection.
+				if (str_contains($result['text'], 'wk-auto-id') ||
+					str_contains($result['text'], 'wk-assessment-start-placeholder')) {
+					throw new LogicException('Disabled assessment unexpectedly rendered a launcher');
+				}
+				$former = nativeRender($case, FrozenHistoricalAssessmentRenderer::class, $contextMode, $formerLookups);
+				$section = FrozenHistoricalAssessmentRenderer::$former;
+				$comparison = $former;
+				if ($section !== '') {
+					if (substr_count($comparison['text'], $section) !== 1) {
+						throw new LogicException('Ambiguous historical assessment section');
+					}
+					$comparison['text'] = str_replace($section, '', $comparison['text']);
+				}
+				if ($comparison !== $result || $formerLookups !== $lookups) {
+					throw new LogicException('Assessment retirement changed unrelated renderer output');
+				}
+				$result = $former;
+			}
 			foreach ($result['set'] as &$properties) {
 				$retired = array_intersect_key($properties, $retiredMapNames);
 				if ($retirementReference) {
