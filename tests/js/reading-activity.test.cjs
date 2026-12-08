@@ -223,20 +223,22 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 }
 
 
-test( 'Minerva assessment breadcrumb preserves the debate control and patches only the active argument', async ( t ) => {
-	const env = await environment( '<h1 id="firstHeading">Debate</h1><div id="bodyContent"></div>', { skin: 'minerva' } );
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': assessment breadcrumb preserves the debate control and patches only the active argument', async ( t ) => {
+	const env = await environment( '<h1 id="firstHeading">Debate</h1><div id="bodyContent"></div>', { skin } );
 	t.after( env.close );
 	const { window, run } = env, D = window.document;
 	window.scrollTo = () => {};
 	run( 'modules/common/parse.js' );
 	run( 'modules/reading/core.js' );
-	run( 'modules/reading/ui.minerva.js' );
+	run( 'modules/reading/ui.' + skin + '.js' );
 	const WK = window.Wikidebates;
 	let closed = 0;
 	assert.equal( WK.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Debate', siblings: true,
 		mount() {}, onClose() { closed++; } } ), true );
 	WK.wkReadingSetActivityHeading( 'A', 'pro', false );
 	const stack = D.getElementById( 'wk-reading-stack' );
+	assert.equal( stack.hidden, false );
 	const [ root, current ] = Array.from( stack.children );
 	const observer = new window.MutationObserver( () => {} );
 	observer.observe( stack, { subtree: true, childList: true, attributes: true, characterData: true } );
@@ -253,3 +255,4 @@ test( 'Minerva assessment breadcrumb preserves the debate control and patches on
 	assert.equal( closed, 1 );
 	assert.equal( D.getElementById( 'wk-reading-mode' ), null );
 } );
+}
