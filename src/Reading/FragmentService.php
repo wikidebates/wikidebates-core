@@ -72,7 +72,7 @@ class FragmentService {
 		$request = $context->getRequest();
 		// Same-origin mw.Api AJAX requests may include X-Requested-With; that header
 		// does not indicate personalization. Keep the cookie/session/rights guards.
-		$eligible = !GraphNavigationCache::pilotTitle( $title ) && $config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
+		$eligible = !GraphNavigationCache::protectsTitle( $title ) && $config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
 			!$request->getSession()->isPersistent() && !$request->getHeader('Cookie') &&
 			!$request->getHeader('Authorization') && !$request->getHeader('Range') && empty($_SERVER['REMOTE_USER']) &&
 			empty($_SERVER['PHP_AUTH_USER']) &&
@@ -220,7 +220,7 @@ class FragmentService {
 		if ($expires <= time() || $context->getUser()->isRegistered()) { return; }
 		$title = $context->getTitle();
 		if (!$title || !$title->canExist() || $title->isRedirect() || $html === '' ||
-			GraphNavigationCache::pilotTitle( $title )) { return; }
+			GraphNavigationCache::protectsTitle( $title )) { return; }
 		$derived = new DerivativeContext($context);
 		$derived->setRequest(new DerivativeRequest($context->getRequest(), [
 			'action' => 'wikidebatesreading', 'page' => $title->getPrefixedText()]));

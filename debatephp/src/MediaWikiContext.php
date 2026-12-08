@@ -3,6 +3,7 @@ namespace MediaWiki\Extension\DebatePHP;
 
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationPilot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\Seo\PublicationDate;
 use MediaWiki\Json\FormatJson;
 use MediaWiki\MediaWikiServices;
@@ -36,6 +37,16 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	public function readParentNavigation( string $title, string $language ): ?ParentNavigation {
 		return $this->argumentMode ?
 			GraphNavigationPilot::read( $this->parser, $this->caller, $title, $language ) : null;
+	}
+	public function reviewedNavigationRequired(): bool {
+		if (!GraphReadReview::enabled()) { return false; }
+		$this->parser->getOutput()->updateCacheExpiry(0);
+		$this->caller->setVolatile();
+		return true;
+	}
+	public function parentNavigationUnavailableMessage(): string {
+		return wfMessage('wikidebates-graph-navigation-unavailable')
+			->inLanguage(MediaWikiServices::getInstance()->getContentLanguage())->plain();
 	}
 	/** Read a full map through the same shared list reader as the hover API. */
 	public function readArgumentMap(string $page, string $language): string {

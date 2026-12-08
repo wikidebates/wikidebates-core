@@ -35,12 +35,20 @@ final class GraphNavigationCache {
 	}
 
 	/**
+	 * Conservative transition isolation across namespaces, including
+	 * homepages and transclusions. Not permanent graph-aware caching.
+	 */
+	public static function protectsTitle( ?Title $title ): bool {
+		return GraphReadReview::enabled() || self::pilotTitle( $title );
+	}
+
+	/**
 	 * Bypass the early conditional response for selected pilot pages.
 	 * Requires the farm's OutputPage fix which honors the documented
 	 * hook veto; stock MW 1.43 ignores that return value.
 	 */
 	public static function onOutputPageCheckLastModified( &$modifiedTimes, $out ): ?bool {
-		if ( !self::pilotTitle( $out->getTitle() ) ) {
+		if ( !self::protectsTitle( $out->getTitle() ) ) {
 			return null;
 		}
 		$out->disableClientCache();
@@ -117,6 +125,9 @@ final class GraphNavigationCache {
 	 * Marked values remain rejected if the pilot is disabled or narrowed.
 	 */
 	public static function onRejectParserCacheValue( $output, $page, $options ): ?bool {
+		if ( GraphReadReview::enabled() ) {
+			return false;
+		}
 		$stamp = $output->getExtensionData( self::DATA_KEY );
 		$title = $page->getTitle();
 		$pilot = self::pilotTitle( $title );
