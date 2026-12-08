@@ -24,8 +24,7 @@
 				"argument-bibliography",
 				"argument-webliography",
 				"argument-videography",
-				"interlanguage",
-				"interlanguage-legacy"
+				"interlanguage"
 			]
 		},
 		{
@@ -58,8 +57,7 @@
 				"videography-pro",
 				"videography-con",
 				"videography-neutral",
-				"interlanguage",
-				"interlanguage-legacy"
+				"interlanguage"
 			]
 		},
 		{
@@ -320,8 +318,7 @@
 				"en": null
 			},
 			"rules": [
-				"interlanguage",
-				"interlanguage-legacy"
+				"interlanguage"
 			],
 			"section": {
 				"fr": "Liens interlangue",
@@ -334,8 +331,7 @@
 				"en": null
 			},
 			"rules": [
-				"interlanguage",
-				"interlanguage-legacy"
+				"interlanguage"
 			],
 			"section": {
 				"fr": "Liens interlangue",
@@ -1705,39 +1701,6 @@
 			"kind": "instances",
 			"template": {
 				"fr": "Lien interlangue",
-				"en": null
-			},
-			"section": {
-				"fr": "Liens interlangue",
-				"en": "Interlanguage links"
-			},
-			"label": {
-				"fr": "les liens interlangues",
-				"en": "interlanguage links"
-			},
-			"showValues": true,
-			"ignoreEmptyInstances": true,
-			"labelFields": [
-				{
-					"fr": "page",
-					"en": "page"
-				}
-			],
-			"keyField": {
-				"fr": "langue",
-				"en": "language"
-			},
-			"messages": {
-				"add": "wk-summary-add-interlang",
-				"remove": "wk-summary-delete-interlang",
-				"modify": "wk-summary-net-interlanguage-modify",
-				"reorder": "wk-summary-reorg-interlang"
-			}
-		},
-		"interlanguage-legacy": {
-			"kind": "instances",
-			"template": {
-				"fr": "Interlangue",
 				"en": null
 			},
 			"section": {
