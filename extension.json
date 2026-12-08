@@ -318,6 +318,15 @@
 				"minerva/styles.css"
 			]
 		},
+		"ext.wikidebates.minerva.menuFallback": {
+			"scripts": [
+				"minerva/menuFallback.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
+			]
+		},
 		"ext.wikidebates.boot.minerva": {
 			"scripts": [
 				"boot/minerva.js"
