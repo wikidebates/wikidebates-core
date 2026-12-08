@@ -766,6 +766,72 @@ test( 'a real mobile opening promotes its queued neighbor without waiting for an
 	assert.deepEqual( await f.page.evaluate( () => schedulerCalls.map( ( call ) => call.page ) ), [ 'Slow neighbor', 'Argument 2' ], 'obsolete queued work was never sent' );
 } );
 
+test( 'a trusted Minerva swipe loads its neighbor even while optional prefetch is deferred', async ( t ) => {
+	const { page, beginOpen, settle } = await fixture( t, 'minerva', true );
+	await page.evaluate( () => {
+		// Hold only the optional quiet-interval timer. The real Deferred,
+		// fragment renderer, preview and touch event processing remain active.
+		const set = window.setTimeout.bind( window );
+		const clear = window.clearTimeout.bind( window );
+		window.quietTimers = new Map();
+		let id = 0;
+		window.setTimeout = ( callback, delay, ...args ) => {
+			if ( delay !== 750 ) return set( callback, delay, ...args );
+			window.quietTimers.set( --id, () => callback( ...args ) );
+			return id;
+		};
+		window.clearTimeout = timer => timer < 0 ? window.quietTimers.delete( timer ) : clear( timer );
+		window.readCalls = [];
+		Wikidebates.wkGetApi().get = params => {
+			const reply = jQuery.Deferred();
+			window.readCalls.push( { page: params.page, reply } );
+			return reply.promise();
+		};
+		Wikidebates.WK_READING.state.siblingsByDepth[ 1 ] = [
+			{ page: 'Previous', title: 'Previous' },
+			{ page: 'Argument 1', title: 'Current' },
+			{ page: 'Next', title: 'Next' }
+		];
+	} );
+	await beginOpen( 'Current', 900 );
+	const requestedPages = () => page.evaluate( () => window.readCalls.map( call => call.page ) );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ] );
+	assert.equal( await page.evaluate( () => window.quietTimers.size ), 0, 'no prefetch timer during the foreground load' );
+	await page.evaluate( () => window.readCalls[ 0 ].reply.resolve( { wikidebatesreading: {
+		html: '<h2 id="Summary">Summary</h2><p id="current-body">Current fragment</p>'
+	} } ) );
+	await page.waitForFunction( () => document.querySelector( '#current-body' ) && window.quietTimers.size === 1 );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ], 'automatic neighbors are not sent at first display' );
+	await page.evaluate( () => {
+		window.trustedHorizontalMoves = 0;
+		document.getElementById( 'wk-reading-content' ).addEventListener( 'touchmove', event => {
+			if ( event.isTrusted ) window.trustedHorizontalMoves++;
+		} );
+	} );
+	await settle();
+	const session = await page.context().newCDPSession( page );
+	try {
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x: 195, y: 300 } ] } );
+		for ( const x of [ 165, 115, 75 ] ) {
+			await session.send( 'Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [ { x, y: 300 } ] } );
+		}
+		await page.waitForFunction( () => window.readCalls.some( call => call.page === 'Next' ) );
+		assert.ok( await page.evaluate( () => window.trustedHorizontalMoves > 0 ) );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'the explicit swipe requests its own neighbor immediately' );
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } );
+		await page.waitForFunction( () => Wikidebates.WK_READING.state._wkCurrentPage === 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'commit joins the in-flight swipe request' );
+		await page.evaluate( () => window.readCalls[ 1 ].reply.resolve( { wikidebatesreading: {
+			html: '<h2 id="Summary">Summary</h2><p id="next-body">Next fragment</p>'
+		} } ) );
+		await page.waitForSelector( '#wk-reading-content #next-body' );
+		assert.equal( await page.locator( '#wk-reading-content .wk-reading-full-title' ).textContent(), 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ] );
+	} finally {
+		await session.detach();
+	}
+} );
+
 test( 'mobile swipe previews preserve the displayed title of a quoted backslash page name', async ( t ) => {
 	const { page, touch, scroll, open, settle } = await gestureFixture( t );
 	const target = 'C:\\temp "Quoted"';
