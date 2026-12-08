@@ -76,6 +76,10 @@ $obj = static function () use ( $object ) { return $object; };
 $mutable = static function () { static $value = 0; return ++$value; };
 $bound = ( function () { return $this; } )->bindTo( $object );
 $adapter = strlen( ... );
+$nested = static function () {
+	return static fn () => 1;
+};
+fixtureAssert( fixtureStable( $nested ) !== null, 'Nested callback on a later line is not ambiguous' );
 $ambiguousA = static fn () => 1; $ambiguousB = static fn () => 2;
 foreach ( [ $ref, $obj, $mutable, $bound, $adapter, $ambiguousA, $ambiguousB ] as $unsupported ) {
 	fixtureAssert( fixtureStable( $unsupported ) === null, 'Unattestable callback must fail closed' );

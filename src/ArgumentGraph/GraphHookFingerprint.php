@@ -81,13 +81,14 @@ final class GraphHookFingerprint {
 			$start < 1 || $end < $start ) {
 			return null;
 		}
-		// Reflection gives line ranges, not source columns. Two closures on
-		// the same line, or nested function declarations in this range, are
-		// ambiguous. Refuse rather than attest the wrong implementation.
+		// Reflection gives a start line, not a source column. Two function
+		// declarations beginning on that line are ambiguous. Nested closures
+		// starting on a later line do not make the outer identity ambiguous.
+		// Refuse rather than attest the wrong implementation.
 		$functions = 0;
 		foreach ( token_get_all( $source ) as $token ) {
 			if ( is_array( $token ) && in_array( $token[0], [ T_FUNCTION, T_FN ], true ) &&
-				$token[2] >= $start && $token[2] <= $end ) {
+				$token[2] === $start ) {
 				$functions++;
 			}
 		}
