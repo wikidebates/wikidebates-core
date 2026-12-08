@@ -308,6 +308,23 @@
 				}
 				box.appendChild( control );
 			}
+			// Only assessment items explicitly provide a completion state.
+			// The ordinary reading list keeps exactly its existing structure.
+			if ( select && typeof it.completed === 'boolean' ) {
+				box.classList.add( 'wk-reading-siblings__title--assessment' );
+				if ( it.completed ) {
+					var check = D.createElement( 'span' );
+					check.className = 'wk-reading-siblings__completed';
+					if ( key === current ) {
+						check.setAttribute( 'role', 'img' );
+						check.setAttribute( 'aria-label', it.completedLabel );
+					} else {
+						check.setAttribute( 'aria-hidden', 'true' );
+						control.setAttribute( 'aria-label', it.title + ' — ' + it.completedLabel );
+					}
+					box.appendChild( check );
+				}
+			}
 			li.appendChild( box );
 			ul.appendChild( li );
 		} );

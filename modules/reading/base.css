@@ -268,6 +268,34 @@ button.wk-reading-siblings__link:hover {
 	outline-offset: 2px;
 }
 
+/* Assessment completion is neutral and independent of the argument's side.
+   Reserve the same trailing space on every assessment item. */
+.wk-reading-siblings__title--assessment {
+	position: relative;
+	padding-inline-end: 1.4em;
+}
+.wk-reading-siblings__completed {
+	position: absolute;
+	inset-inline-end: 0;
+	inset-block-start: 0.1em;
+	inline-size: 1em;
+	block-size: 1em;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var( --color-subtle, #54595d );
+	pointer-events: none;
+}
+.wk-reading-siblings__completed::before {
+	content: '';
+	box-sizing: border-box;
+	inline-size: 0.4em;
+	block-size: 0.7em;
+	border: solid currentColor;
+	border-width: 0 2px 2px 0;
+	transform: translateY( -0.1em ) rotate( 45deg );
+}
+
 #wk-reading-left {
 	padding: var( --wk-reading-left-padding );
 	background-color: var( --background-color-base, #fff );
