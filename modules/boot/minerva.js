@@ -23,11 +23,6 @@
 		if ( fn ) fn();
 	}
 
-	function loadOnce( key, moduleName ) {
-		if ( !WK.wkOnce( key ) ) return;
-		try { mw.loader.load( moduleName ); } catch ( e ) {}
-	}
-
 	function env() {
 		if ( typeof WK.wkEnv === 'function' ) return WK.wkEnv();
 		return {
@@ -265,30 +260,17 @@
 			var btn = D.getElementById( 'mw-mf-main-menu-button' );
 			if ( !btn ) return;
 
+			var pending = null;
 			var onOpen = function () {
-
-				btn.removeEventListener( 'click', onOpen );
-
-				var tries = 0;
-
-				function whenMenuReady() {
-					tries++;
-
-					/*	Le panneau Minerva est créé après le clic */
-					var menuLeft = D.getElementById( 'mw-mf-page-left' );
-					var nav = menuLeft && menuLeft.querySelector( 'ul#p-navigation' );
-					var inter = menuLeft && menuLeft.querySelector( 'ul#p-interaction' );
-					if ( menuLeft && ( nav || inter ) ) {
-						initMenu_Minerva();
-						try { WK.wkApplyMinervaMenuPatches(); } catch ( e ) {}
-						return;
-					}
-
-					/*	~ 10 frames max (≈ 160ms) */
-					if ( tries < 10 ) W.requestAnimationFrame( whenMenuReady );
-				}
-
-				W.requestAnimationFrame( whenMenuReady );
+				if ( pending && pending.pending ) return;
+				pending = WK.wkWaitForDom( function () {
+					var menu = D.getElementById( 'mw-mf-page-left' );
+					return menu && menu.querySelector( 'ul#p-navigation, ul#p-interaction' ) ? menu : null;
+				}, function () {
+					btn.removeEventListener( 'click', onOpen );
+					initMenu_Minerva();
+					try { WK.wkApplyMinervaMenuPatches(); } catch ( e ) {}
+				}, 4000 );
 			};
 
 			btn.addEventListener( 'click', onOpen, { passive: true } );
@@ -307,7 +289,7 @@
 		/*	Header buttons Minerva (si ns0 ou ns2 en lecture) */
 		try {
 			if ( WK.wkIsNs && WK.wkIsView && ( WK.wkIsNs( 0 ) || WK.wkIsNs( 2 ) ) && WK.wkIsView() ) {
-				loadOnce( 'wk:minerva:load:headerButtons', 'ext.wikidebates.minerva.headerButtons' );
+				WK.wkLoadOnce( 'ext.wikidebates.minerva.headerButtons' );
 			}
 		} catch ( e ) {}
 	}

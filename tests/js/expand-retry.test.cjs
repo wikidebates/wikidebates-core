@@ -207,3 +207,130 @@ test( 'retired generic more-content buttons do not send parse requests', async (
 	assert.equal( calls.length, 0 );
 	assert.equal( $( '#first .wk-expand-status' ).length, 0 );
 } );
+
+
+test( 'recent contributions and portal expansions share a click-only wikitext loader and retry UI', async ( t ) => {
+	const env = await environment( html, { wgWikidebatesWikiNames: { 'wk-param-page': 'page' } } );
+	t.after( env.close );
+	const { window, $, run } = env, WK = window.Wikidebates;
+	window.mw.message = key => ( { exists: () => Object.hasOwn( catalogs.fr, key ) } );
+	window.mw.msg = key => catalogs.fr[ key ];
+	const modules = [], posts = [];
+	let loading;
+	window.mw.loader.using = name => {
+		modules.push( name );
+		loading = $.Deferred();
+		return loading.promise();
+	};
+	window.mw.Api = function () {
+		this.post = params => {
+			posts.push( params );
+			return $.Deferred().resolve( { parse: { text: '<div class="wk-recent-debates-extra">Loaded</div>' } } ).promise();
+		};
+	};
+	run( 'modules/common/i18n.js' );
+	run( 'modules/common/parse-shared.js' );
+	run( 'modules/common/expand.js' );
+	run( 'modules/features/view.ns0.idle.js' );
+	run( 'modules/features/moreContent.js' );
+	assert.equal( typeof WK.wkParseWikitext, 'undefined' );
+	assert.deepEqual( modules, [] );
+	$( '#latest-a .mw-ui-button' ).trigger( 'click' ).trigger( 'click' );
+	await tick();
+	assert.deepEqual( modules, [ 'ext.wikidebates.common.wikitextParse' ] );
+	assert.equal( posts.length, 0 );
+	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-loading'] );
+	loading.reject( 'offline' );
+	await tick();
+	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-load-error'] );
+	$( '#latest-a .mw-ui-button' ).trigger( 'click' );
+	await tick();
+	assert.equal( modules.length, 2 );
+	run( 'modules/common/wikitext-parse.js' );
+	loading.resolve();
+	await tick();
+	assert.equal( posts.length, 1 );
+	$( '#first .more-content-button' ).trigger( 'click' );
+	await tick();
+	assert.equal( posts.length, 2 );
+	assert.equal( modules.length, 2, 'The same engine is reused for other expansions' );
+} );
+
+
+test( 'portal responses are parsed once, validated off-document and inserted as the original nodes', async ( t ) => {
+	const { window, $, calls, click, resolve } = await fixture( t );
+	const D = window.document;
+	const descriptor = Object.getOwnPropertyDescriptor( window.Element.prototype, 'innerHTML' );
+	const originalParse = window.DOMParser.prototype.parseFromString;
+	let parses = 0, detachedParses = 0, originalNode;
+	Object.defineProperty( window.Element.prototype, 'innerHTML', {
+		...descriptor,
+		set(value) {
+			if ( String(value).includes('data-single-parse') ) {
+				parses++;
+				assert.equal( this.isConnected, false );
+			}
+			descriptor.set.call(this, value);
+			if ( this.tagName === 'TEMPLATE' && String(value).includes('data-single-parse') ) {
+				originalNode = this.content.querySelector('[data-single-parse]');
+			}
+		}
+	} );
+	window.DOMParser.prototype.parseFromString = function ( text, type ) {
+		if ( String(text).includes('data-single-parse') ) detachedParses++;
+		return originalParse.call(this, text, type);
+	};
+	t.after(() => {
+		Object.defineProperty(window.Element.prototype, 'innerHTML', descriptor);
+		window.DOMParser.prototype.parseFromString = originalParse;
+	});
+	click('#first .more-content-button');
+	await tick();
+	resolve(0, '<p data-single-parse="invalid">Missing expected class</p>');
+	await tick();
+	assert.equal(parses, 1);
+	assert.equal(D.querySelector('[data-single-parse]'), null);
+	assert.equal($('#first .wk-expand-status').attr('role'), 'alert');
+	click('#first .more-content-button');
+	await tick();
+	assert.equal(calls.length, 2);
+	parses = 0;
+	resolve(1, '<div class="wk-recent-debates-extra"><p data-single-parse="valid">Available</p></div>');
+	await tick();
+	assert.equal(parses, 1, 'Only one HTML insertion parse for the response');
+	assert.equal(detachedParses, 0, 'No separate DOMParser validation pass');
+	assert.equal(D.querySelector('[data-single-parse]'), originalNode);
+	assert.equal($('#first .more-content-drop').hasClass('show'), true);
+	assert.equal($('#first .wk-expand-status').length, 0);
+});
+
+test( 'simultaneous expansions join one initial ResourceLoader request', async ( t ) => {
+	const env=await environment(html,{wgWikidebatesWikiNames:{'wk-param-page':'page'}});
+	t.after(env.close);
+	const {window,$,run}=env;
+	window.mw.message=key=>({exists:()=>Object.hasOwn(catalogs.fr,key)});
+	window.mw.msg=key=>catalogs.fr[key];
+	const moduleRequests=[],posts=[];
+	const loading=$.Deferred();
+	window.mw.loader.using=name=>{moduleRequests.push(name);return loading.promise();};
+	window.mw.Api=function(){this.post=params=>{
+		posts.push(params);
+		return $.Deferred().resolve({parse:{text:'<div class="wk-recent-debates-extra">Loaded</div>'}}).promise();
+	};};
+	run('modules/common/i18n.js');
+	run('modules/common/parse-shared.js');
+	run('modules/common/expand.js');
+	run('modules/features/view.ns0.idle.js');
+	run('modules/features/moreContent.js');
+	$('#latest-a .mw-ui-button').trigger('click');
+	$('#first .more-content-button').trigger('click');
+	await tick();
+	assert.deepEqual(moduleRequests,['ext.wikidebates.common.wikitextParse']);
+	assert.equal(posts.length,0);
+	run('modules/common/wikitext-parse.js');
+	loading.resolve();
+	await tick();
+	assert.equal(posts.length,2);
+	assert.equal($('#latest-a .wk-expand-status').length,0);
+	assert.equal($('#first .wk-expand-status').length,0);
+});

@@ -20,12 +20,16 @@ function attach(root,env,m,mw){
     const starts=Array.from(block.querySelectorAll('.wk-assessment-start-placeholder,.wk-btn.wk-auto-id'));
     if(starts.length!==1)return null;
     const old=starts[0],label=old.querySelector('.wk-btn__label')?.textContent.trim()||m.start;
+    // The short static tooltip is part of the server HTML (or an older
+    // cached launcher). No tooltip module, listener or extra request.
+    const startTooltip=old.getAttribute('title')?.trim()||m.start||label;
     const toggle=el('button'),status=el('p'),host=el('div');
     const arrow=el('span','➜'),caption=el('span',label);
     arrow.className='wk-btn__icon';arrow.setAttribute('aria-hidden','true');
     caption.className='wk-btn__label';
     toggle.append(arrow,caption);
     toggle.type='button';toggle.classList.add('cdx-button','wk-assessment-start');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label',label);
+    toggle.title=startTooltip;
     status.setAttribute('role','status');host.className='wk-assessment-host';
     old.replaceWith(toggle,status);
     block.classList.add('wk-debate-assessment-launch');mounted.add(heading);
@@ -78,6 +82,7 @@ function attach(root,env,m,mw){
                     toggle.setAttribute('aria-expanded','false');
                     caption.textContent=controller?(controller.isSummary()?runtime.player.results:m.resume):label;
                     toggle.setAttribute('aria-label',caption.textContent);
+                    toggle.title=controller?caption.textContent:startTooltip;
                 }
             });
             if(!ok)throw new Error('Unable to open activity');

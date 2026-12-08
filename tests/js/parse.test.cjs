@@ -352,3 +352,33 @@ test( 'page responses have no local expiration and explicit retry remains availa
 	gets[ 1 ].request.resolve( { parse: { text: '<p>Retried content</p>' } } );
 	assert.equal( ( await retry ).parse.text, '<p>Retried content</p>' );
 } );
+
+test( 'page and wikitext pools load independently and share the transport instance', async ( t ) => {
+	const env = await environment();
+	t.after( env.close );
+	let apiInstances=0;
+	env.window.mw.Api=function(){
+		apiInstances++;
+		this.get=()=>env.$.Deferred().resolve({parse:{text:'Page'}}).promise();
+		this.post=()=>env.$.Deferred().resolve({parse:{text:'Text'}}).promise();
+	};
+	const fs=require('node:fs'),path=require('node:path');
+	const load=file=>env.window.eval(fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8'));
+	const WK=env.window.Wikidebates;
+	load('modules/common/parse-shared.js');load('modules/common/parse.js');
+	assert.equal(typeof WK.wkParseWikitext,'undefined');
+	assert.equal((await WK.wkParsePage(params('A'))).parse.text,'Page');
+	load('modules/common/wikitext-parse.js');
+	assert.equal(await WK.wkParseWikitext('B'),'Text');
+	assert.equal(apiInstances,1);
+	assert.equal(WK.wkPageParseCache.stats().entries,1);
+	const manifest=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../extension.json'),'utf8')).ResourceModules;
+	const closure=(name,seen=new Set())=>{if(seen.has(name))return seen;seen.add(name);for(const dep of manifest[name]?.dependencies||[])closure(dep,seen);return seen;};
+	for(const skin of ['vector','minerva']){
+		const deps=closure('ext.wikidebates.reading.ui.'+skin);
+		assert.ok(deps.has('ext.wikidebates.common.pageParse'));
+		assert.ok(!deps.has('ext.wikidebates.common.wikitextParse'));
+	}
+	assert.ok(!closure('ext.wikidebates.view.ns0.idle').has('ext.wikidebates.common.wikitextParse'));
+	assert.ok(!closure('ext.wikidebates.features.moreContent').has('ext.wikidebates.common.wikitextParse'));
+} );

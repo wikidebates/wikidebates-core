@@ -3,7 +3,7 @@ const test = require( 'node:test' );
 const path = require( 'node:path' );
 const http = require( 'node:http' );
 const { chromium } = require( 'playwright-core' );
-const { resourceModuleFiles } = require( '../resourceModuleFiles.cjs' );
+const { resourceModuleFiles, parseModuleFiles } = require( '../resourceModuleFiles.cjs' );
 
 const root = path.resolve( __dirname, '../..' );
 const longTitle = 'Un argument avec un titre particulièrement long qui doit rester lisible sur plusieurs lignes pendant la lecture et défiler naturellement avec son contenu sur mobile';
@@ -56,7 +56,7 @@ async function fixture( t, skin = 'minerva', prepared = false, localOrigin = fal
 			}
 		};
 	}, { skin, prepared } );
-	for ( const file of [ 'modules/common/core.js', 'modules/common/parse.js',
+	for ( const file of [ 'modules/common/core.js', ...parseModuleFiles(),
 		...resourceModuleFiles( 'ext.wikidebates.reading.core' ),
 		...resourceModuleFiles( 'ext.wikidebates.reading.ui.' + ( skin === 'minerva' ? 'minerva' : 'vector' ) ) ] ) {
 		await page.addScriptTag( { path: path.join( root, file ) } );
@@ -971,6 +971,7 @@ test( 'dynamically inserted collapsible roots keep hidden links out of the real 
 		document.body.appendChild( after );
 		mw.hook( 'wikipage.content' ).fire( jQuery( section ) );
 	} );
+	await page.locator( '#dynamic-content[inert]' ).waitFor( { state: 'attached' } );
 	assert.equal( await page.locator( '#dynamic-content' ).getAttribute( 'inert' ), '' );
 	await page.focus( '#dynamic-toggle' );
 	await page.keyboard.press( 'Tab' );

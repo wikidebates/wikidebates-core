@@ -37,52 +37,23 @@
 		} );
 	}
 
-	function wkLoadOnce( onceKey, moduleName ) {
-		if ( typeof WK.wkOnce === 'function' ) {
-			if ( !WK.wkOnce( onceKey ) ) return;
-		}
-		try { mw.loader.load( moduleName ); } catch ( e ) {}
-	}
-
-	function wkLoadIdleOnce( onceKey, moduleName ) {
-		if ( typeof WK.wkOnce === 'function' ) {
-			if ( !WK.wkOnce( onceKey ) ) return;
-		}
-		( WK.wkIdle || function ( fn ) { setTimeout( fn, 0 ); } )( function () {
-			try { mw.loader.load( moduleName ); } catch ( e ) {}
-		} );
-	}
-
-	function hasIn( root, selector ) {
-		var el = ( WK.wkRootNode ? WK.wkRootNode( root ) : ( root || D ) );
-		try { return !!( el && ( ( el.matches && el.matches( selector ) ) || ( el.querySelector && el.querySelector( selector ) ) ) ); } catch ( e ) {}
-		return false;
-	}
-
 	function scanAndDispatch( root ) {
-		var el = ( WK.wkRootNode ? WK.wkRootNode( root ) : ( root || D ) );
-
-		contentFeatures.forEach( function ( feature ) {
-			if ( !feature.loaded && hasIn( el, feature.selector ) ) {
-				feature.loaded = true;
-				wkLoadIdleOnce( 'wk:load:' + feature.module, feature.module );
-			}
-		} );
+		WK.wkDetectFeatures( root, contentFeatures );
 	}
 
 	function initPageFeatures() {
 		/*	FormEdit (module séparé) */
 		try {
 			if ( typeof WK.wkIsFormEdit === 'function' && WK.wkIsFormEdit() ) {
-				wkLoadOnce( 'wk:load:editForm', 'ext.wikidebates.features.editForm' );
+				WK.wkLoadOnce( 'ext.wikidebates.features.editForm' );
 			}
 		} catch ( e2 ) {}
 
 		/*	NS0 view : features communes (contenu) */
 		try {
 			if ( typeof WK.wkIsNs === 'function' && typeof WK.wkIsView === 'function' && WK.wkIsNs( 0 ) && WK.wkIsView() ) {
-				wkLoadOnce( 'wk:load:view:ns0', 'ext.wikidebates.view.ns0' );
-				wkLoadIdleOnce( 'wk:load:view:ns0:idle', 'ext.wikidebates.view.ns0.idle' );
+				WK.wkLoadOnce( 'ext.wikidebates.view.ns0' );
+				WK.wkLoadOnce( 'ext.wikidebates.view.ns0.idle', true );
 			}
 		} catch ( e3 ) {}
 	}

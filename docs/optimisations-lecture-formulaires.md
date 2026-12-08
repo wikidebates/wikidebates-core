@@ -98,3 +98,41 @@ PHP CLI ne vide pas le cache du processus web.
 Vérifier ensuite une ouverture d'argument sur Vector 2022, une navigation entre
 arguments sur MinervaNeue, l'enregistrement d'un formulaire et la liste des
 modifications récentes (Wikirobot et ChatGPT doivent en être absents).
+
+
+## Démarrage partagé et séparation du transport (8 décembre 2026)
+
+Le préchargement du mode lecture reste inchangé sur toutes les pages auparavant éligibles, y compris les pages sans argument. Les opérations sur les pages et les expansions wikitexte ont des modules ResourceLoader distincts, qui utilisent la même instance API et les mêmes primitives LRU. Le module historique common.parse reste un alias de compatibilité des deux modules. Le lecteur préchargé n'implique plus le pool wikitexte ; les infobulles chargent ce pool lorsqu'elles sont présentes. Les contenus complémentaires et les modifications récentes partagent une commande légère qui ne charge ce pool qu'à leur activation, avec le même indicateur et le même traitement d'erreur. Les priorités, plafonds, délais des cartes, politiques d'annulation et contenu des réponses restent inchangés.
+
+Le noyau regroupe le chargement unique (immédiat ou idle), la détection des fonctionnalités et la file de notifications de contenu. Un abonné tardif effectue sa première inspection sans relancer celles déjà effectuées par les autres. Le menu Minerva et les boutons tardifs utilisent les mutations réelles du DOM avec une échéance bornée, pas de polling. Les déplacements communs des boutons sont idempotents, leurs destinations propres à Vector et Minerva restent distinctes. Les titres, liens et textes existants sont conservés. Le lanceur d'autoévaluation est omis pour un argument identifié par les métadonnées SEO natives déjà disponibles dans OutputPage, sans SQL supplémentaire. Une ancienne page dépourvue de ces métadonnées garde le contrôle historique côté navigateur. Aucun changement de périmètre pilote ou de cache serveur.
+
+
+### Mesures HTTP et navigateur sur pages réelles
+
+Le banc HTTP existant (`maintenance/probeSemanticHttp.cjs`) mesure déjà les temps de réception des en-têtes et du corps, les octets décodés et les indicateurs des caches Vector, Minerva et Lecture. Pour compléter ces données par le temps d'affichage du contenu et d'ouverture du premier argument, utiliser le nouveau banc navigateur en lecture seule :
+
+```sh
+node maintenance/probeSemanticHttp.cjs --base=https://fr.wikidebates.org --title="Dieu existe-t-il ?" --html-route=canonical --surfaces=vector,minerva --iterations=2 --delay-ms=1500
+node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/Dieu_existe-t-il_%3F --skin=vector --rounds=2 --out=vector-before.json
+node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/Dieu_existe-t-il_%3F --skin=minerva --rounds=2 --out=minerva-before.json
+```
+
+Utiliser le même jeu de pages publiques, la même machine, le même réseau et les mêmes paramètres après déploiement. Le premier passage possède un contexte de navigateur neuf ; le suivant réutilise ce contexte sans forcer une purge. Choisir au moins un débat, un argument et une page sans argument ; `--argument=no` permet d'omettre l'interaction. Les mesures du LCP ne sont pas des données d'expérience réelle agrégées. Les mesures de transfert peuvent omettre des ressources d'autres origines. Un état de module indique sa disponibilité, pas son temps de compilation. L'accès au serveur s'effectue sans identifiants, sans modification ou purge, avec au plus trois navigations par commande ; les erreurs interrompent le banc. Ne pas ajouter de trafic récurrent en CI. Comparer les en-têtes des caches et la source des fragments, sans déduire un taux global à partir de quelques visites.
+
+La résolution DNS publique n'est pas disponible dans l'environnement de travail ayant préparé cette PR ; aucune valeur de temps de chargement en production ni gain avant/après n'a été mesuré. Les résultats existants des bancs synthétiques ne sont pas assimilables à des mesures du site réel.
+
+
+### Derniers parcours communs et insertion des expansions
+
+Les sections repliables, le lanceur d'autoévaluation et les mises à jour des formulaires utilisent la file commune des notifications de contenu. Le lanceur limite sa première inspection à l'article et ne charge toujours le runtime qu'au clic. Le module SMW gère lui-même sa réinitialisation ; le formulaire n'effectue plus une deuxième initialisation après un chargement de module déjà demandé. La résolution des messages ResourceLoader est déjà terminée à l'exécution des modules : les appels internes devenus redondants sont supprimés. Les anciens alias publics restent disponibles pour les gadgets et les modèles historiques.
+
+Une expansion analyse le HTML de la réponse dans un template inerte, valide la classe attendue avant insertion, puis déplace les nœuds originaux dans le document. Le code historique acceptant une chaîne reste compatible. Plusieurs expansions simultanées partagent la première promesse de chargement du transport, qui est réinitialisée en cas d'échec. Les erreurs, nouvelles tentatives et contrôles de validité sont maintenus.
+
+Les infobulles de cartes, liens internes et Wikipédia conservent le chargement à la demande : rendre toutes leurs données dans un document mis en cache changerait le coût et la durée de vie du HTML, et les vérifications d'accès aux pages cibles. Les aides statiques ont déjà leur contenu HTML ; une migration CSS/native distincte doit conserver le clavier, le tactile, le positionnement et la compatibilité des modèles. Le générateur autoId reste nécessaire aux boutons historiques de création de pages d'autoévaluation (`Débat (ID)`) lorsque le mode privé n'est pas activé. Aucun changement de ces deux fonctionnalités dans cette passe, dans l'attente de la décision sur leur retrait ou leur chargement. Aucune modification du préchargement du lecteur, du cache serveur, ni d'Exercises.
+
+
+### Retrait du générateur d'identifiants et infobulles statiques
+
+Le propriétaire confirme que l'ancien questionnaire créant une page wiki n'est plus utilisé. Le fichier `features/autoId.js`, sa déclaration ResourceLoader et toutes ses dépendances sont supprimés. Le lanceur privé conserve seulement la reconnaissance du marqueur historique `.wk-auto-id` dans les anciens HTML en cache ; il remplace ce bouton sans générer d'identifiant ni suivre son lien. L'ancien chemin PHP de rendu conditionnel n'est pas activé par ce changement : la configuration privée globale reste nécessaire et n'est pas modifiée ; si un site choisissait encore le mode historique, son bouton avec `(ID)` ne bénéficierait plus du générateur. Aucune suppression de pages ou réponses historiques, aucune purge.
+
+Le titre statique du bouton de lancement privé provient de la traduction historique déjà utilisée par le moteur PHP. Le lanceur conserve cet attribut HTML lors de la création de son bouton et l'actualise avec son libellé de reprise ou de bilan. Aucun module d'infobulle, événement de survol ou nouvelle traduction. Les boutons d'ajout d'arguments, de justifications et d'objections possèdent déjà leur attribut `title` côté serveur : aucun changement. Les boutons AddData et les liens de mots-clés ont encore un transfert de `data-wk-tooltip` vers l'ancre sous Vector ; sa suppression complète nécessite un rendu natif des liens qui préserve les destinations, les classes, les contrats de parsing et les anciens caches. Les aperçus de cartes, Wikipédia et liens internes, ainsi que l'interaction des aides enrichies, restent inchangés.
