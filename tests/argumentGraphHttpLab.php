@@ -76,7 +76,7 @@ final class WDGraphHttpLab {
 
 	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
 		$ua = $skin === 'minerva'
-			? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
+			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
@@ -220,6 +220,29 @@ final class WDGraphHttpLab {
 			same( $expected, json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR ),
 				'Local prewarm admission for ' . $skin . ' / ' . $title );
 		}
+	}
+
+	public function assertReading( string $title, string $status, ?string $source, string $mode = 'prepare' ): array {
+		$path = $this->state . '/reading-probe.json';
+		if ( is_file( $path ) ) { unlink( $path ); }
+		$this->request( $title, 'minerva', [ 'X-WD-Test-Reading-Probe: ' . $mode ] );
+		check( is_file( $path ), 'Test-only reading probe executed' );
+		$data = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
+		same( [ 'status' => $status, 'source' => $source ], $data['preparation'], 'Reading preparation outcome' );
+		check( !isset( $data['result']['_graph_html'], $data['result']['_graph_cache'] ) &&
+			!isset( $data['result']['_graph_html'] ) && !isset( $data['result']['_graph_cache'] ),
+			'Internal proof must not leave the reading service' );
+		if ( $source !== null ) {
+			check( str_contains( $data['result']['html'] ?? '', 'WD graph readable summary' ),
+				'Derived fragment retains the argument summary' );
+		}
+		return $data['result'];
+	}
+
+	public function warmMinervaFirst( string $title, array $required ): void {
+		$this->warmSkin( $title, 'minerva', $required, [] );
+		$this->assertReading( $title, 'created', 'minerva-file' );
+		$this->warmSkin( $title, 'vector', $required, [] );
 	}
 
 	public function assertCookieBypass( string $title ): void {

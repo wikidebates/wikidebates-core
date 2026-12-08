@@ -74,8 +74,9 @@ final class CachePreparationResults {
 				return ['ok' => true, 'status' => 'not-an-argument'];
 			}
 			$statuses = (array)($report['statuses'] ?? []);
-			// Deferred preparation is a deliberate no-op, not a cache failure.
-			$accepted = ['created', 'already-valid', 'skipped', 'not-cacheable', 'deferred-no-html'];
+			// Historical no-HTML skips are retained for legacy mode. A reviewed
+			// absence is an explicit retry and must not acknowledge the queue.
+			$accepted = ['created', 'already-valid', 'skipped', 'not-cacheable', 'deferred-no-html', 'deferred-reviewed-html'];
 			$ok = 0;
 			$status = '';
 			foreach ($statuses as $name => $count) {
@@ -89,7 +90,8 @@ final class CachePreparationResults {
 				$ok++;
 				$status = $name;
 			}
-			return ['ok' => $ok === 1, 'status' => $status ?: 'reading-not-prepared'];
+			return ['ok' => $ok === 1 && $status !== 'deferred-reviewed-html',
+				'status' => $status ?: 'reading-not-prepared'];
 		}
 		if ($phase === 'minerva') {
 			if (!preg_match('/^Completed ([0-9]+) pages; (\{[^\r\n]*\})$/mD',

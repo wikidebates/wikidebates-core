@@ -4,6 +4,24 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 
 /** Shared reader content, independent of skin scaffolding. */
 class FragmentExtractor {
+	/** Extract only the unique parser content region of a reviewed full page. */
+	public static function fromReviewedPage(string $html): string {
+		if ($html === '' || preg_match('/<[^>]+\bnonce\s*=/i', $html)) { return ''; }
+		$doc = new \DOMDocument();
+		$old = libxml_use_internal_errors(true);
+		try { $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET); }
+		finally { libxml_clear_errors(); libxml_use_internal_errors($old); }
+		$xp = new \DOMXPath($doc);
+		$nodes = $xp->query('//*[@id="mw-content-text"]//*[contains(concat(" ",normalize-space(@class)," ")," mw-parser-output ")]');
+		if ($nodes->length !== 1) { return ''; }
+		$node = $nodes->item(0);
+		if ($xp->query('.//*[@id="Summary"]', $node)->length !== 1 ||
+			$xp->query('.//*[@id="Parent_debates"]', $node)->length !== 1) {
+			return '';
+		}
+		return self::canonical($doc->saveHTML($node));
+	}
+
 	/** Normalize only skin scaffolding. Keep reader content, attributes and links. */
 	public static function canonical(string $html): string {
 		if ($html === '' || preg_match('/<[^>]+\bnonce\s*=/i', $html)) { return ''; }

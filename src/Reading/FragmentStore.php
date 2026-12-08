@@ -85,6 +85,9 @@ class FragmentStore {
 				!is_string($entry['body'] ?? null) || !is_array($entry['metadata'] ?? null)) {
 				$entry = null;
 			}
+			if (isset($entry['metadata']['_graph_html']) && $entry['expires'] <= time()) {
+				$entry = null;
+			}
 			return ['generation' => $generation, 'entry' => $entry];
 		} finally { if (is_resource($lock)) { fclose($lock); } }
 	}
@@ -107,8 +110,11 @@ class FragmentStore {
 		string $body, array $metadata, int $expires): bool {
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
+		// Full-page-derived fragments cannot outlive their source snapshot.
+		// Legacy and direct API parse entries retain the historical TTL policy.
+		$deadline = isset($metadata['_graph_html']) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);
 		$entry = ['generation' => $generation, 'identity' => $identity, 'created' => $created,
-			'expires' => $this->expiresAt($created), 'body' => $body, 'metadata' => $metadata];
+			'expires' => $deadline, 'body' => $body, 'metadata' => $metadata];
 		// Serialization, compression and the private temporary write must not
 		// block readers. Recheck generation and expiry under the publication lock.
 		$json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

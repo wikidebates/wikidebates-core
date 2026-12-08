@@ -141,6 +141,11 @@ final class GraphHtmlCache {
 	 */
 	public static function prewarmLocalHit(\MediaWiki\Title\Title $title, int $id,
 		int $revision, string $touched, string $skin, string $url, string $userAgent): bool {
+		return self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $userAgent) !== null;
+	}
+
+	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
+		int $revision, string $touched, string $skin, string $url, string $userAgent): ?array {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -148,20 +153,67 @@ final class GraphHtmlCache {
 				!$config->get('MinervaFileCacheDirectory') ||
 				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled')) ||
 				($skin !== 'minerva' && $skin !== $config->get('DefaultSkin'))) {
-				return false;
+				return null;
 			}
 			$language = $config->get('LanguageCode');
 			$contract = GraphReadReview::configuredContract($language);
 			$variant = self::prewarmVariant($url, (string)$config->get('Server'), $language, $skin, $userAgent);
 			if ($contract === null || $variant === null || $title->getFullURL() !== $url) {
-				return false;
+				return null;
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
 			$entry = FileHooks::store($config)->readIfPresent($title->getPrefixedDBkey(), $variant, $identity)['entry'];
-			return ($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity);
+			return ($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)
+				? $entry : null;
 		} catch (\Throwable $error) {
-			return false;
+			return null;
 		}
+	}
+
+	/**
+	 * Background-only fragment source. Use the original admitted page-view
+	 * witness, never an API parse witness invented from HTML.
+	 */
+	public static function readingSource(\MediaWiki\Context\IContextSource $context,
+		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched): ?array {
+		try {
+			$config = $context->getConfig();
+			$request = $context->getRequest();
+			$server = parse_url($config->get('Server'));
+			$host = ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '');
+			if (!ReadingHooks::$warming || !$config->get('UseFileCache') || $title->getNamespace() !== NS_MAIN ||
+				$context->getLanguage()->getCode() !== $config->get('LanguageCode') ||
+				$request->getProtocol() !== ($server['scheme'] ?? null) ||
+				($request->getHeader('Host') && strcasecmp($request->getHeader('Host'), $host) !== 0) ||
+				$request->getHeader('X-Subdomain')) {
+				return null;
+			}
+			$variants = [
+				[(string)$config->get('DefaultSkin'), VectorCacheEligibility::REVIEWED_DESKTOP_UA]
+			];
+			if (class_exists(\MediaWiki\Extension\MinervaFileCache\Prewarm::class)) {
+				foreach (['android', 'iphone'] as $device) {
+					$variants[] = ['minerva', \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device)];
+				}
+			}
+			$url = $title->getFullURL();
+			foreach ($variants as [$skin, $ua]) {
+				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+				if ($entry === null) { continue; }
+				$html = FragmentExtractor::fromReviewedPage($entry['body']);
+				if ($html === '') { continue; }
+				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
+					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
+					'_expires' => $entry['expires'], '_graph_html' => [
+						'stamp' => self::stampForEntry($entry),
+						'source_sha256' => $entry['reviewed_proof']['body_sha256'],
+						'expires' => $entry['expires']
+					]];
+			}
+		} catch (\Throwable $error) {
+			FragmentService::log($error);
+		}
+		return null;
 	}
 
 	private static function diagnostic($context, string $state): void {

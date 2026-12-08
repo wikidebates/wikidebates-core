@@ -104,6 +104,21 @@ try {
 		'Unlimited pruning retains old fragments');
 	check($unlimited->read('Old', 'common', ['revision' => 3])['entry'] === null,
 		'Unlimited fragments still obey page identity');
+	$derived = $unlimited->read('Derived', 'common', $identity);
+	$deadline = time() + 300;
+	check($unlimited->publish('Derived', 'common', $identity, $derived['generation'],
+		'DERIVED', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Derived fragment is stored under the source deadline');
+	$entry = $unlimited->read('Derived', 'common', $identity)['entry'];
+	check($entry['expires'] === $deadline, 'Derived deadline is not extended by unlimited TTL');
+	$derivedPath = $dir . '/' . hash('sha256', 'unlimited-reading') . '/' .
+		substr(hash('sha256', 'Derived'), 0, 2) . '/' . hash('sha256', 'Derived') . '/' .
+		hash('sha256', 'common') . '.cache';
+	$entry['expires'] = time() - 1;
+	file_put_contents($derivedPath, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+	check($unlimited->read('Derived', 'common', $identity)['entry'] === null,
+		'Expired derived fragment misses even with unlimited configured TTL');
+	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
 		'Direct page invalidation still removes unlimited fragments');

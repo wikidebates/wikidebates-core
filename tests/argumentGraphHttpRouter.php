@@ -56,6 +56,25 @@ function wdGraphHttpSettings( $settings ): void {
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
 			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
+				if ( $reading === 'prepare' || $reading === 'read' ) {
+					$context = new \MediaWiki\Context\RequestContext();
+					$context->setTitle( $title );
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$context->setUser( $services->getUserFactory()->newAnonymous() );
+					$context->setLanguage( $services->getContentLanguage() );
+					$context->setRequest( new \MediaWiki\Request\FauxRequest( [ 'action' => 'wikidebatesreading' ] ) );
+					$preparation = [];
+					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
+					try {
+						$result = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::read(
+							$context, $title->getPrefixedText(), 'vector', null, $preparation, $reading === 'read'
+						);
+						file_put_contents( $state . '/reading-probe.json', json_encode(
+							[ 'preparation' => $preparation, 'result' => $result ], JSON_THROW_ON_ERROR
+						) );
+					} finally { \MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = false; }
+				}
 				$skin = $request->getHeader( 'X-WD-Test-Local-Probe' );
 				if ( !in_array( $skin, [ 'vector', 'minerva' ], true ) ) { return; }
 				$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );

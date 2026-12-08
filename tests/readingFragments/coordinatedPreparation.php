@@ -456,6 +456,10 @@ try {
 		$reading(17, 1, ['deferred-no-html' => 1])) ===
 		['ok' => true, 'status' => 'deferred-no-html'],
 		'No full HTML available defers unattended fragment preparation without parsing');
+	$check(CachePreparationResults::interpret('reading', 17, 0,
+		$reading(17, 1, ['deferred-reviewed-html' => 1])) ===
+		['ok' => false, 'status' => 'deferred-reviewed-html'],
+		'Missing reviewed HTML retains the pending queue record');
 	$check(!CachePreparationResults::interpret('reading', 17, 0,
 		$reading(17, 1, ['not-stored' => 1]))['ok'],
 		'Failed fragment storage preserves the pending queue record');

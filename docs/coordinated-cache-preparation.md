@@ -241,3 +241,16 @@ l'identité, l'intégrité et le prédicat SQL de GraphHtmlCache, sans jamais
 émettre du HTML ni autoriser une requête publique. La permission courante
 de la page et de chaque nœud du témoin reste obligatoire. La variante
 Minerva pourra employer la même méthode après livraison coordonnée.
+
+Le préchauffage Lecture réutilise le contenu de la région de parseur du
+fichier HTML certifié, en essayant d'abord Vector puis les variantes Minerva
+Android/iPhone. Il n'effectue ni GET supplémentaire ni nouvelle analyse.
+Un fragment dérivé conserve séparément le témoin original `page-view`,
+le SHA-256 de la source, le SHA-256 du fragment et l'expiration de la
+source ; aucun témoin API n'est fabriqué. La réutilisation revalide le
+témoin SQL et les permissions, et refuse le fragment après expiration ou
+désactivation du cache HTML certifié. Les fragments API existants gardent
+leur provenance et leur politique de durée. Une absence de HTML admissible
+(`deferred-reviewed-html`) laisse la demande dans la file et empêche le
+balayage Lecture autonome d'avancer sur cette page. Le rendu API à froid
+reste disponible pour les consultations ordinaires.

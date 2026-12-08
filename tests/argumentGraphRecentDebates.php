@@ -446,10 +446,14 @@ try {
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
 		$httpLab->assertLocal( $b, true );
+		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
+		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
+		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
 			$httpLab->assertLocal( $b, false );
+			$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
 			$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 			$httpLab->assertHit( $neutralName );
 		} finally { $httpLab->setFlag( 'deny-parent', false ); }
@@ -459,8 +463,8 @@ try {
 		try { $httpLab->assertBypass( $b ); }
 		finally { $httpLab->setFlag( 'disable-html', false ); }
 		$httpLab->setFlag( 'rotate-domain', true );
+		$httpLab->warmMinervaFirst( $b, [ $alpha, $beta ] );
 		$httpLab->warmGroup( [
-			[ $b, [ $alpha, $beta ], [] ],
 			[ $portalName, [ $alpha, $beta ], [] ],
 			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
 		] );
@@ -494,6 +498,7 @@ try {
 		$commit();
 		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
 		$httpLab->assertLocal( $b, false );
+		$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
 		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 		$httpLab->assertHit( $neutralName );
 	}
