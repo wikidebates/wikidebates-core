@@ -38,6 +38,10 @@ final class WikipediaPreviewCache {
 				}
 				return $result;
 			}, [
+				// These external results have explicit freshness budgets. The default
+				// WAN lottery can otherwise refresh popular entries well before expiry.
+				'lowTTL' => 0,
+				'hotTTR' => 0,
 				'lockTSE' => 10,
 				// Unlike lockTSE alone, busyValue also coalesces a fully cold key.
 				// Do not queue or launch another external request on contention.

@@ -61,4 +61,20 @@ foreach ( [ 'fr' => 'Source : ', 'en' => 'Source: ' ] as $targetLang => $label )
 	check( str_contains( $sourceHtml, '<p>' . $label . '<a class="external text"' ),
 		'Registered MediaWiki i18n message used in target language' );
 }
-echo "OK: native Wikipedia real WAN cache, normalized keys, language isolation, TTLs and i18n\n";
+// An overlapping request for a cold key must not call the remote transport.
+$overlapCalls = 0;
+$outer = $wikiCache->get( 'en', 'Concurrent cold key',
+	static function ( string $url ) use ( $wikiCache, $wikiFetch, &$overlapCalls ) {
+		$busy = $wikiCache->get( 'en', 'Concurrent cold key',
+			static function () use ( &$overlapCalls ) {
+				$overlapCalls++;
+				return false;
+			} );
+		same( [ 'unavailable' => true ], $busy, 'Cold overlap uses the nonpersistent busy fallback' );
+		return $wikiFetch( $url );
+	} );
+check( isset( $outer['html'] ), 'Successful concurrent owner publishes the cache value' );
+same( 0, $overlapCalls, 'Only the cold-key owner reaches the transport' );
+same( $outer, $wikiCache->get( 'en', 'Concurrent cold key', $wikiFetch ), 'Busy fallback does not poison cache' );
+same( 8, $wikiCalls, 'Exactly one additional upstream fetch' );
+echo "OK: native Wikipedia real WAN cache, normalized keys, language isolation, deterministic TTLs, cold contention and i18n\n";

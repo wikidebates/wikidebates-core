@@ -515,3 +515,22 @@ echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single
 
 require __DIR__ . '/staticTooltipMarkup.php';
 require __DIR__ . '/wikipediaPreviewCache.php';
+require __DIR__ . '/interwikiExtractUsageAudit.php';
+
+// Real stored current revision inventory, including system messages.
+$savePortal( 'WD audit interwiki active', '<nowiki>{{#InterwikiExtract:Science}}</nowiki>' );
+$savePortal( 'MediaWiki:Wd-audit-interwiki', '<nowiki>{{Wikipedia link hover|Science}}</nowiki>' );
+$savePortal( 'WD audit interwiki ordinary', 'Ordinary content' );
+$extractAuditEvents = [];
+$extractAuditSummary = \MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::scan(
+	$services->getConnectionProvider()->getPrimaryDatabase(), $services->getRevisionLookup(),
+	[], [], static function ( array $event ) use ( &$extractAuditEvents ): void {
+		$extractAuditEvents[] = $event;
+	}, 7 );
+check( $extractAuditSummary['full_current_scan'], 'Stable current-slot scan on disposable MediaWiki' );
+$extractAuditCandidates = array_column( array_filter( $extractAuditEvents,
+	static fn ( $event ) => $event['type'] === 'candidate' ), null, 'title' );
+check( isset( $extractAuditCandidates['WD audit interwiki active'], $extractAuditCandidates['MediaWiki:Wd-audit-interwiki'] ),
+	'Scan includes normal pages and interface messages' );
+check( !isset( $extractAuditCandidates['WD audit interwiki ordinary'] ), 'Ordinary page is not a candidate' );
+echo "OK: real database current-slot InterwikiExtracts retirement inventory\n";

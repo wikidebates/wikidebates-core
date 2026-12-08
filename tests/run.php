@@ -27,6 +27,7 @@ require __DIR__ . '/metadataProjection.php';
 require __DIR__ . '/metadataSearchPresentation.php';
 require __DIR__ . '/nativeMinervaMenu.php';
 require __DIR__ . '/wikipediaPreview.php';
+require __DIR__ . '/interwikiExtractUsageAudit.php';
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);
 // Results of embedded SMW queries are snapshots of the owning page.
