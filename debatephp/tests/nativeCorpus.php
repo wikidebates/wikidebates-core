@@ -4,7 +4,7 @@
  * The same driver can load a second native source checkout for paired timings.
  * No MediaWiki installation, network or live semantic database is used.
  */
-use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SemanticReadResult};
+use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateAssessmentContext, DebateRenderer, JsonData, NativeText, SemanticReadResult};
 
 $options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
@@ -93,6 +93,41 @@ class NativeCorpusSchemaContext extends NativeCorpusContext {
 		// Production schema filtering, without parser-specific revision or
 		// description enrichment, FormatJson or script-strip insertion.
 		return $this->jsonLd(json_encode(JsonData::schemaValue($data), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+	}
+}
+
+/** Comparison-only reconstruction of the removed form, never loaded in MediaWiki.
+ * Every other byte and side effect must match the actual disabled renderer.
+ */
+class FrozenHistoricalAssessmentRenderer extends DebateRenderer {
+	public static string $former = '';
+	protected function renderAssessmentSection(array $args, array $pv, string $lang): string {
+		self::$former = '';
+		if ($this->isProgress($lang, $args['progress'] ?? null, 'draft')) { return ''; }
+		$target = $this->L($lang, 'text', 'self_eval_ns_label') . ':' . $pv['rawTitle'] . ' (ID)';
+		$ns = $this->L($lang, 'text', 'self_eval_ns_label');
+		$field = $this->L($lang, 'text', 'self_eval_debate_field');
+		$button = $this->formerButton($this->L($lang, 'forms', 'self_eval_home_title'), $target,
+			$this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'),
+			[$ns . '[' . $field . ']' => $pv['rawTitle']]);
+		return self::$former = '<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' .
+			$this->L($lang, 'text', 'self_eval_title') . '</h2>' .
+			'<div class="boite-info navigation-not-searchable noprint">' .
+			$this->L($lang, 'text', 'self_eval_blurb') . $button . '</div>';
+	}
+	protected function formerButton($formName = null, $pageTitle = null, $label = null, $tooltip = null, ?array $query = null) {
+		$formName = NativeText::field($formName);
+		$pageTitle = NativeText::field($pageTitle);
+		$label = NativeText::field($label);
+		$tooltip = NativeText::field($tooltip);
+		if ((($formName === '') || ($pageTitle === ''))) {
+			return '';
+		}
+		$title = $this->wkAddDataPath($formName, $pageTitle);
+		$url = $this->context->fullUrl($title, $query ?? []) ?? 'nil';
+		$linkInner = ('<span class="wk-btn__icon" aria-hidden="true">➜</span>' . '<span class="wk-btn__label">' . $label . '</span>');
+		$link = ('[' . $url . ' ' . $linkInner . ']');
+		return ('<div class="wk-btn wk-auto-id mw-ui-button navigation-not-searchable"' . ($tooltip !== '' ? ' title="' . $this->escapeAttr($tooltip) . '"' : '') . '>' . $link . '</div>');
 	}
 }
 
@@ -264,6 +299,40 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
 	return;
 }
 
+// The real renderer, not its historical comparison subclass, must still
+// expose the private launch on enabled non-draft debates only.
+if ($root === realpath(dirname(__DIR__, 2))) {
+	foreach (['fr', 'en'] as $lang) {
+		foreach ([true, false] as $enabled) {
+			foreach ([true, false] as $draft) {
+				$case = ['title' => 'Private assessment fixture', 'lang' => $lang,
+					'args' => ['lang' => $lang]];
+				$context = new class($case, $enabled) extends NativeCorpusContext implements DebateAssessmentContext {
+					public function __construct(array $case, private bool $enabled) { parent::__construct($case); }
+					public function usesPrivateAssessment(): bool { return $this->enabled; }
+				};
+				$args = $case['args'];
+				if ($draft) { $args['progress'] = $context->message('Debate.progress', $lang, 'draft'); }
+				$renderer = new class($context) extends DebateRenderer {
+					public function assessment(array $args, string $lang): string {
+						return $this->renderAssessmentSection($args, $this->context->pageVars(), $lang);
+					}
+				};
+				$section = $renderer->assessment($args, $lang);
+				if ($enabled && !$draft) {
+					$tooltip = NativeText::attribute($context->message('Debate.text', $lang, 'self_eval_start_tt'));
+					if (!str_contains($section, 'class="wk-assessment-start-placeholder" title="' . $tooltip . '"') ||
+						str_contains($section, 'wk-auto-id') || str_contains($section, 'Special:AddData')) {
+						throw new LogicException('Enabled debate must have only the native private launcher');
+					}
+				} elseif ($section !== '') {
+					throw new LogicException('Disabled or draft debate must not advertise an assessment');
+				}
+			}
+		}
+	}
+}
+
 // Exercise the retired annotations independently of the frozen historical corpus.
 if ($root === realpath(dirname(__DIR__, 2))) {
 	foreach (['fr', 'en'] as $lang) {
@@ -309,6 +378,27 @@ foreach ($cases as $case) {
 	foreach ($classes as $mode => $class) {
 		try {
 			$result = nativeRender($case, $class, $contextMode, $lookups);
+			if ($root === realpath(dirname(__DIR__, 2)) && $class === DebateRenderer::class && isset($result['text'])) {
+				// Validate the real output first. Preserve the frozen pre-retirement
+				// fingerprints through an exact, isolated inverse projection.
+				if (str_contains($result['text'], 'wk-auto-id') ||
+					str_contains($result['text'], 'wk-assessment-start-placeholder')) {
+					throw new LogicException('Disabled assessment unexpectedly rendered a launcher');
+				}
+				$former = nativeRender($case, FrozenHistoricalAssessmentRenderer::class, $contextMode, $formerLookups);
+				$section = FrozenHistoricalAssessmentRenderer::$former;
+				$comparison = $former;
+				if ($section !== '') {
+					if (substr_count($comparison['text'], $section) !== 1) {
+						throw new LogicException('Ambiguous historical assessment section');
+					}
+					$comparison['text'] = str_replace($section, '', $comparison['text']);
+				}
+				if ($comparison !== $result || $formerLookups !== $lookups) {
+					throw new LogicException('Assessment retirement changed unrelated renderer output');
+				}
+				$result = $former;
+			}
 			foreach ($result['set'] as &$properties) {
 				$retired = array_intersect_key($properties, $retiredMapNames);
 				if ($retirementReference) {

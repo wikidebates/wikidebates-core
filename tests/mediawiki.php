@@ -511,3 +511,6 @@ same( [ 'Éthique & société' ], \MediaWiki\Extension\Wikidebates\DebatePortal:
 echo "OK: complete native portal and accent-independent suggestions without SMW\n";
 
 echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single extension load, hooks, policy and no runtime Lua dependencies\n";
+
+
+require __DIR__ . '/staticTooltipMarkup.php';
