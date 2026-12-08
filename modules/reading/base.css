@@ -135,6 +135,16 @@ body.wk-reading-active {
 	--wd-icon-top: var( --wk-reading-h1-title-icon-top );
 }
 
+/* The current argument's explicit contextual side wins over the site's
+   inherited list icon, in ordinary reading as well as hosted activities. */
+#wk-reading-mode .wk-reading-panel :is( .wk-reading-h1__title, .wk-reading-full-title ).wk-icon-argument.is-pro::before {
+	background-image: var( --wd-arg-icon-pro ) !important;
+}
+
+#wk-reading-mode .wk-reading-panel :is( .wk-reading-h1__title, .wk-reading-full-title ).wk-icon-argument.is-con::before {
+	background-image: var( --wd-arg-icon-con ) !important;
+}
+
 /* Plain reading headings have no icon gap. Both skins use the same token. */
 .wk-reading-h1__title:not( .wk-icon-argument ),
 .wk-reading-full-title:not( .wk-icon-argument ) {
