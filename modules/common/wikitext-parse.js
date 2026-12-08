@@ -82,10 +82,19 @@
 
 	// A repeated hover can subscribe immediately to work already dispatched.
 	// This is a read-only lookup: no enqueue, promotion, or network request.
-	function wkGetActiveMap( text ) {
+	function wkGetActiveHover( text ) {
 		var cacheKey = JSON.stringify( [ mw.config.get( 'wgUserLanguage' ), text ] );
-		var job = wkParseInFlight.get( JSON.stringify( [ 'hover', cacheKey ] ) );
+		return wkParseInFlight.get( JSON.stringify( [ 'hover', cacheKey ] ) );
+	}
+
+	function wkGetActiveMap( text ) {
+		var job = wkGetActiveHover( text );
 		return job && job.isMap && job.started ? job.promise : null;
+	}
+
+	function wkGetActiveWikipedia( text ) {
+		var job = wkGetActiveHover( text );
+		return job && job.wikipediaPreview && job.started ? job.promise : null;
 	}
 
 	function wkPruneParseFailures() {
@@ -311,6 +320,7 @@
 	WK.wkGetCachedMap = wkGetCachedMap;
 	WK.wkGetCachedWikipedia = wkGetCachedWikipedia;
 	WK.wkGetActiveMap = wkGetActiveMap;
+	WK.wkGetActiveWikipedia = wkGetActiveWikipedia;
 	WK.wkParseCancel = wkParseCancel;
 	W.wkParseWikitext = wkParseWikitext;
 	W.wkParseCancel = wkParseCancel;
