@@ -554,10 +554,12 @@ try {
 	same( [ $key( $alpha ) ], $result['parents'][$key( $renamed )], 'New canonical source retains root' );
 	$renamedContributions = $fetchContributions->invoke( null, $alpha, 100 );
 	check( is_array( $renamedContributions ), 'Current contributions after rename' );
-	same( [ $b, $renamed ], array_column( $renamedContributions, 'title' ),
-		'Canonical renamed argument replaces old contribution identity' );
-	same( [ $renamed, '' ], array_column( $renamedContributions, 'argument_concerne' ),
-		'Related argument follows canonical redirect destination' );
+	// MediaWiki can create a newer human null revision during the move.
+	// Assert identity and path rather than assuming pre-move timestamps.
+	$renamedByTitle = array_column( $renamedContributions, 'argument_concerne', 'title' );
+	ksort( $renamedByTitle, SORT_STRING );
+	same( [ $b => $renamed, $renamed => '' ], $renamedByTitle,
+		'Canonical renamed contribution and related argument follow the redirect destination' );
 
 	// Destructive operations must not turn a closed or quarantined graph
 	// into a successful empty ranking. Do not waive quarantine in tests.

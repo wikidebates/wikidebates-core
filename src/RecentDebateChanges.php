@@ -38,6 +38,9 @@ class RecentDebateChanges {
 
 	public static function render( Parser $parser, PPFrame $frame, array $args ): string {
 		try {
+			// Expand parser arguments first: database failures from the
+			// frame must reach the existing transaction-error boundary.
+			$params = self::parseArgs( $frame, $args );
 			$reviewed = GraphReadReview::enabled();
 			if ( $reviewed && $parser->getOptions()->getRenderReason() === 'wikidebates-argument-map' ) {
 				return '<!-- Private graph projection: recent contributions omitted -->';
@@ -51,8 +54,6 @@ class RecentDebateChanges {
 					return self::makeError( 'wikidebates-recent-changes-error-internal' );
 				}
 			}
-			$params = self::parseArgs( $frame, $args );
-
 			$page = trim( (string)( $params['page'] ?? '' ) );
 			$limit = (int)( $params['limit'] ?? self::DEFAULT_LIMIT );
 
@@ -128,6 +129,7 @@ class RecentDebateChanges {
 
 		} catch ( \Throwable $e ) {
 			DatabaseFailure::rethrow( $e );
+			$parser->getOutput()->updateCacheExpiry( 0 );
 			if ( function_exists( 'wfDebugLog' ) ) {
 				wfDebugLog( 'Wikidebates', 'Recent contributions error: ' . get_class( $e ) );
 			}
