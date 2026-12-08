@@ -16,7 +16,7 @@ final class StaticTooltipMarkup {
 	private const MAX_HTML = 4194304;
 	public const STYLES = 'ext.wikidebates.staticTooltips.styles';
 
-	public static function enhance(string $html, ?string $language = null, ?array &$headerControls = null): string {
+	public static function enhance(string $html, ?string $language = null, ?array &$headerControls = null, bool $mobileSections = false): string {
 		if ($headerControls !== null) { $headerControls = []; }
 		if ($html === '' || strlen($html) > self::MAX_HTML ||
 			!class_exists(Tokenizer::class) ||
@@ -153,6 +153,9 @@ final class StaticTooltipMarkup {
 				$edits[] = [$nodes[$link]['end'], 0, Html::rawElement('button', [
 					'type' => 'button', 'class' => 'wk-native-cite-trigger', 'popovertarget' => $targets[$note]
 				], self::inner($html, $nodes[$link]))];
+			}
+			if ($mobileSections) {
+				NativeHeaderControls::prepareMobileSections($html, $nodes, $changes, $edits);
 			}
 			foreach ($changes as $i => $attrs) {
 				$node = $nodes[$i];

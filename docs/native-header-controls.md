@@ -5,3 +5,15 @@ The existing static tooltip tokenizer can optionally collect the exact source ra
 The public skin capability method `wikidebatesNativeHeaderControls(): bool` is required. Existing skin versions do not opt in. A participating skin calls `NativeHeaderControls::apply($data, $this->getOutput(), $this->getSkinName())` after assembling its complete Mustache data. This first stage deliberately preserves headerButtons.js, language editor, full Minerva edit action, H2 edit links and existing fallback for old caches. The final layout inserts into H1, Vector subtitle / Minerva tagline, and last normal category. It does not change stored title, SEO title, page HTML in ParserCache, fragment parsing, or any section container. Source extraction is limited to native debate/argument output with the already available metadata, in ordinary article views.
 
 Core integration tests verify exact output and source ranges, placement/idempotence, missing target and duplicate fallback, and unchanged section HTML. No private skin or production change is included here. Actual coordinated skin opt-in, authenticated/anonymous visibility, cache validation, and migration of menus/full edit actions must be completed and tested separately before retiring client modules.
+
+## Minerva H2 section editors
+
+The private skin's legacy CSS hides the pencil in collapsed sections. The
+opted-in native mobile output now moves the existing editor outside the
+.mw-headline toggle label but inside its H2, keeping the immediate
+SECTION sibling and all heading IDs. The exact MobileFrontend interim
+onclick is guarded against real links; the actual runtime already does
+that. The skin's narrowly scoped CSS makes native editors available in
+both states. No parser or saved markup change; no second tokenizer. Older
+unopted/cached HTML retains the historical CSS behavior. Unsupported or
+ambiguous headings retain the existing fallback.

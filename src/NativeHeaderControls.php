@@ -120,6 +120,72 @@ final class NativeHeaderControls {
 		return $result;
 	}
 
+	/**
+	 * MobileFrontend gives .mw-headline role=button and uses the next
+	 * SECTION as its toggle target. Move only the existing native H2
+	 * editor outside that label, within the SAME heading, before its JS
+	 * starts. The section, heading ID and other heading content remain
+	 * intact. Use the already indexed byte ranges, not another parser.
+	 */
+	public static function prepareMobileSections(string $html, array $nodes, array &$changes, array &$edits): void {
+		$has = static fn(array $n, string $class): bool =>
+			in_array($class, preg_split('/\s+/', trim($n['attrs']['class'] ?? ''), -1, PREG_SPLIT_NO_EMPTY), true);
+		foreach ($nodes as $i => $heading) {
+			if ($heading['name'] !== 'h2' || $heading['blocked'] || $heading['end'] === null ||
+				!$has($heading, 'section-heading') || !$has($heading, 'section-modifiable') ||
+				$has($heading, 'wk-native-editable-section') || $heading['parent'] === null) { continue; }
+			$siblings = $nodes[$heading['parent']]['children'];
+			$position = array_search($i, $siblings, true);
+			$section = $position !== false && isset($siblings[$position + 1]) ? $nodes[$siblings[$position + 1]] : null;
+			if ($section === null || $section['name'] !== 'section' ||
+				!preg_match('/^mf-section-(\d+)$/D', $section['attrs']['id'] ?? '', $sectionId)) { continue; }
+			$labels = array_values(array_filter($heading['children'],
+				static fn($k) => $nodes[$k]['name'] === 'span' && $has($nodes[$k], 'mw-headline')));
+			if (count($labels) !== 1) { continue; }
+			$label = $nodes[$labels[0]];
+			$controls = array_values(array_filter($label['children'], static fn($k) =>
+				$nodes[$k]['name'] === 'span' && $has($nodes[$k], 'wk-adddata-link') && $has($nodes[$k], 'bouton-modifier')));
+			if (count($controls) !== 1) { continue; }
+			$k = $controls[0];
+			$control = $nodes[$k];
+			if ($control['blocked'] || $control['end'] === null || count($control['children']) !== 1) { continue; }
+			$a = $control['children'][0];
+			$link = $nodes[$a];
+			if ($link['name'] !== 'a' || $link['blocked'] || $link['end'] === null ||
+				$link['children'] !== []) { continue; }
+			$anchor = self::attrs($link, $changes[$a] ?? []);
+			$href = $anchor['href'] ?? '';
+			if ((!str_starts_with($href, '/') && !str_starts_with($href, './')) ||
+				str_starts_with($href, '//') || preg_match('/[\x00-\x20\\\\]/', $href) ||
+				trim($anchor['aria-label'] ?? '') === '') { continue; }
+			$onclick = $heading['attrs']['onclick'] ?? null;
+			if ($onclick !== null && $onclick !== 'mfTempOpenSection(' . $sectionId[1] . ')') { continue; }
+			$overlap = false;
+			foreach ($edits as [$start, $length]) {
+				if ($start < $control['end'] && $start + $length >= $control['start']) {
+					$overlap = true;
+					break;
+				}
+			}
+			if ($overlap) { continue; }
+			$attrs = self::attrs($control, $changes[$k] ?? []);
+			$attrs['class'] = trim(($attrs['class'] ?? '') . ' wk-native-section-editor');
+			$inner = substr($html, $link['openEnd'], $link['endStart'] - $link['openEnd']);
+			$markup = Html::rawElement('span', $attrs, Html::rawElement('a', $anchor, $inner));
+			unset($changes[$k], $changes[$a]);
+			$changes[$i]['class'] = trim(($heading['attrs']['class'] ?? '') . ' wk-native-editable-section');
+			// MobileFrontend's exact interim inline handler predates its
+			// runtime's link exclusion. Give it the same guard; do not
+			// add an independent section-toggle script or event handler.
+			if ($onclick !== null) {
+				$changes[$i]['onclick'] = "if (!event.target.closest('a[href]')) { mfTempOpenSection(" .
+					$sectionId[1] . "); }";
+			}
+			$edits[] = [$control['start'], $control['end'] - $control['start'], ''];
+			$edits[] = [$heading['endStart'], 0, $markup];
+		}
+	}
+
 	/** Called by opted-in skins after their normal template data is complete. */
 	public static function apply(array $data, OutputPage $out, string $skin): array {
 		$controls = $out->getProperty(self::PROPERTY);

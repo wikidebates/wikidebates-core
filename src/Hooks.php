@@ -32,7 +32,8 @@ class Hooks {
 			// retain their original presentation and JS fallback.
 			$headerControls = NativeHeaderControls::supports( $out, $skin ) ? [] : null;
 			$enhanced = StaticTooltipMarkup::enhance( $html,
-				MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $headerControls );
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $headerControls,
+				$headerControls !== null && $skinName === 'minerva' );
 			if ( $headerControls !== null ) {
 				$out->setProperty( NativeHeaderControls::PROPERTY, $headerControls );
 			}

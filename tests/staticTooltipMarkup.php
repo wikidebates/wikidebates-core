@@ -104,3 +104,31 @@ StaticTooltipMarkup::enhance($headerSource . $controls['bouton-renommer']['sourc
 check(!isset($dupControls['bouton-renommer']), 'Duplicate marker IDs refuse capture');
 same($baseData, NativeHeaderControls::place($baseData, $controls, 'unsupported'), 'Unknown skin is unchanged');
 echo "OK: native header control capture and final template data placement, including old-content fallback\n";
+
+
+// MobileFrontend's actual legacy H2 shape: keep the label (future
+// role=button) and section adjacency while moving only the edit anchor.
+$mobileSection = '<div class="mw-parser-output"><h2 class="section-modifiable section-heading" onclick="mfTempOpenSection(1)">' .
+	'<span class="indicator"></span><span class="mw-headline" id="Pros">Pros' .
+	'<span class="wk-adddata-link bouton-modifier" data-wk-tooltip="Edit pros"><a href="/wiki/Special:AddData/Pros/T">&nbsp;</a></span>' .
+	'</span></h2><section id="mf-section-1">Exact section content</section></div>';
+$mobileControls = [];
+$mobileEnhanced = StaticTooltipMarkup::enhance($mobileSection, 'en', $mobileControls, true);
+$mobileDoc = new DOMDocument();
+$mobileDoc->loadHTML('<?xml encoding="UTF-8">' . $mobileEnhanced, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+$mobileXp = new DOMXPath($mobileDoc);
+same(1, $mobileXp->query('//h2/span[contains(@class,"wk-native-section-editor")]/a')->length,
+	'Section editor is a direct sibling of toggle label');
+same(0, $mobileXp->query('//*[@id="Pros"]//a')->length, 'No interactive link inside future toggle button');
+same('Pros', trim($mobileXp->query('//*[@id="Pros"]')->item(0)->textContent), 'Heading ID and text unchanged');
+same('Edit pros', $mobileXp->query('//h2/span[contains(@class,"wk-native-section-editor")]/a')->item(0)->getAttribute('aria-label'),
+	'Original link has its accessible title');
+same("if (!event.target.closest('a[href]')) { mfTempOpenSection(1); }",
+	$mobileXp->query('//h2')->item(0)->getAttribute('onclick'), 'Interim toggler ignores editor links');
+check(str_contains($mobileEnhanced, '</h2><section id="mf-section-1">Exact section content</section>'),
+	'Section wrapper and adjacency are exact');
+same($mobileEnhanced, StaticTooltipMarkup::enhance($mobileEnhanced, 'en', $mobileControls, true),
+	'Mobile section placement is idempotent');
+check(!str_contains(StaticTooltipMarkup::enhance($mobileSection, 'en'), 'wk-native-section-editor'),
+	'Vector and reader fragment markup stay independent');
+echo "OK: native Minerva H2 edit link independent of toggle, preserved anchor and section\n";
