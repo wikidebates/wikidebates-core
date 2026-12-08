@@ -3024,3 +3024,31 @@ selection cannot be completed in the opposite direction. No Git checkout,
 PHP-FPM reload or production LocalSettings migration is performed by this
 command. The initial bootstrap and deployment-specific worker verification
 remain external obligations.
+
+
+### One-time bootstrap of the new maintenance protocol
+
+The pre-upgrade launcher cannot stage a new durable intent. Revoke the
+exact old reader/maintenance seals using that launcher under the exclusive
+Farm lock **before** changing the runtime, retain the original private
+descriptors, and install the shared review settings helper without changing
+the active descriptors. After the candidate is installed and the actual
+runtime/HTTP workers and independently approved new reviews are verified,
+the new launcher accepts `--bootstrap-review-handoff --confirm
+bootstrap-reviewed-graph-handoff` with the ordinary positive maintenance
+options, original active paths and separate approved next-review paths.
+It refuses a new bootstrap if an affected old checkpoint is still published.
+It validates both installations against the actual schema/capture and
+approved target runtime and the active shared review source, even though
+the obsolete active runtime no longer matches.
+
+The direction and intent are persisted together before private file
+replacement; the normal cron can recover the same selection after a crash.
+The normal stage mode still requires the active runtime to match; neither
+mode issues an approval or accepts an unrelated schema. All selection
+preflights additionally compare exact schema/capture and a consistent
+control row before replacing private files. Ordinary non-handoff cron
+does not perform these extra schema observations. Before rolling back to
+code predating this protocol, explicitly restore the original descriptors
+and verify the old code/runtime and reader source; the old launcher cannot
+read a new intent. Do not infer safety from the absence of a seal alone.

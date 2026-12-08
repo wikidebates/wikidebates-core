@@ -150,7 +150,7 @@ final class GraphInstallation {
 	}
 
 	/** Check both wikis before the first production DDL, without taking a write lock. */
-	public function readiness(): array {
+	public function readiness( bool $observeReview = false ): array {
 		$this->preflight();
 		$status = $this->status();
 		$this->safeSubset( $status );
@@ -159,8 +159,43 @@ final class GraphInstallation {
 				$status['capture']['status'] !== 'metadata-match' ) ) {
 			throw new \RuntimeException( 'Partial installation; rollback before running' );
 		}
+		$review = [];
+		if ( $observeReview ) {
+			$review['reviewed_installation'] = null;
+			if ( count( $status['tables'] ) === count( self::TABLES ) &&
+				$status['capture']['status'] === 'metadata-match' ) {
+				$schemas = $this->schemaDigests();
+				$control = $this->controlRow();
+				$epoch = GraphChangeJournal::epoch( $this->db );
+				$empty = $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
+					(int)$control->wagc_valid_until === 0;
+				$published = $control && (int)$control->wagc_checkpoint === $epoch &&
+					is_string( $control->wagc_contract ) && preg_match( '/^[0-9a-f]{64}$/D', $control->wagc_contract ) &&
+					(int)$control->wagc_valid_until > 0;
+				$review['reviewed_installation'] = [
+					'schema_sha256' => $schemas,
+					'capture_sha256' => $status['capture']['metadata_sha256'],
+					'checkpoint_state' => $empty ? 'unsealed' : ( $published ? 'published' : 'inconsistent' ),
+				];
+			}
+		}
 		$this->commit();
-		return $status + [ 'ready' => true ];
+		return $status + [ 'ready' => true ] + $review;
+	}
+
+	private function schemaDigests(): array {
+		$schemas = [];
+		foreach ( self::TABLES as $name ) {
+			$row = (array)$this->db->query( "SHOW CREATE TABLE $name", __METHOD__ )->fetchRow();
+			$schemas[$name] = hash( 'sha256', serialize( $row ) );
+		}
+		return $schemas;
+	}
+
+	private function controlRow(): object|false {
+		return $this->db->query( "SELECT wagc_checkpoint, wagc_contract, wagc_valid_until
+			FROM wk_argument_graph_change WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0",
+			__METHOD__ )->fetchObject();
 	}
 
 	/**
@@ -222,15 +257,9 @@ final class GraphInstallation {
 			$status['capture']['status'] !== 'metadata-match' ) {
 			throw new \RuntimeException( 'Incomplete graph installation; no staging allowed' );
 		}
-		$schemas = [];
-		foreach ( self::TABLES as $name ) {
-			$row = (array)$this->db->query( "SHOW CREATE TABLE $name", __METHOD__ )->fetchRow();
-			$schemas[$name] = hash( 'sha256', serialize( $row ) );
-		}
+		$schemas = $this->schemaDigests();
 		$epoch = GraphChangeJournal::epoch( $this->db );
-		$control = $this->db->query( "SELECT wagc_checkpoint, wagc_contract, wagc_valid_until
-			FROM wk_argument_graph_change WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0",
-			__METHOD__ )->fetchObject();
+		$control = $this->controlRow();
 		$empty = $control && $control->wagc_checkpoint === null && $control->wagc_contract === null &&
 			(int)$control->wagc_valid_until === 0;
 		$owned = $control && $experimentalContract !== null && $control->wagc_contract !== null &&

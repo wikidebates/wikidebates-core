@@ -94,6 +94,11 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 if mode == 'preflight':
 	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
 	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
+	if '--observe-review-installation' in sys.argv:
+		event['reviewed_installation'] = dict(
+			schema_sha256=dict.fromkeys(('wk_argument_graph_change','wk_argument_graph_edge','wk_argument_graph_page'),
+				('f' if os.environ.get('FAKE_SCHEMA_DRIFT') == language else 'e') * 64),
+			capture_sha256='b' * 64, checkpoint_state='published' if os.environ.get('FAKE_PUBLISHED') == language else 'unsealed')
 	shared = os.environ.get('FAKE_SHARED_REVIEW_DIR')
 	if shared and os.environ.get('FAKE_WRONG_SOURCE') != language:
 		path = Path(shared) / (language + '-review.json')
@@ -477,6 +482,33 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert json.loads(receipts[0].read_text())["directions"] == {"fr": "forward"}
 	result = invoke(directory, *complete_args, launcher=reviewed_launcher)
 	assert "HANDOFF=no-pending-intent" in result.stdout and calls() == []
+	# One-time bootstrap: the old runtime cannot renew after installing the
+	# new implementation. Only a pre-revoked seal, the exact approved target,
+	# and the shared configuration may start a new durable selection.
+	obsolete = current | {"maintenance_compatibility_sha256": "8" * 64}
+	bad_path.write_text(json.dumps(obsolete))
+	bootstrap_args = ("--mode", "maintain-reviewed", "--confirm", "bootstrap-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--bootstrap-review-handoff", "--fr-next-review", str(previous_path))
+	for wrong in ({"FAKE_PUBLISHED":"fr"}, {"FAKE_SCHEMA_DRIFT":"en"}, {"FAKE_WRONG_SOURCE":"fr"},
+		{"FAKE_COMPAT_DRIFT":"fr"}):
+		invoke(directory, *bootstrap_args, launcher=reviewed_launcher, extra=shared | wrong, ok=False)
+		assert calls() == ["en preflight", "fr preflight"]
+		assert not intent_path.exists() and json.loads(bad_path.read_text()) == obsolete
+	invoke(directory, *bootstrap_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	assert json.loads(intent_path.read_text())["selection"] == "forward"
+	bad_path.write_text(json.dumps(obsolete))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
 	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
 	assert calls() == []
 	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)

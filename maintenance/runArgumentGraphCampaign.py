@@ -163,13 +163,13 @@ def pending_handoff(state_dir):
 	return data
 
 
-def prepare_handoff(state_dir, reviews, targets, plan):
+def prepare_handoff(state_dir, reviews, targets, plan, *, selection=None):
 	"""Persist both reviewed endpoints before any config or checkout change."""
 	data = pending_handoff(state_dir)
 	if data is not None:
 		# A retry can only repeat the exact approved intent, even if an active
 		# review has already changed to the target.
-		if set(data["wikis"]) != set(targets):
+		if set(data["wikis"]) != set(targets) or (selection is not None and data.get("selection") != selection):
 			raise RuntimeError("Another graph handoff is pending")
 		for language, (path, target) in targets.items():
 			entry = data["wikis"][language]
@@ -188,7 +188,10 @@ def prepare_handoff(state_dir, reviews, targets, plan):
 			raise RuntimeError("Stage the target in a separate private file")
 		validate_handoff_pair(active, target, language)
 		wikis[language] = {"active_path": str(active_path), "old": active, "new": target}
-	save(state_dir / HANDOFF_FILE, {"version": 1, "wikis": wikis})
+	intent = {"version": 1, "wikis": wikis}
+	if selection is not None:
+		intent["selection"] = selection
+	save(state_dir / HANDOFF_FILE, intent)
 
 
 def recover_handoff(state_dir, reviews, plan, data):
@@ -234,6 +237,30 @@ def shared_review_matches(path, review, observation):
 		observation.get("configured_review_descriptor_sha256") == digest)
 
 
+def reviewed_installation_matches(review, observation):
+	installed = observation.get("reviewed_installation")
+	return (isinstance(installed, dict) and installed.get("schema_sha256") == review["schema_sha256"] and
+		installed.get("capture_sha256") == review["capture_sha256"] and
+		installed.get("checkpoint_state") in ("unsealed", "published"))
+
+
+def bootstrap_handoff(state_dir, reviews, targets, plan, observations, intent):
+	"""Recover a one-time upgrade without requiring the obsolete runtime."""
+	for language, (path, active) in reviews.items():
+		target = targets.get(language, (path, active))[1]
+		if not reviewed_installation_matches(target, observations[language]) or not reviewed_runtime_matches(target, observations[language]):
+			raise RuntimeError("Bootstrap target runtime or installation differs for " + language)
+		if language in targets:
+			if not shared_review_matches(path, active, observations[language]):
+				raise RuntimeError("Bootstrap requires the active shared reader source for " + language)
+			if intent is None and observations[language]["reviewed_installation"]["checkpoint_state"] != "unsealed":
+				raise RuntimeError("Revoke the old reviewed checkpoint before the initial upgrade: " + language)
+	# Save the selected direction in the same durable write as the intent.
+	# Cron can recover even if this process stops before either file changes.
+	prepare_handoff(state_dir, reviews, targets, plan, selection="forward")
+	return pending_handoff(state_dir)
+
+
 def select_handoff(state_dir, reviews, intent, observations, direction, explicit):
 	"""Replace only recorded active files, after both target runtimes match."""
 	key = "new" if direction == "forward" else "old"
@@ -244,7 +271,7 @@ def select_handoff(state_dir, reviews, intent, observations, direction, explicit
 			raise RuntimeError("Active review is outside the pending handoff for " + language)
 		selected[language] = (path, entry[key])
 	for language, (path, target) in selected.items():
-		if not reviewed_runtime_matches(target, observations[language]):
+		if not reviewed_installation_matches(target, observations[language]) or not reviewed_runtime_matches(target, observations[language]):
 			if explicit:
 				raise RuntimeError("Selected review does not match deployed runtime for " + language)
 			return None
@@ -292,6 +319,7 @@ def main():
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--stage-review-handoff", action="store_true")
+	parser.add_argument("--bootstrap-review-handoff", action="store_true")
 	parser.add_argument("--complete-review-handoff", action="store_true")
 	parser.add_argument("--select-review-handoff", choices=("forward", "reverse"))
 	parser.add_argument("--repair-rounds", type=int)
@@ -312,12 +340,13 @@ def main():
 	args = parser.parse_args()
 	handoff = args.fr_previous_review is not None or args.en_previous_review is not None
 	staging = args.stage_review_handoff
+	bootstrapping = args.bootstrap_review_handoff
 	completing = args.complete_review_handoff
 	selecting = args.select_review_handoff is not None
 	next_reviews = args.fr_next_review is not None or args.en_next_review is not None
-	if staging != next_reviews or sum((staging, completing, selecting, handoff)) > 1:
-		parser.error("Stage, select, complete and explicit predecessor operations are separate")
-	if (handoff or staging or completing or selecting) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
+	if (staging or bootstrapping) != next_reviews or sum((staging, bootstrapping, completing, selecting, handoff)) > 1:
+		parser.error("Stage, bootstrap, select, complete and explicit predecessor operations are separate")
+	if (handoff or staging or bootstrapping or completing or selecting) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
 		parser.error("Review handoff requires positive reviewed maintenance")
 	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
 		"run": "install-experiment", "migrate": "migrate-experiment",
@@ -327,7 +356,8 @@ def main():
 	if args.mode == "maintain-reviewed":
 		if args.reviewed_checkpoint_seconds is None or not 0 <= args.reviewed_checkpoint_seconds <= 3600 or \
 			not args.fr_review or not args.en_review or args.confirm != (
-				"stage-reviewed-graph-handoff" if staging else "complete-reviewed-graph-handoff" if completing else
+				"stage-reviewed-graph-handoff" if staging else "bootstrap-reviewed-graph-handoff" if bootstrapping else
+				"complete-reviewed-graph-handoff" if completing else
 				"select-reviewed-graph-handoff" if selecting else
 				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else "maintain-reviewed-graph") or \
 			(args.reviewed_checkpoint_seconds == 0 and any(getattr(args, name) is not None
@@ -378,7 +408,7 @@ def main():
 	pending_path = args.directory.expanduser().absolute() / HANDOFF_FILE
 	pending = pending_path.exists() or pending_path.is_symlink()
 	deployment_fds = reviewed_deployment_lock(mw, root, args.mode,
-		exclusive=handoff or staging or completing or selecting or pending)
+		exclusive=handoff or staging or bootstrapping or completing or selecting or pending)
 	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
 		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
@@ -429,7 +459,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			# An intent may have been staged while this launcher was waiting
 			# for a shared lock. Retry on the next ordinary cron invocation.
 			raise RuntimeError("Pending review handoff requires an exclusive deployment lock")
-		if args.stage_review_handoff:
+		if args.stage_review_handoff or args.bootstrap_review_handoff:
 			targets = reviewed_inputs(args, root, mw, state_dir, plan, role="next_review")
 		elif args.reviewed_checkpoint_seconds > 0:
 			previous_reviews = reviewed_inputs(args, root, mw, state_dir, plan, role="previous_review")
@@ -471,6 +501,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--server", settings["server"]])
 		if expected:
 			command.extend(["--expected-database", expected])
+		if mode == "preflight" and (intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
+			command.append("--observe-review-installation")
 		if mode == "run":
 			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
 			if args.restart_scan:
@@ -496,7 +528,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
 		elif mode == "maintain-reviewed":
-			command.extend(["--confirm", "maintain-reviewed-graph" if (args.complete_review_handoff or args.select_review_handoff) else args.confirm,
+			command.extend(["--confirm", "maintain-reviewed-graph" if (args.complete_review_handoff or args.select_review_handoff or args.bootstrap_review_handoff) else args.confirm,
 				"--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
@@ -586,11 +618,13 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
+		if args.bootstrap_review_handoff:
+			intent = bootstrap_handoff(state_dir, reviews, targets, plan, observations, intent)
 		selection = args.select_review_handoff or (intent.get("selection") if intent else None)
 		if (selection is not None and args.mode == "maintain-reviewed" and
 			args.reviewed_checkpoint_seconds > 0 and not args.stage_review_handoff and not args.complete_review_handoff):
 			selected = select_handoff(state_dir, reviews, intent, observations, selection,
-				explicit=args.select_review_handoff is not None)
+				explicit=args.select_review_handoff is not None or args.bootstrap_review_handoff)
 			if selected is not None:
 				changed = selected != reviews
 				reviews = selected
@@ -602,7 +636,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 						result = invoke(language, "preflight", phase="-selected")
 						path, review = reviews[language]
 						if (result.get("ready") is not True or result.get("database_sha256") != databases[language] or
-							not reviewed_runtime_matches(review, result) or
+							not reviewed_runtime_matches(review, result) or not reviewed_installation_matches(review, result) or
 							(language in intent["wikis"] and not shared_review_matches(path, review, result))):
 							raise RuntimeError("Selected review verification failed for " + language)
 				for language in runtime_mismatches:
@@ -613,8 +647,9 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				summary["handoff_selection"] = "deferred"
 		blocked = bool(runtime_mismatches)
 		if args.stage_review_handoff:
-			if blocked:
-				raise RuntimeError("Cannot stage a handoff from an incompatible active runtime")
+			if blocked or any(not reviewed_installation_matches(review, observations[language])
+				for language, (path, review) in reviews.items()):
+				raise RuntimeError("Cannot stage a handoff from an incompatible active runtime or installation")
 			prepare_handoff(state_dir, reviews, targets, plan)
 			summary["status"] = "complete"
 			summary["handoff"] = "staged"

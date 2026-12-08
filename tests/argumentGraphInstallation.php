@@ -297,6 +297,10 @@ try {
 	};
 	$handoffFirst = $handoffPass();
 	same( 'checkpoint-written', $handoffFirst['status'], 'Reviewed handoff publishes its own seal' );
+	$handoffObserved = $owner->readiness( true )['reviewed_installation'];
+	same( 'published', $handoffObserved['checkpoint_state'], 'Read-only preflight sees published checkpoint' );
+	same( $handoff['capture_sha256'], $handoffObserved['capture_sha256'], 'Preflight binds actual capture' );
+	same( $handoff['schema_sha256'], $handoffObserved['schema_sha256'], 'Preflight binds actual schema' );
 	check( !GraphChangeJournal::matchesFence( $db, $production, time() ), 'Reviewed seal cannot authorize pilot' );
 	$commit();
 	$db->doAtomicSection( __METHOD__, static fn () =>
@@ -360,6 +364,8 @@ try {
 	same( 'checkpoint-written', $handoffPass()['status'], 'Ordinary maintenance repairs before handoff retry' );
 	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $reviewedContract ), 'Reviewed seal revoked explicitly' );
 	$commit();
+	same( 'unsealed', $owner->readiness( true )['reviewed_installation']['checkpoint_state'],
+		'Preflight recognizes revoked checkpoint without changing it' );
 	$owner->verifyInstalled();
 	// Exercise the v2 publication path against the same actual installation.
 	// The two observations below simulate a reviewed cache-only rotation;
