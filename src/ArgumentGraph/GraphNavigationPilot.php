@@ -2,6 +2,7 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
+use MediaWiki\Api\ApiParse;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
@@ -21,6 +22,40 @@ use Wikimedia\Rdbms\DBError;
  * never the experimental campaign's checkpoint hash.
  */
 final class GraphNavigationPilot {
+	private const CURRENT_API_REASON = 'wikidebates-current-api-parse';
+
+	/**
+	 * ApiParse has already validated its parameter mix and authorized
+	 * the saved page before this hook. Mark only whole current saved-page
+	 * reads; never trust a supplied text/revid or an oldid/preview.
+	 * The marker lives in the trusted ParserOptions render reason, not
+	 * a request parameter. Keep API responses uncacheable in transition,
+	 * including text parses containing a recent-debate portal.
+	 */
+	public static function onApiMakeParserOptions( $options, $title, $params, $module,
+		&$reset, &$suppressCache ): void {
+		if ( !GraphReadReview::enabled() ) {
+			return;
+		}
+		$module->getMain()->setCacheMode( 'private' );
+		$module->getMain()->setCacheMaxAge( 0 );
+		$suppressCache = true;
+		if ( !$module instanceof ApiParse || $options->getRenderReason() !== 'api-parse' ||
+			!$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+			( isset( $params['page'] ) === isset( $params['pageid'] ) ) ||
+			!empty( $params['preview'] ) || !empty( $params['sectionpreview'] ) ||
+			!empty( $params['pst'] ) || !empty( $params['onlypst'] ) ||
+			!empty( $params['parsoid'] ) ) {
+			return;
+		}
+		foreach ( [ 'oldid', 'text', 'revid', 'section', 'sectiontitle' ] as $parameter ) {
+			if ( isset( $params[$parameter] ) ) {
+				return;
+			}
+		}
+		$options->setRenderReason( self::CURRENT_API_REASON );
+	}
+
 	public static function read( Parser $parser, PPFrame $frame, string $title, string $language ): ?ParentNavigation {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		if ( GraphReadReview::enabled() ) {
@@ -55,22 +90,30 @@ final class GraphNavigationPilot {
 	private static function readCurrent( Parser $parser, PPFrame $frame, RequestContext $context,
 		string $title, string $language, string $contract, bool $reviewed ): ?ParentNavigation {
 		$page = $parser->getTitle();
+		$options = $parser->getOptions();
+		$api = $reviewed && $options->getRenderReason() === self::CURRENT_API_REASON;
 		if ( !$page || $page->getNamespace() !== NS_MAIN || $page->isExternal() ||
 			( !$reviewed && !GraphNavigationCache::pilotTitle( $page ) ) || $page->getPrefixedText() !== $title ||
-			$parser->getOutputType() !== Parser::OT_HTML || $parser->getOptions()->getRenderReason() !== 'page-view' ||
-			!$context->hasTitle() || !$context->getTitle()->equals( $page ) ) {
+			$parser->getOutputType() !== Parser::OT_HTML || $options->getIsPreview() ||
+			( !$api && $options->getRenderReason() !== 'page-view' ) ) {
 			return null;
 		}
-		$request = $context->getRequest();
-		if ( $request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ||
-			!$context->getUser()->isAnon() || $parser->getUserIdentity()->getId() !== 0 ) {
-			return null;
-		}
-		foreach ( [ 'oldid', 'diff', 'direction', 'section', 'veaction', 'printable' ] as $parameter ) {
-			if ( $request->getCheck( $parameter ) ) {
+		if ( !$api ) {
+			$request = $context->getRequest();
+			if ( !$context->hasTitle() || !$context->getTitle()->equals( $page ) ||
+				$request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ||
+				( !$reviewed && ( !$context->getUser()->isAnon() || $parser->getUserIdentity()->getId() !== 0 ) ) ) {
 				return null;
 			}
+			foreach ( [ 'oldid', 'diff', 'direction', 'section', 'veaction', 'printable' ] as $parameter ) {
+				if ( $request->getCheck( $parameter ) ) {
+					return null;
+				}
+			}
 		}
+		// Both reviewed paths deliberately expose only nodes readable
+		// by anonymous users, even to a registered editor. The primary
+		// observation below verifies the exact current revision.
 		// In the supported MW 1.43 legacy parser the Argument model must
 		// be expanded directly from the root page frame. Never serve a
 		// transcluded argument using the outer article's page identity.

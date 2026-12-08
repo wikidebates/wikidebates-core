@@ -3,12 +3,14 @@
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\Api\ApiBase;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use Wikimedia\ParamValidator\ParamValidator;
 
 class ApiReadingFragment extends ApiBase {
 	public function execute() {
 		$params = $this->extractRequestParams();
 		$this->getMain()->setCacheMode('private');
+		if (GraphReadReview::enabled()) { $this->getMain()->setCacheMaxAge(0); }
 		try { $result = FragmentService::read($this->getContext(), $params['page'], $params['useskin']); }
 		catch (\InvalidArgumentException $e) { $this->dieWithError('apierror-invalidtitle', 'invalidtitle'); }
 		unset($result['_expires']);

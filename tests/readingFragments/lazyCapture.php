@@ -94,6 +94,7 @@ namespace {
 
 	$root = cacheTestDirectory();
 	MediaWikiServices::$config = [
+		'WikidebatesNativeGraphReadReview' => false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $root,
 		'WikidebatesReadingCacheTTL' => 300, 'WikidebatesReadingCacheEpoch' => '1',
 		'CacheEpoch' => '20200101000000', 'Server' => 'https://wiki.test',
@@ -131,6 +132,12 @@ namespace {
 		same(1, FragmentExtractor::$calls, 'A cold capture extracts exactly once');
 		$hit = $store->read('Argument', $variant, $identity)['entry'];
 		same('canonical:first', $hit['body'], 'Cold capture publishes canonical content');
+		// In transition, even a malformed enabled descriptor must veto
+		// publication. The real default is false, not the mock's null.
+		MediaWikiServices::$config['WikidebatesNativeGraphReadReview'] = [];
+		$capture('closed graph', $snapshot['generation']);
+		same(1, FragmentExtractor::$calls, 'Reviewed transition refuses capture');
+		MediaWikiServices::$config['WikidebatesNativeGraphReadReview'] = false;
 		check(!isset($hit['metadata']['rawHtml']), 'Raw full HTML never enters metadata');
 
 		$capture('second', $snapshot['generation']);

@@ -468,3 +468,16 @@ revisions, logged-in views, current ApiParse/reading-mode contexts,
 permission-aware cache admission, upstream cache invalidation and
 ordinary delete/restore quarantine recovery still need end-to-end
 validation. No config, trigger, data or schedule changes are included.
+
+### Current saved-page request paths
+
+The general reviewed reader additionally admits ordinary registered-user
+page views and full saved-page ApiParse requests. ApiMakeParserOptions
+sets a private render-reason marker only after MediaWiki has authorized
+a current page/pageid request. Text/revid, oldid, previews, sections
+and Parsoid remain outside the reader. Both accepted paths still require
+the direct root Argument frame and exact current public revision; all
+ancestor identities and anonymous read permissions are checked as before.
+During the transition, ApiParse and the reading-fragment endpoint set
+private zero-age responses. No permanent parser, HTML or fragment cache
+admission is enabled by this change.

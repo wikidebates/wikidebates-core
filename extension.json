@@ -48,6 +48,7 @@
 		],
 		"AuthChangeFormFields": "MediaWiki\\Extension\\Wikidebates\\Hooks::onAuthChangeFormFields",
 		"OutputPageCheckLastModified": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onOutputPageCheckLastModified",
+		"ApiMakeParserOptions": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationPilot::onApiMakeParserOptions",
 		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
