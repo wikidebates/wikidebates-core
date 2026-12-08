@@ -1227,7 +1227,9 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
 		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
 		// Isolate layout from external site styles while checking native theme tokens.
+		// Simulate the legacy banner separator and a pro ancestor winning a site icon rule.
 		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-neutral:#404244; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.addStyleTag( { content: ':root { --wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro"); --wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con"); } .bandeau-en-tete { border-bottom: 3px solid red; } .wk-icon-argument::before { content: ""; position: absolute; background-image: var(--wd-arg-icon-pro); }' } );
 		await page.evaluate( ( { files, catalog } ) => {
 			const cache = {};
 			function load( name ) {
@@ -1258,6 +1260,8 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		await settle();
 		const progress = page.locator( '.wk-assessment-progress' );
 		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
+		assert.equal( await page.locator( '.wk-assessment-banner.bandeau-en-tete' ).count(), 0 );
+		assert.equal( await progress.evaluate( e => e.previousElementSibling.classList.contains( 'wk-assessment-banner' ) ), true );
 		const evaluation = page.locator( '.wk-assessment-evaluation' );
 		const advice = evaluation.locator( ':scope > .wk-assessment-advice.boite-info' );
 		assert.equal( await advice.isVisible(), true );
@@ -1279,9 +1283,15 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		assert.equal( after.height, before.height );
 		await page.getByRole( 'button', { name: catalog['wk-assessment-very'], exact: true } ).press( 'Enter' );
 		assert.equal( await progress.evaluate( e => e.value ), 1 );
+		const conTitle = page.locator( skin === 'minerva' ? '.wk-reading-full-title' : '.wk-reading-h1__title' );
+		assert.match( await conTitle.evaluate( e => getComputedStyle( e, '::before' ).backgroundImage ), /#con/ );
 		await page.getByRole( 'button', { name: catalog['wk-assessment-debatable'], exact: true } ).press( 'Enter' );
 		await page.getByRole( 'button', { name: catalog['wk-assessment-little'], exact: true } ).press( 'Enter' );
 		await page.waitForSelector( '.wk-assessment-share-label--outside' );
+		const conHeading = page.locator( '.wk-assessment-summary > h3.is-con' );
+		assert.match( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).backgroundImage ), /#con/ );
+		assert.equal( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).position ), 'static' );
+		assert.equal( await page.locator( '.wk-assessment-review-link' ).first().evaluate( e => getComputedStyle( e ).paddingInlineStart ), '0px' );
 		for ( const width of [ 320, 390 ] ) {
 			await page.setViewportSize( { width, height: 700 } );
 			for ( const colorScheme of [ 'light', 'dark' ] ) {

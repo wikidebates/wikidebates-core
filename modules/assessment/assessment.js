@@ -7,8 +7,9 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
     let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
     const revisions=new Map();
-    // Hosted undo is one private, in-memory action, not an answer history.
-    let undoChange=null,renderVersion=0,ignorePointerUntil=0;
+    // Navigation history stores only visited argument indices, never answers.
+    const navigationHistory=[];
+    let renderVersion=0,ignorePointerUntil=0;
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
     const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',event=>{if(!hosted||b.isConnected)fn(event);});return b;};
@@ -84,23 +85,6 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const progressBar=el('progress');
     progressBar.className='wk-assessment-progress';progressBar.max=data.arguments.length;
     progressBar.setAttribute('aria-label',m.progress);
-    const undo=hosted?button(m.undo,()=>{
-        const change=undoChange;
-        if(!change)return;
-        undoChange=null;
-        // A newly fetched revision can still invalidate this answer on render.
-        // Never restore another argument's answers or a full stale snapshot.
-        const revision=revisions.get(change.id);
-        if(revision!==change.revision)return;
-        state.clearArgument(change.id);
-        state.setFoundation(change.id,change.before.foundation);
-        if(needsImportance(change.before.foundation))state.setImportance(change.id,change.before.importance);
-        index=change.index;reviewing=change.reviewing;render(true);
-    }):null;
-    if(undo)undo.classList.add('cdx-button--weight-quiet');
-    function recordUndo(a,before){
-        undoChange={id:a.id,index,reviewing,before,revision:revisions.get(a.id)};
-    }
     function allowChoice(event){
         // A second rapid pointer click may otherwise hit the next step or
         // another argument after auto-advance. Keyboard/AT clicks (detail 0)
@@ -115,7 +99,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+        state.clear();revisions.clear();navigationHistory.length=0;revisionNotice.textContent='';reviewing=false;index=0;render(true);
     });
     if(hosted){
         reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
@@ -141,7 +125,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
                 revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+                navigationHistory.length=0;revisionNotice.textContent='';reviewing=false;index=0;render(true);
             }
         });
     }
@@ -151,12 +135,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             progressBar.value=state.progress();
             progressBar.setAttribute('aria-valuetext',progress.textContent);
             reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
-            undo.hidden=!undoChange;undo.disabled=!undoChange;
         }
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
     function setHostedHeading(label,side,focus){
         if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
+    }
+    function goTo(target){
+        if(target===index)return;
+        if(hosted)navigationHistory.push(index);
+        index=target;render(true);
     }
     function render(focus=false){
         const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
@@ -165,7 +153,11 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
-        if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';body.append(progressBar);}
+        if(hosted){
+            // The progress element replaces the legacy bandeau-en-tete CSS rule.
+            h.className='wk-assessment-banner searchaux wk-icon-before wk-icon-selfeval';
+            body.append(progressBar);
+        }
         if(hosted){
             setHostedHeading(a.label,a.side,focus);
             if(options.setSiblings)options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
@@ -173,7 +165,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                     if(!current())return;
                     const next=data.arguments.findIndex(arg=>arg.id===id&&arg.side===a.side);
                     if(next<0||next===index)return;
-                    index=next;render(true);
+                    goTo(next);
                 });
         }else body.append(el('h4',a.label));
         let loaded=!a.page;
@@ -215,8 +207,6 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }else fs.append(el('legend',m.foundation));
         const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,(v,event)=>{
             if(hosted&&(!loaded||!current()||!allowChoice(event)))return;
-            const before=state.read(a.id);
-            if(hosted&&before.foundation!==(v||null))recordUndo(a,before);
             state.setFoundation(a.id,v||null);
             foundation.setValue(state.read(a.id).foundation);
             importance.setValue(state.read(a.id).importance);
@@ -229,18 +219,26 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const importance=choice(hosted?m.step2:m.importance,importanceValues.map((v,i)=>[v,m[['none','little','some','important','very'][i]]]),
             s.importance,(v,event)=>{
                 if(hosted&&(!loaded||!current()||!needsImportance(state.read(a.id).foundation)||!allowChoice(event)))return;
-                const before=state.read(a.id),value=v===''?null:Number(v);
-                if(hosted&&before.importance!==value)recordUndo(a,before);
+                const value=v===''?null:Number(v);
                 state.setImportance(a.id,value);importance.setValue(state.read(a.id).importance);update();
                 if(hosted)advance();
             });
         fs.append(foundation.row,importance.row);body.append(fs);
-        const previous=button(m.previous,()=>{if(hosted&&!current())return;index--;render(true);});previous.disabled=index===0||reviewing;
-        // A direct jump can leave gaps. Hosted auto-advance follows the
-        // unanswered arguments, wrapping once, and never shows a partial result.
+        const previous=button(m.previous,()=>{
+            if(hosted){
+                if(!current()||!navigationHistory.length)return;
+                index=navigationHistory.pop();
+            }else index--;
+            render(true);
+        });
+        previous.disabled=reviewing||(hosted?!navigationHistory.length:index===0);
+        // Finish the current camp before moving to the other one, including
+        // gaps left by direct jumps and answers that are only partially filled.
         function nextUnanswered(){
-            let next=data.arguments.findIndex((arg,i)=>i>index&&!state.complete(arg.id));
-            if(next<0)next=data.arguments.findIndex((arg,i)=>i!==index&&!state.complete(arg.id));
+            const pending=(arg,i)=>i!==index&&!state.complete(arg.id);
+            let next=data.arguments.findIndex((arg,i)=>i>index&&arg.side===a.side&&pending(arg,i));
+            if(next<0)next=data.arguments.findIndex((arg,i)=>arg.side===a.side&&pending(arg,i));
+            if(next<0)next=data.arguments.findIndex((arg,i)=>pending(arg,i));
             return next;
         }
         function advance(){
@@ -249,7 +247,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(state.summary()){renderSummary();return;}
                 reviewing=false;
                 const target=nextUnanswered();
-                if(target>=0){index=target;render(true);}
+                if(target>=0)goTo(target);
                 return;
             }
             if(index===data.arguments.length-1){
@@ -261,7 +259,6 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted){
             previous.classList.add('cdx-button--weight-quiet');
             next.classList.add('cdx-button--weight-quiet');
-            actions.append(undo,reset);
         }
         function update(){
             const active=needsImportance(state.read(a.id).foundation);
@@ -273,7 +270,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             if(hosted){
                 previous.hidden=previous.disabled;
                 next.hidden=next.disabled;
-                actions.hidden=previous.hidden&&next.hidden&&undo.hidden&&reset.hidden;
+                actions.hidden=previous.hidden&&next.hidden;
                 // Reveal the final enabled controls only after inserting the
                 // argument, never while the loading placeholder is visible.
                 fs.hidden=!loaded;
@@ -286,11 +283,9 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const previous=revisions.get(a.id);
                 if(previous&&(previous.pageid!==meta.pageid||previous.revid!==meta.revid)){
                     state.clearArgument(a.id);
-                    if(undoChange?.id===a.id)undoChange=null;
                     foundation.setValue(null);importance.setValue(null);
                     revisionNotice.textContent=m.revised||'';
                 }
-                // Preserve identity for one-step undo when the revision is unchanged.
                 if(!previous||previous.pageid!==meta.pageid||previous.revid!==meta.revid)revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
                 loaded=true;update();
                 const nextArgument=data.arguments[hosted?nextUnanswered():index+1];
@@ -304,7 +299,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const result=state.summary();if(!result)return;
         const historical=hosted&&typeof m.history==='function';
         const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
-        ++renderVersion;view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
+        ++renderVersion;view='summary';reviewing=false;navigationHistory.length=0;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
         if(hosted){
             setHostedHeading(m.summary,null,focus);
@@ -354,7 +349,6 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(historical&&!oneSide){
             if(!result.percentages){
                 body.append(el('p',m.history('zero')));
-                body.append(el('p',m.noWeight));
             }else{
                 const pct=result.percentages;
                 const winner=pct.pro===pct.con?null:pct.pro>pct.con?'pro':'con';
@@ -362,7 +356,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(winner){
                     const lead=el('p',m.history('result',m[winner].toLowerCase(),score));
                     lead.className='wk-assessment-history-result';body.append(lead);
-                }else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
+                }
                 // Historical text uses strictly greater-than boundaries on
                 // the rounded shares, not a diagnosis of the participant.
                 const interpretation=score>90?['91']:score>80?['81',data.title]:
@@ -375,9 +369,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             }
         }else if(!result.percentages)body.append(el('p',m.noWeight));
         else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-        const rounding=el('p',m.rounding);
-        if(historical)rounding.className='wk-assessment-history-note';
-        body.append(rounding,el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
+        // Preserve the attested historical wording; descriptive exercises and
+        // one-sided debates retain their own explanatory messages.
+        if(!historical||oneSide)body.append(el('p',m.rounding));
+        body.append(el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
         if(hosted)body.append(emphasis('p',m.formula));
         const details=(row,i)=>{
             const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
@@ -388,7 +383,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
                 action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
                 if(historical){
-                    content.append(action,d.createTextNode(' : '));
+                    content.append(action,d.createTextNode('\u00a0: '));
                     const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
                         m.history('detail-foundation',m[row.foundation].toLowerCase()));
                     content.append(description);
@@ -406,7 +401,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 for(let n=0;n<row.weight;n++){
                     const mark=sideClass(el('span'),row.side);mark.classList.add('wk-assessment-point-mark','mw-no-invert');marks.append(mark);
                 }
-                score.append(marks,el('span',m.pointCount(row.weight)));
+                if(row.weight>0)score.append(marks);
+                score.append(el('span',m.pointCount(row.weight)));
                 li.append(content,score);
             }else li.textContent=data.arguments[i].label+' — '+description;
             return li;
@@ -423,8 +419,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
         }
         if(hosted){
-            actions.append(undo,reset);
-            actions.hidden=undo.hidden&&reset.hidden;
+            actions.append(reset);
+            actions.hidden=reset.hidden;
         }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }

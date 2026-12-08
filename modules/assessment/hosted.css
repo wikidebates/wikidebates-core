@@ -26,7 +26,7 @@
     appearance: none; overflow: hidden; border-radius: 2px;
     background: var(--background-color-neutral, #eaecf0);
     color: var(--color-subtle, #54595d); accent-color: currentColor;
-    margin-block: -.25em 1em;
+    margin-block: .25em 1em;
 }
 .wk-assessment-progress::-webkit-progress-bar { background: var(--background-color-neutral, #eaecf0); }
 .wk-assessment-progress::-webkit-progress-value { background: currentColor; }
@@ -44,7 +44,7 @@
 .wk-assessment-hosted .wde-assessment-actions[hidden],
 .wk-assessment-hosted .wde-assessment-actions > [hidden] { display: none !important; }
 .wk-assessment-hosted .wk-assessment-banner {
-    font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
+    font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em 0;
     --wd-icon-size: 24px; --wd-arg-icon-size: 24px;
     --wd-icon-width: 24px; --wd-icon-height: 24px;
     display: flex; align-items: center; gap: .5em;
@@ -57,9 +57,21 @@
 .wk-assessment-hosted:has(.wk-assessment-fragment[aria-busy="true"]) > .wde-assessment-actions {
     visibility: hidden;
 }
-.wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument {
+/* Use a real icon box, not the wiki's absolutely positioned list icon. */
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument {
     --wd-arg-icon-size: 19px;
-    padding-inline-start: calc(19px + .5em);
+    display: flex; align-items: center; gap: .5em; padding-inline-start: 0;
+}
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument::before {
+    position: static; flex: 0 0 19px; width: 19px; height: 19px; transform: none;
+}
+/* The site may infer the icon from an enclosing pro list. In this activity,
+   the explicit side of the current heading or detailed result wins. */
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-pro::before {
+    background-image: var(--wd-arg-icon-pro) !important;
+}
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-con::before {
+    background-image: var(--wd-arg-icon-con) !important;
 }
 /* Original evaluation heading spacing; no added container gap or divider. */
 .wk-assessment-hosted .wk-assessment-evaluation > .wk-assessment-evaluate { margin-block-start: 1.5em; }
@@ -97,9 +109,6 @@
 .wk-assessment-hosted .wk-assessment-history-result {
     font-size: 125%; font-weight: bold; padding-block-start: .5em; margin-block-end: 1em;
 }
-.wk-assessment-hosted .wk-assessment-history-note {
-    font-size: .9em; color: var(--color-subtle, #54595d);
-}
 .wk-assessment-hosted .wk-assessment-result { font-size: 125%; font-weight: bold; }
 .wk-assessment-hosted .wk-assessment-result::before { content: ''; display: inline-block; inline-size: .75em; block-size: .75em; margin-inline-end: .45em; border: 1px solid currentColor; border-radius: .15em; vertical-align: baseline; }
 .wk-assessment-hosted .wk-assessment-result--pro::before { background: #02a68f; }
@@ -117,6 +126,17 @@
     --wd-arg-icon-left: 0px; --wd-icon-left: 0px; --wd-icon-top: 0px;
     --wd-icon-transform: none;
 }
+.wk-assessment-hosted .wk-assessment-point-mark::before {
+    position: absolute; inset: 0; width: 100%; height: 100%; transform: none;
+}
 .wk-assessment-hosted .wk-assessment-point-mark.is-pro { color: #02a68f; }
 .wk-assessment-hosted .wk-assessment-point-mark.is-con { color: #d92343; }
-.wk-assessment-hosted .wk-assessment-review-link { justify-content: flex-start; text-align: start; }
+/* Detailed-result titles look like inline links, but remain native buttons
+   because the action opens a local review, not a different page. */
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link.cdx-button {
+    display: inline; padding: 0; border: 0; min-inline-size: 0; min-block-size: 0;
+    background: transparent; font: inherit; font-weight: 600; line-height: inherit;
+    text-align: start; vertical-align: baseline; white-space: normal;
+}
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link:hover { text-decoration: underline; }
+

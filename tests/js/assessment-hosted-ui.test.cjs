@@ -95,7 +95,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelectorAll('select').length,0);
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
-        assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
+        assert.ok(panel().querySelector('.wk-assessment-banner.wk-icon-selfeval:not(.bandeau-en-tete)'));
+        assert.ok(panel().querySelector('.wk-assessment-banner + progress.wk-assessment-progress'));
         assert.ok(heading().matches('.wk-icon-argument.is-pro'));
         assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
         assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
@@ -141,7 +142,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
         assert.ok(btn(player.next).hidden);
-        assert.ok(btn(player.reset).hidden);
+        assert.equal(btn(player.reset),undefined);
         assert.ok(block.textContent.includes('Original message'));
         assert.equal(root.querySelectorAll('.wk-debate-assessment-launch').length,1);
         assert.equal(block.querySelectorAll('a,.wk-assessment-start-placeholder,.wk-auto-id').length,0);
@@ -176,7 +177,7 @@ for(const skin of ['vector-2022','minerva']){
             assert.match(advice.textContent,/Their sum allows/);
         };
         checkAdvice();
-        assert.equal(btn(player.undo).hidden,true);
+        assert.equal(btn(player.undo),undefined);
         // Arrow navigation changes focus, not the answer.
         btn(player.unfounded).focus();
         btn(player.unfounded).dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
@@ -188,13 +189,11 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.important).dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
         assert.equal(heading().textContent,'Fixture A');
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'false');
-        assert.equal(btn(player.undo).hidden,false);
+        assert.equal(btn(player.undo),undefined);
         assert.equal(progress().value,0);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
-        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
-        assert.equal(btn(player.reset).hidden,false);
-        assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
-        assert.ok(!btn(player.reset).classList.contains('cdx-button--action-destructive'));
+        assert.equal(panel().querySelector('.wde-assessment-actions').hidden,true);
+        assert.equal(btn(player.reset),undefined);
         assert.ok(!btn(player.founded).classList.contains('cdx-button--weight-primary'));
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
@@ -221,23 +220,14 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelector('.wk-assessment-evaluation').hidden,false);
         assert.equal(requests.length,2);
         assert.equal(progress().value,1);
-        // Undo returns to the preceding argument and restores only the last
-        // change (the foundation is retained, the importance is not).
-        btn(player.undo).click();
-        await waitFor(()=>heading().textContent==='Fixture A'&&!btn(player.important).disabled);
-        assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
-        assert.equal(btn(player.important).getAttribute('aria-pressed'),'false');
-        assert.equal(progress().value,0);
-        assert.equal(btn(player.undo).hidden,true);
-        checkAdvice(); // Returning to the first argument never collapses the advice.
-        btn(player.important).click();
-        await waitFor(()=>heading().textContent==='Fixture B'&&!btn(player.unknown).disabled);
-        assert.equal(progress().value,1);
-        assert.equal(requests.length,2);
+        // Previous returns to the visited argument without deleting its choices.
+        assert.equal(btn(player.undo),undefined);
         btn(player.previous).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious A')&&!btn(player.founded).disabled);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
+        assert.equal(progress().value,1);
+        checkAdvice();
         if(skin==='vector-2022'){
             panel().querySelector('.wk-reading-panel').click();
             assert.ok(panel(),'Click inside must not close');
@@ -261,14 +251,7 @@ for(const skin of ['vector-2022','minerva']){
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
-        assert.equal(btn(player.undo).hidden,false);
-        // Undo also works after the final answer has opened the summary.
-        btn(player.undo).click();
-        await waitFor(()=>heading().textContent==='Fixture B'&&!btn(player.unknown).disabled);
-        assert.equal(btn(player.unknown).getAttribute('aria-pressed'),'false');
-        assert.equal(progress().value,1);
-        btn(player.unknown).click();
-        assert.ok(panel().querySelector('.wk-assessment-share'));
+        assert.equal(btn(player.undo),undefined);
         const summaryTitle=heading();
         assert.equal(summaryTitle.textContent,player.summary);
         assert.equal(D.getElementById('wk-reading-left').hidden,true);
@@ -289,6 +272,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel().querySelectorAll('.wk-assessment-point-mark.is-con').length,0);
         assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
         assert.ok(panel().querySelector('.wde-assessment-actions').contains(btn(player.reset)));
+        assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
+        assert.ok(!btn(player.reset).classList.contains('cdx-button--action-destructive'));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
         assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
         assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
@@ -308,6 +293,18 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,2);
+        assert.ok(Array.from(panel().querySelectorAll('.wk-assessment-detail-row')).every(row=>!row.querySelector('.wk-assessment-point-marks')),'No empty point icon groups at zero');
+        let confirmations=0;
+        window.confirm=()=>{confirmations++;return false;};
+        btn(player.reset).click();
+        assert.equal(heading().textContent,player.summary);
+        window.confirm=()=>{confirmations++;return true;};
+        btn(player.reset).click();
+        await waitFor(()=>heading().textContent==='Fixture A'&&!btn(player.unknown).disabled);
+        assert.equal(confirmations,2);
+        assert.equal(progress().value,0);
+        assert.equal(btn(player.reset),undefined);
+        assert.equal(btn(player.founded).getAttribute('aria-pressed'),'false');
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
         assert.equal(D.querySelectorAll('#wk-reading-mode').length,1);
         assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
@@ -396,16 +393,21 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     await ready('Fixture B');
     assert.equal(panel().querySelector('.wk-reading-error'),null);
     btn(player.unknown).click();
-    await ready('Fixture C');
+    await ready('Fixture A');
+    assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,1);
+    // Previous is actual navigation history: the jump back to A came from B.
+    btn(player.previous).click();await ready('Fixture B');
+    assert.equal(btn(player.unknown).getAttribute('aria-pressed'),'true');
+    btn(player.next).click();await ready('Fixture A');
+    btn(player.important).click();await ready('Fixture C');
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
     assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
     choose('Fixture D').click();await ready('Fixture D');
-    btn(player.unknown).click();await ready('Fixture A');
-    assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
-    assert.equal(panel().querySelector('.wk-assessment-progress').value,2);
+    btn(player.unknown).click();await ready('Fixture C');
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,3);
     assert.equal(panel().querySelector('.wk-assessment-share'),null);
-    btn(player.important).click();await ready('Fixture C');
     btn(player.unknown).click();
     assert.equal(heading(),player.summary);
     assert.equal(D.getElementById('wk-reading-left').hidden,true);
@@ -465,7 +467,7 @@ test('hosted historical result uses the original strict thresholds, neutral ties
         if(expected==='zero'){
             assert.equal(result,null);assert.equal(analysis,undefined);
             assert.ok(summary.textContent.includes(m.history('zero')));
-            assert.ok(summary.textContent.includes(m.noWeight));
+            assert.ok(!summary.textContent.includes(m.noWeight));
             assert.equal(summary.querySelector('.wk-assessment-share'),null);
             assert.ok(summary.textContent.includes("vous n'avez pas d'opinion sur cet argument."));
         }else if(oneSide){
@@ -476,13 +478,13 @@ test('hosted historical result uses the original strict thresholds, neutral ties
             const score=Math.round(Math.max(pro,con)/(pro+con)*100);
             if(expected==='tie'){
                 assert.equal(result,null);
-                assert.equal(summary.textContent.includes(m.tie),pro===con);
+                assert.ok(!summary.textContent.includes(m.tie));
             }else assert.equal(result.textContent,m.history('result',leading,score));
             const arg=expected==='81'?data.title:expected==='61'?(leading==='pour'?'contre':'pour'):leading;
             assert.equal(analysis.textContent,m.history('analysis')+' '+m.history('analysis-'+expected,arg));
             assert.ok(summary.querySelector('.wk-assessment-share'));
         }
-        assert.ok(summary.textContent.includes(m.rounding));
+        assert.equal(summary.textContent.includes(m.rounding),oneSide);
         assert.ok(summary.querySelector('.wk-assessment-detail-row strong'));
         assert.ok(!summary.textContent.includes("'''"));
         assert.equal(summary.querySelectorAll('.wk-assessment-review-link').length,args.length);
