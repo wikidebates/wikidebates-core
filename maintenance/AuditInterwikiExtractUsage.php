@@ -11,7 +11,7 @@ require_once dirname( __DIR__ ) . '/src/InterwikiExtractUsageAudit.php';
 class AuditInterwikiExtractUsage extends Maintenance {
 	public function __construct() {
 		parent::__construct();
-		$this->addDescription( 'Read-only inventory of current InterwikiExtracts and legacy hover-template references in all namespaces and slots.' );
+		$this->addDescription( 'Read-only inventory of InterwikiExtracts and obsolete Wikipedia banner/hover references, including stored template links.' );
 		$this->addOption( 'batch-size', 'Pages per primary database batch (1-1000; default 200)', false, true );
 	}
 
@@ -37,6 +37,7 @@ class AuditInterwikiExtractUsage extends Maintenance {
 		] );
 		$summary = InterwikiExtractUsageAudit::scan( $db, $services->getRevisionLookup(),
 			$archives, $nonincludable, $emit, $batch );
+		$summary['stored_template_dependencies'] = InterwikiExtractUsageAudit::templateDependencies( $db, $emit );
 		$emit( $summary );
 		if ( !$summary['full_current_scan'] ) {
 			$this->fatalError( 'Incomplete or changing inventory; do not remove the extension.' );

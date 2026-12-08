@@ -22,6 +22,7 @@ final class InterwikiExtractUsageAudit {
 		$patterns = [
 			'interwiki_extract' => '~(?:interwiki[ _]*extracts?|extrait[ _]*interwiki|extracto[ _]*interwiki|ИзвозМеђувикија|ИзвозИнтервикија|IzvozMeđuvikija|IzvozIntervikija)~iu',
 			'legacy_hover_template' => '~(?:survol[ _]+de[ _]+lien[ _]+wikip[eé]dia|wikipedia[ _]+link[ _]+hover)~iu',
+			'legacy_wikipedia_banner' => '~see[ _\p{Z}\t]+also[ _\p{Z}\t]+wikipedia~iu',
 			'dynamic_parser_name' => '~\{\{\s*(?:(?:safe)?subst\s*:\s*)?#\s*(?:[\p{L}_-]+\s*)?\{\{~iu'
 		];
 		$signals = [];
@@ -111,6 +112,37 @@ final class InterwikiExtractUsageAudit {
 			$summary['errors'] === 0 && $summary['unreadable'] === 0;
 		$summary['requires_manual_review'] = true;
 		return $summary;
+	}
+
+	/**
+	 * Stored template dependencies complement source scanning (including names
+	 * assembled dynamically). Links can lag deferred refreshes: review rather
+	 * than treating their presence/absence as a transclusion proof.
+	 */
+	public static function templateDependencies( IReadableDatabase $db, callable $emit ): int {
+		$count = 0;
+		$rows = $db->newSelectQueryBuilder()
+			->select( [ 'page_id', 'page_latest', 'page_namespace', 'page_title', 'lt_title' ] )
+			->from( 'templatelinks' )
+			->join( 'linktarget', null, 'lt_id = tl_target_id' )
+			->join( 'page', null, 'page_id = tl_from' )
+			->where( [
+				'lt_namespace' => NS_TEMPLATE,
+				'lt_title' => [ 'See_also_Wikipedia', 'Wikipedia_link_hover', 'Survol_de_lien_Wikipédia' ]
+			] )->orderBy( [ 'page_id', 'lt_title' ] )->caller( __METHOD__ )->fetchResultSet();
+		foreach ( $rows as $row ) {
+			$namespace = (int)$row->page_namespace;
+			$emit( [
+				'type' => 'stored_template_dependency',
+				'page_id' => (int)$row->page_id,
+				'revision_id' => (int)$row->page_latest,
+				'namespace' => $namespace,
+				'title' => Title::makeTitle( $namespace, $row->page_title )->getPrefixedText(),
+				'target' => Title::makeTitle( NS_TEMPLATE, $row->lt_title )->getPrefixedText()
+			] );
+			$count++;
+		}
+		return $count;
 	}
 
 	private static function walkPages( IReadableDatabase $db, int $batch, callable $visit ): string {
