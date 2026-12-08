@@ -245,6 +245,14 @@ function wkBindCopyTitleFromPfTokens() {
 		if ( state.marker && !state.marker.isConnected ) state.marker = null;
 		var enabled = isActive && state.automatic && !state.editingBlank && state.target !== '' &&
 			wkArgumentPageValue( state.page ) === state.target && state.label.value === state.defaultTitle;
+		// Only expose a derived value after title resolution. The summary
+		// adapter checks the exact value again; explicit labels remain part
+		// of the comparison. This marker is advisory, never a save authority.
+		if ( enabled && ( state.resolution === 'direct' || state.resolution === 'redirect' ) ) {
+			state.label.setAttribute( 'data-pf-summary-derived', state.label.value );
+		} else {
+			state.label.removeAttribute( 'data-pf-summary-derived' );
+		}
 		if ( !enabled ) {
 			if ( state.marker ) state.marker.remove();
 			state.marker = null;
@@ -454,6 +462,22 @@ function wkInitEditSummaries() {
 
 	ensureSummaryTextarea();
 	wkBindCopyTitleFromPfTokens();
+
+	// The versioned configuration is present before PageForms captures its
+	// initial state. Do not initialize the legacy event-based generator for
+	// such forms, even if its controller has not bound yet or fails to bind.
+	// Keep title synchronization and quick-comment buttons independent.
+	var netConfig = mw.config.get( 'wgPageFormsNetSummary' );
+	if ( netConfig && Array.isArray( netConfig.rules ) && netConfig.rules.length ) {
+		$D.off( 'click.wkResumeOps' ).on( 'click.wkResumeOps', '.resume-modifications', function () {
+			var text = ( $( this ).text() || '' ).trim();
+			if ( !text ) return;
+			if ( !mw.pageFormsSummary || !mw.pageFormsSummary.appendManual( $( '#pfForm' ), text ) ) {
+				fillEditSummary( text );
+			}
+		} );
+		return;
+	}
 
 	/*	Préfix section : comme Vector/Minerva */
 	( function () {
