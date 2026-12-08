@@ -17,6 +17,7 @@ class Hooks {
 		$out->addJsConfigVars( 'wgWikidebatesWikiNames', MessageCatalog::siteNames(
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
 		) );
+		EditSummaryRules::configure( $out );
 		Seo\Metadata::beforePageDisplay( $out );
 		if ( $out->getTitle()?->isSpecial( 'Movepage' ) ) {
 			$out->addModules( 'ext.wikidebates.moveTitle' );
@@ -27,9 +28,7 @@ class Hooks {
 			// Enrich the complete article/form HTML once, before the skin and
 			// the shared reading-file capture. Cached parser HTML is accepted.
 			$html = $out->getHTML();
-			// Only skins explicitly opting into the final-template adapter need
-			// request-local header controls. Existing skins and cached fragments
-			// retain their original presentation and JS fallback.
+			// Capture request-local controls in the same output-only pass.
 			$headerControls = NativeHeaderControls::supports( $out, $skin ) ? [] : null;
 			$enhanced = StaticTooltipMarkup::enhance( $html,
 				MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $headerControls,

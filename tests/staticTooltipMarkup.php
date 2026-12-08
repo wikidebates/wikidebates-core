@@ -58,7 +58,7 @@ $headerSource = '<div class="mw-parser-output"><h2 class="section-modifiable">Pr
 $controls = [];
 $headerEnhanced = StaticTooltipMarkup::enhance($headerSource, 'en', $controls);
 same(StaticTooltipMarkup::enhance($headerSource, 'en'), $headerEnhanced, 'Opt-in snapshot does not change ordinary output bytes');
-same(array_keys(NativeHeaderControls::IDS), array_keys($controls), 'Only three first-stage header markers are captured');
+same(['bouton-renommer','bouton-modifier-sujet','bouton-modifier-categories'], array_keys($controls), 'Unlabelled legacy language source is not captured');
 foreach ($controls as $control) {
 	same(1, substr_count($headerEnhanced, $control['source']), 'Exact source range after native title enhancement');
 }
@@ -132,3 +132,54 @@ same($mobileEnhanced, StaticTooltipMarkup::enhance($mobileEnhanced, 'en', $mobil
 check(!str_contains(StaticTooltipMarkup::enhance($mobileSection, 'en'), 'wk-native-section-editor'),
 	'Vector and reader fragment markup stay independent');
 echo "OK: native Minerva H2 edit link independent of toggle, preserved anchor and section\n";
+
+
+// Second stage: explicit menu destinations and native, localized form action.
+$menuSource = '<span id="bouton-modifier-interlangue" style="display: none;" data-wk-tooltip="Edit languages">' .
+	'<a href="/wiki/Special:FormEdit/Debate_interlanguage/T">Edit</a></span>';
+$menuControls = [];
+$menuHtml = StaticTooltipMarkup::enhance($menuSource, 'en', $menuControls);
+same(1, count($menuControls), 'Capture the original native language link');
+$vectorMenu = ['html-body-content' => $menuHtml,
+	'data-lang-dropdown' => ['wk-native-language-slot' => true]];
+$vectorPlaced = NativeHeaderControls::place($vectorMenu, $menuControls, 'vector-2022');
+check(str_contains($vectorPlaced['data-lang-dropdown']['html-wk-language-editor'], 'id="modifier-langues-lien"'),
+	'Vector uses explicit language menu slot');
+check(str_contains($vectorPlaced['data-lang-dropdown']['html-wk-language-editor'], 'title="Edit languages"'),
+	'Language menu preserves title');
+same('', $vectorPlaced['html-body-content'], 'Remove source only after destination exists');
+$minervaMenu = ['html-body-content' => $menuHtml, 'wk-native-menu-stage' => true,
+	'data-minerva-page-actions' => ['overflowMenu' => ['listID' => 'p-tb', 'items' => []]]];
+$minervaPlaced = NativeHeaderControls::place($minervaMenu, $menuControls, 'minerva', true);
+same('wk-interlanguage-edit', $minervaPlaced['data-minerva-page-actions']['overflowMenu']['items'][0]['name'],
+	'Minerva uses its native menu components');
+same('', $minervaPlaced['html-body-content'], 'Minerva source removed once');
+same($minervaMenu, NativeHeaderControls::place($minervaMenu, $menuControls, 'minerva', false),
+	'Never add authenticated menu item to anonymous output');
+same($menuHtml, NativeHeaderControls::place(['html-body-content' => $menuHtml], $menuControls, 'vector-2022')['html-body-content'],
+	'Missing dropdown keeps old source');
+same('Débat', NativeHeaderControls::fullEditForm('debate', 'fr'), 'French full debate form');
+same('Debate', NativeHeaderControls::fullEditForm('debate', 'en'), 'English full debate form');
+same('Argument', NativeHeaderControls::fullEditForm('argument', 'en'), 'English argument form');
+same('Argument', NativeHeaderControls::fullEditForm('argument', 'fr'), 'French argument form');
+$actionData = ['data-minerva-page-actions' => ['toolbar' => [
+	['name' => 'page-actions-edit', 'components' => [[
+		'classes' => 'edit-page menu__item--page-actions-edit',
+		'array-attributes' => [['key'=>'id','value'=>'ca-edit'], ['key'=>'href','value'=>'/wiki/T?action=edit'],
+			['key'=>'data-mw','value'=>'interface']],
+	]]],
+	['name' => 'page-actions-viewsource', 'components' => [['array-attributes' =>
+		[['key'=>'id','value'=>'ca-viewsource'], ['key'=>'href','value'=>'/wiki/T?action=edit']]]]],
+], 'overflowMenu' => ['items' => [
+	['name'=>'page-actions-overflow-editfull','components'=>[['data-icon'=>['icon'=>'edit'],'array-attributes'=>[['key'=>'href','value'=>'/wiki/T?action=edit&section=all']]]]],
+]]]];
+$actionPlaced = NativeHeaderControls::placeMinervaEdit($actionData, '/wiki/Special:FormEdit/Debate/T', true);
+$actionMenu = $actionPlaced['data-minerva-page-actions'];
+$actionAttrs = array_column($actionMenu['toolbar'][0]['components'][0]['array-attributes'], 'value', 'key');
+same('wk-ca-form-edit', $actionAttrs['id'], 'Form pencil is independent of MobileFrontend editor interception');
+same('/wiki/Special:FormEdit/Debate/T', $actionAttrs['href'], 'Exact full form route');
+same($actionData['data-minerva-page-actions']['toolbar'][1], $actionMenu['toolbar'][1], 'View-source action never replaced');
+same('wikicode', $actionMenu['overflowMenu']['items'][0]['components'][0]['data-icon']['icon'], 'Wikicode overflow icon');
+same($actionData['data-minerva-page-actions']['overflowMenu']['items'][0]['components'][0]['array-attributes'],
+	$actionMenu['overflowMenu']['items'][0]['components'][0]['array-attributes'], 'Wikicode destination unchanged');
+echo "OK: native language menu slots and independent full-form action, permission and fallback contract\n";

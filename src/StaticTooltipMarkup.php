@@ -180,7 +180,7 @@ final class StaticTooltipMarkup {
 				$boundary = $start;
 			}
 			if ($headerControls !== null && $headerCandidates !== []) {
-				$headerControls = NativeHeaderControls::capture($html, $nodes, $headerCandidates, $edits, $changes);
+				$headerControls = NativeHeaderControls::capture($html, $nodes, $headerCandidates, $edits, $changes, $language);
 			}
 			if ($parts === []) { return $html; }
 			$parts[] = substr($html, 0, $boundary);

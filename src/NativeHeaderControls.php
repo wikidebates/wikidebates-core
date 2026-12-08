@@ -2,7 +2,11 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
+use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Registration\ExtensionRegistry;
+use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Output\OutputPage;
 use Skin;
 
@@ -18,6 +22,7 @@ final class NativeHeaderControls {
 		'bouton-renommer' => true,
 		'bouton-modifier-sujet' => true,
 		'bouton-modifier-categories' => true,
+		'bouton-modifier-interlangue' => true,
 	];
 
 	public static function supports(OutputPage $out, Skin $skin): bool {
@@ -44,7 +49,7 @@ final class NativeHeaderControls {
 	 * StaticTooltipMarkup. Ambiguous/malformed/non-native markers fail closed.
 	 * @internal
 	 */
-	public static function capture(string $html, array $nodes, array $candidates, array $edits, array $changes): array {
+	public static function capture(string $html, array $nodes, array $candidates, array $edits, array $changes, string $language = 'en'): array {
 		$result = [];
 		foreach ($candidates as $id => $i) {
 			if (!isset(self::IDS[$id]) || $i === null) { continue; }
@@ -93,6 +98,41 @@ final class NativeHeaderControls {
 			$end = substr($html, $n['endStart'], $n['end'] - $n['endStart']);
 			if (!str_starts_with($source, $open) || !str_ends_with($source, $end)) { continue; }
 			$inner = substr($source, strlen($open), strlen($source) - strlen($open) - strlen($end));
+			if ($id === 'bouton-modifier-interlangue') {
+				// Preserve the exact existing form URL and its accessible title.
+				// Both skins consume this same request-local, validated anchor.
+				$text = trim(html_entity_decode(strip_tags(substr($html, $a['openEnd'],
+					$a['endStart'] - $a['openEnd'])), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+				$text = trim(str_replace("\u{00a0}", ' ', $text));
+				$vectorAnchor = $anchor;
+				$vectorAnchor['id'] = 'modifier-langues-lien';
+				$vectorAnchor['class'] = trim(($anchor['class'] ?? '') . ' interlanguage-edit-link wk-icon-before wk-icon-edit');
+				$vectorAnchor['rel'] = 'nofollow';
+				$vectorAnchor['aria-label'] = $anchor['title'];
+				$result[$id] = [
+					'source' => $source,
+					'vector' => Html::rawElement('div', ['class' => 'modifier-langues'],
+						Html::element('a', $vectorAnchor, $text !== '' ? $text :
+							MessageCatalog::plainMessage('wk-edit', $language, 'Edit'))),
+					'minerva' => [
+						'name' => 'wk-interlanguage-edit',
+						'components' => [[
+							'tag-name' => 'a',
+							'label' => MessageCatalog::plainMessage('wk-interlanguage-label', $language, 'Languages'),
+							'classes' => 'menu__item--page-actions-overflow-wk-interlanguage-edit',
+							'data-icon' => ['icon' => 'language'],
+							'array-attributes' => [
+								['key' => 'id', 'value' => 'modifier-langues-lien'],
+								['key' => 'href', 'value' => $href],
+								['key' => 'title', 'value' => $anchor['title']],
+								['key' => 'aria-label', 'value' => $anchor['title']],
+								['key' => 'data-tooltip', 'value' => $anchor['title']],
+							],
+						]],
+					],
+				];
+				continue;
+			}
 			$vectorInner = $inner;
 			$mobileInner = $inner;
 			if ($id === 'bouton-renommer') {
@@ -189,11 +229,32 @@ final class NativeHeaderControls {
 	/** Called by opted-in skins after their normal template data is complete. */
 	public static function apply(array $data, OutputPage $out, string $skin): array {
 		$controls = $out->getProperty(self::PROPERTY);
-		return is_array($controls) ? self::place($data, $controls, $skin) : $data;
+		$registered = $out->getUser()->isRegistered();
+		if (is_array($controls)) {
+			$data = self::place($data, $controls, $skin, $registered);
+		}
+		if ($skin !== 'minerva' || empty($data['wk-native-menu-stage']) || !$registered ||
+			!$out->isArticle() || $out->getContext()->getActionName() !== 'view' ||
+			$out->getRequest()->getRawVal('diff') ||
+			!ExtensionRegistry::getInstance()->isLoaded('PageForms Wikidebates')) {
+			return $data;
+		}
+		$title = $out->getTitle();
+		if ($title === null) { return $data; }
+		$metadata = $out->getProperty(Seo\Metadata::DATA_KEY);
+		$kind = $title->inNamespace(NS_USER) ? 'user' :
+			($title->inNamespace(NS_MAIN) && is_array($metadata) ? ($metadata['wd_kind'] ?? '') : '');
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		$form = self::fullEditForm($kind, $language);
+		if ($form === null) { return $data; }
+		// Native PageForms title/alias generation, not a French substring
+		// replacement. No form existence query or content read.
+		$url = SpecialPage::getTitleFor('FormEdit', $form . '/' . $title->getPrefixedDBkey())->getLocalURL();
+		return self::placeMinervaEdit($data, $url, $kind !== 'user');
 	}
 
 	/** @internal Pure placement in the final, already generated template fields. */
-	public static function place(array $data, array $controls, string $skin): array {
+	public static function place(array $data, array $controls, string $skin, bool $registered = false): array {
 		$mode = match ($skin) {
 			'minerva' => 'minerva',
 			'vector', 'vector-2022' => 'vector',
@@ -207,6 +268,25 @@ final class NativeHeaderControls {
 			if (!is_array($control) || empty($control['source']) || empty($control[$mode]) ||
 				substr_count($body, $control['source']) !== 1) { continue; }
 			$markup = $control[$mode];
+			if ($id === 'bouton-modifier-interlangue') {
+				if ($mode === 'vector') {
+					$dropdown = $data['data-lang-dropdown'] ?? null;
+					// The modern skin explicitly declares a single rendered
+					// template slot. Never consume a source for an absent menu.
+					if (!is_array($dropdown) || empty($dropdown['wk-native-language-slot']) ||
+						!empty($dropdown['html-wk-language-editor'])) { continue; }
+					$data['data-lang-dropdown']['html-wk-language-editor'] = $markup;
+				} else {
+					$menu = $data['data-minerva-page-actions']['overflowMenu'] ?? null;
+					if (!$registered || empty($data['wk-native-menu-stage']) ||
+						!is_array($menu) || ($menu['listID'] ?? '') !== 'p-tb' ||
+						!is_array($menu['items'] ?? null)) { continue; }
+					if (in_array('wk-interlanguage-edit', array_column($menu['items'], 'name'), true)) { continue; }
+					$data['data-minerva-page-actions']['overflowMenu']['items'][] = $markup;
+				}
+				$remove[$control['source']] = '';
+				continue;
+			}
 			$key = match ($id) {
 				'bouton-renommer' => 'html-title-heading',
 				'bouton-modifier-sujet' => $mode === 'minerva' ? 'html-minerva-tagline' : 'html-subtitle',
@@ -241,6 +321,57 @@ final class NativeHeaderControls {
 		}
 		// Commit source removals only after a real destination was found.
 		if ($remove !== []) { $data['html-body-content'] = strtr($body, $remove); }
+		return $data;
+	}
+	/** Full form names checked against the FR/EN technical form schema fixture. */
+	public static function fullEditForm(string $kind, string $language): ?string {
+		return match ($kind) {
+			'debate' => $language === 'fr' ? 'Débat' : 'Debate',
+			'argument' => 'Argument',
+			'user' => MessageCatalog::siteNames($language, ['wk-form-user-page'])['wk-form-user-page'] ?? null,
+			default => null,
+		};
+	}
+
+	/** @internal Preserve only the edit action that Minerva actually offered. */
+	public static function placeMinervaEdit(array $data, string $url, bool $article): array {
+		$menu = $data['data-minerva-page-actions'] ?? null;
+		if (!is_array($menu) || !is_array($menu['toolbar'] ?? null)) { return $data; }
+		foreach ($menu['toolbar'] as &$item) {
+			if (($item['name'] ?? '') !== 'page-actions-edit' || !is_array($item['components'] ?? null)) { continue; }
+			foreach ($item['components'] as &$component) {
+				if (!is_array($component['array-attributes'] ?? null)) { continue; }
+				$attributes = array_column($component['array-attributes'], 'value', 'key');
+				if (($attributes['id'] ?? '') !== 'ca-edit' || empty($attributes['href'])) { continue; }
+				// MobileFrontend binds #ca-edit and appends section=0.
+				// Use a dedicated ID, keeping the native toolbar/icon/layout,
+				// but letting this real form URL navigate like any other link.
+				$attributes['id'] = 'wk-ca-form-edit';
+				$attributes['href'] = $url;
+				unset($attributes['data-mw']);
+				$attributes['data-wk-native-edit'] = '1';
+				$component['array-attributes'] = [];
+				foreach ($attributes as $key => $value) {
+					$component['array-attributes'][] = ['key' => $key, 'value' => $value];
+				}
+				$component['classes'] = trim(preg_replace('/(?:^|\s)edit-page(?=\s|$)/', '', $component['classes'] ?? ''));
+			}
+			unset($component);
+		}
+		unset($item);
+		if ($article && is_array($menu['overflowMenu']['items'] ?? null)) {
+			foreach ($menu['overflowMenu']['items'] as &$item) {
+				if (($item['name'] ?? '') !== 'page-actions-overflow-editfull') { continue; }
+				foreach ($item['components'] as &$component) {
+					if (($component['data-icon']['icon'] ?? '') === 'edit') {
+						$component['data-icon']['icon'] = 'wikicode';
+					}
+				}
+				unset($component);
+			}
+			unset($item);
+		}
+		$data['data-minerva-page-actions'] = $menu;
 		return $data;
 	}
 }

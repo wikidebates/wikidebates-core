@@ -76,3 +76,23 @@ test( 'interlang updates retain other summaries, support additions, and remove c
 	assert.doesNotMatch( summary.val(), /interlanguage-page-add/ );
 	assert.match( summary.val(), /New subject/ );
 } );
+
+test( 'configured net summaries never register the legacy event generator', async ( t ) => {
+	const env = await environment( '<form id="pfForm"><textarea name="wpSummary">Manual note</textarea>' +
+		'<input class="zone-sujet-debat" value="Original subject"><button type="button" class="resume-modifications">Correction</button></form>',
+		{ wgPageFormsNetSummary: { rules: [ { id: 'topic' } ] } } );
+	t.after( env.close );
+	env.window.Wikidebates.wkIsFormEdit = () => true;
+	env.window.Wikidebates.wkMsg = ( key, value ) => key + ':' + value;
+	const manual = [];
+	env.window.mw.pageFormsSummary = {
+		appendManual: ( $form, text ) => { manual.push( [ $form[ 0 ].id, text ] ); return true; }
+	};
+	env.run( 'modules/features/editForm.js' );
+	await tick();
+	env.$( '.zone-sujet-debat' ).val( 'New subject' ).trigger( 'input' ).trigger( 'change' ).trigger( 'blur' );
+	await tick();
+	assert.equal( env.$( '[name=wpSummary]' ).val(), 'Manual note' );
+	env.$( '.resume-modifications' ).trigger( 'click' );
+	assert.deepEqual( manual, [ [ 'pfForm', 'Correction' ] ] );
+} );

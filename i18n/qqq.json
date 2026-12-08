@@ -623,5 +623,20 @@
 	"wk-assessment-hosted-history-detail-foundation": "Historical hosted self-assessment wording from French template revision 235534. $1: translated foundation adjective, lower case; triple apostrophes mark emphasis.",
 	"wk-assessment-hosted-history-detail-unknown": "Historical hosted self-assessment wording from French template revision 235534. Triple apostrophes mark emphasis.",
 	"wk-assessment-hosted-history-detail-importance": "Historical hosted self-assessment wording from French template revision 235534. $1: translated importance adjective, lower case; triple apostrophes mark emphasis.",
-	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan."
+	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan.",
+	"wk-summary-net-field-modify": "Automatic edit summary for field modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-keywords-add-many": "Automatic edit summary for keywords add many. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-keywords-remove-many": "Automatic edit summary for keywords remove many. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-section-add": "Automatic edit summary for section add. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-section-remove": "Automatic edit summary for section remove. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-banner-add": "Automatic edit summary for banner add. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-banner-remove": "Automatic edit summary for banner remove. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-argument-modify": "Automatic edit summary for argument modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-arguments-add-many": "Automatic edit summary for arguments add many. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-arguments-remove-many": "Automatic edit summary for arguments remove many. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-subsection-modify": "Automatic edit summary for subsection modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-quote-modify": "Automatic edit summary for quote modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-reference-remove": "Automatic edit summary for reference remove. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-reference-modify": "Automatic edit summary for reference modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-interlanguage-modify": "Automatic edit summary for interlanguage modify. $1, if used, is the configured field or item label, or a list of item labels."
 }

@@ -1066,3 +1066,40 @@ same( 'model-contract-changed', $changed['status'], 'Model identity changed duri
 $save( $template, str_replace( 'justifications={{{justifications|}}}', 'justifications={{{other|}}}', $argumentModel ) );
 same( 'unavailable-models', $runLiteral()['status'], 'Different current relation forwarding blocks literal audit' );
 echo "OK: $language {$db->getType()} stored evidence audit, corruption, stale dependencies and targets, terminal kinds, source gaps, expiry, journal stability, actual redirect path, literal model witness and complete fresh projection comparison\n";
+
+// A real public argument with an unsupported suffix still projects through
+// MediaWiki, but cannot be independently witnessed by the literal decoder.
+// Refuse the prepared write even when the ordinary issue map is empty.
+$save( $template, $argumentModel );
+$suffix = Title::newFromText( 'WD stored audit unwitnessed suffix' );
+$suffixRevision = $save( $suffix, '{{' . $config['argumentTemplate'] . "}}\nSee also [[WD stored audit child]]." );
+$suffixId = $suffixRevision->getPageId();
+$suffixPrepared = GraphStore::preparePage( $suffixId, false, true, true );
+check( $suffixPrepared['candidate'] instanceof GraphCandidate, 'Unsupported suffix still has native projection' );
+same( 'agrees', $suffixPrepared['template_evidence']['status'], 'Suffix has independent template evidence' );
+$commit();
+$refused = false;
+try {
+	$db->doAtomicSection( __METHOD__, static function () use ( $suffixPrepared, $language ): void {
+		same( 'staged', GraphStore::applyPrepared( $suffixPrepared ), 'Suffix candidate staged before verification' );
+		GraphStoredAudit::verifyPrepared( [ $suffixPrepared ], $language );
+	}, IDatabase::ATOMIC_CANCELABLE );
+} catch ( RuntimeException $e ) {
+	$prefix = 'Prepared refresh comparison failed for sources ' . $suffixId . ': ';
+	check( str_starts_with( $e->getMessage(), $prefix ), 'Refusal identifies prepared source' );
+	$diagnostic = json_decode( substr( $e->getMessage(), strlen( $prefix ) ), true, 512, JSON_THROW_ON_ERROR );
+	same( 'observations-match', $diagnostic['status'], 'Ordinary checks agreed before literal refusal' );
+	same( [], $diagnostic['issues'], 'No ordinary discrepancy for unsupported suffix' );
+	same( 1, $diagnostic['fresh_matching_sources'], 'Native projection agreement is reported' );
+	same( 1, $diagnostic['template_witnessed_sources'], 'Traced template agreement is reported' );
+	same( [ 'argument' => 1 ], $diagnostic['literal_unwitnessed_by_kind'],
+		'Positive literal witness failure is explicit' );
+	$refused = true;
+}
+check( $refused, 'Unsupported suffix must not authorize verified refresh' );
+$commit();
+same( false, $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+	->where( [ 'wagp_page' => $suffixId ] )->caller( __METHOD__ )->fetchField(),
+	'Rejected prepared suffix write rolled back' );
+$commit();
+echo "OK: $language {$db->getType()} explicit unwitnessed positive diagnostics without weakening verification\n";

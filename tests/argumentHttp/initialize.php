@@ -61,7 +61,8 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// native move rate limit. Do not relax MediaWiki's security limits.
 	$userNames[] = 'ArgumentHttpEditorialEditor';
 }
-if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+if ( ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' || getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) &&
+	getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
 	// Keep the real browser moves separate from the HTTP rename rate limit.
 	$userNames[] = 'ArgumentHttpBrowserEditor';
 }
@@ -266,6 +267,9 @@ if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' ) {
 			'{{' . $reference . '|page=17}}';
 		$save( Title::newFromText( "WD HTTP bibliography editor $skin" ), $target );
 	}
+}
+if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) {
+	require __DIR__ . '/netSummaryFixtures.php';
 }
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );

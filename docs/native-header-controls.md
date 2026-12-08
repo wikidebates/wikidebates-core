@@ -17,3 +17,18 @@ that. The skin's narrowly scoped CSS makes native editors available in
 both states. No parser or saved markup change; no second tokenizer. Older
 unopted/cached HTML retains the historical CSS behavior. Unsupported or
 ambiguous headings retain the existing fallback.
+
+## Native menus and full form pencil
+
+The original language marker is consumed only by a real Vector language
+dropdown slot or the authenticated Minerva overflow menu. The existing
+URL and accessible title are retained. The private Minerva template data
+also explicitly opts into the main pencil adaptation. Only an existing
+edit entry is replaced, never viewsource or an anonymous login action.
+The form route uses MediaWiki's FormEdit alias and the confirmed FR/EN
+full-form names (Débat/Debate, Argument, configured user-page form).
+Use a distinct ID wk-ca-form-edit so MobileFrontend cannot append
+section=0 or intercept the real PageForms navigation. The old overflow
+wikicode action keeps its destination; only its icon changes.
+The legacy JS recognizes native full edit and does not wait for the old
+pencil. No new parser/save hooks, SQL lookup or cache policy.
