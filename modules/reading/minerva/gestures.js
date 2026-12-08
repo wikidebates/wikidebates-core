@@ -21,6 +21,7 @@
 
 		if ( ui.content.dataset.wkSiblingSwipeBound === '1' ) return;
 		ui.content.dataset.wkSiblingSwipeBound = '1';
+		var activity = ui.root.hasAttribute( 'data-wk-reading-activity' );
 
 		var navigation = M.createNavigation( ui );
 		var previews = M.createPreviews( ui, navigation );
@@ -118,6 +119,10 @@
 			return false;
 		}
 
+		function hasTocSheet() {
+			return !!( ui.left && ui.left.isConnected && !ui.left.hidden && ui._wkLeftOpen );
+		}
+
 		function openTocSheet() {
 			try {
 				if ( ui && ui._wkLeftOpen ) ui._wkLeftOpen();
@@ -129,7 +134,7 @@
 
 		function tocDragEnsureOpen() {
 			if ( _wkTocDragOpen ) return true;
-			if ( !ui || !ui.left || !ui.root ) return false;
+			if ( !hasTocSheet() || !ui.root ) return false;
 
 			var left = ui.left;
 			var overlay = D.getElementById( UI_IDS.overlayId );
@@ -218,6 +223,10 @@
 			try {
 				/*	Sécurité : ne jamais garder un transform inline avant navigation */
 				parentDragReset( true );
+				if ( activity ) {
+					if ( typeof WK.wkCloseReadingMode === 'function' ) WK.wkCloseReadingMode();
+					return;
+				}
 				if ( !ui || !ui.stack ) return;
 
 				var cur = ui.stack.querySelector( '.wk-reading__item.is-current' );
@@ -288,7 +297,7 @@
 			_wkTocDragMax = 0;
 
 			vStartAtTop = atTop();
-			vStartAtBottom = atBottom();
+			vStartAtBottom = hasTocSheet() ? atBottom() : activity ? getScrollPosition() >= Math.max( 0, ui.content.scrollHeight - ui.content.clientHeight ) - 1 : atBottom();
 		}, { passive: true } );
 
 		ui.content.addEventListener( 'touchmove', function ( e ) {
@@ -312,6 +321,11 @@
 			}
 
 			if ( vLocked ) {
+				if ( vAction === 'activity-exit-up' ) {
+					e.preventDefault();
+					e.stopPropagation();
+					return;
+				}
 				if ( vAction === 'toc' ) {
 					if ( tocDragEnsureOpen() ) {
 						var max = _wkTocDragMax || ( ui.left ? ( ui.left.offsetHeight || 500 ) : 500 );
@@ -349,7 +363,7 @@
 				return;
 			}
 
-			if ( Math.abs( dx ) > 12 && Math.abs( dx ) > Math.abs( dy ) * 1.2 ) {
+			if ( !activity && Math.abs( dx ) > 12 && Math.abs( dx ) > Math.abs( dy ) * 1.2 ) {
 				locked = true;
 				lockedDir = ( dx < 0 ? +1 : -1 );
 
@@ -393,6 +407,14 @@
 
 				if ( canBottom && dy < -12 && Math.abs( dx ) < 10 ) {
 					vLocked = true;
+					// Hosted activities with a native sheet use the ordinary TOC
+					// gesture; only activities without a sheet exit at the bottom.
+					if ( activity && !hasTocSheet() ) {
+						vAction = 'activity-exit-up';
+						e.preventDefault();
+						e.stopPropagation();
+						return;
+					}
 					vAction = 'toc';
 					vPull = 0;
 
@@ -435,6 +457,9 @@
 					vTocLastDeltaY = 0;
 				} else if ( vAction === 'parent' ) {
 					if ( dy >= 60 && Math.abs( dy ) > Math.abs( dx ) * 1.2 ) openParentOrClose();
+					else parentDragReset();
+				} else if ( vAction === 'activity-exit-up' ) {
+					if ( dy <= -60 && Math.abs( dy ) > Math.abs( dx ) * 1.2 ) openParentOrClose();
 				}
 
 				vAction = '';
@@ -457,6 +482,7 @@
 
 		ui.content.addEventListener( 'touchend', endGesture, { passive: true } );
 		ui.content.addEventListener( 'touchcancel', function () {
+			if ( _wkTocDragOpen ) tocDragCancel();
 			locked = false;
 			vLocked = false;
 			vAction = '';
@@ -470,7 +496,7 @@
 			endGesture();
 		}, { passive: true } );
 
-		W.setTimeout( prefetchSiblings, 0 );
+		if ( !activity ) W.setTimeout( prefetchSiblings, 0 );
 	}
 
 	M.bindGestures = wkReadingBindSiblingSwipeMinerva;

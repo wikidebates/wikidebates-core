@@ -100,27 +100,19 @@
 		refresh();
 	}
 
-	function wkReadingBuildFullTitle( text ) {
+	function wkReadingBuildFullTitle( text, argument, side ) {
 		var title = D.createElement( 'h1' );
-		title.className = 'wk-reading-full-title wk-icon-before wk-icon-argument';
-		title.textContent = text;
-		return title;
+		title.className = 'wk-reading-full-title';
+		return WK.readingActions.setTitle( title, text, argument !== false, side );
 	}
 
 	function ensureH1Dom( ui ) {
 		if ( !ui || !ui.panel ) return null;
 
-		var h1 = ui.panel.querySelector( '.wk-reading-h1' );
-		if ( !h1 ) {
-			h1 = D.createElement( 'div' );
-			h1.className = 'wk-reading-h1';
-			var compactTitle = D.createElement( 'div' );
-			compactTitle.className = 'wk-reading-h1__title wk-icon-before wk-icon-argument';
-			// The complete, semantic heading is in the scrollable content.
-			compactTitle.setAttribute( 'aria-hidden', 'true' );
-			h1.appendChild( compactTitle );
-			ui.panel.insertBefore( h1, ui.content );
-		}
+		var compactTitle = WK.readingActions.ensurePanelHeading( ui );
+		var h1 = compactTitle.parentElement;
+		// The complete, semantic heading is in the scrollable content.
+		compactTitle.setAttribute( 'aria-hidden', 'true' );
 
 		var close = h1.querySelector( '#' + UI_IDS.closeId );
 		if ( !close ) {
@@ -214,34 +206,45 @@
 		if ( aCopy ) aCopy.textContent = copyTxt;
 	}
 
-	function prependH1( ui, chain ) {
-		if ( !ui || !chain || !chain.length ) return;
-		if ( !ui.panel || !ui.content ) return;
-
-		var last = null;
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			if ( chain[ i ] && chain[ i ].page ) { last = chain[ i ]; break; }
-		}
-		if ( !last || !last.title ) return;
-
+	// One full heading in the reading flow, one compact visual echo in the
+	// fixed toolbar. Both modes use this exact structure and fade lifecycle.
+	function renderTitle( ui, text, argument, side ) {
 		var bar = ensureH1Dom( ui );
-		bar.querySelector( '.wk-reading-h1__title' ).textContent = last.title;
+		WK.readingActions.setTitle( bar.querySelector( '.wk-reading-h1__title' ), text, argument, side );
 		bar.style.setProperty( '--wk-reading-title-opacity', '0' );
 		WK.readingActions.closeMenu( bar, false );
 
 		var existing = ui.content.querySelector( '.wk-reading-full-title' );
 		if ( existing ) existing.remove();
-
-		ui.content.insertBefore( wkReadingBuildFullTitle( last.title ), ui.content.firstChild );
+		var full = wkReadingBuildFullTitle( text, argument, side );
+		ui.content.insertBefore( full, ui.content.firstChild );
 		if ( ui.content._wkTitleFade ) ui.content._wkTitleFade.refresh();
+		return full;
+	}
 
+	function prependH1( ui, chain ) {
+		if ( !ui || !chain || !chain.length || !ui.panel || !ui.content ) return;
+		var last = null;
+		for ( var i = chain.length - 1; i >= 0; i-- ) {
+			if ( chain[ i ] && chain[ i ].page ) { last = chain[ i ]; break; }
+		}
+		if ( !last || !last.title ) return;
+		renderTitle( ui, last.title, true, WK.readingActions.sideOf( last ) );
 		updateH1Actions( ui );
+	}
+
+	function setActivityHeading( ui, text, side ) {
+		if ( !ui || !ui.root || !ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return null;
+		WK.readingActions.setSide( ui, side );
+		var full = renderTitle( ui, text, side === 'pro' || side === 'con', side );
+		full.tabIndex = -1;
+		return full;
 	}
 
 	M.buildFullTitle = wkReadingBuildFullTitle;
 	M.header = {
 		ensure: ensureH1Dom, updateActions: updateH1Actions, prepend: prependH1,
-		bindTitleFade: wkReadingBindTitleFade
+		bindTitleFade: wkReadingBindTitleFade, setActivityHeading: setActivityHeading
 	};
 
 }() );

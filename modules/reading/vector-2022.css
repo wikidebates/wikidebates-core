@@ -41,3 +41,17 @@ html.wk-reading-active .mw-footer-container {
 #wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
 	flex: 1;
 }
+
+/* Use the ordinary Vector pinned column or its existing in-panel fallback.
+   A long table of contents must not consume the reading viewport. */
+.skin-vector #wk-reading-left,
+.skin-vector-2022 #wk-reading-left {
+	box-sizing: border-box;
+	max-block-size: calc( 100vh - 2em );
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+#wk-reading-mode #wk-reading-left {
+	flex: 0 0 auto;
+	max-block-size: 30vh;
+}
