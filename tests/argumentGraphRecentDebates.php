@@ -398,6 +398,8 @@ try {
 				return true;
 			} );
 		try {
+			check( is_string( $fetchContributions->invoke( null, $alpha, 100 ) ),
+				'Hidden ancestor refuses contribution membership even without a new journal token' );
 			check( !$hit( $b ) && !$hit( $portalName ), 'Permission revocation vetoes all graph-dependent cached output' );
 			check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache unaffected by unrelated permission change' );
 			$commit();
@@ -550,6 +552,12 @@ try {
 		'Renamed source replaces old identity, not a duplicate source' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Descendant still inherits root through redirected relation' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $renamed )], 'New canonical source retains root' );
+	$renamedContributions = $fetchContributions->invoke( null, $alpha, 100 );
+	check( is_array( $renamedContributions ), 'Current contributions after rename' );
+	same( [ $b, $renamed ], array_column( $renamedContributions, 'title' ),
+		'Canonical renamed argument replaces old contribution identity' );
+	same( [ $renamed, '' ], array_column( $renamedContributions, 'argument_concerne' ),
+		'Related argument follows canonical redirect destination' );
 
 	// Destructive operations must not turn a closed or quarantined graph
 	// into a successful empty ranking. Do not waive quarantine in tests.

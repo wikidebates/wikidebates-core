@@ -26,6 +26,7 @@ class RecentDebateChanges {
 	private const CACHE_TTL = 60;
 	private const NATIVE_ROW_BUDGET = 10000;
 	private const NATIVE_ANCESTOR_WORK_BUDGET = 1000000;
+	private const NATIVE_ANCESTOR_ROW_BUDGET = 100000;
 
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook(
@@ -259,13 +260,10 @@ class RecentDebateChanges {
 				$result = $db->newSelectQueryBuilder()->select( [
 					'child_id' => 'p.page_id', 'child_title' => 'p.page_title', 'child_ns' => 'p.page_namespace',
 					'current_revision' => 'p.page_latest', 'current_touched' => 'p.page_touched',
-					'rev_timestamp' => 'rev.rev_timestamp', 'rev_id' => 'rev.rev_id', 'rev_deleted' => 'rev.rev_deleted',
-					'actor_name' => 'actor.actor_name', 'comment_text' => 'comment_store.comment_text',
+					'rev_timestamp' => 'rev.rev_timestamp', 'rev_id' => 'rev.rev_id',
 				] )->from( 'page', 'p' )
 					->join( 'revision', 'rev', 'rev.rev_id=(' . $latestHuman . ') AND rev.rev_page=p.page_id' )
 					->join( 'revision', 'current_rev', 'current_rev.rev_id=p.page_latest AND current_rev.rev_page=p.page_id' )
-					->leftJoin( 'actor', 'actor', 'actor.actor_id=rev.rev_actor' )
-					->leftJoin( 'comment', 'comment_store', 'comment_store.comment_id=rev.rev_comment_id' )
 					->where( [ 'p.page_id' => $chunk, 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
 						'current_rev.rev_deleted' => 0,
 						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ) ] )
@@ -277,16 +275,23 @@ class RecentDebateChanges {
 			usort( $rows, static fn ( object $a, object $b ): int =>
 				strcmp( $b->rev_timestamp, $a->rev_timestamp ) ?: ( (int)$a->child_id <=> (int)$b->child_id ) );
 			$selected = $related = [];
-			$work = 0;
+			$work = self::NATIVE_ANCESTOR_WORK_BUDGET;
+			$rowBudget = self::NATIVE_ANCESTOR_ROW_BUDGET;
 			foreach ( array_chunk( $rows, 200 ) as $batch ) {
+				if ( $work < 1 || $rowBudget < 1 ) {
+					return $unavailable();
+				}
 				$sources = array_map( static fn ( object $row ): array => [
 					'id' => (int)$row->child_id, 'title' => (string)$row->child_title,
 					'revision' => (int)$row->current_revision, 'touched' => (string)$row->current_touched,
 				], $batch );
-				$proof = GraphRecentDebates::observeOnPrimary( $db, $services, $sources, $language, $contract, $epoch, $rootId );
-				if ( $proof['status'] !== 'candidate' || ( $work += $proof['work'] ) > self::NATIVE_ANCESTOR_WORK_BUDGET ) {
+				$proof = GraphRecentDebates::observeOnPrimary( $db, $services, $sources, $language,
+					$contract, $epoch, $rootId, $rowBudget, $work );
+				if ( $proof['status'] !== 'candidate' ) {
 					return $unavailable();
 				}
+				$work -= $proof['work'];
+				$rowBudget -= $proof['rows_read'];
 				$until = min( $until, $proof['valid_until'] );
 				foreach ( $batch as $row ) {
 					if ( array_key_exists( $row->child_title, $proof['related_arguments'] ) ) {
@@ -296,6 +301,33 @@ class RecentDebateChanges {
 							break 2;
 						}
 					}
+				}
+			}
+			// Only read author/comment content for the selected, publicly
+			// verified arguments, not every candidate in a large debate.
+			$details = [];
+			if ( $selected ) {
+				$revisionIds = array_map( static fn ( object $row ): int => (int)$row->rev_id, $selected );
+				$detailRows = $db->newSelectQueryBuilder()->select( [
+					'rev_id' => 'r.rev_id', 'rev_deleted' => 'r.rev_deleted', 'rev_page' => 'r.rev_page',
+					'actor_name' => 'a.actor_name', 'comment_text' => 'c.comment_text',
+				] )->from( 'revision', 'r' )
+					->leftJoin( 'actor', 'a', 'a.actor_id=r.rev_actor' )
+					->leftJoin( 'comment', 'c', 'c.comment_id=r.rev_comment_id' )
+					->where( [ 'r.rev_id' => $revisionIds,
+						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ) ] )
+					->caller( __METHOD__ )->fetchResultSet();
+				foreach ( $detailRows as $row ) {
+					$details[(int)$row->rev_id] = $row;
+				}
+				foreach ( $selected as $row ) {
+					$detail = $details[(int)$row->rev_id] ?? null;
+					if ( !$detail || (int)$detail->rev_page !== (int)$row->child_id ) {
+						return $unavailable();
+					}
+					$row->rev_deleted = $detail->rev_deleted;
+					$row->actor_name = $detail->actor_name;
+					$row->comment_text = $detail->comment_text;
 				}
 			}
 			$items = self::applyPublicRevisionVisibility( self::formatRows( $selected, $related, $limit ), $db );
@@ -510,6 +542,10 @@ class RecentDebateChanges {
 				];
 			}
 		} catch ( \Throwable $e ) {
+			if ( $primary !== null ) {
+				// Do not label an unavailable native read as an empty debate.
+				throw $e;
+			}
 			wfDebugLog( 'Wikidebates', 'Revision visibility lookup failed: ' . get_class( $e ) );
 			return [];
 		}

@@ -65,7 +65,8 @@ final class GraphRecentDebates {
 	/** Sources are current page identities, not the older human revisions
 	 * used solely to determine ordering. */
 	public static function observeOnPrimary( DBConnRef $db, MediaWikiServices $services, array $sources,
-		string $language, string $contract, int $epoch, ?int $pathRoot = null ): array {
+		string $language, string $contract, int $epoch, ?int $pathRoot = null,
+		int $maxRows = 100000, int $maxWork = 1000000 ): array {
 		if ( !array_is_list( $sources ) || count( $sources ) > 250 ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
@@ -91,8 +92,8 @@ final class GraphRecentDebates {
 			if ( !self::fresh( $db ) ) {
 				return self::unavailable( 'fresh-primary-required' );
 			}
-			$walk = $sources ? GraphTraversal::walkUpBatch( $db, array_keys( $expected ), 100000,
-				$contract, time(), $epoch, 1000000, $pathRoot ) : [
+			$walk = $sources ? GraphTraversal::walkUpBatch( $db, array_keys( $expected ), $maxRows,
+				$contract, time(), $epoch, $maxWork, $pathRoot ) : [
 					'status' => 'candidate', 'nodes' => [], 'selected_roots' => [],
 					'rows_read' => 0, 'work' => 0,
 				];
