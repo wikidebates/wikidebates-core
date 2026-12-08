@@ -22,6 +22,8 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -142,6 +144,46 @@ try {
 	same( false, isset( $walk['distances'][$lid] ), 'Unrelated leaf outside ancestry' );
 	same( 'cycle', $validate( $a, $blank, $toCycle ), 'Cycle candidate agrees with live literal guard' );
 	same( 'ok', $validate( $a, $blank, $toLeaf ), 'Unrelated candidate agrees with live literal guard' );
+	$commit();
+
+	// Observe full lexical parity against the *maintenance-only* domain
+	// without enabling the public graph reader or the SQL writer.
+	$runtime = GraphValidationContext::runtime();
+	$installed = $owner->verifyInstalled();
+	$commit();
+	$maintenanceReview = [
+		'language' => $language, 'campaign_id' => str_repeat( 'c', 32 ),
+		'database_sha256' => $installed['database_sha256'],
+		'capture_sha256' => $installed['capture']['metadata_sha256'],
+		'schema_sha256' => $installed['schema_sha256'],
+		'producer_runtime_sha256' => str_repeat( '3', 64 ),
+		'maintenance_runtime_sha256' => $runtime['runtime_sha256'],
+		'review_sha256' => str_repeat( '5', 64 ),
+	];
+	$maintenanceContract = GraphReadReview::maintenanceContract( $maintenanceReview, $language );
+	check( $maintenanceContract !== null, 'Maintenance-only fixture descriptor' );
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $maintenanceContract, time() + 600, time() ),
+		'Fixture maintenance-only seal' );
+	$commit();
+	same( false, GraphReadReview::enabled(), 'Web reader remains disabled during writer audit' );
+	$audit = GraphCycleAudit::run( $context, 100000, 30, $commit, $maintenanceReview );
+	same( 'literal-parity-observed', $audit['status'], 'Full real lexical parity against maintenance seal' );
+	same( 'maintenance', $audit['checkpoint_domain'], 'Correct diagnostic seal domain' );
+	same( null, $audit['reader_contract'], 'Maintenance cannot masquerade as reader approval' );
+	same( false, $audit['write_authorized'], 'Even complete parity is not writer authority' );
+	same( false, $audit['checkpoint_written'], 'Audit writes no checkpoint' );
+	same( $epoch, Journal::epoch( $db ), 'Audit does not advance repair epoch' );
+	$commit();
+	$badReview = [ 'maintenance_runtime_sha256' => str_repeat( 'a', 64 ) ] + $maintenanceReview;
+	$badAudit = GraphCycleAudit::run( $context, 100000, 30, $commit, $badReview );
+	same( 'reviewed-runtime-mismatch', $badAudit['reason'], 'Drift refuses the writer audit' );
+	$commit();
+	$partial = GraphCycleAudit::run( $context, 1, 30, $commit, $maintenanceReview );
+	same( 'page-budget', $partial['reason'], 'Partial lexical scan is never a successful audit' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::advance( $db, $epoch ) );
 	$commit();
 
 	// Fixture-only configured reader approval; it is not sufficient for

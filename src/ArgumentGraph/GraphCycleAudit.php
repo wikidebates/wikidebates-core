@@ -87,10 +87,13 @@ final class GraphCycleAudit {
 	/**
 	 * Dedicated CLI only. No repair, checkpoint publication, source text
 	 * export or write authorization. A bounded incomplete scan fails closed.
-	 * The same reader fence must still be clean on a fresh primary at the
-	 * end, and capture metadata must match the reviewed deployment.
+	 * The same reviewed fence must still be clean on a fresh primary at
+	 * the end, and capture metadata must match the reviewed deployment.
+	 * An explicit maintenance review is accepted only from a dedicated
+	 * caller that already checked the original campaign and installation.
 	 */
-	public static function run( IContextSource $context, int $maxPages, int $maxSeconds, callable $commit ): array {
+	public static function run( IContextSource $context, int $maxPages, int $maxSeconds, callable $commit,
+		?array $maintenanceReview = null ): array {
 		if ( PHP_SAPI !== 'cli' || $maxPages < 1 || $maxPages > self::MAX_PAGES ||
 			$maxSeconds < 1 || $maxSeconds > 3600 ) {
 			throw new \InvalidArgumentException( 'Expected bounded dedicated CLI cycle parity audit' );
@@ -98,20 +101,30 @@ final class GraphCycleAudit {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$config = AutoParentLink::supportedConfig( $language );
-		$contract = GraphReadReview::configuredContract( $language );
+		// An explicit private reviewed-maintenance caller can observe parity
+		// before enabling any web reader. This never grants write authority.
+		$readerReview = $maintenanceReview ?? $services->getMainConfig()->get( GraphReadReview::CONFIG );
+		$maintenanceContract = $maintenanceReview === null ? null :
+			GraphReadReview::maintenanceContract( $maintenanceReview, $language );
+		$contract = $maintenanceReview === null ? GraphReadReview::configuredContract( $language ) :
+			( $maintenanceContract ?? GraphReadReview::readerContract( $maintenanceReview, $language ) );
 		$db = GraphStore::database();
 		$started = time();
-		$report = [ 'language' => $language, 'reader_contract' => $contract, 'epoch' => null,
+		$start = hrtime( true );
+		$report = [ 'language' => $language, 'reader_contract' => $maintenanceContract === null ? $contract : null,
+			'graph_contract' => $contract,
+			'checkpoint_domain' => $maintenanceContract === null ? 'reader' : 'maintenance',
+			'write_authorized' => false, 'checkpoint_written' => false, 'epoch' => null,
 			'valid_until' => null, 'pages' => 0, 'edges' => 0, 'counts' => [],
 			'issues' => [], 'complete' => false, 'coverage_certified' => false ];
-		$blocked = static function ( string $reason ) use ( &$report ): array {
-			return [ 'status' => 'blocked', 'reason' => $reason ] + $report;
+		$blocked = static function ( string $reason ) use ( &$report, $start ): array {
+			return [ 'status' => 'blocked', 'reason' => $reason,
+				'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ) ] + $report;
 		};
 		if ( $config === null || $contract === null || $db->getType() !== 'mysql' ||
 			!GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return $blocked( 'reviewed-graph-unavailable' );
 		}
-		$readerReview = $services->getMainConfig()->get( GraphReadReview::CONFIG );
 		$capture = GraphSqlCapture::inspect( $db );
 		if ( $capture['status'] !== 'metadata-match' || $capture['metadata_sha256'] !== $readerReview['capture_sha256'] ) {
 			return $blocked( 'capture-mismatch' );
@@ -119,6 +132,10 @@ final class GraphCycleAudit {
 		$runtime = GraphValidationContext::runtime();
 		if ( $runtime['status'] !== 'runtime-observed' ) {
 			return $blocked( 'runtime-unavailable' );
+		}
+		if ( $maintenanceReview !== null &&
+			$runtime['runtime_sha256'] !== $maintenanceReview['maintenance_runtime_sha256'] ) {
+			return $blocked( 'reviewed-runtime-mismatch' );
 		}
 		$report['runtime_sha256'] = $runtime['runtime_sha256'];
 		$report['capture_sha256'] = $capture['metadata_sha256'];
@@ -243,7 +260,8 @@ final class GraphCycleAudit {
 		}
 		// Still requires independent review of permissions, installation,
 		// mutation completeness, runtime binding and native write races.
-		$result = [ 'status' => 'literal-parity-observed', 'reason' => null ] + $report;
+		$result = [ 'status' => 'literal-parity-observed', 'reason' => null,
+			'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ) ] + $report;
 		return $result + [ 'audit_sha256' => hash( 'sha256', serialize( $result ) ) ];
 	}
 }

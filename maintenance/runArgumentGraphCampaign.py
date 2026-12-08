@@ -104,6 +104,7 @@ def main():
 	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
+	parser.add_argument("--cycle-guard-audit-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
@@ -132,6 +133,9 @@ def main():
 			parser.error("Reviewed maintenance requires both private reviews, bounded seconds and explicit confirmation; zero revokes only")
 	elif args.reviewed_checkpoint_seconds is not None or args.fr_review or args.en_review:
 		parser.error("Reviewed options require maintain-reviewed mode")
+	if args.cycle_guard_audit_seconds is not None and (args.mode != "maintain-reviewed" or
+		not args.reviewed_checkpoint_seconds or not 1 <= args.cycle_guard_audit_seconds <= args.reviewed_checkpoint_seconds):
+		parser.error("Cycle parity audit requires positive reviewed maintenance and a bounded lifetime")
 	for language in ("fr", "en"):
 		raw = getattr(args, "refresh_" + language)
 		if raw is not None and (args.mode != "reconcile" or
@@ -258,7 +262,7 @@ def launch(args, php, mw, root, state_dir):
 			command.extend(["--confirm", args.confirm, "--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
-			for name in ("repair_rounds", "renew_limit", "renew_before"):
+			for name in ("repair_rounds", "renew_limit", "renew_before", "cycle_guard_audit_seconds"):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
@@ -363,6 +367,15 @@ def launch(args, php, mw, root, state_dir):
 							raise RuntimeError("Unexpected reviewed maintenance checkpoint status")
 						summary["wikis"][language]["reviewed_maintenance_checkpoint_status"] = seal["status"]
 						blocked |= seal["status"] == "blocked" or status not in ("idle", "processed")
+						if args.cycle_guard_audit_seconds is not None:
+							audit = result.get("cycle_guard_audit")
+							if not isinstance(audit, dict) or audit.get("status") not in ("literal-parity-observed", "blocked") or \
+								audit.get("write_authorized") is not False or audit.get("checkpoint_written") is not False:
+								raise RuntimeError("Unexpected cycle parity observation")
+							summary["wikis"][language]["cycle_guard_audit_status"] = audit["status"]
+							# The maintenance seal may still be useful even when
+							# the independent writer observation was refused.
+							blocked |= audit["status"] != "literal-parity-observed"
 					blocked |= status == "blocked"
 				if args.mode == "transition":
 					status = result.get("status")
