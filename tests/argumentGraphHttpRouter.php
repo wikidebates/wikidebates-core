@@ -53,6 +53,42 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			// A test-only probe records the result of the same admission used by
+			// maintenance, before the independent ordinary HTTP cache path runs.
+			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
+				if ( $reading === 'prepare' || $reading === 'read' ) {
+					$context = new \MediaWiki\Context\RequestContext();
+					$context->setTitle( $title );
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$context->setUser( $services->getUserFactory()->newAnonymous() );
+					$context->setLanguage( $services->getContentLanguage() );
+					$context->setRequest( new class( [ 'action' => 'wikidebatesreading' ] ) extends \MediaWiki\Request\FauxRequest {
+						public function getProtocol() {
+							return parse_url( \MediaWiki\MediaWikiServices::getInstance()->getMainConfig()->get( 'Server' ),
+								PHP_URL_SCHEME ) ?: 'http';
+						}
+					} );
+					$preparation = [];
+					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
+					try {
+						$result = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::read(
+							$context, $title->getPrefixedText(), 'vector', null, $preparation, $reading === 'read'
+						);
+						file_put_contents( $state . '/reading-probe.json', json_encode(
+							[ 'preparation' => $preparation, 'result' => $result ], JSON_THROW_ON_ERROR
+						) );
+					} finally { \MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = false; }
+				}
+				$skin = $request->getHeader( 'X-WD-Test-Local-Probe' );
+				if ( !in_array( $skin, [ 'vector', 'minerva' ], true ) ) { return; }
+				$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
+				$hit = $identity !== null && \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::prewarmLocalHit(
+					$title, $identity['pageId'], $identity['revisionId'], $identity['touched'], $skin,
+					$title->getFullURL(), (string)$request->getHeader( 'User-Agent' )
+				);
+				file_put_contents( $state . '/local-probe.json', json_encode( $hit, JSON_THROW_ON_ERROR ) );
+			} ],
 			'getUserPermissionsErrors' => [ static function ( $title, $user, $action, &$result ) use ( $state, $cfg ) {
 				if ( $action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_MAIN &&
 					$title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) {

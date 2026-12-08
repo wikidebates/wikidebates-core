@@ -18,6 +18,7 @@ if ( $httpEnabled && !$reuse ) {
 }
 if ( $reuse ) {
 	define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+	define( 'WD_TEST_GRAPH_PREWARM_WINDOW', true );
 }
 define( 'WD_TEST_GRAPH_READ_REVIEW', [
 	'language' => $language, 'campaign_id' => str_repeat( 'd', 32 ),
@@ -40,6 +41,7 @@ use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentService;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
@@ -262,9 +264,24 @@ try {
 	$refusedPanel = $apiHtml( $panelRequest( $alpha ) );
 	check( str_contains( $refusedPanel, 'class="error"' ) &&
 		!$hasTitle( $refusedPanel, $b ), 'Actual button ApiParse refuses a closed fence' );
+	same( null, GraphPreparationWindow::open(), 'Unsealed graph cannot start background preparation' );
 	check( str_contains( $contributions( $alpha )->getText(), 'class="error"' ),
 		'Closed graph is not an empty contribution panel' );
 	$epoch = $publish();
+	$preparationWindow = null;
+	if ( $reuse ) {
+		// Near expiry is a scheduling deferral, not an outage for ordinary readers.
+		check( Journal::checkpoint( $db, $epoch, $contract, time() + 5, time() ), 'Fixture near-expiry seal' );
+		$commit();
+		same( null, GraphPreparationWindow::open(), 'Too little certificate lifetime to start a new page' );
+		same( $epoch, $publish(), 'Ordinary checkpoint renewal keeps the graph generation' );
+		$preparationWindow = GraphPreparationWindow::open();
+		check( $preparationWindow instanceof Closure && $preparationWindow(), 'Real MariaDB clean window opens' );
+		same( $epoch, $publish(), 'Renewal without graph changes keeps the window' );
+		check( $preparationWindow(), 'Live window survives certificate renewal' );
+	} else {
+		same( null, GraphPreparationWindow::open(), 'Disabled reviewed cache cannot launch background preparation' );
+	}
 	$fetchContributions = new ReflectionMethod(
 		\MediaWiki\Extension\Wikidebates\RecentDebateChanges::class, 'fetchRecentChanges' );
 	$items = $fetchContributions->invoke( null, $alpha, 100 );
@@ -459,20 +476,33 @@ try {
 		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
+		$httpLab->assertLocal( $b, true );
+		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
+		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
+		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
+		foreach ( [ 'body', 'reason', 'expiry' ] as $corruption ) {
+			$httpLab->corruptReading( $b, $corruption );
+			$repaired = $httpLab->assertReading( $b, 'created', 'vector-file' );
+			same( $preparedReading['html'], $repaired['html'], 'Invalid derived proof is rebuilt from the valid HTML' );
+		}
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+			$httpLab->assertLocal( $b, false );
+			$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
 			$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 			$httpLab->assertHit( $neutralName );
 		} finally { $httpLab->setFlag( 'deny-parent', false ); }
 		$httpLab->assertHit( $b );
 		$httpLab->assertHit( $portalName );
 		$httpLab->setFlag( 'disable-html', true );
-		try { $httpLab->assertBypass( $b ); }
-		finally { $httpLab->setFlag( 'disable-html', false ); }
+		try {
+			$httpLab->assertBypass( $b );
+			$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
+		} finally { $httpLab->setFlag( 'disable-html', false ); }
 		$httpLab->setFlag( 'rotate-domain', true );
+		$httpLab->warmMinervaFirst( $b, [ $alpha, $beta ] );
 		$httpLab->warmGroup( [
-			[ $b, [ $alpha, $beta ], [] ],
 			[ $portalName, [ $alpha, $beta ], [] ],
 			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
 		] );
@@ -496,11 +526,17 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	if ( $preparationWindow !== null ) {
+		check( !$preparationWindow(), 'Actual native source edit closes the open preparation window' );
+		same( null, GraphPreparationWindow::open(), 'Dirty journal prevents a new background page' );
+	}
 	check( is_string( $fetchContributions->invoke( null, $beta, 100 ) ),
 		'Dirty graph refuses former membership rather than using a stale cache' );
 	if ( $httpLab ) {
 		$commit();
 		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+		$httpLab->assertLocal( $b, false );
+		$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
 		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 		$httpLab->assertHit( $neutralName );
 	}
@@ -526,7 +562,13 @@ try {
 	same( [], Journal::pending( $db ), 'Exact dirty tokens acknowledged' );
 	$commit();
 	$closed( $read(), 'Repair alone cannot republish authority' );
+	same( null, GraphPreparationWindow::open(), 'Repaired but unsealed generation cannot begin a prewarm' );
 	$epoch = $publish();
+	if ( $preparationWindow !== null ) {
+		check( !$preparationWindow(), 'Old window cannot revive in a newly certified generation' );
+		$newWindow = GraphPreparationWindow::open();
+		check( $newWindow instanceof Closure && $newWindow(), 'Freshly certified generation resumes prewarm' );
+	}
 	$result = $read();
 	same( 'candidate', $result['status'], 'Fresh ranking after incremental repair' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Unedited descendant loses old inherited root' );

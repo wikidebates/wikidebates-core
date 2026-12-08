@@ -156,7 +156,7 @@ final class CachePreparationCommands {
 			$exit = $exitCode ?? -1;
 			return $exit === 0
 				? ['ok' => true, 'status' => 'complete', 'stdout' => $outputs[1]]
-				: ['ok' => false, 'status' => 'subprocess-exit-' . $exit, 'stdout' => ''];
+				: ['ok' => false, 'status' => 'subprocess-exit-' . $exit, 'stdout' => $outputs[1]];
 		} finally {
 			fclose($pipes[1]);
 			fclose($pipes[2]);

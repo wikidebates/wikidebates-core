@@ -137,7 +137,7 @@ while :; do
 		}
 		$reason = $data["stop_reason"];
 		if (!in_array($reason, ["limit", "time-budget", "cycle-complete",
-			"system-load"], true)) {
+			"system-load", "graph-deferred"], true)) {
 			exit(2);
 		}
 		echo implode(" ", [$reason, $data["queue_processed"],
@@ -159,8 +159,10 @@ while :; do
 		cycle-complete)
 			echo "CACHE_WINDOW_END wiki=$wiki reason=cycle-complete"
 			exit 0 ;;
-		system-load)
-			echo "CACHE_WINDOW_END wiki=$wiki reason=system-load"
+		system-load|graph-deferred)
+			# A closed or changed graph certificate is a normal pause.
+			# Do not spin, reset the cursor, or report a failed cron.
+			echo "CACHE_WINDOW_END wiki=$wiki reason=$reason"
 			exit 0 ;;
 		limit|time-budget)
 			if [ $((queue_count + scan_count + deferred_count)) -eq 0 ]; then

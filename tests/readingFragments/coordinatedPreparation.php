@@ -5,6 +5,7 @@ require __DIR__ . '/legacyJournalFixture.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
+require dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -12,6 +13,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationResults;
 use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache;
 
 if (!defined('SMW_NS_PROPERTY')) { define('SMW_NS_PROPERTY', 102); }
 if (!defined('SMW_NS_CONCEPT')) { define('SMW_NS_CONCEPT', 108); }
@@ -50,6 +52,16 @@ try {
 		$check(!VectorCacheEligibility::reviewedSameOrigin('https://fr.example.test', $url),
 			'Reviewed prewarm rejects a noncanonical origin');
 	}
+	$expectedVariant = [GraphHtmlCache::FORMAT, 'vector-2022', '/wiki/Test?curid=99',
+		'https', 'https://fr.example.test:8443', 'fr', 'fr.example.test:8443',
+		VectorCacheEligibility::REVIEWED_DESKTOP_UA, 'fr', false];
+	$check(json_decode(GraphHtmlCache::prewarmVariant('https://fr.example.test:8443/wiki/Test?curid=99',
+		'https://fr.example.test:8443', 'fr', 'vector-2022', VectorCacheEligibility::REVIEWED_DESKTOP_UA),
+		true) === $expectedVariant, 'Reviewed local variant uses the exact HTTP origin, path, language and headers');
+	$check(GraphHtmlCache::prewarmVariant('https://other.example.test/wiki/Test',
+		'https://fr.example.test', 'fr', 'minerva', 'ua') === null, 'A foreign origin cannot produce a local key');
+	$check(GraphHtmlCache::prewarmVariant('https://fr.example.test/wiki/Test',
+		'https://fr.example.test', 'fr', 'monobook', 'ua') === null, 'Unsupported skins have no local key');
 	$transport = 'private, no-store, max-age=0';
 	$vectorHtml = '<html><body class="mw-page skin-vector-2022">view</body></html>';
 	$check(VectorCacheEligibility::reviewedResponseState(200, 'MISS', $transport,
@@ -69,6 +81,17 @@ try {
 		$check(VectorCacheEligibility::reviewedResponseState(...$args) === 'RETRY_REVIEWED_RESPONSE',
 			'Non-admitted, legacy, conditional or wrong-skin HTTP cannot acknowledge preparation');
 	}
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"REUSED","mode":"reviewed-http"}') === ['ok' => true, 'status' => 'HTTP_HIT'],
+		'A reviewed remote hit is distinguished from a legacy local reuse for HTTP pacing');
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"REUSED"}') === ['ok' => true, 'status' => 'REUSED'],
+		'A legacy local check still has no HTTP cost');
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"LOCAL_HIT","mode":"reviewed-local"}') === ['ok' => true, 'status' => 'LOCAL_HIT'],
+		'A reviewed local hit needs no HTTP pacing');
+	$check(!CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"LOCAL_HIT"}')['ok'], 'Unmarked local hit cannot acknowledge');
 	$check(CachePreparationResults::knownVectorFailure(99,
 		'{"pageId":99,"state":"RETRY_REVIEWED_RESPONSE"}') === 'RETRY_REVIEWED_RESPONSE',
 		'Queue retains the bounded reviewed failure reason');
@@ -96,6 +119,50 @@ try {
 	$check(array_column($calls, 0) === CachePreparationCoordinator::PHASES,
 		'The three caches run sequentially in the declared order');
 	$check($queue->current(11) === null, 'Completed record is removed');
+
+	// Exercise the real queue and coordinator with a changing graph window.
+	// An unavailable seal must not mark a page prepared, or issue any GET.
+	$guardQueue = new CachePreparationQueue($root, 'reviewed-fr');
+	$guardQueue->enqueue(11, 100);
+	$original = $guardQueue->current(11);
+	$generation = 7;
+	$available = false;
+	$guarded = new CachePreparationCoordinator($guardQueue,
+		static function () use (&$generation, &$available): ?Closure {
+			if (!$available) { return null; }
+			$expected = $generation;
+			return static function () use (&$generation, &$available, $expected): bool {
+				return $available && $generation === $expected;
+			};
+		});
+	$latest = static fn(int $id): ?int => 100;
+	$identity = static fn(int $id): ?string => 'public-identity';
+	$guardCalls = [];
+	$guardPrepare = static function (string $phase) use (&$guardCalls): array {
+		$guardCalls[] = $phase;
+		return ['ok' => true, 'status' => 'REUSED'];
+	};
+	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === [] && $guardQueue->current(11) === $original,
+		'Unavailable graph neither renders nor acknowledges a direct edit');
+	$check($guarded->processUnqueued(12, 100, $latest, $guardPrepare, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === [], 'Unavailable graph cannot complete a historical page');
+	$available = true;
+	$changeDuringPhase = static function (string $phase) use (&$generation, $guardPrepare): array {
+		$result = $guardPrepare($phase);
+		$generation++;
+		return $result;
+	};
+	$check($guarded->process($original, $latest, $changeDuringPhase, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === ['vector'] && $guardQueue->current(11) === $original,
+		'New graph generation during Vector defers remaining phases and retains exact queue record');
+	$guardCalls = [];
+	$check($guarded->processUnqueued(12, 100, $latest, $changeDuringPhase, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === ['vector'], 'Generation change cannot complete or checkpoint historical page');
+	$guardCalls = [];
+	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'acknowledged' &&
+		$guardQueue->current(11) === null && $guardCalls === CachePreparationCoordinator::PHASES,
+		'Next clean generation resumes the same record with all normal checks');
 
 	$scanCalls = [];
 	$scanPrepare = static function (string $phase, int $id) use (&$scanCalls): array {
@@ -389,6 +456,10 @@ try {
 		$reading(17, 1, ['deferred-no-html' => 1])) ===
 		['ok' => true, 'status' => 'deferred-no-html'],
 		'No full HTML available defers unattended fragment preparation without parsing');
+	$check(CachePreparationResults::interpret('reading', 17, 0,
+		$reading(17, 1, ['deferred-reviewed-html' => 1])) ===
+		['ok' => false, 'status' => 'deferred-reviewed-html'],
+		'Missing reviewed HTML retains the pending queue record');
 	$check(!CachePreparationResults::interpret('reading', 17, 0,
 		$reading(17, 1, ['not-stored' => 1]))['ok'],
 		'Failed fragment storage preserves the pending queue record');
@@ -514,6 +585,10 @@ foreach ($argv as $arg) {
 	if (str_starts_with($arg, '--page-id=')) { $pageId = (int)substr($arg, 10); }
 }
 if ($pageId === 99) { exit(2); }
+if ($pageId === 98) {
+	echo json_encode(['pageId' => 98, 'state' => 'RETRY_REVIEWED_RESPONSE']), "\n";
+	exit(1);
+}
 switch ($argv[1] ?? '') {
 	case 'Wikidebates:prepareVectorViewCache':
 		echo json_encode(['pageId' => $pageId, 'state' => 'REUSED']), "\n";
@@ -537,6 +612,8 @@ PHP;
 		$check(!$commands->prepare($phase, 99)['ok'],
 			'Real shell-free subprocess runner rejects failing ' . $phase . ' exit');
 	}
+	$check($commands->prepare('vector', 98) === ['ok' => false, 'status' => 'RETRY_REVIEWED_RESPONSE'],
+		'Failed Vector subprocess preserves only a known bounded JSON diagnostic');
 	$dual = new CachePreparationCommands($root, 'fr', 250, 10, ['android', 'iphone']);
 	$dualStarted = microtime(true);
 	$dualResult = $dual->prepare('minerva', 17);

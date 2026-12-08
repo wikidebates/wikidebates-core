@@ -27,8 +27,24 @@ class FragmentService {
 	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity): bool {
 		if (!$entry) { return false; }
 		$stamp = $entry['metadata']['_graph_cache'] ?? null;
+		$derived = $entry['metadata']['_graph_html'] ?? null;
+		if ($derived !== null) {
+			return $reviewed && $stamp === null && is_int($entry['expires'] ?? null) && $entry['expires'] > time() &&
+				self::htmlProofAdmits($derived, $entry['body'], $title, $identity);
+		}
 		return $reviewed ? GraphRenderCache::admits($stamp, $title, (int)$identity['pageid'],
 			(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON) : $stamp === null;
+	}
+
+	/** A fragment derived from a page view never claims API parse provenance. */
+	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity): bool {
+		return MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) === true &&
+			is_array($proof) && count($proof) === 4 &&
+			is_int($proof['expires'] ?? null) && $proof['expires'] > time() &&
+			is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
+			is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
+			GraphRenderCache::admits($proof['stamp'] ?? null, $title, (int)$identity['pageid'],
+				(int)$identity['revision'], (string)$identity['touched'], 'page-view');
 	}
 
 	/** PageForms owns #pfinfo and its renderer; keep old installs optional. */
@@ -46,7 +62,7 @@ class FragmentService {
 			// Old cache files remain valid and need no purge.
 			$html = StaticTooltipMarkup::enhance($html);
 		}
-		unset($metadata['_graph_cache'], $metadata['_static_tooltips']);
+		unset($metadata['_graph_cache'], $metadata['_graph_html'], $metadata['_static_tooltips']);
 		return $metadata + ['html' => $html, 'source' => 'fragment-cache'];
 	}
 
@@ -83,6 +99,13 @@ class FragmentService {
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
 		if (!$title || !$title->canExist()) { throw new \InvalidArgumentException('Invalid page title'); }
+		// Background work must never escape into an extra parser render, even
+		// on an early missing/suppressed revision or redirect race.
+		$defer = static function () use (&$preparation): array {
+			$status = GraphReadReview::enabled() ? 'deferred-reviewed-html' : 'deferred-no-html';
+			if ($preparation !== null) { $preparation = ['status' => $status, 'source' => null]; }
+			return ['source' => $status];
+		};
 		// Resolve every link in a redirect chain, checking authority before reading it.
 		$seen = [];
 		// Ten redirect hops require eleven authorized page lookups.
@@ -94,14 +117,14 @@ class FragmentService {
 			$revision = $page->getRevisionRecord();
 			if (!$revision || !$revision->userCan(RevisionRecord::DELETED_TEXT, $context->getAuthority())) {
 				// Let ApiParse produce the same missing/suppressed revision error as before.
-				return $capturing ? [] : self::render($context, $pageName, $skin);
+				return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer());
 			}
 			if (!$title->isRedirect()) { break; }
-			if ($i === 10) { return $capturing ? [] : self::render($context, $pageName, $skin); }
-			if (isset($seen[$title->getPrefixedDBkey()])) { return $capturing ? [] : self::render($context, $pageName, $skin); }
+			if ($i === 10) { return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer()); }
+			if (isset($seen[$title->getPrefixedDBkey()])) { return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer()); }
 			$seen[$title->getPrefixedDBkey()] = true;
 			$target = $page->getRedirectTarget();
-			if (!$target || $target->getInterwiki() !== '') { return $capturing ? [] : self::render($context, $pageName, $skin); }
+			if (!$target || $target->getInterwiki() !== '') { return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer()); }
 			$title = $target;
 		}
 		$config = $context->getConfig();
@@ -182,25 +205,31 @@ class FragmentService {
 				if ($result['html'] === '') { return []; }
 			} else {
 				$result = $eligible && !$reviewed ? FileSources::read($context, $title, $page) : null;
+				if ($eligible && $reviewed && !$allowParserFallback && $fill) {
+					$result = GraphHtmlCache::readingSource($context, $title, (int)$identity['pageid'],
+						(int)$identity['revision'], (string)$identity['touched']);
+				}
 			}
 			// The cron must not parse an extra page solely to build a fragment.
 			// Real API reads keep the direct parser fallback (default true).
-			if (!$result && !$allowParserFallback) {
-				if ($preparation !== null) {
-					$preparation = ['status' => 'deferred-no-html', 'source' => null];
-				}
-				return ['source' => 'deferred-no-html'];
-			}
+			if (!$result && !$allowParserFallback) { return $defer(); }
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed);
-			if ($reviewed && (($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
+			if (isset($result['html']) && is_string($result['html'])) {
+				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
+			}
+			if (isset($result['_graph_html'])) {
+				$result['_graph_html']['fragment_sha256'] = hash('sha256', $result['html']);
+				if (!$reviewed || ($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
+					($result['revid'] ?? null) !== (int)$identity['revision'] ||
+					!self::htmlProofAdmits($result['_graph_html'], $result['html'], $title, $identity)) {
+					return $defer();
+				}
+			} elseif ($reviewed && (($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
 				($result['revid'] ?? null) !== (int)$identity['revision'] ||
 				!GraphRenderCache::admits($result['_graph_cache'] ?? null, $title, (int)$identity['pageid'],
 					(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON))) {
 				$result['_expires'] = 0;
-			}
-			if (isset($result['html']) && is_string($result['html'])) {
-				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
 			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
@@ -216,7 +245,7 @@ class FragmentService {
 					'source' => $result['source'] ?? null
 				];
 			}
-			unset($result['_graph_cache']);
+			unset($result['_graph_cache'], $result['_graph_html']);
 			return $result;
 		} finally { if (is_resource($fill)) { fclose($fill); } }
 	}

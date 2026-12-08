@@ -49,11 +49,12 @@ case "$2" in
 				esac
 				;;
 			load) reason=system-load ;;
+			graph) reason=graph-deferred ;;
 			retry) reason=retry-required ;;
 			invalid) echo 'not-json'; exit 0 ;;
 			*) exit 2 ;;
 		esac
-		if [ "$reason" = system-load ]; then
+		if [ "$reason" = system-load ] || [ "$reason" = graph-deferred ]; then
 			handled=0
 		else
 			handled=10
@@ -100,6 +101,16 @@ if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/invalid.log" 2>&1; then
 	exit 1
 fi
 grep -q 'reason=invalid-batch-report' "$temp/invalid.log"
+
+export WD_CACHE_WINDOW_TEST_MODE=graph
+before=$(cat "$temp/count")
+sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/graph.log"
+grep -q 'CACHE_WINDOW_BATCH wiki=fr reason=graph-deferred' "$temp/graph.log"
+grep -q 'CACHE_WINDOW_END wiki=fr reason=graph-deferred' "$temp/graph.log"
+test "$(cat "$temp/count")" -eq "$((before + 1))"
+if grep -q 'CACHE_WINDOW_ERROR' "$temp/graph.log"; then
+	exit 1
+fi
 
 if WD_CACHE_WINDOW_MINERVA_DELAY_MS=5 sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/pacing.log" 2>&1; then
 	echo 'Unsafe Minerva pacing incorrectly accepted' >&2
