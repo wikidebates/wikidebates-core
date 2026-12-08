@@ -83,11 +83,3 @@
 		text-align: start;
 	}
 }
-@supports (position-area: block-end) {
-	[data-wk-popover]:popover-open {
-		inset: auto;
-		position-area: block-end;
-		position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-		margin: 6px;
-	}
-}

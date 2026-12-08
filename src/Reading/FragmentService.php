@@ -36,7 +36,7 @@ class FragmentService {
 		$html = $entry['body'];
 		if (($metadata['_static_tooltips'] ?? null) !== 1) {
 			// Old cache files remain valid and need no purge.
-			$html = StaticTooltipMarkup::enhance($html, MediaWikiServices::getInstance()->getContentLanguage()->getCode());
+			$html = StaticTooltipMarkup::enhance($html);
 		}
 		unset($metadata['_graph_cache'], $metadata['_static_tooltips']);
 		return $metadata + ['html' => $html, 'source' => 'fragment-cache'];
@@ -192,8 +192,7 @@ class FragmentService {
 				$result['_expires'] = 0;
 			}
 			if (isset($result['html']) && is_string($result['html'])) {
-				$result['html'] = StaticTooltipMarkup::enhance($result['html'],
-					$services->getContentLanguage()->getCode());
+				$result['html'] = StaticTooltipMarkup::enhance($result['html']);
 			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {

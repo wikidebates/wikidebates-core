@@ -16,7 +16,7 @@ final class StaticTooltipMarkup {
 	private const MAX_HTML = 4194304;
 	public const STYLES = 'ext.wikidebates.staticTooltips.styles';
 
-	public static function enhance(string $html, string $language): string {
+	public static function enhance(string $html, ?string $language = null): string {
 		if ($html === '' || strlen($html) > self::MAX_HTML ||
 			!class_exists(Tokenizer::class) ||
 			(!str_contains($html, 'data-wk-tooltip') && !str_contains($html, 'bouton-renommer') &&
@@ -24,6 +24,7 @@ final class StaticTooltipMarkup {
 			return $html;
 		}
 		try {
+			$language ??= \MediaWiki\MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 			$index = new StaticTooltipIndex();
 			$tokenizer = new Tokenizer($index, $html, [
 				'ignoreErrors' => true, 'ignoreNulls' => true, 'skipPreprocess' => true
