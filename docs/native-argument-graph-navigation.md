@@ -434,3 +434,37 @@ production interval. Use explicit revocation (same reviews, zero
 seconds and `--confirm revoke-reviewed-graph`) without repair options;
 this uses status preflight so drift does not prevent revocation.
 No production scheduler is enabled by merging this code.
+
+### General reader contract and conservative cache boundary
+
+A separate reader approval extends the reviewed maintenance descriptor
+with exactly two more digests: web_deployment_sha256 and
+reader_review_sha256. Both publisher and reader derive a distinct
+reviewed-read-v1 seal; a maintenance-only checkpoint, an experimental
+checkpoint or an old scoped pilot checkpoint cannot authorize the
+general reader. An explicit matching local
+`WikidebatesNativeGraphReadReview` setting is required and defaults
+to false. The old scoped reader/cache pilot must be disabled. These
+digests require an independent review of the web runtime and
+permission/cache contract; the CLI does not prove what the HTTP
+workers or proxies execute.
+
+The native recent portal materializes the requested ranked identities
+on a fresh primary and rechecks the exact epoch before returning.
+Incomplete ranking is an error, never a successful empty list. Current
+anonymous root argument renders use the existing complete six-list
+reader and do not classify a refused read as an orphan. Private
+projection parses do not consult the reviewed reader or invalidate
+their observation expiry in response to a closed public seal. The
+disposable FR/EN MariaDB fixture exercises actual HTML before and after
+a real relation edit, not just diagnostic arrays.
+
+**Not ready for production activation.** The general setting uses an
+intentionally conservative transition guard: reject old parser-cache
+entries, prevent Vector/Minerva file reuse and reading fragment reuse,
+and disable early conditional/public cache responses across namespaces.
+It must not be used as the permanent cache solution. Historical
+revisions, logged-in views, current ApiParse/reading-mode contexts,
+permission-aware cache admission, upstream cache invalidation and
+ordinary delete/restore quarantine recovery still need end-to-end
+validation. No config, trigger, data or schedule changes are included.

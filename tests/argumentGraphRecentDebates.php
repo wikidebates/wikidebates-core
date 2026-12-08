@@ -9,6 +9,18 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+define( 'WD_TEST_GRAPH_READ_REVIEW', [
+	'language' => $language, 'campaign_id' => str_repeat( 'd', 32 ),
+	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+	'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'maintenance_runtime_sha256' => str_repeat( 'e', 64 ),
+	'review_sha256' => str_repeat( 'f', 64 ), 'web_deployment_sha256' => str_repeat( 'a', 64 ),
+	'reader_review_sha256' => str_repeat( '9', 64 ),
+	'schema_sha256' => [
+		'wk_argument_graph_change' => str_repeat( '1', 64 ),
+		'wk_argument_graph_edge' => str_repeat( '2', 64 ),
+		'wk_argument_graph_page' => str_repeat( '3', 64 ),
+	],
+] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
 
@@ -18,6 +30,11 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Request\FauxRequest;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -113,7 +130,43 @@ try {
 		$commit();
 	}
 	same( [], Journal::pending( $db ), 'Clean disposable journal' );
-	$contract = hash( 'sha256', 'fixture only recent ranking ' . $language );
+	$contract = GraphReadReview::configuredContract( $language );
+	check( is_string( $contract ), 'Explicit synthetic reader review configured' );
+	check( GraphNavigationCache::protectsTitle( Title::newFromText( 'Project:Fixture' ) ),
+		'Transition also isolates non-main portal HTML' );
+	$context = RequestContext::getMain();
+	$childTitle = Title::newFromText( $b );
+	$revision = $services->getRevisionLookup()->getRevisionByTitle( $childTitle );
+	check( $revision !== null, 'Current child revision' );
+	$render = static function ( string $source, string $reason = 'page-view' ) use (
+		$services, $context, $childTitle, $revision, $human
+	): ParserOutput {
+		$context->setTitle( $childTitle );
+		$context->setUser( $services->getUserFactory()->newAnonymous() );
+		$context->setRequest( new FauxRequest() );
+		try {
+			$options = ParserOptions::newFromAnon();
+			$options->setRenderReason( $reason );
+			return $services->getParserFactory()->create()->parse( $source, $childTitle, $options, true, true, $revision->getId() );
+		} finally {
+			$context->setUser( $human );
+		}
+	};
+	$portal = static fn (): ParserOutput => $render( '{{#recentdebates:modified|publish=no}}' );
+	$activePortal = static fn (): ParserOutput => $render( '{{#recentdebates:active|publish=no}}' );
+	$childRender = static fn (): ParserOutput => $render( $argument() );
+	$shows = static fn ( ParserOutput $po, string $title ): bool =>
+		str_contains( $po->getText(), $title ) || str_contains( $po->getText(), str_replace( ' ', '_', $title ) );
+	$unavailable = $childRender();
+	check( str_contains( $unavailable->getText(), 'wk-graph-navigation-unavailable' ),
+		'Unavailable graph is not an orphan classification' );
+	same( 0, $unavailable->getCacheExpiry(), 'Unavailable graph output is not cacheable' );
+	check( str_contains( $portal()->getText(), 'class="error"' ), 'Closed portal is an error, not empty ranking' );
+	check( str_contains( $activePortal()->getText(), 'class="error"' ), 'Closed active portal is also an error' );
+	$cold = $render( $argument(), 'wikidebates-argument-map' );
+	check( $cold->getCacheExpiry() > 0, 'Private projection retains observation expiry while public seal is closed' );
+	same( null, $cold->getExtensionData( GraphNavigationCache::DATA_KEY ), 'Private projection never uses reader authority' );
+	$commit();
 	$read = static fn (): array => RecentDebatePortal::observeGraphRankings( $services, $language, $contract );
 	$closed = static function ( array $result, string $label ): void {
 		same( 'unavailable', $result['status'], $label );
@@ -140,6 +193,18 @@ try {
 	same( [ $key( $alpha ) ], $result['parents'][$key( $alpha )], 'Debate contributes itself' );
 	same( $parents, $result['modified'], 'Modified ranking first appearance and canonical title order' );
 	same( array_reverse( $parents ), $result['active'], 'Equal distinct counts keep descending title tie' );
+	$native = $childRender();
+	check( is_array( $native->getExtensionData( GraphNavigationCache::DATA_KEY ) ),
+		'Real no-SMW argument renderer selects reviewed SQL reader' );
+	check( $shows( $native, $alpha ) && $shows( $native, $beta ) &&
+		!str_contains( $native->getText(), 'wk-graph-navigation-unavailable' ), 'Both native roots visible in actual HTML' );
+	same( 0, $native->getCacheExpiry(), 'Native HTML not cached during transition' );
+	foreach ( [ $portal(), $activePortal() ] as $portalOutput ) {
+		check( $shows( $portalOutput, $alpha ) && $shows( $portalOutput, $beta ) &&
+			!str_contains( $portalOutput->getText(), 'class="error"' ), 'Real no-SMW recent portal renders native ranking' );
+		same( 0, $portalOutput->getCacheExpiry(), 'Native portal output not cached during transition' );
+	}
+	$commit();
 
 	$readDb = $services->getDBLoadBalancer()->getConnection(
 		ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
@@ -159,6 +224,10 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	check( str_contains( $childRender()->getText(), 'wk-graph-navigation-unavailable' ),
+		'Dirty graph no longer renders former parent links as current' );
+	check( str_contains( $portal()->getText(), 'class="error"' ), 'Dirty graph closes real portal' );
+	$commit();
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified incremental relation repair' );
 	same( [], Journal::pending( $db ), 'Exact dirty tokens acknowledged' );
@@ -169,6 +238,10 @@ try {
 	same( 'candidate', $result['status'], 'Fresh ranking after incremental repair' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Unedited descendant loses old inherited root' );
 	same( [ $key( $alpha ), $key( $beta ) ], $result['active'], 'Remaining active counts reflect actual graph' );
+	$updated = $childRender();
+	check( $shows( $updated, $alpha ) && !$shows( $updated, $beta ),
+		'Unedited child HTML reflects repaired native relationships' );
+	$commit();
 
 	// Real argument move: parent and descendant are connected through the
 	// old redirect until the editorial follow-up rewrites the literal link.
