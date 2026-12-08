@@ -1129,45 +1129,60 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 	} );
 }
 
-test( 'recent-contributions requests operate only on the clicked block in Chromium', async ( t ) => {
-	const { page } = await fixture( t, 'minerva' );
-	await page.evaluate( () => {
-		const originalGet = mw.config.get;
-		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames' ? {} : originalGet( key );
-		mw.message = () => ( { exists: () => true } );
-		mw.msg = ( key ) => key;
-		window.expandCalls = [];
-		mw.Api = function () {
-			this.post = ( params ) => {
-				const deferred = jQuery.Deferred();
-				window.expandCalls.push( { params, deferred } );
-				return deferred.promise();
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( 'recent contributions stay silent initially, show slow feedback and retry only their own block (' + skin + ')', async ( t ) => {
+		const { page } = await fixture( t, skin );
+		await page.evaluate( () => {
+			const originalGet = mw.config.get;
+			mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames' ? {} : originalGet( key );
+			mw.message = () => ( { exists: () => true } );
+			mw.msg = ( key ) => key;
+			window.expandCalls = [];
+			mw.Api = function () {
+				this.post = ( params ) => {
+					const deferred = jQuery.Deferred();
+					window.expandCalls.push( { params, deferred } );
+					return deferred.promise();
+				};
 			};
-		};
-		document.getElementById( 'bodyContent' ).innerHTML = [ 'A', 'B' ].map( ( id ) =>
-			'<section id="recent-' + id + '"><h2 class="latest-changes-button">Recent</h2>' +
-			'<div class="latest-changes-button mw-ui-button" data-page="Debate ' + id + '">Show</div>' +
-			'<div class="latest-changes-wrapper"></div></section>' ).join( '' );
+			document.getElementById( 'bodyContent' ).innerHTML = [ 'A', 'B' ].map( ( id ) =>
+				'<section id="recent-' + id + '"><h2 class="latest-changes-button">Recent</h2>' +
+				'<div class="latest-changes-button mw-ui-button" data-page="Debate ' + id + '">Show</div>' +
+				'<div class="latest-changes-wrapper"></div></section>' ).join( '' );
+		} );
+		await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
+		await page.addScriptTag( { path: path.join( root, 'modules/features/view.ns0.idle.js' ) } );
+		await page.click( '#recent-B h2' );
+		assert.equal( await page.evaluate( () => window.expandCalls.length ), 0 );
+		const initial = await page.evaluate( () => {
+			const button = document.querySelector( '#recent-B .mw-ui-button' );
+			button.click();
+			return { busy: button.getAttribute( 'aria-busy' ), status: !!document.querySelector( '#recent-B .wk-expand-status' ) };
+		} );
+		assert.deepEqual( initial, { busy: 'true', status: false } );
+		await page.waitForFunction( () => window.expandCalls.length === 1 );
+		assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
+			'{{#recentdebatechanges: page=Debate B|limit=100}}' );
+		await page.waitForSelector( '#recent-B .wk-expand-status[role="status"]' );
+		assert.equal( await page.locator( '#recent-B .wk-expand-status' ).evaluate( node => node.tagName ), 'DIV' );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), true );
+		assert.equal( await page.locator( '#recent-A .wk-expand-status' ).count(), 0 );
+		await page.evaluate( () => { window.expandCalls[ 0 ].deferred.reject( 'http' ); } );
+		await page.waitForSelector( '#recent-B .wk-expand-status[role="alert"]' );
+		assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), true );
+		assert.equal( await page.evaluate( () => {
+			document.querySelector( '#recent-B .mw-ui-button' ).click();
+			return !!document.querySelector( '#recent-B .wk-expand-status' );
+		} ), false );
+		await page.waitForFunction( () => window.expandCalls.length === 2 );
+		await page.evaluate( () => { window.expandCalls[ 1 ].deferred.resolve( { parse: { text: '<ul id="recovered-latest"><li>New</li></ul>' } } ); } );
+		await page.waitForSelector( '#recent-B #recovered-latest' );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), false );
+		assert.equal( await page.locator( '#recent-B .wk-expand-status' ).count(), 0 );
+		assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
 	} );
-	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
-	await page.addScriptTag( { path: path.join( root, 'modules/features/view.ns0.idle.js' ) } );
-	await page.click( '#recent-B h2' );
-	assert.equal( await page.evaluate( () => window.expandCalls.length ), 0 );
-	await page.click( '#recent-B .mw-ui-button' );
-	await page.waitForFunction( () => window.expandCalls.length === 1 );
-	assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
-		'{{#recentdebatechanges: page=Debate B|limit=100}}' );
-	await page.evaluate( () => { window.expandCalls[ 0 ].deferred.reject( 'http' ); } );
-	await page.waitForSelector( '#recent-B .wk-expand-status[role="alert"]' );
-	assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
-	assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), true );
-	await page.click( '#recent-B .mw-ui-button' );
-	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { window.expandCalls[ 1 ].deferred.resolve( { parse: { text: '<ul id="recovered-latest"><li>New</li></ul>' } } ); } );
-	await page.waitForSelector( '#recent-B #recovered-latest' );
-	assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), false );
-	assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
-} );
+}
 
 test( 'Vector hover uses the user language in its element-local cache and rejects late stale replies', async ( t ) => {
 	const { page } = await fixture( t, 'vector' );
