@@ -207,10 +207,21 @@
 				"ext.wikidebates.common.parseShared"
 			]
 		},
+		"ext.wikidebates.common.expand": {
+			"scripts": [
+				"common/expand.js"
+			],
+			"dependencies": [
+				"jquery",
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
+			]
+		},
 		"ext.wikidebates.common.parse": {
 			"dependencies": [
 				"ext.wikidebates.common.pageParse",
-				"ext.wikidebates.common.wikitextParse"
+				"ext.wikidebates.common.wikitextParse",
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.scan": {
@@ -539,7 +550,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.wikitextParse"
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.helpTooltips": {
@@ -667,7 +678,8 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.features.autoId"
+				"ext.wikidebates.features.autoId",
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.vector.refTooltips": {

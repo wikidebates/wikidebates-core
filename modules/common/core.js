@@ -53,6 +53,7 @@
 		function stop() {
 			if ( stopped ) return;
 			stopped = true;
+			stop.pending = false;
 			if ( observer ) observer.disconnect();
 			if ( timer !== null ) W.clearTimeout( timer );
 		}
@@ -62,9 +63,10 @@
 			try { result = test(); } catch ( e ) {}
 			if ( result ) {
 				stop();
-				done( result );
+				try { done( result ); } catch ( e ) { console.error( 'WK DOM control failed', e ); }
 			}
 		}
+		stop.pending = true;
 		check();
 		if ( !stopped && typeof W.MutationObserver === 'function' ) {
 			observer = new W.MutationObserver( check );

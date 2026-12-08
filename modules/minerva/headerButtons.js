@@ -53,7 +53,7 @@
 			if ( subject && tagline ) {
 				if ( pendingSubject ) { pendingSubject(); pendingSubject = null; }
 				WK.wkMovePageControl( subject, tagline, { cssFloat: 'right', display: 'inline' } );
-			} else if ( subject && !pendingSubject ) {
+			} else if ( subject && ( !pendingSubject || !pendingSubject.pending ) ) {
 				pendingSubject = WK.wkWaitForDom( function () {
 					var control = D.getElementById( 'bouton-modifier-sujet' );
 					var target = D.querySelector( '.pre-content.heading-holder .tagline' );
@@ -65,6 +65,7 @@
 			}
 			WK.wkMoveCategoryControl();
 		}
+		moveHeaderControls();
 		WK.wkBindContentScan( moveHeaderControls );
 
 		function moveInterlanguage() {
@@ -94,10 +95,10 @@
 						link.appendChild( icon );
 						li.appendChild( link );
 						ul.appendChild( li );
+						// Retain the source until the actual destination exists.
+						bouton.remove();
 					}
 				}
-					// Keep the marker until its real menu destination exists.
-					if ( ul && ul.tagName === 'UL' ) bouton.remove();
 			}
 		}
 
@@ -115,7 +116,7 @@
 		}
 
 
-		var pendingEdit = null;
+		var pendingEdit = null, pendingMenu = null;
 		function findEditLink() {
 			var caEdit = D.querySelector( '#ca-edit' );
 			if ( !caEdit ) return null;
@@ -133,11 +134,22 @@
 		WK.wkBindContentScan( function () {
 			moveInterlanguage();
 			replaceEditIcon();
+			if ( D.body.classList.contains( 'is-authenticated' ) &&
+				D.getElementById( 'bouton-modifier-interlangue' ) && !D.querySelector( 'ul#p-tb' ) &&
+				( !pendingMenu || !pendingMenu.pending ) ) {
+				pendingMenu = WK.wkWaitForDom( function () {
+					return D.querySelector( 'ul#p-tb' );
+				}, function () {
+					pendingMenu = null;
+					moveInterlanguage();
+					replaceEditIcon();
+				}, 4000 );
+			}
 			var result = findEditLink();
 			if ( result ) {
 				if ( pendingEdit ) { pendingEdit(); pendingEdit = null; }
 				updateEditLink( result );
-			} else if ( !pendingEdit && D.querySelector( '#bouton-modifier-sujet a, #bouton-modifier-categories a' ) ) {
+			} else if ( ( !pendingEdit || !pendingEdit.pending ) && D.querySelector( '#bouton-modifier-sujet a, #bouton-modifier-categories a' ) ) {
 				pendingEdit = WK.wkWaitForDom( findEditLink, function ( value ) {
 					pendingEdit = null;
 					updateEditLink( value );

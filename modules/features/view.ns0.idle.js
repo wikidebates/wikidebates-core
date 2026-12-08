@@ -21,25 +21,7 @@
 			if ( !page ) return;
 
 			var query = '{{#recentdebatechanges: page=' + page + '|limit=100}}';
-			var button = this;
-			if ( typeof WK.wkExpandWikitext === 'function' ) {
-				WK.wkExpandWikitext( button, 'latest-changes-wrapper', 'latest-changes-drop', query, 'latest' );
-				return;
-			}
-			// Prevent duplicate activation during the first module load.
-			if ( button.getAttribute( 'aria-busy' ) === 'true' ) return;
-			button.setAttribute( 'aria-busy', 'true' );
-			WK.wkLoadModules( 'ext.wikidebates.common.wikitextParse' ).then( function () {
-				button.removeAttribute( 'aria-busy' );
-				if ( button.isConnected ) WK.wkExpandWikitext( button, 'latest-changes-wrapper', 'latest-changes-drop', query, 'latest' );
-			}, function () {
-				button.removeAttribute( 'aria-busy' );
-				if ( button.isConnected ) {
-					var status = $( button ).next( '.wk-expand-status' );
-					if ( !status.length ) status = $( '<span class="wk-expand-status" role="alert"></span>' ).insertAfter( button );
-					status.text( WK.wkMsgD( 'wk-expand-load-error', 'Unable to load this content. Select the button again to retry.' ) );
-				}
-			} );
+			WK.wkExpandWikitext( this, 'latest-changes-wrapper', 'latest-changes-drop', query, 'latest' );
 		} );
 	}
 

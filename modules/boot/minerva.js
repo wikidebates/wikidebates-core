@@ -260,14 +260,14 @@
 			var btn = D.getElementById( 'mw-mf-main-menu-button' );
 			if ( !btn ) return;
 
+			var pending = null;
 			var onOpen = function () {
-
-				btn.removeEventListener( 'click', onOpen );
-
-				WK.wkWaitForDom( function () {
+				if ( pending && pending.pending ) return;
+				pending = WK.wkWaitForDom( function () {
 					var menu = D.getElementById( 'mw-mf-page-left' );
 					return menu && menu.querySelector( 'ul#p-navigation, ul#p-interaction' ) ? menu : null;
 				}, function () {
+					btn.removeEventListener( 'click', onOpen );
 					initMenu_Minerva();
 					try { WK.wkApplyMinervaMenuPatches(); } catch ( e ) {}
 				}, 4000 );

@@ -136,3 +136,24 @@ for ( const skin of [ 'vector-2022', 'minerva' ] ) {
 		assert.equal( intervals, 0 );
 	} );
 }
+
+
+for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+	test( skin + ': a late language menu receives the existing edit link without a timer loop', async ( t ) => {
+		const { window, run, close } = await environment( '<h1 id="firstHeading">Title</h1>' +
+			'<span id="bouton-modifier-interlangue"><a href="/languages">Languages</a></span>', { skin } );
+		t.after( close );
+		const D = window.document;
+		D.body.classList.add( 'ns-0', 'is-authenticated' );
+		window.Wikidebates.wkMsg = key => key;
+		run( 'modules/' + ( skin === 'minerva' ? 'minerva' : 'vector' ) + '/headerButtons.js' );
+		await tick();
+		assert.ok( D.getElementById( 'bouton-modifier-interlangue' ) );
+		const menu = D.createElement( 'div' );
+		menu.innerHTML = skin === 'minerva' ? '<ul id="p-tb"></ul>' : '<div id="p-lang-btn"><div class="vector-dropdown-content"></div></div>';
+		D.body.appendChild( menu );
+		await tick();
+		assert.equal( D.getElementById( 'bouton-modifier-interlangue' ), null );
+		assert.equal( menu.querySelectorAll( 'a[href$="/languages"]' ).length, 1 );
+	} );
+}

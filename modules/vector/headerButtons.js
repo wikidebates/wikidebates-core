@@ -85,7 +85,7 @@
 				if ( pendingMenu ) { pendingMenu(); pendingMenu = null; }
 				return;
 			}
-			if ( !pendingMenu && !D.querySelector( '#p-lang-btn .vector-dropdown-content' ) ) {
+			if ( ( !pendingMenu || !pendingMenu.pending ) && !D.querySelector( '#p-lang-btn .vector-dropdown-content' ) ) {
 				pendingMenu = WK.wkWaitForDom( function () {
 					return D.querySelector( '#p-lang-btn .vector-dropdown-content' );
 				}, function () {

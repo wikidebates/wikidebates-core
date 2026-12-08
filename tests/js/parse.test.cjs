@@ -380,4 +380,5 @@ test( 'page and wikitext pools load independently and share the transport instan
 		assert.ok(!deps.has('ext.wikidebates.common.wikitextParse'));
 	}
 	assert.ok(!closure('ext.wikidebates.view.ns0.idle').has('ext.wikidebates.common.wikitextParse'));
+	assert.ok(!closure('ext.wikidebates.features.moreContent').has('ext.wikidebates.common.wikitextParse'));
 } );

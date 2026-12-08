@@ -207,3 +207,51 @@ test( 'retired generic more-content buttons do not send parse requests', async (
 	assert.equal( calls.length, 0 );
 	assert.equal( $( '#first .wk-expand-status' ).length, 0 );
 } );
+
+
+test( 'recent contributions and portal expansions share a click-only wikitext loader and retry UI', async ( t ) => {
+	const env = await environment( html, { wgWikidebatesWikiNames: { 'wk-param-page': 'page' } } );
+	t.after( env.close );
+	const { window, $, run } = env, WK = window.Wikidebates;
+	window.mw.message = key => ( { exists: () => Object.hasOwn( catalogs.fr, key ) } );
+	window.mw.msg = key => catalogs.fr[ key ];
+	const modules = [], posts = [];
+	let loading;
+	window.mw.loader.using = name => {
+		modules.push( name );
+		loading = $.Deferred();
+		return loading.promise();
+	};
+	window.mw.Api = function () {
+		this.post = params => {
+			posts.push( params );
+			return $.Deferred().resolve( { parse: { text: '<div class="wk-recent-debates-extra">Loaded</div>' } } ).promise();
+		};
+	};
+	run( 'modules/common/i18n.js' );
+	run( 'modules/common/parse-shared.js' );
+	run( 'modules/common/expand.js' );
+	run( 'modules/features/view.ns0.idle.js' );
+	run( 'modules/features/moreContent.js' );
+	assert.equal( typeof WK.wkParseWikitext, 'undefined' );
+	assert.deepEqual( modules, [] );
+	$( '#latest-a .mw-ui-button' ).trigger( 'click' ).trigger( 'click' );
+	await tick();
+	assert.deepEqual( modules, [ 'ext.wikidebates.common.wikitextParse' ] );
+	assert.equal( posts.length, 0 );
+	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-loading'] );
+	loading.reject( 'offline' );
+	await tick();
+	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-load-error'] );
+	$( '#latest-a .mw-ui-button' ).trigger( 'click' );
+	await tick();
+	assert.equal( modules.length, 2 );
+	run( 'modules/common/wikitext-parse.js' );
+	loading.resolve();
+	await tick();
+	assert.equal( posts.length, 1 );
+	$( '#first .more-content-button' ).trigger( 'click' );
+	await tick();
+	assert.equal( posts.length, 2 );
+	assert.equal( modules.length, 2, 'The same engine is reused for other expansions' );
+} );
