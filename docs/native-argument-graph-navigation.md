@@ -681,3 +681,17 @@ semantics are proven. Move/restore/import and direct PageUpdater paths
 need real entry-point tests and transactional proofs; a pre-move check
 alone does not close the race. No default activation or production write
 authorization is included here.
+
+The stronger `literal-target-trace-v2` observation compares normalized
+literal names, including missing leaves, and every public redirect-chain
+identity and revision, not merely the resulting child-ID set. This is
+necessary to use the existing repair planner for a future incremental
+writer proof: two aliases resolving to the same argument today can have
+different dependencies tomorrow. For a prospective local redirect to an
+argument, a cycle can only be introduced by reaching the edited name
+(including through an alias chain). For an existing argument the current
+reverse graph is a useful exact witness only under writer approval. For
+a new name or alias retargeting, its affected incoming sources must instead
+be derived from complete independently verified direct names and traces.
+This change does not authorize either of the latter mutation paths from
+SQL. Keep the existing literal fallback and fail closed.

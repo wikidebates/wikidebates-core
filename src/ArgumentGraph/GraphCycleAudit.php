@@ -22,11 +22,11 @@ final class GraphCycleAudit {
 
 	/**
 	 * Compare the exact lexical guard, not the renderer's model. Resolve
-	 * each literal target through the current public resolver. Only the
-	 * set of directed child identities matters for reachability; the two
-	 * argument roles and duplicate occurrences share the same graph.
-	 * The resolver returns an argument ID, zero for a missing leaf, or null
-	 * for an unverified target. Never approve a partial observation.
+	 * each literal target through the current public resolver. Both roles
+	 * share a graph, but the complete normalized name and redirect trace
+	 * matter for incremental repair, missing-name creation and alias retargeting.
+	 * The resolver returns the independent target witness or null. A matching
+	 * set of resolved child IDs alone is insufficient.
 	 */
 	public static function compareSource( string $text, array $config, bool $redirect,
 		?int $kind, array $edges, callable $resolve ): string {
@@ -60,28 +60,88 @@ final class GraphCycleAudit {
 		}
 		$expected = $actual = [];
 		foreach ( $shape['targets'] as $name ) {
-			$id = $resolve( $name );
-			if ( !is_int( $id ) || $id < 0 ) {
+			$title = ArgumentCandidates::title( $name );
+			if ( !$title ) {
 				return 'unverified-literal-target';
 			}
-			if ( $id > 0 ) {
-				$expected[$id] = true;
+			$key = 't:' . $title->getDBkey();
+			if ( !isset( $expected[$key] ) ) {
+				$witness = $resolve( $title->getDBkey() );
+				if ( !is_array( $witness ) ) {
+					return 'unverified-literal-target';
+				}
+				$expected[$key] = $witness;
 			}
 		}
-		foreach ( $edges as $edge ) {
-			if ( !in_array( (int)$edge->wage_type, [ RelationRows::JUSTIFICATION, RelationRows::OBJECTION ], true ) ) {
+		foreach ( $edges as $row ) {
+			if ( !in_array( (int)$row->wage_type, [ RelationRows::JUSTIFICATION, RelationRows::OBJECTION ], true ) ) {
 				return 'edge-role-mismatch';
 			}
-			if ( $edge->wage_resolution === 'argument' && (int)$edge->wage_child > 0 ) {
-				$actual[(int)$edge->wage_child] = true;
-			} elseif ( !in_array( $edge->wage_resolution, [ 'missing', 'broken-redirect' ], true ) ||
-				$edge->wage_child !== null ) {
+			$edge = GraphStore::edgeFromRow( $row );
+			$key = 't:' . $edge['wage_target_title'];
+			if ( $edge['wage_target_title'] === null || !isset( $expected[$key] ) ||
+				GraphCandidate::normalize( $edge['wage_target_raw'] ) !== $edge['wage_target_title'] ) {
+				return 'literal-name-set-mismatch';
+			}
+			try {
+				$witness = array_intersect_key( $edge, array_fill_keys( [
+					'wage_target_page', 'wage_target_revision', 'wage_child', 'wage_resolution', 'wage_trace',
+				], true ) );
+				if ( RelationRows::targetObservations( [ $edge ] ) === null ) {
+					return 'unverified-stored-target';
+				}
+				$witness['wage_trace'] = $witness['wage_trace'] === null ? null :
+					json_decode( $witness['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+			} catch ( \JsonException $error ) {
 				return 'unverified-stored-target';
 			}
+			if ( $witness !== $expected[$key] ) {
+				return 'target-witness-mismatch';
+			}
+			$actual[$key] = true;
 		}
-		ksort( $expected, SORT_NUMERIC );
-		ksort( $actual, SORT_NUMERIC );
-		return $expected === $actual ? 'argument' : 'child-set-mismatch';
+		return array_diff_key( $expected, $actual ) ? 'literal-name-set-mismatch' : 'argument';
+	}
+
+	/**
+	 * Independent public lexical resolver, including missing terminal names.
+	 * This witness has the same compact shape as the SQL row but is derived
+	 * exclusively from the live edit guard, never from a graph lookup.
+	 */
+	public static function resolveTarget( IContextSource $context, string $name, array $config ): ?array {
+		$title = ArgumentCandidates::title( $name );
+		if ( !$title ) {
+			return null;
+		}
+		$trace = [];
+		$item = ArgumentCandidates::resolveArgument(
+			$context, $title, $config, IDBAccessObject::READ_LATEST, $trace, true
+		);
+		if ( !in_array( $item['status'], [ 'argument', 'missing' ], true ) ) {
+			return null;
+		}
+		$missing = $item['status'] === 'missing';
+		$child = $missing ? null : (int)$item['revision']->getPageId();
+		$last = count( $trace ) - 1;
+		foreach ( $trace as $i => &$step ) {
+			$step['status'] = !$missing && $i === $last ? 'argument' : 'redirect';
+		}
+		unset( $step );
+		if ( $missing ) {
+			$trace[] = [ 'title' => $item['title']->getDBkey(), 'id' => null,
+				'revision' => null, 'status' => 'missing' ];
+		}
+		if ( !$trace || $trace[0]['title'] !== $title->getDBkey() ) {
+			return null;
+		}
+		$redirected = count( $trace ) > 1;
+		return [
+			'wage_target_page' => $trace[0]['id'],
+			'wage_target_revision' => $trace[0]['revision'],
+			'wage_child' => $child,
+			'wage_resolution' => $missing ? ( $redirected ? 'broken-redirect' : 'missing' ) : 'argument',
+			'wage_trace' => $redirected ? $trace : null,
+		];
 	}
 
 	/**
@@ -115,6 +175,7 @@ final class GraphCycleAudit {
 			'graph_contract' => $contract,
 			'checkpoint_domain' => $maintenanceContract === null ? 'reader' : 'maintenance',
 			'write_authorized' => false, 'checkpoint_written' => false, 'epoch' => null,
+			'witness_format' => 'literal-target-trace-v2',
 			'valid_until' => null, 'pages' => 0, 'edges' => 0, 'counts' => [],
 			'issues' => [], 'complete' => false, 'coverage_certified' => false ];
 		$blocked = static function ( string $reason ) use ( &$report, $start ): array {
@@ -182,7 +243,8 @@ final class GraphCycleAudit {
 			$edges = [];
 			$count = 0;
 			foreach ( $db->newSelectQueryBuilder()->select( [
-				'wage_parent', 'wage_type', 'wage_position', 'wage_resolution', 'wage_child',
+				'wage_parent', 'wage_type', 'wage_position', 'wage_target_raw', 'wage_target_title',
+				'wage_target_page', 'wage_target_revision', 'wage_resolution', 'wage_child', 'wage_trace',
 			] )->from( GraphStore::EDGES )->where( [ 'wage_parent' => array_keys( $pages ) ] )
 				->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->limit( self::EDGE_BUDGET + 1 )
 				->caller( __METHOD__ )->fetchResultSet() as $edge ) {
@@ -192,22 +254,10 @@ final class GraphCycleAudit {
 				$edges[(int)$edge->wage_parent][] = $edge;
 			}
 			$memo = [];
-			$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?int {
-				$title = ArgumentCandidates::title( $name );
-				if ( !$title ) {
-					return null;
-				}
-				$key = 't:' . $title->getDBkey();
+			$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?array {
+				$key = 't:' . $name;
 				if ( !array_key_exists( $key, $memo ) ) {
-					$trace = [];
-					$item = ArgumentCandidates::resolveArgument(
-						$context, $title, $config, IDBAccessObject::READ_LATEST, $trace, true
-					);
-					$memo[$key] = match ( $item['status'] ) {
-						'argument' => (int)$item['revision']->getPageId(),
-						'missing' => 0,
-						default => null,
-					};
+					$memo[$key] = self::resolveTarget( $context, $name, $config );
 				}
 				return $memo[$key];
 			};

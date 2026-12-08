@@ -95,7 +95,7 @@ $incoming = Title::newFromText( 'WD integration incoming' );
 $wide = Title::newFromText( 'WD integration wide argument' );
 $blank = $argument();
 $ar = $save( $a, $blank );
-$save( $alias, '#REDIRECT [[' . $a->getText() . ']]' );
+$aliasRevision = $save( $alias, '#REDIRECT [[' . $a->getText() . ']]' );
 $br = $save( $b, $argument( $field( 'Objection', $alias ) ) );
 $cr = $save( $c, $argument( $field( 'Justification', $b ) ) );
 $lr = $save( $leaf, $blank );
@@ -215,15 +215,43 @@ try {
 	// Compare the real edit guard's lexical relation set, including an
 	// alias. A parser-derived graph can be structurally intact yet omit
 	// a literal edge, so a reader-only checkpoint is not enough.
-	$literalResolve = static fn ( string $name ): ?int =>
-		$name === $alias->getText() ? $aid : null;
+	$literalResolve = static fn ( string $name ): ?array =>
+		GraphCycleAudit::resolveTarget( $context, $name, $config );
 	$bText = $argument( $field( 'Objection', $alias ) );
-	$actualEdge = (object)[ 'wage_type' => RelationRows::OBJECTION,
-		'wage_resolution' => 'argument', 'wage_child' => $aid ];
+	$actualEdge = (object)[ 'wage_type' => RelationRows::OBJECTION, 'wage_position' => 1,
+		'wage_target_raw' => $alias->getText(), 'wage_target_title' => $alias->getDBkey(),
+		'wage_target_page' => $aliasRevision->getPageId(), 'wage_target_revision' => $aliasRevision->getId(),
+		'wage_resolution' => 'argument', 'wage_child' => $aid, 'wage_trace' => json_encode( [
+			[ 'title' => $alias->getDBkey(), 'id' => (int)$aliasRevision->getPageId(),
+				'revision' => (int)$aliasRevision->getId(), 'status' => 'redirect' ],
+			[ 'title' => $a->getDBkey(), 'id' => (int)$aid,
+				'revision' => (int)$ar->getId(), 'status' => 'argument' ],
+		], JSON_THROW_ON_ERROR ) ];
 	same( 'argument', GraphCycleAudit::compareSource( $bText, $config, false, RelationRows::ARGUMENT,
-		[ $actualEdge ], $literalResolve ), 'Literal guard alias resolves to the same SQL child' );
-	same( 'child-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
-		RelationRows::ARGUMENT, [], $literalResolve ), 'Missing SQL edge prevents cycle approval' );
+		[ $actualEdge ], $literalResolve ), 'Literal guard alias resolves through the exact SQL trace' );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [], $literalResolve ), 'Missing SQL name prevents cycle approval' );
+	$direct = (object)array_replace( (array)$actualEdge, [
+		'wage_target_raw' => $a->getText(), 'wage_target_title' => $a->getDBkey(),
+		'wage_target_page' => $aid, 'wage_target_revision' => $ar->getId(), 'wage_trace' => null,
+	] );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [ $direct ], $literalResolve ),
+		'Same resolved child does not excuse a lost alias dependency' );
+	$staleTrace = json_decode( $actualEdge->wage_trace, true, 512, JSON_THROW_ON_ERROR );
+	$staleTrace[1]['revision']++;
+	$stale = (object)array_replace( (array)$actualEdge, [ 'wage_trace' => json_encode( $staleTrace, JSON_THROW_ON_ERROR ) ] );
+	same( 'target-witness-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [ $stale ], $literalResolve ), 'Stale redirect terminal revision refused' );
+	$missingText = $argument( $field( 'Justification', $missing ) );
+	$missingEdge = (object)[ 'wage_type' => RelationRows::JUSTIFICATION, 'wage_position' => 1,
+		'wage_target_raw' => $missing->getText(), 'wage_target_title' => $missing->getDBkey(),
+		'wage_target_page' => null, 'wage_target_revision' => null, 'wage_resolution' => 'missing',
+		'wage_child' => null, 'wage_trace' => null ];
+	same( 'argument', GraphCycleAudit::compareSource( $missingText, $config, false,
+		RelationRows::ARGUMENT, [ $missingEdge ], $literalResolve ), 'Exact missing title is witnessed' );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $missingText, $config, false,
+		RelationRows::ARGUMENT, [], $literalResolve ), 'Omitting a missing title breaks incremental scope completeness' );
 	same( 'unverified-literal-target', GraphCycleAudit::compareSource( $bText, $config, false,
 		RelationRows::ARGUMENT, [ $actualEdge ], static fn () => null ), 'Unknown live target prevents approval' );
 	same( 'source-kind-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
