@@ -1,0 +1,91 @@
+{
+	"name": "Actual MW 1.43 ResourceLoader persistence experiment",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"maintenance/pagePerformanceLoaderCache.cjs",
+				"tests/js/page-performance-probe.test.cjs",
+				"tests/nativeSearchHttp/run.sh",
+				"tests/nativeSearchHttp/loaderStore.cjs",
+				".github/workflows/loader-store-experiment.yml"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"loader-store": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 20,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".loader-lab/mediawiki",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-vector",
+						"ref": "f8343d3fb433997a1fb715a5f934be7e221b25d4",
+						"path": ".loader-lab/mediawiki/skins/Vector",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					}
+				},
+				{
+					"name": "Verify deployed loader source and install disposable dependencies",
+					"run": "test \"$(git hash-object .loader-lab/mediawiki/resources/src/startup/mediawiki.loader.js)\" = 8776ec7e1ad4f881d1c9284a06eca619444c0fdb\ncomposer install --working-dir=.loader-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
+					"name": "Measure actual module declarators and ordinary persistence, FR and EN",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.loader-lab/mediawiki",
+						"WD_NATIVE_SEARCH_DISPOSABLE": "1",
+						"WD_LOADER_STORE_TEST": "1",
+						"WD_LOADER_STORE_MODE": "normal"
+					},
+					"run": "bash tests/nativeSearchHttp/run.sh fr vector-2022\nbash tests/nativeSearchHttp/run.sh en vector-2022"
+				},
+				{
+					"name": "Paired experiment: isolate large modules in stable public HTTP bundles (disposable checkout only)",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.loader-lab/mediawiki",
+						"WD_NATIVE_SEARCH_DISPOSABLE": "1",
+						"WD_LOADER_STORE_TEST": "1",
+						"WD_LOADER_STORE_MODE": "isolated"
+					},
+					"run": "set -euo pipefail\ntest \"$MW_INSTALL_PATH\" = \"$GITHUB_WORKSPACE/.loader-lab/mediawiki\"\ntest \"$(git hash-object \"$MW_INSTALL_PATH/resources/Resources.php\")\" = caec5eccd579386d492549d87557052a43dbbcc4\ncp \"$MW_INSTALL_PATH/resources/Resources.php\" \"$RUNNER_TEMP/loader-original-resources.php\"\ntrap 'cp \"$RUNNER_TEMP/loader-original-resources.php\" \"$MW_INSTALL_PATH/resources/Resources.php\"' EXIT\npython3 - <<'PY'\nimport os\nfrom pathlib import Path\nassert os.environ['WD_NATIVE_SEARCH_DISPOSABLE'] == '1'\npath = Path(os.environ['MW_INSTALL_PATH']) / 'resources/Resources.php'\nsource = path.read_text()\nfor name in ('jquery', 'vue'):\n\tanchor = \"\\t'\" + name + \"' => [\\n\"\n\tassert source.count(anchor) == 1\n\tsource = source.replace(anchor, anchor + \"\\t\\t'group' => 'wd-lab-\" + name + \"',\\n\")\npath.write_text(source)\nPY\nphp -l \"$MW_INSTALL_PATH/resources/Resources.php\"\nbash tests/nativeSearchHttp/run.sh fr vector-2022\nbash tests/nativeSearchHttp/run.sh en vector-2022"
+				}
+			]
+		}
+	}
+}

@@ -173,3 +173,41 @@ test( 'module-store diagnosis returns only selected states, sizes and current-ve
 	assert.doesNotMatch( JSON.stringify( result ), /private code|private implementation|current@|other/ );
 	assert.equal( vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', { window: {} } ), null );
 } );
+
+test( 'store diagnosis distinguishes memory membership from persisted reusable modules', () => {
+	const vm = require( 'node:vm' );
+	const { captureLoaderStore } = require( '../../maintenance/pagePerformanceLoaderCache.cjs' );
+	const inspect = ( raw, fail = false ) => vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', {
+		window: {
+			localStorage: {
+				getItem: key => {
+					assert.equal( key, 'private-storage-key' );
+					if ( fail ) throw new Error( 'blocked' );
+					return raw;
+				}
+			},
+			mw: { loader: {
+				store: { enabled: true, key: 'private-storage-key', vary: 'private-vary',
+					items: { 'jquery@current': 'private-memory-code' }, queue: [], stats: {} },
+				moduleRegistry: { jquery: { version: 'current', state: 'ready' },
+					vue: { version: 'current', state: 'registered' } }
+			} }
+		}
+	} );
+	const record = { vary: 'private-vary', asOf: Math.ceil( Date.now() / 1e7 ),
+		items: { 'vue@current': 'private-disk-code', 'jquery@old': 'private-old-code' } };
+	const valid = inspect( JSON.stringify( record ) );
+	assert.equal( valid.storageStatus, 'valid' );
+	assert.equal( valid.modules.jquery.storedCurrentVersion, true );
+	assert.equal( valid.modules.jquery.persistedCurrentVersion, false );
+	assert.equal( valid.modules.vue.persistedCurrentVersion, true );
+	assert.doesNotMatch( JSON.stringify( valid ), /private-|@current|@old/ );
+	assert.equal( inspect( null ).modules.jquery.persistedCurrentVersion, false );
+	assert.equal( inspect( null ).storageStatus, 'absent' );
+	assert.equal( inspect( null, true ).storageStatus, 'unavailable' );
+	assert.equal( inspect( '{' ).storageStatus, 'malformed' );
+	assert.equal( inspect( 'x'.repeat( 5 * 1024 * 1024 + 1 ) ).storageStatus, 'oversized' );
+	assert.equal( inspect( JSON.stringify( { ...record, vary: 'other' } ) ).storageStatus, 'incompatible' );
+	assert.equal( inspect( JSON.stringify( { ...record, asOf: record.asOf - 300 } ) ).storageStatus, 'expired' );
+	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
+} );

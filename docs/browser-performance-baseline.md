@@ -71,6 +71,48 @@ statistics, never code. MW 1.43's internal store rejects declarators over
 idle callback. HTTP resource sizes are not exactly declarator lengths.
 This is a plausible explanation for the intermittent standalone jQuery/Vue
 downloads in #378, not a reason to raise the core store limit.
+The diagnostic also checks the actual persisted MW store record, independently
+of in-memory membership, using only the loader's own key and a bounded read.
+It reports validity/mismatch/absence and selected current-version membership,
+without exporting the key, vary string, module code, or any other storage.
+The disposable FR/EN ResourceLoader experiment uses MW 1.43.12's exact loader
+blob (also present in the deployed Farm), the pinned Vector fork, and a small
+control module. It observes normal persistence and subsequent reuse, without
+forcing store writes. A separate paired laboratory run uses the ordinary lazy search activation
+and then temporarily assigns jquery and vue distinct, non-reserved public
+ResourceLoader groups in the disposable checkout only. This tests whether
+the first and second request have identical module identities and versions
+and whether Chromium can reuse the ordinary HTTP cache. The test restores
+the original definitions on exit. Compare all cold and warm request counts,
+transfers and cache sources; a reduction in duplicate transfer can cost an
+extra initial HTTP request. This is not a production grouping proposal or
+a measurement of production cache behavior.
+
+### Measured paired experiment, 8 December 2026
+
+[Exact run 48158731673](https://github.com/wikidebates/wikidebates-core/actions/runs/48158731673/job/147805140934)
+used Chromium 141.0.7390.37, a fresh context followed by a second navigation
+to the same page, and the actual lazy Vector search. Both languages persisted
+the small control (16,157 code units), not jquery (140,685) or vue (149,638).
+
+| Language | Mode | Cold observed load.php requests / bytes | Warm observed load.php requests / bytes |
+| --- | --- | ---: | ---: |
+| FR | Normal | 10 / 930,815 | 6 / 291,300 |
+| FR | Isolated | 12 / 931,748 | 6 / 0 |
+| EN | Normal | 10 / 929,341 | 6 / 291,300 |
+| EN | Isolated | 12 / 930,274 | 6 / 0 |
+
+Counts include browser-cache request events, not wire requests. Normal warm
+navigation had four disk-cache events and two network transfers; the isolated
+variant had six disk-cache events and no transfer. The two large standalone
+responses retained the exact same version in both rounds. The extra cold
+cost was 933 bytes and two requests in each language, including headers.
+The loopback PHP server does not reproduce production HTTP compression or CDN
+behavior. These are two navigations in one context per language and mode, not
+a latency benchmark. No Minerva, authenticated, cross-page, compression, or
+release-invalidation conclusion follows from this experiment. Keep these
+separate validation gates for any proposed production change.
+
 Do not mix this optional instrumentation with latency baselines: observation
 itself can add overhead and the diagnostic deliberately allows a later close.
 The default schema-3 measurements remain unchanged.
