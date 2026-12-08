@@ -2,57 +2,70 @@
 
 // Optional laboratory observation only. Do not patch site handlers, intercept
 // requests, force modules, or retain targets, titles, URLs or response bodies.
-async function armPhase( locator, kind ) {
-	await locator.evaluate( ( target, name ) => {
-		const rows = window.__wdInteractionPhases ||= {};
-		const row = rows[name] = { initiallyReady: false, pointerDown: null,
-			eventStart: null, capture: null, readyFrame: null, followingFrame: null };
-		const visible = el => el && !el.closest( '[hidden], [inert]' ) &&
-			el.getClientRects().length > 0 && getComputedStyle( el ).visibility === 'visible';
-		const ready = () => {
-			if ( name === 'section' ) {
-				const section = target.closest( '.section-heading' )?.nextElementSibling;
-				return visible( section?.querySelector( '.argument-title a[href]' ) );
-			}
-			if ( name === 'argument' ) {
-				const el = document.getElementById( 'wk-reading-content' );
-				return visible( el ) && !el.hasAttribute( 'aria-busy' ) && el.childNodes.length > 0;
-			}
-			const menu = document.getElementById( 'mw-mf-page-left' );
-			const input = document.getElementById( 'main-menu-input' );
-			if ( !input?.checked || !menu?.querySelector( '#pt-about > a' ) ||
-				getComputedStyle( menu ).visibility !== 'visible' ) return false;
-			const rect = menu.getBoundingClientRect();
-			return rect.width > 0 && rect.left >= -1 && rect.right > 0;
-		};
-		row.initiallyReady = !!ready();
-		const matches = event => event.isTrusted && event.composedPath().includes( target );
-		const pointer = event => {
-			if ( matches( event ) && row.pointerDown === null ) row.pointerDown = event.timeStamp;
-		};
-		const clicked = event => {
-			if ( !matches( event ) ) return;
-			window.removeEventListener( 'pointerdown', pointer, true );
-			window.removeEventListener( 'click', clicked, true );
-			row.eventStart = event.timeStamp;
-			row.capture = performance.now();
-			// A pre-existing ready surface cannot prove this click opened it.
-			if ( row.initiallyReady ) return;
-			const check = () => {
-				const now = performance.now();
-				if ( now - row.capture > 15000 ) return;
-				if ( ready() ) {
-					row.readyFrame = performance.now();
-					requestAnimationFrame( () => { row.followingFrame = performance.now(); } );
-				} else {
-					requestAnimationFrame( check );
-				}
+async function armPhase( locator, kind, sectionLocator = null ) {
+	const sectionHandle = sectionLocator ? await sectionLocator.elementHandle() : null;
+	try {
+		await locator.evaluate( ( target, { name, section } ) => {
+			const rows = window.__wdInteractionPhases ||= {};
+			const row = rows[name] = { initiallyReady: false, pointerDown: null,
+				eventStart: null, capture: null, readyFrame: null, followingFrame: null };
+			if ( name === 'menu' ) row.firstVisibleFrame = null;
+			const visible = el => {
+				if ( !el || el.closest( '[hidden], [inert]' ) ||
+					getComputedStyle( el ).visibility !== 'visible' ) return false;
+				const rect = el.getBoundingClientRect();
+				return rect.width > 0 && rect.height > 0;
 			};
-			requestAnimationFrame( check );
-		};
-		window.addEventListener( 'pointerdown', pointer, true );
-		window.addEventListener( 'click', clicked, true );
-	}, kind );
+			const ready = () => {
+				if ( name === 'section' ) {
+					return !!section && Array.from( section.querySelectorAll( '.argument-title a[href]' ) ).some( visible );
+				}
+				if ( name === 'argument' ) {
+					const el = document.getElementById( 'wk-reading-content' );
+					return visible( el ) && !el.hasAttribute( 'aria-busy' ) && el.childNodes.length > 0;
+				}
+				const menu = document.getElementById( 'mw-mf-page-left' );
+				const input = document.getElementById( 'main-menu-input' );
+				if ( !input?.checked || !menu?.querySelector( '#pt-about > a' ) ||
+					getComputedStyle( menu ).visibility !== 'visible' ) return false;
+				const rect = menu.getBoundingClientRect();
+				if ( row.capture !== null && row.firstVisibleFrame === null &&
+					rect.width > 0 && rect.right > 0 && rect.left < innerWidth ) {
+					row.firstVisibleFrame = performance.now();
+				}
+				return rect.width > 0 && rect.left >= -1 && rect.right > 0;
+			};
+			row.initiallyReady = !!ready();
+			const matches = event => event.isTrusted && event.composedPath().includes( target );
+			const pointer = event => {
+				if ( matches( event ) && row.pointerDown === null ) row.pointerDown = event.timeStamp;
+			};
+			const clicked = event => {
+				if ( !matches( event ) ) return;
+				window.removeEventListener( 'pointerdown', pointer, true );
+				window.removeEventListener( 'click', clicked, true );
+				row.eventStart = event.timeStamp;
+				row.capture = performance.now();
+				// A pre-existing ready surface cannot prove this click opened it.
+				if ( row.initiallyReady ) return;
+				const check = () => {
+					const now = performance.now();
+					if ( now - row.capture > 15000 ) return;
+					if ( ready() ) {
+						row.readyFrame = performance.now();
+						requestAnimationFrame( () => { row.followingFrame = performance.now(); } );
+					} else {
+						requestAnimationFrame( check );
+					}
+				};
+				requestAnimationFrame( check );
+			};
+			window.addEventListener( 'pointerdown', pointer, true );
+			window.addEventListener( 'click', clicked, true );
+		}, { name: kind, section: sectionHandle } );
+	} finally {
+		if ( sectionHandle ) await sectionHandle.dispose();
+	}
 }
 
 function observeReadingRequests( page, classify ) {

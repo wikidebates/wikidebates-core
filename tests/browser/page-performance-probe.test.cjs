@@ -90,19 +90,19 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 		};
 		if ( url.pathname === '/wiki/Test' ) {
 			reply( 'text/html; charset=utf-8', '<!doctype html><meta name="viewport" content="width=device-width">' +
-				'<style>#mw-mf-page-left{visibility:hidden;position:fixed;left:-200px;top:0;width:180px;background:white}' +
+				'<style>#mw-mf-page-left{visibility:hidden;position:fixed;left:-200px;top:0;width:180px;background:white;transition:left 250ms linear}' +
 				'#main-menu-input:checked ~ #mw-mf-page-left{visibility:visible;left:0}</style>' +
 				'<body class="skin-minerva"><label id="mw-mf-main-menu-button" for="main-menu-input">Menu</label>' +
 				'<input type="checkbox" id="main-menu-input" hidden><div id="mw-mf-page-left" data-wk-native-menu="1"><ul><li id="pt-about"><a href="#about">About</a></li></ul></div>' +
-				'<h2 class="section-heading"><span class="mw-headline" role="button">Arguments</span></h2>' +
-				'<section id="mf-section-1" class="collapsible-block" hidden="until-found"><div class="argument-title"><a href="#open">Open argument</a></div></section>' +
+				'<h2 class="section-heading"><span class="mw-headline section-heading" role="button">Arguments</span></h2>' +
+				'<section id="mf-section-1" class="collapsible-block" hidden="until-found"><div class="argument-title" hidden><a href="#hidden">Hidden argument</a></div><div class="argument-title"><a href="#open">Open argument</a></div></section>' +
 				'<div id="wk-reading-content" hidden></div>' +
 				'<div><button class="more-content-button" data-recent-debates="created">More</button><div class="more-content-wrapper"></div></div>' +
 				'<script src="/w/load.php?only=scripts&modules=ext.probe.fixture"></script>' );
 		} else if ( url.pathname === '/w/load.php' ) {
 			counts.js++;
 			reply( 'application/javascript', 'document.querySelector(".section-heading").addEventListener("click",()=>document.querySelector("section").removeAttribute("hidden"));' +
-				'document.querySelector(".argument-title a").addEventListener("click",async e=>{e.preventDefault();const el=document.querySelector("#wk-reading-content");el.hidden=false;el.setAttribute("aria-busy","true");' +
+				'document.querySelector(".argument-title a[href=\'#open\']").addEventListener("click",async e=>{e.preventDefault();const el=document.querySelector("#wk-reading-content");el.hidden=false;el.setAttribute("aria-busy","true");' +
 				'el.textContent=await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesreading"})})).text();el.removeAttribute("aria-busy");});' +
 				'document.querySelector(".more-content-button").addEventListener("click",async e=>{const el=e.currentTarget;const html=await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesrecentdebates"})})).text();' +
 				'el.parentElement.querySelector(".more-content-wrapper").innerHTML=html;el.style.display="none";});', 'public, max-age=600' );
@@ -160,7 +160,9 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 	assert.equal( menu.interaction.metrics.nativeMenu, true );
 	assert.equal( menu.firstArgument, null );
 	assert.equal( menu.interactionPhases.reading.length, 0 );
+	assert.ok( Number.isFinite( menu.interactionPhases.phases.menu.firstVisibleFrame ) );
 	assert.ok( Number.isFinite( menu.interactionPhases.phases.menu.readyFrame ) );
+	assert.ok( menu.interactionPhases.phases.menu.firstVisibleFrame <= menu.interactionPhases.phases.menu.readyFrame );
 	assert.ok( Number.isFinite( menu.interactionPhases.phases.menu.followingFrame ) );
 	const [ portal ] = ( await run( { ...options, interaction: 'portal-created' } ) ).samples;
 	assert.equal( portal.interaction.status, 'ready' );

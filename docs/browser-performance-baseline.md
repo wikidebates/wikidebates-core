@@ -181,6 +181,12 @@ frame at which the surface meets the readiness predicate, and the following
 frame. These are browser-clock observations, not proof of actual paint. A
 surface already ready before the click and missing timestamps remain explicit.
 The click command's duration is recorded separately (it can overlap page work).
+The section observer uses the exact selected collapsible section and any visible
+argument link, including when its first link is hidden or the heading is nested.
+For the menu, firstVisibleFrame denotes the first observed frame at which the
+checked, visible drawer intersects the viewport; readyFrame still requires the
+drawer to reach its final left edge. The difference includes the CSS transition,
+not necessarily JavaScript execution.
 
 Native reading requests are identified by their actual API action, including
 POSTs. Only numerical timing offsets and status flags are retained; no request

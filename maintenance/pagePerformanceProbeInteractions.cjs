@@ -25,7 +25,7 @@ async function prepareArgument( page, phases ) {
 		if ( !await heading.count() || !await heading.evaluate( el => el.matches( '.section-heading' ) ) ) continue;
 		const toggle = heading.locator( '.indicator:visible, .mw-headline:visible' ).first();
 		if ( !await toggle.count() ) continue;
-		if ( phases ) await armPhase( toggle, 'section' );
+		if ( phases ) await armPhase( toggle, 'section', section );
 		await toggle.click( { timeout: 5000 } );
 		const target = section.locator( ARGUMENT + VISIBLE ).first();
 		await target.waitFor( { state: 'visible', timeout: 5000 } );
