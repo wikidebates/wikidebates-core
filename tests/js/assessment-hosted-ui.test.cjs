@@ -66,9 +66,13 @@ for(const skin of ['vector-2022','minerva']){
         const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,window.mw);
         const opener=block.querySelector('button');
         assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
+        assert.equal(block.querySelector('.wk-assessment-duration'),null);
+        assert.equal(block.textContent.trim(),'Original message➜Start');
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
+        const heading=()=>panel().querySelector(skin==='minerva'?'.wk-reading-full-title':'.wk-reading-h1__title');
         async function open(){
+            await waitFor(()=>!window.Wikidebates.WK_READING.state._wkHistorySkipNextPop);
             opener.focus();opener.click();
             await waitFor(()=>panel()&&btn(player.founded)&&!btn(player.founded).disabled);
         }
@@ -78,6 +82,10 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(pendingEvaluation.hidden);
         assert.ok(btn(player.founded).disabled);
         assert.equal(panel().querySelector('.wk-assessment-fragment').getAttribute('aria-busy'),'true');
+        assert.equal(panel().querySelector('.wk-assessment-fragment').textContent,'');
+        assert.equal(panel().querySelector('.wk-assessment-fragment a'),null);
+        await waitFor(()=>panel().querySelector('.wk-reading-loading-indicator'));
+        assert.equal(panel().querySelector('.wk-assessment-fragment').textContent,'');
         assert.equal(panel().querySelector('.wk-reading-h1__title').textContent,'Fixture A');
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         releaseFirst();
@@ -88,7 +96,25 @@ for(const skin of ['vector-2022','minerva']){
         assert.match(panel().textContent,/for 1 of 1/);
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
-        assert.ok(panel().querySelector('.wk-reading-h1__title.wk-icon-argument.is-pro[role="heading"][aria-level="1"]'));
+        assert.ok(heading().matches('.wk-icon-argument.is-pro'));
+        assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
+        assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
+        assert.ok(D.querySelector('.wk-reading-siblings__list.is-pro'));
+        if(skin==='minerva'){
+            const nav=D.getElementById('wk-reading-navbtn'),sheet=D.getElementById('wk-reading-left');
+            assert.equal(nav.hidden,false);assert.equal(sheet.inert,true);
+            nav.click();
+            assert.equal(nav.getAttribute('aria-expanded'),'true');
+            assert.equal(sheet.inert,false);
+            assert.equal(sheet.querySelector('#wk-reading-stack button.is-root').textContent,'Fictitious debate');
+            assert.equal(sheet.querySelector('#wk-reading-stack .is-current.is-pro').textContent,'Fixture A');
+            D.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+            assert.ok(panel());assert.equal(sheet.inert,true);
+            assert.equal(nav.getAttribute('aria-expanded'),'false');
+        }
+        if(skin==='minerva')assert.equal(panel().querySelector('.wk-reading-h1__title').getAttribute('aria-hidden'),'true');
+        else assert.equal(heading().getAttribute('role'),'heading');
+        assert.equal(panel().querySelector('.wk-reading-loading-indicator'),null);
         assert.ok(panel().querySelector('h2.wk-assessment-evaluate'));
         assert.ok(panel().querySelector('.wk-assessment-advice.boite-info .wk-assessment-advice-copy strong'));
         const icon=panel().querySelector('img.wk-assessment-advice-icon.mw-file-element.nomobile');
@@ -99,15 +125,18 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(icon.alt,'');assert.equal(icon.width,45);
             assert.equal(icon.referrerPolicy,'no-referrer');
         }
-        const argumentTitle=panel().querySelector('.wk-reading-h1__title');
+        const argumentTitle=heading();
         assert.equal(argumentTitle.textContent,'Fixture A');
         assert.equal(argumentTitle.querySelector('a'),null);
         assert.equal(argumentTitle.getAttribute('aria-hidden'),null);
-        assert.equal(argumentTitle.closest('#wk-reading-content'),null);
-        assert.equal(argumentTitle.parentElement.nextElementSibling.id,'wk-reading-content');
+        if(skin==='minerva')assert.equal(argumentTitle.parentElement.id,'wk-reading-content');
+        else{
+            assert.equal(argumentTitle.closest('#wk-reading-content'),null);
+            assert.equal(argumentTitle.parentElement.nextElementSibling.id,'wk-reading-content');
+        }
         assert.equal(panel().querySelector('.wk-assessment-debate-title,.wk-assessment-argument-title'),null);
         assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.classList.contains('wk-assessment-banner'),true);
-        assert.ok(!panel().textContent.includes('Fictitious debate'));
+        assert.ok(!panel().querySelector('#wk-reading-content').textContent.includes('Fictitious debate'));
         assert.ok(!panel().textContent.includes('Private assessment'));
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
@@ -129,27 +158,71 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'));
             const click=$.Event('click');$(link).trigger(click);assert.equal(click.isDefaultPrevented(),false);
         }
-        assert.equal(requests.length,1);
+        // Prefetch must happen before any appreciation, in both skin adapters.
+        assert.equal(requests.length,2,'Next argument is prefetched after first load');
+        assert.equal(requests[1].page,'Fictitious B');
+        assert.equal(requests[1].useskin,skin==='minerva'?'minerva':'vector');
+        const progress=()=>panel().querySelector('.wk-assessment-progress');
+        assert.equal(progress().value,0);
+        assert.equal(progress().max,2);
+        assert.equal(progress().getAttribute('aria-label'),player.progress);
+        assert.equal(panel().querySelector('.wk-assessment-advice-disclosure').open,true);
+        assert.equal(btn(player.undo).hidden,true);
+        // Arrow navigation changes focus, not the answer.
+        btn(player.unfounded).focus();
+        btn(player.unfounded).dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+        assert.equal(D.activeElement,btn(player.debatable));
+        assert.equal(btn(player.debatable).getAttribute('aria-pressed'),'false');
         assert.ok(btn(player.important).closest('fieldset').hidden);
-        btn(player.founded).click();
+        btn(player.founded).dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
+        // A rapid second pointer action must not accidentally answer step 2.
+        btn(player.important).dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
+        assert.equal(heading().textContent,'Fixture A');
+        assert.equal(btn(player.important).getAttribute('aria-pressed'),'false');
+        assert.equal(btn(player.undo).hidden,false);
+        assert.equal(progress().value,0);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(panel().querySelector('.wde-assessment-actions').hidden,false);
         assert.equal(btn(player.reset).hidden,false);
         assert.ok(btn(player.reset).classList.contains('cdx-button--weight-quiet'));
+        assert.ok(!btn(player.reset).classList.contains('cdx-button--action-destructive'));
         assert.ok(!btn(player.founded).classList.contains('cdx-button--weight-primary'));
         assert.ok(btn(player.debatable).classList.contains('cdx-button--weight-primary'));
         assert.equal(panel().querySelectorAll('button.wk-assessment-choice[aria-pressed="true"]').length,1);
         assert.equal(btn(player.important).closest('fieldset').hidden,false);
         const scroller=panel().querySelector('#wk-reading-content');
         scroller.scrollTop=250;
-        btn(player.important).click();
-        const nextHeading=panel().querySelector('.wk-reading-h1__title');
+        const staleButton=btn(player.important);
+        // A keyboard/assistive-technology click is not subject to the pointer guard.
+        staleButton.click();
+        staleButton.dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
+        const nextHeading=heading();
         assert.equal(nextHeading.textContent,'Fixture B');
+        assert.ok(nextHeading.matches('.wk-icon-argument.is-con:not(.is-pro)'));
+        assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.con.toLowerCase()));
+        assert.equal(D.querySelector('.wk-reading-siblings__current').textContent,'Fixture B');
+        assert.ok(D.querySelector('.wk-reading-siblings__list.is-con:not(.is-pro)'));
+        if(skin==='minerva')assert.equal(D.querySelector('#wk-reading-stack .is-current.is-con:not(.is-pro)').textContent,'Fixture B');
+        assert.ok(panel().querySelector('.wk-reading-panel').matches('.is-con:not(.is-pro)'));
         assert.equal(D.activeElement,nextHeading);
         assert.equal(scroller.scrollTop,0);
         assert.ok(panel().querySelector('.wk-assessment-evaluation').hidden);
         await waitFor(()=>panel().textContent.includes('Native Fictitious B')&&!btn(player.unknown).disabled);
         assert.equal(panel().querySelector('.wk-assessment-evaluation').hidden,false);
+        assert.equal(requests.length,2);
+        assert.equal(progress().value,1);
+        // Undo returns to the preceding argument and restores only the last
+        // change (the foundation is retained, the importance is not).
+        btn(player.undo).click();
+        await waitFor(()=>heading().textContent==='Fixture A'&&!btn(player.important).disabled);
+        assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.equal(btn(player.important).getAttribute('aria-pressed'),'false');
+        assert.equal(progress().value,0);
+        assert.equal(btn(player.undo).hidden,true);
+        assert.equal(panel().querySelector('.wk-assessment-advice-disclosure').open,false);
+        btn(player.important).click();
+        await waitFor(()=>heading().textContent==='Fixture B'&&!btn(player.unknown).disabled);
+        assert.equal(progress().value,1);
         assert.equal(requests.length,2);
         btn(player.previous).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious A')&&!btn(player.founded).disabled);
@@ -162,17 +235,36 @@ for(const skin of ['vector-2022','minerva']){
             assert.ok(panel(),'The reading root is inside, as in ordinary reading');
             const outside=new window.MouseEvent('click',{bubbles:true,cancelable:true});
             assert.equal(opener.dispatchEvent(outside),false,'Outside click closes without activating the underlying button');
-        }else window.Wikidebates.wkCloseReadingMode();
+        }else{
+            D.getElementById('wk-reading-navbtn').click();
+            D.querySelector('#wk-reading-stack button.is-root').click();
+        }
         assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
+        assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
+        assert.equal(heading().textContent,'Fixture A');
+        assert.equal(progress().value,1);
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         btn(player.next).click();
         await waitFor(()=>panel().textContent.includes('Native Fictitious B')&&!btn(player.unknown).disabled);
         btn(player.unknown).click();
         assert.match(panel().textContent,/100 %/);
         assert.ok(panel().querySelector('.wk-assessment-share'));
-        const summaryTitle=panel().querySelector('.wk-reading-h1__title');
+        assert.equal(btn(player.undo).hidden,false);
+        // Undo also works after the final answer has opened the summary.
+        btn(player.undo).click();
+        await waitFor(()=>heading().textContent==='Fixture B'&&!btn(player.unknown).disabled);
+        assert.equal(btn(player.unknown).getAttribute('aria-pressed'),'false');
+        assert.equal(progress().value,1);
+        btn(player.unknown).click();
+        assert.ok(panel().querySelector('.wk-assessment-share'));
+        const summaryTitle=heading();
         assert.equal(summaryTitle.textContent,player.summary);
+        assert.equal(D.getElementById('wk-reading-left').hidden,true);
+        if(skin==='minerva'){
+            assert.equal(D.getElementById('wk-reading-navbtn').hidden,true);
+            assert.equal(D.querySelector('#wk-reading-stack').children.length,0);
+        }
         assert.equal(summaryTitle.classList.contains('wk-icon-argument'),false);
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         assert.equal(panel().querySelector('.wk-assessment-summary-title,.wk-assessment-debate-title'),null);
@@ -188,6 +280,21 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wde-assessment-actions').contains(btn(player.reset)));
         assert.match(panel().querySelector('.wk-assessment-detail-points').textContent,/8 points/);
         assert.ok(panel().querySelector('.wk-assessment-review-link.cdx-button.cdx-button--weight-quiet'));
+        assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
+        btn('Fixture A').click();
+        await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
+        assert.equal(heading().textContent,'Fixture A');
+        if(skin==='minerva'){
+            assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
+            assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
+        }
+        btn(player.results).click();
+        assert.equal(heading().textContent,player.summary);
+        btn('Fixture A').click();
+        await waitFor(()=>btn(player.unknown)&&!btn(player.unknown).disabled);
+        btn(player.unknown).click();
+        assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
+        assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,2);
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
@@ -197,3 +304,184 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel(),null);
     });
 }
+
+for(const skin of ['vector-2022','minerva']){
+test(skin+': assessment list navigates the same camp, handles loading errors and cannot omit arguments',async t=>{
+    const markup='<h1 id="firstHeading"><span class="mw-page-title-main">Displayed debate title</span></h1><div class="vector-column-start"><div class="vector-sticky-pinned-container"><nav id="mw-panel-toc"></nav></div></div>'+
+        '<div id="bodyContent"><main id="root"><div class="mw-parser-output"><h2 class="wk-icon-selfeval">Testez-vous</h2>'+
+        '<div class="boite-info navigation-not-searchable noprint"><div class="wk-assessment-start-placeholder"><span class="wk-btn__label">Start</span></div></div>'+
+        '<div id="Argument_map" class="wk-arg-map--top"></div>'+
+        ['pro','con'].map(side=>'<ul class="argument-list is-'+side+'">'+
+            (side==='pro'?['A','B']:['C','D']).map((letter,i)=>'<li id="'+(side==='pro'?'Pro':'Con')+'_argument_'+(i+1)+'" class="argument level-1"><div class="argument-title"><a href="/wiki/Fixture_'+letter+'">Fixture '+letter+'</a></div></li>').join('')+'</ul>').join('')+'</div></main></div>';
+    const env=await environment(markup,{skin,wgWikidebatesReadingFragments:true});
+    t.after(env.close);
+    const {window,$,run}=env,D=window.document;
+    window.scrollTo=()=>{};
+    const requests=[];let failB=true;
+    window.mw.Api=function(){this.get=params=>{
+        requests.push({...params});const deferred=$.Deferred();
+        if(params.page==='Fixture B'&&failB)deferred.reject('http');
+        else deferred.resolve({wikidebatesreading:{title:params.page,pageid:11,revid:21,source:'fragment-cache',html:'<h2 id="Summary">Native '+params.page+'</h2>'}});
+        return deferred.promise();
+    };};
+    run('modules/common/parse.js');run('modules/reading/core.js');run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');run('modules/features/view.ns0.js');
+    const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));
+    const player={};
+    for(const [key,value] of Object.entries(catalog)){
+        if(key.startsWith('wk-assessment-'))player[key.slice('wk-assessment-'.length)]=value;
+        if(key.startsWith('wk-assessment-hosted-'))player[key.slice('wk-assessment-hosted-'.length)]=value;
+    }
+    Object.assign(player,{banner:(s,n,total)=>s+' '+n+'/'+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,
+        hostedDetails:player.details,sideHeading:side=>catalog['wk-assessment-hosted-side'].replace('$1',side),pointCount:n=>n+' points'});
+    const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error'};
+    const reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Erreur de chargement',retry:'Réessayer',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
+    const block=load('launch.js').attach(D.getElementById('root'),{origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fixture debate'},m,player,reader,window.mw);
+    const opener=block.querySelector('button');opener.click();
+    const panel=()=>D.getElementById('wk-reading-mode');
+    const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
+    const heading=()=>D.querySelector('.wk-reading-h1__title')?.textContent;
+    const sidebar=()=>D.getElementById('wk-reading-siblings');
+    const choose=text=>{
+        if(skin==='minerva'){
+            const nav=D.getElementById('wk-reading-navbtn');nav.click();
+            assert.equal(nav.getAttribute('aria-expanded'),'true');
+            assert.equal(D.getElementById('wk-reading-left').inert,false);
+        }
+        return Array.from(sidebar().querySelectorAll('button')).find(b=>b.textContent===text);
+    };
+    const ready=async title=>waitFor(()=>heading()===title&&btn(player.unknown)&&!btn(player.unknown).disabled);
+    await ready('Fixture A');
+    if(skin==='minerva'){
+        assert.equal(sidebar().parentElement.parentElement,panel());
+        assert.equal(D.querySelector('#wk-reading-stack .is-root').textContent,'Displayed debate title');
+        assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
+    }else assert.equal(sidebar().parentElement.parentElement,D.querySelector('.vector-column-start .vector-sticky-pinned-container'));
+    assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « pour »');
+    assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
+    assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
+    assert.equal(sidebar().querySelector('a'),null);
+    const history=window.history.length,historyState=JSON.stringify(window.history.state),url=window.location.href;
+    btn(player.founded).click();
+    choose('Fixture B').click();
+    await waitFor(()=>panel().querySelector('.wk-reading-error'));
+    assert.equal(heading(),'Fixture B');
+    assert.equal(sidebar().querySelector('[aria-current]').textContent,'Fixture B');
+    if(skin==='minerva'){
+        assert.equal(D.getElementById('wk-reading-left').inert,true);
+        assert.equal(D.getElementById('wk-reading-navbtn').getAttribute('aria-expanded'),'false');
+        assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture B');
+    }
+    const warning=panel().querySelector('.wk-reading-error');
+    assert.ok(warning.matches('.cdx-message.cdx-message--block.cdx-message--warning[role="alert"]'));
+    assert.ok(warning.querySelector('.cdx-message__icon[aria-hidden="true"]'));
+    assert.ok(warning.querySelector('.cdx-message__content .wk-reading-retry.cdx-button'));
+    assert.equal(warning.querySelector('a'),null);
+    assert.ok(!panel().textContent.includes('Native Fixture A'));
+    assert.ok(panel().querySelector('.wk-assessment-evaluation').hidden);
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,0);
+    failB=false;
+    const retry=warning.querySelector('.wk-reading-retry');
+    retry.click();retry.click();
+    await ready('Fixture B');
+    assert.equal(panel().querySelector('.wk-reading-error'),null);
+    btn(player.unknown).click();
+    await ready('Fixture C');
+    assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
+    assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
+    assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
+    choose('Fixture D').click();await ready('Fixture D');
+    btn(player.unknown).click();await ready('Fixture A');
+    assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+    assert.equal(panel().querySelector('.wk-assessment-progress').value,2);
+    assert.equal(panel().querySelector('.wk-assessment-share'),null);
+    btn(player.important).click();await ready('Fixture C');
+    btn(player.unknown).click();
+    assert.equal(heading(),player.summary);
+    assert.equal(D.getElementById('wk-reading-left').hidden,true);
+    assert.equal(sidebar().children.length,0);
+    assert.equal(window.history.length,history);
+    assert.equal(JSON.stringify(window.history.state),historyState);
+    assert.equal(window.location.href,url);
+    assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
+    window.Wikidebates.wkCloseReadingMode();
+    assert.equal(D.getElementById('wk-reading-left'),null);
+    assert.equal(D.documentElement.classList.contains('wk-reading-left-in-vector'),false);
+    assert.equal(D.getElementById('wk-reading-navbtn'),null);
+});
+}
+
+test('hosted historical result uses the original strict thresholds, neutral ties and local detailed wording',async t=>{
+    const env=await environment('<div id="host"></div>',{skin:'vector-2022'});
+    t.after(env.close);
+    const {window}=env,D=window.document,host=D.getElementById('host');
+    const catalog=JSON.parse(fs.readFileSync(require('node:path').resolve(dir,'../../i18n/fr.json'),'utf8'));
+    const m={};
+    for(const [key,value] of Object.entries(catalog)){
+        if(key.startsWith('wk-assessment-'))m[key.slice('wk-assessment-'.length)]=value;
+        if(key.startsWith('wk-assessment-hosted-'))m[key.slice('wk-assessment-hosted-'.length)]=value;
+    }
+    const translate=(key,...params)=>{
+        assert.ok(Object.hasOwn(catalog,'wk-assessment-hosted-'+key),key);
+        return catalog['wk-assessment-hosted-'+key].replace(/\$([1-9]\d*)/g,(_,n)=>String(params[Number(n)-1]));
+    };
+    Object.assign(m,{banner:(s,n,total)=>s+' '+n+'/'+total,adviceIntro:m.adviceintro,noWeight:m.noweight,oneSide:m.oneside,notApplicable:m.notapplicable,
+        hostedDetails:m.details,sideHeading:side=>translate('side',side),pointCount:n=>n+(n<=1?' point':' points'),history:(key,...params)=>translate('history-'+key,...params)});
+    const player=load('assessment.js');
+    function weights(total){
+        const result=[];
+        for(const n of [12,8,6,4,2,1])while(total>=n){result.push(n);total-=n;}
+        return result.length?result:[0];
+    }
+    const choices={0:['unknown',null],1:['debatable','little'],2:['founded','little'],4:['founded','some'],6:['debatable','very'],8:['founded','important'],12:['founded','very']};
+    function exercise(pro,con,expected,oneSide=false){
+        let title='';
+        const args=[['pro',weights(pro)],...oneSide?[]:[['con',weights(con)]]].flatMap(([side,list])=>list.map((weight,i)=>({id:side+'-'+i,side,label:'Argument '+side+' '+i,summary:'Fictitious content',justifications:[],objections:[],weight})));
+        const data={schemaVersion:1,id:'fixture',type:'assessment',title:'Question fictive ?',prompt:'Question fictive ?',arguments:args.map(({weight,...a})=>a)};
+        const click=key=>{
+            const b=Array.from(host.querySelectorAll('button.wk-assessment-choice')).find(n=>n.textContent===m[key]&&!n.disabled);
+            assert.ok(b,key);b.click();
+        };
+        player.mount(host,data,m,null,null,null,{hosted:true,setHeading:(label)=>{title=label;return true;}});
+        for(const a of args){
+            assert.equal(title,a.label);
+            const [foundation,importance]=choices[a.weight];
+            click(foundation);if(importance)click(importance);
+        }
+        assert.equal(title,m.summary);
+        const summary=host.querySelector('.wk-assessment-summary');
+        const result=summary.querySelector('.wk-assessment-history-result');
+        const analysis=Array.from(summary.querySelectorAll('p')).find(n=>n.firstChild?.textContent===m.history('analysis'));
+        if(expected==='zero'){
+            assert.equal(result,null);assert.equal(analysis,undefined);
+            assert.ok(summary.textContent.includes(m.history('zero')));
+            assert.ok(summary.textContent.includes(m.noWeight));
+            assert.equal(summary.querySelector('.wk-assessment-share'),null);
+            assert.ok(summary.textContent.includes("vous n'avez pas d'opinion sur cet argument."));
+        }else if(oneSide){
+            assert.equal(result,null);assert.equal(analysis,undefined);
+            assert.ok(summary.textContent.includes(m.oneSide));
+        }else{
+            const leading=pro>con?'pour':'contre';
+            const score=Math.round(Math.max(pro,con)/(pro+con)*100);
+            if(expected==='tie'){
+                assert.equal(result,null);
+                assert.equal(summary.textContent.includes(m.tie),pro===con);
+            }else assert.equal(result.textContent,m.history('result',leading,score));
+            const arg=expected==='81'?data.title:expected==='61'?(leading==='pour'?'contre':'pour'):leading;
+            assert.equal(analysis.textContent,m.history('analysis')+' '+m.history('analysis-'+expected,arg));
+            assert.ok(summary.querySelector('.wk-assessment-share'));
+        }
+        assert.ok(summary.textContent.includes(m.rounding));
+        assert.ok(summary.querySelector('.wk-assessment-detail-row strong'));
+        assert.ok(!summary.textContent.includes("'''"));
+        assert.equal(summary.querySelectorAll('.wk-assessment-review-link').length,args.length);
+        assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
+    }
+    for(const [pct,expected] of [[100,'91'],[91,'91'],[90,'81'],[81,'81'],[80,'71'],[71,'71'],[70,'61'],[61,'61'],[60,'51'],[51,'51'],[50,'tie']]){
+        exercise(pct,100-pct,expected);
+        if(pct!==50)exercise(100-pct,pct,expected);
+    }
+    exercise(125,124,'tie'); // Rounded tie, but not equal sums.
+    exercise(0,0,'zero');
+    exercise(12,0,'oneSide',true);
+});

@@ -296,8 +296,11 @@ try {
 		$options->setRenderReason( 'page-view' );
 		return $options;
 	};
-	$cachedPage = static fn ( string $name ) => $services->getPageStore()->getPageByName(
-		Title::newFromText( $name ), \Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+	$cachedPage = static function ( string $name ) use ( $services ) {
+		$title = Title::newFromText( $name );
+		return $services->getPageStore()->getPageByName( $title->getNamespace(), $title->getDBkey(),
+			\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+	};
 	$hit = static fn ( string $name ) => $cache->get( $cachedPage( $name ), $viewOptions() );
 	$fragment = static function () use ( $context, $services, $b, $human ): array {
 		$originalRequest = $context->getRequest();

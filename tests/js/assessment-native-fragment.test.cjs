@@ -95,3 +95,47 @@ for (const skin of ['vector-2022','minerva']) {
     });
 
 }
+
+for(const skin of ['vector-2022','minerva']){
+    test(skin+': next argument prefetch shares the in-flight response and obeys data saving',async t=>{
+        const env=await environment('<div id="bodyContent"></div>',{skin,wgWikidebatesReadingFragments:true});
+        t.after(env.close);
+        const {window,$,run}=env;
+        window.scrollTo=()=>{};
+        const requests=[];
+        const connection={saveData:true,effectiveType:'4g'};
+        Object.defineProperty(window.navigator,'connection',{value:connection,configurable:true});
+        let release;
+        window.mw.Api=function(){this.get=params=>{
+            requests.push({...params});const deferred=$.Deferred();
+            release=()=>deferred.resolve({wikidebatesreading:{
+                title:params.page,pageid:11,revid:21,source:'fragment-cache',html:'<h2 id="Summary">Fixture</h2>'
+            }});
+            return deferred.promise();
+        };};
+        run('modules/common/parse.js');
+        run('modules/reading/core.js');
+        run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
+        const WK=window.Wikidebates;
+        assert.equal(WK.wkOpenReadingActivity({title:'Fixture',mount(){}}),true);
+        assert.equal(await WK.wkReadingLoadActivityFragment('Next argument',false,true),null);
+        assert.equal(requests.length,0);
+        connection.saveData=false;connection.effectiveType='2g';
+        assert.equal(await WK.wkReadingLoadActivityFragment('Next argument',false,true),null);
+        assert.equal(requests.length,0);
+        connection.effectiveType='4g';
+        const speculative=WK.wkReadingLoadActivityFragment('Next argument',false,true);
+        const foreground=WK.wkReadingLoadActivityFragment('Next argument',false);
+        assert.equal(requests.length,1);
+        assert.equal(requests[0].useskin,skin==='minerva'?'minerva':'vector');
+        release();
+        assert.deepEqual(await speculative,await foreground);
+        assert.equal((await WK.wkReadingLoadActivityFragment('Next argument')).revid,21);
+        assert.equal(requests.length,1);
+        connection.saveData=true;
+        const mandatory=WK.wkReadingLoadActivityFragment('Another argument');
+        assert.equal(requests.length,2,'Data saver suppresses speculation, not an actual read');
+        release();await mandatory;
+        WK.wkCloseReadingMode();
+    });
+}
