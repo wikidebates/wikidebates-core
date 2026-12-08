@@ -21,6 +21,7 @@ import zipfile
 
 PRODUCTION_MW = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
 HANDOFF_FILE = "review-handoff.json"
+DEPLOYMENT_HOLD_FILE = "deployment-review-hold.json"
 
 
 def reviewed_deployment_lock(mw, root, mode, *, exclusive=False, production_root=PRODUCTION_MW, execute=os.execv):
@@ -294,6 +295,34 @@ def select_handoff(state_dir, reviews, intent, observations, direction, explicit
 	return selected
 
 
+def deployment_hold_allows(state_dir, hold_id):
+	"""A private operational hold is not a review and cannot grant authority.
+
+	Read only under the campaign lock and, in production, the Farm lock.
+	Only the coordinator presenting the recorded ID can run positive reviewed
+	maintenance until it has checked HTTP and removed the hold. Revocation is
+	deliberately independent of this gate. No time-based implicit release.
+	"""
+	path = state_dir / DEPLOYMENT_HOLD_FILE
+	if not path.exists() and not path.is_symlink():
+		if hold_id is not None:
+			raise RuntimeError("No matching deployment review hold")
+		return True
+	info = path.lstat()
+	if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024:
+		raise RuntimeError("Invalid deployment review hold")
+	hold = load(path)
+	if not isinstance(hold, dict) or set(hold) != {"version", "id"} or \
+		type(hold["version"]) is not int or hold["version"] != 1 or \
+		not isinstance(hold["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", hold["id"]):
+		raise RuntimeError("Invalid deployment review hold")
+	if hold_id is None:
+		return False
+	if hold_id != hold["id"]:
+		raise RuntimeError("Deployment review hold ID differs")
+	return True
+
+
 def reviewed_runtime_matches(review, observation):
 	# V1 descriptors keep exact runtime matching. V2 requires the observed
 	# compatibility digest even when the exact original digest still matches.
@@ -318,6 +347,7 @@ def main():
 	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
+	parser.add_argument("--deployment-hold-id", help="Resume positive reviewed maintenance under a matching private deployment hold")
 	parser.add_argument("--stage-review-handoff", action="store_true")
 	parser.add_argument("--bootstrap-review-handoff", action="store_true")
 	parser.add_argument("--complete-review-handoff", action="store_true")
@@ -338,6 +368,9 @@ def main():
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
+	if args.deployment_hold_id is not None and (args.mode != "maintain-reviewed" or
+			 not args.reviewed_checkpoint_seconds or not re.fullmatch(r"[0-9a-f]{32}", args.deployment_hold_id)):
+		parser.error("Deployment hold ID requires positive reviewed maintenance")
 	handoff = args.fr_previous_review is not None or args.en_previous_review is not None
 	staging = args.stage_review_handoff
 	bootstrapping = args.bootstrap_review_handoff
@@ -408,7 +441,7 @@ def main():
 	pending_path = args.directory.expanduser().absolute() / HANDOFF_FILE
 	pending = pending_path.exists() or pending_path.is_symlink()
 	deployment_fds = reviewed_deployment_lock(mw, root, args.mode,
-		exclusive=handoff or staging or bootstrapping or completing or selecting or pending)
+		exclusive=handoff or staging or bootstrapping or completing or selecting or pending or args.deployment_hold_id is not None)
 	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
 		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
@@ -418,6 +451,10 @@ def main():
 	# One cooperating launcher per private campaign directory.
 	with lock_path.open("a", encoding="utf-8") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		if args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0 and \
+			not deployment_hold_allows(state_dir, args.deployment_hold_id):
+			print("MAINTENANCE=DEPLOYMENT_HOLD", flush=True)
+			return 75
 		return launch(args, php, mw, root, state_dir, deployment_fds + (lock.fileno(),))
 
 
