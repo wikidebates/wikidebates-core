@@ -153,8 +153,11 @@ def pending_handoff(state_dir):
 	if not path.exists() and not path.is_symlink():
 		return None
 	data = load(path)
-	if not isinstance(data, dict) or set(data) != {"version", "wikis"} or data["version"] != 1 or \
-		not isinstance(data["wikis"], dict) or not data["wikis"] or set(data["wikis"]) - {"fr", "en"}:
+	if not isinstance(data, dict) or set(data) != {"version", "wikis"} or type(data["version"]) is not int or \
+		data["version"] != 1 or not isinstance(data["wikis"], dict) or not data["wikis"] or \
+		set(data["wikis"]) - {"fr", "en"} or any(
+			not isinstance(entry, dict) or set(entry) != {"active_path", "old", "new"} or
+			not isinstance(entry["active_path"], str) for entry in data["wikis"].values()):
 		raise RuntimeError("Invalid pending graph handoff")
 	return data
 
@@ -170,7 +173,7 @@ def prepare_handoff(state_dir, reviews, targets, plan):
 		for language, (path, target) in targets.items():
 			entry = data["wikis"][language]
 			active_path, active = reviews[language]
-			if entry != {"active_path": str(active_path), "old": entry.get("old"), "new": target} or \
+			if path == active_path or entry["active_path"] != str(active_path) or entry["new"] != target or \
 				active not in (entry["old"], entry["new"]):
 				raise RuntimeError("Another graph handoff is pending")
 			for review in (entry["old"], entry["new"]):
@@ -389,7 +392,11 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 					raise RuntimeError("Do not mix explicit predecessors with a pending review handoff")
 				previous_reviews, directions = recover_handoff(state_dir, reviews, plan, intent)
 			elif args.complete_review_handoff:
-				raise RuntimeError("No pending review handoff to complete")
+				# A crash after archiving and unlinking the intent must not
+				# require reconstructing or restaging it. No pending state
+				# means there is no handoff operation left to perform.
+				print("HANDOFF=no-pending-intent", flush=True)
+				return 0
 			for language, (path, old) in previous_reviews.items():
 				new_path, new = reviews[language]
 				if path == new_path:
@@ -601,7 +608,14 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			# Archive the durable intent only after both reviewed passes
 			# have succeeded. Snapshots remain available for explicit rollback.
 			archive_dir = private_dir(state_dir / "completed-review-handoffs")
-			save(archive_dir / (stamp + ".json"), intent)
+			receipt = {"intent": intent, "directions": directions}
+			digest = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode("utf-8")).hexdigest()
+			receipt_path = archive_dir / (digest + ".json")
+			if receipt_path.exists() or receipt_path.is_symlink():
+				if load(receipt_path) != receipt:
+					raise RuntimeError("Completed handoff receipt differs")
+			else:
+				save(receipt_path, receipt)
 			(state_dir / HANDOFF_FILE).unlink()
 			fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY)
 			try:

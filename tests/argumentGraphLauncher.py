@@ -436,7 +436,11 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *complete_args, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	assert not intent_path.exists()
-	assert len(list((directory / "completed-review-handoffs").glob("*.json"))) == 1
+	receipts = list((directory / "completed-review-handoffs").glob("*.json"))
+	assert len(receipts) == 1
+	assert json.loads(receipts[0].read_text())["directions"] == {"fr": "forward"}
+	result = invoke(directory, *complete_args, launcher=reviewed_launcher)
+	assert "HANDOFF=no-pending-intent" in result.stdout and calls() == []
 	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
 	assert calls() == []
 	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)
