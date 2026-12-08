@@ -128,11 +128,17 @@
 		left.appendChild( stack );
 		left.appendChild( siblings );
 
-		var pinned = activity ? null : wkReadingGetVectorPinnedContainer();
+		var showLeft = !activity || options.siblings === true;
+		if ( activity ) {
+			stack.hidden = true;
+			left.hidden = true;
+			siblings.setAttribute( 'role', 'navigation' );
+		}
+		var pinned = showLeft ? wkReadingGetVectorPinnedContainer() : null;
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
-		} else if ( !activity ) {
+		} else if ( showLeft ) {
 			panel.appendChild( left );
 		}
 
@@ -300,39 +306,10 @@
 		var existing = ui.panel.querySelector( '.wk-reading-h1' );
 		if ( existing && existing.parentNode ) existing.parentNode.removeChild( existing );
 
-		var wrap = D.createElement( 'div' );
-		wrap.className = 'wk-reading-h1';
-
-		var title = D.createElement( 'div' );
-		title.className = 'wk-reading-h1__title wk-icon-before wk-icon-argument';
-		title.textContent = last.title;
-
-		wrap.appendChild( title );
-
-		ui.panel.insertBefore( wrap, ui.content );
+		WK.readingActions.setTitle( WK.readingActions.ensurePanelHeading( ui ),
+			last.title, true, WK.readingActions.sideOf( last ) );
 
 		updateH1Actions( ui );
-	}
-
-	function applyContentTypeClass( ui, chain ) {
-		if ( !ui ) return;
-
-		var panel = D.getElementById( UI_IDS.panelId );
-		if ( !panel ) return;
-
-		panel.classList.remove( 'is-pro', 'is-con' );
-
-		if ( !chain || !chain.length ) return;
-
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			var it = chain[ i ];
-			if ( !it || !it.page ) continue;
-
-			if ( it.type === 'contre' ) panel.classList.add( 'is-con' );
-			else if ( it.type === 'pour' ) panel.classList.add( 'is-pro' );
-
-			break;
-		}
 	}
 
 	function getParseParams() {
@@ -362,7 +339,7 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
-		applyContentTypeClass: applyContentTypeClass,
+		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		getParseParams: getParseParams,
 		closeUi: closeUi
 	};

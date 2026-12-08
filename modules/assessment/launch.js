@@ -57,11 +57,14 @@ function attach(root,env,m,player,reader,mw){
             toggle.focus();
             const ok=WK.wkOpenReadingActivity({
                 title:m.title,
+                siblings:true,
+                debateTitle:module.endsWith('.minerva')?data.title:undefined,
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
                     else controller=assessment.mount(host,data,player,reader,null,m.prompt,{
                         hosted:true,setHeading:(label,side,focus)=>WK.wkReadingSetActivityHeading(label,side,focus),
+                        setSiblings:(...args)=>WK.wkReadingSetActivitySiblings(...args),
                         adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined
                     });
                 },

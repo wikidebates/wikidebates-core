@@ -688,6 +688,8 @@ test( 'vertical edge gestures still reveal the parent and open the contents shee
 	await touch( 'touchmove', 195, 294 );
 	assert.equal( ( await touch( 'touchmove', 195, 220 ) ).sheet, true );
 	assert.equal( ( await touch( 'touchend' ) ).sheet, true );
+	assert.equal( await page.locator( '#wk-reading-left' ).evaluate( el => el.inert ), false );
+	assert.equal( await page.locator( '#wk-reading-left' ).getAttribute( 'aria-hidden' ), null );
 } );
 
 test( 'a fresh pull from the top still opens the parent argument', async ( t ) => {
@@ -1136,4 +1138,273 @@ test( 'Vector hover uses the user language in its element-local cache and reject
 	await page.hover( '#browser-hover' );
 	await page.waitForFunction( () => document.querySelector( '#browser-hover .hover-wrapper' )?.textContent === 'French result' );
 	assert.equal( await page.evaluate( () => tooltipRequests.length ), 2, 'the shared parse cache already holds the French response' );
+} );
+
+// Regression: hosted assessment uses the exact ordinary mobile heading and viewport.
+test( 'hosted activity shares the full mobile title, fade, side and exit gestures', async ( t ) => {
+	const { page, open, metrics, scroll, settle } = await fixture( t, 'minerva', false, true );
+	await open( longTitle );
+	const ordinary = await metrics();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( title => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const probe = document.createElement( 'div' );
+			probe.style.height = '1800px';
+			probe.innerHTML = '<span id="body-line">Argument</span>';
+			content.appendChild( probe );
+			Wikidebates.wkReadingSetActivityHeading( title, 'con', true );
+		} } );
+	}, longTitle );
+	await settle();
+	const activity = await metrics();
+	assert.equal( activity.titleHeight, ordinary.titleHeight );
+	assert.equal( activity.headerHeight, ordinary.headerHeight );
+	assert.equal( activity.contentTop, ordinary.contentTop );
+	assert.equal( await page.textContent( 'h1.wk-reading-full-title' ), longTitle );
+	assert.equal( await page.locator( '.wk-reading-full-title.is-con,.wk-reading-h1__title.is-con' ).count(), 2 );
+	assert.equal( await page.getAttribute( '.wk-reading-h1__title', 'aria-hidden' ), 'true' );
+	assert.equal( ( await scroll( activity.exit + 32 ) ).opacity, 1 );
+	assert.equal( ( await scroll( 0 ) ).opacity, 0 );
+	await page.evaluate( () => history.back() );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+	for ( const direction of [ 1, -1 ] ) {
+		await page.evaluate( direction => {
+			Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+				const probe = document.createElement( 'div' );
+				probe.style.height = '1800px'; content.appendChild( probe );
+			} } );
+			const content = document.getElementById( 'wk-reading-content' );
+			if ( direction < 0 ) content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 250 + direction * 80 ); send( 'touchend', 250 + direction * 80 );
+		}, direction );
+		await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+	}
+} );
+
+// A questionnaire must not restyle the native argument nested in its panel.
+test( 'hosted assessment CSS leaves native argument content styled by the reader', async ( t ) => {
+	const { page, open, settle } = await fixture( t );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+	await open( 'Argument' );
+	const html = '<div id="native-probe"><h3 class="wk-icon-argument">Title</h3><details><summary>Details</summary>Text</details><label>Label</label><meter min="0" max="10" value="5"></meter><fieldset><legend>Legend</legend><button class="cdx-button">Button</button></fieldset></div>';
+	const styles = () => page.evaluate( () => {
+		const props = [ 'display', 'position', 'fontWeight', 'fontSize', 'marginBlockStart', 'paddingInlineStart', 'overflowWrap', 'whiteSpace', 'maxWidth', 'clipPath' ];
+		return Array.from( document.querySelectorAll( '#native-probe, #native-probe *' ), node => {
+			const css = getComputedStyle( node );
+			return props.map( prop => css[ prop ] );
+		} );
+	} );
+	await page.evaluate( html => { document.getElementById( 'wk-reading-content' ).insertAdjacentHTML( 'beforeend', html ); }, html );
+	const ordinary = await styles();
+	await page.evaluate( html => {
+		Wikidebates.wkCloseReadingMode();
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const panel = document.createElement( 'section' );
+			panel.className = 'wde-activity wde-assessment wk-assessment-hosted';
+			panel.innerHTML = '<div><div class="wk-assessment-fragment">' + html + '</div></div>';
+			content.appendChild( panel );
+		} } );
+	}, html );
+	await settle();
+	assert.deepEqual( await styles(), ordinary );
+} );
+
+// Synthetic browser checks; no opinion data, network content or site-specific CSS.
+for ( const skin of [ 'minerva', 'vector-2022' ] ) {
+	test( skin + ': assessment controls, narrow pie label and neutral progress stay readable in both themes', async ( t ) => {
+		const { page, settle } = await fixture( t, skin );
+		const fs = require( 'node:fs' );
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
+			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
+		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		// Isolate layout from external site styles while checking native theme tokens.
+		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-neutral:#404244; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.evaluate( ( { files, catalog } ) => {
+			const cache = {};
+			function load( name ) {
+				if ( cache[ name ] ) return cache[ name ].exports;
+				const module = cache[ name ] = { exports: {} };
+				const req = key => load( key === 'ext.wikidebates.assessment.model' ? 'assessment-model.js' : key.replace( /^\.\//, '' ) );
+				new Function( 'require', 'module', 'exports', files[ name ] )( req, module, module.exports );
+				return module.exports;
+			}
+			const m = {};
+			for ( const [ key, value ] of Object.entries( catalog ) ) {
+				if ( key.startsWith( 'wk-assessment-' ) ) m[ key.slice( 'wk-assessment-'.length ) ] = value;
+				if ( key.startsWith( 'wk-assessment-hosted-' ) ) m[ key.slice( 'wk-assessment-hosted-'.length ) ] = value;
+			}
+			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
+				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
+				sideHeading: side => side, pointCount: n => n + ' points' } );
+			const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+				arguments: [ { id: 'a', side: 'pro', label: 'Long argument title for the first choice', summary: 'Content', justifications: [], objections: [] },
+					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
+			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
+				const host = document.createElement( 'div' ); target.append( host );
+				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ) } );
+			} } );
+		}, { files, catalog } );
+		await page.setViewportSize( { width: 320, height: 700 } );
+		await settle();
+		const progress = page.locator( '.wk-assessment-progress' );
+		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
+		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
+		const before = await foundation.boundingBox();
+		assert.ok( before );
+		assert.ok( before.height >= 44, 'Evaluation buttons retain a 44px touch target' );
+		await foundation.press( 'Enter' );
+		const after = await foundation.boundingBox();
+		assert.equal( after.width, before.width );
+		assert.equal( after.height, before.height );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-very'], exact: true } ).press( 'Enter' );
+		assert.equal( await progress.evaluate( e => e.value ), 1 );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-debatable'], exact: true } ).press( 'Enter' );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-little'], exact: true } ).press( 'Enter' );
+		await page.waitForSelector( '.wk-assessment-share-label--outside' );
+		for ( const width of [ 320, 390 ] ) {
+			await page.setViewportSize( { width, height: 700 } );
+			for ( const colorScheme of [ 'light', 'dark' ] ) {
+				await page.emulateMedia( { colorScheme } );
+				await settle();
+				const measures = await page.evaluate( () => {
+					const pie = document.querySelector( '.wk-assessment-share' );
+					const label = pie.querySelector( '.wk-assessment-share-label--outside' );
+					const r = label.getBoundingClientRect(), p = pie.getBoundingClientRect();
+					const style = getComputedStyle( label );
+					const inside = pie.querySelector( '.wk-assessment-share-label.is-pro' );
+					return { text: label.textContent, outside: r.bottom < p.top + 6, color: style.color,
+						insideColor: getComputedStyle( inside ).color,
+						contained: r.left >= 0 && r.right <= innerWidth, visible: r.width > 0 && r.height > 0 };
+				} );
+				assert.equal( measures.text, '8 %' );
+				assert.ok( measures.outside && measures.contained && measures.visible );
+				assert.equal( measures.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+				assert.equal( measures.insideColor, 'rgb(32, 33, 34)' );
+			}
+		}
+	} );
+}
+
+test( 'Vector native fallback sidebar is bounded and keeps long argument titles inside the reading panel', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 390, height: 700 } );
+	await page.evaluate( () => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', siblings: true, mount( content ) {
+			const items = Array.from( { length: 25 }, (_, i) => ( { id: String( i ), title: 'Long argument ' + i + ' with an intentionally long title ' + 'x'.repeat( 45 ) } ) );
+			Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, '0', () => {} );
+			content.innerHTML = '<div style="height:1200px">Argument content</div>';
+		} } );
+	} );
+	await settle();
+	const metrics = await page.evaluate( () => {
+		const left = document.getElementById( 'wk-reading-left' );
+		const content = document.getElementById( 'wk-reading-content' );
+		const item = left.querySelector( 'button.wk-reading-siblings__link' );
+		return { height: left.getBoundingClientRect().height, scrollHeight: left.scrollHeight,
+			width: left.clientWidth, scrollWidth: left.scrollWidth, contentHeight: content.clientHeight,
+			itemHeight: item.getBoundingClientRect().height, limit: innerHeight * .3 };
+	} );
+	assert.ok( metrics.height <= metrics.limit + 1 );
+	assert.ok( metrics.scrollHeight > metrics.height );
+	assert.ok( metrics.scrollWidth <= metrics.width + 1 );
+	assert.ok( metrics.contentHeight > 200 );
+	assert.ok( metrics.itemHeight > 24 );
+} );
+
+test( 'Minerva assessment shares the ordinary breadcrumb and contents sheet, with accessible touch and keyboard navigation', async ( t ) => {
+	const { page, settle } = await fixture( t, 'minerva', false, true );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin', '<h1 id="firstHeading">Visible debate title</h1>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Text</p><h2 id="Parent_debates">Parents</h2>';
+		Wikidebates.wkOpenReadingModeFromPageTitle( 'A', [ { page: '', title: 'Visible debate title' }, { page: 'A', title: 'First argument', type: 'pour' } ], { history: false } );
+	} );
+	await page.waitForFunction( () => !document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) );
+	await page.locator( '#wk-reading-navbtn' ).click();
+	await settle();
+	const geometry = () => page.evaluate( () => {
+		const sheet = document.getElementById( 'wk-reading-left' ), stack = document.getElementById( 'wk-reading-stack' );
+		const button = document.getElementById( 'wk-reading-navbtn' );
+		const properties = [ 'backgroundColor', 'fontSize', 'paddingInlineStart', 'paddingBlockStart', 'borderTopLeftRadius', 'maxHeight', 'position' ];
+		return [ sheet, stack, button, ...stack.querySelectorAll( '.wk-reading__title' ) ].map( node => {
+			const style = getComputedStyle( node );
+			return properties.map( property => style[ property ] );
+		} );
+	} );
+	const ordinary = await geometry();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( () => {
+		const WK = Wikidebates;
+		WK.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Fallback debate', siblings: true, mount( content ) {
+			const probe = document.createElement( 'div' ); probe.style.height = '1800px'; probe.textContent = 'Content'; content.append( probe );
+			const items = [ { id: 'a', title: 'First argument' }, { id: 'b', title: 'Second argument' } ];
+			function select( id ) {
+				WK.wkReadingSetActivityHeading( items.find( a => a.id === id ).title, 'pro', true );
+				WK.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, id, select );
+			}
+			select( 'a' );
+		} } );
+	} );
+	const sheet = page.locator( '#wk-reading-left' ), nav = page.locator( '#wk-reading-navbtn' );
+	await nav.focus(); await page.keyboard.press( 'Enter' ); await settle();
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-root' ).innerText(), 'Visible debate title' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).innerText(), 'First argument' );
+	assert.deepEqual( await geometry(), ordinary, 'The same native sheet and breadcrumb styles are used' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '#wk-reading-stack button.is-root' ) ), true );
+	await page.keyboard.press( 'Tab' );
+	assert.equal( await page.evaluate( () => document.activeElement.textContent ), 'Second argument' );
+	await page.keyboard.press( 'Enter' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '.wk-reading-full-title' ).innerText(), 'Second argument' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).textContent(), 'Second argument' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '.wk-reading-full-title' ) ), true );
+	const historyState = await page.evaluate( () => JSON.stringify( history.state ) );
+	async function pull( end ) {
+		await page.evaluate( end => {
+			const content = document.getElementById( 'wk-reading-content' );
+			content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' || type === 'touchcancel' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 150 ); send( end, 150 );
+		}, end );
+		await settle();
+	}
+	await pull( 'touchcancel' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-overlay' ).evaluate( e => e.style.pointerEvents ), '' );
+	await pull( 'touchend' );
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	await page.keyboard.press( 'Escape' );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-mode' ).count(), 1 );
+	assert.equal( await page.evaluate( () => JSON.stringify( history.state ) ), historyState );
+	await page.evaluate( () => {
+		Wikidebates.wkReadingSetActivityHeading( 'Bilan', null, true );
+		Wikidebates.wkReadingSetActivitySiblings( null, '', [], null, null );
+	} );
+	assert.equal( await nav.isVisible(), false );
+	assert.equal( await sheet.isVisible(), false );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await page.locator( '#wk-reading-stack > *' ).count(), 0 );
+	await page.keyboard.press( 'Escape' );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
 } );

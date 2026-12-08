@@ -74,3 +74,23 @@ test( 'Unpinned main menu without a TOC cannot swallow the reading breadcrumb', 
 	assert.equal( ui.left.parentNode, ui.panel, 'main menu may be hidden by client preferences' );
 	assert.equal( ui.left.closest( '#mw-panel' ), null );
 } );
+
+for ( const pinned of [ true, false ] ) {
+	test( 'Vector activity reuses the native sidebar placement: pinned=' + pinned, async ( t ) => {
+		const env = await environment( body );
+		t.after( env.close );
+		const D = env.window.document;
+		if ( !pinned ) D.documentElement.classList.add( 'vector-feature-toc-pinned-clientpref-0' );
+		let adapter;
+		env.window.Wikidebates.wkReadingSetAdapter = next => { adapter = next; };
+		env.run( 'modules/reading/ui.vector.js' );
+		const ui = adapter.ensureUi( { activity: true, siblings: true } );
+		assert.ok( ui.left.isConnected );
+		assert.equal( ui.left.parentNode, pinned ? D.querySelector( '.vector-column-start .vector-sticky-pinned-container' ) : ui.panel );
+		assert.equal( ui.left.hidden, true );
+		assert.equal( ui.stack.hidden, true );
+		assert.equal( ui.siblings.getAttribute( 'role' ), 'navigation' );
+		adapter.closeUi();
+		assert.equal( D.getElementById( 'wk-reading-left' ), null );
+	} );
+}

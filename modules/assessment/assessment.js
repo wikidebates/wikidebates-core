@@ -5,11 +5,13 @@ let serial=0;
 function mount(host, definition, m, reader, personal, displayPrompt, options={}) {
     const hosted=options.hosted===true;
     const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
-    let index=0, labelSerial=0, view='argument', personalController=null;
+    let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
     const revisions=new Map();
+    // Hosted undo is one private, in-memory action, not an answer history.
+    let undoChange=null,renderVersion=0,ignorePointerUntil=0,adviceSeen=false;
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
-    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',fn);return b;};
+    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',event=>{if(!hosted||b.isConnected)fn(event);});return b;};
     // Only the historical triple-apostrophe emphasis convention is recognized.
     // Everything else (including any HTML-like text) remains a literal text node.
     function emphasis(tag,message){
@@ -37,7 +39,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const row=el('fieldset'),legend=el('legend',label),group=el('div');
         group.className='wk-assessment-choices';row.append(legend,group);
         const buttons=choices.map(([v,l])=>{
-            const b=button(l,()=>onChange(String(v)));
+            const b=button(l,event=>onChange(String(v),event));
             b.classList.add('wk-assessment-choice','cdx-button--action-progressive');
             group.append(b);return [v,b];
         });
@@ -49,6 +51,27 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 b.classList.toggle('cdx-button--weight-primary',!selected);
             });
         }
+        // Tab/Enter/Space retain their native behavior. Arrows and Home/End
+        // move focus within a choice group without selecting an answer.
+        group.addEventListener('keydown',event=>{
+            if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+            const enabled=buttons.map(([,b])=>b).filter(b=>!b.disabled);
+            const current=enabled.indexOf(event.target);
+            if(current<0)return;
+            let next=current;
+            const rtl=d.defaultView.getComputedStyle(group).direction==='rtl';
+            switch(event.key){
+                case 'ArrowLeft': next+=(rtl?1:-1);break;
+                case 'ArrowRight': next+=(rtl?-1:1);break;
+                case 'ArrowUp': next--;break;
+                case 'ArrowDown': next++;break;
+                case 'Home': next=0;break;
+                case 'End': next=enabled.length-1;break;
+                default:return;
+            }
+            event.preventDefault();
+            enabled[(next+enabled.length)%enabled.length].focus();
+        });
         setValue(value);
         return {row,setValue,setDisabled:disabled=>buttons.forEach(([,b])=>{b.disabled=disabled;}),
             focusFirst:()=>((buttons.find(([,b])=>b.getAttribute('aria-pressed')==='true')||buttons[0])[1]).focus()};
@@ -58,14 +81,44 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
     progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
+    const progressBar=el('progress');
+    progressBar.className='wk-assessment-progress';progressBar.max=data.arguments.length;
+    progressBar.setAttribute('aria-label',m.progress);
+    const undo=hosted?button(m.undo,()=>{
+        const change=undoChange;
+        if(!change)return;
+        undoChange=null;
+        // A newly fetched revision can still invalidate this answer on render.
+        // Never restore another argument's answers or a full stale snapshot.
+        const revision=revisions.get(change.id);
+        if(revision!==change.revision)return;
+        state.clearArgument(change.id);
+        state.setFoundation(change.id,change.before.foundation);
+        if(needsImportance(change.before.foundation))state.setImportance(change.id,change.before.importance);
+        index=change.index;reviewing=change.reviewing;render(true);
+    }):null;
+    if(undo)undo.classList.add('cdx-button--weight-quiet');
+    function recordUndo(a,before){
+        undoChange={id:a.id,index,reviewing,before,revision:revisions.get(a.id)};
+    }
+    function allowChoice(event){
+        // A second rapid pointer click may otherwise hit the next step or
+        // another argument after auto-advance. Keyboard/AT clicks (detail 0)
+        // are never rate-limited; detached controls are independently guarded.
+        if(!event||event.detail===0)return true;
+        const now=d.defaultView.performance.now();
+        if(now<ignorePointerUntil)return false;
+        ignorePointerUntil=now+300;
+        return true;
+    }
     const reset=button(m.reset,()=>{
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();revisionNotice.textContent='';index=0;render(true);
+        state.clear();revisions.clear();undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
     });
     if(hosted){
-        reset.classList.add('cdx-button--action-destructive','cdx-button--weight-quiet');
+        reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
         panel.append(body,actions);
     }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
     const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
@@ -88,27 +141,41 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
                 revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                revisionNotice.textContent='';index=0;render(true);
+                undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
             }
         });
     }
     function updateProgress(){
         progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;
-        if(hosted)reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
+        if(hosted){
+            progressBar.value=state.progress();
+            progressBar.setAttribute('aria-valuetext',progress.textContent);
+            reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
+            undo.hidden=!undoChange;undo.disabled=!undoChange;
+        }
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
     function setHostedHeading(label,side,focus){
         if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
     }
     function render(focus=false){
-        view='argument';body.replaceChildren();actions.replaceChildren();updateProgress();
+        const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
+        view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
         const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
-        if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';}
-        if(hosted)setHostedHeading(a.label,a.side,focus);
-        else body.append(el('h4',a.label));
+        if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';body.append(progressBar);}
+        if(hosted){
+            setHostedHeading(a.label,a.side,focus);
+            if(options.setSiblings)options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
+                sideArgs.map(arg=>({id:arg.id,title:arg.label})),a.id,id=>{
+                    if(!current())return;
+                    const next=data.arguments.findIndex(arg=>arg.id===id&&arg.side===a.side);
+                    if(next<0||next===index)return;
+                    index=next;render(true);
+                });
+        }else body.append(el('h4',a.label));
         let loaded=!a.page;
         const fragmentHost=el('div');
         if(a.page){
@@ -143,11 +210,18 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
                 copy.append(list,emphasis('p',m.advice3),el('p',m.advice4));
                 advice.append(copy);
-                fs.append(advice);
+                const disclosure=el('details');disclosure.className='wk-assessment-advice-disclosure';
+                disclosure.open=!adviceSeen;
+                disclosure.append(el('summary',m.advice),advice);
+                disclosure.addEventListener('toggle',()=>{if(current()&&!disclosure.open)adviceSeen=true;});
+                fs.append(disclosure);
             }
         }else fs.append(el('legend',m.foundation));
-        const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,v=>{
-            if(hosted&&!loaded)return;
+        const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,(v,event)=>{
+            if(hosted&&(!loaded||!current()||!allowChoice(event)))return;
+            const before=state.read(a.id);
+            if(hosted&&before.foundation!==(v||null))recordUndo(a,before);
+            if(hosted&&index===0)adviceSeen=true;
             state.setFoundation(a.id,v||null);
             foundation.setValue(state.read(a.id).foundation);
             importance.setValue(state.read(a.id).importance);
@@ -158,37 +232,53 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             }
         });
         const importance=choice(hosted?m.step2:m.importance,importanceValues.map((v,i)=>[v,m[['none','little','some','important','very'][i]]]),
-            s.importance,v=>{
-                if(hosted&&(!loaded||!needsImportance(state.read(a.id).foundation)))return;
-                state.setImportance(a.id,v===''?null:Number(v));importance.setValue(state.read(a.id).importance);update();
+            s.importance,(v,event)=>{
+                if(hosted&&(!loaded||!current()||!needsImportance(state.read(a.id).foundation)||!allowChoice(event)))return;
+                const before=state.read(a.id),value=v===''?null:Number(v);
+                if(hosted&&before.importance!==value)recordUndo(a,before);
+                state.setImportance(a.id,value);importance.setValue(state.read(a.id).importance);update();
                 if(hosted)advance();
             });
         fs.append(foundation.row,importance.row);body.append(fs);
-        const previous=button(m.previous,()=>{index--;render(true);});previous.disabled=index===0;
+        const previous=button(m.previous,()=>{if(hosted&&!current())return;index--;render(true);});previous.disabled=index===0||reviewing;
+        // A direct jump can leave gaps. Hosted auto-advance follows the
+        // unanswered arguments, wrapping once, and never shows a partial result.
+        function nextUnanswered(){
+            let next=data.arguments.findIndex((arg,i)=>i>index&&!state.complete(arg.id));
+            if(next<0)next=data.arguments.findIndex((arg,i)=>i!==index&&!state.complete(arg.id));
+            return next;
+        }
         function advance(){
-            if(!state.complete(a.id)||(hosted&&!loaded))return;
+            if(!state.complete(a.id)||(hosted&&(!loaded||!current())))return;
+            if(hosted){
+                if(state.summary()){renderSummary();return;}
+                reviewing=false;
+                const target=nextUnanswered();
+                if(target>=0){index=target;render(true);}
+                return;
+            }
             if(index===data.arguments.length-1){
                 if(state.summary())renderSummary();
-                else if(hosted){index=data.arguments.findIndex(arg=>!state.complete(arg.id));if(index>=0)render(true);}
             }else{index++;render(true);}
         }
-        const next=button(index===data.arguments.length-1?m.results:m.next,advance);
+        const next=button(reviewing||index===data.arguments.length-1?m.results:m.next,advance);
         actions.append(previous,next);
         if(hosted){
             previous.classList.add('cdx-button--weight-quiet');
             next.classList.add('cdx-button--weight-quiet');
-            actions.append(reset);
+            actions.append(undo,reset);
         }
         function update(){
             const active=needsImportance(state.read(a.id).foundation);
             foundation.setDisabled(!loaded);
             importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
             next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
+            if(hosted)next.textContent=nextUnanswered()<0?m.results:m.next;
             updateProgress();
             if(hosted){
                 previous.hidden=previous.disabled;
                 next.hidden=next.disabled;
-                actions.hidden=previous.hidden&&next.hidden&&reset.hidden;
+                actions.hidden=previous.hidden&&next.hidden&&undo.hidden&&reset.hidden;
                 // Reveal the final enabled controls only after inserting the
                 // argument, never while the loading placeholder is visible.
                 fs.hidden=!loaded;
@@ -197,14 +287,19 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         update();
         if(a.page){
             if(reader)reader.display(fragmentHost,a.page,[],meta=>{
+                if(hosted&&!current())return;
                 const previous=revisions.get(a.id);
                 if(previous&&(previous.pageid!==meta.pageid||previous.revid!==meta.revid)){
                     state.clearArgument(a.id);
+                    if(undoChange?.id===a.id)undoChange=null;
                     foundation.setValue(null);importance.setValue(null);
                     revisionNotice.textContent=m.revised||'';
                 }
-                revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
+                // Preserve identity for one-step undo when the revision is unchanged.
+                if(!previous||previous.pageid!==meta.pageid||previous.revid!==meta.revid)revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
                 loaded=true;update();
+                const nextArgument=data.arguments[hosted?nextUnanswered():index+1];
+                if(hosted&&!reviewing&&nextArgument&&nextArgument.page&&reader.prefetch)reader.prefetch(nextArgument.page);
             });
             else fragmentHost.append(el('p',a.page));
         }
@@ -212,11 +307,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     }
     function renderSummary(focus=true){
         const result=state.summary();if(!result)return;
-        view='summary';body.replaceChildren();actions.replaceChildren();updateProgress();
+        const historical=hosted&&typeof m.history==='function';
+        const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
+        ++renderVersion;view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
-        if(hosted)setHostedHeading(m.summary,null,focus);
         if(hosted){
-            body.append(el('p',m.weights));
+            setHostedHeading(m.summary,null,focus);
+            if(options.setSiblings)options.setSiblings(null,'',[],null,null);
+        }
+        if(hosted){
+            if(!historical||oneSide)body.append(el('p',m.weights));
             if(result.percentages){
                 const share=el('div');share.className='wk-assessment-share';share.setAttribute('role','img');
                 const value=100*result.totals.pro/(result.totals.pro+result.totals.con);
@@ -228,9 +328,14 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                     if(!result.totals[side])continue;
                     const pct=side==='pro'?value:100-value;
                     const angle=(side==='pro'?value/2:value+(100-value)/2)*Math.PI/50;
-                    const radius=pct===100?0:pct<10?40:29;
+                    const outside=pct<8;
+                    const radius=pct===100?0:outside?50:29;
                     const label=el('span',result.percentages[side]+' %');
                     label.className='wk-assessment-share-label is-'+side;
+                    if(outside){
+                        share.classList.add('wk-assessment-share--outside-label');
+                        label.classList.add('wk-assessment-share-label--outside');
+                    }
                     label.setAttribute('aria-hidden','true');
                     label.style.left=(50+radius*Math.sin(angle))+'%';
                     label.style.top=(50-radius*Math.cos(angle))+'%';
@@ -239,21 +344,45 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 body.append(share);
             }
         }
-        if(new Set(data.arguments.map(a=>a.side)).size===1)body.append(el('p',m.oneSide));
+        if(oneSide)body.append(el('p',m.oneSide));
         for(const side of ['pro','con']){
             const value=result.totals[side],pct=result.percentages;
             const count=hosted?m.pointCount(value):value+' '+m.points.toLowerCase();
             const label=el('p',m[side]+' : '+count+(pct?' ('+pct[side]+' %)':''));
             if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
-            body.append(label);
+            if(!historical||oneSide)body.append(label);
             if(pct){
                 const meter=el('meter');meter.min=0;meter.max=100;meter.value=pct[side];
                 meter.setAttribute('aria-label',m[side]+' : '+pct[side]+' %');body.append(meter);
             }
         }
-        if(!result.percentages)body.append(el('p',m.noWeight));
+        if(historical&&!oneSide){
+            if(!result.percentages){
+                body.append(el('p',m.history('zero')));
+                body.append(el('p',m.noWeight));
+            }else{
+                const pct=result.percentages;
+                const winner=pct.pro===pct.con?null:pct.pro>pct.con?'pro':'con';
+                const score=Math.max(pct.pro,pct.con);
+                if(winner){
+                    const lead=el('p',m.history('result',m[winner].toLowerCase(),score));
+                    lead.className='wk-assessment-history-result';body.append(lead);
+                }else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
+                // Historical text uses strictly greater-than boundaries on
+                // the rounded shares, not a diagnosis of the participant.
+                const interpretation=score>90?['91']:score>80?['81',data.title]:
+                    score>70?['71',m[winner].toLowerCase()]:
+                    score>60?['61',m[winner==='pro'?'con':'pro'].toLowerCase()]:
+                    score>50?['51',m[winner].toLowerCase()]:['tie'];
+                const analysis=el('p');
+                analysis.append(el('strong',m.history('analysis')),d.createTextNode(' '+m.history('analysis-'+interpretation[0],...interpretation.slice(1))));
+                body.append(analysis);
+            }
+        }else if(!result.percentages)body.append(el('p',m.noWeight));
         else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-        body.append(el('p',m.rounding),el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
+        const rounding=el('p',m.rounding);
+        if(historical)rounding.className='wk-assessment-history-note';
+        body.append(rounding,el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
         if(hosted)body.append(emphasis('p',m.formula));
         const details=(row,i)=>{
             const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
@@ -261,11 +390,21 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 '; '+m.points+' : '+row.weight;
             if(hosted){
                 li.className='wk-assessment-detail-row';
-                const content=el('div'),action=button(data.arguments[i].label,()=>{index=i;render(true);});
+                const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
                 action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
-                content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
-                if(row.importance!==null){
-                    content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
+                if(historical){
+                    content.append(action,d.createTextNode(' : '));
+                    const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
+                        m.history('detail-foundation',m[row.foundation].toLowerCase()));
+                    content.append(description);
+                    if(row.importance!==null)content.append(emphasis('span',m.history('detail-importance',
+                        m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]].toLowerCase())));
+                    else content.append(d.createTextNode('.'));
+                }else{
+                    content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
+                    if(row.importance!==null){
+                        content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
+                    }
                 }
                 const score=el('div');score.className='wk-assessment-detail-points';
                 const marks=el('span');marks.className='wk-assessment-point-marks';marks.setAttribute('aria-hidden','true');
@@ -288,13 +427,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }else{
             const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
         }
-        const back=button(m.back,()=>{index=0;render(true);});
-        actions.append(back);
         if(hosted){
-            back.classList.add('cdx-button--weight-quiet');
-            actions.append(reset);
-            actions.hidden=false;
-        }
+            actions.append(undo,reset);
+            actions.hidden=undo.hidden&&reset.hidden;
+        }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }
     host.replaceChildren(panel);render();
