@@ -57,7 +57,7 @@ async function verify( page, language, ui, amcDisabled, expectInteraction ) {
 	assert.equal( await page.locator( 'body' ).evaluate( body => body.classList.contains( 'mw-mf-amc-disabled' ) ), amcDisabled );
 	const check = async ( key, selector ) => {
 		const link = menu.locator( selector );
-		assert.equal( await link.count(), 1, key );
+		assert.equal( await link.count(), 1, key + ': ' + JSON.stringify( await snapshot( page ) ) );
 		assert.equal( await link.locator( '.toggle-list-item__label' ).textContent(), translations[ui][key], key );
 		assert.equal( await link.getAttribute( 'href' ), destinations[language][key], key );
 		if ( key !== 'random' ) {
