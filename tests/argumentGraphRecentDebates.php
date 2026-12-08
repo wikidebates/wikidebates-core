@@ -394,9 +394,11 @@ try {
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
-		$httpLab->warm( $b, [ $alpha, $beta ] );
-		$httpLab->warm( $portalName, [ $alpha, $beta ] );
-		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );
+		$httpLab->warmGroup( [
+			[ $b, [ $alpha, $beta ], [] ],
+			[ $portalName, [ $alpha, $beta ], [] ],
+			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
+		] );
 		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
@@ -412,9 +414,11 @@ try {
 		try { $httpLab->assertBypass( $b ); }
 		finally { $httpLab->setFlag( 'disable-html', false ); }
 		$httpLab->setFlag( 'rotate-domain', true );
-		$httpLab->warm( $b, [ $alpha, $beta ] );
-		$httpLab->warm( $portalName, [ $alpha, $beta ] );
-		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );
+		$httpLab->warmGroup( [
+			[ $b, [ $alpha, $beta ], [] ],
+			[ $portalName, [ $alpha, $beta ], [] ],
+			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
+		] );
 	}
 
 	$readDb = $services->getDBLoadBalancer()->getConnection(

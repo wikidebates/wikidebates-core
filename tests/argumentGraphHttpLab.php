@@ -88,7 +88,11 @@ final class WDGraphHttpLab {
 		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
 		$cache = $headers['x-wikidebates-graph-html-cache'][0] ?? '';
 		$this->measurements[] = [ 'title' => $title, 'skin' => $skin, 'http' => $status,
-			'cache' => $cache, 'milliseconds' => round( $ms, 2 ) ];
+			'cache' => $cache, 'milliseconds' => round( $ms, 2 ),
+			'header_names' => array_keys( $headers ),
+			'connection' => $headers['connection'] ?? [],
+			'cache_control' => $headers['cache-control'] ?? [],
+			'vary' => $headers['vary'] ?? [] ];
 		check( is_string( $body ) && $status === 200, 'Real HTTP page ' . $title . ': ' . $status .
 			' location=' . ( $headers['location'][0] ?? '-' ) );
 		check( !str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ),
@@ -137,23 +141,43 @@ final class WDGraphHttpLab {
 	}
 
 	public function warm( string $title, array $required, array $absent = [] ): void {
-		foreach ( [ 'vector', 'minerva' ] as $skin ) {
-			$first = $this->request( $title, $skin );
-			same( 'MISS', $first['cache'], 'Cold reviewed ' . $skin . ' publishes ' . $title );
-			$this->content( $first, $required, $absent );
-			$this->transport( $first );
-			$before = $this->renderCount();
-			$second = $this->request( $title, $skin );
-			same( 'HIT', $second['cache'], 'Warm reviewed ' . $skin . ' replays ' . $title );
-			same( $first['body'], $second['body'], 'Full HTML replay preserves exact bytes' );
-			same( $before, $this->renderCount(), 'HTML hit skips actual skin rendering' );
-			$this->transport( $second );
-			if ( $skin === 'vector' ) {
-				foreach ( [ 'CREATED' => $first, 'REUSED' => $second ] as $expected => $response ) {
-					same( $expected, VectorCacheEligibility::reviewedResponseState( 200, $response['cache'],
-						$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
-						'Actual HTTP response satisfies reviewed Vector prewarm contract' );
+		$this->warmGroup( [ [ $title, $required, $absent ] ] );
+	}
+
+	/**
+	 * Probe all independent cold/warm pairs before failing the fixture.
+	 * Never enter the dependent edit/permission phases on a failed baseline.
+	 */
+	public function warmGroup( array $pages ): void {
+		$failures = [];
+		foreach ( $pages as [ $title, $required, $absent ] ) {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				try {
+					$this->warmSkin( $title, $skin, $required, $absent );
+				} catch ( \RuntimeException $error ) {
+					$failures[] = $skin . ' / ' . $title . ': ' . $error->getMessage();
 				}
+			}
+		}
+		check( $failures === [], 'Independent reviewed HTTP cache pairs: ' . implode( "\n", $failures ) );
+	}
+
+	private function warmSkin( string $title, string $skin, array $required, array $absent ): void {
+		$first = $this->request( $title, $skin );
+		same( 'MISS', $first['cache'], 'Cold reviewed ' . $skin . ' publishes ' . $title );
+		$this->content( $first, $required, $absent );
+		$this->transport( $first );
+		$before = $this->renderCount();
+		$second = $this->request( $title, $skin );
+		same( 'HIT', $second['cache'], 'Warm reviewed ' . $skin . ' replays ' . $title );
+		same( $first['body'], $second['body'], 'Full HTML replay preserves exact bytes' );
+		same( $before, $this->renderCount(), 'HTML hit skips actual skin rendering' );
+		$this->transport( $second );
+		if ( $skin === 'vector' ) {
+			foreach ( [ 'CREATED' => $first, 'REUSED' => $second ] as $expected => $response ) {
+				same( $expected, VectorCacheEligibility::reviewedResponseState( 200, $response['cache'],
+					$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
+					'Actual HTTP response satisfies reviewed Vector prewarm contract' );
 			}
 		}
 	}
