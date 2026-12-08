@@ -28,8 +28,14 @@ class Hooks {
 			// Enrich the complete article/form HTML once, before the skin and
 			// the shared reading-file capture. Cached parser HTML is accepted.
 			$html = $out->getHTML();
+			// Capture request-local controls in the same output-only pass.
+			$headerControls = NativeHeaderControls::supports( $out, $skin ) ? [] : null;
 			$enhanced = StaticTooltipMarkup::enhance( $html,
-				MediaWikiServices::getInstance()->getContentLanguage()->getCode() );
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $headerControls,
+				$headerControls !== null && $skinName === 'minerva' );
+			if ( $headerControls !== null ) {
+				$out->setProperty( NativeHeaderControls::PROPERTY, $headerControls );
+			}
 			if ( $enhanced !== $html ) {
 				$out->clearHTML();
 				$out->addHTML( $enhanced );

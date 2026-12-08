@@ -116,9 +116,12 @@ async function sample(browser, options, context, round) {
 	page.on('request', request=>{
 		counts[requestKind( request.url(), request.method(), request.postData(), origin )]++;
 		types.set( request.url(), request.resourceType() );
-		const url=new URL(request.url());
-		if(url.searchParams.get('action')==='wikidebatesreading' ||
-			(url.searchParams.get('action')==='parse'&&url.searchParams.has('page')))readRequests++;
+		const url = new URL( request.url() );
+		if ( url.origin === origin && /\/api\.php$/.test( url.pathname ) ) {
+			const body = request.method() === 'POST' && request.postData() ? new URLSearchParams( request.postData() ) : null;
+			const action = url.searchParams.get( 'action' ) || body?.get( 'action' );
+			if ( action === 'wikidebatesreading' || ( action === 'parse' && ( url.searchParams.has( 'page' ) || body?.has( 'page' ) ) ) ) readRequests++;
+		}
 	});
 	await page.addInitScript(()=>{
 		const probe = window.__wdProbe = { lcp: null, shifts: [], events: [], clsSupported: false, eventSupported: false, truncated: false, resourceBufferFull: false };
@@ -148,7 +151,10 @@ async function sample(browser, options, context, round) {
 		const response=await page.goto(options.url,{waitUntil:'load',timeout:30000});
 		if(!response||!response.ok()||new URL(page.url()).origin!==new URL(options.url).origin)throw new Error('Unverified navigation.');
 		if((await response.headerValue('cf-mitigated'))==='challenge')throw new Error('Challenge page; stop without retries.');
-		const skin=await page.evaluate(()=>Array.from(document.body.classList).find(name=>/^skin-(vector(?:-2022|-legacy)?|minerva)$/.test(name)));
+		const skin=await page.evaluate(()=>{
+			const classes = document.body.classList;
+			return ['skin-minerva','skin-vector-2022','skin-vector-legacy','skin-vector'].find(name=>classes.contains(name));
+		});
 		if(!skin||(options.skin==='minerva'?skin!=='skin-minerva':!skin.startsWith('skin-vector')))throw new Error('Unexpected skin: '+skin);
 		// Record a fixed observation window, not an unbounded network-idle wait.
 		await page.waitForTimeout(1000);
@@ -207,8 +213,9 @@ async function sample(browser, options, context, round) {
 }
 
 async function run(options){
-	const { chromium } = require('playwright-core');
-	const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+	// The repository's locked browser dependency lives under tests/.
+	const { chromium } = require('../tests/node_modules/playwright-core');
+	const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),headless:true,args:['--no-sandbox']});
 	try{
 		const mobile=options.skin==='minerva';
 		const context=await browser.newContext({
@@ -223,7 +230,7 @@ async function run(options){
 				if(round<options.rounds)await new Promise(resolve=>setTimeout(resolve,1500));
 			}
 			return {schema:2,measuredAt:new Date().toISOString(),url:options.url,skin:options.skin,browserVersion:browser.version(),viewport:mobile?{width:390,height:844}:{width:1280,height:800},samples,
-				note:'Anonymous bounded lab samples, not field Core Web Vitals. LCP and initial CLS observed before interaction; INP estimate covers observed interactions only (null when unavailable). Request counts include redirects and external HTTP(S) resources; API counts cover same-origin api.php/rest.php. Asset transfer sizes are observed Resource Timing bytes including headers, zero may mean cache or unavailable cross-origin timing. Browser-cache temperature is not server-cache temperature. No purge or cache bypass.'};
+				note:'Anonymous bounded lab samples, not field Core Web Vitals. LCP and initial CLS observed before interaction; INP estimate covers observed interactions only (null when unavailable). Request-event counts include cached logical loads, redirects and external HTTP(S) resources; they are not a wire-level count; API counts cover same-origin api.php/rest.php. Asset transfer sizes are observed Resource Timing bytes including headers, zero may mean cache or unavailable cross-origin timing. Browser-cache temperature is not server-cache temperature. No purge or cache bypass.'};
 		}finally{await context.close();}
 	}finally{await browser.close();}
 }

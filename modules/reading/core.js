@@ -1223,6 +1223,9 @@
 				{ title: title, page: '', type: side === 'con' ? 'contre' : 'pour' }
 			] : [];
 			wkReadingRenderBreadcrumbs( ui, chain );
+			// Vector initially hides the empty activity stack. Reveal it only
+			// for a real breadcrumb, and clear it again on the summary.
+			if ( ui.stack.hidden !== !chain.length ) ui.stack.hidden = !chain.length;
 		}
 		ui.content.scrollTop = 0;
 		if ( focus ) WK.readingActions.focus( heading );

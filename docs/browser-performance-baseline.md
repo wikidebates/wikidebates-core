@@ -4,12 +4,15 @@ Use the existing explicit, bounded anonymous probe. It does not change applicati
 startup, prefetch, cache configuration or production data.
 
 ```sh
+npm ci --prefix tests --ignore-scripts
+node tests/node_modules/playwright-core/cli.js install chromium
 node --test tests/js/page-performance-probe.test.cjs
-CHROMIUM_PATH=/usr/bin/chromium node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/PAGE --skin=vector --rounds=3 --out=fr-vector.json
+node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/PAGE --skin=vector --rounds=3 --out=fr-vector.json
 ```
 
 Use a real canonical title in place of PAGE. Install the project's Playwright
-dependency first. Select representative small and large debates, an argument
+dependency first. An optional CHROMIUM_PATH selects a system browser instead of
+the pinned Playwright Chromium. Select representative small and large debates, an argument
 and a non-debate page (use --argument=no when no reading interaction is intended).
 The probe checks the actual skin: do not assume the mobile user agent or a
 different viewport automatically selects Minerva on every host.
@@ -28,7 +31,8 @@ different viewport automatically selects Minerva on every host.
   bytes (including HTTP headers), same-origin API/REST counts, initial CLS and
   an interaction latency estimate. Unknown cross-origin asset transfers are
   counted separately. Resource timing truncation invalidates byte/count
-  completeness; the separate request-event counts are not resource entries.
+  completeness; the separate request-event counts are not resource entries or
+  network-wire request counts (browser-cache loads can generate request events).
 - The estimate groups Event Timing entries by interaction ID. It is not a
   representative field INP; an absent measurement stays null. CLS uses maximum
   session windows excluding recent input; initial CLS and the post-click
@@ -55,3 +59,7 @@ does not measure those server metrics. Mark unmeasured cells explicitly.
 Keep reference reports outside tracked source files. A scheduled or manual
 campaign must remain bounded and must not edit public pages, authenticate
 against production or purge caches. There is no new scheduled CI workflow.
+
+The normal browser regression workflow exercises the real probe against a bounded
+loopback HTTP fixture with actual CSS, JavaScript, an API POST and an argument
+interaction. This verifies instrumentation, not production performance.
