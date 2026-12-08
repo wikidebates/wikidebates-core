@@ -493,7 +493,7 @@ final class GraphTraversal {
 	 */
 	public static function walkUpBatch( IDatabase $db, array $ids, int $maxRows = self::MAX_ROWS,
 		?string $contract = null, ?int $now = null, ?int $expectedEpoch = null,
-		int $maxWork = 1000000 ): array {
+		int $maxWork = 1000000, ?int $pathRoot = null ): array {
 		if ( !array_is_list( $ids ) || !$ids || count( $ids ) > 250 ||
 			$maxWork < 1 || $maxWork > 1000000 ) {
 			throw new \InvalidArgumentException( 'Invalid recent graph batch' );
@@ -543,12 +543,20 @@ final class GraphTraversal {
 			}
 		}
 		unset( $observed );
-		$selected = $covered = [];
+		$selected = $covered = $firstHops = [];
+		if ( $pathRoot !== null ) {
+			self::validate( $pathRoot, 'up', $maxRows );
+			foreach ( $adjacency as &$neighbors ) {
+				ksort( $neighbors, SORT_NUMERIC );
+			}
+			unset( $neighbors );
+		}
 		$work = 0;
 		foreach ( $ids as $id ) {
 			$distance = [ $id => 0 ];
 			$queue = [ $id ];
 			$roots = [];
+			$predecessor = [];
 			for ( $i = 0; $i < count( $queue ); $i++ ) {
 				if ( ++$work > $maxWork ) {
 					return self::unavailable( 'work-budget' );
@@ -564,12 +572,18 @@ final class GraphTraversal {
 					}
 					if ( !isset( $distance[$parent] ) ) {
 						$distance[$parent] = $distance[$current] + 1;
+						if ( $pathRoot !== null ) {
+							$predecessor[$parent] = $current;
+						}
 						$queue[] = $parent;
 					}
 				}
 			}
 			ksort( $roots, SORT_NUMERIC );
 			$selected[$id] = self::selectRoots( $roots, $nodes );
+			if ( $pathRoot !== null && isset( $selected[$id][$pathRoot] ) ) {
+				$firstHops[$id] = $selected[$id][$pathRoot] > 1 ? $predecessor[$pathRoot] : null;
+			}
 		}
 		if ( count( $covered ) !== count( $nodes ) ) {
 			return self::unavailable( 'incomplete-closure' );
@@ -578,6 +592,7 @@ final class GraphTraversal {
 			'status' => 'candidate', 'authoritative' => false,
 			'nodes' => $nodes, 'selected_roots' => $selected,
 			'rows_read' => $count, 'work' => $work,
-		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+		] + ( $pathRoot === null ? [] : [ 'selected_first_hops' => $firstHops ] ) +
+			( $contract === null ? [] : [ 'fence_matched' => true ] );
 	}
 }
