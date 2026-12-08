@@ -1248,6 +1248,10 @@
 			"value": false,
 			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		},
+		"WikidebatesNativeGraphCycleReview": {
+			"value": false,
+			"description": "Separate exact-epoch approval for SQL negative cycle proofs on existing argument-to-redirect edits. Disabled by default; reader approval alone is insufficient."
+		},
 		"WikidebatesNativeGraphCacheReuse": {
 			"value": false,
 			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."

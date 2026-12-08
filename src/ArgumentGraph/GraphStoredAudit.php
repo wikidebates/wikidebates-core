@@ -554,12 +554,24 @@ final class GraphStoredAudit {
 		}
 		$report = self::inspectBatch( array_keys( $prepared ), $language, MWTimestamp::time(), true, true, true,
 			$prepared, $deferTerminalStates );
+		$unwitnessed = array_diff_key( $report['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] );
 		if ( $report['status'] !== 'observations-match' ||
 			( $report['fresh']['matching-candidate'] ?? 0 ) !== count( $prepared ) ||
 			( $report['template_witnessed_sources'] ?? 0 ) !== count( $prepared ) ||
-			array_diff_key( $report['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] ) ) {
+			$unwitnessed ) {
+			// The aggregate issues can be empty even when a positive source
+			// lacks an independent literal witness. Preserve the refusal and
+			// report only bounded counts and internal status codes.
+			$diagnostic = [
+				'status' => $report['status'],
+				'issues' => $report['issues'] ?? [],
+				'expected_sources' => count( $prepared ),
+				'fresh_matching_sources' => $report['fresh']['matching-candidate'] ?? 0,
+				'template_witnessed_sources' => $report['template_witnessed_sources'] ?? 0,
+				'literal_unwitnessed_by_kind' => $unwitnessed,
+			];
 			throw new \RuntimeException( 'Prepared refresh comparison failed for sources ' .
-				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $report['issues'] ?? [] ) );
+				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $diagnostic, JSON_THROW_ON_ERROR ) );
 		}
 		return $report + [ 'excluded' => count( $excluded ), 'coverage_certified' => false ];
 	}
