@@ -4,7 +4,7 @@ Use the existing explicit, bounded anonymous probe. It does not change applicati
 startup, prefetch, cache configuration or production data.
 
 ```sh
-npm ci --prefix tests --ignore-scripts
+npm ci --prefix tests --include=dev --ignore-scripts
 node tests/node_modules/playwright-core/cli.js install chromium
 node --test tests/js/page-performance-probe.test.cjs
 node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/PAGE --skin=vector --rounds=3 --out=fr-vector.json
@@ -12,10 +12,46 @@ node maintenance/probePagePerformance.cjs --url=https://fr.wikidebates.org/wiki/
 
 Use a real canonical title in place of PAGE. Install the project's Playwright
 dependency first. An optional CHROMIUM_PATH selects a system browser instead of
-the pinned Playwright Chromium. Select representative small and large debates, an argument
+the pinned Playwright Chromium. If the pinned Playwright browser installer does not
+support the local OS (for example Ubuntu 26.04), use an already installed Chromium
+with `export CHROMIUM_PATH=/snap/bin/chromium` after confirming it launches, and
+keep its version fixed across campaigns. Select representative small and large debates, an argument
 and a non-debate page (use --argument=no when no reading interaction is intended).
 The probe checks the actual skin: do not assume the mobile user agent or a
 different viewport automatically selects Minerva on every host.
+
+## Schema 3: separate bounded interactions
+
+The default `--cache=sequence` preserves the previous cold/then-warm protocol.
+Use `--cache=fresh` for up to three independent browser contexts. Neither
+option purges the server cache. Compare like sampling strategies.
+
+Use one interaction per navigation (no cumulative menu/portal/argument clicks):
+- `--interaction=argument` (default; `--argument=yes` still works).
+  For collapsed Minerva sections, open the real MobileFrontend heading first.
+  Preparation duration and request counts are reported separately from the
+  argument click-to-ready metric.
+- `--interaction=menu --skin=minerva`: open the main menu; wait for its native
+  control and drawer to be on-screen; record the native marker and fallback
+  ResourceLoader state.
+- `--interaction=portal-modified` or `--interaction=portal-created` on a public
+  page with the appropriate recent-debate button; measure its own expansion,
+  including the native recent-debate API request count.
+- `--interaction=none` (or `--argument=no`): navigation only.
+
+Missing targets, timeouts, errors and unexpected navigation are explicit
+statuses, not zero-duration successes. No forced clicks or automatic retry.
+Schema 3 keeps the schema-2 navigation fields and observation window. It adds
+initial main-thread long-task counts, duration and summed portions above 50 ms
+(not Lighthouse TBT), and aggregate observed same-origin ResourceLoader bundle
+costs. Packed module labels identify a combined response; they do not establish
+individual module weights. No raw resource URLs or arbitrary query values are
+written. Post-interaction long tasks and experience are cumulative for the page.
+
+The initial production reference (schema 2, 12 navigations) is preserved in
+[Core issue #378](https://github.com/wikidebates/wikidebates-core/issues/378),
+including the original archive and checksum. The new mobile preparation and
+interaction metrics have no equivalent in that archive.
 
 ## Interpretation and comparability
 
@@ -23,7 +59,8 @@ different viewport automatically selects Minerva on every host.
   viewport and measurement window fixed in before/after comparisons.
 - Report all raw samples; repeat campaigns and compare medians and ranges rather
   than cherry-picking the best sample. Do not compare unlike browser cache states.
-- The first round has a fresh browser context; subsequent rounds reuse it.
+- By default the first round has a fresh browser context; subsequent rounds reuse it.
+  With `--cache=fresh`, each round has its own new context.
   Server/CDN cache status is observed independently through response headers.
   A browser-cold run does not establish a server-cold run. Do not purge production
   or use cache-busting requests just to obtain a sample.
@@ -37,7 +74,7 @@ different viewport automatically selects Minerva on every host.
   representative field INP; an absent measurement stays null. CLS uses maximum
   session windows excluding recent input; initial CLS and the post-click
   experience are separate. The first-argument ready time is not INP.
-- Only aggregate timings, counts and selected cache headers are emitted; no
+- Only aggregate timings, counts, selected cache headers and sanitized loader bundle labels are emitted; no
   API payloads, user identifiers, cookies or resource URLs are written.
 
 ## Reference campaign (remaining measurements)
@@ -60,6 +97,7 @@ Keep reference reports outside tracked source files. A scheduled or manual
 campaign must remain bounded and must not edit public pages, authenticate
 against production or purge caches. There is no new scheduled CI workflow.
 
-The normal browser regression workflow exercises the real probe against a bounded
-loopback HTTP fixture with actual CSS, JavaScript, an API POST and an argument
-interaction. This verifies instrumentation, not production performance.
+The normal browser regression workflow exercises the real probe against bounded
+loopback HTTP fixtures with actual CSS, JavaScript, API POSTs, collapsed mobile
+sections, a drawer and an expansion. This verifies instrumentation, not production
+performance or compatibility with every deployed page.
