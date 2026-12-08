@@ -65,7 +65,8 @@ final class GraphRecentDebates {
 	/** Sources are current page identities, not the older human revisions
 	 * used solely to determine ordering. */
 	public static function observeOnPrimary( DBConnRef $db, MediaWikiServices $services, array $sources,
-		string $language, string $contract, int $epoch ): array {
+		string $language, string $contract, int $epoch, ?int $pathRoot = null,
+		int $maxRows = 100000, int $maxWork = 1000000 ): array {
 		if ( !array_is_list( $sources ) || count( $sources ) > 250 ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
@@ -91,8 +92,8 @@ final class GraphRecentDebates {
 			if ( !self::fresh( $db ) ) {
 				return self::unavailable( 'fresh-primary-required' );
 			}
-			$walk = $sources ? GraphTraversal::walkUpBatch( $db, array_keys( $expected ), 100000,
-				$contract, time(), $epoch ) : [
+			$walk = $sources ? GraphTraversal::walkUpBatch( $db, array_keys( $expected ), $maxRows,
+				$contract, time(), $epoch, $maxWork, $pathRoot ) : [
 					'status' => 'candidate', 'nodes' => [], 'selected_roots' => [],
 					'rows_read' => 0, 'work' => 0,
 				];
@@ -160,6 +161,16 @@ final class GraphRecentDebates {
 					strcmp( $a, $b ) );
 				$parents[$source['title']] = $roots;
 			}
+			$related = [];
+			if ( $pathRoot !== null ) {
+				foreach ( $sources as $source ) {
+					if ( array_key_exists( $source['id'], $walk['selected_first_hops'] ?? [] ) ) {
+						$first = $walk['selected_first_hops'][$source['id']];
+						$related[$source['title']] = $first === null ? '' :
+							str_replace( '_', ' ', $walk['nodes'][$first]['title'] );
+					}
+				}
+			}
 			$now = time();
 			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
 				->from( GraphChangeJournal::TABLE )->where( [
@@ -176,7 +187,7 @@ final class GraphRecentDebates {
 				'cache_witness' => $witness, 'cache_sample' => self::sampleDigest( $sources ),
 				'source_count' => count( $sources ), 'node_count' => count( $walk['nodes'] ),
 				'rows_read' => $walk['rows_read'], 'work' => $walk['work'],
-			];
+			] + ( $pathRoot === null ? [] : [ 'related_arguments' => $related ] );
 		} catch ( DBError $error ) {
 			return self::unavailable( 'database-unavailable' );
 		}
