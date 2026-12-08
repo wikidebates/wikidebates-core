@@ -44,6 +44,18 @@
 			);
 			if ( !hasVEField ) return;
 
+			// The PageForms provider already starts the real mobile VE platform
+			// near the viewport or on focus. Preloading the article editor here
+			// bypasses that lazy policy even for an offscreen form field.
+			// Keep the legacy path for older providers and explicit eager mode.
+			if ( mw.config.get( 'wgVEForAllLazyPageForms' ) === true &&
+				D.querySelector( '#pfForm textarea.visualeditor' ) &&
+				mw.loader.getState( 'ext.veforall.main' ) !== null &&
+				mw.loader.getState( 'ext.veforall.core.mobile' ) !== null &&
+				mw.loader.getState( 'ext.visualEditor.core.mobile' ) !== null ) {
+				return;
+			}
+
 			var modules = [
 				'ext.visualEditor.targetLoader',
 				'ext.visualEditor.core',
