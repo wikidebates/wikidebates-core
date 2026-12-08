@@ -2,6 +2,7 @@
 """Exercise bilingual orchestration without any SQL or live wiki."""
 import json
 import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -256,6 +257,46 @@ with tempfile.TemporaryDirectory() as temporary:
 	deployed.mkdir(parents=True)
 	reviewed_launcher = deployed / LAUNCHER.name
 	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	# Exercise the exact production lock wiring with a private test root and
+	# a fixture for the separately tested Farm helper.
+	lock_helper = runpy.run_path(str(LAUNCHER))["reviewed_deployment_lock"]
+	wrapper = mw / "maintenance/withFarmDeploymentLock.py"
+	wrapper.write_text("from pathlib import Path\nimport os\nLOCK_DIR = Path(__file__).parent\n"
+		"def validate_inherited_lock(directory, value, mode):\n"
+		"\tassert mode == 'exclusive'\n\tfd = int(value)\n\tos.fstat(fd)\n\treturn fd\n")
+	saved_env = {name: os.environ.pop(name, None) for name in
+		("WD_FARM_DEPLOY_LOCK_FD", "WD_FARM_DEPLOY_LOCK_MODE")}
+	commands = []
+	try:
+		assert lock_helper(mw, deployed, "status", production_root=mw) == ()
+		assert lock_helper(mw, deployed, "maintain-reviewed") == ()
+		try:
+			lock_helper(mw, deployed, "maintain-reviewed", production_root=mw,
+				execute=lambda executable, command: commands.append((executable, command)))
+		except RuntimeError as error:
+			assert "did not exec" in str(error)
+		else:
+			raise AssertionError("Expected exec boundary")
+		assert len(commands) == 1 and commands[0][1][1:6] == [
+			str(wrapper), "--shared", "--", sys.executable, str(reviewed_launcher)]
+		fd = os.open(wrapper, os.O_RDONLY)
+		try:
+			os.environ["WD_FARM_DEPLOY_LOCK_FD"] = str(fd)
+			try:
+				lock_helper(mw, deployed, "maintain-reviewed", production_root=mw)
+			except RuntimeError as error:
+				assert "Incomplete inherited" in str(error)
+			else:
+				raise AssertionError("Incomplete lock must refuse")
+			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
+			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
+		finally:
+			os.close(fd)
+	finally:
+		for name, value in saved_env.items():
+			os.environ.pop(name, None)
+			if value is not None:
+				os.environ[name] = value
 	schema = dict.fromkeys(("wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"), "e" * 64)
 	originals = {}
 	for language in ("en", "fr"):

@@ -2895,3 +2895,17 @@ This profile is a foundation, not a general deployment transfer procedure.
 Changes to the hashed PHP or manifest bytes still require an independent
 review. Deployment locking, staged transition and rollback of private review
 files must be coordinated with the farm deployment process before activation.
+
+
+The reviewed launcher in the canonical production farm automatically reexecutes
+under the existing shared farm deployment lock. It requires the updated Farm
+lock helper and reloads the launcher after acquisition. A deployment that
+already holds the exclusive lock may run maintenance under its inherited
+descriptor. The launcher passes the deployment and campaign descriptors to
+PHP subprocesses, so terminating the Python launcher does not deliberately
+release a lock while a PHP child still runs. Other paths (including disposable
+CI checkouts) retain the existing campaign lock behavior. Lock contention is
+a bounded skipped run, not a reason to revoke a valid certificate; operators
+must still keep deployments short and resume maintenance afterward. Direct
+PHP invocation and noncooperating deploy commands are not covered by this
+launcher integration.

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import shutil
 import stat
@@ -15,6 +16,35 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+
+PRODUCTION_MW = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
+
+
+def reviewed_deployment_lock(mw, root, mode, *, production_root=PRODUCTION_MW, execute=os.execv):
+	"""Hold the existing farm lock for the entire production reviewed pass."""
+	if mode != "maintain-reviewed" or mw != production_root:
+		return ()
+	if root != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
+		raise RuntimeError("Reviewed maintenance must use the official deployed checkout")
+	wrapper = mw / "maintenance/withFarmDeploymentLock.py"
+	if not wrapper.is_file():
+		raise RuntimeError("Farm deployment lock wrapper missing")
+	value = os.environ.get("WD_FARM_DEPLOY_LOCK_FD")
+	lock_mode = os.environ.get("WD_FARM_DEPLOY_LOCK_MODE")
+	if value is None and lock_mode is None:
+		# Reload this launcher only AFTER the wrapper has acquired the lock:
+		# never run a mixture of the old Python and new PHP checkout.
+		execute(sys.executable, [sys.executable, str(wrapper), "--shared", "--",
+			sys.executable, str(root / "runArgumentGraphCampaign.py"), *sys.argv[1:]])
+		raise RuntimeError("Farm lock wrapper did not exec")
+	if value is None or lock_mode is None:
+		raise RuntimeError("Incomplete inherited deployment lock")
+	helper = runpy.run_path(str(wrapper))
+	validate = helper.get("validate_inherited_lock")
+	if not callable(validate):
+		raise RuntimeError("Farm deployment lock wrapper upgrade required")
+	return (validate(helper["LOCK_DIR"], value, lock_mode),)
 
 
 def private_dir(path):
@@ -183,20 +213,22 @@ def main():
 	php = shutil.which(args.php)
 	if not php:
 		parser.error("PHP executable not found")
-	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"], check=True)
 	mw = args.mediawiki.resolve(strict=True)
+	root = Path(__file__).resolve().parent
+	deployment_fds = reviewed_deployment_lock(mw, root, args.mode)
+	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
+		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
 		parser.error("MediaWiki installation or vendor directory missing")
-	root = Path(__file__).resolve().parent
 	state_dir = private_dir(args.directory)
 	lock_path = state_dir / "launcher.lock"
 	# One cooperating launcher per private campaign directory.
 	with lock_path.open("a", encoding="utf-8") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-		return launch(args, php, mw, root, state_dir)
+		return launch(args, php, mw, root, state_dir, deployment_fds + (lock.fileno(),))
 
 
-def launch(args, php, mw, root, state_dir):
+def launch(args, php, mw, root, state_dir, inherited_fds=()):
 	languages = ("en", "fr")
 	config = {}
 	for language in languages:
@@ -292,8 +324,9 @@ def launch(args, php, mw, root, state_dir):
 		print("=== " + language + " / " + mode + " ===", flush=True)
 		with (reports / (language + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
 			(reports / (language + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
+			# Preserve both locks across exec if the launcher is interrupted.
 			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
-				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, pass_fds=inherited_fds)
 			try:
 				for line in process.stdout:
 					raw.write(line)
