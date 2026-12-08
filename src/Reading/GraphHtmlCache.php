@@ -212,7 +212,7 @@ final class GraphHtmlCache {
 			}
 			$fill = false; // ownership transferred to the final buffer
 		} catch (\Throwable $error) {
-			unset(self::$candidates[$out]);
+			if (self::candidate($out)) { unset(self::$candidates[$out]); }
 			FragmentService::log($error);
 		} finally {
 			if (is_resource($fill)) { fclose($fill); }

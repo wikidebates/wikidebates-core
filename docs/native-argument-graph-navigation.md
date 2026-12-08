@@ -534,3 +534,29 @@ MariaDB tests run with cache reuse both disabled and enabled, with
 actual ParserCache and reading-fragment hits, permission-only veto,
 mutation/repair, and graph-neutral hit survival. Production hit
 ratios, query cost and concurrent HTTP paths remain to be measured.
+
+### Paired full HTML cache candidate
+
+WikidebatesNativeGraphHtmlCacheReuse is a separate false-by-default
+switch requiring the general graph review, parser/fragment reuse and
+the compatible Farm #473 boundary. Vector and Minerva use the private
+Minerva store's new format, separate skin/request variants, atomic
+generation publication and body SHA-256 binding. The same decoded
+snapshot is validated and returned; there is no separate readfile
+after proof validation. A scoped Article check preserves all other
+eligibility vetoes; ordinary native HTML, rebuild and outage fallback
+must not replay unmarked files. HTTP transport remains private
+no-store with no early 304. Legacy opportunistic HTML-to-fragment
+extraction remains disabled in reviewed mode pending safe provenance
+handoff. Existing private fragment reuse remains available.
+
+Neither switch is approved for production. The paired disposable
+MariaDB FR/EN HTTP fixture must exercise actual HITs, graph mutations,
+permission-only changes, external hook vetoes, conditional requests,
+skin isolation, cookies and concurrent publication. Warming and
+performance must also be measured. A new review requires cache
+epoch rotation and explicit upstream cache invalidation; rollback
+must rotate/clear old legacy cache domains as well, since those old
+files might not reflect mutations performed while native readers
+were active. Never reuse a pre-transition legacy full HTML snapshot
+merely because its page_touched has not changed.
