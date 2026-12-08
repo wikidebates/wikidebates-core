@@ -2,6 +2,7 @@
 """Exercise bilingual orchestration without any SQL or live wiki."""
 import json
 import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -11,7 +12,7 @@ import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
 FAKE = """#!{python}
-import json, os, sys
+import hashlib, json, os, sys
 from pathlib import Path
 if sys.argv[1] == '-r':
 	sys.exit(0)
@@ -35,6 +36,11 @@ if mode == 'maintain-reviewed':
 	assert option('--reviewed-checkpoint-seconds') == seconds
 	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
 	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
+	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
+	if previous:
+		name = Path(option('--previous-reviewed-maintenance-file')).name
+		assert name == previous or (previous == 'snapshot' and name.startswith(language + '-'))
 	assert '--experimental-checkpoint-seconds' not in sys.argv
 	if seconds == '0':
 		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
@@ -87,6 +93,19 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'preflight':
 	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
+	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
+	if '--observe-review-installation' in sys.argv:
+		event['reviewed_installation'] = dict(
+			schema_sha256=dict.fromkeys(('wk_argument_graph_change','wk_argument_graph_edge','wk_argument_graph_page'),
+				('f' if os.environ.get('FAKE_SCHEMA_DRIFT') == language else 'e') * 64),
+			capture_sha256='b' * 64, checkpoint_state='published' if os.environ.get('FAKE_PUBLISHED') == language else 'unsealed')
+	shared = os.environ.get('FAKE_SHARED_REVIEW_DIR')
+	if shared and os.environ.get('FAKE_WRONG_SOURCE') != language:
+		path = Path(shared) / (language + '-review.json')
+		review = json.loads(path.read_text())
+		event['configured_review_source_sha256'] = hashlib.sha256(os.fsencode(str(path))).hexdigest()
+		event['configured_review_descriptor_sha256'] = hashlib.sha256(
+			json.dumps(review,sort_keys=True,separators=(',',':')).encode('ascii')).hexdigest()
 if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
@@ -255,6 +274,46 @@ with tempfile.TemporaryDirectory() as temporary:
 	deployed.mkdir(parents=True)
 	reviewed_launcher = deployed / LAUNCHER.name
 	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	# Exercise the exact production lock wiring with a private test root and
+	# a fixture for the separately tested Farm helper.
+	lock_helper = runpy.run_path(str(LAUNCHER))["reviewed_deployment_lock"]
+	wrapper = mw / "maintenance/withFarmDeploymentLock.py"
+	wrapper.write_text("from pathlib import Path\nimport os\nLOCK_DIR = Path(__file__).parent\n"
+		"def validate_inherited_lock(directory, value, mode):\n"
+		"\tassert mode == 'exclusive'\n\tfd = int(value)\n\tos.fstat(fd)\n\treturn fd\n")
+	saved_env = {name: os.environ.pop(name, None) for name in
+		("WD_FARM_DEPLOY_LOCK_FD", "WD_FARM_DEPLOY_LOCK_MODE")}
+	commands = []
+	try:
+		assert lock_helper(mw, deployed, "status", production_root=mw) == ()
+		assert lock_helper(mw, deployed, "maintain-reviewed") == ()
+		try:
+			lock_helper(mw, deployed, "maintain-reviewed", production_root=mw,
+				execute=lambda executable, command: commands.append((executable, command)))
+		except RuntimeError as error:
+			assert "did not exec" in str(error)
+		else:
+			raise AssertionError("Expected exec boundary")
+		assert len(commands) == 1 and commands[0][1][1:6] == [
+			str(wrapper), "--shared", "--", sys.executable, str(reviewed_launcher)]
+		fd = os.open(wrapper, os.O_RDONLY)
+		try:
+			os.environ["WD_FARM_DEPLOY_LOCK_FD"] = str(fd)
+			try:
+				lock_helper(mw, deployed, "maintain-reviewed", production_root=mw)
+			except RuntimeError as error:
+				assert "Incomplete inherited" in str(error)
+			else:
+				raise AssertionError("Incomplete lock must refuse")
+			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
+			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
+		finally:
+			os.close(fd)
+	finally:
+		for name, value in saved_env.items():
+			os.environ.pop(name, None)
+			if value is not None:
+				os.environ[name] = value
 	schema = dict.fromkeys(("wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"), "e" * 64)
 	originals = {}
 	for language in ("en", "fr"):
@@ -279,6 +338,10 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_SAME":"1"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_BLOCKED":"en"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
@@ -311,6 +374,145 @@ with tempfile.TemporaryDirectory() as temporary:
 		path.write_text(json.dumps(payload))
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# V2 is explicit and independent of the legacy full runtime digest.
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		payload["maintenance_compatibility_sha256"] = "7" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	payload = json.loads(bad_path.read_text())
+	payload["maintenance_compatibility_sha256"] = None
+	bad_path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	# Keep the old reviewed descriptors separately; only the affected wiki
+	# receives a predecessor. Interrupted/repeated runs use the same inputs.
+	previous_path = directory / "fr-previous.json"
+	previous = json.loads(bad_path.read_text())
+	previous["maintenance_compatibility_sha256"] = "7" * 64
+	previous["review_sha256"] = "2" * 64
+	previous_path.write_text(json.dumps(previous))
+	previous_path.chmod(0o600)
+	current = previous | {"review_sha256": "3" * 64}
+	bad_path.write_text(json.dumps(current))
+	previous_args = ("--fr-previous-review", str(previous_path))
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(previous_path.read_text()) == previous
+	# Durable deployment intent: stage while current review is still active,
+	# then simulate an interrupted deployment changing only the active file.
+	stage_args = ("--mode", "maintain-reviewed", "--confirm", "stage-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", *review_args,
+		"--stage-review-handoff", "--fr-next-review", str(previous_path))
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	intent_path = directory / "review-handoff.json"
+	assert intent_path.is_file()
+	saved_intent = intent_path.read_bytes()
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert intent_path.read_bytes() == saved_intent
+	bad_path.write_text(json.dumps(previous))
+	invoke(directory, *reviewed, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# Rollback resumes with the previous target as predecessor.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	bad_path.write_text(json.dumps(previous | {"review_sha256": "4" * 64}))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	# Explicit selection validates both wikis before replacing any active
+	# file; a failed selection leaves the old journal and review untouched.
+	bad_path.write_text(json.dumps(current))
+	select_args = ("--mode", "maintain-reviewed", "--confirm", "select-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--select-review-handoff", "forward")
+	shared = {"FAKE_SHARED_REVIEW_DIR":str(directory), "FAKE_PREVIOUS_FR":"snapshot"}
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_WRONG_SOURCE":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	selected_intent = json.loads(intent_path.read_text())
+	assert selected_intent["selection"] == "forward"
+	# Simulate a process interrupted after selection was saved but before
+	# replacing the active descriptor: ordinary cron resumes the selection.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	saved_intent = intent_path.read_bytes()
+	complete_args = ("--mode", "maintain-reviewed", "--confirm", "complete-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--complete-review-handoff")
+	invoke(directory, *complete_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
+	receipts = list((directory / "completed-review-handoffs").glob("*.json"))
+	assert len(receipts) == 1
+	assert json.loads(receipts[0].read_text())["directions"] == {"fr": "forward"}
+	result = invoke(directory, *complete_args, launcher=reviewed_launcher)
+	assert "HANDOFF=no-pending-intent" in result.stdout and calls() == []
+	# One-time bootstrap: the old runtime cannot renew after installing the
+	# new implementation. Only a pre-revoked seal, the exact approved target,
+	# and the shared configuration may start a new durable selection.
+	obsolete = current | {"maintenance_compatibility_sha256": "8" * 64}
+	bad_path.write_text(json.dumps(obsolete))
+	bootstrap_args = ("--mode", "maintain-reviewed", "--confirm", "bootstrap-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--bootstrap-review-handoff", "--fr-next-review", str(previous_path))
+	for wrong in ({"FAKE_PUBLISHED":"fr"}, {"FAKE_SCHEMA_DRIFT":"en"}, {"FAKE_WRONG_SOURCE":"fr"},
+		{"FAKE_COMPAT_DRIFT":"fr"}):
+		invoke(directory, *bootstrap_args, launcher=reviewed_launcher, extra=shared | wrong, ok=False)
+		assert calls() == ["en preflight", "fr preflight"]
+		assert not intent_path.exists() and json.loads(bad_path.read_text()) == obsolete
+	invoke(directory, *bootstrap_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	assert json.loads(intent_path.read_text())["selection"] == "forward"
+	bad_path.write_text(json.dumps(obsolete))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
+	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
 	for path, data in originals.items():
 		if path.name.endswith("-review.json"):
 			path.write_bytes(data)
