@@ -239,8 +239,31 @@ try {
 		$commit();
 		return $epoch;
 	};
+	$contributions = static fn ( string $name, int $limit = 100 ): ParserOutput =>
+		$render( '{{#recentdebatechanges:page=' . $name . '|limit=' . $limit . '}}' );
 	$closed( $read(), 'No seal is not an empty ranking' );
+	check( str_contains( $contributions( $alpha )->getText(), 'class="error"' ),
+		'Closed graph is not an empty contribution panel' );
 	$epoch = $publish();
+	$fetchContributions = new ReflectionMethod(
+		\MediaWiki\Extension\Wikidebates\RecentDebateChanges::class, 'fetchRecentChanges' );
+	$items = $fetchContributions->invoke( null, $alpha, 100 );
+	check( is_array( $items ), 'Native contributions without SMW' );
+	same( [ $b, $a ], array_column( $items, 'title' ), 'Nested and direct human contributions sorted' );
+	same( [ $a, '' ], array_column( $items, 'argument_concerne' ), 'Debate-specific first argument on the selected path' );
+	same( [ $human->getName(), $human->getName() ], array_column( $items, 'user_label' ),
+		'Later robot edit does not replace the human author' );
+	same( [ $b ], array_column( $fetchContributions->invoke( null, $alpha, 1 ), 'title' ),
+		'Native limit applies after membership' );
+	same( [ $b, $a ], array_column( $fetchContributions->invoke( null, $beta, 100 ), 'title' ),
+		'Same argument legitimately contributes to two debates' );
+	$contributionOutput = $contributions( $alpha );
+	check( str_contains( $contributionOutput->getText(), 'onglet-externe' ) &&
+		!str_contains( $contributionOutput->getText(), 'class="error"' ), 'Parser contribution panel renders without SMW' );
+	same( 0, $contributionOutput->getCacheExpiry(), 'Historical metadata never enters reusable ParserCache' );
+	same( [ 'status' => 'blocked' ], $contributionOutput->getExtensionData( GraphRenderCache::DATA_KEY ),
+		'Native contribution panel prevents HTML reuse' );
+	$commit();
 	$result = $read();
 	same( 'candidate', $result['status'], 'Current recent source batch: ' . ( $result['reason'] ?? 'ok' ) );
 	same( false, $result['authoritative'], 'Disposable observation grants no production authority' );
@@ -440,6 +463,8 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	check( is_string( $fetchContributions->invoke( null, $beta, 100 ) ),
+		'Dirty graph refuses former membership rather than using a stale cache' );
 	if ( $httpLab ) {
 		$commit();
 		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
@@ -472,6 +497,9 @@ try {
 	$result = $read();
 	same( 'candidate', $result['status'], 'Fresh ranking after incremental repair' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Unedited descendant loses old inherited root' );
+	same( [], $fetchContributions->invoke( null, $beta, 100 ), 'Removed relation yields genuine empty panel after repair' );
+	same( [ $b, $a ], array_column( $fetchContributions->invoke( null, $alpha, 100 ), 'title' ),
+		'Other debate retains contributions after repair' );
 	same( [ $key( $alpha ), $key( $beta ) ], $result['active'], 'Remaining active counts reflect actual graph' );
 	$updated = $childRender();
 	check( $shows( $updated, $alpha ) && !$shows( $updated, $beta ),

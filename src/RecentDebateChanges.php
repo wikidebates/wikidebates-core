@@ -5,6 +5,14 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\ILoadBalancer;
 use Parser;
 use PPFrame;
 use Title;
@@ -16,6 +24,8 @@ class RecentDebateChanges {
 	private const MAX_LIMIT = 200;
 	private const BREADCRUMB_SEPARATOR = '⟭';
 	private const CACHE_TTL = 60;
+	private const NATIVE_ROW_BUDGET = 10000;
+	private const NATIVE_ANCESTOR_WORK_BUDGET = 1000000;
 
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook(
@@ -27,9 +37,19 @@ class RecentDebateChanges {
 
 	public static function render( Parser $parser, PPFrame $frame, array $args ): string {
 		try {
-			// The data cache below owns freshness. A parser cache on top of it
-			// could otherwise retain an already 60-second-old result for longer.
+			$reviewed = GraphReadReview::enabled();
+			if ( $reviewed && $parser->getOptions()->getRenderReason() === 'wikidebates-argument-map' ) {
+				return '<!-- Private graph projection: recent contributions omitted -->';
+			}
+			// A current-page witness does not certify historical revision metadata.
 			$parser->getOutput()->updateCacheExpiry( 0 );
+			if ( $reviewed ) {
+				GraphRenderCache::block( $parser );
+				$frame->setVolatile();
+				if ( !$parser->incrementExpensiveFunctionCount() ) {
+					return self::makeError( 'wikidebates-recent-changes-error-internal' );
+				}
+			}
 			$params = self::parseArgs( $frame, $args );
 
 			$page = trim( (string)( $params['page'] ?? '' ) );
@@ -56,8 +76,10 @@ class RecentDebateChanges {
 				return $items;
 			}
 
-			// Recheck public page and revision access even on a warm data cache.
-			$items = self::applyPublicRevisionVisibility( $items );
+			// Native rows already passed fresh primary visibility and fence checks.
+			if ( !$reviewed ) {
+				$items = self::applyPublicRevisionVisibility( $items );
+			}
 			if ( !$items ) {
 				return '<div class="aucun-contenu">'
 					. htmlspecialchars( self::msg( 'wikidebates-recent-changes-none' ) )
@@ -154,11 +176,13 @@ class RecentDebateChanges {
 		if ( !$title || !$title->canExist() || $title->isExternal() ) {
 			return self::makeError( 'wikidebates-recent-changes-error-invalid-title' );
 		}
-		if ( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) ) {
-			return self::makeError( 'wikidebates-recent-changes-error-no-debate-id' );
-		}
-
 		$services = MediaWikiServices::getInstance();
+		if ( GraphReadReview::enabled() ) {
+			return self::queryNativeRecentChanges( $title, $limit );
+		}
+		if ( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) ) {
+			return self::makeError( 'wikidebates-recent-changes-error-internal' );
+		}
 		// The result is public even when requested by a privileged visitor.
 		if ( !$services->getPermissionManager()->userCan(
 			'read', $services->getUserFactory()->newAnonymous(), $title
@@ -183,6 +207,105 @@ class RecentDebateChanges {
 				return $items;
 			}
 		);
+	}
+
+	/** Bound descendant discovery, then the existing selected-root policy. */
+	private static function queryNativeRecentChanges( Title $title, int $limit ): array|string {
+		$unavailable = static fn (): string => self::makeError( 'wikidebates-recent-changes-error-internal' );
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( $contract === null || $title->getNamespace() !== NS_MAIN || $title->getFragment() !== '' ) {
+			return $unavailable();
+		}
+		try {
+			$db = $services->getDBLoadBalancer()->getConnection(
+				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+				return $unavailable();
+			}
+			$epoch = GraphChangeJournal::epoch( $db );
+			if ( !GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+				return $unavailable();
+			}
+			$root = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_latest', 'page_touched' ] )
+				->from( 'page' )->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $title->getDBkey(),
+					'page_is_redirect' => 0 ] )->caller( __METHOD__ )->fetchRow();
+			if ( !$root ) {
+				return $unavailable();
+			}
+			$rootId = (int)$root->page_id;
+			$walk = GraphTraversal::walk( $db, $rootId, 'down', self::NATIVE_ROW_BUDGET, $contract, time(), false, $epoch );
+			if ( $walk['status'] !== 'candidate' || $walk['nodes'][$rootId]['kind'] !== RelationRows::DEBATE ||
+				$walk['nodes'][$rootId]['title'] !== $title->getDBkey() ) {
+				return $unavailable();
+			}
+			// Even an empty debate needs a current, public root.
+			$rootProof = GraphRecentDebates::observeOnPrimary( $db, $services, [
+				[ 'id' => $rootId, 'title' => $title->getDBkey(), 'revision' => (int)$root->page_latest,
+					'touched' => (string)$root->page_touched ],
+			], $language, $contract, $epoch );
+			if ( $rootProof['status'] !== 'candidate' ) {
+				return $unavailable();
+			}
+			$until = $rootProof['valid_until'];
+			$ids = array_values( array_diff( array_keys( $walk['nodes'] ), [ $rootId ] ) );
+			$latestHuman = RecentEditPolicy::latestHumanRevisionSQL( $db, 'p', RecentEditPolicy::botActorIds( $db ) );
+			$rows = [];
+			foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+				// No early LIMIT: a descendant may belong only to another
+				// selected debate. One human revision per current page.
+				$result = $db->newSelectQueryBuilder()->select( [
+					'child_id' => 'p.page_id', 'child_title' => 'p.page_title', 'child_ns' => 'p.page_namespace',
+					'current_revision' => 'p.page_latest', 'current_touched' => 'p.page_touched',
+					'rev_timestamp' => 'rev.rev_timestamp', 'rev_id' => 'rev.rev_id', 'rev_deleted' => 'rev.rev_deleted',
+					'actor_name' => 'actor.actor_name', 'comment_text' => 'comment_store.comment_text',
+				] )->from( 'page', 'p' )
+					->join( 'revision', 'rev', 'rev.rev_id=(' . $latestHuman . ') AND rev.rev_page=p.page_id' )
+					->join( 'revision', 'current_rev', 'current_rev.rev_id=p.page_latest AND current_rev.rev_page=p.page_id' )
+					->leftJoin( 'actor', 'actor', 'actor.actor_id=rev.rev_actor' )
+					->leftJoin( 'comment', 'comment_store', 'comment_store.comment_id=rev.rev_comment_id' )
+					->where( [ 'p.page_id' => $chunk, 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
+						'current_rev.rev_deleted' => 0,
+						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ) ] )
+					->caller( __METHOD__ )->fetchResultSet();
+				foreach ( $result as $row ) {
+					$rows[] = $row;
+				}
+			}
+			usort( $rows, static fn ( object $a, object $b ): int =>
+				strcmp( $b->rev_timestamp, $a->rev_timestamp ) ?: ( (int)$a->child_id <=> (int)$b->child_id ) );
+			$selected = $related = [];
+			$work = 0;
+			foreach ( array_chunk( $rows, 200 ) as $batch ) {
+				$sources = array_map( static fn ( object $row ): array => [
+					'id' => (int)$row->child_id, 'title' => (string)$row->child_title,
+					'revision' => (int)$row->current_revision, 'touched' => (string)$row->current_touched,
+				], $batch );
+				$proof = GraphRecentDebates::observeOnPrimary( $db, $services, $sources, $language, $contract, $epoch, $rootId );
+				if ( $proof['status'] !== 'candidate' || ( $work += $proof['work'] ) > self::NATIVE_ANCESTOR_WORK_BUDGET ) {
+					return $unavailable();
+				}
+				$until = min( $until, $proof['valid_until'] );
+				foreach ( $batch as $row ) {
+					if ( array_key_exists( $row->child_title, $proof['related_arguments'] ) ) {
+						$selected[] = $row;
+						$related[(int)$row->child_id] = $proof['related_arguments'][$row->child_title];
+						if ( count( $selected ) === $limit ) {
+							break 2;
+						}
+					}
+				}
+			}
+			$items = self::applyPublicRevisionVisibility( self::formatRows( $selected, $related, $limit ), $db );
+			if ( !GraphReadReview::currentEpochMatches( $contract, $epoch, $until ) ) {
+				return $unavailable();
+			}
+			return $items;
+		} catch ( \Wikimedia\Rdbms\DBError $error ) {
+			return $unavailable();
+		}
 	}
 
 	private static function queryRecentChanges( Title $title, int $limit ): array|string {
@@ -294,6 +417,12 @@ class RecentDebateChanges {
 			$breadcrumbPropertyIds
 		);
 
+		$related = array_map( static fn ( string $breadcrumb ): string =>
+			self::extractArgumentConcerne( $breadcrumb ), $breadcrumbsById );
+		return self::formatRows( $rows, $related, $limit );
+	}
+
+	private static function formatRows( array $rows, array $related, int $limit ): array {
 		$lang = MediaWikiServices::getInstance()->getContentLanguage();
 		$items = [];
 
@@ -318,8 +447,7 @@ class RecentDebateChanges {
 				: '';
 
 			$childId = (int)( $row->child_id ?? 0 );
-			$breadcrumb = trim( (string)( $breadcrumbsById[$childId] ?? '' ) );
-			$argumentConcerne = self::extractArgumentConcerne( $breadcrumb );
+			$argumentConcerne = $related[$childId] ?? '';
 
 			$items[] = [
 				'title'				=> $childTitle->getPrefixedText(),
@@ -345,7 +473,7 @@ class RecentDebateChanges {
 	 * Recheck the PRIMARY page identity and public access before displaying any row.
 	 * Keep metadata-only revision suppression separate from hidden source text.
 	 */
-	private static function applyPublicRevisionVisibility( array $items ): array {
+	private static function applyPublicRevisionVisibility( array $items, ?IDatabase $primary = null ): array {
 		if ( !$items ) { return []; }
 		$revisionIds = array_values( array_unique( array_filter( array_map(
 			static fn( array $item ): int => (int)( $item['revision_id'] ?? 0 ), $items
@@ -356,7 +484,7 @@ class RecentDebateChanges {
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$visibility = [];
 		try {
-			$dbw = $services->getConnectionProvider()->getPrimaryDatabase();
+			$dbw = $primary ?? $services->getConnectionProvider()->getPrimaryDatabase();
 			$res = $dbw->newSelectQueryBuilder()
 				->select( [ 'rev_id' => 'shown.rev_id', 'rev_deleted' => 'shown.rev_deleted', 'page_id', 'page_namespace',
 					'page_title', 'page_latest', 'page_touched', 'page_is_redirect' ] )
