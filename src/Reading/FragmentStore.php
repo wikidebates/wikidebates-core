@@ -129,7 +129,9 @@ class FragmentStore {
 			if (!$temp || dirname($temp) !== $dir || @file_put_contents($temp, $payload) !== strlen($payload)) { return false; }
 			if (!@chmod($temp, 0600)) { return false; }
 			// Only a pruning hint. Reads always validate the payload and identity.
-			if ($this->ttl > 0 && $entry['expires'] !== PHP_INT_MAX) { @touch($temp, $entry['expires']); }
+			if (($this->ttl > 0 || isset($metadata['_graph_html'])) && $entry['expires'] !== PHP_INT_MAX) {
+				@touch($temp, $entry['expires']);
+			}
 			$lock = $this->lock($dir, 'page.lock', LOCK_EX);
 			if (!$lock || @file_get_contents($dir . '/generation') !== $generation || $entry['expires'] <= time()) { return false; }
 			$published = @rename($temp, $dir . '/' . hash('sha256', $variant) . '.cache');
@@ -175,9 +177,10 @@ class FragmentStore {
 		}
 	}
 
-	public function prune(): int {
-		// No age-driven cleanup when no TTL was explicitly configured.
-		if ($this->ttl === 0) { return 0; }
+	public function prune(bool $reviewedWhenUnlimited = false): int {
+		// Preserve the legacy unlimited-TTL no-op by default. An explicit
+		// reviewed cleanup checks proof-bearing fragments even at TTL=0.
+		if ($this->ttl === 0 && !$reviewedWhenUnlimited) { return 0; }
 		$count = 0;
 		$now = time();
 		foreach ($this->cachedPageDirectories() as $dir) {
@@ -185,20 +188,32 @@ class FragmentStore {
 			if (!$lock) { continue; }
 			try {
 				foreach (new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS) as $file) {
-					if (!$file->isFile() || $file->getExtension() !== 'cache') { continue; }
+					if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'cache') { continue; }
 					$path = $file->getPathname();
 					clearstatcache(true, $path);
 					$modified = @filemtime($path);
-					if ($modified !== false && $modified > $now && $modified <= $this->expiresAt($now)) {
+					if (!$reviewedWhenUnlimited && $modified !== false && $modified > $now &&
+						$modified <= $this->expiresAt($now)) {
 						continue;
 					}
 					$entry = $this->decode($path);
+					$derived = isset($entry['metadata']['_graph_html']);
+					if ($this->ttl === 0 && !$derived) {
+						// No expiry for a legacy or direct-API fragment.
+						// Do not classify unreadable old data as derived.
+						continue;
+					}
 					$expires = is_int($entry['expires'] ?? null) && is_int($entry['created'] ?? null)
 						? $this->expiresAt($entry['created']) : 0;
+					if ($derived) {
+						$sourceExpiry = $entry['metadata']['_graph_html']['expires'] ?? null;
+						$expires = is_int($sourceExpiry) && is_int($entry['expires'] ?? null)
+							? min($expires, $sourceExpiry, $entry['expires']) : 0;
+					}
 					if ($expires <= $now) {
 						$count += (int)@unlink($path);
-					} else {
-						// Migrate legacy entries lacking the expiration mtime hint.
+					} elseif ($expires !== PHP_INT_MAX) {
+						// Only a hint; admission still checks the exact stored proof.
 						@touch($path, $expires);
 					}
 				}

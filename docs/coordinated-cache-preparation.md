@@ -254,3 +254,26 @@ leur provenance et leur politique de durée. Une absence de HTML admissible
 (`deferred-reviewed-html`) laisse la demande dans la file et empêche le
 balayage Lecture autonome d'avancer sur cette page. Le rendu API à froid
 reste disponible pour les consultations ordinaires.
+
+### Entretien du stockage et arrêt de la fenêtre
+
+La fenêtre historique reconnaît `graph-deferred` comme une pause normale :
+elle journalise le résultat puis termine sans relancer en boucle ni modifier
+le curseur. Le verrou, les limites de charge et la vérification des anciens
+checkpoints parallèles restent en place. Ne pas déclarer artificiellement
+un ancien backfill terminé pour contourner cette vérification.
+
+Avec un TTL Lecture illimité, le nettoyage ordinaire reste un no-op. Pour
+inspecter les fragments dérivés et supprimer ceux dont le délai réel est
+écoulé, utiliser explicitement :
+
+~~~sh
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=fr --reviewed
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=en --reviewed
+~~~
+
+Cette inspection parcourt le stockage privé ; ne pas l'ajouter à un cron
+fréquent sans mesurer son coût. Elle conserve les fragments anciens et API
+sans date limite, les verrous et les fichiers encore valides. Avec un TTL
+positif, le nettoyage normal respecte également le délai plus court des
+fragments dérivés. Aucun changement de configuration n'est effectué.
