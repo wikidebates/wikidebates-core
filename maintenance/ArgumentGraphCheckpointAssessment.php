@@ -49,7 +49,7 @@ final class ArgumentGraphCheckpointAssessment {
 	 * This intentionally does not repair or acknowledge any tokens.
 	 */
 	public static function observe( IDatabase $db, string $language, int $maxSeconds = 300 ): array {
-		return self::check( $db, $language, $maxSeconds, null, null );
+		return self::check( $db, $language, $maxSeconds, null, null, null );
 	}
 
 	/**
@@ -61,15 +61,17 @@ final class ArgumentGraphCheckpointAssessment {
 	 * its only caller today is the disposable installation test.
 	 */
 	public static function publishReviewed( IDatabase $db, string $language, string $contract,
-		int $expectedEpoch, int $maxSeconds = 300 ): array {
-		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ) {
-			throw new InvalidArgumentException( 'Expected reviewed contract and positive epoch' );
+		int $expectedEpoch, int $maxSeconds = 300, ?string $previousContract = null ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ||
+			( $previousContract !== null && ( $previousContract === $contract ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
+			throw new InvalidArgumentException( 'Expected reviewed contract pair and positive epoch' );
 		}
-		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch );
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, $previousContract );
 	}
 
 	private static function check( IDatabase $db, string $language, int $maxSeconds,
-		?string $contract, ?int $expectedEpoch ): array {
+		?string $contract, ?int $expectedEpoch, ?string $previousContract ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
 			$db->trxLevel() ) {
 			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
@@ -77,7 +79,7 @@ final class ArgumentGraphCheckpointAssessment {
 		$started = time();
 		$start = hrtime( true );
 		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch
+			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
@@ -135,12 +137,24 @@ final class ArgumentGraphCheckpointAssessment {
 					$control->wagc_contract === null && (int)$control->wagc_valid_until === 0;
 				$owned = $control && (int)$control->wagc_checkpoint === $epoch &&
 					$control->wagc_contract === $contract && (int)$control->wagc_valid_until > 0;
-				if ( !$empty && !$owned ) {
+				$predecessor = $control && $previousContract !== null && $control->wagc_contract === $previousContract &&
+					(int)$control->wagc_checkpoint === $epoch && (int)$control->wagc_valid_until > 0;
+				if ( !$empty && !$owned && !$predecessor ) {
 					return [ 'status' => 'blocked', 'reason' => 'foreign-or-inconsistent-checkpoint' ] + $report;
 				}
 				$now = time();
 				if ( $until <= $now ) {
 					return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
+				}
+				// Replace only an approved predecessor, within this transaction.
+				// Advance even on rollback so old cache proofs cannot revive.
+				if ( $predecessor ) {
+					GraphChangeJournal::advance( $db, $epoch );
+					$epoch++;
+					$report['epoch'] = $epoch;
+				}
+				if ( $previousContract !== null ) {
+					$report['handoff'] = $predecessor ? 'transferred' : ( $owned ? 'already-current' : 'unsealed' );
 				}
 				if ( !GraphChangeJournal::checkpoint( $db, $epoch, $contract, $until, $now ) ) {
 					// Under the locked boundary this is unexpected.

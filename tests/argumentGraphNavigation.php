@@ -10,6 +10,7 @@ use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
@@ -84,6 +85,104 @@ same( $readContract, ArgumentGraphReviewedMaintenance::contract( $readReview, 'e
 	'Reviewed publisher and reader derive exactly the same new domain' );
 same( $readContract, GraphReadReview::readerContract( array_reverse( $readReview, true ), 'en' ),
 	'Read review key order does not change domain' );
+
+// The compatibility digest removes only CacheEpoch, not any other runtime part.
+$settings = [ 'CacheEpoch' => '20261208165245', 'GroupPermissions' => [ '*' => [ 'read' => true ] ] ];
+$parts = [ 'settings_sha256' => hash( 'sha256', serialize( $settings ) ),
+	'components_sha256' => str_repeat( '1', 64 ), 'hook_descriptions_sha256' => str_repeat( '2', 64 ),
+	'wikidebates_source_sha256' => str_repeat( '3', 64 ), 'versions_sha256' => str_repeat( '4', 64 ),
+	'native_config_sha256' => str_repeat( '5', 64 ) ];
+$compatibility = GraphValidationContext::maintenanceCompatibility( $settings, $parts );
+check( is_string( $compatibility ) && strlen( $compatibility ) === 64, 'Compatibility observation produced' );
+$rotated = [ 'CacheEpoch' => '20261208170000' ] + $settings;
+$rotatedParts = [ 'settings_sha256' => hash( 'sha256', serialize( $rotated ) ) ] + $parts;
+same( $compatibility, GraphValidationContext::maintenanceCompatibility( $rotated, $rotatedParts ),
+	'Ordinary cache epoch rotation preserves maintenance compatibility' );
+$restricted = [ 'CacheEpoch' => $settings['CacheEpoch'], 'GroupPermissions' => [ '*' => [ 'read' => false ] ] ];
+check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $restricted,
+	[ 'settings_sha256' => hash( 'sha256', serialize( $restricted ) ) ] + $parts ), 'Permissions stay bound' );
+foreach ( array_keys( $parts ) as $part ) {
+	if ( $part !== 'settings_sha256' ) {
+		check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $settings,
+			[ $part => str_repeat( 'f', 64 ) ] + $parts ), 'Runtime component stays bound: ' . $part );
+	}
+}
+same( null, GraphValidationContext::maintenanceCompatibility( $rotated, $parts ), 'Inconsistent observation refused' );
+$invalidEpoch = [ 'CacheEpoch' => 'unknown' ] + $settings;
+same( null, GraphValidationContext::maintenanceCompatibility( $invalidEpoch,
+	[ 'settings_sha256' => hash( 'sha256', serialize( $invalidEpoch ) ) ] + $parts ), 'Malformed cache epoch refused' );
+// Only known static resource file lists may change in profile v2. Keep
+// all server-capable modules, other fields and other extensions exact.
+$manifest = [
+	'name' => 'Wikidebates',
+	'Hooks' => [ 'ParserFirstCallInit' => 'Example::init' ],
+	'ResourceModules' => [
+		'ext.test.static' => [ 'scripts' => [ 'a.js' ], 'styles' => 'a.css', 'dependencies' => [ 'jquery' ] ],
+		'ext.test.php' => [ 'class' => 'ExampleModule', 'scripts' => [ 'a.js' ] ],
+		'ext.test.dynamic' => [ 'packageFiles' => [ [ 'name' => 'data.json', 'callback' => 'Example::data' ] ] ],
+	],
+];
+$observeManifest = static function ( array $value, array $other = [] ) use ( $settings, $parts ): ?string {
+	$bytes = json_encode( $value, JSON_THROW_ON_ERROR );
+	$components = [ 'Wikidebates' => [ '1', hash( 'sha256', $bytes ) ],
+		'OtherExtension' => [ '1', str_repeat( '2', 64 ) ] ] + $other;
+	foreach ( $other as $name => $entry ) {
+		$components[$name] = $entry;
+	}
+	return GraphValidationContext::maintenanceCompatibility( $settings,
+		[ 'components_sha256' => hash( 'sha256', serialize( $components ) ) ] + $parts, $components, $bytes );
+};
+$staticCompatibility = $observeManifest( $manifest );
+check( is_string( $staticCompatibility ) && $staticCompatibility !== $compatibility, 'Distinct profile domain' );
+$changed = $manifest;
+$changed['ResourceModules']['ext.test.static']['scripts'] = [ 'new.js', 'other.js' ];
+$changed['ResourceModules']['ext.test.static']['styles'] = 'new.less';
+same( $staticCompatibility, $observeManifest( $changed ), 'Static assets of existing module remain compatible' );
+foreach ( [
+	[ 'ext.test.static', 'dependencies', [ 'mediawiki.api' ] ],
+	[ 'ext.test.static', 'messages', [ 'example' ] ],
+	[ 'ext.test.static', 'class', 'ServerModule' ],
+	[ 'ext.test.static', 'scripts', [ '../other.js' ] ],
+	[ 'ext.test.static', 'scripts', [ 'data.php' ] ],
+	[ 'ext.test.static', 'scripts', 'a.js' ],
+	[ 'ext.test.php', 'scripts', [ 'new.js' ] ],
+	[ 'ext.test.dynamic', 'packageFiles', [ [ 'name' => 'data.json', 'callback' => 'Other::data' ] ] ],
+] as [ $module, $field, $value ] ) {
+	$changed = $manifest;
+	$changed['ResourceModules'][$module][$field] = $value;
+	check( $staticCompatibility !== $observeManifest( $changed ), 'Unapproved module change stays bound: ' . $module . ':' . $field );
+}
+$changed = $manifest;
+$changed['ResourceModules']['ext.test.new'] = [ 'scripts' => [ 'new.js' ] ];
+check( $staticCompatibility !== $observeManifest( $changed ), 'New module name stays bound' );
+$changed = $manifest;
+$changed['Hooks']['ParserFirstCallInit'] = 'Other::init';
+check( $staticCompatibility !== $observeManifest( $changed ), 'Manifest hooks stay bound' );
+check( $staticCompatibility !== $observeManifest( $manifest, [ 'OtherExtension' => [ '1', str_repeat( '3', 64 ) ] ] ),
+	'Other extension manifest bytes stay bound' );
+same( null, GraphValidationContext::staticResourceManifestDigest( '{' ), 'Malformed manifest refused' );
+same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts, [], '{}' ),
+	'Unbound manifest observation refused' );
+
+$compatibleReview = $readReview + [ 'maintenance_compatibility_sha256' => $compatibility ];
+$compatibleContract = GraphReadReview::readerContract( $compatibleReview, 'en' );
+check( is_string( $compatibleContract ) && $compatibleContract !== $readContract,
+	'Explicit compatibility approval has a distinct reader contract' );
+same( $compatibleContract, ArgumentGraphReviewedMaintenance::contract( $compatibleReview, 'en' ),
+	'Compatibility approval binds maintenance and web readers to the same contract' );
+same( null, GraphReadReview::readerContract( [ 'maintenance_compatibility_sha256' => null ] + $compatibleReview, 'en' ),
+	'Null compatibility approval refused' );
+$observation = [ 'status' => 'runtime-observed', 'runtime_sha256' => str_repeat( 'f', 64 ),
+	'maintenance_compatibility_sha256' => $compatibility ];
+ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $observation, 'en' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $readReview, $observation, 'en' ),
+	'Existing v1 approval does not inherit compatibility authority' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview,
+	[ 'maintenance_compatibility_sha256' => str_repeat( 'f', 64 ),
+		'runtime_sha256' => $compatibleReview['maintenance_runtime_sha256'] ] + $observation, 'en' ),
+	'V2 requires compatibility even when the legacy hash matches' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview,
+	[ 'status' => 'runtime-incomplete' ] + $observation, 'en' ), 'Incomplete runtime cannot renew' );
 
 foreach ( [ 'fr', 'en' ] as $lang ) {
 	$title = $lang === 'fr' ? 'Un argument enfant' : 'A child argument';
