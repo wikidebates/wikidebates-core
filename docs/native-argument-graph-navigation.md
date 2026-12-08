@@ -490,3 +490,100 @@ The bilingual disposable MariaDB fixture exercises actual ApiParse
 with page and pageid, anonymous and registered users, oldid and text
 preview refusals, and extraction before, during and after a repair.
 This does not replace a full HTTP Vector/Minerva reading-mode test.
+
+### Reviewed parser and reading-fragment cache admission
+
+A separate disabled-by-default setting, WikidebatesNativeGraphCacheReuse,
+requires the complete general reader review and neither SMW nor SRF
+loaded. Every eligible saved-page render records graph provenance:
+the outer namespace/title/revision and trusted render reason, the
+review contract, the exact clean graph epoch and deadline for dependent
+outputs, and the complete reached-node revision/title witness. Mixed
+epochs, missing/refused graph reads and witnesses exceeding 2000 nodes
+are uncacheable. Graph-neutral outputs receive an explicit marker only
+after an eligible render; unmarked legacy outputs are rejected.
+
+On a hit, validate current outer page identity and public permission
+using a fresh primary autocommit handle. For graph-dependent results,
+check every witnessed node's exact current public revision, stage
+state, expiry and anonymous read permission, and the clean epoch.
+Recent portal hits also recheck the ordered human source sample (up to
+250 identities) because a permission grant or bot eligibility change
+can affect membership without changing the graph. This avoids the
+inverse traversal on a portal hit, not the sample validation. No cache
+veto writes a page, triggers LinksUpdate or acknowledges journal work.
+Neutral page hits do not consult the graph epoch. Graph-dependent
+entries still expire on a changed epoch: no unsafe cross-epoch reuse
+or promise that frequent edits will leave all graph hits warm.
+
+Current page-view ParserCache is separated from LinksUpdate,
+historical, preview, maintenance and internal API output. The private
+reading-fragment store obtains an exact witness only from the
+synchronous saved-page ApiParse render and checks it before publication
+and on every disk hit. The metadata is not exposed to API clients.
+The existing page generation lock and publication race checks remain
+in force. Legacy fragments and legacy Vector/Minerva sources cannot
+supply reviewed proof. HTTP/CDN caching and early 304 remain vetoed.
+
+This is not yet a full HTML-file-cache solution. Vector and Minerva
+need exact proof/body binding at their own read and publication
+boundaries before permitting their existing files. Keep those file
+caches and opportunistic full-HTML capture vetoed in reviewed mode
+until that integration passes real HTTP tests. The disposable FR/EN
+MariaDB tests run with cache reuse both disabled and enabled, with
+actual ParserCache and reading-fragment hits, permission-only veto,
+mutation/repair, and graph-neutral hit survival. Production hit
+ratios, query cost and concurrent HTTP paths remain to be measured.
+
+### Paired full HTML cache candidate
+
+WikidebatesNativeGraphHtmlCacheReuse is a separate false-by-default
+switch requiring the general graph review, parser/fragment reuse and
+the compatible Farm #473 boundary. Vector and Minerva use the private
+Minerva store's new format, separate skin/request variants, atomic
+generation publication and body SHA-256 binding. The same decoded
+snapshot is validated and returned; there is no separate readfile
+after proof validation. A scoped Article check preserves all other
+eligibility vetoes; ordinary native HTML, rebuild and outage fallback
+must not replay unmarked files. HTTP transport remains private
+no-store with no early 304. Legacy opportunistic HTML-to-fragment
+extraction remains disabled in reviewed mode pending safe provenance
+handoff. Existing private fragment reuse remains available.
+
+Neither switch is approved for production. The paired disposable
+MariaDB FR/EN HTTP fixture must exercise actual HITs, graph mutations,
+permission-only changes, external hook vetoes, conditional requests,
+skin isolation, cookies and concurrent publication. Warming and
+performance must also be measured. A new review requires cache
+epoch rotation and explicit upstream cache invalidation; rollback
+must rotate/clear old legacy cache domains as well, since those old
+files might not reflect mutations performed while native readers
+were active. Never reuse a pre-transition legacy full HTML snapshot
+merely because its page_touched has not changed.
+
+### Reviewed Vector preparation
+
+The existing targeted Vector command branches before any legacy file access.
+In reviewed mode it makes one cookie-free anonymous HTTP GET to the exact
+configured wiki origin, using a fixed desktop User-Agent and the content
+language. Only a genuine reviewed HIT or successful publication MISS,
+private no-store transport, and the expected Vector skin may complete the
+queue phase. Bypasses, missing headers, redirects and transport failures
+remain retryable. Dry-run performs no HTTP. Legacy force/existing-only
+operations refuse to run in reviewed mode; targeted historical repairs
+apply only to the legacy domain. No proof is manufactured by maintenance.
+This warms the exact HTTP variant, not every possible User-Agent/language.
+
+The farm's low-level native file-cache eligibility is closed in general
+reviewed mode except during the exact Article's scoped eligibility check.
+This covers the ActionEntryPoint shortcut (before ordinary Article read
+authorization), history, outage and legacy rebuild. The HTTP fixture plants
+actual old native view/history files before attempting reviewed reads.
+
+ViewAction's early conditional-response hook runs before Article can open
+an HTML candidate. On the compatible, explicitly enabled reviewed path,
+it closes HTTP transport via forcePrivateCacheResponse without modifying
+ordinary local eligibility. Existing extension vetoes are never reset.
+The paired fixture checks a late external veto on a cold response and an
+early IsFileCacheable veto on an already-warm response, along with cookie
+bypass and successful admission after veto removal.

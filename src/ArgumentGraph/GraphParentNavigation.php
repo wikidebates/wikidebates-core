@@ -81,6 +81,7 @@ final class GraphParentNavigation {
 			$permissions = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
 			$minimum = PHP_INT_MAX;
+			$witness = [];
 			foreach ( array_chunk( array_keys( $walk['nodes'] ), 500 ) as $ids ) {
 				$seen = [];
 				$rows = $db->newSelectQueryBuilder()
@@ -113,6 +114,8 @@ final class GraphParentNavigation {
 						return self::unavailable( 'permission-unavailable' );
 					}
 					$seen[$page] = true;
+					$witness[] = [ 'id' => $page, 'title' => (string)$row->wagp_title,
+						'revision' => (int)$row->wagp_revision ];
 					$minimum = min( $minimum, (int)$row->wagp_valid_until );
 				}
 				if ( count( $seen ) !== count( $ids ) ) {
@@ -137,6 +140,7 @@ final class GraphParentNavigation {
 			}
 			return $result + [ 'repair_epoch' => $epoch,
 				'current_public_nodes_observed' => count( $walk['nodes'] ),
+				'cache_witness' => $witness,
 				'cache_stamp' => [
 					'page_id' => $id, 'title' => $dbKey, 'revision' => $revision,
 					'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,

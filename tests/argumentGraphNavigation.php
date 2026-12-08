@@ -197,4 +197,13 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		'Complete empty navigation preserves orphan behavior' );
 	same( $emptyLegacy->effects['ask'], $emptyNative->effects['ask'], 'Even complete native emptiness preserves legacy write reads' );
 }
+$body = '<html>Reviewed exact bytes</html>';
+$proof = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::proofForBody( $body, [ 'epoch' => 3 ] );
+$entry = [ 'body' => $body, 'reviewed_proof' => $proof ];
+same( [ 'epoch' => 3 ], \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( $entry ),
+	'Exact final HTML proof round trips' );
+same( null, \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( [ 'body' => $body . 'changed' ] + $entry ),
+	'Proof cannot be replayed with different bytes' );
+same( null, \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( [ 'body' => $body ] ),
+	'Unmarked legacy HTML cannot supply reviewed provenance' );
 echo "OK: optional native navigation, all roles, breadcrumbs, fallback, no-SMW and per-render isolation\n";

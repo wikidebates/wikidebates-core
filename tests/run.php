@@ -32,11 +32,16 @@ foreach ([
 	'SMW::SQLStore::AfterDataUpdateComplete',
 	'PageMoveComplete',
 	'HTMLFileCache::useFileCache',
-	'ParserAfterParse',
 ] as $obsoleteHook) {
 	check(!isset($metadata['Hooks'][$obsoleteHook]),
 		'No dependent-page semantic invalidation or Vector cache veto: ' . $obsoleteHook);
 }
+same('MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse',
+	$metadata['Hooks']['ParserAfterParse'], 'Only native graph provenance owns the parse completion hook');
+same(false, $metadata['config']['WikidebatesNativeGraphCacheReuse']['value'],
+	'Reviewed graph cache reuse disabled by default');
+same(false, $metadata['config']['WikidebatesNativeGraphHtmlCacheReuse']['value'],
+	'Reviewed full HTML reuse requires separate explicit approval');
 // Only the opt-in graph pilot may reject navigation-dependent output.
 // Do not reintroduce the old SMW query-dependency cache veto.
 same('MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue',

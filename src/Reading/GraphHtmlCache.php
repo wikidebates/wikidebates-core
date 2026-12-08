@@ -1,0 +1,297 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\Reading;
+
+use MediaWiki\Extension\MinervaFileCache\Hooks as FileHooks;
+use MediaWiki\Extension\MinervaFileCache\ResponsePolicy;
+use MediaWiki\Extension\MinervaFileCache\Store;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\MediaWikiServices;
+
+/**
+ * Reviewed local HTML path, shared by Vector and Minerva. The old native
+ * file paths remain vetoed. A single atomic private snapshot contains the
+ * exact final HTML bytes, response headers, identity and parser witness.
+ * No sidecar/readfile race, no touching pages, no stale-on-outage fallback.
+ */
+final class GraphHtmlCache {
+	public const CONFIG = 'WikidebatesNativeGraphHtmlCacheReuse';
+	public const FORMAT = 'WikidebatesReviewedGraphHTML-1';
+	private static ?object $checking = null;
+	private static ?\WeakMap $candidates = null;
+
+	/** The exception to IsFileCacheable is strictly scoped to one check. */
+	public static function checking(object $article): bool {
+		return self::$checking === $article;
+	}
+
+	/**
+	 * The farm's native low-level HTMLFileCache predicate is otherwise
+	 * closed in reviewed mode, including before Article authorization.
+	 * Permit it only for the exact Article's scoped eligibility callback.
+	 */
+	public static function checkingContext(object $context): bool {
+		return self::$checking !== null && self::$checking->getContext() === $context;
+	}
+
+	public static function candidate(object $out): bool {
+		return self::$candidates !== null && isset(self::$candidates[$out]);
+	}
+
+	private static function supported(object $out): bool {
+		return GraphRenderCache::enabled() &&
+			MediaWikiServices::getInstance()->getMainConfig()->get(self::CONFIG) === true &&
+			method_exists($out, 'forcePrivateCacheResponse') &&
+			defined(Store::class . '::REVIEWED_PROOF_VERSION') &&
+			constant(Store::class . '::REVIEWED_PROOF_VERSION') === 1 &&
+			method_exists(ResponsePolicy::class, 'headersForReviewedStorage') &&
+			class_exists(FileHooks::class);
+	}
+
+	/**
+	 * ViewAction checks HTTP validators before Article::view starts a candidate.
+	 * Close that transport path without consuming the ordinary local-cache veto.
+	 * Never call enableClientCache(), even for an otherwise eligible request.
+	 */
+	public static function preparePrivateTransport(object $out): bool {
+		if (!self::supported($out)) { return false; }
+		$out->forcePrivateCacheResponse();
+		return true;
+	}
+
+	/** Track the actual ParserOutput added to the selected OutputPage. */
+	public static function observeOutput(object $out, object $output): void {
+		if (!self::candidate($out)) { return; }
+		$state = self::$candidates[$out];
+		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+		$reason = match (true) {
+			!$output->isCacheable() => 'parser-expiry',
+			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
+			!is_array($proof) => 'parser-proof-missing',
+			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
+			default => null,
+		};
+		if ($reason !== null) {
+			$state->blocked = $reason;
+			return;
+		}
+		$state->seen = true;
+		$state->stamp = $proof;
+		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
+		$state->expires = min($state->expires, $expires);
+	}
+
+	public static function completeOutput(object $out): void {
+		if (self::candidate($out)) { self::$candidates[$out]->complete = true; }
+	}
+
+	/** Integrity binding within the same decoded atomic snapshot. */
+	public static function proofForBody(string $body, array $stamp): array {
+		return ['stamp' => $stamp, 'body_sha256' => hash('sha256', $body)];
+	}
+
+	public static function stampForEntry(array $entry): ?array {
+		$proof = $entry['reviewed_proof'] ?? null;
+		if (!is_array($proof) || count($proof) !== 2 || !is_array($proof['stamp'] ?? null) ||
+			!is_string($proof['body_sha256'] ?? null) || !is_string($entry['body'] ?? null) ||
+			!hash_equals($proof['body_sha256'], hash('sha256', $entry['body']))) {
+			return null;
+		}
+		return $proof['stamp'];
+	}
+
+	private static function admits(?array $entry, $title, array $identity): bool {
+		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
+			return false;
+		}
+		return GraphRenderCache::admits(self::stampForEntry($entry), $title, $identity['pageid'],
+			$identity['revision'], $identity['touched'], 'page-view');
+	}
+
+	private static function diagnostic($context, string $state): void {
+		if (!headers_sent() && $context->getConfig()->get('MinervaFileCacheDebugHeaders')) {
+			header('X-Wikidebates-Graph-HTML-Cache: ' . $state);
+		}
+	}
+
+	private static function bypass($context, string $reason): bool {
+		// Diagnostics contain fixed policy identifiers, not titles, graph data,
+		// header values, exception messages or other visitor information.
+		self::diagnostic($context, 'BYPASS; reason=' . $reason);
+		return false;
+	}
+
+	/**
+	 * Called only by the two reviewed farm Article file-cache boundaries.
+	 * The ordinary read authorization and current-revision check have
+	 * already run. The caller's eligibility callback still runs all its
+	 * original extension vetoes, with the single scoped exception above.
+	 */
+	public static function tryView($article, callable $ordinaryEligibility): bool {
+		$context = $article->getContext();
+		$out = $context->getOutput();
+		$fill = false;
+		try {
+			if (!self::supported($out) || headers_sent()) { return false; }
+			// A diagnostic MISS must mean a published file, not just an
+			// attempted render. Prewarm must never count a veto as a fill.
+			self::diagnostic($context, 'BYPASS; reason=not-stored');
+			$config = $context->getConfig();
+			$request = $context->getRequest();
+			$user = $context->getUser();
+			$title = $article->getTitle();
+			$skin = $context->getSkin()->getSkinName();
+			if (!$config->get('UseFileCache') || !$config->get('MinervaFileCacheDirectory') ||
+				!in_array($skin, ['vector', 'vector-2022', 'minerva'], true) ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled'))) {
+				return self::bypass($context, 'configuration');
+			}
+			if ($request->getMethod() !== 'GET') {
+				return self::bypass($context, 'method');
+			}
+			if ($user->isRegistered() || $request->getSession()->isPersistent() ||
+				!empty($_SERVER['REMOTE_USER']) || !empty($_SERVER['PHP_AUTH_USER']) ||
+				$request->getHeader('Authorization')) {
+				return self::bypass($context, 'session');
+			}
+			if ($request->getHeader('Cookie') || $request->getHeader('Range') ||
+				$request->getHeader('X-Requested-With') ||
+				preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'))) {
+				return self::bypass($context, 'request-headers');
+			}
+			if (array_diff(array_keys($request->getValues()), ['title', 'curid', 'action']) ||
+				$request->getVal('action', 'view') !== 'view') {
+				return self::bypass($context, 'query');
+			}
+			if ($context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
+				return self::bypass($context, 'language');
+			}
+			if (!$title->canExist() || $title->isExternal() || !$title->exists() || $title->isRedirect() ||
+				$article->getRedirectedFrom() || !$context->getTitle()->equals($title) ||
+				MediaWikiServices::getInstance()->getTalkPageNotificationManager()->userHasNewMessages($user)) {
+				return self::bypass($context, 'page');
+			}
+			// Keep every other extension's cache veto; never globally remove
+			// the legacy-file guard. No ordinary file IO in this callback.
+			$previous = self::$checking;
+			self::$checking = $article;
+			try {
+				if (!$ordinaryEligibility()) { return self::bypass($context, 'extension-veto'); }
+			} finally { self::$checking = $previous; }
+
+			$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+			if ($contract === null) { return self::bypass($context, 'contract'); }
+			$page = $article->getPage();
+			$identity = ['format' => self::FORMAT, 'pageid' => (int)$page->getId(),
+				'revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched(),
+				'epoch' => (string)$config->get('MinervaFileCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
+				'contract' => $contract, 'skin' => $skin];
+			// All supported Vary values are represented in the variant.
+			// Gzip is negotiated after replay of the plaintext bytes.
+			$variant = json_encode([self::FORMAT, $skin, $request->getRequestURL(),
+				$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
+				$request->getHeader('Host'), $request->getHeader('User-Agent'),
+				$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+			$key = $title->getPrefixedDBkey();
+			$store = FileHooks::store($config);
+			$snapshot = $store->readIfPresent($key, $variant, $identity);
+			if (self::admits($snapshot['entry'], $title, $identity)) {
+				$entry = $snapshot['entry'];
+				$out->forcePrivateCacheResponse();
+				foreach ($entry['headers'] as $name => $values) {
+					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+				}
+				header_remove('ETag');
+				header_remove('Last-Modified');
+				header('Cache-Control: private, no-store, max-age=0');
+				header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+				self::diagnostic($context, 'HIT');
+				$out->disable();
+				echo $entry['body'];
+				return true;
+			}
+			if (!$snapshot['fresh']) {
+				$fill = $store->startFill($key);
+				if (!$fill) { return self::bypass($context, 'busy'); }
+				// Do not consume a later generation with an earlier render.
+				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
+			}
+			$state = (object)['identity' => $identity, 'seen' => false, 'stamp' => null,
+				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false];
+			self::$candidates ??= new \WeakMap();
+			self::$candidates[$out] = $state;
+			$out->forcePrivateCacheResponse();
+			$capturedFill = $fill;
+			$started = ob_start(static function ($html, $phase) use (
+				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill
+			) {
+				try {
+					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
+						$state->partial = true;
+						return $html;
+					}
+					$reason = match (true) {
+						(bool)($phase & PHP_OUTPUT_HANDLER_CLEAN) => 'buffer-cleaned',
+						$state->partial => 'buffer-partial',
+						$state->blocked !== null => $state->blocked,
+						!$state->complete => 'output-incomplete',
+						!$state->seen => 'parser-output-missing',
+						$state->expires <= time() => 'parser-expiry',
+						headers_sent() => 'headers-sent',
+						http_response_code() !== 200 => 'http-status',
+						$out->getRedirect() !== '' => 'redirect',
+						!$out->couldBePublicCached() => 'not-public',
+						default => null,
+					};
+					if ($reason !== null) {
+						self::bypass($context, $reason);
+						return $html;
+					}
+					$headers = ResponsePolicy::headersForReviewedStorage($html, headers_list(), $skin, $reason);
+					if ($headers === null) {
+						// Only bounded policy identifiers can leave the renderer.
+						$reason = in_array($reason, ['html', 'nonce', 'cache-control', 'vary',
+							'csp-nonce', 'transport', 'content-type', 'header-set-cookie',
+							'header-x-response-substitute', 'header-x-database-lagged'], true)
+							? $reason : 'response-header';
+						self::bypass($context, $reason);
+						return $html;
+					}
+					if (!GraphRenderCache::admits($state->stamp, $title,
+						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
+						self::bypass($context, 'graph-proof');
+						return $html;
+					}
+					if ($store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
+						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp))) {
+						self::diagnostic($context, 'MISS');
+					} else {
+						self::bypass($context, 'not-stored');
+					}
+				} catch (\Throwable $error) {
+					self::diagnostic($context, 'BYPASS; reason=storage-error');
+					FragmentService::log($error);
+				} finally {
+					if ($phase & PHP_OUTPUT_HANDLER_FINAL) {
+						unset(self::$candidates[$out]);
+						if (is_resource($capturedFill)) { fclose($capturedFill); }
+					}
+				}
+				return $html;
+			});
+			if (!$started) {
+				unset(self::$candidates[$out]);
+				return self::bypass($context, 'buffer-unavailable');
+			}
+			$fill = false; // ownership transferred to the final buffer
+		} catch (\Throwable $error) {
+			if (self::candidate($out)) { unset(self::$candidates[$out]); }
+			FragmentService::log($error);
+			self::bypass($context, 'storage-error');
+		} finally {
+			if (is_resource($fill)) { fclose($fill); }
+		}
+		return false;
+	}
+}

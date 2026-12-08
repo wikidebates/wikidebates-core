@@ -7,6 +7,7 @@ use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -150,8 +151,11 @@ final class RecentDebatePortal {
 				// repairing. This opaque HTML is not a public empty ranking.
 				return self::output( '<!-- Private graph projection: recent portal omitted -->' );
 			}
+			$proof = null;
 			if ( $reviewed ) {
-				$parser->getOutput()->updateCacheExpiry( 0 );
+				if ( !GraphRenderCache::enabled() || $ids !== null ) {
+					GraphRenderCache::block( $parser );
+				}
 				$frame->setVolatile();
 			}
 			if ( !$parser->incrementExpensiveFunctionCount() ||
@@ -168,7 +172,7 @@ final class RecentDebatePortal {
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
-					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit ) :
+					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit, $proof ) :
 						self::changed( $services, $names, $mode, $lang,
 							self::context( $parser, $services, $names ), $limit ) );
 			}
@@ -193,6 +197,14 @@ final class RecentDebatePortal {
 					// The marker distinguishes successful empty results from a parser error.
 					$text = Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
 						( $extra ? self::listText( self::renderItems( $parser, $extra, $lang ), $lang ) : '' ) . $footer );
+				}
+			}
+			if ( $reviewed && GraphRenderCache::enabled() && $ids === null ) {
+				if ( $proof === null ) {
+					GraphRenderCache::block( $parser );
+				} else {
+					GraphRenderCache::record( $parser, $proof['contract'], $proof['repair_epoch'],
+						$proof['valid_until'], $proof['cache_witness'], $proof['cache_sample'] );
 				}
 			}
 			return self::output( $text );
@@ -349,7 +361,7 @@ final class RecentDebatePortal {
 
 	/** All requested ranked identities must still be public and current. */
 	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
-		\Language $lang, int $limit ): array {
+		\Language $lang, int $limit, ?array &$proof ): array {
 		$language = $lang->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
 		if ( $contract === null ) {
@@ -377,6 +389,9 @@ final class RecentDebatePortal {
 		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
 			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
 		}
+		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
+			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
+			'cache_sample' => $result['cache_sample'] ];
 		return $rows;
 	}
 
