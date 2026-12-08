@@ -1,5 +1,7 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
+
 /** Loopback-only real HTTP tests against the same disposable MariaDB fixture. */
 final class WDGraphHttpLab {
 	private string $state;
@@ -67,7 +69,7 @@ final class WDGraphHttpLab {
 	private function request( string $title, string $skin, array $extra = [] ): array {
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
-			: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36';
+			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
 		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $title ] ),
 			false, stream_context_create( [ 'http' => [
@@ -124,6 +126,13 @@ final class WDGraphHttpLab {
 			same( $first['body'], $second['body'], 'Full HTML replay preserves exact bytes' );
 			same( $before, $this->renderCount(), 'HTML hit skips actual skin rendering' );
 			$this->transport( $second );
+			if ( $skin === 'vector' ) {
+				foreach ( [ 'CREATED' => $first, 'REUSED' => $second ] as $expected => $response ) {
+					same( $expected, VectorCacheEligibility::reviewedResponseState( 200, $response['cache'],
+						$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
+						'Actual HTTP response satisfies reviewed Vector prewarm contract' );
+				}
+			}
 		}
 	}
 

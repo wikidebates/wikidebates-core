@@ -5,6 +5,9 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\AtomicVectorViewFileCache;
 use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Debug\MWDebug;
 use MediaWiki\MainConfigNames;
 use MediaWiki\Parser\ParserOutput;
@@ -58,6 +61,70 @@ class PrepareVectorViewCache extends Maintenance {
 		} else {
 			$this->output('Vector view page_id=' . $pageId . ': ' . $state .
 				(isset($extra['bytes']) ? ' bytes=' . $extra['bytes'] : '') . "\n");
+		}
+	}
+
+	/**
+	 * The reviewed HTML format is owned by the web renderer. Maintenance
+	 * must not manufacture a ParserOutput witness or write a legacy file.
+	 */
+	private function prepareReviewed(int $id, Title $title, string $skin, string $identity): bool {
+		$config = $this->getServiceContainer()->getMainConfig();
+		if ($this->hasOption('force-view') || $this->hasOption('existing-only')) {
+			$this->report($id, 'RETRY_REVIEWED_LEGACY_OPTIONS');
+			return false;
+		}
+		if (!GraphRenderCache::enabled() || !$config->get(GraphHtmlCache::CONFIG) ||
+			!ExtensionRegistry::getInstance()->isLoaded('MinervaFileCache') ||
+			!$config->get('MinervaFileCacheDebugHeaders') ||
+			!$config->get('MinervaFileCacheDirectory')) {
+			$this->report($id, 'RETRY_REVIEWED_DISABLED');
+			return false;
+		}
+		$url = $title->getFullURL();
+		if (!VectorCacheEligibility::reviewedSameOrigin((string)$config->get('Server'), $url)) {
+			$this->report($id, 'RETRY_REVIEWED_ORIGIN');
+			return false;
+		}
+		if ($this->hasOption('dry-run')) {
+			$this->report($id, 'WOULD_REQUEST_REVIEWED_HTTP');
+			return true;
+		}
+		try {
+			$http = $this->getServiceContainer()->getHttpRequestFactory();
+			if (!$http->canMakeRequests()) {
+				$this->report($id, 'RETRY_REVIEWED_TRANSPORT');
+				return false;
+			}
+			$request = $http->create($url, [
+				'timeout' => 30, 'followRedirects' => false,
+				'userAgent' => VectorCacheEligibility::REVIEWED_DESKTOP_UA,
+			], __METHOD__);
+			$request->setHeader('Accept-Language', (string)$config->get('LanguageCode'));
+			$request->setHeader('Accept-Encoding', 'identity');
+			$result = $request->execute();
+			if (!$result->isOK()) {
+				$this->report($id, 'RETRY_REVIEWED_TRANSPORT');
+				return false;
+			}
+			$state = VectorCacheEligibility::reviewedResponseState((int)$request->getStatus(),
+				(string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache'),
+				(string)$request->getResponseHeader('Cache-Control'),
+				(string)$request->getContent(), $skin,
+				(string)$request->getResponseHeader('X-Minerva-File-Cache') !== '');
+			if (!in_array($state, ['CREATED', 'REUSED'], true)) {
+				$this->report($id, $state);
+				return false;
+			}
+			if (AnonymousCacheSafety::fingerprint($id) !== $identity) {
+				$this->report($id, 'RETRY_PUBLIC_IDENTITY_CHANGED');
+				return false;
+			}
+			$this->report($id, $state, ['mode' => 'reviewed-http']);
+			return true;
+		} catch (\Throwable $error) {
+			$this->report($id, 'RETRY_REVIEWED_TRANSPORT');
+			return false;
 		}
 	}
 
@@ -115,6 +182,12 @@ class PrepareVectorViewCache extends Maintenance {
 		if (VectorCacheEligibility::hasSmwSpecialArticle($title->getNamespace())) {
 			$this->report($id, 'SKIPPED_SMW_ARTICLE');
 			return true;
+		}
+
+		// Old repair options concern only legacy files; the reviewed domain
+		// is entered before any native file access, and uses the real HTTP path.
+		if (GraphReadReview::enabled()) {
+			return $this->prepareReviewed($id, $title, $skinName, $publicIdentity);
 		}
 
 		$context = new RequestContext();

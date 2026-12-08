@@ -560,3 +560,16 @@ must rotate/clear old legacy cache domains as well, since those old
 files might not reflect mutations performed while native readers
 were active. Never reuse a pre-transition legacy full HTML snapshot
 merely because its page_touched has not changed.
+
+### Reviewed Vector preparation
+
+The existing targeted Vector command branches before any legacy file access.
+In reviewed mode it makes one cookie-free anonymous HTTP GET to the exact
+configured wiki origin, using a fixed desktop User-Agent and the content
+language. Only a genuine reviewed HIT or successful publication MISS,
+private no-store transport, and the expected Vector skin may complete the
+queue phase. Bypasses, missing headers, redirects and transport failures
+remain retryable. Dry-run performs no HTTP. Legacy force/existing-only
+operations refuse to run in reviewed mode; targeted historical repairs
+apply only to the legacy domain. No proof is manufactured by maintenance.
+This warms the exact HTTP variant, not every possible User-Agent/language.

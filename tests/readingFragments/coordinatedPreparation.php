@@ -42,6 +42,37 @@ try {
 			'Normal article, talk, project, file and category namespaces are not excluded');
 	}
 
+	$check(VectorCacheEligibility::reviewedSameOrigin('https://fr.example.test',
+		'https://fr.example.test/wiki/Test'), 'Reviewed prewarm uses the configured origin');
+	foreach (['https://other.example.test/wiki/Test', 'http://fr.example.test/wiki/Test',
+		'https://fr.example.test:8443/wiki/Test', 'https://u@fr.example.test/wiki/Test',
+		'https://fr.example.test/wiki/Test#section'] as $url) {
+		$check(!VectorCacheEligibility::reviewedSameOrigin('https://fr.example.test', $url),
+			'Reviewed prewarm rejects a noncanonical origin');
+	}
+	$transport = 'private, no-store, max-age=0';
+	$vectorHtml = '<html><body class="mw-page skin-vector-2022">view</body></html>';
+	$check(VectorCacheEligibility::reviewedResponseState(200, 'MISS', $transport,
+		$vectorHtml, 'vector-2022') === 'CREATED', 'Only a published reviewed HTTP MISS creates a file');
+	$check(VectorCacheEligibility::reviewedResponseState(200, 'HIT', $transport,
+		$vectorHtml, 'vector-2022') === 'REUSED', 'Reviewed HTTP HIT is an admitted replay');
+	foreach ([
+		[200, 'BYPASS; reason=not-stored', $transport, $vectorHtml, 'vector-2022', false],
+		[200, '', $transport, $vectorHtml, 'vector-2022', false],
+		[429, 'HIT', $transport, $vectorHtml, 'vector-2022', false],
+		[304, 'HIT', $transport, $vectorHtml, 'vector-2022', false],
+		[200, 'HIT', 'public, max-age=60', $vectorHtml, 'vector-2022', false],
+		[200, 'HIT', $transport, $vectorHtml, 'vector', false],
+		[200, 'HIT', $transport, '<html><body class="skin-minerva"></body></html>', 'vector-2022', false],
+		[200, 'HIT', $transport, $vectorHtml, 'vector-2022', true],
+	] as $args) {
+		$check(VectorCacheEligibility::reviewedResponseState(...$args) === 'RETRY_REVIEWED_RESPONSE',
+			'Non-admitted, legacy, conditional or wrong-skin HTTP cannot acknowledge preparation');
+	}
+	$check(CachePreparationResults::knownVectorFailure(99,
+		'{"pageId":99,"state":"RETRY_REVIEWED_RESPONSE"}') === 'RETRY_REVIEWED_RESPONSE',
+		'Queue retains the bounded reviewed failure reason');
+
 	$queue = new CachePreparationQueue($root, 'fr');
 	$coordinator = new CachePreparationCoordinator($queue);
 	$lock = $queue->tryLockWorker();
