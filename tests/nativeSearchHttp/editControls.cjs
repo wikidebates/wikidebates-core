@@ -162,6 +162,7 @@ async function verifyHeaderMenus( page, kind ) {
 				menu: !!link.closest( isMobile ? '#p-tb' : '#p-lang-btn .vector-dropdown-content' ),
 				count: document.querySelectorAll( '#modifier-langues-lien' ).length } : null,
 			source: !!document.querySelector( '#bouton-modifier-interlangue' ),
+			ready: document.getElementById( 'firstHeading' )?.getAttribute( 'data-wk-native-header-ready' ) || null,
 			hasMenu: !!document.querySelector( isMobile ? '#p-tb' : '#p-lang-btn .vector-dropdown-content' ),
 			fullEdit: native ? { href: native.href, form: native.getAttribute( 'data-wk-native-edit' ),
 				count: document.querySelectorAll( '#wk-ca-form-edit' ).length } : null,
@@ -175,6 +176,7 @@ async function verifyHeaderMenus( page, kind ) {
 		assert.ok( menu.language.title && menu.language.label );
 		assert.ok( routeTarget( menu.language.href ).endsWith( '/WD edit controls debate' ) );
 	}
+	assert.equal( menu.ready, '1', 'Fully native output must advertise readiness' );
 	if ( mobile ) {
 		assert.ok( menu.fullEdit && menu.fullEdit.form === '1', 'Expected native full-form pencil: ' + JSON.stringify( menu ) );
 		assert.equal( menu.fullEdit.count, 1 );
@@ -409,6 +411,22 @@ async function run( browser ) {
 			}
 			if ( headerMenus ) {
 				assert.deepEqual( await verifyHeaderMenus( page, kind ), initialMenus, 'Menus unchanged after client startup' );
+				const boot = mobile ? 'minerva' : 'vector';
+				await page.waitForFunction( boot => mw.loader.getState( 'ext.wikidebates.boot.' + boot ) === 'ready', boot );
+				assert.ok( ![ 'loading', 'loaded', 'executing', 'ready' ].includes(
+					await page.evaluate( boot => mw.loader.getState( 'ext.wikidebates.' + boot + '.headerButtons' ), boot )
+				), 'Native pages do not load the legacy header module' );
+				if ( mobile ) {
+					const pencil = page.locator( '#wk-ca-form-edit' );
+					const href = await pencil.evaluate( a => a.href );
+					await page.route( url => url.href === href, route => route.fulfill( { status: 204 } ) );
+					try {
+						await Promise.all( [
+							page.waitForRequest( req => req.url() === href && req.isNavigationRequest(), { timeout: 8000 } ),
+							pencil.tap()
+						] );
+					} finally { await page.unroute( url => url.href === href ); }
+				}
 			}
 			assert.deepEqual( rendered.map( x => x.links ), initial.map( x => x.links ),
 				'No changed, lost or duplicated form link after scripts start' );

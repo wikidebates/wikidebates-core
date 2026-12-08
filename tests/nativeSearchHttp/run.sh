@@ -138,7 +138,9 @@ if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
 		source="$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
 		if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 && "$kind" == debate ]]; then
 			if [[ "$lang" == fr ]]; then other=en; else other=fr; fi
-			source="$source"
+			source=$(printf '%s\n%s\n' "$source" "[[$other:Example]]")
+		fi
+		save "WD edit controls $kind" "$source"
 	done
 fi
 php maintenance/run.php runJobs --maxjobs 1000
