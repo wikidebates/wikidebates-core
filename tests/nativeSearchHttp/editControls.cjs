@@ -198,21 +198,36 @@ async function exerciseMobile( page ) {
 	const heading = page.locator( mobileHeading ).first();
 	await page.waitForFunction( selector => document.querySelector( selector )?.classList.contains( 'collapsible-heading' ), mobileHeading );
 	const firstLink = heading.locator( editLink ).first();
-	try {
-		await firstLink.waitFor( { state: 'visible', timeout: 8000 } );
-	} catch ( error ) {
-		const info = await firstLink.evaluate( element => {
-			const result = [];
-			for ( let n = element; n && result.length < 10; n = n.parentElement ) {
-				const style = getComputedStyle( n );
-				const r = n.getBoundingClientRect();
-				result.push( { tag: n.tagName, className: n.className, display: style.display,
-					visibility: style.visibility, width: r.width, height: r.height, hidden: n.hidden } );
-			}
-			return result;
-		} );
-		throw new Error( 'Actual form link hidden: ' + JSON.stringify( info ), { cause: error } );
-	}
+	const verifyVisible = async state => {
+		// The historical private skin deliberately hides the old pencil
+		// while collapsed. Baseline coverage documents that behavior.
+		// Opted-in migration must keep the new pencil usable in BOTH states.
+		if ( !headerPlacement && !state.open && !await firstLink.isVisible() ) {
+			console.log( 'BASELINE: legacy editor hidden in collapsed section' );
+			return false;
+		}
+		try {
+				await firstLink.waitFor( { state: 'visible', timeout: 8000 } );
+		} catch ( error ) {
+				const info = await firstLink.evaluate( element => {
+						const result = [];
+						for ( let n = element; n && result.length < 10; n = n.parentElement ) {
+								const style = getComputedStyle( n );
+								const r = n.getBoundingClientRect();
+								result.push( { tag: n.tagName, className: n.className, display: style.display,
+										visibility: style.visibility, width: r.width, height: r.height, hidden: n.hidden } );
+						}
+						return result;
+				} );
+				throw new Error( 'Actual form link hidden: ' + JSON.stringify( info ), { cause: error } );
+		}
+		if ( headerPlacement ) {
+			assert.ok( await firstLink.evaluate( link =>
+				!!link.closest( '.wk-native-section-editor' ) && !link.closest( '.mw-headline' )
+			), 'Native editor must not be a nested link in the toggle label' );
+		}
+		return true;
+	};
 	const before = await readState( heading );
 	await page.evaluate( () => {
 		window.__wdEditEvents = [];
@@ -230,15 +245,19 @@ async function exerciseMobile( page ) {
 			}, true );
 		}
 	} );
-	for ( const mode of [ 'pointer', 'keyboard', 'touch' ] ) {
-		await observeEditClick( page, heading, mode );
+	if ( await verifyVisible( before ) ) {
+		for ( const mode of [ 'pointer', 'keyboard', 'touch' ] ) {
+			await observeEditClick( page, heading, mode );
+		}
 	}
 	await heading.locator( '.indicator' ).first().tap();
 	const after = await readState( heading );
 	assert.notEqual( after.open, before.open, 'Tapping the heading must still toggle it' );
 	assert.equal( after.section, before.section, 'Do not replace the section container' );
-	for ( const mode of [ 'pointer', 'keyboard', 'touch' ] ) {
-		await observeEditClick( page, heading, mode );
+	if ( await verifyVisible( after ) ) {
+		for ( const mode of [ 'pointer', 'keyboard', 'touch' ] ) {
+			await observeEditClick( page, heading, mode );
+		}
 	}
 	await heading.locator( '.indicator' ).first().tap();
 	assert.deepEqual( await readState( heading ), before, 'Second tap restores previous state' );
@@ -267,7 +286,12 @@ async function checkBeforeRuntime( browser ) {
 				openedByLink: el.classList.contains( 'open-block' ) !== before
 			};
 		}, editLink );
-		console.log( 'BASELINE interim toggle (not yet a migration acceptance criterion): ' + JSON.stringify( result ) );
+		if ( headerPlacement ) {
+			assert.equal( result.openedByLink, false, 'Interim native section handler must not open the editor section' );
+			console.log( 'PASS guarded interim toggle: ' + JSON.stringify( result ) );
+		} else {
+			console.log( 'BASELINE interim toggle: ' + JSON.stringify( result ) );
+		}
 	} finally {
 		await context.close();
 	}
