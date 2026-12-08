@@ -3052,3 +3052,42 @@ does not perform these extra schema observations. Before rolling back to
 code predating this protocol, explicitly restore the original descriptors
 and verify the old code/runtime and reader source; the old launcher cannot
 read a new intent. Do not infer safety from the absence of a seal alone.
+
+
+### Explicit deployment acceptance hold
+
+A coordinated release may need to prevent ordinary cron from reopening a
+selected review before HTTP acceptance has succeeded. Under the exclusive
+Farm lock, the deployment coordinator can atomically persist
+`deployment-review-hold.json` in the same private campaign directory as
+`review-handoff.json`. Its complete schema is
+`{"version":1,"id":"<32 lowercase hexadecimal characters>"}`.
+Use the existing private state writer (0700 directory, regular 0600 file),
+a fresh random ID and a durable release record. Never replace an unrelated
+hold or unlink it on timeout.
+
+With the hold present, positive `maintain-reviewed` calls without an
+explicit matching `--deployment-hold-id` return 75 before PHP graph
+maintenance or descriptor selection. This applies even when a pending
+forward or reverse handoff would otherwise be automatically recovered.
+A matching override requires the exclusive Farm deployment lock in
+production. Invalid, stale or mismatched hold IDs never authorize a pass.
+Malformed private state fails closed. Revocation with zero seconds remains
+available, including for a malformed hold.
+
+The coordinator must retain the hold across checkout and any interruption.
+It still needs the ordinary independent review descriptors, installation,
+runtime and SQL certificate checks; the hold is not a new approval.
+Before changing incompatible code, revoke the existing exact-owned seal.
+Use the normal reviewed stage/select/complete protocol with the recorded
+hold ID for positive maintenance. If HTTP acceptance fails, revoke the
+selected exact-owned seal and leave the hold in place. After successful
+HTTP checks and completed handoff, the coordinator may atomically archive
+its release receipt and remove the exact hold under the same exclusive
+lock. Ordinary cron then resumes without changing its command.
+
+The hold alone does not revoke a live certificate, run a deployment,
+or prove what PHP-FPM serves. It must not be used across a checkout that
+predates this hold protocol. An unrelated direct Git or PHP maintenance
+command is outside the cooperating orchestration. This primitive is
+opt-in; existing cron behavior is unchanged when no hold exists.
