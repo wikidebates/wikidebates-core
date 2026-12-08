@@ -133,6 +133,32 @@
 		return '';
 	}
 
+	// Same adapter selection and ResourceLoader bridge for ordinary reading
+	// and the assessment launcher. These helpers do not load a module by
+	// themselves; the respective click/idle policies remain in the callers.
+	function wkReadingUiModule( skin ) {
+		if ( skin === 'minerva' || skin === 'minervaneue' || skin === 'minervaNeue' ) return 'ext.wikidebates.reading.ui.minerva';
+		if ( skin === 'vector' || skin === 'vector-2022' ) return 'ext.wikidebates.reading.ui.vector';
+		return null;
+	}
+
+	function wkLoadModules( modules ) {
+		return Promise.resolve().then( function () {
+			var request = mw.loader.using( modules );
+			// A resolved jQuery thenable schedules a timer. Bridge its
+			// done/fail callbacks directly while accepting native promises.
+			if ( request && typeof request.done === 'function' && typeof request.fail === 'function' ) {
+				return new Promise( function ( resolve, reject ) {
+					request.done( function () { resolve(); } ).fail( reject );
+				} );
+			}
+			return request;
+		} );
+	}
+
+	WK.wkReadingUiModule = wkReadingUiModule;
+	WK.wkLoadModules = wkLoadModules;
+
 	WK.D = D;
 	WK.W = W;
 

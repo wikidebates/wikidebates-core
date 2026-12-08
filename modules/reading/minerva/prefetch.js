@@ -6,8 +6,6 @@
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var M = WK.minervaReading;
 
-	var WKReadingParseCache = WK.wkPageParseCache;
-
 	M.createNavigation = function ( ui ) {
 		function getListEls() {
 			var list = ui.siblings.querySelector( '.wk-reading-siblings__list' );
@@ -56,36 +54,17 @@
 			};
 		}
 
-		function buildParams( page ) {
-			if ( !page ) return null;
-			try {
-				if ( typeof WK.wkReadingBuildParseRequestParams === 'function' ) return WK.wkReadingBuildParseRequestParams( page );
-			} catch ( e ) {}
-			return null;
-		}
-
 		function prefetchPage( page ) {
 			if ( !page ) return;
-
-			var params = buildParams( page );
-			if ( !params ) return;
-
-			try {
-				var key = WKReadingParseCache.key( params );
-
-				if ( WKReadingParseCache.get( key ) ) return;
-				WK.wkParsePage( params, { prefetch: true } ).fail( function () {
-					// Speculative failures/cancellations are silent; a click can retry.
-				} );
-			} catch ( e ) {}
+			WK.wkReadingPrefetchPage( page ).catch( function () {
+				// Speculative failures/cancellations are silent; a click can retry.
+			} );
 		}
 
 		function prefetchSiblings() {
 			if ( !ui.root || !ui.root.isConnected || !document.documentElement.classList.contains( 'wk-reading-active' ) ) return;
 			// Automatic neighbor requests are optional; an actual swipe or click is not.
-			var connection = W.navigator.connection;
-			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
-				connection.effectiveType === '2g' ) ) return;
+			if ( !WK.wkReadingCanPrefetch() ) return;
 			var t = getSiblingTargets();
 			if ( t.next ) prefetchPage( t.next );
 			if ( t.prev ) prefetchPage( t.prev );

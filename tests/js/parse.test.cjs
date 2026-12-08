@@ -60,12 +60,36 @@ test( 'mobile siblings and previews consume the same prepared-fragment response'
 	const next = '<h2 id="Summary">Résumé</h2><p>B et sa référence</p>';
 	gets[ 1 ].request.resolve( { wikidebatesreading: { html: next } } );
 	await tick(); await tick();
-	const data = WK.wkPageParseCache.get( WK.wkPageParseCache.key( WK.wkReadingBuildParseRequestParams( 'B' ) ) );
+	const prefetchedKey = WK.wkPageParseCache.key( WK.wkReadingBuildParseRequestParams( 'B' ) );
+	const data = WK.wkPageParseCache.get( prefetchedKey );
 	assert.equal( WK.wkReadingFragmentFromData( data ), next, 'preview decoder accepts the prefetched compact response' );
+	assert.equal( WK.wkReadingAvailableFragment( prefetchedKey ), next, 'Common lookup also uses a response not yet displayed' );
+	assert.equal( WK.wkReadingCachedFragment( prefetchedKey ), '', 'The lookup does not promote speculation' );
 	WK.wkOpenReadingModeFromPageTitle( 'B', chain( 'B' ), { history: false } );
 	await tick(); await tick();
 	assert.match( window.document.getElementById( 'wk-reading-content' ).innerHTML, /B et sa référence/ );
 	assert.equal( gets.length, 2, 'navigation does not download B again' );
+
+	// A swipe preview and its speculative loader must also prefer the
+	// displayed fragment when the full response is no longer in the LRU.
+	const key = WK.wkPageParseCache.key( WK.wkReadingBuildParseRequestParams( 'B' ) );
+	WK.wkPageParseCache.remove( key );
+	assert.equal( WK.wkReadingCachedFragment( key ), next );
+	assert.equal( WK.wkPageParseCache.state( key ), 'network' );
+	WK.wkOpenReadingModeFromPageTitle( 'A', chain( 'A' ), { history: false } );
+	await tick();
+	const D = window.document;
+	const ui = { root: D.getElementById( 'wk-reading-mode' ), content: D.getElementById( 'wk-reading-content' ),
+		panel: D.querySelector( '.wk-reading-panel' ), siblings: D.getElementById( 'wk-reading-siblings' ),
+		stack: D.getElementById( 'wk-reading-stack' ) };
+	const M = WK.minervaReading;
+	const navigation = M.createNavigation( ui );
+	navigation.prefetchPage( 'B' );
+	assert.equal( gets.length, 2, 'No speculative request for an already displayed fragment' );
+	const preview = M.createPreviews( ui, navigation );
+	assert.equal( preview.setContent( 'B', 1 ), true );
+	assert.match( ui._wkPeekBody.textContent, /B et sa référence/ );
+	assert.equal( gets.length, 2, 'A preview reuses the same fragment without downloading it again' );
 } );
 
 test( 'a failed fragment request is retryable and custom parse options keep their original route', async ( t ) => {
@@ -308,4 +332,23 @@ test( 'diagnostics distinguish response-cache and pending-prefetch reads without
 	assert.equal( measurement.reopens, 0 );
 	measurement.sources.response.count = 999;
 	assert.equal( WK.wkReadingCacheDiagnostics.snapshot().measurement.sources.response.count, 1, 'snapshots are detached' );
+} );
+
+
+test( 'page responses have no local expiration and explicit retry remains available', async ( t ) => {
+	const { WK, gets, window } = await parseEnvironment( t );
+	let now = 1000;
+	window.Date.now = () => now;
+	const request = params( 'Stable argument' );
+	const first = WK.wkParsePage( request );
+	gets[ 0 ].request.resolve( { parse: { text: '<p>Stable content</p>' } } );
+	const original = await first;
+	now += 3600000;
+	assert.equal( await WK.wkParsePage( request ), original );
+	assert.equal( gets.length, 1 );
+	WK.wkPageParseCache.remove( WK.wkPageParseCache.key( request ) );
+	const retry = WK.wkParsePage( request );
+	assert.equal( gets.length, 2 );
+	gets[ 1 ].request.resolve( { parse: { text: '<p>Retried content</p>' } } );
+	assert.equal( ( await retry ).parse.text, '<p>Retried content</p>' );
 } );

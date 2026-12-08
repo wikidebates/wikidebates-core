@@ -13,14 +13,8 @@
 	var readingPendingTitle = null;
 
 	function readingUiModule() {
-		try {
-			var skin = mw.config.get( 'skin' );
-			if ( skin === 'minerva' || skin === 'minervaneue' || skin === 'minervaNeue' ) {
-				return 'ext.wikidebates.reading.ui.minerva';
-			}
-			if ( skin === 'vector' || skin === 'vector-2022' ) return 'ext.wikidebates.reading.ui.vector';
-		} catch ( e ) {}
-		return '';
+		try { return WK.wkReadingUiModule( mw.config.get( 'skin' ) ); } catch ( e ) {}
+		return null;
 	}
 
 	function setPendingTitle( titleEl ) {
@@ -39,9 +33,7 @@
 		if ( readingUiPending && readingUiPending.module === module ) return readingUiPending.promise;
 		var pending = { module: module, promise: null };
 		// ResourceLoader joins a module already being downloaded by the idle loader.
-		pending.promise = Promise.resolve().then( function () {
-			return mw.loader.using( module );
-		} ).then( function () {
+		pending.promise = WK.wkLoadModules( module ).then( function () {
 			if ( readingUiPending === pending ) readingUiPending = null;
 		}, function ( error ) {
 			if ( readingUiPending === pending ) readingUiPending = null;

@@ -1,15 +1,10 @@
 'use strict';
-const definition=require('./debate-definition.js');
-const assessment=require('ext.wikidebates.assessment.player');
-const {followingMobileBody}=require('ext.wikidebates.assessment.model').titles;
+const definition=require('./debate-shell.js');
+const {followingMobileBody}=definition;
+const runtimeModule='ext.wikidebates.assessment.runtime';
 const mounted=new WeakSet();
 
-function skinModule(skin){
-    if(['minerva','minervaneue','minervaNeue'].includes(skin))return 'ext.wikidebates.reading.ui.minerva';
-    if(['vector','vector-2022'].includes(skin))return 'ext.wikidebates.reading.ui.vector';
-    return null;
-}
-function attach(root,env,m,player,reader,mw){
+function attach(root,env,m,mw){
     const found=definition.locate(root);
     if(!found||mounted.has(found.heading))return null;
     const {heading,content}=found,d=heading.ownerDocument;
@@ -39,20 +34,29 @@ function attach(root,env,m,player,reader,mw){
     for(let n=walker.nextNode();n;n=walker.nextNode()){
         if(n.nodeValue.trim()==='Testez-vous')n.nodeValue=n.nodeValue.replace('Testez-vous','Situez-vous');
     }
-    let data;
-    try{data=definition.build(content,env);}catch(_){
-        toggle.disabled=true;status.textContent=m.unavailable;return block;
-    }
-    let controller=null,pending=false,opened=false;
+    let data,runtime,loadedModule=null,controller=null,pending=false,opened=false;
     toggle.addEventListener('click',async()=>{
         if(pending||opened)return;
-        const module=skinModule(mw.config.get('skin'));
+        const WK=d.defaultView.Wikidebates;
+        const module=WK.wkReadingUiModule(mw.config.get('skin'));
         if(!module){status.textContent=m.error;return;}
         pending=true;toggle.setAttribute('aria-busy','true');status.textContent='';
         try{
-            await mw.loader.using(module);
-            if(!toggle.isConnected)return;
-            const WK=d.defaultView.Wikidebates;
+            // Explicit click only: do not schedule the assessment runtime
+            // during page startup, idle time, hover, or speculative navigation.
+            const origin=d.defaultView.location.href;
+            if(!runtime||loadedModule!==module){
+                await WK.wkLoadModules([module,runtimeModule]);
+                loadedModule=module;
+            }
+            if(!toggle.isConnected||d.defaultView.location.href!==origin)return;
+            if(!runtime){
+                const candidate=mw.loader.require(runtimeModule).create(mw,d);
+                try{data=candidate.build(content,env);}catch(_){
+                    toggle.disabled=true;status.textContent=m.unavailable;return;
+                }
+                runtime=candidate;
+            }
             if(!WK||typeof WK.wkOpenReadingActivity!=='function')throw new Error('Reading activity unavailable');
             toggle.focus();
             const ok=WK.wkOpenReadingActivity({
@@ -62,17 +66,17 @@ function attach(root,env,m,player,reader,mw){
                 mount(target){
                     target.append(host);
                     if(controller)controller.resume();
-                    else controller=assessment.mount(host,data,player,reader,null,m.prompt,{
+                    else controller=runtime.mount(host,data,runtime.player,runtime.reader,null,null,{
                         hosted:true,setHeading:(label,side,focus)=>WK.wkReadingSetActivityHeading(label,side,focus),
                         setSiblings:(...args)=>WK.wkReadingSetActivitySiblings(...args),
-                        adviceIconUrl:module.endsWith('.vector')?m.adviceIconUrl:undefined
+                        adviceIconUrl:module.endsWith('.vector')?runtime.adviceIconUrl:undefined
                     });
                 },
-                onClose(){
+                onClose(scrollTop){
                     opened=false;
-                    if(controller)controller.suspend();
+                    if(controller)controller.suspend(scrollTop);
                     toggle.setAttribute('aria-expanded','false');
-                    caption.textContent=controller?m.resume:label;
+                    caption.textContent=controller?(controller.isSummary()?runtime.player.results:m.resume):label;
                     toggle.setAttribute('aria-label',caption.textContent);
                 }
             });
@@ -83,4 +87,4 @@ function attach(root,env,m,player,reader,mw){
     });
     return block;
 }
-module.exports={attach,skinModule};
+module.exports={attach};

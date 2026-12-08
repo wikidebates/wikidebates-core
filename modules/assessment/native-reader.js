@@ -13,16 +13,17 @@ function createReader(mw,doc,m){
         function valid(){return target.isConnected&&active.get(target)===ticket&&!!target.closest('[data-wk-reading-activity]');}
         const finish=doc.defaultView.Wikidebates.readingActions.beginLoading(target,m.loading,valid);
         Promise.resolve().then(()=>{
-            const WK=doc.defaultView.Wikidebates;
-            return WK.wkReadingLoadActivityFragment(page,retry);
+            // The user may already have left this view before the request
+            // starts. Do not launch obsolete work; requests already in
+            // flight still finish and can populate the shared response LRU.
+            if(!valid())return null;
+            return doc.defaultView.Wikidebates.wkReadingLoadActivityFragment(page,retry);
         }).then(result=>{
-            if(!valid()){finish();return;}
+            if(result===null||!valid()){finish();return;}
             pageName(result.title);
-            const inert=doc.createElement('template');inert.innerHTML=result.html;
-            if(!inert.content.querySelector('[id="Summary"]'))throw new Error('Invalid native fragment');
-            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result.html))throw new Error('Inactive reader');
+            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result,true))throw new Error('Invalid native fragment or inactive reader');
             finish();
-            if(onReady)onReady({pageid:result.pageid,revid:result.revid});
+            if(onReady)onReady();
         }).catch(error=>{
             finish();
             if(!valid())return;
@@ -33,7 +34,8 @@ function createReader(mw,doc,m){
         });
     }
     function prefetch(value){
-        // Reuse the reader's bounded response cache and low-priority queue.
+        // First reuse a displayed fragment; otherwise use the reader's bounded
+        // response cache and low-priority queue.
         // Speculative failure stays silent; foreground reads still own retry.
         try{
             const page=pageName(value);

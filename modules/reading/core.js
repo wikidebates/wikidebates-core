@@ -8,10 +8,18 @@
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 
+	// One page-lifetime store of displayed fragments for both reading modes.
+	// Records contain one HTML string and, for native responses, validated
+	// provenance. Weak keys bind loaded activity records to their request key
+	// until successful insertion, without retaining prefetched HTML separately.
 	var wkArgEmbedCache = new Map();
+	var wkReadingActivityFragmentKeys = new WeakMap();
 	var wkReadingCacheMeasurement = null;
 	var wkReadingReturnFocus = null;
 	var wkReadingActivity = null;
+	// The view belongs to a single live sidebar, never to the reading history.
+	var wkReadingSiblingViews = new WeakMap();
+	var wkReadingBreadcrumbViews = new WeakMap();
 
 	var WK_READING = {
 		enabled: true,
@@ -255,78 +263,144 @@
 		if ( items && items.length ) wkReadingStoreSiblingsAtDepth( depth, items );
 	}
 
-	// The native sibling list has one renderer for ordinary reading and
-	// hosted activities. Ordinary items are page links; an activity selects
-	// an in-memory item through a button, never through an answer-bearing URL.
+	// Shared by ordinary reading (links) and hosted activities (buttons).
+	// Keep every unaffected row and its controls in the DOM. Only a change
+	// of list structure, camp or navigation mode requires a new list.
+	function wkReadingPatchSiblingRow( view, row, item, current ) {
+		var isCurrent = row.key === current;
+		var title = item.title || '';
+		var assessment = view.activity && typeof item.completed === 'boolean';
+		var completed = assessment && item.completed;
+		var completedLabel = completed ? item.completedLabel : null;
+		var replaceControl = !row.control || row.current !== isCurrent;
+		if ( !replaceControl && row.title === title && row.assessment === assessment &&
+			row.completed === completed && row.completedLabel === completedLabel ) return;
+
+		if ( replaceControl ) {
+			var control = D.createElement( isCurrent ? 'div' : view.activity ? 'button' : 'a' );
+			control.className = isCurrent ? 'wk-reading-siblings__current' : 'wk-reading-siblings__link';
+			row.box.classList.toggle( 'is-current', isCurrent );
+			if ( isCurrent ) {
+				control.setAttribute( 'aria-current', 'location' );
+			} else if ( view.activity ) {
+				control.type = 'button';
+				control.addEventListener( 'click', function () {
+					// The assessment supplies a fresh callback on each argument.
+					// A retained control must use that callback, not an old closure.
+					if ( control.isConnected && row.control === control &&
+						wkReadingSiblingViews.get( view.container ) === view && view.select ) {
+						view.select( row.key );
+					}
+				} );
+			} else {
+				control.dataset.page = row.key;
+				control.href = mw.util.getUrl( row.key );
+			}
+			if ( row.control ) row.control.replaceWith( control );
+			else row.box.prepend( control );
+			row.control = control;
+		}
+		if ( replaceControl || row.title !== title ) row.control.textContent = title;
+
+		// Assessment-only semantics, without adding completion marks to the
+		// ordinary reader. An existing check is retained when the current changes.
+		if ( row.assessment !== assessment ) row.box.classList.toggle( 'wk-reading-siblings__title--assessment', assessment );
+		if ( completed ) {
+			if ( !row.check ) {
+				row.check = D.createElement( 'span' );
+				row.check.className = 'wk-reading-siblings__completed';
+				row.box.appendChild( row.check );
+			}
+			if ( replaceControl || !row.completed || row.completedLabel !== completedLabel ) {
+				if ( isCurrent ) {
+					row.check.removeAttribute( 'aria-hidden' );
+					row.check.setAttribute( 'role', 'img' );
+					row.check.setAttribute( 'aria-label', completedLabel );
+				} else {
+					row.check.removeAttribute( 'role' );
+					row.check.removeAttribute( 'aria-label' );
+					row.check.setAttribute( 'aria-hidden', 'true' );
+				}
+			}
+		} else if ( row.check ) {
+			row.check.remove();
+			row.check = null;
+		}
+		if ( completed && !isCurrent ) {
+			var accessibleLabel = title + ' — ' + completedLabel;
+			if ( row.control.getAttribute( 'aria-label' ) !== accessibleLabel ) {
+				row.control.setAttribute( 'aria-label', accessibleLabel );
+			}
+		} else if ( row.control.hasAttribute( 'aria-label' ) ) {
+			row.control.removeAttribute( 'aria-label' );
+		}
+		row.current = isCurrent;
+		row.title = title;
+		row.assessment = assessment;
+		row.completed = completed;
+		row.completedLabel = completedLabel;
+	}
+
 	function wkReadingRenderSiblingList( ui, items, current, side, label, select ) {
 		if ( !ui || !ui.siblings ) return;
-		ui.siblings.replaceChildren();
-		if ( !items || !items.length ) return;
+		var container = ui.siblings;
+		if ( !items || !items.length ) {
+			wkReadingSiblingViews.delete( container );
+			if ( container.hasChildNodes() ) container.replaceChildren();
+			return;
+		}
 
-		var sep = D.createElement( 'div' );
-		sep.className = 'wk-reading-siblings__sep';
-		ui.siblings.appendChild( sep );
+		var activity = typeof select === 'function';
+		side = side === 'con' ? 'con' : 'pro';
+		var entries = [];
+		items.forEach( function ( item ) {
+			var key = item && ( activity ? item.id : item.page );
+			if ( key ) entries.push( { key: key, item: item } );
+		} );
+		var view = wkReadingSiblingViews.get( container );
+		// Compare ordered keys, not object identity. Snapshots can be cloned
+		// during normal navigation and browser back/forward. Ordered comparison
+		// also preserves separate occurrences of the same ordinary page.
+		var reuse = view && view.side === side && view.activity === activity &&
+			view.label.parentNode === container && view.list.parentNode === container &&
+			view.rows.length === entries.length && view.list.children.length === entries.length &&
+			view.rows.every( function ( row, i ) {
+				return row.key === entries[ i ].key && view.list.children[ i ] === row.li;
+			} );
 
-		var h = D.createElement( 'div' );
-		h.className = 'wk-reading-siblings__label';
-		h.textContent = label;
-		ui.siblings.appendChild( h );
+		if ( !reuse ) {
+			var sep = D.createElement( 'div' );
+			sep.className = 'wk-reading-siblings__sep';
+			var h = D.createElement( 'div' );
+			h.className = 'wk-reading-siblings__label';
+			h.textContent = label;
+			var ul = D.createElement( 'ul' );
+			ul.className = 'wk-reading-siblings__list';
+			ul.classList.add( 'is-' + side );
+			view = { container: container, side: side, activity: activity, select: select,
+				label: h, list: ul, rows: [] };
+			entries.forEach( function ( entry ) {
+				var li = D.createElement( 'li' );
+				li.className = 'wk-reading-siblings__item';
+				var box = D.createElement( 'div' );
+				box.className = 'wk-reading-siblings__title wk-icon-before wk-icon-argument';
+				li.appendChild( box );
+				ul.appendChild( li );
+				view.rows.push( { key: entry.key, li: li, box: box, control: null, check: null } );
+			} );
+			wkReadingSiblingViews.set( container, view );
+			// Construct the list offscreen and attach it only after patching.
+			view.rows.forEach( function ( row, i ) {
+				wkReadingPatchSiblingRow( view, row, entries[ i ].item, current );
+			} );
+			container.replaceChildren( sep, h, ul );
+			return;
+		}
 
-		var ul = D.createElement( 'ul' );
-		ul.className = 'wk-reading-siblings__list';
-		ul.classList.add( side === 'con' ? 'is-con' : 'is-pro' );
-		ui.siblings.appendChild( ul );
-
-		items.forEach( function ( it ) {
-			var key = it && ( select ? it.id : it.page );
-			if ( !key ) return;
-
-			var li = D.createElement( 'li' );
-			li.className = 'wk-reading-siblings__item';
-			var box = D.createElement( 'div' );
-			box.className = 'wk-reading-siblings__title wk-icon-before wk-icon-argument';
-
-			if ( key === current ) {
-				box.classList.add( 'is-current' );
-				var cur = D.createElement( 'div' );
-				cur.className = 'wk-reading-siblings__current';
-				cur.setAttribute( 'aria-current', 'location' );
-				cur.textContent = it.title || '';
-				box.appendChild( cur );
-			} else {
-				var control = D.createElement( select ? 'button' : 'a' );
-				control.className = 'wk-reading-siblings__link';
-				control.textContent = it.title || '';
-				if ( select ) {
-					control.type = 'button';
-					control.addEventListener( 'click', function () {
-						if ( control.isConnected ) select( key );
-					} );
-				} else {
-					control.dataset.page = it.page;
-					control.href = mw.util.getUrl( it.page );
-				}
-				box.appendChild( control );
-			}
-			// Only assessment items explicitly provide a completion state.
-			// The ordinary reading list keeps exactly its existing structure.
-			if ( select && typeof it.completed === 'boolean' ) {
-				box.classList.add( 'wk-reading-siblings__title--assessment' );
-				if ( it.completed ) {
-					var check = D.createElement( 'span' );
-					check.className = 'wk-reading-siblings__completed';
-					if ( key === current ) {
-						check.setAttribute( 'role', 'img' );
-						check.setAttribute( 'aria-label', it.completedLabel );
-					} else {
-						check.setAttribute( 'aria-hidden', 'true' );
-						control.setAttribute( 'aria-label', it.title + ' — ' + it.completedLabel );
-					}
-					box.appendChild( check );
-				}
-			}
-			li.appendChild( box );
-			ul.appendChild( li );
+		view.select = select;
+		if ( view.label.textContent !== label ) view.label.textContent = label;
+		view.rows.forEach( function ( row, i ) {
+			wkReadingPatchSiblingRow( view, row, entries[ i ].item, current );
 		} );
 	}
 
@@ -354,7 +428,8 @@
 			items.length > 0 && typeof select === 'function';
 		if ( ui._wkLeftSetAvailable ) ui._wkLeftSetAvailable( visible );
 		else ui.left.hidden = !visible;
-		ui.siblings.setAttribute( 'aria-label', visible ? label : '' );
+		var ariaLabel = visible ? label : '';
+		if ( ui.siblings.getAttribute( 'aria-label' ) !== ariaLabel ) ui.siblings.setAttribute( 'aria-label', ariaLabel );
 		wkReadingRenderSiblingList( ui, visible ? items : [], current, side, label, select );
 		return true;
 	}
@@ -384,67 +459,81 @@
 		}
 	}
 
-	// One breadcrumb renderer for native reading and hosted navigation.
+	// Both reading modes use the same incremental breadcrumb renderer and a
+	// single delegated handler. Retained ancestors always use the latest chain,
+	// including its edit/detail context, not a closure from an earlier render.
+	function wkReadingBreadcrumbView( ui ) {
+		var stack = ui.stack;
+		var view = wkReadingBreadcrumbViews.get( stack );
+		if ( view ) {
+			view.ui = ui;
+			return view;
+		}
+		view = { ui: ui, chain: [] };
+		wkReadingBreadcrumbViews.set( stack, view );
+		stack.addEventListener( 'click', function ( e ) {
+			var item = e.target && e.target.closest ? e.target.closest( 'button.wk-reading__item' ) : null;
+			if ( !item || item.parentNode !== stack || !item.isConnected ) return;
+			var idx = Number( item.dataset.index );
+			var chain = view.chain;
+			if ( !Number.isInteger( idx ) || idx < 0 || idx >= chain.length - 1 ||
+				stack.children[ idx ] !== item ) return;
+			var page = chain[ idx ].page;
+			if ( idx === 0 && !page ) {
+				wkCloseReadingMode();
+				var topEl = D.getElementById( 'top' );
+				if ( topEl && topEl.scrollIntoView ) topEl.scrollIntoView( { block: 'start' } );
+				else if ( $ ) $( 'html, body' ).stop( true ).animate( { scrollTop: 0 }, 120 );
+				else W.scrollTo( 0, 0 );
+				return;
+			}
+			if ( !page || wkReadingActivity ) return;
+			if ( view.ui.content ) view.ui.content.scrollTop = 0;
+			var chain2 = chain.slice( 0, idx + 1 );
+			WK_READING.state.chain = chain2;
+			wkOpenReadingModeFromPageTitle( page, chain2 );
+		} );
+		return view;
+	}
+
 	function wkReadingRenderBreadcrumbs( ui, chain ) {
 		if ( !ui || !ui.stack ) return;
-
-		ui.stack.textContent = '';
-		if ( !chain || !chain.length ) return;
-
+		var stack = ui.stack;
+		var view = wkReadingBreadcrumbView( ui );
+		// Copy the chain's navigation context independently of its visual text.
+		view.chain = wkReadingHistoryCloneChain( chain );
+		chain = view.chain;
 		for ( var i = 0; i < chain.length; i++ ) {
 			var it = chain[ i ];
-			var isLast = ( i === chain.length - 1 );
-
-			var item = D.createElement( isLast ? 'div' : 'button' );
-			item.className = 'wk-reading__item';
-			if ( !isLast ) item.type = 'button';
-			else item.setAttribute( 'aria-current', 'location' );
-
-			if ( isLast ) item.classList.add( 'is-current' );
-
-			if ( i === 0 && !it.page ) item.classList.add( 'is-root' );
-			else item.classList.add( it.type === 'contre' ? 'is-con' : 'is-pro' );
-
-			item.dataset.page = it.page || '';
-			item.dataset.index = String( i );
-
-			var title = D.createElement( 'span' );
-			title.className = 'wk-reading__title wk-icon-before wk-icon-argument';
-			title.textContent = it.title || '';
-			item.appendChild( title );
-
-			if ( !isLast ) {
-				( function ( page, idx, isRoot ) {
-					item.addEventListener( 'click', function () {
-						if ( !this.isConnected ) return;
-						if ( isRoot ) {
-							wkCloseReadingMode();
-
-							var topEl = D.getElementById( 'top' );
-							if ( topEl && topEl.scrollIntoView ) {
-								topEl.scrollIntoView( { block: 'start' } );
-							} else if ( $ ) {
-								$( 'html, body' ).stop( true ).animate( { scrollTop: 0 }, 120 );
-							} else {
-								W.scrollTo( 0, 0 );
-							}
-							return;
-						}
-
-						if ( !page ) return;
-
-						if ( ui && ui.content ) ui.content.scrollTop = 0;
-
-						var chain2 = chain.slice( 0, idx + 1 );
-						WK_READING.state.chain = chain2;
-
-						wkOpenReadingModeFromPageTitle( page, chain2 );
-					} );
-				} )( it.page, i, ( i === 0 && !it.page ) );
+			var isLast = i === chain.length - 1;
+			var tag = isLast ? 'DIV' : 'BUTTON';
+			var className = 'wk-reading__item' + ( isLast ? ' is-current' : '' ) +
+				( i === 0 && !it.page ? ' is-root' : it.type === 'contre' ? ' is-con' : ' is-pro' );
+			var item = stack.children[ i ];
+			if ( !item || item.tagName !== tag || !item.firstElementChild ||
+				!item.firstElementChild.classList.contains( 'wk-reading__title' ) ) {
+				var node = D.createElement( tag.toLowerCase() );
+				if ( isLast ) node.setAttribute( 'aria-current', 'location' );
+				else node.type = 'button';
+				var title = D.createElement( 'span' );
+				title.className = 'wk-reading__title wk-icon-before wk-icon-argument';
+				node.appendChild( title );
+				node.className = className;
+				node.dataset.page = it.page || '';
+				node.dataset.index = String( i );
+				title.textContent = it.title || '';
+				if ( item ) item.replaceWith( node );
+				else stack.appendChild( node );
+				continue;
 			}
-
-			ui.stack.appendChild( item );
+			if ( item.className !== className ) item.className = className;
+			if ( item.dataset.page !== ( it.page || '' ) ) item.dataset.page = it.page || '';
+			if ( item.dataset.index !== String( i ) ) item.dataset.index = String( i );
+			if ( item.firstElementChild.textContent !== ( it.title || '' ) ) {
+				item.firstElementChild.textContent = it.title || '';
+			}
 		}
+		while ( stack.children.length > chain.length ) stack.lastElementChild.remove();
 	}
 
 	function wkReadingRenderStack( ui, chain ) {
@@ -545,32 +634,42 @@
 		return wkExtractBetweenHeadingIds( html, 'Summary', 'Parent_debates' );
 	}
 
-	function wkReadingLoadFragment( params, cacheKey ) {
-		var cached = wkArgEmbedCache.has( cacheKey );
-		var measurement = wkReadingCacheMeasurement;
+	function wkReadingLoadFragment( params, cacheKey, options ) {
+		var requireNative = !!( options && options.requireNative );
+		var prefetch = !!( options && options.prefetch );
+		var measurement = prefetch ? null : wkReadingCacheMeasurement;
 		var started, source;
 		if ( measurement ) {
 			started = W.performance.now();
-			source = cached ? 'fragment' : WK.wkPageParseCache.state( cacheKey );
+			source = wkReadingDisplayedEntry( cacheKey, requireNative ) ? 'fragment' : WK.wkPageParseCache.state( cacheKey );
 			measurement.opens++;
 			if ( measurement.seen.has( cacheKey ) ) measurement.reopens++;
 			measurement.seen.add( cacheKey );
 		}
 
-		var load = cached ? Promise.resolve( wkArgEmbedCache.get( cacheKey ) || '' ) :
-			WK.wkParsePage( params ).then( function ( data ) {
-				return wkReadingFragmentFromData( data );
+		// The same lookup is used by foreground reading, hosted activities and
+		// mobile previews. A cache miss alone goes through the shared queue.
+		var load;
+		try {
+			var entry = wkReadingLookupFragment( cacheKey, requireNative );
+			load = entry ? Promise.resolve( entry ) : new Promise( function ( resolve, reject ) {
+				WK.wkParsePage( params, { prefetch: prefetch } ).done( resolve ).fail( reject );
+			} ).then( function ( data ) {
+				return wkReadingEntryFromData( data, requireNative );
 			} );
+		} catch ( error ) {
+			load = Promise.reject( error );
+		}
 
 		if ( !measurement ) return load;
-		return load.then( function ( fragment ) {
+		return load.then( function ( entry ) {
 			var duration = W.performance.now() - started;
 			var sample = measurement.sources[ source ];
 			sample.count++;
 			sample.totalMs += duration;
 			sample.maxMs = Math.max( sample.maxMs, duration );
-			if ( !fragment ) measurement.empty++;
-			return fragment;
+			if ( !entry.html ) measurement.empty++;
+			return entry;
 		}, function ( error ) {
 			measurement.failures++;
 			throw error;
@@ -585,7 +684,8 @@
 
 	// The native fragment insertion is shared by the reader and hosted activities.
 	function wkReadingSetFragmentHtml( target, fragment ) {
-		target.innerHTML = fragment;
+		if ( typeof fragment === 'string' ) target.innerHTML = fragment;
+		else target.replaceChildren( fragment );
 		// The reader has its own scrolling surface, not MobileFrontend's page
 		// section controller. The same fragment must be readable from either
 		// the canonical public cache or the authenticated parser.
@@ -627,9 +727,27 @@
 
 	// Only native, server-rendered reading fragments may be passed here; never
 	// participant responses or arbitrary imported HTML. Keep the same renderer.
-	function wkReadingRenderActivityFragment( target, fragment ) {
-		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ||
-			typeof fragment !== 'string' || !fragment.trim() ) return false;
+	function wkReadingRenderActivityFragment( target, fragment, requireSummary ) {
+		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ) return false;
+		// Existing generic hosted callers may supply a string. Only a record
+		// returned by the native loader can populate the shared fragment cache.
+		var entry = fragment && typeof fragment === 'object' ? fragment : null;
+		var cacheKey;
+		if ( entry ) {
+			cacheKey = wkReadingActivityFragmentKeys.get( entry );
+			if ( cacheKey === undefined ) return false;
+			fragment = entry.html;
+			requireSummary = true;
+		}
+		if ( typeof fragment !== 'string' || !fragment.trim() ) return false;
+		if ( requireSummary === true ) {
+			// Parse and validate in an inert template, then adopt those same nodes.
+			// Never insert an invalid fragment or parse the source a second time.
+			var template = D.createElement( 'template' );
+			template.innerHTML = fragment;
+			if ( !template.content.querySelector( '[id="Summary"]' ) ) return false;
+			fragment = template.content;
+		}
 		// A mobile activity may replace the whole scroll body. Keep its native
 		// semantic heading when doing so, just as ordinary reading restores it.
 		var fullTitle = target === wkReadingActivity.ui.content &&
@@ -637,54 +755,104 @@
 		wkReadingSetFragmentHtml( target, fragment );
 		if ( fullTitle ) target.insertBefore( fullTitle, target.firstChild );
 		wkReadingActivityLinks( target );
+		if ( entry ) wkArgEmbedCache.set( cacheKey, entry );
 		return true;
+	}
+
+	// Validate the native response once on entry, independently of the
+	// assessment's choices. Never compare editorial versions or scores.
+	function wkReadingNativeResponseError( data ) {
+		var meta = data && data.reading;
+		if ( meta && meta.source === 'deferred-no-html' ) return 'cache-miss';
+		if ( !meta ) return 'cache-api-unavailable';
+		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
+			typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
+			typeof meta.title !== 'string' || !meta.title.trim() ||
+			!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
+			!Number.isSafeInteger( meta.revid ) || meta.revid < 1 ) return 'invalid-reading-response';
+		return null;
+	}
+
+	// The LRU is still the only store of merely fetched responses; do not
+	// promote speculative work or retain a second decoded response cache.
+	function wkReadingEntryFromData( data, requireNative ) {
+		var error = wkReadingNativeResponseError( data );
+		if ( requireNative && error ) throw new Error( error );
+		var html = wkReadingFragmentFromData( data );
+		return Object.freeze( error ? { html: html } : {
+			html: html, title: data.reading.title, pageid: data.reading.pageid, revid: data.reading.revid
+		} );
+	}
+
+	function wkReadingDisplayedEntry( cacheKey, requireNative ) {
+		var entry = wkArgEmbedCache.get( cacheKey );
+		return entry && ( !requireNative || typeof entry.title === 'string' ) ? entry : null;
+	}
+
+	function wkReadingLookupFragment( cacheKey, requireNative ) {
+		var entry = wkReadingDisplayedEntry( cacheKey, requireNative );
+		if ( entry ) return entry;
+		var response = WK.wkPageParseCache.get( cacheKey );
+		return response ? wkReadingEntryFromData( response, requireNative ) : null;
+	}
+
+	function wkReadingAvailableFragment( cacheKey ) {
+		var entry = wkReadingLookupFragment( cacheKey, false );
+		return entry ? entry.html : '';
+	}
+
+	function wkReadingCanPrefetch() {
+		var connection = W.navigator.connection;
+		return !( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
+			connection.effectiveType === '2g' ) );
+	}
+
+	// Explicit swipe previews can request a fragment even with data saving
+	// enabled; automatic neighbor/assessment speculation retains its guard.
+	function wkReadingPrefetchPage( page, options ) {
+		if ( typeof page !== 'string' || !page.trim() ||
+			( options && options.automatic && !wkReadingCanPrefetch() ) ) return Promise.resolve( null );
+		var params = wkReadingBuildParseRequestParams( page );
+		var cacheKey = WK.wkPageParseCache.key( params );
+		return wkReadingLoadFragment( params, cacheKey, {
+			prefetch: true, requireNative: !!( options && options.requireNative )
+		} );
 	}
 
 	function wkReadingLoadActivityFragment( argPage, retry, prefetch ) {
 		if ( !wkReadingActivity || typeof argPage !== 'string' || !argPage.trim() ) {
 			return Promise.reject( new Error( 'reading-activity-unavailable' ) );
 		}
-		if ( prefetch ) {
-			var connection = W.navigator.connection;
-			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
-				connection.effectiveType === '2g' ) ) return Promise.resolve( null );
-		}
+		if ( prefetch ) return wkReadingPrefetchPage( argPage, { automatic: true, requireNative: true } );
 		var params = wkReadingBuildParseRequestParams( argPage );
 		var cacheKey = WK.wkPageParseCache.key( params );
-		if ( retry ) WK.wkPageParseCache.remove( cacheKey );
-		if ( !prefetch ) WK.wkCancelPagePrefetch( [ cacheKey ] );
-		// jQuery's then() schedules a timer even for a resolved cache hit.
-		// Bridge its done/fail callbacks directly so cached transitions can
-		// finish in the same rendering turn, without a second response cache.
-		return new Promise( function ( resolve, reject ) {
-			WK.wkParsePage( params, { maxAge: 60000, prefetch: !!prefetch } ).done( resolve ).fail( reject );
-		} ).then( function ( data ) {
-			var meta = data && data.reading;
-			if ( meta && meta.source === 'deferred-no-html' ) throw new Error( 'cache-miss' );
-			if ( !meta ) throw new Error( 'cache-api-unavailable' );
-			if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
-				typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
-				typeof meta.title !== 'string' || !meta.title.trim() ||
-				!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
-				!Number.isSafeInteger( meta.revid ) || meta.revid < 1 ) {
-				throw new Error( 'invalid-reading-response' );
-			}
-			var fragment = wkReadingFragmentFromData( data );
-			// Update an already cached reader fragment if it exists. Do not populate
-			// the reader's unbounded fragment store merely by taking an assessment.
-			if ( wkArgEmbedCache.has( cacheKey ) ) wkArgEmbedCache.set( cacheKey, fragment );
-			return { html: fragment, title: meta.title, pageid: meta.pageid, revid: meta.revid };
+		if ( retry ) wkReadingDiscardCachedFragment( cacheKey );
+		WK.wkCancelPagePrefetch( [ cacheKey ] );
+		return wkReadingLoadFragment( params, cacheKey, { requireNative: true } ).then( function ( entry ) {
+			// Only actual display can promote a response into the shared
+			// unbounded fragment store; speculative requests stay bounded.
+			wkReadingActivityFragmentKeys.set( entry, cacheKey );
+			return entry;
 		} );
 	}
 
-	function wkReadingInjectFragment( ui, cacheKey, fragment ) {
-		if ( !ui || !ui.content || !fragment ) return;
+	function wkReadingDiscardCachedFragment( cacheKey ) {
+		wkArgEmbedCache.delete( cacheKey );
+		WK.wkPageParseCache.remove( cacheKey );
+	}
+
+	function wkReadingCachedFragment( cacheKey ) {
+		var entry = wkReadingDisplayedEntry( cacheKey, false );
+		return entry ? entry.html : '';
+	}
+
+	function wkReadingInjectFragment( ui, cacheKey, entry ) {
+		if ( !ui || !ui.content || !entry || !entry.html ) return;
 
 		// Keep the key captured when loading started, even if rendering settings
-		// change while the request is pending. Fragments remain without eviction.
-		wkArgEmbedCache.set( cacheKey, fragment );
-
-		wkReadingSetFragmentHtml( ui.content, fragment );
+		// change while the request is pending. Both modes retain opened fragments.
+		wkReadingSetFragmentHtml( ui.content, entry.html );
+		wkArgEmbedCache.set( cacheKey, entry );
 
 		if ( UI.prependH1 ) UI.prependH1( ui, WK_READING.state.chain );
 
@@ -1094,25 +1262,25 @@
 		function retry() {
 			if ( WK_READING.state._wkOpenSeq !== openSeq ||
 				!D.documentElement.classList.contains( 'wk-reading-active' ) ) return;
-			// An empty response may have entered the shared response cache. Evict
-			// only this response, not other pages or a request shared by a prefetch.
-			WK.wkPageParseCache.remove( cacheKey );
+			// Explicit retry bypasses only this fragment and response, not other
+			// pages or a request already shared with a prefetch.
+			wkReadingDiscardCachedFragment( cacheKey );
 			wkOpenReadingModeFromPageTitle( argPage, retryChain, { history: false } );
 		}
 		ui.content.setAttribute( 'aria-busy', 'true' );
 		wkReadingLoadFragment( parseParams, cacheKey )
-			.then( function ( fragment ) {
+			.then( function ( entry ) {
 				if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
 				if ( !D.documentElement.classList.contains( 'wk-reading-active' ) ) return;
 
 				ui.content.removeAttribute( 'aria-busy' );
-				if ( !fragment ) {
+				if ( !entry.html ) {
 					wkReadingInjectLoadError( ui, argPage, true, retry );
 					if ( ui.panel ) ui.panel.classList.remove( 'is-loading' );
 					return;
 				}
 
-				wkReadingInjectFragment( ui, cacheKey, fragment );
+				wkReadingInjectFragment( ui, cacheKey, entry );
 
 				requestAnimationFrame( function () {
 					if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
@@ -1184,6 +1352,8 @@
 
 	function wkCloseReadingMode( options ) {
 		var activity = wkReadingActivity;
+		// Capture before deactivating or removing the scroll container.
+		var activityScrollTop = activity && activity.ui.content ? activity.ui.content.scrollTop : 0;
 		wkReadingActivity = null;
 		var fromPop = !!( options && options.fromPop );
 		var shouldReturnToDebate = false;
@@ -1219,7 +1389,7 @@
 		} catch ( e2 ) {}
 
 		if ( activity && typeof activity.onClose === 'function' ) {
-			try { activity.onClose(); } catch ( e3 ) {}
+			try { activity.onClose( activityScrollTop ); } catch ( e3 ) {}
 		}
 		WK.readingActions.focus( wkReadingReturnFocus );
 		wkReadingReturnFocus = null;
@@ -1281,13 +1451,17 @@
 	W.wkReadingBuildParseRequestParams = wkReadingBuildParseRequestParams;
 	WK.wkReadingExtractFragment = wkReadingExtractFragment;
 	WK.wkReadingFragmentFromData = wkReadingFragmentFromData;
+	WK.wkReadingCachedFragment = wkReadingCachedFragment;
+	WK.wkReadingAvailableFragment = wkReadingAvailableFragment;
+	WK.wkReadingCanPrefetch = wkReadingCanPrefetch;
+	WK.wkReadingPrefetchPage = wkReadingPrefetchPage;
 	W.wkReadingExtractFragment = wkReadingExtractFragment;
 
 	// Local, opt-in measurements. No content, titles, samples or events are sent
 	// anywhere. Snapshot sizes count HTML code units, not JavaScript heap usage.
 	function wkReadingCacheSnapshot() {
 		var codeUnits = 0;
-		wkArgEmbedCache.forEach( function ( fragment ) { codeUnits += fragment.length; } );
+		wkArgEmbedCache.forEach( function ( entry ) { codeUnits += entry.html.length; } );
 		var result = {
 			fragments: { entries: wkArgEmbedCache.size, htmlCodeUnits: codeUnits },
 			responses: WK.wkPageParseCache.stats(),

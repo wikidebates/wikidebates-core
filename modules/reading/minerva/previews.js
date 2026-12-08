@@ -218,10 +218,6 @@
 			parentPeekHide( false );
 		}
 
-		function getFragmentFromParseData( data ) {
-			return typeof WK.wkReadingFragmentFromData === 'function' ? WK.wkReadingFragmentFromData( data ) : '';
-		}
-
 		function setPeekContentByPage( page, dir ) {
 			var layer = ensurePeekLayer();
 
@@ -238,9 +234,7 @@
 			}
 
 			var key = WKReadingParseCache.key( params );
-			var cached = WKReadingParseCache.get( key );
-
-			var frag = cached ? getFragmentFromParseData( cached ) : '';
+			var frag = WK.wkReadingAvailableFragment( key );
 
 			if ( !frag ) {
 				ui._wkPeekPendingKey = key;

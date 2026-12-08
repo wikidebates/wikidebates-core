@@ -20,6 +20,27 @@ function load(file){
     new Function('require','module','exports',fs.readFileSync(full,'utf8'))(req,module,module.exports);
     return module.exports;
 }
+
+function installAssessmentRuntime(window,player,reader,m){
+    const requests=[],runtime='ext.wikidebates.assessment.runtime';
+    let evaluations=0,loads=0;
+    const using=window.mw.loader.using;
+    window.mw.loader.using=names=>{
+        if(Array.isArray(names)&&names.includes(runtime)){requests.push([...names]);loads++;}
+        return using(names);
+    };
+    window.mw.loader.require=name=>{
+        assert.equal(name,runtime);
+        assert.ok(loads>0,'Runtime requested before evaluation');
+        return {create(){
+            evaluations++;
+            return {player,reader,adviceIconUrl:m.adviceIconUrl,
+                build:load('debate-definition.js').build,mount:load('assessment.js').mount};
+        }};
+    };
+    return {requests,evaluations:()=>evaluations};
+}
+
 async function waitFor(fn){
     for(let i=0;i<80;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}
     assert.fail('Timed out waiting for fixture state');
@@ -37,13 +58,14 @@ for(const skin of ['vector-2022','minerva']){
         const {window,$,run}=env,D=window.document;
         window.scrollTo=()=>{};
         const requests=[];
-        let releaseFirst;
+        let releaseFirst,now=1000,rev=21;
+        window.Date.now=()=>now;
         window.mw.Api=function(){this.get=params=>{
             requests.push({...params});
             const deferred=$.Deferred();
             const response={wikidebatesreading:{
-                title:params.page,pageid:params.page.endsWith('A')?11:12,revid:21,source:'fragment-cache',
-                html:'<h2 id="Summary">Native '+params.page+'</h2><span class="wk-adddata-link"><a href="/wiki/Special:AddData/Fictitious">Add data</a></span><ul class="argument-list is-pro"><li class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_child">Child</a><a class="bouton-modifier" href="/w/index.php?title=Fictitious_child&amp;action=edit">Modify</a></div></li></ul>'
+                title:params.page,pageid:params.page.endsWith('A')?11:12,revid:rev,source:'fragment-cache',
+                html:'<h2 id="Summary">Native '+params.page+'</h2><p>Content '+rev+'</p><span class="wk-adddata-link"><a href="/wiki/Special:AddData/Fictitious">Add data</a></span><ul class="argument-list is-pro"><li class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_child">Child</a><a class="bouton-modifier" href="/w/index.php?title=Fictitious_child&amp;action=edit">Modify</a></div></li></ul>'
             }};
             if(requests.length===1)releaseFirst=()=>deferred.resolve(response);
             else deferred.resolve(response);
@@ -61,13 +83,21 @@ for(const skin of ['vector-2022','minerva']){
             if(key.startsWith('wk-assessment-'))player[key.slice('wk-assessment-'.length)]=value;
             if(key.startsWith('wk-assessment-hosted-'))player[key.slice('wk-assessment-hosted-'.length)]=value;
         }
-        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>n+' points'});
+        let pointFormats=0;
+        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>{pointFormats++;return n+' points';}});
         const data={origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fictitious debate'};
-        const root=D.getElementById('root'),block=launch.attach(root,data,m,player,reader,window.mw);
+        const runtime=installAssessmentRuntime(window,player,reader,m);
+        const root=D.getElementById('root'),block=launch.attach(root,data,m,window.mw);
         const opener=block.querySelector('button');
         assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         assert.equal(block.textContent.trim(),'Original message➜Start');
+        assert.equal(runtime.requests.length,0);
+        assert.equal(runtime.evaluations(),0);
+        opener.dispatchEvent(new window.MouseEvent('mouseover',{bubbles:true}));
+        opener.focus();
+        await new Promise(resolve=>setTimeout(resolve,20));
+        assert.equal(runtime.requests.length,0,'Neither focus nor hover loads the player');
         const panel=()=>D.querySelector('#wk-reading-mode[data-wk-reading-activity]');
         const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
         const heading=()=>panel().querySelector(skin==='minerva'?'.wk-reading-full-title':'.wk-reading-h1__title');
@@ -78,6 +108,8 @@ for(const skin of ['vector-2022','minerva']){
         }
         opener.focus();opener.click();
         await waitFor(()=>panel()&&releaseFirst);
+        assert.deepEqual(runtime.requests[0],[skin==='minerva'?'ext.wikidebates.reading.ui.minerva':'ext.wikidebates.reading.ui.vector','ext.wikidebates.assessment.runtime']);
+        assert.equal(runtime.evaluations(),1);
         const pendingEvaluation=panel().querySelector('.wk-assessment-evaluation');
         assert.ok(pendingEvaluation.hidden);
         assert.ok(btn(player.founded).disabled);
@@ -228,6 +260,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         assert.equal(progress().value,1);
         checkAdvice();
+        panel().querySelector('#wk-reading-content').scrollTop=137;
         if(skin==='vector-2022'){
             panel().querySelector('.wk-reading-panel').click();
             assert.ok(panel(),'Click inside must not close');
@@ -243,6 +276,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
         assert.equal(heading().textContent,'Fixture A');
+        assert.equal(panel().querySelector('#wk-reading-content').scrollTop,137,'Reopening restores the previous argument scroll offset');
         checkAdvice();
         assert.equal(progress().value,1);
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
@@ -281,17 +315,55 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(reviewLink().tabIndex,0);
         assert.equal(reviewLink().nextSibling.nodeType,3);
         assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
+        const originalReview=reviewLink(),originalPie=panel().querySelector('.wk-assessment-share');
+        const formatted=pointFormats;
+        panel().querySelector('#wk-reading-content').scrollTop=211;
+        window.Wikidebates.wkCloseReadingMode();
+        assert.equal(panel(),null);
+        assert.equal(opener.querySelector('.wk-btn__label').textContent,player.results);
+        assert.equal(opener.getAttribute('aria-label'),player.results);
+        await waitFor(()=>!window.Wikidebates.WK_READING.state._wkHistorySkipNextPop);
+        opener.click();
+        await waitFor(()=>panel()&&heading().textContent===player.summary);
+        assert.equal(panel().querySelector('#wk-reading-content').scrollTop,211,'Reopening the completed summary restores its scroll offset');
+        assert.equal(requests.length,2,'Opening the summary does not reread any argument');
+        assert.equal(reviewLink(),originalReview,'Reopening retains the rendered summary');
+        assert.equal(panel().querySelector('.wk-assessment-share'),originalPie);
+        assert.equal(pointFormats,formatted,'No summary reformatting on reopening');
+        // The shared page-lifetime fragment is reused even long after the
+        // server content changes; neither the text nor the choices are refreshed.
+        now+=3600000;rev=22;
         reviewLink().focus();
         reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
         await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
         assert.equal(btn(player.next),undefined);
         assert.equal(heading().textContent,'Fixture A');
+        assert.match(panel().textContent,/Content 21/);
+        assert.doesNotMatch(panel().textContent,/Content 22/);
+        assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
+        assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
+        assert.equal(progress().value,2);
+        assert.ok(D.getElementById('wk-reading-siblings').querySelector('.wk-reading-siblings__completed'));
+        assert.equal(requests.length,2,'Revisiting after an hour needs no HTML request');
         if(skin==='minerva'){
             assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
             assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
         }
+        assert.equal(originalReview.isConnected,false);
+        originalReview.click();
+        assert.equal(heading().textContent,'Fixture A','Detached summary controls cannot reopen an argument');
         btn(player.results).click();
         assert.equal(heading().textContent,player.summary);
+        assert.equal(reviewLink(),originalReview,'Unchanged review reattaches the existing summary');
+        assert.equal(panel().querySelector('.wk-assessment-share'),originalPie);
+        assert.equal(pointFormats,formatted);
+        // Reconfirming an identical answer also reuses the summary.
+        reviewLink().click();
+        await waitFor(()=>btn(player.important)&&!btn(player.important).disabled);
+        btn(player.important).click();
+        assert.equal(heading().textContent,player.summary);
+        assert.equal(reviewLink(),originalReview);
+        assert.equal(pointFormats,formatted);
         reviewLink().focus();
         reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));
         assert.equal(heading().textContent,player.summary,'Space activates on keyup, not keydown');
@@ -299,10 +371,22 @@ for(const skin of ['vector-2022','minerva']){
         await waitFor(()=>btn(player.unknown)&&!btn(player.unknown).disabled);
         btn(player.unknown).click();
         assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
+        assert.notEqual(reviewLink(),originalReview,'Changed answer invalidates the cached summary');
+        assert.ok(pointFormats>formatted);
+        assert.equal(originalReview.isConnected,false);
         assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,2);
         assert.ok(Array.from(panel().querySelectorAll('.wk-assessment-detail-row')).every(row=>!row.querySelector('.wk-assessment-point-marks')),'No empty point icon groups at zero');
+        // Unknown and unfounded both score zero, but are different choices.
+        const zeroReview=reviewLink(),zeroFormats=pointFormats;
+        zeroReview.click();
+        await waitFor(()=>btn(player.unfounded)&&!btn(player.unfounded).disabled);
+        btn(player.unfounded).click();
+        assert.equal(heading().textContent,player.summary);
+        assert.notEqual(reviewLink(),zeroReview,'Equal points must not conceal a changed appreciation');
+        assert.ok(pointFormats>zeroFormats);
+        assert.ok(reviewLink().closest('li').textContent.includes(player.unfounded));
         let confirmations=0;
         window.confirm=()=>{confirmations++;return false;};
         btn(player.reset).click();
@@ -314,11 +398,16 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(progress().value,0);
         assert.equal(btn(player.reset),undefined);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'false');
+        assert.equal(reviewLink(),undefined,'Reset discards the old summary');
+        assert.equal(requests.length,2,'Resetting choices keeps the argument cache');
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
         assert.equal(D.querySelectorAll('#wk-reading-mode').length,1);
         assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
         window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);
+        assert.equal(opener.getAttribute('aria-label'),m.resume,'The launcher returns to Resume after clearing the summary');
+        assert.equal(runtime.evaluations(),1,'One runtime per session despite reopening');
+        assert.equal(runtime.requests.length,1,'No ResourceLoader request on reopening the assessment');
     });
 }
 
@@ -352,7 +441,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
         hostedDetails:player.details,sideHeading:side=>catalog['wk-assessment-hosted-side'].replace('$1',side),pointCount:n=>n+' points'});
     const m={start:'Start',resume:'Resume',notice:'Private',unavailable:'Unavailable',prompt:'Prompt',title:'Private assessment',error:'Error'};
     const reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Erreur de chargement',retry:'Réessayer',cachemiss:'Cache miss',cacheunavailable:'Unavailable'});
-    const block=load('launch.js').attach(D.getElementById('root'),{origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fixture debate'},m,player,reader,window.mw);
+    installAssessmentRuntime(window,player,reader,m);
+    const block=load('launch.js').attach(D.getElementById('root'),{origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fixture debate'},m,window.mw);
     const opener=block.querySelector('button');opener.click();
     const panel=()=>D.getElementById('wk-reading-mode');
     const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
@@ -377,6 +467,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
     assert.equal(sidebar().querySelector('a'),null);
+    const proList=sidebar().querySelector('ul');
+    const proRows=Array.from(proList.children);
     const marks=()=>Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item')).filter(n=>n.querySelector('.wk-reading-siblings__completed')).map(n=>n.textContent);
     assert.deepEqual(marks(),[]);
     const history=window.history.length,historyState=JSON.stringify(window.history.state),url=window.location.href;
@@ -385,6 +477,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     choose('Fixture B').click();
     await waitFor(()=>panel().querySelector('.wk-reading-error'));
     assert.equal(heading(),'Fixture B');
+    assert.equal(sidebar().querySelector('ul'),proList);
+    assert.ok(proRows.every((row,i)=>proList.children[i]===row));
     assert.equal(sidebar().querySelector('[aria-current]').textContent,'Fixture B');
     if(skin==='minerva'){
         assert.equal(D.getElementById('wk-reading-left').inert,true);
@@ -409,6 +503,8 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
     assert.equal(panel().querySelector('.wk-assessment-progress').value,1);
     assert.deepEqual(marks(),['Fixture B'],'A completed zero-point evaluation is checked');
+    assert.equal(sidebar().querySelector('ul'),proList);
+    assert.ok(proRows.every((row,i)=>proList.children[i]===row));
     assert.equal(sidebar().querySelector('button[aria-label]').getAttribute('aria-label'),'Fixture B — '+player.completed);
     // Previous is actual navigation history: the jump back to A came from B.
     btn(player.previous).click();await ready('Fixture B');
@@ -422,6 +518,7 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
     assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
+    assert.notEqual(sidebar().querySelector('ul'),proList);
     assert.deepEqual(marks(),[]);
     choose('Fixture D').click();await ready('Fixture D');
     btn(player.unknown).click();await ready('Fixture C');
@@ -535,4 +632,93 @@ test('hosted historical result uses the original strict thresholds, neutral ties
     exercise(18,82,'81');exercise(82,18,'81');
     exercise(0,0,'zero');
     exercise(12,0,'oneSide',true);
+});
+
+
+test('shared assessment archives restore choices without consulting obsolete revision metadata',async t=>{
+    const env=await environment('<div id="host"></div>',{skin:'vector-2022'});
+    t.after(env.close);
+    const {window}=env,D=window.document,host=D.getElementById('host');
+    const data={schemaVersion:1,id:'fixture',type:'assessment',title:'Fixture',prompt:'Prompt',
+        arguments:[{id:'a',side:'pro',label:'Fixture A',page:'Fixture A'}]};
+    const m={founded:'Founded',unknown:'Unknown',important:'Important'};
+    let callbacks,ready;
+    const personal={attach(panel,definition,session){callbacks=session;return {};}};
+    const reader={display(target,page,parents,onReady){ready=onReady;}};
+    load('assessment.js').mount(host,data,m,reader,personal);
+    ready({pageid:1,revid:1});
+    callbacks.restore({rows:[{id:'a',foundation:'founded',importance:4}],revisions:[{id:'a',pageid:7,revid:2}]});
+    ready({pageid:9,revid:99});
+    assert.deepEqual(callbacks.snapshot(),{rows:[{id:'a',foundation:'founded',importance:4}],revisions:[]});
+    callbacks.restore(callbacks.snapshot());
+    ready({pageid:9,revid:100});
+    assert.deepEqual(callbacks.snapshot().rows,[{id:'a',foundation:'founded',importance:4}]);
+});
+
+
+test('prepared assessment definitions are immutable and reused without sharing caller-owned mutations',()=>{
+    const model=load('assessment-model.js');
+    const original={schemaVersion:1,id:'fixture',type:'assessment',title:'Fixture',prompt:'Prompt',
+        arguments:[{id:'a',side:'pro',label:'Fixture A',summary:'Content',justifications:['Reason'],objections:[]}]};
+    const prepared=model.prepareDefinition(original);
+    assert.notEqual(prepared,original);
+    assert.ok(Object.isFrozen(prepared.arguments[0].justifications));
+    assert.equal(model.prepareDefinition(prepared),prepared);
+    const session=model.session(prepared);
+    assert.equal(session.definition,prepared);
+    original.arguments[0].justifications.push('Other');
+    assert.deepEqual(session.definition.arguments[0].justifications,['Reason']);
+    assert.throws(()=>session.definition.arguments.push({}));
+    assert.equal(session.allComplete(),false);
+    session.setFoundation('a','unknown');
+    assert.equal(session.allComplete(),true);
+    assert.equal(session.progress(),1);
+    assert.equal(session.summary().totals.pro,0);
+});
+
+
+test('only the click loads the assessment engine and all its requested messages are declared',()=>{
+    const manifest=JSON.parse(fs.readFileSync(path.resolve(dir,'../../extension.json'),'utf8')).ResourceModules;
+    const launcher=manifest['ext.wikidebates.assessment.launch'],runtime=manifest['ext.wikidebates.assessment.runtime'];
+    const dependencyClosure=(name,seen=new Set())=>{
+        if(seen.has(name))return seen;
+        seen.add(name);
+        for(const dependency of manifest[name]?.dependencies||[])dependencyClosure(dependency,seen);
+        return seen;
+    };
+    const early=dependencyClosure('ext.wikidebates.assessment.launch');
+    for(const name of ['ext.wikidebates.assessment.runtime','ext.wikidebates.assessment.model','ext.wikidebates.assessment.player'])assert.ok(!early.has(name));
+    const messageCalls=[];
+    const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/en.json'),'utf8'));
+    const fakeMw={message(key){messageCalls.push(key);assert.ok(runtime.messages.includes(key),'Missing runtime message: '+key);return {text:()=>catalog[key]};},util:{getUrl:()=>'/wiki/Advice'}};
+    const engine=load('runtime.js').create(fakeMw,{});
+    engine.player.banner('pro',1,2);
+    engine.player.sideHeading('pro');
+    engine.player.pointCount(4);
+    for(const key of ['analysis','analysis-51','analysis-61','analysis-71','analysis-81','analysis-91','analysis-tie','detail-foundation','detail-importance','detail-unknown','result','zero'])engine.player.history(key);
+    assert.deepEqual([...new Set(messageCalls)].sort(),runtime.messages);
+    assert.equal(typeof engine.mount,'function');
+});
+
+
+test('native assessment reads skip detached and superseded requests before dispatch',async t=>{
+    const env=await environment('<div data-wk-reading-activity><div id="obsolete"></div><div id="current"></div></div>');
+    t.after(env.close);
+    const {window,run}=env,D=window.document;
+    run('modules/common/parse.js');
+    run('modules/reading/core.js');
+    const WK=window.Wikidebates,requests=[],rendered=[],ready=[];
+    WK.wkReadingLoadActivityFragment=page=>{requests.push(page);return Promise.resolve({title:page,html:'<h2 id="Summary">Fixture</h2>'});};
+    WK.wkReadingRenderActivityFragment=(target,result)=>{rendered.push(result.title);return true;};
+    const reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Error',retry:'Retry'});
+    const obsolete=D.getElementById('obsolete'),current=D.getElementById('current');
+    reader.display(obsolete,'Detached',[],()=>ready.push('Detached'));
+    obsolete.remove();
+    reader.display(current,'Superseded',[],()=>ready.push('Superseded'));
+    reader.display(current,'Current',[],()=>ready.push('Current'));
+    await waitFor(()=>ready.length===1);
+    assert.deepEqual(requests,['Current']);
+    assert.deepEqual(rendered,['Current']);
+    assert.deepEqual(ready,['Current']);
+    assert.equal(current.hasAttribute('aria-busy'),false);
 });
