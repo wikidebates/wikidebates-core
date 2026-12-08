@@ -623,5 +623,20 @@
 	"wk-assessment-hosted-history-detail-foundation": "you consider this argument '''$1'''",
 	"wk-assessment-hosted-history-detail-unknown": "you have '''no opinion''' on this argument",
 	"wk-assessment-hosted-history-detail-importance": " and '''$1'''.",
-	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable."
+	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable.",
+	"wk-summary-net-field-modify": "Modified $1",
+	"wk-summary-net-keywords-add-many": "Added keywords: $1",
+	"wk-summary-net-keywords-remove-many": "Removed keywords: $1",
+	"wk-summary-net-section-add": "Added section “$1”",
+	"wk-summary-net-section-remove": "Removed section “$1”",
+	"wk-summary-net-banner-add": "Added banner “$1”",
+	"wk-summary-net-banner-remove": "Removed banner “$1”",
+	"wk-summary-net-argument-modify": "Modified argument “$1”",
+	"wk-summary-net-arguments-add-many": "Added arguments: $1",
+	"wk-summary-net-arguments-remove-many": "Removed arguments: $1",
+	"wk-summary-net-subsection-modify": "Modified subsection “$1”",
+	"wk-summary-net-quote-modify": "Modified a quote",
+	"wk-summary-net-reference-remove": "Removed reference “$1”",
+	"wk-summary-net-reference-modify": "Modified reference “$1”",
+	"wk-summary-net-interlanguage-modify": "Modified link to “$1”"
 }
