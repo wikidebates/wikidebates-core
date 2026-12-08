@@ -72,7 +72,7 @@
 					"name": "Exact candidate PageForms fork",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
-						"ref": "795af728ba61a1dbd6988d4781c21a8bcafd13dd",
+						"ref": "3a054e94f1c3d89c2deb929c91173107bf3a42d9",
 						"path": ".summary-lab/farm",
 						"sparse-checkout": "extensions/PageFormsWikidebates",
 						"persist-credentials": false
@@ -109,7 +109,7 @@
 				},
 				{
 					"name": "Install disposable dependencies",
-					"run": "test \"$(git -C .summary-lab/farm rev-parse HEAD)\" = '795af728ba61a1dbd6988d4781c21a8bcafd13dd'\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "test \"$(git -C .summary-lab/farm rev-parse HEAD)\" = '3a054e94f1c3d89c2deb929c91173107bf3a42d9'\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
 					"name": "Test rule mapping and real bilingual FormEdit publication",

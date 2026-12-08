@@ -47,7 +47,7 @@ foreach ( [ 'fr', 'en' ] as $wiki ) {
 			$expected[$id] = $definition;
 			$checks++;
 		}
-		foreach ( [ 'fr', 'en', 'fr-ca', 'en-gb' ] as $user ) {
+		foreach ( [ 'fr', 'en', 'fr-ca', 'fr-fr', 'en-gb', 'de' ] as $user ) {
 			$config = EditSummaryRules::build( $form, $wiki, $user );
 			verify( is_array( $config ), "Missing configuration: $wiki/$form/$user" );
 			verify( array_column( $config['rules'], 'id' ) === array_keys( $expected ),
@@ -69,6 +69,10 @@ foreach ( [ 'fr', 'en' ] as $wiki ) {
 verify( $counts === [ 'fr' => 31, 'en' => 29 ], 'Unexpected audited form coverage' );
 verify( EditSummaryRules::build( 'New argument', 'en', 'fr' ) === null, 'Creation forms are not part of this migration' );
 verify( EditSummaryRules::build( 'Recherche avancée', 'fr', 'fr' ) === null, 'Query form must not generate summaries' );
+foreach ( [ 'Liste de débats', 'Texte libre', 'Page d\'utilisateur', 'Nouveau débat', 'Nouvel argument' ] as $form ) {
+	verify( EditSummaryRules::build( $form, 'fr', 'fr' ) === null, "Manual-only or creation form: $form" );
+}
+verify( EditSummaryRules::build( 'New debate', 'en', 'en' ) === null, 'Creation form must not generate an editorial summary' );
 verify( EditSummaryRules::build( 'Argument', 'en', 'fr' )['rules'][0]['selector'] ===
 	'[name="Argument[established-name]"], [name^="Argument[established-name]["]', 'Exact English technical name with French UI' );
 echo json_encode( [ 'profiles' => $counts, 'audited_rule_bindings' => $checks, 'status' => 'pass' ], JSON_THROW_ON_ERROR ) . PHP_EOL;
