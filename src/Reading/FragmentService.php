@@ -8,12 +8,34 @@ use MediaWiki\Context\IContextSource;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Request\DerivativeRequest;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 
 class FragmentService {
+	/** Only the synchronous internal saved-page ApiParse may supply a proof. */
+	private static bool $collectGraphProof = false;
+
+	public static function collectingGraphProof(): bool {
+		return self::$collectGraphProof;
+	}
+
+	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity): bool {
+		if (!$entry) { return false; }
+		$stamp = $entry['metadata']['_graph_cache'] ?? null;
+		return $reviewed ? GraphRenderCache::admits($stamp, $title, (int)$identity['pageid'],
+			(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON) : $stamp === null;
+	}
+
+	private static function cachedResult(array $entry): array {
+		$metadata = $entry['metadata'];
+		unset($metadata['_graph_cache']);
+		return $metadata + ['html' => $entry['body'], 'source' => 'fragment-cache'];
+	}
+
 	public static function store(): FragmentStore {
 		return self::openStore(true);
 	}
@@ -72,7 +94,10 @@ class FragmentService {
 		$request = $context->getRequest();
 		// Same-origin mw.Api AJAX requests may include X-Requested-With; that header
 		// does not indicate personalization. Keep the cookie/session/rights guards.
-		$eligible = !GraphNavigationCache::protectsTitle( $title ) && $config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
+		$reviewed = GraphRenderCache::enabled();
+		$graphContract = $reviewed ? GraphReadReview::configuredContract($services->getContentLanguage()->getCode()) : null;
+		$eligible = (!GraphNavigationCache::protectsTitle($title) || ($reviewed && $graphContract !== null && !$capturing)) &&
+			$config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
 			!$request->getSession()->isPersistent() && !$request->getHeader('Cookie') &&
 			!$request->getHeader('Authorization') && !$request->getHeader('Range') && empty($_SERVER['REMOTE_USER']) &&
 			empty($_SERVER['PHP_AUTH_USER']) &&
@@ -91,6 +116,11 @@ class FragmentService {
 		$identity = ['pageid' => $page->getId(), 'revision' => $page->getLatest(), 'touched' => $page->getTouched(),
 			'epoch' => $config->get('WikidebatesReadingCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'), 'format' => 5,
 			'sourceEpoch' => class_exists(\MediaWiki\Extension\MinervaFileCache\Hooks::class) ? $config->get('MinervaFileCacheEpoch') : null];
+		if ($reviewed) {
+			// Old fragments are never replayed under the new review and
+			// reviewed fragments cannot be replayed after disabling it.
+			$identity['graphContract'] = $graphContract;
+		}
 		$server = parse_url($config->get('Server'));
 		$host = $request->getHeader('Host') ?: (($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : ''));
 		$variant = json_encode([$context->getLanguage()->getCode(),
@@ -103,19 +133,19 @@ class FragmentService {
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
 					$prepared['pageid'] !== (int)$identity['pageid'] ||
 					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
-				if ($snapshot['entry']) {
+				if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity)) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
-					return $snapshot['entry']['metadata'] + ['html' => $snapshot['entry']['body'], 'source' => 'fragment-cache'];
+					return self::cachedResult($snapshot['entry']);
 				}
 				$fill = $store->startFill($title->getPrefixedDBkey());
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
-					if ($snapshot['entry']) {
+					if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity)) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
-						return $snapshot['entry']['metadata'] + ['html' => $snapshot['entry']['body'], 'source' => 'fragment-cache'];
+						return self::cachedResult($snapshot['entry']);
 					}
 				} elseif (ReadingHooks::$warming) {
 					if ($preparation !== null) { $preparation = ['status' => 'busy', 'source' => null]; }
@@ -137,7 +167,7 @@ class FragmentService {
 				unset($result['rawHtml'], $result['_generation'], $result['_touched']);
 				if ($result['html'] === '') { return []; }
 			} else {
-				$result = $eligible ? FileSources::read($context, $title, $page) : null;
+				$result = $eligible && !$reviewed ? FileSources::read($context, $title, $page) : null;
 			}
 			// The cron must not parse an extra page solely to build a fragment.
 			// Real API reads keep the direct parser fallback (default true).
@@ -147,7 +177,12 @@ class FragmentService {
 				}
 				return ['source' => 'deferred-no-html'];
 			}
-			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin);
+			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
+				true, $eligible && $reviewed);
+			if ($reviewed && !GraphRenderCache::admits($result['_graph_cache'] ?? null, $title, (int)$identity['pageid'],
+				(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON)) {
+				$result['_expires'] = 0;
+			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
 				try {
@@ -161,24 +196,36 @@ class FragmentService {
 					'source' => $result['source'] ?? null
 				];
 			}
+			unset($result['_graph_cache']);
 			return $result;
 		} finally { if (is_resource($fill)) { fclose($fill); } }
 	}
 
 	/** Cold fallback: preserve ApiParse transforms without consulting SMW's ParserCache validator. */
-	private static function render(IContextSource $context, string $page, string $skin, bool $forceFresh = true): array {
+	private static function render(IContextSource $context, string $page, string $skin, bool $forceFresh = true,
+		bool $collectGraphProof = false): array {
 		$derived = new DerivativeContext($context);
 		$derived->setRequest(new DerivativeRequest($context->getRequest(), ['action' => 'parse', 'page' => $page,
 			'prop' => 'text|revid', 'usearticle' => 1, 'redirects' => 1, 'useskin' => $skin,
 			'uselang' => $context->getLanguage()->getCode(), 'formatversion' => 2]));
 		$expires = 0;
 		$outputPage = null;
+		$graphProof = null;
+		$graphSeen = false;
+		$graphAmbiguous = false;
 		$expectedRevision = Title::newFromText($page)->getLatestRevID();
 		$scope = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserOutputPostCacheTransform',
-			static function ($output, &$text, &$options) use (&$expires, $expectedRevision) {
+			static function ($output, &$text, &$options) use (&$expires, $expectedRevision,
+				$collectGraphProof, &$graphProof, &$graphSeen, &$graphAmbiguous) {
 				if ($output->getCacheRevisionId() !== $expectedRevision) { return; }
 				$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
 				if (!$output->isCacheable()) { $expires = 0; }
+				if ($collectGraphProof) {
+					$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+					$graphAmbiguous = $graphAmbiguous || ($graphSeen && $stamp !== $graphProof);
+					$graphProof = $stamp;
+					$graphSeen = true;
+				}
 			});
 		$outputScope = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ApiParseMakeOutputPage',
 			static function ($module, $output) use (&$outputPage) { $outputPage = $output; });
@@ -198,11 +245,17 @@ class FragmentService {
 		$mainContext = RequestContext::getMain();
 		$originalRequest = $mainContext->getRequest();
 		$mainContext->setRequest($derived->getRequest());
+		$oldCollect = self::$collectGraphProof;
+		self::$collectGraphProof = $collectGraphProof;
 		try {
 			$api = new ApiMain($derived, false, true);
 			$api->execute();
 			$data = $api->getResult()->getResultData(['parse'], ['Strip' => 'all']);
-		} finally { $mainContext->setRequest($originalRequest); $scope = null; $outputScope = null; $parseScope = null; }
+		} finally {
+			self::$collectGraphProof = $oldCollect;
+			$mainContext->setRequest($originalRequest);
+			$scope = null; $outputScope = null; $parseScope = null;
+		}
 		$html = $data['text'] ?? '';
 		if (is_array($html)) { $html = $html['*'] ?? ''; }
 		$fragment = $context->getUser()->isRegistered() ? FragmentExtractor::extract($html) : FragmentExtractor::canonical($html);
@@ -211,8 +264,12 @@ class FragmentService {
 			if (!$outputPage->couldBePublicCached()) { $expires = 0; }
 		}
 		if (preg_match('/<[^>]+\bnonce\s*=/i', $fragment)) { $expires = 0; }
-		return ['html' => $fragment, 'title' => $data['title'] ?? $page, 'pageid' => (int)($data['pageid'] ?? 0),
+		$result = ['html' => $fragment, 'title' => $data['title'] ?? $page, 'pageid' => (int)($data['pageid'] ?? 0),
 			'revid' => (int)($data['revid'] ?? 0), 'source' => 'parser', '_expires' => $expires];
+		if ($collectGraphProof && $graphSeen && !$graphAmbiguous) {
+			$result['_graph_cache'] = $graphProof;
+		}
+		return $result;
 	}
 
 	/** Called only after the complete anonymous response passed public-cache checks. */

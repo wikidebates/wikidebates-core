@@ -4,6 +4,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 
 class ReadingHooks {
 	public static bool $warming = false;
@@ -14,7 +15,12 @@ class ReadingHooks {
 	/** Reuse the ParserOutput already supplied to this OutputPage; never fetch it a second time. */
 	public static function onOutputPageParserOutput($out, $parserOutput): void {
 		if ( GraphNavigationCache::protectsTitle( $out->getTitle() ) ) {
-			$out->disableClientCache();
+			// Only the internal fragment capture keeps the original
+			// OutputPage eligibility signal. ApiMain still sends private
+			// zero-age responses; never clear another extension's veto.
+			if ( !GraphRenderCache::enabled() || !FragmentService::collectingGraphProof() ) {
+				$out->disableClientCache();
+			}
 			$out->lowerCdnMaxage( 0 );
 		}
 		self::$parserOutputs ??= new \WeakMap();
