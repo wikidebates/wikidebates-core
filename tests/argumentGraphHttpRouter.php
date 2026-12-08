@@ -17,11 +17,30 @@ if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
 }
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
-if ( $path !== '/index.php' ) { http_response_code( 404 ); return; }
+if ( !in_array( $path, [ '/index.php', '/api.php' ], true ) ) { http_response_code( 404 ); return; }
 define( 'MW_INSTALL_PATH', $cfg['install'] );
 define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
-$_SERVER['SCRIPT_NAME'] = '/index.php';
-$_SERVER['PHP_SELF'] = '/index.php';
+$_SERVER['SCRIPT_NAME'] = $path;
+$_SERVER['PHP_SELF'] = $path;
+if ( $path === '/api.php' ) {
+	// Disposable server only. Measure before MW bootstrap through the first
+	// shutdown callback, separately from client HTTP wall time. Do not retain
+	// request URLs, response text, SQL, or timings from production.
+	$started = hrtime( true );
+	$usage = static function (): int {
+		$r = getrusage();
+		return 1000000 * ( $r['ru_utime.tv_sec'] + $r['ru_stime.tv_sec'] ) +
+			$r['ru_utime.tv_usec'] + $r['ru_stime.tv_usec'];
+	};
+	$cpu = $usage();
+	register_shutdown_function( static function () use ( $state, $started, $usage, $cpu ) {
+		file_put_contents( $state . '/api-resources.json', json_encode( [
+			'wall_ms' => ( hrtime( true ) - $started ) / 1e6,
+			'cpu_us' => $usage() - $cpu,
+			'peak_bytes' => memory_get_peak_usage( true ),
+		], JSON_THROW_ON_ERROR ) );
+	} );
+}
 
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
@@ -121,4 +140,4 @@ function wdGraphHttpSettings( $settings ): void {
 	wfLoadExtension( 'MinervaFileCache' );
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__ ) . '/extension.json' );
 }
-require $cfg['install'] . '/index.php';
+require $cfg['install'] . $path;

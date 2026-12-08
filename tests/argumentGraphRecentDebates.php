@@ -477,9 +477,15 @@ try {
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
 		$httpLab->assertLocal( $b, true );
+		$httpLab->benchmarkReadingApi( $b );
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$apiReading = $httpLab->readApi( $b, $skin, 'fragment-cache', 'prepared-html' );
+			same( $preparedReading['html'], $apiReading['html'],
+				'Real API reuses the background-prepared fragment on both skins' );
+		}
 		foreach ( [ 'body', 'reason', 'expiry' ] as $corruption ) {
 			$httpLab->corruptReading( $b, $corruption );
 			$repaired = $httpLab->assertReading( $b, 'created', 'vector-file' );
