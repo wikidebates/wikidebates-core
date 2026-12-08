@@ -31,9 +31,17 @@ class FragmentService {
 			(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON) : $stamp === null;
 	}
 
+	/** PageForms owns #pfinfo and its renderer; keep old installs optional. */
+	private static function enhancePageFormsHelp(string $html): string {
+		if (str_contains($html, 'data-pf-info-pending') && class_exists(\PFNativeInfo::class)) {
+			return \PFNativeInfo::enhance($html);
+		}
+		return $html;
+	}
+
 	private static function cachedResult(array $entry): array {
 		$metadata = $entry['metadata'];
-		$html = $entry['body'];
+		$html = self::enhancePageFormsHelp($entry['body']);
 		if (($metadata['_static_tooltips'] ?? null) !== 1) {
 			// Old cache files remain valid and need no purge.
 			$html = StaticTooltipMarkup::enhance($html);
@@ -192,7 +200,7 @@ class FragmentService {
 				$result['_expires'] = 0;
 			}
 			if (isset($result['html']) && is_string($result['html'])) {
-				$result['html'] = StaticTooltipMarkup::enhance($result['html']);
+				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
 			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
