@@ -233,6 +233,9 @@ final class NativeHeaderControls {
 		if (is_array($controls)) {
 			$data = self::place($data, $controls, $skin, $registered);
 		}
+		if ($skin === 'vector' || $skin === 'vector-2022') {
+			return is_array($controls) && $controls !== [] ? self::markComplete($data) : $data;
+		}
 		if ($skin !== 'minerva' || empty($data['wk-native-menu-stage']) || !$registered ||
 			!$out->isArticle() || $out->getContext()->getActionName() !== 'view' ||
 			$out->getRequest()->getRawVal('diff') ||
@@ -250,7 +253,16 @@ final class NativeHeaderControls {
 		// Native PageForms title/alias generation, not a French substring
 		// replacement. No form existence query or content read.
 		$url = SpecialPage::getTitleFor('FormEdit', $form . '/' . $title->getPrefixedDBkey())->getLocalURL();
-		return self::placeMinervaEdit($data, $url, $kind !== 'user');
+		$data = self::placeMinervaEdit($data, $url, $kind !== 'user');
+		foreach ($data['data-minerva-page-actions']['toolbar'] ?? [] as $item) {
+			foreach ($item['components'] ?? [] as $component) {
+				$attrs = array_column($component['array-attributes'] ?? [], 'value', 'key');
+				if (($attrs['id'] ?? '') === 'wk-ca-form-edit') {
+					return self::markComplete($data);
+				}
+			}
+		}
+		return $data;
 	}
 
 	/** @internal Pure placement in the final, already generated template fields. */
@@ -323,6 +335,27 @@ final class NativeHeaderControls {
 		if ($remove !== []) { $data['html-body-content'] = strtr($body, $remove); }
 		return $data;
 	}
+	/**
+	 * Explicit final-output signal. Old full-page caches and partially
+	 * placed pages never get this attribute, so their existing client
+	 * fallback still loads. Do not infer completion from page metadata.
+	 * @internal
+	 */
+	public static function markComplete(array $data): array {
+		$body = $data['html-body-content'] ?? null;
+		$heading = $data['html-title-heading'] ?? null;
+		if (!is_string($body) || !is_string($heading) ||
+			str_contains($heading, 'data-wk-native-header-ready')) { return $data; }
+		foreach (self::IDS as $id => $_) {
+			if (str_contains($body, $id)) { return $data; }
+		}
+		$data['html-title-heading'] = preg_replace(
+			'/^<h1\b(?=[^>]*\bid="firstHeading")/',
+			'<h1 data-wk-native-header-ready="1"', $heading, 1
+		) ?? $heading;
+		return $data;
+	}
+
 	/** Full form names checked against the FR/EN technical form schema fixture. */
 	public static function fullEditForm(string $kind, string $language): ?string {
 		return match ($kind) {

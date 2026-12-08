@@ -172,3 +172,19 @@ test( 'retired assessment auto-ID script is absent from every ResourceLoader dep
 		assert.ok( !( module.scripts || [] ).includes( 'features/autoId.js' ) );
 	}
 } );
+
+
+for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+	test( skin + ': native-complete page avoids the legacy header module', async ( t ) => {
+		const boot = skin === 'minerva' ? 'minerva' : 'vector';
+		const { window, run, loads, close } = await environment(
+			'<h1 id="firstHeading" data-wk-native-header-ready="1">Title</h1>', { skin }
+		);
+		t.after( close );
+		run( 'modules/boot/' + boot + '.js' );
+		window.mw.hook( 'wikipage.ready' ).fire();
+		window.mw.hook( 'wikipage.content' ).fire( window.document.body );
+		await tick();
+		assert.ok( !loads.includes( 'ext.wikidebates.' + boot + '.headerButtons' ) );
+	} );
+}

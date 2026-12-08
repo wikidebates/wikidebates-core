@@ -32,3 +32,10 @@ section=0 or intercept the real PageForms navigation. The old overflow
 wikicode action keeps its destination; only its icon changes.
 The legacy JS recognizes native full edit and does not wait for the old
 pencil. No new parser/save hooks, SQL lookup or cache policy.
+
+Fully placed output receives a final H1 data-wk-native-header-ready marker.
+Only those pages skip loading the legacy headerButtons ResourceLoader module.
+Older full-page files, missing destinations and partially migrated pages
+retain the old JS; no forced invalidation. The Minerva readiness marker
+also requires an actual native full-form toolbar entry. The marker is
+request-local template data, never persisted in ParserOutput or wikitext.

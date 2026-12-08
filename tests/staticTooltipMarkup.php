@@ -183,3 +183,15 @@ same('wikicode', $actionMenu['overflowMenu']['items'][0]['components'][0]['data-
 same($actionData['data-minerva-page-actions']['overflowMenu']['items'][0]['components'][0]['array-attributes'],
 	$actionMenu['overflowMenu']['items'][0]['components'][0]['array-attributes'], 'Wikicode destination unchanged');
 echo "OK: native language menu slots and independent full-form action, permission and fallback contract\n";
+
+
+$complete = ['html-title-heading' => '<h1 id="firstHeading">Title</h1>',
+	'html-body-content' => '<p>Ordinary article body</p>'];
+$ready = NativeHeaderControls::markComplete($complete);
+check(str_contains($ready['html-title-heading'], 'data-wk-native-header-ready="1"'), 'Explicit final native completion marker');
+same($complete['html-body-content'], $ready['html-body-content'], 'Never alter article content for the marker');
+same($ready, NativeHeaderControls::markComplete($ready), 'Completion marker is idempotent');
+$incomplete = $complete;
+$incomplete['html-body-content'] .= '<span id="bouton-modifier-categories"></span>';
+same($incomplete, NativeHeaderControls::markComplete($incomplete), 'Unplaced marker preserves legacy startup');
+echo "OK: explicit final native readiness, old cached and partial pages keep JS fallback\n";
