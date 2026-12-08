@@ -1,0 +1,1771 @@
+{
+	"version": 2,
+	"profiles": [
+		{
+			"forms": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"rules": [
+				"established",
+				"dedicated",
+				"argument-summary",
+				"argument-keywords",
+				"argument-sections",
+				"argument-warnings-title",
+				"argument-warnings-argument",
+				"argument-warnings-summary",
+				"argument-warnings-references",
+				"argument-warnings-justifications",
+				"argument-warnings-objections",
+				"justifications",
+				"objections",
+				"quotes",
+				"argument-bibliography",
+				"argument-webliography",
+				"argument-videography",
+				"interlanguage",
+				"interlanguage-legacy"
+			]
+		},
+		{
+			"forms": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"rules": [
+				"topic",
+				"developed",
+				"progress",
+				"debate-keywords",
+				"debate-sections",
+				"debate-warnings-title",
+				"debate-warnings-debate",
+				"debate-warnings-bibliography",
+				"debate-warnings-webliography",
+				"debate-warnings-videography",
+				"pro",
+				"con",
+				"introduction",
+				"wikipedia",
+				"related",
+				"bibliography-pro",
+				"bibliography-con",
+				"bibliography-neutral",
+				"webliography-pro",
+				"webliography-con",
+				"webliography-neutral",
+				"videography-pro",
+				"videography-con",
+				"videography-neutral",
+				"interlanguage",
+				"interlanguage-legacy"
+			]
+		},
+		{
+			"forms": {
+				"fr": "Résumé",
+				"en": "Summary"
+			},
+			"rules": [
+				"argument-summary",
+				"argument-warnings-summary"
+			],
+			"section": {
+				"fr": "Résumé",
+				"en": "Summary"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Débat dédié",
+				"en": "Dedicated debate"
+			},
+			"rules": [
+				"dedicated",
+				"argument-summary"
+			],
+			"section": {
+				"fr": "Débat dédié",
+				"en": "Dedicated debate"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Sujet de débat",
+				"en": "Debate topic"
+			},
+			"rules": [
+				"topic",
+				"developed"
+			],
+			"section": {
+				"fr": "Sujet du débat",
+				"en": "Debate subject"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Arguments pour",
+				"en": "Pro arguments"
+			},
+			"rules": [
+				"pro"
+			],
+			"section": {
+				"fr": "Arguments pour",
+				"en": "Pro arguments"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Arguments contre",
+				"en": "Con arguments"
+			},
+			"rules": [
+				"con"
+			],
+			"section": {
+				"fr": "Arguments contre",
+				"en": "Con arguments"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Justifications",
+				"en": "Justifications"
+			},
+			"rules": [
+				"justifications",
+				"argument-warnings-justifications"
+			],
+			"section": {
+				"fr": "Justifications",
+				"en": "Justifications"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Objections",
+				"en": "Objections"
+			},
+			"rules": [
+				"objections",
+				"argument-warnings-objections"
+			],
+			"section": {
+				"fr": "Objections",
+				"en": "Objections"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Pour comprendre le débat",
+				"en": "To understand the debate"
+			},
+			"rules": [
+				"introduction"
+			],
+			"section": {
+				"fr": "Pour comprendre le débat",
+				"en": "To understand the debate"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Voir aussi sur Wikipédia",
+				"en": "See also on Wikipedia"
+			},
+			"rules": [
+				"wikipedia"
+			],
+			"section": {
+				"fr": "Voir aussi sur Wikipédia",
+				"en": "See also on Wikipedia"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Débats connexes",
+				"en": "Related debates"
+			},
+			"rules": [
+				"related"
+			],
+			"section": {
+				"fr": "Débats connexes",
+				"en": "Related debates"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Citations",
+				"en": "Quotes"
+			},
+			"rules": [
+				"quotes"
+			],
+			"section": {
+				"fr": "Citations",
+				"en": "Quotes"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Références",
+				"en": "References"
+			},
+			"rules": [
+				"argument-bibliography",
+				"argument-webliography",
+				"argument-videography",
+				"argument-warnings-references"
+			],
+			"section": {
+				"fr": "Références",
+				"en": "References"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Bandeaux d'argument",
+				"en": "Argument banners"
+			},
+			"rules": [
+				"argument-warnings-title",
+				"argument-warnings-argument",
+				"argument-warnings-summary",
+				"argument-warnings-references",
+				"argument-warnings-justifications",
+				"argument-warnings-objections"
+			],
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Bandeaux de débat",
+				"en": "Debate banners"
+			},
+			"rules": [
+				"progress",
+				"debate-warnings-title",
+				"debate-warnings-debate",
+				"debate-warnings-bibliography",
+				"debate-warnings-webliography",
+				"debate-warnings-videography"
+			],
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Rubriques d'argument",
+				"en": "Argument sections"
+			},
+			"rules": [
+				"argument-sections"
+			],
+			"section": {
+				"fr": "Rubriques générales",
+				"en": "General sections"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Rubriques de débat",
+				"en": "Debate sections"
+			},
+			"rules": [
+				"debate-sections"
+			],
+			"section": {
+				"fr": "Rubriques générales",
+				"en": "General sections"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Mots-clés d'argument",
+				"en": "Argument keywords"
+			},
+			"rules": [
+				"argument-keywords"
+			],
+			"section": {
+				"fr": "Mots-clés",
+				"en": "Keywords"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Mots-clés de débat",
+				"en": "Debate keywords"
+			},
+			"rules": [
+				"debate-keywords"
+			],
+			"section": {
+				"fr": "Mots-clés",
+				"en": "Keywords"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Interlangue d'argument",
+				"en": null
+			},
+			"rules": [
+				"interlanguage",
+				"interlanguage-legacy"
+			],
+			"section": {
+				"fr": "Liens interlangue",
+				"en": "Interlanguage links"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Interlangue de débat",
+				"en": null
+			},
+			"rules": [
+				"interlanguage",
+				"interlanguage-legacy"
+			],
+			"section": {
+				"fr": "Liens interlangue",
+				"en": "Interlanguage links"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Bibliographie pour",
+				"en": "Pro bibliography"
+			},
+			"rules": [
+				"bibliography-pro",
+				"debate-warnings-bibliography"
+			],
+			"section": {
+				"fr": "Bibliographie pour",
+				"en": "Bibliography (pro)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Bibliographie contre",
+				"en": "Con bibliography"
+			},
+			"rules": [
+				"bibliography-con",
+				"debate-warnings-bibliography"
+			],
+			"section": {
+				"fr": "Bibliographie contre",
+				"en": "Bibliography (con)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Bibliographie ni pour ni contre",
+				"en": "Bibliography"
+			},
+			"rules": [
+				"bibliography-neutral",
+				"debate-warnings-bibliography"
+			],
+			"section": {
+				"fr": "Bibliographie ni pour ni contre",
+				"en": "Bibliography"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Sitographie pour",
+				"en": "Pro webliography"
+			},
+			"rules": [
+				"webliography-pro",
+				"debate-warnings-webliography"
+			],
+			"section": {
+				"fr": "Sitographie pour",
+				"en": "Webliography (pro)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Sitographie contre",
+				"en": "Con webliography"
+			},
+			"rules": [
+				"webliography-con",
+				"debate-warnings-webliography"
+			],
+			"section": {
+				"fr": "Sitographie contre",
+				"en": "Webliography (con)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Sitographie ni pour ni contre",
+				"en": "Webliography"
+			},
+			"rules": [
+				"webliography-neutral",
+				"debate-warnings-webliography"
+			],
+			"section": {
+				"fr": "Sitographie ni pour ni contre",
+				"en": "Webliography"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Vidéographie pour",
+				"en": "Pro videography"
+			},
+			"rules": [
+				"videography-pro",
+				"debate-warnings-videography"
+			],
+			"section": {
+				"fr": "Vidéographie pour",
+				"en": "Videography (pro)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Vidéographie contre",
+				"en": "Con videography"
+			},
+			"rules": [
+				"videography-con",
+				"debate-warnings-videography"
+			],
+			"section": {
+				"fr": "Vidéographie contre",
+				"en": "Videography (con)"
+			}
+		},
+		{
+			"forms": {
+				"fr": "Vidéographie ni pour ni contre",
+				"en": "Videography"
+			},
+			"rules": [
+				"videography-neutral",
+				"debate-warnings-videography"
+			],
+			"section": {
+				"fr": "Vidéographie ni pour ni contre",
+				"en": "Videography"
+			}
+		}
+	],
+	"rules": {
+		"established": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "nom-consacré",
+				"en": "established-name"
+			},
+			"section": {
+				"fr": "Nom consacré",
+				"en": "Established name"
+			},
+			"label": {
+				"fr": "le nom consacré",
+				"en": "the established name"
+			},
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-established-name-add",
+				"remove": "wk-summary-established-name-delete",
+				"modify": "wk-summary-established-name-modify"
+			}
+		},
+		"dedicated": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "débat-dédié",
+				"en": "dedicated-debate"
+			},
+			"section": {
+				"fr": "Débat dédié",
+				"en": "Dedicated debate"
+			},
+			"label": {
+				"fr": "le débat dédié",
+				"en": "the dedicated debate"
+			},
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-dedicated-debate-add",
+				"remove": "wk-summary-dedicated-debate-delete",
+				"modify": "wk-summary-dedicated-debate-modify"
+			}
+		},
+		"argument-summary": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "résumé",
+				"en": "summary"
+			},
+			"section": {
+				"fr": "Résumé",
+				"en": "Summary"
+			},
+			"label": {
+				"fr": "le résumé de l’argument",
+				"en": "the argument summary"
+			},
+			"messages": {
+				"add": "wk-summary-net-field-modify",
+				"remove": "wk-summary-net-field-modify",
+				"modify": "wk-summary-net-field-modify"
+			}
+		},
+		"topic": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "sujet",
+				"en": "topic"
+			},
+			"section": {
+				"fr": "Sujet du débat",
+				"en": "Debate subject"
+			},
+			"label": {
+				"fr": "le sujet du débat",
+				"en": "the debate topic"
+			},
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-subject-add",
+				"remove": "wk-summary-subject-delete",
+				"modify": "wk-summary-subject-mod"
+			}
+		},
+		"developed": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "sujet-développé",
+				"en": "expanded-topic"
+			},
+			"section": {
+				"fr": "Sujet développé",
+				"en": "Developed subject"
+			},
+			"label": {
+				"fr": "le sujet développé",
+				"en": "the developed topic"
+			},
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-developed-subject-add",
+				"remove": "wk-summary-developed-subject-delete",
+				"modify": "wk-summary-developed-subject-modify"
+			}
+		},
+		"progress": {
+			"kind": "scalar",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avancement",
+				"en": "progress"
+			},
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			},
+			"label": {
+				"fr": "le niveau d’avancement",
+				"en": "the progress level"
+			},
+			"showValues": true,
+			"messages": {
+				"modify": "wk-summary-progress-change",
+				"add": "wk-summary-progress-change"
+			}
+		},
+		"argument-keywords": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "mots-clés",
+				"en": "keywords"
+			},
+			"section": {
+				"fr": "Mots-clés",
+				"en": "Keywords"
+			},
+			"label": {
+				"fr": "les mots-clés",
+				"en": "keywords"
+			},
+			"ordered": false,
+			"showValues": true,
+			"replaceSingle": true,
+			"useOptionLabels": true,
+			"messages": {
+				"add": "wk-summary-add-generic",
+				"remove": "wk-summary-keyword-remove",
+				"addMany": "wk-summary-net-keywords-add-many",
+				"removeMany": "wk-summary-net-keywords-remove-many"
+			}
+		},
+		"argument-sections": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "rubriques",
+				"en": "sections"
+			},
+			"section": {
+				"fr": "Rubriques générales",
+				"en": "General sections"
+			},
+			"label": {
+				"fr": "les rubriques",
+				"en": "sections"
+			},
+			"ordered": false,
+			"showValues": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-net-section-add",
+				"remove": "wk-summary-net-section-remove"
+			}
+		},
+		"argument-warnings-title": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-titre",
+				"en": "title-warnings"
+			},
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"argument-warnings-argument": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-argument",
+				"en": "argument-warnings"
+			},
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"argument-warnings-summary": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-résumé",
+				"en": "summary-warnings"
+			},
+			"section": {
+				"fr": "Résumé",
+				"en": "Summary"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"argument-warnings-references": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-références",
+				"en": "reference-warnings"
+			},
+			"section": {
+				"fr": "Références",
+				"en": "References"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"argument-warnings-justifications": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-justifications",
+				"en": "justification-warnings"
+			},
+			"section": {
+				"fr": "Justifications",
+				"en": "Justifications"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"argument-warnings-objections": {
+			"kind": "collection",
+			"template": {
+				"fr": "Argument",
+				"en": "Argument"
+			},
+			"field": {
+				"fr": "avertissements-objections",
+				"en": "objection-warnings"
+			},
+			"section": {
+				"fr": "Objections",
+				"en": "Objections"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"debate-keywords": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "mots-clés",
+				"en": "keywords"
+			},
+			"section": {
+				"fr": "Mots-clés",
+				"en": "Keywords"
+			},
+			"label": {
+				"fr": "les mots-clés",
+				"en": "keywords"
+			},
+			"ordered": false,
+			"showValues": true,
+			"replaceSingle": true,
+			"useOptionLabels": true,
+			"messages": {
+				"add": "wk-summary-add-generic",
+				"remove": "wk-summary-keyword-remove",
+				"addMany": "wk-summary-net-keywords-add-many",
+				"removeMany": "wk-summary-net-keywords-remove-many"
+			}
+		},
+		"debate-sections": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "rubriques",
+				"en": "sections"
+			},
+			"section": {
+				"fr": "Rubriques générales",
+				"en": "General sections"
+			},
+			"label": {
+				"fr": "les rubriques",
+				"en": "sections"
+			},
+			"ordered": false,
+			"showValues": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-net-section-add",
+				"remove": "wk-summary-net-section-remove"
+			}
+		},
+		"debate-warnings-title": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avertissements-titre",
+				"en": "title-warnings"
+			},
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"debate-warnings-debate": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avertissements-débat",
+				"en": "debate-warnings"
+			},
+			"section": {
+				"fr": "Bandeaux d’avertissement",
+				"en": "Warning banners"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"debate-warnings-bibliography": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avertissements-bibliographie",
+				"en": "avertissements-bibliographie"
+			},
+			"section": {
+				"fr": "Bibliographie",
+				"en": "Bibliography"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"debate-warnings-webliography": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avertissements-sitographie",
+				"en": "avertissements-sitographie"
+			},
+			"section": {
+				"fr": "Sitographie",
+				"en": "Webliography"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"debate-warnings-videography": {
+			"kind": "collection",
+			"template": {
+				"fr": "Débat",
+				"en": "Debate"
+			},
+			"field": {
+				"fr": "avertissements-vidéographie",
+				"en": "avertissements-vidéographie"
+			},
+			"section": {
+				"fr": "Vidéographie",
+				"en": "Videography"
+			},
+			"label": {
+				"fr": "les bandeaux",
+				"en": "warning banners"
+			},
+			"ordered": false,
+			"showValues": true,
+			"messages": {
+				"add": "wk-summary-net-banner-add",
+				"remove": "wk-summary-net-banner-remove"
+			}
+		},
+		"pro": {
+			"kind": "instances",
+			"template": {
+				"fr": "Argument pour",
+				"en": "Pro argument"
+			},
+			"section": {
+				"fr": "Arguments pour",
+				"en": "Pro arguments"
+			},
+			"label": {
+				"fr": "les arguments pour",
+				"en": "pro arguments"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"derivedField": {
+				"fr": "titre-affiché",
+				"en": "displayed-title"
+			},
+			"moveGroup": "debate-roles",
+			"moveLabel": {
+				"fr": "la section « Arguments pour »",
+				"en": "the “Pro arguments” section"
+			},
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-argument-existing",
+				"remove": "wk-summary-delete-argument",
+				"modify": "wk-summary-net-argument-modify",
+				"reorder": "wk-summary-reorg-arguments",
+				"addMany": "wk-summary-net-arguments-add-many",
+				"removeMany": "wk-summary-net-arguments-remove-many"
+			}
+		},
+		"con": {
+			"kind": "instances",
+			"template": {
+				"fr": "Argument contre",
+				"en": "Con argument"
+			},
+			"section": {
+				"fr": "Arguments contre",
+				"en": "Con arguments"
+			},
+			"label": {
+				"fr": "les arguments contre",
+				"en": "con arguments"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"derivedField": {
+				"fr": "titre-affiché",
+				"en": "displayed-title"
+			},
+			"moveGroup": "debate-roles",
+			"moveLabel": {
+				"fr": "la section « Arguments contre »",
+				"en": "the “Con arguments” section"
+			},
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-argument-existing",
+				"remove": "wk-summary-delete-argument",
+				"modify": "wk-summary-net-argument-modify",
+				"reorder": "wk-summary-reorg-arguments",
+				"addMany": "wk-summary-net-arguments-add-many",
+				"removeMany": "wk-summary-net-arguments-remove-many"
+			}
+		},
+		"justifications": {
+			"kind": "instances",
+			"template": {
+				"fr": "Justification",
+				"en": "Justification"
+			},
+			"section": {
+				"fr": "Justifications",
+				"en": "Justifications"
+			},
+			"label": {
+				"fr": "les justifications",
+				"en": "justifications"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"derivedField": {
+				"fr": "titre-affiché",
+				"en": "displayed-title"
+			},
+			"moveGroup": "argument-roles",
+			"moveLabel": {
+				"fr": "la section « Justifications »",
+				"en": "the “Justifications” section"
+			},
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-argument-existing",
+				"remove": "wk-summary-delete-argument",
+				"modify": "wk-summary-net-argument-modify",
+				"reorder": "wk-summary-reorg-arguments",
+				"addMany": "wk-summary-net-arguments-add-many",
+				"removeMany": "wk-summary-net-arguments-remove-many"
+			}
+		},
+		"objections": {
+			"kind": "instances",
+			"template": {
+				"fr": "Objection",
+				"en": "Objection"
+			},
+			"section": {
+				"fr": "Objections",
+				"en": "Objections"
+			},
+			"label": {
+				"fr": "les objections",
+				"en": "objections"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"derivedField": {
+				"fr": "titre-affiché",
+				"en": "displayed-title"
+			},
+			"moveGroup": "argument-roles",
+			"moveLabel": {
+				"fr": "la section « Objections »",
+				"en": "the “Objections” section"
+			},
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-argument-existing",
+				"remove": "wk-summary-delete-objection",
+				"modify": "wk-summary-net-argument-modify",
+				"reorder": "wk-summary-reorg-arguments",
+				"addMany": "wk-summary-net-arguments-add-many",
+				"removeMany": "wk-summary-net-arguments-remove-many"
+			}
+		},
+		"introduction": {
+			"kind": "instances",
+			"template": {
+				"fr": "Sous-partie",
+				"en": "Subsection"
+			},
+			"section": {
+				"fr": "Pour comprendre le débat",
+				"en": "To understand the debate"
+			},
+			"label": {
+				"fr": "les sous-parties",
+				"en": "subsections"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "titre",
+					"en": "title"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-section",
+				"remove": "wk-summary-delete-section",
+				"modify": "wk-summary-net-subsection-modify",
+				"reorder": "wk-summary-reorg-sections"
+			}
+		},
+		"wikipedia": {
+			"kind": "instances",
+			"template": {
+				"fr": "Article Wikipédia",
+				"en": "Wikipedia article"
+			},
+			"section": {
+				"fr": "Voir aussi sur Wikipédia",
+				"en": "See also on Wikipedia"
+			},
+			"label": {
+				"fr": "les articles Wikipédia",
+				"en": "Wikipedia articles"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-wikipedia-article",
+				"remove": "wk-summary-delete-article",
+				"reorder": "wk-summary-reorg-articles"
+			}
+		},
+		"related": {
+			"kind": "instances",
+			"template": {
+				"fr": "Débat connexe",
+				"en": "Related debate"
+			},
+			"section": {
+				"fr": "Débats connexes",
+				"en": "Related debates"
+			},
+			"label": {
+				"fr": "les débats connexes",
+				"en": "related debates"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"keyField": {
+				"fr": "page",
+				"en": "page"
+			},
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"replaceKey": true,
+			"replaceSingle": true,
+			"messages": {
+				"add": "wk-summary-add-debat",
+				"remove": "wk-summary-delete-debat",
+				"reorder": "wk-summary-reorg-debats"
+			}
+		},
+		"quotes": {
+			"kind": "instances",
+			"template": {
+				"fr": "Citation",
+				"en": "Quote"
+			},
+			"section": {
+				"fr": "Citations",
+				"en": "Quotes"
+			},
+			"label": {
+				"fr": "les citations",
+				"en": "quotes"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "auteurs",
+					"en": "authors"
+				},
+				{
+					"fr": "ouvrage",
+					"en": "work"
+				},
+				{
+					"fr": "article",
+					"en": "article"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-citation",
+				"remove": "wk-summary-delete-citation-generic",
+				"modify": "wk-summary-net-quote-modify",
+				"reorder": "wk-summary-reorg-citations"
+			}
+		},
+		"argument-bibliography": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence bibliographique",
+				"en": "Bibliographical reference"
+			},
+			"section": {
+				"fr": "Références",
+				"en": "References"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "article",
+					"en": "article"
+				},
+				{
+					"fr": "ouvrage",
+					"en": "work"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"bibliography-pro": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence bibliographique pour",
+				"en": "Pro bibliographical reference"
+			},
+			"section": {
+				"fr": "Bibliographie pour",
+				"en": "Bibliography (pro)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "article",
+					"en": "article"
+				},
+				{
+					"fr": "ouvrage",
+					"en": "work"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"bibliography-con": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence bibliographique contre",
+				"en": "Con bibliographical reference"
+			},
+			"section": {
+				"fr": "Bibliographie contre",
+				"en": "Bibliography (con)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "article",
+					"en": "article"
+				},
+				{
+					"fr": "ouvrage",
+					"en": "work"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"bibliography-neutral": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence bibliographique",
+				"en": "Bibliographical reference"
+			},
+			"section": {
+				"fr": "Bibliographie ni pour ni contre",
+				"en": "Bibliography"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "article",
+					"en": "article"
+				},
+				{
+					"fr": "ouvrage",
+					"en": "work"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"argument-webliography": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence sitographique",
+				"en": "Web reference"
+			},
+			"section": {
+				"fr": "Références",
+				"en": "References"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				},
+				{
+					"fr": "site",
+					"en": "site"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"webliography-pro": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence sitographique pour",
+				"en": "Pro web reference"
+			},
+			"section": {
+				"fr": "Sitographie pour",
+				"en": "Webliography (pro)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				},
+				{
+					"fr": "site",
+					"en": "site"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"webliography-con": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence sitographique contre",
+				"en": "Con web reference"
+			},
+			"section": {
+				"fr": "Sitographie contre",
+				"en": "Webliography (con)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				},
+				{
+					"fr": "site",
+					"en": "site"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"webliography-neutral": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence sitographique",
+				"en": "Web reference"
+			},
+			"section": {
+				"fr": "Sitographie ni pour ni contre",
+				"en": "Webliography"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				},
+				{
+					"fr": "site",
+					"en": "site"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"argument-videography": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence vidéographique",
+				"en": "Video reference"
+			},
+			"section": {
+				"fr": "Références",
+				"en": "References"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "titre",
+					"en": "title"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"videography-pro": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence vidéographique pour",
+				"en": "Pro video reference"
+			},
+			"section": {
+				"fr": "Vidéographie pour",
+				"en": "Videography (pro)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "titre",
+					"en": "title"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"videography-con": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence vidéographique contre",
+				"en": "Con video reference"
+			},
+			"section": {
+				"fr": "Vidéographie contre",
+				"en": "Videography (con)"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "titre",
+					"en": "title"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"videography-neutral": {
+			"kind": "instances",
+			"template": {
+				"fr": "Référence vidéographique",
+				"en": "Video reference"
+			},
+			"section": {
+				"fr": "Vidéographie ni pour ni contre",
+				"en": "Videography"
+			},
+			"label": {
+				"fr": "les références",
+				"en": "references"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "titre",
+					"en": "title"
+				}
+			],
+			"messages": {
+				"add": "wk-summary-add-reference",
+				"remove": "wk-summary-net-reference-remove",
+				"modify": "wk-summary-net-reference-modify",
+				"reorder": "wk-summary-reorg-references"
+			}
+		},
+		"interlanguage": {
+			"kind": "instances",
+			"template": {
+				"fr": "Lien interlangue",
+				"en": null
+			},
+			"section": {
+				"fr": "Liens interlangue",
+				"en": "Interlanguage links"
+			},
+			"label": {
+				"fr": "les liens interlangues",
+				"en": "interlanguage links"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"keyField": {
+				"fr": "langue",
+				"en": "language"
+			},
+			"messages": {
+				"add": "wk-summary-add-interlang",
+				"remove": "wk-summary-delete-interlang",
+				"modify": "wk-summary-net-interlanguage-modify",
+				"reorder": "wk-summary-reorg-interlang"
+			}
+		},
+		"interlanguage-legacy": {
+			"kind": "instances",
+			"template": {
+				"fr": "Interlangue",
+				"en": null
+			},
+			"section": {
+				"fr": "Liens interlangue",
+				"en": "Interlanguage links"
+			},
+			"label": {
+				"fr": "les liens interlangues",
+				"en": "interlanguage links"
+			},
+			"showValues": true,
+			"ignoreEmptyInstances": true,
+			"labelFields": [
+				{
+					"fr": "page",
+					"en": "page"
+				}
+			],
+			"keyField": {
+				"fr": "langue",
+				"en": "language"
+			},
+			"messages": {
+				"add": "wk-summary-add-interlang",
+				"remove": "wk-summary-delete-interlang",
+				"modify": "wk-summary-net-interlanguage-modify",
+				"reorder": "wk-summary-reorg-interlang"
+			}
+		}
+	}
+}
