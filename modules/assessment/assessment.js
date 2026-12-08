@@ -9,6 +9,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const revisions=new Map();
     // Navigation history stores only visited argument indices, never answers.
     const navigationHistory=[];
+    // One in-memory return anchor, only while revising a completed summary.
+    let summaryReturn=null;
     let renderVersion=0,ignorePointerUntil=0;
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
@@ -99,7 +101,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();navigationHistory.length=0;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+        state.clear();revisions.clear();navigationHistory.length=0;summaryReturn=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
     });
     if(hosted){
         reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
@@ -125,7 +127,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
                 revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                navigationHistory.length=0;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+                navigationHistory.length=0;summaryReturn=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
             }
         });
     }
@@ -146,6 +148,24 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted)navigationHistory.push(index);
         index=target;render(true);
     }
+    function rememberSummaryPosition(id,action){
+        const scroller=panel.closest('#wk-reading-content');
+        if(!scroller)return;
+        summaryReturn={id,top:scroller.scrollTop,
+            offset:action.getBoundingClientRect().top-scroller.getBoundingClientRect().top-scroller.clientTop};
+    }
+    function restoreSummaryPosition(anchor,focus){
+        const scroller=panel.closest('#wk-reading-content');
+        if(!anchor||!scroller)return;
+        const row=body.querySelector('[data-wk-assessment-argument="'+anchor.id+'"]');
+        const action=row&&row.querySelector('.wk-assessment-review-link');
+        if(!action){scroller.scrollTop=anchor.top;return;}
+        if(focus)action.focus({preventScroll:true});
+        // Follow the same argument even if its score changed its list rank.
+        // Clamp the offset after viewport changes or partial visibility.
+        const offset=Math.max(0,Math.min(anchor.offset,Math.max(0,scroller.clientHeight-32)));
+        scroller.scrollTop+=action.getBoundingClientRect().top-scroller.getBoundingClientRect().top-scroller.clientTop-offset;
+    }
     function render(focus=false){
         const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
         view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
@@ -158,15 +178,24 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
             h.className='wk-assessment-banner searchaux wk-icon-before wk-icon-selfeval';
             body.append(progressBar);
         }
-        if(hosted){
-            setHostedHeading(a.label,a.side,focus);
-            if(options.setSiblings)options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
-                sideArgs.map(arg=>({id:arg.id,title:arg.label})),a.id,id=>{
+        let displayedCompletion;
+        function refreshSiblings(){
+            if(!hosted||!options.setSiblings)return;
+            const complete=state.complete(a.id);
+            if(displayedCompletion===complete)return;
+            displayedCompletion=complete;
+            options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
+                sideArgs.map(arg=>({id:arg.id,title:arg.label,completed:state.complete(arg.id),
+                    completedLabel:m.completed})),a.id,id=>{
                     if(!current())return;
                     const next=data.arguments.findIndex(arg=>arg.id===id&&arg.side===a.side);
                     if(next<0||next===index)return;
                     goTo(next);
                 });
+        }
+        if(hosted){
+            setHostedHeading(a.label,a.side,focus);
+            refreshSiblings();
         }else body.append(el('h4',a.label));
         let loaded=!a.page;
         const fragmentHost=el('div');
@@ -244,7 +273,10 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         function advance(){
             if(!state.complete(a.id)||(hosted&&(!loaded||!current())))return;
             if(hosted){
-                if(state.summary()){renderSummary();return;}
+                if(state.summary()){
+                    if(summaryReturn)summaryReturn.id=a.id;
+                    renderSummary();return;
+                }
                 reviewing=false;
                 const target=nextUnanswered();
                 if(target>=0)goTo(target);
@@ -273,6 +305,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 ((hosted||index===data.arguments.length-1)&&!state.summary());
             updateProgress();
             if(hosted){
+                refreshSiblings();
                 previous.hidden=previous.disabled;
                 if(next)next.hidden=next.disabled;
                 actions.hidden=previous.hidden&&(!next||next.hidden);
@@ -306,8 +339,9 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
         ++renderVersion;view='summary';reviewing=false;navigationHistory.length=0;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
+        const anchor=summaryReturn;summaryReturn=null;
         if(hosted){
-            setHostedHeading(m.summary,null,focus);
+            setHostedHeading(m.summary,null,focus&&!anchor);
             if(options.setSiblings)options.setSiblings(null,'',[],null,null);
         }
         if(hosted){
@@ -323,17 +357,23 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                     if(!result.totals[side])continue;
                     const pct=side==='pro'?value:100-value;
                     const angle=(side==='pro'?value/2:value+(100-value)/2)*Math.PI/50;
-                    const outside=pct<8;
+                    // Allow enough space for the label even on a narrow phone.
+                    // An exterior label is entirely above the circle; its leader
+                    // ends at the exact centre of the small sector's outer arc.
+                    const outside=pct<=18;
                     const radius=pct===100?0:outside?50:29;
+                    const x=50+radius*Math.sin(angle),y=50-radius*Math.cos(angle);
                     const label=el('span',result.percentages[side]+' %');
                     label.className='wk-assessment-share-label is-'+side;
                     if(outside){
                         share.classList.add('wk-assessment-share--outside-label');
                         label.classList.add('wk-assessment-share-label--outside');
+                        share.style.setProperty('--wk-assessment-leader-x',x+'%');
+                        share.style.setProperty('--wk-assessment-leader-y',y+'%');
                     }
                     label.setAttribute('aria-hidden','true');
-                    label.style.left=(50+radius*Math.sin(angle))+'%';
-                    label.style.top=(50-radius*Math.cos(angle))+'%';
+                    label.style.left=x+'%';
+                    label.style.top=(outside?0:y)+'%';
                     share.append(label);
                 }
                 body.append(share);
@@ -385,6 +425,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 '; '+m.points+' : '+row.weight;
             if(hosted){
                 li.className='wk-assessment-detail-row';
+                li.dataset.wkAssessmentArgument=row.id;
                 const content=el('div'),action=el('span',data.arguments[i].label);
                 content.className='wk-assessment-detail-text';
                 // A native button is an atomic inline box even with display:inline:
@@ -393,7 +434,11 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 action.className='wk-assessment-review-link';
                 action.setAttribute('role','button');
                 action.tabIndex=0;
-                const review=()=>{if(action.isConnected){reviewing=true;index=i;render(true);}};
+                const review=()=>{
+                    if(!action.isConnected)return;
+                    rememberSummaryPosition(row.id,action);
+                    reviewing=true;index=i;render(true);
+                };
                 action.addEventListener('click',review);
                 action.addEventListener('keydown',event=>{
                     if(event.key==='Enter'||event.key===' '){
@@ -443,6 +488,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(hosted){
             actions.append(reset);
             actions.hidden=reset.hidden;
+            restoreSummaryPosition(anchor,focus);
         }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }

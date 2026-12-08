@@ -377,8 +377,11 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
     assert.equal(sidebar().querySelector('a'),null);
+    const marks=()=>Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item')).filter(n=>n.querySelector('.wk-reading-siblings__completed')).map(n=>n.textContent);
+    assert.deepEqual(marks(),[]);
     const history=window.history.length,historyState=JSON.stringify(window.history.state),url=window.location.href;
     btn(player.founded).click();
+    assert.deepEqual(marks(),[],'An unfinished importance choice does not earn a check');
     choose('Fixture B').click();
     await waitFor(()=>panel().querySelector('.wk-reading-error'));
     assert.equal(heading(),'Fixture B');
@@ -405,18 +408,25 @@ test(skin+': assessment list navigates the same camp, handles loading errors and
     await ready('Fixture A');
     assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
     assert.equal(panel().querySelector('.wk-assessment-progress').value,1);
+    assert.deepEqual(marks(),['Fixture B'],'A completed zero-point evaluation is checked');
+    assert.equal(sidebar().querySelector('button[aria-label]').getAttribute('aria-label'),'Fixture B — '+player.completed);
     // Previous is actual navigation history: the jump back to A came from B.
     btn(player.previous).click();await ready('Fixture B');
     assert.equal(btn(player.unknown).getAttribute('aria-pressed'),'true');
+    assert.equal(sidebar().querySelector('.wk-reading-siblings__completed[role="img"]').getAttribute('aria-label'),player.completed);
+    btn(player.founded).click();
+    assert.deepEqual(marks(),[],'Changing a completed choice to an incomplete one removes the check immediately');
     assert.equal(btn(player.next),undefined);
     btn(player.unknown).click();await ready('Fixture A');
     btn(player.important).click();await ready('Fixture C');
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « contre »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture C','Fixture D']);
     assert.ok(sidebar().querySelector('.wk-reading-siblings__list.is-con'));
+    assert.deepEqual(marks(),[]);
     choose('Fixture D').click();await ready('Fixture D');
     btn(player.unknown).click();await ready('Fixture C');
     assert.equal(panel().querySelector('.wk-assessment-progress').value,3);
+    assert.deepEqual(marks(),['Fixture D']);
     assert.equal(panel().querySelector('.wk-assessment-share'),null);
     btn(player.unknown).click();
     assert.equal(heading(),player.summary);
@@ -494,6 +504,21 @@ test('hosted historical result uses the original strict thresholds, neutral ties
             assert.equal(analysis.textContent,m.history('analysis')+' '+m.history('analysis-'+expected,arg));
             assert.ok(summary.querySelector('.wk-assessment-share'));
         }
+        if(pro+con>0){
+            const share=summary.querySelector('.wk-assessment-share');
+            assert.equal(share.style.getPropertyValue('--wk-assessment-pro-share'),100*pro/(pro+con)+'%');
+            for(const [side,total] of [['pro',pro],['con',con]]){
+                const label=share.querySelector('.wk-assessment-share-label.is-'+side);
+                if(!total){assert.equal(label,null);continue;}
+                assert.equal(label.textContent,Math.round(100*total/(pro+con))+' %');
+                if(total===pro+con){
+                    assert.equal(label.style.left,'50%');assert.equal(label.style.top,'50%');
+                }else if(100*total/(pro+con)<=18){
+                    assert.ok(label.classList.contains('wk-assessment-share-label--outside'));
+                    assert.equal(label.style.top,'0%');
+                }else assert.ok(!label.classList.contains('wk-assessment-share-label--outside'));
+            }
+        }
         assert.equal(summary.textContent.includes(m.rounding),oneSide);
         assert.ok(summary.querySelector('.wk-assessment-detail-row strong'));
         assert.ok(!summary.textContent.includes("'''"));
@@ -505,6 +530,9 @@ test('hosted historical result uses the original strict thresholds, neutral ties
         if(pct!==50)exercise(100-pct,pct,expected);
     }
     exercise(125,124,'tie'); // Rounded tie, but not equal sums.
+    exercise(1,240,'91'); // A nonzero sector whose historical label rounds to zero.
+    exercise(240,1,'91');
+    exercise(18,82,'81');exercise(82,18,'81');
     exercise(0,0,'zero');
     exercise(12,0,'oneSide',true);
 });

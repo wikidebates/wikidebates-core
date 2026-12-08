@@ -597,6 +597,7 @@
 	"wk-assessment-hosted-advice1": "First instruction. Triple apostrophes delimit strong emphasis; rendered as text and safe strong nodes, never parsed as HTML.",
 	"wk-assessment-hosted-advice2": "Second instruction. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-advice3": "Clarification of independence of foundation and importance. Triple apostrophes delimit strong emphasis.",
+	"wk-assessment-hosted-completed": "Accessible status for the neutral completion check in the assessment sibling list. Indicates that both required choices (or a sufficient zero-weight choice) have been made, not that the argument is accepted.",
 	"wk-assessment-hosted-summary": "Heading of the private results.",
 	"wk-assessment-hosted-advice4": "Final historical instruction explaining the sum of the argument weights as an estimate of the participant's own opinion.",
 	"wk-assessment-hosted-details": "Heading of detailed assessment results.",

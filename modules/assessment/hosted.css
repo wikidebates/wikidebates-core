@@ -101,9 +101,14 @@
     color: var(--color-base, #202122); text-shadow: none;
     transform: translate(-50%, calc(-100% - .45em));
 }
-.wk-assessment-share-label--outside::after {
-    content: ''; position: absolute; inset-inline-start: 50%; inset-block-start: 100%;
-    block-size: .45em; border-inline-start: 1px solid currentColor;
+/* A single narrow sector can have an exterior label. The leader uses the
+   actual arc coordinates in the chart's coordinate space, not the label's. */
+.wk-assessment-share--outside-label::before {
+    content: ''; position: absolute;
+    left: var(--wk-assessment-leader-x); top: -.45em;
+    height: calc(var(--wk-assessment-leader-y) + .45em);
+    border-inline-start: 1px solid var(--color-base, #202122);
+    pointer-events: none;
 }
 .wk-assessment-hosted .wk-assessment-history-result {
     font-size: 125%; font-weight: bold; padding-block-start: .5em; margin-block-end: 1em;

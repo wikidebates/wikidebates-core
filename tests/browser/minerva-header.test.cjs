@@ -1455,3 +1455,148 @@ test( 'Minerva assessment shares the ordinary breadcrumb and contents sheet, wit
 	await page.keyboard.press( 'Escape' );
 	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
 } );
+
+
+// The approval covers only completion marks, the review return anchor and
+// narrow-sector labels. Exercise their geometry in both native reading skins.
+for ( const skin of [ 'minerva', 'vector-2022' ] ) {
+	test( skin + ': assessment returns to the revised result even after ranking changes and keeps extreme pie labels readable', async ( t ) => {
+		const { page, settle } = await fixture( t, skin );
+		const fs = require( 'node:fs' );
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
+			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
+		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.evaluate( ( { files, catalog } ) => {
+			const cache = {};
+			function load( name ) {
+				if ( cache[ name ] ) return cache[ name ].exports;
+				const module = cache[ name ] = { exports: {} };
+				const req = key => load( key === 'ext.wikidebates.assessment.model' ? 'assessment-model.js' : key.replace( /^\.\//, '' ) );
+				new Function( 'require', 'module', 'exports', files[ name ] )( req, module, module.exports );
+				return module.exports;
+			}
+			const m = {};
+			for ( const [ key, value ] of Object.entries( catalog ) ) {
+				if ( key.startsWith( 'wk-assessment-' ) ) m[ key.slice( 'wk-assessment-'.length ) ] = value;
+				if ( key.startsWith( 'wk-assessment-hosted-' ) ) m[ key.slice( 'wk-assessment-hosted-'.length ) ] = value;
+			}
+			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
+				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
+				sideHeading: side => side, pointCount: n => n + ' points' } );
+			let host;
+			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', siblings: true, mount( target ) {
+				host = document.createElement( 'div' ); target.append( host );
+			} } );
+			const click = ( key, choice = true ) => {
+				const b = Array.from( host.querySelectorAll( choice ? '.wk-assessment-choice' : 'button' ) ).find( n => n.textContent === m[ key ] && !n.disabled );
+				if ( !b ) throw new Error( 'Missing choice ' + key );
+				b.click();
+			};
+			const weights = total => {
+				const list = [];
+				for ( const n of [ 12, 8, 6, 4, 2, 1 ] ) while ( total >= n ) { list.push( n ); total -= n; }
+				return list.length ? list : [ 0 ];
+			};
+			const choices = { 0: [ 'unknown' ], 1: [ 'debatable', 'little' ], 2: [ 'founded', 'little' ],
+				4: [ 'founded', 'some' ], 6: [ 'debatable', 'very' ], 8: [ 'founded', 'important' ], 12: [ 'founded', 'very' ] };
+			function mount( pro, con ) {
+				const args = [ [ 'pro', pro ], [ 'con', con ] ].flatMap( ( [ side, list ] ) => list.map( ( score, i ) => ( {
+					id: side + '-' + i, side, label: 'Fixture ' + side + ' ' + i + ': a reasonably long argument title that wraps naturally',
+					summary: 'Content', justifications: [], objections: [], score
+				} ) ) );
+				const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+					arguments: args.map( ( { score, ...arg } ) => arg ) };
+				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ),
+					setSiblings: ( ...args ) => Wikidebates.wkReadingSetActivitySiblings( ...args ) } );
+				for ( const arg of args ) for ( const key of choices[ arg.score ] ) click( key );
+			}
+			const scroller = () => document.getElementById( 'wk-reading-content' );
+			const target = () => host.querySelector( '[data-wk-assessment-argument="pro-8"] .wk-assessment-review-link' );
+			const location = () => ( {
+				offset: target().getBoundingClientRect().top - scroller().getBoundingClientRect().top - scroller().clientTop,
+				top: scroller().scrollTop,
+				rank: Array.from( target().closest( 'ol' ).children ).indexOf( target().closest( 'li' ) ),
+				focused: document.activeElement === target()
+			} );
+			window.assessmentFixture = {
+				mount, click, location,
+				openReview() { target().click(); },
+				positionReview() { scroller().scrollTop += location().offset - 140; return location(); },
+				pie( pro, con ) { mount( weights( pro ), weights( con ) ); }
+			};
+			mount( [ 12, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0 ], Array( 8 ).fill( 0 ) );
+		}, { files, catalog } );
+		await settle();
+		const before = await page.evaluate( () => assessmentFixture.positionReview() );
+		assert.ok( before.top > 0 );
+		assert.equal( before.rank, 8 );
+		await page.evaluate( () => { assessmentFixture.openReview(); assessmentFixture.click( 'results', false ); } );
+		await settle();
+		const unchanged = await page.evaluate( () => assessmentFixture.location() );
+		assert.ok( Math.abs( unchanged.top - before.top ) <= 2, 'An unchanged review preserves scroll position' );
+		assert.ok( unchanged.focused );
+		await page.evaluate( () => {
+			assessmentFixture.openReview();
+			assessmentFixture.click( 'founded' );
+			assessmentFixture.click( 'very' );
+		} );
+		await settle();
+		const revised = await page.evaluate( () => assessmentFixture.location() );
+		assert.equal( revised.rank, 3, 'Changed score moves this argument in the sorted results' );
+		assert.ok( Math.abs( revised.offset - before.offset ) <= 2, 'The same argument stays at the same viewport offset' );
+		assert.ok( revised.top < before.top && revised.focused );
+		for ( const width of [ 280, 320, 390, 768 ] ) {
+			await page.setViewportSize( { width, height: 700 } );
+			for ( const colorScheme of [ 'light', 'dark' ] ) {
+				await page.emulateMedia( { colorScheme } );
+				for ( const [ pro, con ] of [ [ 1, 240 ], [ 240, 1 ], [ 1, 12 ], [ 12, 1 ], [ 2, 10 ], [ 10, 2 ], [ 1, 4 ], [ 4, 1 ], [ 1, 1 ], [ 1, 0 ], [ 0, 1 ], [ 0, 0 ] ] ) {
+					await page.evaluate( ( [ pro, con ] ) => assessmentFixture.pie( pro, con ), [ pro, con ] );
+					const geometry = await page.evaluate( () => {
+						const pie = document.querySelector( '.wk-assessment-share' );
+						if ( !pie ) return null;
+						const p = pie.getBoundingClientRect();
+						const leader = getComputedStyle( pie, '::before' );
+						return {
+							labels: Array.from( pie.querySelectorAll( '.wk-assessment-share-label' ), label => {
+								const r = label.getBoundingClientRect(), style = getComputedStyle( label );
+								const corners = [ [ r.left, r.top ], [ r.right, r.top ], [ r.left, r.bottom ], [ r.right, r.bottom ] ];
+								return {
+									side: label.classList.contains( 'is-pro' ) ? 'pro' : 'con', text: label.textContent,
+									outside: label.classList.contains( 'wk-assessment-share-label--outside' ),
+									above: r.bottom < p.top, visible: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth,
+									insideCircle: corners.every( ( [ x, y ] ) => Math.hypot( x - p.left - p.width / 2, y - p.top - p.height / 2 ) <= p.width / 2 + 1 ),
+									center: Math.abs( ( r.left + r.right ) / 2 - p.left - p.width / 2 ) <= 1 &&
+										Math.abs( ( r.top + r.bottom ) / 2 - p.top - p.height / 2 ) <= 1,
+									color: style.color
+								};
+							} ),
+							leader: { left: parseFloat( leader.left ), top: parseFloat( leader.top ), height: parseFloat( leader.height ),
+								width: p.width, heightOfPie: p.height }
+						};
+					} );
+					if ( pro + con === 0 ) { assert.equal( geometry, null ); continue; }
+					assert.equal( geometry.labels.length, Number( pro > 0 ) + Number( con > 0 ) );
+					for ( const label of geometry.labels ) {
+						const pct = 100 * ( label.side === 'pro' ? pro : con ) / ( pro + con );
+						assert.equal( label.text, Math.round( pct ) + ' %' );
+						assert.ok( label.visible, JSON.stringify( { width, colorScheme, pro, con, label } ) );
+						assert.equal( label.outside, pct <= 18 );
+						if ( label.outside ) {
+							assert.ok( label.above, 'Exterior labels must not overlap the circle' );
+							assert.equal( label.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+							const l = geometry.leader;
+							assert.ok( Math.abs( Math.hypot( l.left - l.width / 2, l.top + l.height - l.heightOfPie / 2 ) - l.width / 2 ) < 2, 'Leader ends on the sector arc' );
+						} else {
+							assert.ok( label.insideCircle );
+							if ( pct === 100 ) assert.ok( label.center );
+						}
+					}
+				}
+			}
+		}
+	} );
+}
