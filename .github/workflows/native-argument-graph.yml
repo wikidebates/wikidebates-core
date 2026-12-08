@@ -30,7 +30,9 @@
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
 				"tests/argumentGraphLauncher.py",
-				"src/RecentDebatePortal.php"
+				"src/RecentDebatePortal.php",
+				"src/RecentDebateChanges.php",
+				"maintenance/DiagnoseRecentDebateChanges.php"
 			]
 		},
 		"push": {
@@ -65,7 +67,9 @@
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
 				"tests/argumentGraphLauncher.py",
-				"src/RecentDebatePortal.php"
+				"src/RecentDebatePortal.php",
+				"src/RecentDebateChanges.php",
+				"maintenance/DiagnoseRecentDebateChanges.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -92,7 +96,7 @@
 				},
 				{
 					"name": "Lint new graph code and run pure contract tests",
-					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphReviewedMaintenance.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\nphp tests/argumentGraphCampaignSettings.php"
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php src/RecentDebateChanges.php maintenance/DiagnoseRecentDebateChanges.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphReviewedMaintenance.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\nphp tests/argumentGraphCampaignSettings.php"
 				},
 				{
 					"name": "Pure parent navigation renderer contract",

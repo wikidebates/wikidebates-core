@@ -114,6 +114,28 @@ test( 'recent changes targets only its clicked button, not the heading or other 
 	assert.notEqual( $( '#latest-a .mw-ui-button' ).css( 'display' ), 'none' );
 } );
 
+test( 'recent contributions can retry a successful HTTP response containing a parser error', async ( t ) => {
+	const { $, calls, catalog, click, resolve } = await fixture( t );
+	click( '#latest-b .mw-ui-button' );
+	await tick();
+	resolve( 0, '<div class="mw-parser-output"><div class="error">' +
+		catalog[ 'wikidebates-recent-changes-error-internal' ] + '</div></div>' );
+	await tick();
+	assert.equal( $( '#latest-b .wk-expand-status' ).attr( 'role' ), 'alert' );
+	assert.equal( $( '#latest-b .wk-expand-status' ).text(), catalog[ 'wk-expand-load-error' ] );
+	assert.equal( $( '#latest-b .latest-changes-wrapper .error' ).length, 0 );
+	assert.notEqual( $( '#latest-b .mw-ui-button' ).css( 'display' ), 'none' );
+	assert.equal( $( '#latest-b .mw-ui-button' ).attr( 'aria-disabled' ), undefined );
+	click( '#latest-b .mw-ui-button' );
+	await tick();
+	assert.equal( calls.length, 2, 'The same button reissues the parse request' );
+	resolve( 1, '<div class="mw-parser-output"><div class="aucun-contenu">No contributions</div></div>' );
+	await tick();
+	assert.equal( $( '#latest-b .aucun-contenu' ).text(), 'No contributions' );
+	assert.equal( $( '#latest-b .mw-ui-button' ).css( 'display' ), 'none' );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
+} );
+
 test( 'two independent more-content buttons never share their busy state', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
 	click( '#first .more-content-button' );
