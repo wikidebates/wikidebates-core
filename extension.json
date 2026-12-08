@@ -1226,6 +1226,10 @@
 		"WikidebatesNativeGraphCacheReuse": {
 			"value": false,
 			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."
+		},
+		"WikidebatesNativeGraphHtmlCacheReuse": {
+			"value": false,
+			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
 		}
 	},
 	"manifest_version": 2,

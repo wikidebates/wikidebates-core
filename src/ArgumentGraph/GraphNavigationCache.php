@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\DBConnRef;
@@ -51,8 +52,12 @@ final class GraphNavigationCache {
 		if ( !self::protectsTitle( $out->getTitle() ) ) {
 			return null;
 		}
-		$out->disableClientCache();
-		$out->lowerCdnMaxage( 0 );
+		if ( GraphHtmlCache::candidate( $out ) ) {
+			$out->forcePrivateCacheResponse();
+		} else {
+			$out->disableClientCache();
+			$out->lowerCdnMaxage( 0 );
+		}
 		return false;
 	}
 

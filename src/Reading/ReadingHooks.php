@@ -14,11 +14,14 @@ class ReadingHooks {
 
 	/** Reuse the ParserOutput already supplied to this OutputPage; never fetch it a second time. */
 	public static function onOutputPageParserOutput($out, $parserOutput): void {
+		GraphHtmlCache::observeOutput($out, $parserOutput);
 		if ( GraphNavigationCache::protectsTitle( $out->getTitle() ) ) {
 			// Only the internal fragment capture keeps the original
 			// OutputPage eligibility signal. ApiMain still sends private
 			// zero-age responses; never clear another extension's veto.
-			if ( !GraphRenderCache::enabled() || !FragmentService::collectingGraphProof() ) {
+			if ( GraphHtmlCache::candidate($out) ) {
+				$out->forcePrivateCacheResponse();
+			} elseif ( !GraphRenderCache::enabled() || !FragmentService::collectingGraphProof() ) {
 				$out->disableClientCache();
 			}
 			$out->lowerCdnMaxage( 0 );
@@ -37,7 +40,7 @@ class ReadingHooks {
 	public static function onIsFileCacheable($article): ?bool {
 		try {
 			// Vector and Minerva both honor IsFileCacheable before replay.
-			if ( GraphNavigationCache::protectsTitle( $article->getTitle() ) ) {
+			if ( GraphNavigationCache::protectsTitle( $article->getTitle() ) && !GraphHtmlCache::checking($article) ) {
 				return false;
 			}
 			return AnonymousCacheSafety::matchesView($article->getTitle(),
@@ -109,6 +112,7 @@ class ReadingHooks {
 	}
 
 	public static function onAfterFinalPageOutput($out): void {
+		GraphHtmlCache::completeOutput($out);
 		$data = self::$pending[$out] ?? null;
 		if (self::$pending !== null && isset(self::$pending[$out])) {
 			unset(self::$pending[$out]);
