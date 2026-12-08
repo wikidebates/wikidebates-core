@@ -21,6 +21,28 @@
 		WK.wkLoadOnce( 'ext.wikidebates.features.smwTooltips', true );
 	}
 
+	// PageForms duplicates a starter and removes all span/div IDs. Restore
+	// only native help target identities in that new instance. Popover
+	// opening, closing and keyboard handling remain entirely browser-native.
+	var nativeHelpSerial = 0;
+	function scopeClonedNativeHelp( root ) {
+		if ( !root || !root.querySelectorAll ) return;
+		root.querySelectorAll( '[data-wk-popover="help"][data-origID]:not([id])' ).forEach( function ( panel ) {
+			var wrapper = panel.parentElement;
+			if ( !wrapper || !wrapper.classList.contains( 'wk-help-tooltip' ) ) return;
+			var oldId = panel.getAttribute( 'data-origID' );
+			var trigger = Array.from( wrapper.children ).find( function ( child ) {
+				return child.matches( 'button.wk-native-help-trigger[popovertarget]' ) &&
+					child.getAttribute( 'popovertarget' ) === oldId;
+			} );
+			if ( !trigger || !oldId ) return;
+			var next;
+			do { next = 'wk-form-popover-' + ++nativeHelpSerial; } while ( D.getElementById( next ) );
+			panel.id = next;
+			trigger.setAttribute( 'popovertarget', next );
+		} );
+	}
+
 	function init() {
 		try {
 			if ( typeof WK.wkIsFormEdit === 'function' && !WK.wkIsFormEdit() ) return;
@@ -1264,6 +1286,13 @@ function wkInitEditSummaries() {
 
 		/*	Init FormEdit (module séparé) */
 		try { wkInitEditSummaries(); } catch ( e2 ) {}
+
+		// Handle only cloned instances and the rare instance created before
+		// this lazy form module arrived. No page-wide repeat tooltip scan.
+		mw.hook( 'pf.addTemplateInstance' ).add( function ( $instance ) {
+			scopeClonedNativeHelp( $instance && $instance[0] );
+		} );
+		scopeClonedNativeHelp( D );
 
 		/* Initial titlebar fix and coalesced dynamic-content updates. */
 		wkHideTitlebarOnAutoEval();

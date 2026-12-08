@@ -623,5 +623,8 @@
 	"wk-assessment-hosted-history-detail-foundation": "Historical hosted self-assessment wording from French template revision 235534. $1: translated foundation adjective, lower case; triple apostrophes mark emphasis.",
 	"wk-assessment-hosted-history-detail-unknown": "Historical hosted self-assessment wording from French template revision 235534. Triple apostrophes mark emphasis.",
 	"wk-assessment-hosted-history-detail-importance": "Historical hosted self-assessment wording from French template revision 235534. $1: translated importance adjective, lower case; triple apostrophes mark emphasis.",
-	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan."
+	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan.",
+	"wikidebates-help-warning": "Accessible label for a warning help icon.",
+	"wikidebates-help-error": "Accessible label for an error help icon.",
+	"wikidebates-help-note": "Accessible label for a note help icon."
 }

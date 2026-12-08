@@ -623,5 +623,8 @@
 	"wk-assessment-hosted-history-detail-foundation": "vous estimez cet argument '''$1'''",
 	"wk-assessment-hosted-history-detail-unknown": "vous n'avez '''pas d'opinion''' sur cet argument",
 	"wk-assessment-hosted-history-detail-importance": " et '''$1'''.",
-	"wikidebates-graph-navigation-unavailable": "Les relations parentes de cet argument sont temporairement indisponibles."
+	"wikidebates-graph-navigation-unavailable": "Les relations parentes de cet argument sont temporairement indisponibles.",
+	"wikidebates-help-warning": "Avertissement",
+	"wikidebates-help-error": "Erreur",
+	"wikidebates-help-note": "Note"
 }

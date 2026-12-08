@@ -83,3 +83,19 @@
 		text-align: start;
 	}
 }
+
+/* Native #wkinfo/#info types share the same ordinary help popover. */
+.wk-info-warning .wk-native-help-trigger {
+	color: var(--color-warning, #886425);
+}
+.wk-info-error .wk-native-help-trigger {
+	color: var(--color-error, #b32424);
+	font-weight: bold;
+}
+.wk-info-square-border > [data-wk-popover],
+.wk-info-square-border-light > [data-wk-popover] {
+	border-radius: 0;
+}
+.wk-info-square-border-light > [data-wk-popover] {
+	box-shadow: none;
+}

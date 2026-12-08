@@ -56,6 +56,7 @@ class Hooks {
 	}
 
 	public static function onParserFirstCallInit( Parser $parser ): void {
+		NativeFormHelp::register( $parser );
 		RecentDebateChanges::register( $parser );
 		DebatePortal::register( $parser );
 		PageTypeLookup::register( $parser );

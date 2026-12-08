@@ -110,7 +110,18 @@ final class StaticTooltipMarkup {
 				$helpLabel ??= MessageCatalog::plainMessage('wikidebates-help-tooltip', $language, 'Help');
 				$attrs = ['type' => 'button', 'class' => 'wk-native-help-trigger' . ($move ? ' wk-native-help-label' : ''), 'popovertarget' => $target];
 				if (!$move || $label === '') { $attrs['aria-label'] = $helpLabel; }
-				$button = Html::rawElement('button', $attrs, $move ? $labelHtml : 'ⓘ');
+				$glyph = 'ⓘ';
+				if (self::hasClass($node, 'wk-info-help')) {
+					foreach (['warning' => '⚠', 'error' => '!', 'note' => '?'] as $icon => $symbol) {
+						if (self::hasClass($node, 'wk-info-' . $icon)) {
+							$glyph = $symbol;
+							$attrs['aria-label'] = MessageCatalog::plainMessage(
+								'wikidebates-help-' . $icon, $language, $helpLabel);
+							break;
+						}
+					}
+				}
+				$button = Html::rawElement('button', $attrs, $move ? $labelHtml : $glyph);
 				if ($move) {
 					$edits[] = [$node['openEnd'], $panel['start'] - $node['openEnd'], $button];
 					$edits[] = [$panel['end'], $node['endStart'] - $panel['end'], ''];
