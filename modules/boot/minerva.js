@@ -256,6 +256,8 @@
 	}
 
 	function lazyMenu_Minerva() {
+		// Fresh native menu HTML requires no click listener or DOM rewriting.
+		if ( D.querySelector( '#mw-mf-page-left[data-wk-native-menu="1"]' ) ) return;
 		once( 'wk:minerva:menu:lazy', function () {
 			var btn = D.getElementById( 'mw-mf-main-menu-button' );
 			if ( !btn ) return;
