@@ -769,7 +769,7 @@ test('assessment launcher subscribes to the common content dispatcher without lo
 });
 
 
-test('assessment appearance keeps native list spacing and attested icon sizes',()=>{
+test('assessment appearance keeps native list spacing and requested icon sizes',()=>{
 	const css=fs.readFileSync(path.join(dir,'hosted.css'),'utf8');
 	const launchCss=fs.readFileSync(path.join(dir,'launch.css'),'utf8');
 	const rule=selector=>{
@@ -780,8 +780,10 @@ test('assessment appearance keeps native list spacing and attested icon sizes',(
 	assert.match(rule('.wk-assessment-hosted .wk-assessment-progress'),/margin-block:\s*1em;/);
 	assert.match(rule('.wk-assessment-hosted .wk-assessment-banner::before'),/width:\s*20px; height:\s*20px;/);
 	assert.match(rule('#wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument::before'),/width:\s*19px; height:\s*19px;/);
-	assert.match(rule('.wk-assessment-hosted .wk-assessment-point-mark'),/width:\s*20px; height:\s*20px;/);
-	assert.doesNotMatch(css,/\.wk-assessment-detail-(?:list|row|text|points)\s*\{/);
+	assert.match(rule('.wk-assessment-hosted .wk-assessment-point-mark'),/width:\s*14px; height:\s*14px;/);
+	assert.doesNotMatch(css,/\.wk-assessment-detail-(?:list|row|text)\s*\{/);
+	assert.match(rule('.wk-assessment-hosted .wk-assessment-detail-points'),/align-items: center;/);
+	assert.match(rule('.wk-assessment-hosted .wk-assessment-advice'),/margin-block: 0 1em;/);
 	assert.match(launchCss,/\.wk-debate-assessment-heading > h2\s*\{\s*margin-block-end: 0;/);
 	assert.match(launchCss,/\.wk-debate-assessment-section\s*\{\s*margin-block-start: 0;/);
 	const fr=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));

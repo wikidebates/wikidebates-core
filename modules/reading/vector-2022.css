@@ -42,15 +42,23 @@ html.wk-reading-active .mw-footer-container {
 	flex: 1;
 }
 
-/* Use the ordinary Vector pinned column or its existing in-panel fallback.
-   A long table of contents must not consume the reading viewport. */
+/* Keep the native pinned column and its sticky positioning, but never nest
+   two scrollports. Its native fade must not obscure the last reading item. */
+html.wk-reading-left-in-vector .vector-column-start .vector-sticky-pinned-container:has( > #wk-reading-left ) {
+	max-block-size: none;
+	overflow: visible;
+}
+html.wk-reading-left-in-vector .vector-column-start .vector-sticky-pinned-container:has( > #wk-reading-left )::after {
+	display: none;
+}
 .skin-vector #wk-reading-left,
 .skin-vector-2022 #wk-reading-left {
 	box-sizing: border-box;
-	max-block-size: calc( 100vh - 2em );
+	max-block-size: var( --wk-reading-left-available-height, calc( 100vh - 2em ) );
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
+/* The unpinned fallback remains bounded inside the reading panel. */
 #wk-reading-mode #wk-reading-left {
 	flex: 0 0 auto;
 	max-block-size: 30vh;
