@@ -2909,3 +2909,36 @@ a bounded skipped run, not a reason to revoke a valid certificate; operators
 must still keep deployments short and resume maintenance afterward. Direct
 PHP invocation and noncooperating deploy commands are not covered by this
 launcher integration.
+
+
+### Explicit reviewed deployment handoff
+
+For the same completed installation, the normal reviewed launcher accepts an
+optional `--fr-previous-review` and/or `--en-previous-review` with the immutable
+private predecessor descriptor(s). The current `--fr-review`/`--en-review`
+must already contain the independently approved target reviews, and configured
+web reader authority must match the target. A changed web deployment requires
+a new reader review. No change of campaign, database, schema, SQL capture or
+producer provenance is allowed; a handoff cannot promote maintenance-only
+authority to a web-reader domain. This is not a means of approving changed
+projection code. A release with incompatible projections needs independent
+validation before the target descriptor can be supplied.
+
+The production launcher acquires the exclusive deployment lock for handoffs.
+Existing campaign and database locks remain mandatory. After normal verified
+repair and compact assessment, the exact old seal may be replaced in the same
+MariaDB transaction, advancing the graph generation. If already transferred,
+retry renews the target without advancing solely for the retry. If unsealed,
+ordinary clean publication resumes. An unrelated seal, dirty journal, expired
+source or inconsistent installation cannot be adopted. Failure after binding
+revokes only the expected old or new seal; no dirty token is discarded.
+Rollback uses the independently approved original descriptor as target and
+the newer descriptor as predecessor, with the original compatible runtime
+restored and the reader configuration matching. It never restores SQL rows
+or old cache generations from a historical report.
+
+The two wikis are separate transactions. Retain both private reviews until
+the corresponding production handoffs and HTTP checks succeed. The launcher
+does not edit LocalSettings, switch Git refs, or reload PHP-FPM. The Farm
+deployment workflow must orchestrate these operations and retain a durable
+recovery intent before any changes to production configuration.

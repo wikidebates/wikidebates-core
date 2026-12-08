@@ -36,6 +36,10 @@ if mode == 'maintain-reviewed':
 	assert option('--reviewed-checkpoint-seconds') == seconds
 	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
 	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
+	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
+	if previous:
+		assert Path(option('--previous-reviewed-maintenance-file')).name == previous
 	assert '--experimental-checkpoint-seconds' not in sys.argv
 	if seconds == '0':
 		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
@@ -371,6 +375,31 @@ with tempfile.TemporaryDirectory() as temporary:
 	payload["maintenance_compatibility_sha256"] = None
 	bad_path.write_text(json.dumps(payload))
 	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	# Keep the old reviewed descriptors separately; only the affected wiki
+	# receives a predecessor. Interrupted/repeated runs use the same inputs.
+	previous_path = directory / "fr-previous.json"
+	previous = json.loads(bad_path.read_text())
+	previous["maintenance_compatibility_sha256"] = "7" * 64
+	previous["review_sha256"] = "2" * 64
+	previous_path.write_text(json.dumps(previous))
+	previous_path.chmod(0o600)
+	current = previous | {"review_sha256": "3" * 64}
+	bad_path.write_text(json.dumps(current))
+	previous_args = ("--fr-previous-review", str(previous_path))
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(previous_path.read_text()) == previous
+	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)
 	assert calls() == []
 	for path, data in originals.items():
 		if path.name.endswith("-review.json"):

@@ -21,7 +21,7 @@ import zipfile
 PRODUCTION_MW = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
 
 
-def reviewed_deployment_lock(mw, root, mode, *, production_root=PRODUCTION_MW, execute=os.execv):
+def reviewed_deployment_lock(mw, root, mode, *, exclusive=False, production_root=PRODUCTION_MW, execute=os.execv):
 	"""Hold the existing farm lock for the entire production reviewed pass."""
 	if mode != "maintain-reviewed" or mw != production_root:
 		return ()
@@ -35,11 +35,13 @@ def reviewed_deployment_lock(mw, root, mode, *, production_root=PRODUCTION_MW, e
 	if value is None and lock_mode is None:
 		# Reload this launcher only AFTER the wrapper has acquired the lock:
 		# never run a mixture of the old Python and new PHP checkout.
-		execute(sys.executable, [sys.executable, str(wrapper), "--shared", "--",
+		execute(sys.executable, [sys.executable, str(wrapper), *([] if exclusive else ["--shared"]), "--",
 			sys.executable, str(root / "runArgumentGraphCampaign.py"), *sys.argv[1:]])
 		raise RuntimeError("Farm lock wrapper did not exec")
 	if value is None or lock_mode is None:
 		raise RuntimeError("Incomplete inherited deployment lock")
+	if exclusive and lock_mode != "exclusive":
+		raise RuntimeError("Graph review handoff requires the exclusive deployment lock")
 	helper = runpy.run_path(str(wrapper))
 	validate = helper.get("validate_inherited_lock")
 	if not callable(validate):
@@ -76,7 +78,7 @@ def load(path):
 	return json.loads(path.read_text(encoding="utf-8"))
 
 
-def reviewed_inputs(args, root, mw, state_dir, plan):
+def reviewed_inputs(args, root, mw, state_dir, plan, *, previous=False):
 	# A reviewed pass must use the official deployed code, not an
 	# arbitrary experimental checkout or a newly created campaign.
 	if root != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
@@ -86,7 +88,10 @@ def reviewed_inputs(args, root, mw, state_dir, plan):
 	schema_keys = {"wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"}
 	reviews = {}
 	for language in ("en", "fr"):
-		path = getattr(args, language + "_review").expanduser().absolute()
+		source = getattr(args, language + ("_previous_review" if previous else "_review"))
+		if previous and source is None:
+			continue
+		path = source.expanduser().absolute()
 		if path.parent.resolve(strict=True) != path.parent or path.parent.stat().st_uid != os.getuid() or \
 			stat.S_IMODE(path.parent.stat().st_mode) != 0o700 or path.is_symlink() or not path.is_file() or \
 			path.stat().st_uid != os.getuid() or path.stat().st_size > 16384:
@@ -154,6 +159,7 @@ def main():
 	for language in ("fr", "en"):
 		parser.add_argument("--" + language + "-config", type=Path)
 		parser.add_argument("--" + language + "-review", type=Path)
+		parser.add_argument("--" + language + "-previous-review", type=Path)
 		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
@@ -161,6 +167,9 @@ def main():
 		selector.add_argument("--" + language + "-wiki")
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
+	handoff = args.fr_previous_review is not None or args.en_previous_review is not None
+	if handoff and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
+		parser.error("Previous reviews require positive reviewed maintenance")
 	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
 		"run": "install-experiment", "migrate": "migrate-experiment",
 		"reconcile": "reconcile-experiment", "maintain": "maintain-experiment", "rollback": "rollback-experiment"
@@ -215,7 +224,7 @@ def main():
 		parser.error("PHP executable not found")
 	mw = args.mediawiki.resolve(strict=True)
 	root = Path(__file__).resolve().parent
-	deployment_fds = reviewed_deployment_lock(mw, root, args.mode)
+	deployment_fds = reviewed_deployment_lock(mw, root, args.mode, exclusive=handoff)
 	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
 		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
@@ -252,11 +261,20 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			"databases": None}
 		save(plan_path, plan)
 	reviews = {}
+	previous_reviews = {}
 	if args.mode == "maintain-reviewed":
 		if not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(languages) or \
 			not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(languages):
 			raise RuntimeError("Original bilingual installation plan required")
 		reviews = reviewed_inputs(args, root, mw, state_dir, plan)
+		previous_reviews = reviewed_inputs(args, root, mw, state_dir, plan, previous=True)
+		for language, (path, old) in previous_reviews.items():
+			new_path, new = reviews[language]
+			if path == new_path or old["review_sha256"] == new["review_sha256"] or \
+				("web_deployment_sha256" in old) != ("web_deployment_sha256" in new) or \
+				("web_deployment_sha256" in old and old["web_deployment_sha256"] != new["web_deployment_sha256"]
+					and old["reader_review_sha256"] == new["reader_review_sha256"]):
+				raise RuntimeError("Handoff requires distinct independent reviews for " + language)
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
@@ -303,6 +321,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--confirm", args.confirm, "--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
+			if language in previous_reviews:
+				command.extend(["--previous-reviewed-maintenance-file", str(previous_reviews[language][0])])
 			for name in ("repair_rounds", "renew_limit", "renew_before"):
 				value = getattr(args, name)
 				if value is not None:
