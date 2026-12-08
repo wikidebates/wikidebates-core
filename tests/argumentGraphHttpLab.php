@@ -9,6 +9,7 @@ final class WDGraphHttpLab {
 	private string $language;
 	private $process;
 	private array $measurements = [];
+	private array $readingMeasurements = [];
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
 		string $language, array $review, string $deniedTitle ) {
@@ -238,6 +239,84 @@ final class WDGraphHttpLab {
 		return $data['result'];
 	}
 
+	/** Delete only synthetic fragment entries between sequential cold samples. */
+	private function clearReading( string $title ): void {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		foreach ( glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' ) as $path ) {
+			check( is_file( $path ) && !is_link( $path ) && unlink( $path ),
+				'Only disposable fragment payload is cleared; keep generation and locks' );
+		}
+	}
+
+	/** Real ApiEntryPoint, without the FauxRequest preparation hook. */
+	public function readApi( string $title, string $skin, string $expected, string $label,
+		array $extra = [] ): array {
+		$path = $this->state . '/api-resources.json';
+		if ( is_file( $path ) ) { unlink( $path ); }
+		$ua = $skin === 'minerva'
+			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
+			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$query = http_build_query( [
+			'action' => 'wikidebatesreading', 'page' => $title, 'useskin' => $skin,
+			'uselang' => $this->language, 'format' => 'json', 'formatversion' => 2,
+		], '', '&', PHP_QUERY_RFC3986 );
+		$start = hrtime( true );
+		$body = file_get_contents( $this->origin . '/api.php?' . $query, false,
+			stream_context_create( [ 'http' => [
+				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
+				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity',
+					'Accept-Language: ' . $this->language, ...$extra ],
+			] ] ) );
+		$elapsed = ( hrtime( true ) - $start ) / 1e6;
+		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
+		$cacheControl = [];
+		foreach ( $http_response_header ?? [] as $header ) {
+			if ( stripos( $header, 'Cache-Control:' ) === 0 ) {
+				$cacheControl[] = strtolower( trim( substr( $header, strlen( 'Cache-Control:' ) ) ) );
+			}
+		}
+		$control = implode( ', ', $cacheControl );
+		check( is_string( $body ) && $status === 200, 'Real reading API HTTP 200: ' . $label );
+		$data = json_decode( $body, true, 512, JSON_THROW_ON_ERROR )['wikidebatesreading'] ?? null;
+		check( is_array( $data ) && is_string( $data['html'] ?? null ), 'Real API fragment: ' . $label );
+		check( is_file( $path ), 'Real reading API resource observation completed' );
+		$resource = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
+		$this->readingMeasurements[] = [
+			'case' => $label, 'skin' => $skin, 'http' => $status,
+			'source' => $data['source'] ?? null, 'expected' => $expected,
+			'http_ms' => round( $elapsed, 3 ), 'php_wall_ms' => round( $resource['wall_ms'], 3 ),
+			'cpu_us' => $resource['cpu_us'], 'peak_bytes' => $resource['peak_bytes'],
+			'response_bytes' => strlen( $body ),
+		];
+		same( $expected, $data['source'] ?? null, 'Real reading API source: ' . $label );
+		check( str_contains( $data['html'], 'WD graph readable summary' ) &&
+			!isset( $data['_graph_html'] ) && !isset( $data['_graph_cache'] ) && !isset( $data['_expires'] ),
+			'Real API preserves readable summary and does not expose internal proofs' );
+		check( preg_match( '/(?:^|,\\s*)(?:private|no-store)(?:,|$)/', $control ) &&
+			!preg_match( '/(?:^|,\\s*)public(?:,|$)/', $control ),
+			'Reviewed real API is not a shared HTTP cache response' );
+		return $data;
+	}
+
+	/** Paired cold/warm HTTP samples, with the reviewed full HTML already valid. */
+	public function benchmarkReadingApi( string $title ): void {
+		try {
+			for ( $round = 0; $round < 4; $round++ ) {
+				$skins = $round % 2 === 0 ? [ 'vector', 'minerva' ] : [ 'minerva', 'vector' ];
+				foreach ( $skins as $skin ) {
+					$this->clearReading( $title );
+					$cold = $this->readApi( $title, $skin, 'parser', 'cold-' . $round );
+					$warm = $this->readApi( $title, $skin, 'fragment-cache', 'warm-' . $round );
+					same( $cold['html'], $warm['html'], 'Real API cache replay preserves exact fragment bytes' );
+				}
+			}
+			$this->readApi( $title, 'vector', 'parser', 'cookie-bypass', [ 'Cookie: wd_test_preference=personal' ] );
+			$this->readApi( $title, 'vector', 'fragment-cache', 'after-cookie-bypass' );
+		} finally {
+			$this->clearReading( $title );
+		}
+	}
+
 	/** Corrupt only the disposable fragment file; never the full HTML source. */
 	public function corruptReading( string $title, string $kind ): void {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
@@ -305,6 +384,12 @@ final class WDGraphHttpLab {
 			$this->process = null;
 		}
 		echo json_encode( [ 'reviewed_html_http' => $this->measurements ], JSON_THROW_ON_ERROR ) . "\n";
+		if ( $this->readingMeasurements !== [] ) {
+			echo 'WD_REVIEWED_READING_API ' . json_encode( [
+				'language' => $this->language, 'php' => PHP_VERSION,
+				'samples' => $this->readingMeasurements,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		}
 		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log' ] as $name ) {
 			$log = $this->state . '/' . $name;
 			if ( is_file( $log ) ) {
