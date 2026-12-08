@@ -49,6 +49,7 @@
 		"AuthChangeFormFields": "MediaWiki\\Extension\\Wikidebates\\Hooks::onAuthChangeFormFields",
 		"OutputPageCheckLastModified": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onOutputPageCheckLastModified",
 		"ApiMakeParserOptions": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationPilot::onApiMakeParserOptions",
+		"ParserAfterParse": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse",
 		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
@@ -1074,6 +1075,10 @@
 		"DebatePHPDiagnostics": {
 			"value": false,
 			"description": "Log renderer integration diagnostics to the DebatePHP debug channel."
+		},
+		"WikidebatesNativeGraphCacheReuse": {
+			"value": false,
+			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."
 		},
 		"WikidebatesNativeGraphReadReview": {
 			"value": false,

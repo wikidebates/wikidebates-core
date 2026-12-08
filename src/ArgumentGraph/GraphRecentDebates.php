@@ -99,6 +99,7 @@ final class GraphRecentDebates {
 			$permissions = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
 			$minimum = PHP_INT_MAX;
+			$witness = [];
 			foreach ( array_chunk( array_keys( $walk['nodes'] ), 500 ) as $ids ) {
 				$seen = [];
 				$rows = $db->newSelectQueryBuilder()
@@ -133,6 +134,8 @@ final class GraphRecentDebates {
 						return self::unavailable( 'source-identity-changed' );
 					}
 					$seen[$id] = true;
+					$witness[] = [ 'id' => $id, 'title' => (string)$row->wagp_title,
+						'revision' => (int)$row->wagp_revision ];
 					$minimum = min( $minimum, (int)$row->wagp_valid_until );
 				}
 				if ( count( $seen ) !== count( $ids ) ) {
@@ -165,6 +168,7 @@ final class GraphRecentDebates {
 			return [
 				'status' => 'candidate', 'authoritative' => false, 'parents' => $parents,
 				'repair_epoch' => $epoch, 'valid_until' => $until,
+				'cache_witness' => $witness,
 				'source_count' => count( $sources ), 'node_count' => count( $walk['nodes'] ),
 				'rows_read' => $walk['rows_read'], 'work' => $walk['work'],
 			];
