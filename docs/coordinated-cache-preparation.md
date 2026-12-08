@@ -193,3 +193,33 @@ script de remplissage.
 Le fichier publié peut être ancien, mais ne doit pas devenir accessible après suppression, masquage d'une révision ou retrait des permissions. Les mécanismes existants d'invalidation et les contrôles `AnonymousCacheSafety` doivent être conservés. Aucun rendu ne doit réutiliser les fichiers HTML anonymes pour un utilisateur connecté.
 
 Les anciennes procédures de suivi des dépendances SMW et de réparation des purges sémantiques sont historiques, non requises pour la politique ci-dessus et ne doivent pas être réactivées dans ce chantier.
+
+
+## Préchauffage après le retrait de SMW
+
+En mode SQL certifié, les consommateurs bornés de la file directe et du
+balayage quotidien ouvrent une fenêtre de travail sur la génération
+courante, auprès de la base primaire en autocommit. Ils vérifient que le
+certificat dispose d'au moins quinze secondes de validité avant une page,
+puis contrôlent la même génération avant et après chaque phase et avant
+l'acquittement. Un renouvellement de certificat pour la même génération
+n'interrompt pas le travail. La vérification est un contrôle de
+planification, pas une autorisation de réutiliser un résultat : chaque
+cache continue à appliquer intégralement ses propres preuves et permissions.
+
+`stop_reason: graph-deferred` est une interruption temporaire normale :
+le cron ne consomme ni la demande concernée ni le curseur historique, et
+ne la transforme pas en échec propre à la page. Les phases déjà réalisées
+ne sont pas détruites. Une exécution ultérieure reprend le travail dans
+une fenêtre propre. Même les pages indépendantes du graphe sont reportées
+par ce garde de *préchauffage* conservateur ; leur consultation ordinaire
+et leurs HIT publics restent inchangés.
+
+Le backfill parallèle historique n'est pas activable dans ce mode tant
+qu'il ne sait pas gérer les interruptions de génération et les coûts
+mesurés. Ses commandes de diagnostic et d'arrêt restent utilisables.
+Pour la première réactivation, privilégier les lots directs bornés
+(`prepareDailyCaches --queue-only`), sans relancer un balayage massif.
+La génération peut changer après une édition ou un renouvellement de
+projections ; les fichiers ne sont pas déclarés valides pour cette
+raison. Aucun cron de production n'est installé par ce changement.

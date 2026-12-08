@@ -97,6 +97,50 @@ try {
 		'The three caches run sequentially in the declared order');
 	$check($queue->current(11) === null, 'Completed record is removed');
 
+	// Exercise the real queue and coordinator with a changing graph window.
+	// An unavailable seal must not mark a page prepared, or issue any GET.
+	$guardQueue = new CachePreparationQueue($root, 'reviewed-fr');
+	$guardQueue->enqueue(11, 100);
+	$original = $guardQueue->current(11);
+	$generation = 7;
+	$available = false;
+	$guarded = new CachePreparationCoordinator($guardQueue,
+		static function () use (&$generation, &$available): ?Closure {
+			if (!$available) { return null; }
+			$expected = $generation;
+			return static function () use (&$generation, &$available, $expected): bool {
+				return $available && $generation === $expected;
+			};
+		});
+	$latest = static fn(int $id): ?int => 100;
+	$identity = static fn(int $id): ?string => 'public-identity';
+	$guardCalls = [];
+	$guardPrepare = static function (string $phase) use (&$guardCalls): array {
+		$guardCalls[] = $phase;
+		return ['ok' => true, 'status' => 'REUSED'];
+	};
+	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === [] && $guardQueue->current(11) === $original,
+		'Unavailable graph neither renders nor acknowledges a direct edit');
+	$check($guarded->processUnqueued(12, 100, $latest, $guardPrepare, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === [], 'Unavailable graph cannot complete a historical page');
+	$available = true;
+	$changeDuringPhase = static function (string $phase) use (&$generation, $guardPrepare): array {
+		$result = $guardPrepare($phase);
+		$generation++;
+		return $result;
+	};
+	$check($guarded->process($original, $latest, $changeDuringPhase, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === ['vector'] && $guardQueue->current(11) === $original,
+		'New graph generation during Vector defers remaining phases and retains exact queue record');
+	$guardCalls = [];
+	$check($guarded->processUnqueued(12, 100, $latest, $changeDuringPhase, $identity)['state'] === 'graph-deferred' &&
+		$guardCalls === ['vector'], 'Generation change cannot complete or checkpoint historical page');
+	$guardCalls = [];
+	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'acknowledged' &&
+		$guardQueue->current(11) === null && $guardCalls === CachePreparationCoordinator::PHASES,
+		'Next clean generation resumes the same record with all normal checks');
+
 	$scanCalls = [];
 	$scanPrepare = static function (string $phase, int $id) use (&$scanCalls): array {
 		$scanCalls[] = $phase;

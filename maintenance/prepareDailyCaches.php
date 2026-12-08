@@ -4,6 +4,7 @@ use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheDeferral;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
@@ -140,7 +141,7 @@ class PrepareDailyCaches extends Maintenance {
 					'isRedirect' => (bool)$row->page_is_redirect
 				] : null;
 			};
-			$coordinator = new CachePreparationCoordinator($queue);
+			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...));
 			$failures = $execute ? new ParallelBackfillFailures($queue) : null;
 			$deferral = $execute ? new DailyCacheDeferral($queue, $failures) : null;
 			$commands = null;
@@ -183,6 +184,10 @@ class PrepareDailyCaches extends Maintenance {
 					['pageId' => $id, 'revisionId' => $record['revisionId'], 'state' => 'preview-queue'];
 				$report['pages'][] = $result;
 				$report['queue_processed']++;
+				if ($result['state'] === 'graph-deferred') {
+					$report['stop_reason'] = 'graph-deferred';
+					break;
+				}
 				if ($result['state'] === 'acknowledged') {
 					$report['queue_acknowledged']++;
 					$failures->resolved($id);
@@ -238,6 +243,13 @@ class PrepareDailyCaches extends Maintenance {
 							$result = $coordinator->processUnqueued(
 								$id, (int)$row->page_latest, $latest, $prepare, $identity
 							);
+							if ($result['state'] === 'graph-deferred') {
+								// No page failure or extra queue entry: the
+								// current cursor is retained for a later pass.
+								$report['stop_reason'] = 'graph-deferred';
+								$report['pages'][] = $result;
+								break 2;
+							}
 							if (CachePreparationCoordinator::isExplicitNoCacheRace($result)) {
 								$build = $queue->lockBuildPage($id);
 								try {
