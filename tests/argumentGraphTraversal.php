@@ -210,6 +210,25 @@ foreach ( array_keys( $nodes ) as $id ) {
 	}
 }
 
+// Batch closure shares the same roots for every source, including debates
+// themselves, an isolated argument, cycles, diamonds and high IDs.
+$batchIds = array_reverse( array_keys( $nodes ) );
+$batch = GraphTraversal::walkUpBatch( $db, $batchIds );
+same( 'candidate', $batch['status'], 'Complete batch closure available' );
+same( $batchIds, array_keys( $batch['selected_roots'] ), 'Preserve supplied source order' );
+foreach ( $batchIds as $id ) {
+	$single = $walk( $id );
+	same( array_intersect_key( $single['roots'], $single['selected_paths'] ),
+		$batch['selected_roots'][$id], 'Batch and single selected roots agree' );
+}
+same( [], $batch['selected_roots'][23], 'Known isolated source is empty' );
+same( 'unavailable', GraphTraversal::walkUpBatch( $db, [ 10, 999 ] )['status'],
+	'Missing source cannot become empty or partially ranked' );
+same( 'row-budget', GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 1 )['reason'],
+	'Batch row budget refuses whole result' );
+same( 'work-budget', GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 100000, null, null, null, 1 )['reason'],
+	'Batch PHP work budget refuses whole result' );
+
 // Check the actual single-statement fenced traversal, not merely a
 // separate journal preflight. All checkpoints in this fixture are
 // synthetic, deliberately not issued by a production validator.
@@ -254,10 +273,14 @@ $noReach = static function ( array $result, string $label ): void {
 	check( !array_key_exists( 'reachable', $result ), 'Unavailable result has no negative or positive verdict' );
 };
 $assertClosed( 'No checkpoint' );
+same( 'unavailable', GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 100000, $contract, $now )['status'],
+	'No checkpoint refuses entire batch' );
 $noReach( $reach( 23, 10 ), 'No checkpoint blocks adaptive lookup' );
 $commit();
 $publish();
 $assertOpen( 'Matching checkpoint' );
+same( true, GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 100000, $contract, $now )['fence_matched'],
+	'Batch anchors use the same checkpoint' );
 $proofEpoch = $reach( 23, 10 )['repair_epoch'];
 same( 'candidate', GraphTraversal::walk( $db, 10, 'up', 100000, $contract, $now, false, $proofEpoch )['status'],
 	'Expected epoch binds recursive walk' );
@@ -341,6 +364,8 @@ $commit();
 $db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $entry ] ), IDatabase::ATOMIC_CANCELABLE );
 $commit();
 $assertClosed( 'Committed dirty token' );
+same( 'unavailable', GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 100000, $contract, $now )['status'],
+	'Any dirty token refuses batch even for unrelated source' );
 $noReach( $reach( 23, 10 ), 'Unrelated dirty token blocks adaptive lookup' );
 $pending = Journal::pending( $db );
 $db->doAtomicSection( __METHOD__, static function () use ( $db, $pending ): void {

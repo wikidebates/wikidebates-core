@@ -283,16 +283,23 @@ final class GraphTraversal {
 	 * Shared SQL for traversal and the isolated EXPLAIN/latency study.
 	 * The old optimizer-chosen join is retained only for comparison.
 	 */
-	private static function walkSql( IDatabase $db, int $id, string $direction, int $maxRows,
+	private static function walkSql( IDatabase $db, int|array $id, string $direction, int $maxRows,
 		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null ): string {
-		[ $from, $to ] = self::validate( $id, $direction, $maxRows );
+		[ $from, $to ] = self::validate( is_array( $id ) ? $id[0] : $id, $direction, $maxRows );
 		$condition = self::readCondition( $db, $contract, $now, $expectedEpoch );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$fields = self::nodeFields( 's' );
 		// Use a wide anchor on MariaDB; a small integer literal must not
 		// determine the width of all recursively produced page IDs.
-		$anchor = $db->getType() === 'mysql' ? "CAST($id AS UNSIGNED)" : "CAST($id AS INTEGER)";
+		if ( is_array( $id ) ) {
+			// The batch caller validates every ID before constructing SQL.
+			$ids = implode( ',', $id );
+			$seed = "SELECT wagp_page FROM $pages WHERE wagp_page IN ($ids) AND ($condition)";
+		} else {
+			$anchor = $db->getType() === 'mysql' ? "CAST($id AS UNSIGNED)" : "CAST($id AS INTEGER)";
+			$seed = "SELECT $anchor WHERE ($condition)";
+		}
 		$recursiveFrom = "$edges AS e JOIN reachable AS r ON e.$from=r.id";
 		$outerEdges = "$edges AS e";
 		$resolved = 'e.wage_child IS NOT NULL';
@@ -311,7 +318,7 @@ final class GraphTraversal {
 			}
 		}
 		return "WITH RECURSIVE reachable(id) AS (
-			SELECT $anchor WHERE ($condition)
+			$seed
 			UNION
 			SELECT e.$to FROM $recursiveFrom
 			WHERE $resolved
@@ -434,23 +441,7 @@ final class GraphTraversal {
 					$roots[$nodeId] = $depth;
 				}
 			}
-			// Renderer keeps parent chains shorter than four pages, then
-			// appends the subject: at most three edges including the subject.
-			$selected = array_filter( $roots, static fn ( int $depth ): bool => $depth <= 3 );
-			if ( !$selected && $roots ) {
-				$best = null;
-				foreach ( $roots as $root => $depth ) {
-					// MediaWiki canonical display text uses spaces, not DB-key
-					// underscores. Use that text for the bytewise title tie.
-					$label = str_replace( '_', ' ', $nodes[$root]['title'] );
-					$bestLabel = $best === null ? '' : str_replace( '_', ' ', $nodes[$best]['title'] );
-					if ( $best === null || $depth < $roots[$best] ||
-						( $depth === $roots[$best] && strcmp( $label, $bestLabel ) < 0 ) ) {
-						$best = $root;
-					}
-				}
-				$selected[$best] = $roots[$best];
-			}
+			$selected = self::selectRoots( $roots, $nodes );
 			foreach ( $selected as $root => $depth ) {
 				$path = [ $root ];
 				$cursor = $root;
@@ -466,6 +457,127 @@ final class GraphTraversal {
 			'nodes' => $nodes, 'distances' => $distance, 'cycle_member' => $cycle,
 			'direct' => self::sortRoles( $direct ), 'roots' => $roots,
 			'selected_paths' => $paths,
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+	}
+
+	/** Shared root policy for article navigation and recent-debate ranking. */
+	private static function selectRoots( array $roots, array $nodes ): array {
+		// Renderer keeps parent chains shorter than four pages, then
+		// appends the subject: at most three edges including the subject.
+		$selected = array_filter( $roots, static fn ( int $depth ): bool => $depth <= 3 );
+		if ( !$selected && $roots ) {
+			$best = null;
+			foreach ( $roots as $root => $depth ) {
+				// MediaWiki canonical display text uses spaces, not DB-key
+				// underscores. Use that text for the bytewise title tie.
+				$label = str_replace( '_', ' ', $nodes[$root]['title'] );
+				$bestLabel = $best === null ? '' : str_replace( '_', ' ', $nodes[$best]['title'] );
+				if ( $best === null || $depth < $roots[$best] ||
+					( $depth === $roots[$best] && strcmp( $label, $bestLabel ) < 0 ) ) {
+					$best = $root;
+				}
+			}
+			$selected[$best] = $roots[$best];
+		}
+		return $selected;
+	}
+
+	/**
+	 * One deduplicating inverse closure for up to 250 recent sources.
+	 * Shared ancestors are fetched once, not once per source. Reuse the
+	 * exact single-walk edge and root contracts. Per-source breadth-first
+	 * search has a separate work budget, including cycles and diamonds.
+	 * No partial list (even for an apparently isolated source) is returned.
+	 * Only staged candidates are observed; verify current identity,
+	 * permissions and a fresh primary fence separately.
+	 */
+	public static function walkUpBatch( IDatabase $db, array $ids, int $maxRows = self::MAX_ROWS,
+		?string $contract = null, ?int $now = null, ?int $expectedEpoch = null,
+		int $maxWork = 1000000 ): array {
+		if ( !array_is_list( $ids ) || !$ids || count( $ids ) > 250 ||
+			$maxWork < 1 || $maxWork > 1000000 ) {
+			throw new \InvalidArgumentException( 'Invalid recent graph batch' );
+		}
+		foreach ( $ids as $id ) {
+			if ( !is_int( $id ) ) {
+				throw new \InvalidArgumentException( 'Expected integer graph source IDs' );
+			}
+			self::validate( $id, 'up', $maxRows );
+		}
+		if ( count( array_unique( $ids ) ) !== count( $ids ) ) {
+			throw new \InvalidArgumentException( 'Duplicate graph source IDs' );
+		}
+		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'unsupported-database' );
+		}
+		$sql = self::walkSql( $db, $ids, 'up', $maxRows, $contract, $now, false, $expectedEpoch );
+		$nodes = $adjacency = $observed = [];
+		$count = 0;
+		foreach ( $db->query( $sql, __METHOD__ ) as $row ) {
+			if ( ++$count > $maxRows ) {
+				return self::unavailable( 'row-budget' );
+			}
+			$id = (int)$row->reached_id;
+			$node = self::node( $row );
+			if ( $node === null ) {
+				return self::unavailable( 'missing-or-invalid-state' );
+			}
+			$nodes[$id] = $node;
+			if ( $row->neighbor !== null ) {
+				$neighbor = (int)$row->neighbor;
+				$adjacency[$id][$neighbor] = true;
+				$observed[] = [ $id, $neighbor, (int)$row->role, $row->resolution ];
+			}
+		}
+		foreach ( $ids as $id ) {
+			if ( !isset( $nodes[$id] ) ) {
+				return self::unavailable( 'fence-or-state-unavailable' );
+			}
+		}
+		foreach ( $observed as [ $child, $parent, $role, $resolution ] ) {
+			if ( !isset( $nodes[$parent] ) ) {
+				return self::unavailable( 'incomplete-closure' );
+			}
+			if ( !self::validEdge( $role, $nodes[$parent], $nodes[$child], $resolution ) ) {
+				return self::unavailable( 'invalid-edge' );
+			}
+		}
+		unset( $observed );
+		$selected = $covered = [];
+		$work = 0;
+		foreach ( $ids as $id ) {
+			$distance = [ $id => 0 ];
+			$queue = [ $id ];
+			$roots = [];
+			for ( $i = 0; $i < count( $queue ); $i++ ) {
+				if ( ++$work > $maxWork ) {
+					return self::unavailable( 'work-budget' );
+				}
+				$current = $queue[$i];
+				$covered[$current] = true;
+				if ( $nodes[$current]['kind'] === RelationRows::DEBATE ) {
+					$roots[$current] = $distance[$current];
+				}
+				foreach ( $adjacency[$current] ?? [] as $parent => $unused ) {
+					if ( ++$work > $maxWork ) {
+						return self::unavailable( 'work-budget' );
+					}
+					if ( !isset( $distance[$parent] ) ) {
+						$distance[$parent] = $distance[$current] + 1;
+						$queue[] = $parent;
+					}
+				}
+			}
+			ksort( $roots, SORT_NUMERIC );
+			$selected[$id] = self::selectRoots( $roots, $nodes );
+		}
+		if ( count( $covered ) !== count( $nodes ) ) {
+			return self::unavailable( 'incomplete-closure' );
+		}
+		return [
+			'status' => 'candidate', 'authoritative' => false,
+			'nodes' => $nodes, 'selected_roots' => $selected,
+			'rows_read' => $count, 'work' => $work,
 		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
 	}
 }

@@ -6,7 +6,6 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -195,28 +194,26 @@ final class ArgumentTargetMaintenance {
 			$factory->rollbackPrimaryChanges( __METHOD__ );
 			throw $e;
 		}
-		// The revision is committed. A later semantic failure must never
+		// The revision is committed. A later refresh failure must never
 		// be treated as an uncommitted edit or cause a second revision.
 		try {
 			DeferredUpdates::doUpdates();
 			$factory->commitPrimaryChanges( __METHOD__ );
-			if ( NativeSemanticApi::available() ) {
-				$source = [ 'title' => Title::newFromText( $plan['title'] ), 'id' => $plan['id'], 'revision' => $newRevision ];
-				$children = [];
-				foreach ( $plan['targets'] as $chain ) {
-					$child = end( $chain );
-					$children[$child['id']] = $child;
-				}
-				// Refresh the one saved parent before the affected children.
-				// Reuse the same revision-checked PRESEND path as rename.
-				$sources = [ $source ];
-				foreach ( $children as $child ) {
-					ArgumentSemanticRefresh::afterRename( Title::makeTitle( NS_MAIN, $child['title'] ), $child['id'], $sources );
-					$sources = [];
-				}
-				DeferredUpdates::doUpdates();
-				$factory->commitPrimaryChanges( __METHOD__ );
+			$source = [ 'title' => Title::newFromText( $plan['title'] ), 'id' => $plan['id'], 'revision' => $newRevision ];
+			$children = [];
+			foreach ( $plan['targets'] as $chain ) {
+				$child = end( $chain );
+				$children[$child['id']] = $child;
 			}
+			// Refresh the one saved parent before the affected children.
+			// Reuse the same revision-checked PRESEND path as rename.
+			$sources = [ $source ];
+			foreach ( $children as $child ) {
+				ArgumentRelationRefresh::afterRename( Title::makeTitle( NS_MAIN, $child['title'] ), $child['id'], $sources );
+				$sources = [];
+			}
+			DeferredUpdates::doUpdates();
+			$factory->commitPrimaryChanges( __METHOD__ );
 		} catch ( \Throwable $e ) {
 			$factory->rollbackPrimaryChanges( __METHOD__ );
 			return [ 'status' => 'saved_refresh_error', 'new_revision' => $newRevision, 'error' => $e->getMessage() ];

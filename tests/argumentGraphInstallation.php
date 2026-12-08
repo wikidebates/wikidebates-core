@@ -7,6 +7,7 @@ require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphProductionCheckpoint.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -262,6 +263,51 @@ try {
 		} );
 	}, 'Fixture deployment drift' );
 	check( !GraphChangeJournal::matchesFence( $db, $production, time() ), 'Post-publication drift revokes seal' );
+	$commit();
+	$owner->verifyInstalled();
+	// Reviewed handoff uses the same durable journal and compact SQL seal,
+	// but cannot grant either existing pilot or experimental authority.
+	$handoff = $review;
+	unset( $handoff['pilot_titles'], $handoff['deployment_sha256'] );
+	$handoff['maintenance_runtime_sha256'] = $runtime['runtime_sha256'];
+	$reviewedContract = ArgumentGraphReviewedMaintenance::contract( $handoff, $language );
+	check( is_string( $reviewedContract ) && $reviewedContract !== $contract &&
+		$reviewedContract !== $production, 'Distinct reviewed maintenance seal' );
+	same( null, GraphNavigationReview::contract( $handoff, $language ), 'Handoff never grants pilot reader authority' );
+	same( null, ArgumentGraphReviewedMaintenance::contract( $review, $language ), 'Pilot review cannot authorize handoff' );
+	ArgumentGraphReviewedMaintenance::assertBinding( $state, $owner->verifyInstalled(), $handoff, $language,
+		$state['campaign_id'] );
+	ArgumentGraphReviewedMaintenance::assertRuntime( $handoff, $runtime, $language );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertBinding( [ 'scan_complete' => false ] + $state,
+		$installed, $handoff, $language, $state['campaign_id'] ), 'completed producer' );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed,
+		[ 'capture_sha256' => str_repeat( 'f', 64 ) ] + $handoff, $language, $state['campaign_id'] ), 'installation differs' );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $handoff,
+		[ 'runtime_sha256' => $state['runtime_sha256'] ] + $runtime, $language ), 'runtime differs' );
+	$handoffGuard = static function () use ( $owner, $state, $handoff, $reviewedContract, $language, $runtime ): void {
+		ArgumentGraphReviewedMaintenance::assertBinding( $state, $owner->verifyInstalled( $reviewedContract ),
+			$handoff, $language, $state['campaign_id'] );
+		ArgumentGraphReviewedMaintenance::assertRuntime( $handoff, $runtime, $language );
+	};
+	$handoffPass = static function () use ( $db, $language, $reviewedContract, $commit, $handoffGuard ): array {
+		$result = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $handoffGuard,
+			static function ( string $event, array $data ): void {} );
+		return ArgumentGraphCheckpointCycle::finish( $db, $language, $reviewedContract, 120,
+			$result, $commit, $handoffGuard );
+	};
+	$handoffFirst = $handoffPass();
+	same( 'checkpoint-written', $handoffFirst['status'], 'Reviewed handoff publishes its own seal' );
+	check( !GraphChangeJournal::matchesFence( $db, $production, time() ), 'Reviewed seal cannot authorize pilot' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	check( !GraphChangeJournal::matchesFence( $db, $reviewedContract, time() ), 'Dirty journal vetoes reviewed seal' );
+	$commit();
+	$handoffNext = $handoffPass();
+	same( 'checkpoint-written', $handoffNext['status'], 'Verified repair republishes reviewed seal' );
+	check( $handoffNext['epoch'] > $handoffFirst['epoch'], 'Old epoch never reused during handoff' );
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $reviewedContract ), 'Reviewed seal revoked explicitly' );
 	$commit();
 	$owner->verifyInstalled();
 	$epoch = GraphChangeJournal::epoch( $db );

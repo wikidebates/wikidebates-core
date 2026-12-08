@@ -25,10 +25,12 @@
 				"maintenance/ArgumentGraphMaintenancePass.php",
 				"maintenance/ArgumentGraphCheckpointAssessment.php",
 				"maintenance/ArgumentGraphCheckpointCycle.php",
+				"maintenance/ArgumentGraphReviewedMaintenance.php",
 				"maintenance/ArgumentGraphTransitionProbe.php",
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
-				"tests/argumentGraphLauncher.py"
+				"tests/argumentGraphLauncher.py",
+				"src/RecentDebatePortal.php"
 			]
 		},
 		"push": {
@@ -58,10 +60,12 @@
 				"maintenance/ArgumentGraphMaintenancePass.php",
 				"maintenance/ArgumentGraphCheckpointAssessment.php",
 				"maintenance/ArgumentGraphCheckpointCycle.php",
+				"maintenance/ArgumentGraphReviewedMaintenance.php",
 				"maintenance/ArgumentGraphTransitionProbe.php",
 				"maintenance/ArgumentGraphSettings.php",
 				"maintenance/runArgumentGraphCampaign.py",
-				"tests/argumentGraphLauncher.py"
+				"tests/argumentGraphLauncher.py",
+				"src/RecentDebatePortal.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -88,7 +92,7 @@
 				},
 				{
 					"name": "Lint new graph code and run pure contract tests",
-					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\nphp tests/argumentGraphCampaignSettings.php"
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphReviewedMaintenance.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\nphp tests/argumentGraphCampaignSettings.php"
 				},
 				{
 					"name": "Pure parent navigation renderer contract",
@@ -123,7 +127,7 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
-					"run": "php tests/argumentGraphInstallation.php\nphp tests/argumentGraphCycleIntegration.php fr\nphp tests/argumentGraphCycleIntegration.php en\nphp tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nphp tests/argumentGraphRepairBatch.php fr\nphp tests/argumentGraphRepairBatch.php en\nphp tests/argumentGraphStoredAudit.php fr\nphp tests/argumentGraphStoredAudit.php en\nphp tests/argumentGraphRenewal.php fr\nphp tests/argumentGraphRenewal.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nphp tests/argumentGraphMutationCapture.php dirty-sql-full fr\nphp tests/argumentGraphMutationCapture.php dirty-sql-full en\nphp tests/argumentGraphDirtyJournal.php\nphp tests/argumentGraphWriteFence.php\nphp tests/argumentGraphQuarantine.php fr\nphp tests/argumentGraphQuarantine.php en\nfor mode in baseline hooks sql-only hybrid dirty-sql dirty-sql-full; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
+					"run": "php tests/argumentGraphInstallation.php\nphp tests/argumentGraphCycleIntegration.php fr\nphp tests/argumentGraphCycleIntegration.php en\nphp tests/argumentGraphRecentDebates.php fr\nphp tests/argumentGraphRecentDebates.php en\nphp tests/argumentGraphMediaWiki.php fr\nphp tests/argumentGraphMediaWiki.php en\nphp tests/argumentGraphRepairScope.php\nphp tests/argumentGraphTraversal.php\nphp tests/argumentGraphColdProjection.php fr\nphp tests/argumentGraphColdProjection.php en\nphp tests/argumentGraphRepairBatch.php fr\nphp tests/argumentGraphRepairBatch.php en\nphp tests/argumentGraphStoredAudit.php fr\nphp tests/argumentGraphStoredAudit.php en\nphp tests/argumentGraphRenewal.php fr\nphp tests/argumentGraphRenewal.php en\nset -euo pipefail\nphp tests/argumentGraphCoverage.php fr | tee /tmp/wd-graph-coverage-fr.json\nphp tests/argumentGraphCoverage.php en | tee /tmp/wd-graph-coverage-en.json\nphp tests/argumentGraphJournal.php\nphp tests/argumentGraphMutationCapture.php\nphp tests/argumentGraphMutationCapture.php sql-complement\nphp tests/argumentGraphMutationCapture.php sql-only\nphp tests/argumentGraphMutationCapture.php dirty-sql-full fr\nphp tests/argumentGraphMutationCapture.php dirty-sql-full en\nphp tests/argumentGraphDirtyJournal.php\nphp tests/argumentGraphWriteFence.php\nphp tests/argumentGraphQuarantine.php fr\nphp tests/argumentGraphQuarantine.php en\nfor mode in baseline hooks sql-only hybrid dirty-sql dirty-sql-full; do\n\tphp tests/argumentGraphWriteCosts.php \"$mode\" | tee \"/tmp/wd-graph-write-$mode.json\"\ndone"
 				},
 				{
 					"name": "Retain coverage and write benchmarks",

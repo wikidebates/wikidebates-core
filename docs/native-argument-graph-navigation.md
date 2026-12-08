@@ -315,3 +315,122 @@ and performs a real subsequent save to verify changed keywords persist
 and the capture journal vetoes the old seal. The fixture seal is synthetic
 and is not evidence that production has been certified. No new runtime
 configuration or production behavior is introduced by this test.
+
+
+### Recent debate convergence (candidate batch, not a live reader)
+
+The existing modified/active portals use 150/250 distinct human-edited
+sources and SMW's selected parent-debate annotations. Created mode is
+already native. The new diagnostic uses the same revision timeline and
+one deduplicating multi-source reverse closure. Every source uses the
+same near/deep root rule as article navigation (a debate contributes
+itself, an orphan contributes zero only after a complete observation).
+The candidate refuses the whole sample if any identity, visibility,
+permission, node, closure, resource budget or fence is unavailable.
+It checks the actual current revision and touched value, not the older
+human revision used for ordering. Both rankings share one epoch and
+ordered 250-source sample. Active counts and ties and modified first
+appearance reuse the existing portal ranking code. Within-source
+canonical title collation is explicit; compare historical SMW sort keys
+and any intentional shortest-path differences before cutover.
+
+This is not yet a new portal configuration or a permanent checkpoint
+publisher. The live render and preview/extra/pagination code is unchanged.
+The current private producer must remain pinned. A continuous reviewed
+maintenance binding, permission/cache contract and live error behavior
+when SMW is absent are still required. Do not use a historical report
+or an empty candidate as a certificate.
+
+Write-path follow-up: the existing 21 SQL triggers capture committed
+page identity, revision and related mutations. The repair scope already
+resolves old and new names, aliases and affected dependency inputs;
+it must remain the authority for incremental repair, rather than a
+new parallel index or SMW-derived list. AutoParentLink and ArgumentRename
+still schedule SMW refreshes; ArgumentDescendantRefreshJob currently
+recomputes descendant semantic data and purges cached pages. Separate
+native invalidation and journal repair from these semantic writes.
+In a continuously fenced reader, inverse traversal derives descendant
+ancestry without writing a copied breadcrumb to each descendant.
+Retain existing edit authorization, literal cycle checks, rename
+proposals and transactional identity checks. Test actual saves, moves,
+restore/delete, PageForms and stale parser/reading/HTTP output with and
+without SMW before disabling either extension. A global quarantine
+must remain blocked until independently repaired/reviewed.
+
+### Reviewed maintenance handoff (no public read authority)
+
+The dedicated campaign mode `maintain-reviewed` runs from the reviewed
+deployed Core checkout and uses the existing bounded verified repair
+worker. It does not re-run the corpus migration, rewrite the state
+cursor, install tables/triggers or silently rebind the original producer
+runtime. A private operator-reviewed descriptor must contain exactly
+language, campaign_id, database_sha256, capture_sha256, schema_sha256,
+producer_runtime_sha256, maintenance_runtime_sha256 and review_sha256.
+The original completed verified migration state and live installation
+must match the descriptor. The initialized CLI runtime must equal the
+separately approved maintenance runtime. The approval digest refers to
+the independent review of the producer/deployed projection and capture
+contract; the CLI does not create that approval or prove equivalence of
+changed projection code. A new runtime requires a new review.
+
+Use the existing CLI-only `ArgumentGraphSettings.php` wrapper for the
+deployed checkout (including parser limit reporting). Keep the original
+private 0600 state and descriptor in canonical 0700 directories. Retire
+the old scheduled private worker before handing off; the named lock
+serializes cooperating processes but is not a permanent scheduler lock.
+Use one reviewed pass per wiki, with `--mode maintain-reviewed`,
+`--confirm maintain-reviewed-graph`, `--reviewed-maintenance-file`
+and `--reviewed-checkpoint-seconds` (1-3600), plus the existing
+language, campaign-id, expected-database and state arguments. The
+existing bounded repair-rounds, renew-limit and renew-before options
+remain available. The bilingual launcher now supports the same reviewed mode.
+After a clean pass the existing compact SQL coverage and expiry
+assessment publishes an owned, separately domain-separated seal. Dirty
+or incomplete results fail closed; an owned blocked seal is revoked and
+the reviewed CLI returns an error. Acknowledged repair under a changed
+runtime uses the existing global quarantine path. The deadline is
+bounded by the earliest source expiry. Ordinary wiki edits veto the
+seal immediately through the transactional journal.
+
+To revoke, use the same descriptor and `--reviewed-checkpoint-seconds 0`
+with `--confirm revoke-reviewed-graph`, without repair options. A foreign
+checkpoint must never be adopted or overwritten. Do not schedule or
+activate this mode on production until the exact runtime and old-worker
+handoff are reviewed. Retaining a completed cursor is not a substitute
+for a reviewed projection compatibility decision. The reviewed
+maintenance seal is not accepted by GraphNavigationReview or any
+existing public reader. Continuous public authority, general cache
+admission, scheduling/monitoring and the actual no-SMW cutover remain
+separate work. The disposable MariaDB fixture exercises domain
+separation, exact binding/refusal, clean publication, dirty veto,
+verified repair, new epoch and owned revocation.
+
+
+### Periodic bilingual orchestration
+
+Run `maintenance/runArgumentGraphCampaign.py` from the official deployed
+`extensions/Wikidebates` checkout, with the original campaign directory,
+MediaWiki root, PHP 8.4 CLI and exact existing FR/EN selectors. Use
+`--mode maintain-reviewed --confirm maintain-reviewed-graph`,
+`--reviewed-checkpoint-seconds 300` (or another reviewed bounded lifetime)
+and both `--fr-review` and `--en-review` private descriptor paths.
+The launcher refuses a different checkout, campaign, database, saved
+migration or missing review, and checks both initialized runtime
+digests before either positive pass. The PHP command still performs
+all transaction/installation/runtime checks under its own named lock.
+It never uses preflight as publication authority. A failure on one
+wiki returns nonzero and the other pass is still attempted when both
+preflights succeeded. Reports remain private and the existing
+48-pass retention and launcher lock are reused.
+
+The scheduler must run the same pinned deployed command under the
+existing wiki maintenance account, with a bounded process lifetime,
+an interval shorter than the checkpoint lifetime, and monitoring of
+nonzero exit, backlog, expiry and seal freshness. Stop the old private
+producer before starting the reviewed worker; never allow an automatic
+review rewrite after a deployment changes the initialized runtime.
+Measure both pass durations and renewal throughput before choosing a
+production interval. Use explicit revocation (same reviews, zero
+seconds and `--confirm revoke-reviewed-graph`) without repair options;
+this uses status preflight so drift does not prevent revocation.
+No production scheduler is enabled by merging this code.
