@@ -15,6 +15,11 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class ArgumentCycleGuard {
 	private const MAX_TITLES = 250;
 	private const MAX_EDGES = 1500;
+	// Redirecting an existing page can merge two large argument branches.
+	// Keep the ordinary-edit limits; allow a separate, bounded live proof
+	// for a redirect instead of trusting an uncertified SQL negative result.
+	private const MAX_REDIRECT_TITLES = 2000;
+	private const MAX_REDIRECT_EDGES = 12000;
 	private static array $pending = [];
 
 	private static function targets( string $text, array $config ): ?array {
@@ -173,11 +178,15 @@ final class ArgumentCycleGuard {
 			return 'ok';
 		}
 
+		$isRedirect = $newShape['kind'] === 'redirect';
+		$maxTitles = $isRedirect ? self::MAX_REDIRECT_TITLES : self::MAX_TITLES;
+		$maxEdges = $isRedirect ? self::MAX_REDIRECT_EDGES : self::MAX_EDGES;
 		$resolved = [];
 		$observed = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $subject, $config, &$resolved, &$observed, &$edges ): array {
-			if ( ++$edges > self::MAX_EDGES ) {
+		$resolve = static function ( string $name ) use ( $context, $subject, $config, $isRedirect,
+			$maxTitles, $maxEdges, &$resolved, &$observed, &$edges ): array {
+			if ( ++$edges > $maxEdges ) {
 				return [ 'status' => 'budget' ];
 			}
 			$title = ArgumentCandidates::title( $name );
@@ -189,7 +198,7 @@ final class ArgumentCycleGuard {
 			}
 			$key = 't:' . $title->getDBkey();
 			if ( !isset( $resolved[$key] ) ) {
-				if ( count( $resolved ) >= self::MAX_TITLES ) {
+				if ( count( $resolved ) >= $maxTitles ) {
 					return [ 'status' => 'budget' ];
 				}
 				// Request the public trace contract: restricted revisions or
@@ -209,7 +218,21 @@ final class ArgumentCycleGuard {
 				if ( !self::observeResolution( $observed, $item, $trace ) ) {
 					return [ 'status' => 'changed' ];
 				}
+				// Count the complete read set, including intermediate redirect
+				// names and missing terminals, for the larger redirect budget.
+				if ( $isRedirect && count( $observed ) > $maxTitles ) {
+					return [ 'status' => 'budget' ];
+				}
 				$resolved[$key] = $item;
+				if ( $isRedirect && in_array( $item['status'], [ 'argument', 'nonargument', 'missing' ], true ) ) {
+					// The suffix of a successfully resolved public chain has the
+					// same terminal and cannot exceed the resolver's hop limit.
+					// Reuse it only after recording every revision in the proof.
+					foreach ( $trace as $step ) {
+						$resolved['t:' . $step['title']] ??= $item;
+					}
+					$resolved['t:' . $item['title']->getDBkey()] ??= $item;
+				}
 			}
 			return $resolved[$key];
 		};
