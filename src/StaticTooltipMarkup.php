@@ -5,12 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
 use Wikimedia\RemexHtml\HTMLData;
-use Wikimedia\RemexHtml\Tokenizer\Attributes;
-use Wikimedia\RemexHtml\Tokenizer\RelayTokenHandler;
 use Wikimedia\RemexHtml\Tokenizer\Tokenizer;
-use Wikimedia\RemexHtml\TreeBuilder\Dispatcher;
-use Wikimedia\RemexHtml\TreeBuilder\NullTreeHandler;
-use Wikimedia\RemexHtml\TreeBuilder\TreeBuilder;
 
 /**
  * Presentation-only enhancement of already sanitized MediaWiki HTML.
@@ -23,6 +18,7 @@ final class StaticTooltipMarkup {
 
 	public static function enhance(string $html, string $language): string {
 		if ($html === '' || strlen($html) > self::MAX_HTML ||
+			!class_exists(Tokenizer::class) ||
 			(!str_contains($html, 'data-wk-tooltip') && !str_contains($html, 'bouton-renommer') &&
 			!str_contains($html, 'wk-help-tooltip') && !str_contains($html, 'cite_note-'))) {
 			return $html;
@@ -75,7 +71,7 @@ final class StaticTooltipMarkup {
 						$tooltip = $renameLabel;
 					}
 					if ($tooltip !== '') {
-						$links = self::descendants($nodes, $i, static fn($n) => $n['name'] === 'a');
+						$links = self::descendants($nodes, $i, static fn($n) => $n['name'] === 'a' && $n['end'] !== null);
 						if (count($links) === 1 && isset($nodes[$links[0]]['attrs']['href'])) {
 							$link = $links[0];
 							$changes[$link]['title'] = $tooltip;
@@ -100,7 +96,7 @@ final class StaticTooltipMarkup {
 					self::descendants($nodes, $panelId, static fn($n) => self::hasClass($n, 'wk-help-tooltip'))) { continue; }
 				// Don't create a nested button inside an existing interactive trigger.
 				if (!in_array($node['name'], ['span', 'div'], true) ||
-					self::hasInteractiveAncestor($nodes, $i)) { continue; }
+					self::hasInteractiveAncestor($nodes, $i) || self::hasHelpAncestor($nodes, $i)) { continue; }
 				$others = array_values(array_diff($node['children'], [$panelId]));
 				$before = substr($html, $node['openEnd'], $panel['start'] - $node['openEnd']);
 				$after = substr($html, $panel['end'], $node['endStart'] - $panel['end']);
@@ -111,7 +107,7 @@ final class StaticTooltipMarkup {
 					self::phrasing($nodes, $others);
 				$target = $newId();
 				$helpLabel ??= MessageCatalog::plainMessage('wikidebates-help-tooltip', $language, 'Help');
-				$attrs = ['type' => 'button', 'class' => 'wk-native-help-trigger', 'popovertarget' => $target];
+				$attrs = ['type' => 'button', 'class' => 'wk-native-help-trigger' . ($move ? ' wk-native-help-label' : ''), 'popovertarget' => $target];
 				if (!$move || $label === '') { $attrs['aria-label'] = $helpLabel; }
 				$button = Html::rawElement('button', $attrs, $move ? $labelHtml : 'ⓘ');
 				if ($move) {
@@ -216,54 +212,17 @@ final class StaticTooltipMarkup {
 		return true;
 	}
 
+	private static function hasHelpAncestor(array &$nodes, int $i): bool {
+		while (($i = $nodes[$i]['parent']) !== null) {
+			if (self::hasClass($nodes[$i], 'wk-help-tooltip')) { return true; }
+		}
+		return false;
+	}
+
 	private static function hasInteractiveAncestor(array &$nodes, int $i): bool {
 		while (($i = $nodes[$i]['parent']) !== null) {
 			if (in_array($nodes[$i]['name'], ['a','button','label','summary','textarea','select'], true)) { return true; }
 		}
 		return false;
-	}
-}
-
-/** Index byte ranges in already tidied HTML. Remex's dispatcher handles raw
- * text, comments and HTML tokenizer states; unmatched elements are not edited.
- */
-final class StaticTooltipIndex extends RelayTokenHandler {
-	public array $nodes = [];
-	private array $stack = [];
-	private const VOID = ['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'];
-
-	public function __construct() {
-		parent::__construct(new Dispatcher(new TreeBuilder(new NullTreeHandler(), [
-			'ignoreErrors' => true, 'ignoreNulls' => true
-		])));
-	}
-
-	public function startTag($name, Attributes $attrs, $selfClose, $sourceStart, $sourceLength) {
-		$this->nextHandler->startTag($name, $attrs, $selfClose, $sourceStart, $sourceLength);
-		$parent = $this->stack === [] ? null : end($this->stack);
-		$i = count($this->nodes);
-		$void = in_array($name, self::VOID, true) || $selfClose;
-		$end = $sourceStart + $sourceLength;
-		$blocked = ($parent !== null && $this->nodes[$parent]['blocked']) ||
-			in_array($name, ['script','style','template','svg','math','textarea','select'], true);
-		$this->nodes[] = [
-			'name' => $name, 'attrs' => $attrs->getValues(), 'parent' => $parent,
-			'children' => [], 'start' => $sourceStart, 'openEnd' => $end,
-			'endStart' => $void ? $end : null, 'end' => $void ? $end : null, 'blocked' => $blocked
-		];
-		if ($parent !== null) { $this->nodes[$parent]['children'][] = $i; }
-		if (!$void) { $this->stack[] = $i; }
-	}
-
-	public function endTag($name, $sourceStart, $sourceLength) {
-		$this->nextHandler->endTag($name, $sourceStart, $sourceLength);
-		for ($j = count($this->stack) - 1; $j >= 0; $j--) {
-			$i = $this->stack[$j];
-			if ($this->nodes[$i]['name'] !== $name) { continue; }
-			$this->nodes[$i]['endStart'] = $sourceStart;
-			$this->nodes[$i]['end'] = $sourceStart + $sourceLength;
-			$this->stack = array_slice($this->stack, 0, $j);
-			break;
-		}
 	}
 }

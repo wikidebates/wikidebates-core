@@ -38,5 +38,7 @@ foreach ($xp->query('//button[@popovertarget]') as $button) {
 	same(1, $xp->query('//*[@id="' . $target . '" and @popover="auto"]')->length, 'Each target resolves once');
 }
 same($enhanced, StaticTooltipMarkup::enhance($enhanced, 'fr'), 'Native markup enhancement is idempotent');
+$nested = '<span class="wk-help-tooltip"><span class="wk-help-content"><span class="wk-help-tooltip"><span class="wk-help-content">Nested</span></span></span></span>';
+same($nested, StaticTooltipMarkup::enhance($nested, 'fr'), 'Nested help remains readable without conflicting triggers');
 same('<p>Ordinary article</p>', StaticTooltipMarkup::enhance('<p>Ordinary article</p>', 'fr'), 'No-op without markers');
 echo "OK: native static HTML titles, help, references, fallback and preserved source bytes\n";

@@ -71,7 +71,6 @@
 
 				var lien = bouton.querySelector( 'a' );
 				if ( lien && lien.href ) {
-					var href = lien.getAttribute( 'href' );
 					var ul = D.getElementById( 'p-tb' );
 
 					if ( ul && ul.tagName === 'UL' ) {

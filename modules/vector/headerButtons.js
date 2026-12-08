@@ -26,7 +26,9 @@
 				var a = span.querySelector( 'a' );
 				if ( a && a.textContent ) {
 					// Cached pre-migration icons retain a readable name.
-					if ( !a.hasAttribute( 'aria-label' ) ) a.setAttribute( 'aria-label', WK.wkMsg( 'wk-rename-page' ) );
+					if ( !a.hasAttribute( 'aria-label' ) ) {
+						a.setAttribute( 'aria-label', typeof WK.wkMsg === 'function' ? WK.wkMsg( 'wk-rename-page' ) : a.textContent.trim() );
+					}
 					a.textContent = '';
 				}
 			}

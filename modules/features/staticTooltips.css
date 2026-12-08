@@ -19,6 +19,16 @@
 .wk-native-cite-trigger {
 	color: var(--color-progressive, #36c);
 }
+/* On older browsers retain the original label as well as the help text. */
+.wk-native-help-label {
+	display: inline;
+}
+@supports not selector(:popover-open) {
+	.wk-native-help-label {
+		cursor: inherit;
+		pointer-events: none;
+	}
+}
 @supports selector(:popover-open) {
 	.wk-native-help-trigger {
 		display: inline;
