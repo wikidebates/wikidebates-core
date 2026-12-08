@@ -141,13 +141,15 @@ for ( const language of [ 'fr', 'en' ] ) {
 		const button = $( '#latest-a .mw-ui-button' );
 		const status = () => $( '#latest-a .wk-expand-status' );
 		click( '#latest-a .mw-ui-button' );
+		assert.equal( button.css( 'display' ), 'none', 'Hide synchronously, before any request settles' );
 		click( '#latest-a .mw-ui-button' );
 		await tick();
 		assert.equal( calls.length, 1 );
 		assert.equal( timers.pending.size, 1 );
 		assert.equal( button.attr( 'aria-busy' ), 'true' );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), 'true' );
 		assert.equal( button.attr( 'aria-disabled' ), 'true' );
-		assert.notEqual( button.css( 'display' ), 'none' );
+		assert.equal( button.css( 'display' ), 'none' );
 		assert.equal( status().length, 0, 'No loading status for the fast path' );
 		reject( 0 );
 		await tick();
@@ -155,7 +157,10 @@ for ( const language of [ 'fr', 'en' ] ) {
 		assert.equal( status().attr( 'role' ), 'alert' );
 		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
 		assert.equal( button.attr( 'aria-disabled' ), undefined );
+		assert.notEqual( button.css( 'display' ), 'none' );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
 		click( '#latest-a .mw-ui-button' );
+		assert.equal( button.css( 'display' ), 'none', 'Retry hides the trigger synchronously' );
 		await tick();
 		assert.equal( calls.length, 2 );
 		assert.equal( status().length, 0, 'Old error clears without replacing it with loading text' );
@@ -165,11 +170,12 @@ for ( const language of [ 'fr', 'en' ] ) {
 		assert.equal( status().text(), catalog[ 'wk-expand-loading' ] );
 		assert.equal( status()[ 0 ].tagName, 'DIV' );
 		assert.equal( $( '#latest-b .wk-expand-status' ).length, 0 );
-		assert.notEqual( button.css( 'display' ), 'none' );
+		assert.equal( button.css( 'display' ), 'none' );
 		reject( 1 );
 		await tick();
 		assert.equal( status().attr( 'role' ), 'alert' );
 		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
+		assert.notEqual( button.css( 'display' ), 'none' );
 		click( '#latest-a .mw-ui-button' );
 		await tick();
 		assert.equal( calls.length, 3 );
@@ -181,6 +187,7 @@ for ( const language of [ 'fr', 'en' ] ) {
 		assert.equal( $( '#fast-contributions' ).length, 1 );
 		assert.equal( button.css( 'display' ), 'none' );
 		assert.equal( button.attr( 'aria-busy' ), undefined );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
 		click( '#latest-b .mw-ui-button' );
 		await tick();
 		timers.fire();
@@ -203,6 +210,8 @@ test( 'detached contributions never receive a late loading status or response', 
 	resolve( 0, '<p id="late-contributions">Late</p>' );
 	await tick();
 	assert.equal( detached.find( '#late-contributions' ).length, 0 );
+	assert.notEqual( detached.find( '.mw-ui-button' )[ 0 ].style.display, 'none' );
+	assert.equal( detached.find( '.latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
 	assert.equal( calls.length, 1 );
 	assert.equal( timers.pending.size, 0 );
 } );
