@@ -490,3 +490,47 @@ The bilingual disposable MariaDB fixture exercises actual ApiParse
 with page and pageid, anonymous and registered users, oldid and text
 preview refusals, and extraction before, during and after a repair.
 This does not replace a full HTTP Vector/Minerva reading-mode test.
+
+### Reviewed parser and reading-fragment cache admission
+
+A separate disabled-by-default setting, WikidebatesNativeGraphCacheReuse,
+requires the complete general reader review and neither SMW nor SRF
+loaded. Every eligible saved-page render records graph provenance:
+the outer namespace/title/revision and trusted render reason, the
+review contract, the exact clean graph epoch and deadline for dependent
+outputs, and the complete reached-node revision/title witness. Mixed
+epochs, missing/refused graph reads and witnesses exceeding 2000 nodes
+are uncacheable. Graph-neutral outputs receive an explicit marker only
+after an eligible render; unmarked legacy outputs are rejected.
+
+On a hit, validate current outer page identity and public permission
+using a fresh primary autocommit handle. For graph-dependent results,
+check every witnessed node's exact current public revision, stage
+state, expiry and anonymous read permission, and the clean epoch.
+Recent portal hits also recheck the ordered human source sample (up to
+250 identities) because a permission grant or bot eligibility change
+can affect membership without changing the graph. This avoids the
+inverse traversal on a portal hit, not the sample validation. No cache
+veto writes a page, triggers LinksUpdate or acknowledges journal work.
+Neutral page hits do not consult the graph epoch. Graph-dependent
+entries still expire on a changed epoch: no unsafe cross-epoch reuse
+or promise that frequent edits will leave all graph hits warm.
+
+Current page-view ParserCache is separated from LinksUpdate,
+historical, preview, maintenance and internal API output. The private
+reading-fragment store obtains an exact witness only from the
+synchronous saved-page ApiParse render and checks it before publication
+and on every disk hit. The metadata is not exposed to API clients.
+The existing page generation lock and publication race checks remain
+in force. Legacy fragments and legacy Vector/Minerva sources cannot
+supply reviewed proof. HTTP/CDN caching and early 304 remain vetoed.
+
+This is not yet a full HTML-file-cache solution. Vector and Minerva
+need exact proof/body binding at their own read and publication
+boundaries before permitting their existing files. Keep those file
+caches and opportunistic full-HTML capture vetoed in reviewed mode
+until that integration passes real HTTP tests. The disposable FR/EN
+MariaDB tests run with cache reuse both disabled and enabled, with
+actual ParserCache and reading-fragment hits, permission-only veto,
+mutation/repair, and graph-neutral hit survival. Production hit
+ratios, query cost and concurrent HTTP paths remain to be measured.

@@ -179,8 +179,10 @@ class FragmentService {
 			}
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed);
-			if ($reviewed && !GraphRenderCache::admits($result['_graph_cache'] ?? null, $title, (int)$identity['pageid'],
-				(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON)) {
+			if ($reviewed && (($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
+				($result['revid'] ?? null) !== (int)$identity['revision'] ||
+				!GraphRenderCache::admits($result['_graph_cache'] ?? null, $title, (int)$identity['pageid'],
+					(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON))) {
 				$result['_expires'] = 0;
 			}
 			$published = false;
