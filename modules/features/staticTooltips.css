@@ -1,0 +1,83 @@
+/* Native HTML tooltips: no script or duplicate reference text. */
+.wk-native-help-trigger,
+.wk-native-cite-trigger {
+	display: none;
+	background: transparent;
+	border: 0;
+	padding: 0;
+	font: inherit;
+	color: inherit;
+	cursor: help;
+	text-align: inherit;
+}
+.wk-native-help-trigger:focus-visible,
+.wk-native-cite-trigger:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+.wk-help-icon .wk-native-help-trigger,
+.wk-native-cite-trigger {
+	color: var(--color-progressive, #36c);
+}
+@supports selector(:popover-open) {
+	.wk-native-help-trigger {
+		display: inline;
+	}
+	body.skin-vector .wk-native-cite-ready > .wk-native-cite-trigger,
+	body.skin-vector-2022 .wk-native-cite-ready > .wk-native-cite-trigger {
+		display: inline;
+	}
+	body.skin-vector .wk-native-cite-ready > .wk-native-cite-fallback,
+	body.skin-vector-2022 .wk-native-cite-ready > .wk-native-cite-fallback {
+		display: none;
+	}
+	/* The original bibliographic text stays in the normal note list
+	   when closed, even in a browser with Popover API support. */
+	[data-wk-popover="reference"]:not(:popover-open) {
+		display: inline;
+		position: static;
+		inset: auto;
+		width: auto;
+		height: auto;
+		max-width: none;
+		max-height: none;
+		overflow: visible;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+	}
+	[data-wk-popover]:popover-open {
+		position: fixed;
+		inset: 0;
+		z-index: 1000;
+		display: block;
+		box-sizing: border-box;
+		width: fit-content;
+		height: fit-content;
+		max-width: min(28rem, calc(100vw - 16px));
+		max-height: calc(100vh - 16px);
+		overflow: auto;
+		overflow-wrap: anywhere;
+		margin: auto;
+		padding: 0.75em 1em;
+		border: 1px solid var(--border-color-base, #a2a9b1);
+		border-radius: 4px;
+		background: var(--background-color-base, #fff);
+		color: var(--color-base, #202122);
+		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+		font-size: initial;
+		font-style: normal;
+		font-weight: normal;
+		text-align: start;
+	}
+}
+@supports (position-area: block-end) {
+	[data-wk-popover]:popover-open {
+		inset: auto;
+		position-area: block-end;
+		position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+		margin: 6px;
+	}
+}

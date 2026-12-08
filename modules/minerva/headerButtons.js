@@ -77,9 +77,10 @@
 					if ( ul && ul.tagName === 'UL' ) {
 						var li = D.createElement( 'li' );
 						li.className = 'toggle-list-item';
-						var link = D.createElement( 'a' );
+						// Move the native link rather than discarding its tooltip attributes.
+						var link = lien;
 						link.className = 'toggle-list-item__anchor mw-ui-icon mw-ui-icon-before mw-ui-icon-wikimedia-language-base20';
-						link.setAttribute( 'href', href );
+						link.replaceChildren();
 						var icon = D.createElement( 'span' );
 						icon.className = 'toggle-list-item__icon';
 						var label = D.createElement( 'span' );

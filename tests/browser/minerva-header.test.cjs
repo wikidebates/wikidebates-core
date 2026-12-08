@@ -1657,3 +1657,34 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		}
 	} );
 }
+
+
+test( 'native static help and citation popovers work without a tooltip script', async (t) => {
+	const { page } = await fixture(t, 'vector');
+	await page.addStyleTag({path:path.join(root,'modules/features/staticTooltips.css')});
+	await page.evaluate(()=>{
+		document.body.classList.add('skin-vector-2022');
+		const container=document.createElement('div');
+		container.id='native-static-help-fixture';
+		container.innerHTML='<button id="native-help-button" class="wk-native-help-trigger" popovertarget="native-help">Help</button>'+
+			'<span id="native-help" data-wk-popover="help" popover="auto"><a href="#help-link">Help link</a></span>'+
+			'<sup class="reference wk-native-cite-ready"><a class="wk-native-cite-fallback" href="#cite_note-fixture">[1]</a>'+
+			'<button id="native-cite-button" class="wk-native-cite-trigger" popovertarget="native-cite">[1]</button></sup>'+
+			'<ol><li id="cite_note-fixture"><span id="native-cite" data-wk-popover="reference" popover="auto"><a href="#source">Source</a></span></li></ol>';
+		document.body.appendChild(container);
+	});
+	const help=page.locator('#native-help'),cite=page.locator('#native-cite');
+	assert.equal(await help.isVisible(),false);
+	assert.equal(await cite.isVisible(),true,'Bibliography remains visible with closed popover');
+	await page.locator('#native-help-button').focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await help.evaluate(n=>n.matches(':popover-open')),true);
+	await page.keyboard.press('Escape');
+	assert.equal(await help.isVisible(),false);
+	await page.locator('#native-cite-button').click();
+	assert.equal(await cite.evaluate(n=>n.matches(':popover-open')),true);
+	await page.keyboard.press('Escape');
+	assert.equal(await cite.evaluate(n=>n.matches(':popover-open')),false);
+	assert.equal(await cite.isVisible(),true);
+	assert.equal(await page.locator('#native-cite a').count(),1);
+});

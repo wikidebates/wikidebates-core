@@ -544,20 +544,6 @@
 				"ext.wikidebates.common.expand"
 			]
 		},
-		"ext.wikidebates.features.helpTooltips": {
-			"scripts": [
-				"features/helpTooltips.js"
-			],
-			"styles": [
-				"features/helpTooltips.css"
-			],
-			"messages": [
-				"wikidebates-help-tooltip"
-			],
-			"dependencies": [
-				"ext.wikidebates.common.core"
-			]
-		},
 		"ext.wikidebates.features.smwTooltips": {
 			"scripts": [
 				"features/smwTooltips.js"
@@ -670,26 +656,6 @@
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
 				"ext.wikidebates.common.expand"
-			]
-		},
-		"ext.wikidebates.vector.refTooltips": {
-			"scripts": [
-				"vector/refTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core",
-				"ext.wikidebates.common.i18n"
-			]
-		},
-		"ext.wikidebates.vector.ns0.idleTooltips": {
-			"scripts": [
-				"vector/ns0.idleTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core",
-				"ext.wikidebates.common.i18n"
 			]
 		},
 		"ext.wikidebates.vector.headerButtons": {
@@ -1117,6 +1083,11 @@
 				"CdxMessage"
 			],
 			"codexStyleOnly": true
+		},
+		"ext.wikidebates.staticTooltips.styles": {
+			"styles": [
+				"features/staticTooltips.css"
+			]
 		}
 	},
 	"ExtensionMessagesFiles": {

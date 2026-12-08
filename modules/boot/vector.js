@@ -11,8 +11,7 @@
 	var W = window;
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var contentFeatures = [
-		{ selector: '.hover-map, .hover-wikipedia, .hover-link', module: 'ext.wikidebates.features.hover' },
-		{ selector: '.reference', module: 'ext.wikidebates.vector.refTooltips' }
+		{ selector: '.hover-map, .hover-wikipedia, .hover-link', module: 'ext.wikidebates.features.hover' }
 	];
 
 	function wkRemoveSomeTooltipsIn( root ) {
@@ -43,7 +42,6 @@
 		try {
 			if ( typeof WK.wkIsNs === 'function' && typeof WK.wkIsView === 'function' && WK.wkIsNs( 0 ) && WK.wkIsView() ) {
 				WK.wkLoadOnce( 'ext.wikidebates.vector.headerButtons' );
-				WK.wkLoadOnce( 'ext.wikidebates.vector.ns0.idleTooltips', true );
 			}
 		} catch ( e2 ) {}
 	}

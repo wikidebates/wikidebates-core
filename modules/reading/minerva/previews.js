@@ -254,6 +254,7 @@
 
 			if ( ui._wkPeekBody ) {
 				ui._wkPeekBody.innerHTML = frag;
+				WK.wkReadingScopePopoverTargets( ui._wkPeekBody );
 				ui._wkPeekBody.insertBefore( wkReadingBuildFullTitle( getSiblingTitleByPage( page ) || page ), ui._wkPeekBody.firstChild );
 			}
 

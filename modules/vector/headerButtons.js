@@ -24,7 +24,11 @@
 			var heading = D.querySelector( '.firstHeading' ) || D.getElementById( 'firstHeading' );
 			if ( WK.wkMovePageControl( span, heading, { display: 'inline' } ) ) {
 				var a = span.querySelector( 'a' );
-				if ( a && a.textContent ) a.textContent = '';
+				if ( a && a.textContent ) {
+					// Cached pre-migration icons retain a readable name.
+					if ( !a.hasAttribute( 'aria-label' ) ) a.setAttribute( 'aria-label', WK.wkMsg( 'wk-rename-page' ) );
+					a.textContent = '';
+				}
 			}
 
 			var bouton = D.getElementById( 'bouton-modifier-sujet' );
@@ -41,9 +45,9 @@
 				if ( sourceLink && sourceLink.href ) {
 					var wantedTooltip = ( marker.getAttribute( 'data-wk-tooltip' ) || '' ).trim();
 
-					var newLink = D.createElement( 'a' );
+					// Move the server's link, preserving its actual title and other attributes.
+					var newLink = sourceLink;
 					newLink.id = NEW_ID;
-					newLink.href = sourceLink.href;
 					newLink.textContent = ( sourceLink.textContent || '' ).trim() || WK.wkMsg( 'wk-edit' );
 					newLink.className = ( ( sourceLink.getAttribute( 'class' ) || '' ).trim() +
 						' interlanguage-edit-link wk-icon-before wk-icon-edit' ).trim();
