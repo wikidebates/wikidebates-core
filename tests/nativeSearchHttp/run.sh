@@ -166,31 +166,3 @@ if [[ $ready != 1 ]] || ! node "$browser_test"; then
 	fi
 	exit 1
 fi
-\n'"[[$other:Example]]"
-		fi
-		save "WD edit controls $kind" "$source"
-	done
-fi
-php maintenance/run.php runJobs --maxjobs 1000
-php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
-server_pid=$!
-ready=0
-for attempt in {1..60}; do
-	if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
-	if curl --silent --fail --max-time 2 'http://127.0.0.1:8767/index.php?title=Zebralab_home' >/dev/null; then
-		ready=1
-		break
-	fi
-	sleep 0.25
-done
-browser_test="$source_root/tests/nativeSearchHttp/browser.cjs"
-if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
-	browser_test="$source_root/tests/nativeSearchHttp/editControls.cjs"
-fi
-if [[ $ready != 1 ]] || ! node "$browser_test"; then
-	tail -n 100 "$lab/http.log" >&2
-	if [[ -f "$lab/exceptions.log" ]]; then
-		tail -n 100 "$lab/exceptions.log" >&2
-	fi
-	exit 1
-fi
