@@ -42,6 +42,14 @@ class Hooks {
 			}
 			// CSS only; also needed when a fragment with a popover is opened.
 			$out->addModuleStyles( StaticTooltipMarkup::STYLES );
+			// A dynamically opened argument can contain native PageForms
+			// help even when its host article has no help marker. Reuse
+			// PageForms' own CSS, without a new client tooltip module.
+			if ( $out->getTitle()?->inNamespace( NS_MAIN ) &&
+				$out->getConfig()->get( 'WikidebatesReadingFragments' ) &&
+				class_exists( \PFNativeInfo::class ) ) {
+				$out->addModuleStyles( \PFNativeInfo::STYLES );
+			}
 		}
 
 		if ( in_array( $skinName, [ 'minerva', 'vector-2022' ], true ) &&

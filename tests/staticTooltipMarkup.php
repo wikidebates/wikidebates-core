@@ -195,3 +195,18 @@ $incomplete = $complete;
 $incomplete['html-body-content'] .= '<span id="bouton-modifier-categories"></span>';
 same($incomplete, NativeHeaderControls::markComplete($incomplete), 'Unplaced marker preserves legacy startup');
 echo "OK: explicit final native readiness, old cached and partial pages keep JS fallback\n";
+
+
+// Optional cross-extension integration: the reader must be able to
+// enhance pending PageForms help without defining a second #info handler.
+$fragmentClass = new ReflectionClass(\MediaWiki\Extension\Wikidebates\Reading\FragmentService::class);
+$fragmentHelper = $fragmentClass->getMethod('enhancePageFormsHelp');
+$fragmentMarker = '<span class="pf-native-info" data-pf-info-pending="1"><span class="pf-native-info-content">Help</span></span>';
+$fragmentHelp = $fragmentHelper->invoke(null, $fragmentMarker);
+if (class_exists(\PFNativeInfo::class)) {
+	check(str_contains($fragmentHelp, 'data-wk-popover="help"'), 'PageForms native help uses reader popover contract');
+	check(str_contains($fragmentHelp, 'popovertarget='), 'PageForms native help is enhanced in fragments');
+} else {
+	same($fragmentMarker, $fragmentHelp, 'Older/absent PageForms leaves help text readable');
+}
+same('<p>Ordinary article</p>', $fragmentHelper->invoke(null, '<p>Ordinary article</p>'), 'No-op for ordinary fragments');
