@@ -20,6 +20,8 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentCycleGuard;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -134,6 +136,25 @@ try {
 	same( true, GraphTraversal::walk( $db, $aid, 'up', 1500, $contract, $now )['fence_matched'],
 		'Fixture fence matched' );
 	$commit();
+
+	// Compare the real edit guard's lexical relation set, including an
+	// alias. A parser-derived graph can be structurally intact yet omit
+	// a literal edge, so a reader-only checkpoint is not enough.
+	$literalResolve = static fn ( string $name ): ?int =>
+		$name === $alias->getText() ? $aid : null;
+	$bText = $argument( $field( 'Objection', $alias ) );
+	$actualEdge = (object)[ 'wage_type' => RelationRows::OBJECTION,
+		'wage_resolution' => 'argument', 'wage_child' => $aid ];
+	same( 'argument', GraphCycleAudit::compareSource( $bText, $config, false, RelationRows::ARGUMENT,
+		[ $actualEdge ], $literalResolve ), 'Literal guard alias resolves to the same SQL child' );
+	same( 'child-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [], $literalResolve ), 'Missing SQL edge prevents cycle approval' );
+	same( 'unverified-literal-target', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [ $actualEdge ], static fn () => null ), 'Unknown live target prevents approval' );
+	same( 'source-kind-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::DEBATE, [ $actualEdge ], $literalResolve ), 'Misclassified argument prevents approval' );
+	same( 'redirect', GraphCycleAudit::compareSource( '#REDIRECT [[' . $a->getText() . ']]',
+		$config, true, null, [], $literalResolve ), 'Redirect sources do not masquerade as argument nodes' );
 
 	// The fixture approval is deliberately separate from the reader seal,
 	// bound to a single exact epoch and not a production certificate.

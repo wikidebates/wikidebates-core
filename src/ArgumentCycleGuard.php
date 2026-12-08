@@ -378,9 +378,9 @@ final class ArgumentCycleGuard {
 
 	/**
 	 * PageUpdater calls this on the actual post-PST revision immediately
-	 * before writing. Lock only the read set of a graph-changing edit, not
-	 * every argument in the wiki. Existing page locks are transaction-bound
-	 * and released by MediaWiki. Low-level writers without a staged proof
+	 * before writing. Literal proofs lock their read set; a separately
+	 * approved SQL proof additionally locks the clean journal boundary.
+	 * All locks are transaction-bound and released by MediaWiki. Low-level writers without a staged proof
 	 * retain their existing contract.
 	 */
 	public static function onMultiContentSave( $rendered, $user, $summary, $flags, $status ): bool {
