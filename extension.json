@@ -1074,6 +1074,10 @@
 			"value": false,
 			"description": "Log renderer integration diagnostics to the DebatePHP debug channel."
 		},
+		"WikidebatesNativeGraphReadReview": {
+			"value": false,
+			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
+		},
 		"WikidebatesNativeGraphNavigationReview": {
 			"value": false,
 			"description": "Explicit reviewed production navigation descriptor. Disabled by default; requires a separate production checkpoint publication and the selected cache pilot titles."
