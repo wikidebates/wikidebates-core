@@ -118,6 +118,12 @@ save 'WD metadata portal' '{{#wksearch:native-cloud|type=arguments|keywords=wd-c
 save 'WD native help' '<span class="wk-help-tooltip wk-help-icon" id="wd-help-note"><span class="wk-help-content">Note [[Zebralab home|help link]]</span></span>
 
 <div class="wk-help-tooltip" id="wd-help-banner"><i>Instructions</i><div class="wk-help-content">More information</div></div>'
+if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	# Actual native renderer output, not manually reconstructed edit links.
+	for kind in debate argument; do
+		save "WD edit controls $kind" "$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
+	done
+fi
 php maintenance/run.php runJobs --maxjobs 1000
 php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
 server_pid=$!
@@ -130,7 +136,11 @@ for attempt in {1..60}; do
 	fi
 	sleep 0.25
 done
-if [[ $ready != 1 ]] || ! node "$source_root/tests/nativeSearchHttp/browser.cjs"; then
+browser_test="$source_root/tests/nativeSearchHttp/browser.cjs"
+if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	browser_test="$source_root/tests/nativeSearchHttp/editControls.cjs"
+fi
+if [[ $ready != 1 ]] || ! node "$browser_test"; then
 	tail -n 100 "$lab/http.log" >&2
 	if [[ -f "$lab/exceptions.log" ]]; then
 		tail -n 100 "$lab/exceptions.log" >&2

@@ -1,0 +1,116 @@
+{
+	"name": "Native H2 edit controls HTTP (FR EN / Vector / upstream Minerva)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"tests/nativeSearchHttp/editControls.cjs",
+				"tests/nativeSearchHttp/run.sh",
+				".github/workflows/native-edit-controls-http.yml",
+				"src/StaticTooltip*.php",
+				"src/Hooks.php",
+				"debatephp/src/ArgumentRenderer.php",
+				"debatephp/src/DebateRenderer.php",
+				"modules/minerva/headerButtons.js",
+				"modules/vector/headerButtons.js",
+				"extension.json"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"edit-controls": {
+			"timeout-minutes": 20,
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"skin": [
+						"vector-2022",
+						"minerva"
+					]
+				}
+			},
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"tools": "composer"
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".native-search-lab/mediawiki",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"if": "matrix.skin == 'vector-2022'",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-vector",
+						"ref": "b3abe7e8786656bfb1b90ee2040465fbc7912996",
+						"path": ".native-search-lab/mediawiki/skins/Vector",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"if": "matrix.skin == 'minerva'",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"path": ".native-search-lab/mediawiki/skins/MinervaNeue",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"if": "matrix.skin == 'minerva'",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "94c64a5191a02c72674688ea862331309cd3fe7d",
+						"path": ".native-search-lab/mediawiki/extensions/MobileFrontend",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					}
+				},
+				{
+					"name": "Install isolated dependencies",
+					"run": "composer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
+					"name": "Real native-renderer H2 links, no JS and mobile section interactions",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.native-search-lab/mediawiki",
+						"WD_NATIVE_SEARCH_DISPOSABLE": "1",
+						"WD_NATIVE_EDIT_CONTROLS": "1",
+						"WD_EDIT_SKIN": "${{ matrix.skin }}"
+					},
+					"run": "bash tests/nativeSearchHttp/run.sh fr \"$WD_EDIT_SKIN\"\nbash tests/nativeSearchHttp/run.sh en \"$WD_EDIT_SKIN\""
+				}
+			],
+			"runs-on": "ubuntu-24.04"
+		}
+	}
+}
