@@ -161,7 +161,7 @@ class PrepareDailyCaches extends Maintenance {
 				foreach ($result['phases'] ?? [] as $status) {
 					// An explicit policy BYPASS still made an HTTP request. Space
 					// such requests just like MISS/HIT, without pacing LOCAL_HIT.
-					if (preg_match('/(?:\A|[=;])(CREATED|MISS|HIT|created|BYPASS-[a-z0-9-]+)(?:;|\z)/D', $status)) {
+					if (preg_match('/(?:\A|[=;])(CREATED|MISS|HIT|HTTP_HIT|created|BYPASS-[a-z0-9-]+)(?:;|\z)/D', $status)) {
 						return true;
 					}
 				}

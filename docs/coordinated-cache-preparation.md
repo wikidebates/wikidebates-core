@@ -223,3 +223,12 @@ Pour la première réactivation, privilégier les lots directs bornés
 La génération peut changer après une édition ou un renouvellement de
 projections ; les fichiers ne sont pas déclarés valides pour cette
 raison. Aucun cron de production n'est installé par ce changement.
+
+
+Les résultats Vector `HTTP_HIT` correspondent à un vrai GET ayant obtenu
+un HIT certifié ; contrairement à l'ancien `REUSED` local, ces résultats
+déclenchent la temporisation inter-pages. Les tests de fenêtre comprennent
+également une vraie base MariaDB FR/EN (certificat absent, expiration
+imminente, renouvellement à génération constante, édition, réparation et
+nouvelle certification). Le test de la file simule la coordination, et
+ne constitue pas une mesure de charge de production.

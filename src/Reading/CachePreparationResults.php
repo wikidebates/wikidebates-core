@@ -47,6 +47,12 @@ final class CachePreparationResults {
 				return ['ok' => false, 'status' => 'invalid-vector-report'];
 			}
 			$status = (string)($report['state'] ?? '');
+			// REUSED historically meant a local disk check with no GET.
+			// The reviewed Vector command currently performs a real GET
+			// even on a hit, so retain that distinction for pacing.
+			if ($status === 'REUSED' && ($report['mode'] ?? null) === 'reviewed-http') {
+				return ['ok' => true, 'status' => 'HTTP_HIT'];
+			}
 			return [
 				'ok' => in_array($status, ['CREATED', 'REUSED', 'SKIPPED_NONCONTENT', 'SKIPPED_NONPUBLIC',
 					'SKIPPED_CACHE_POLICY', 'SKIPPED_REDIRECT_OR_INVALID', 'SKIPPED_SMW_ARTICLE',

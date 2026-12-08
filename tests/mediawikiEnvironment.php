@@ -112,6 +112,9 @@ function wikidebatesTestConfig($settings): void {
 		...(defined('WD_TEST_GRAPH_RENDER_CACHE') ? [
 			'WikidebatesNativeGraphCacheReuse' => true
 		] : []),
+		...(defined('WD_TEST_GRAPH_PREWARM_WINDOW') ? [
+			'WikidebatesNativeGraphHtmlCacheReuse' => true
+		] : []),
 		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])

@@ -69,6 +69,12 @@ try {
 		$check(VectorCacheEligibility::reviewedResponseState(...$args) === 'RETRY_REVIEWED_RESPONSE',
 			'Non-admitted, legacy, conditional or wrong-skin HTTP cannot acknowledge preparation');
 	}
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"REUSED","mode":"reviewed-http"}') === ['ok' => true, 'status' => 'HTTP_HIT'],
+		'A reviewed remote hit is distinguished from a legacy local reuse for HTTP pacing');
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"REUSED"}') === ['ok' => true, 'status' => 'REUSED'],
+		'A legacy local check still has no HTTP cost');
 	$check(CachePreparationResults::knownVectorFailure(99,
 		'{"pageId":99,"state":"RETRY_REVIEWED_RESPONSE"}') === 'RETRY_REVIEWED_RESPONSE',
 		'Queue retains the bounded reviewed failure reason');
