@@ -10,6 +10,8 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 	assert.equal(options.cache,'sequence');
 	assert.equal(options.interaction,'none');
 	assert.equal(options.loaderCache,false);
+	assert.equal(options.interactionPhases,false);
+	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes']).interactionPhases,true);
 	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--loader-cache=yes']).loaderCache,true);
 	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--skin=minerva','--interaction=menu','--cache=fresh']).cache,'fresh');
 	for(const args of [
@@ -21,6 +23,9 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 		['--url=https://wiki.test/wiki/Debate','--skin=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--cache=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--loader-cache=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes','--interaction=none'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes','--loader-cache=yes'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=menu'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--argument=yes','--interaction=none']
@@ -210,4 +215,22 @@ test( 'store diagnosis distinguishes memory membership from persisted reusable m
 	assert.equal( inspect( JSON.stringify( { ...record, vary: 'other' } ) ).storageStatus, 'incompatible' );
 	assert.equal( inspect( JSON.stringify( { ...record, asOf: record.asOf - 300 } ) ).storageStatus, 'expired' );
 	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
+} );
+
+const { readingTiming } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+test( 'interaction network timeline uses browser time origin, preserves incomplete and post-ready observations', () => {
+	const clock = { origin: 1700000000000, now: 1000 };
+	const click = { eventStart: 100, readyFrame: 250 };
+	const row = { status: 200, finished: true, failed: false };
+	const timing = { startTime: clock.origin + 120, requestStart: 5, responseStart: 75, responseEnd: 100 };
+	assert.deepEqual( readingTiming( row, timing, clock, click, false ),
+		{ ...row, redirected: false, window: 'click-to-ready', start: 120, requestStart: 125,
+			responseStart: 195, responseEnd: 220 } );
+	assert.equal( readingTiming( row, { ...timing, startTime: clock.origin + 300 }, clock, click, false ).window, 'after-ready' );
+	assert.equal( readingTiming( row, { ...timing, startTime: clock.origin + 40 }, clock, click, false ).window, 'before-click' );
+	assert.equal( readingTiming( row, timing, clock, { eventStart: 100, readyFrame: null }, false ).window, 'after-click-unresolved' );
+	assert.equal( readingTiming( row, timing, clock, click, true ).window, 'unclassified' );
+	assert.equal( readingTiming( row, { ...timing, startTime: -1 }, clock, click, false ).start, null );
+	assert.equal( readingTiming( { ...row, finished: false }, timing, clock, click, false ).responseEnd, null );
+	assert.equal( readingTiming( row, { ...timing, responseStart: -1 }, clock, click, false ).responseStart, null );
 } );

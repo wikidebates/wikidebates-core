@@ -165,3 +165,38 @@ The normal browser regression workflow exercises the real probe against bounded
 loopback HTTP fixtures with actual CSS, JavaScript, API POSTs, collapsed mobile
 sections, a drawer and an expansion. This verifies instrumentation, not production
 performance or compatibility with every deployed page.
+
+## Optional interaction phase observation (#393)
+
+The ordinary readyMs timer starts before Playwright's click command. It
+includes scrolling/actionability checks, input dispatch, page work and the
+ready wait; preparation also includes locator discovery and, on Minerva, the
+real collapsed-section toggle. It is not a pure server or UI-render duration.
+
+For a separate diagnostic run, pass `--interaction-phases=yes` with
+`--interaction=argument` or `--interaction=menu`. Do not combine with
+`--loader-cache=yes` or compare these instrumented samples to ordinary latency
+baselines. The probe observes trusted input, event capture, first animation
+frame at which the surface meets the readiness predicate, and the following
+frame. These are browser-clock observations, not proof of actual paint. A
+surface already ready before the click and missing timestamps remain explicit.
+The click command's duration is recorded separately (it can overlap page work).
+
+Native reading requests are identified by their actual API action, including
+POSTs. Only numerical timing offsets and status flags are retained; no request
+URL, body, title, response body or identifier is reported. The Playwright
+epoch-based request start is converted to the browser's performance time origin.
+Unknown/redirected/incomplete timing is not treated as a successful critical
+path. Requests before the click, during the click-to-ready window and after
+the observed ready frame are distinguished. The extra 1.2-second post-ready
+observation can reveal the existing deferred neighbor requests; it does not
+trigger them or prove why they occurred. No site code, cache, requests, or
+normal probe execution path changes when the option is disabled.
+
+Run bounded repeated FR/EN Vector and Minerva campaigns on the same machine
+and browser version, alternating fresh and sequence contexts. Compare the
+automation delay, click-to-ready browser interval, reading request timing,
+and section/menu frame observations separately. Any inferred post-response
+work is not a precise rendering cost; request durations also contain network
+and server effects. The loopback browser fixtures validate instrumentation,
+not the cause of the production timing differences.

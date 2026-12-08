@@ -45,6 +45,7 @@ test( 'Browser performance probe reports separate resource costs and actual inte
 		skin: 'vector', rounds: 2, argument: true, loaderCache: true } );
 	assert.equal( result.schema, 3 );
 	assert.equal( result.cacheStrategy, 'sequence' );
+	assert.ok( result.samples.every( sample => !Object.hasOwn( sample, 'interactionPhases' ) ) );
 	assert.equal( result.samples.length, 2 );
 	const [ cold, warm ] = result.samples;
 	for ( const sample of result.samples ) {
@@ -128,20 +129,39 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 	} );
 	t.after( () => new Promise( resolve => server.close( resolve ) ) );
 	const options = { url: 'http://127.0.0.1:' + server.address().port + '/wiki/Test', skin: 'minerva', rounds: 1, cache: 'fresh' };
-	const result = await run( { ...options, rounds: 2, interaction: 'argument' } );
+	const result = await run( { ...options, rounds: 2, interaction: 'argument', interactionPhases: true } );
 	for ( const sample of result.samples ) {
 		assert.equal( sample.browserCache, 'fresh context' );
 		assert.equal( sample.interaction.status, 'ready' );
 		assert.equal( sample.interaction.preparation.sectionOpened, true );
+		const report = sample.interactionPhases;
+		assert.equal( report.truncated, false );
+		for ( const name of [ 'section', 'argument' ] ) {
+			const phase = report.phases[name];
+			assert.equal( phase.initiallyReady, false );
+			assert.ok( Number.isFinite( phase.eventStart ) );
+			assert.ok( Number.isFinite( phase.capture ) );
+			assert.ok( Number.isFinite( phase.readyFrame ) && phase.readyFrame >= phase.capture );
+			assert.ok( Number.isFinite( phase.followingFrame ) && phase.followingFrame >= phase.readyFrame );
+		}
+		assert.equal( report.reading.length, 1 );
+		assert.equal( report.reading[0].status, 200 );
+		assert.equal( report.reading[0].finished, true );
+		assert.equal( report.reading[0].window, 'click-to-ready' );
+		assert.ok( Number.isFinite( report.reading[0].responseEnd ) );
+		assert.ok( sample.interaction.metrics.clickCommandMs >= 0 );
 		assert.equal( sample.interaction.preparation.apiRequests, 0 );
 		assert.equal( sample.firstArgument.requests, 1 );
 		assert.ok( sample.measurements.resourceLoaderBundles.some( bundle => bundle.packedModules === 'ext.probe.fixture' && bundle.transferBytes > 0 ) );
 	}
 	assert.equal( counts.js, 2, 'independent contexts do not share the HTTP cache' );
-	const [ menu ] = ( await run( { ...options, interaction: 'menu' } ) ).samples;
+	const [ menu ] = ( await run( { ...options, interaction: 'menu', interactionPhases: true } ) ).samples;
 	assert.equal( menu.interaction.status, 'ready' );
 	assert.equal( menu.interaction.metrics.nativeMenu, true );
 	assert.equal( menu.firstArgument, null );
+	assert.equal( menu.interactionPhases.reading.length, 0 );
+	assert.ok( Number.isFinite( menu.interactionPhases.phases.menu.readyFrame ) );
+	assert.ok( Number.isFinite( menu.interactionPhases.phases.menu.followingFrame ) );
 	const [ portal ] = ( await run( { ...options, interaction: 'portal-created' } ) ).samples;
 	assert.equal( portal.interaction.status, 'ready' );
 	assert.equal( portal.interaction.metrics.recentDebateRequests, 1 );

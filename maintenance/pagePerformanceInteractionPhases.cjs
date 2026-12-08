@@ -1,0 +1,117 @@
+'use strict';
+
+// Optional laboratory observation only. Do not patch site handlers, intercept
+// requests, force modules, or retain targets, titles, URLs or response bodies.
+async function armPhase( locator, kind ) {
+	await locator.evaluate( ( target, name ) => {
+		const rows = window.__wdInteractionPhases ||= {};
+		const row = rows[name] = { initiallyReady: false, pointerDown: null,
+			eventStart: null, capture: null, readyFrame: null, followingFrame: null };
+		const visible = el => el && !el.closest( '[hidden], [inert]' ) &&
+			el.getClientRects().length > 0 && getComputedStyle( el ).visibility === 'visible';
+		const ready = () => {
+			if ( name === 'section' ) {
+				const section = target.closest( '.section-heading' )?.nextElementSibling;
+				return visible( section?.querySelector( '.argument-title a[href]' ) );
+			}
+			if ( name === 'argument' ) {
+				const el = document.getElementById( 'wk-reading-content' );
+				return visible( el ) && !el.hasAttribute( 'aria-busy' ) && el.childNodes.length > 0;
+			}
+			const menu = document.getElementById( 'mw-mf-page-left' );
+			const input = document.getElementById( 'main-menu-input' );
+			if ( !input?.checked || !menu?.querySelector( '#pt-about > a' ) ||
+				getComputedStyle( menu ).visibility !== 'visible' ) return false;
+			const rect = menu.getBoundingClientRect();
+			return rect.width > 0 && rect.left >= -1 && rect.right > 0;
+		};
+		row.initiallyReady = !!ready();
+		const matches = event => event.isTrusted && event.composedPath().includes( target );
+		const pointer = event => {
+			if ( matches( event ) && row.pointerDown === null ) row.pointerDown = event.timeStamp;
+		};
+		const clicked = event => {
+			if ( !matches( event ) ) return;
+			window.removeEventListener( 'pointerdown', pointer, true );
+			window.removeEventListener( 'click', clicked, true );
+			row.eventStart = event.timeStamp;
+			row.capture = performance.now();
+			// A pre-existing ready surface cannot prove this click opened it.
+			if ( row.initiallyReady ) return;
+			const check = () => {
+				const now = performance.now();
+				if ( now - row.capture > 15000 ) return;
+				if ( ready() ) {
+					row.readyFrame = performance.now();
+					requestAnimationFrame( () => { row.followingFrame = performance.now(); } );
+				} else {
+					requestAnimationFrame( check );
+				}
+			};
+			requestAnimationFrame( check );
+		};
+		window.addEventListener( 'pointerdown', pointer, true );
+		window.addEventListener( 'click', clicked, true );
+	}, kind );
+}
+
+function observeReadingRequests( page, classify ) {
+	const rows = new Map();
+	let truncated = false;
+	page.on( 'request', request => {
+		if ( classify( request ) !== 'reading' ) return;
+		if ( rows.size >= 32 ) { truncated = true; return; }
+		rows.set( request, { status: null, failed: false, finished: false } );
+	} );
+	page.on( 'response', response => {
+		const row = rows.get( response.request() );
+		if ( row ) row.status = response.status();
+	} );
+	page.on( 'requestfinished', request => {
+		const row = rows.get( request );
+		if ( row ) row.finished = true;
+	} );
+	page.on( 'requestfailed', request => {
+		const row = rows.get( request );
+		if ( row ) row.failed = true;
+	} );
+	return async function snapshot() {
+		const clock = await page.evaluate( () => ( {
+			origin: performance.timeOrigin, now: performance.now(),
+			phases: window.__wdInteractionPhases || {}
+		} ) );
+		const reading = [];
+		const click = clock.phases.argument;
+		for ( const [ request, row ] of rows ) {
+			const timing = request.timing();
+			reading.push( readingTiming( row, timing, clock, click,
+				!!( request.redirectedFrom() || request.redirectedTo() ) ) );
+		}
+		return {
+			truncated, phases: clock.phases, reading,
+			note: 'Browser-clock event capture and first ready animation-frame observation, not guaranteed paint. Request timings include network/server/browser effects. Later requests are observed only in a bounded window, not attributed to the click.'
+		};
+	};
+}
+
+function readingTiming( row, timing, clock, click, redirected ) {
+	// Playwright request startTime is epoch milliseconds; offsets are relative
+	// to that start. Never subtract Node performance.now() from browser time.
+	const offset = timing.startTime - clock.origin;
+	const validStart = Number.isFinite( offset ) && offset >= 0 && offset <= clock.now + 1;
+	const point = value => validStart && Number.isFinite( value ) && value >= 0 ? offset + value : null;
+	const start = validStart ? offset : null;
+	const requestStart = point( timing.requestStart );
+	const responseStart = point( timing.responseStart );
+	const responseEnd = row.finished ? point( timing.responseEnd ) : null;
+	let window = 'unclassified';
+	if ( start !== null && Number.isFinite( click?.eventStart ) && !redirected ) {
+		if ( start < click.eventStart ) window = 'before-click';
+		else if ( Number.isFinite( click.readyFrame ) ) {
+			window = start <= click.readyFrame ? 'click-to-ready' : 'after-ready';
+		} else window = 'after-click-unresolved';
+	}
+	return { ...row, redirected, window, start, requestStart, responseStart, responseEnd };
+}
+
+module.exports = { armPhase, observeReadingRequests, readingTiming };

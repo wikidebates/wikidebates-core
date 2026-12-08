@@ -1,5 +1,7 @@
 'use strict';
 
+const { armPhase } = require( './pagePerformanceInteractionPhases.cjs' );
+
 const ARGUMENT = '.argument-title a[href]';
 const VISIBLE = ':not([hidden] *):not([inert] *):visible';
 
@@ -7,7 +9,7 @@ function delta( before, after ) {
 	return Object.fromEntries( Object.keys( after ).map( key => [ key, after[key] - before[key] ] ) );
 }
 
-async function prepareArgument( page ) {
+async function prepareArgument( page, phases ) {
 	const visible = page.locator( ARGUMENT + VISIBLE ).first();
 	if ( await visible.count() ) return { target: visible, sectionOpened: false };
 	if ( !await page.locator( 'body.skin-minerva' ).count() ) return null;
@@ -23,6 +25,7 @@ async function prepareArgument( page ) {
 		if ( !await heading.count() || !await heading.evaluate( el => el.matches( '.section-heading' ) ) ) continue;
 		const toggle = heading.locator( '.indicator:visible, .mw-headline:visible' ).first();
 		if ( !await toggle.count() ) continue;
+		if ( phases ) await armPhase( toggle, 'section' );
 		await toggle.click( { timeout: 5000 } );
 		const target = section.locator( ARGUMENT + VISIBLE ).first();
 		await target.waitFor( { state: 'visible', timeout: 5000 } );
@@ -31,7 +34,7 @@ async function prepareArgument( page ) {
 	return null;
 }
 
-async function measureInteraction( page, type, snapshotRequests ) {
+async function measureInteraction( page, type, snapshotRequests, phases = false ) {
 	if ( type === 'none' ) return { type, status: 'not-requested' };
 	const beforePreparation = snapshotRequests();
 	const prepStart = performance.now();
@@ -41,7 +44,7 @@ async function measureInteraction( page, type, snapshotRequests ) {
 	try {
 		let target, sectionOpened = false;
 		if ( type === 'argument' ) {
-			const prepared = await prepareArgument( page );
+			const prepared = await prepareArgument( page, phases );
 			if ( !prepared ) return { type, status: 'missing-target' };
 			( { target, sectionOpened } = prepared );
 		} else if ( type === 'menu' ) {
@@ -60,10 +63,12 @@ async function measureInteraction( page, type, snapshotRequests ) {
 		// A portal expansion is local to the clicked button's parent, not
 		// another already expanded list. Keep the handle even if it is hidden.
 		const portalButton = type.startsWith( 'portal-' ) ? await target.elementHandle() : null;
+		if ( phases ) await armPhase( target, type );
 		before = snapshotRequests();
 		start = performance.now();
 		stage = 'click';
 		await target.click( { timeout: 5000 } );
+		const clickCommandMs = phases ? performance.now() - start : null;
 		stage = 'ready';
 		let error = false;
 		if ( type === 'argument' ) {
@@ -95,6 +100,7 @@ async function measureInteraction( page, type, snapshotRequests ) {
 		}
 		if ( page.url() !== originalUrl ) return { type, status: 'unexpected-navigation', preparation };
 		const metrics = { readyMs: performance.now() - start, ...delta( before, snapshotRequests() ), error };
+		if ( phases ) metrics.clickCommandMs = clickCommandMs;
 		if ( type === 'menu' ) {
 			metrics.nativeMenu = await page.locator( '#mw-mf-page-left' ).getAttribute( 'data-wk-native-menu' ) === '1';
 			metrics.fallbackState = await page.evaluate( () => window.mw?.loader?.getState?.( 'ext.wikidebates.minerva.menuFallback' ) ?? null );
