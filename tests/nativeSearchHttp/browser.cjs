@@ -200,7 +200,7 @@ async function checkSkin( browser, enabled ) {
 			} );
 			assert.equal( ( await page.goto( helpUrl ) ).status(), 200 );
 			const note = page.locator( '#wd-help-note' );
-			const trigger = note.locator( 'button.wk-help-trigger' );
+			const trigger = note.locator( 'button.wk-native-help-trigger' );
 			await trigger.waitFor( { state: 'visible' } );
 			assert.equal( await trigger.getAttribute( 'aria-label' ), language === 'fr' ? 'Aide' : 'Help' );
 			const panel = note.locator( '.wk-help-content' );
@@ -208,7 +208,7 @@ async function checkSkin( browser, enabled ) {
 			await trigger.focus();
 			await trigger.press( 'Enter' );
 			await panel.waitFor( { state: 'visible' } );
-			assert.equal( await trigger.getAttribute( 'aria-expanded' ), 'true' );
+			assert.equal( await panel.evaluate( el => el.matches( ':popover-open' ) ), true );
 			const link = panel.getByText( 'help link', { exact: true } );
 			assert.equal( await link.isVisible(), true );
 			const bounds = await panel.boundingBox();
@@ -221,16 +221,18 @@ async function checkSkin( browser, enabled ) {
 			assert.equal( await panel.isVisible(), false );
 			assert.equal( await trigger.evaluate( el => el === document.activeElement ), true );
 			const banner = page.locator( '#wd-help-banner' );
-			await banner.locator( 'button.wk-help-trigger' ).click();
+			await banner.locator( 'button.wk-native-help-trigger' ).click();
 			await banner.locator( '.wk-help-content' ).waitFor( { state: 'visible' } );
-			await banner.locator( 'button.wk-help-trigger' ).click();
+			await banner.locator( 'button.wk-native-help-trigger' ).click();
 			assert.equal( await banner.locator( '.wk-help-content' ).isVisible(), false );
 			assert.equal( await page.evaluate( () => mw.loader.getState( 'ext.smw.tooltip' ) ), null );
 			const noHelpJs = await browser.newContext( { javaScriptEnabled: false } );
 			try {
 				const fallbackPage = await noHelpJs.newPage();
 				assert.equal( ( await fallbackPage.goto( helpUrl ) ).status(), 200 );
+				await fallbackPage.locator( '#wd-help-note button.wk-native-help-trigger' ).click();
 				assert.equal( await fallbackPage.locator( '#wd-help-note .wk-help-content a' ).isVisible(), true );
+				await fallbackPage.locator( '#wd-help-banner button.wk-native-help-trigger' ).click();
 				assert.equal( await fallbackPage.locator( '#wd-help-banner .wk-help-content' ).isVisible(), true );
 			} finally {
 				await noHelpJs.close();

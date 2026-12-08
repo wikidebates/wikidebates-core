@@ -682,10 +682,30 @@
 		return html ? ( wkReadingExtractFragment( html ) || '' ) : '';
 	}
 
+	// Native popover targets are local to the rendered fragment. When the
+	// same cached HTML coexists with a page or swipe preview, avoid duplicate
+	// IDs. This is fragment insertion bookkeeping, not a tooltip engine.
+	var wkReadingPopoverSerial = 0;
+	function wkReadingScopePopoverTargets( target ) {
+		if ( !target.querySelector( '[data-wk-popover][id]' ) ) return;
+		var ids = new Map();
+		target.querySelectorAll( '[data-wk-popover][id]' ).forEach( function ( panel ) {
+			var old = panel.id, next;
+			do { next = 'wk-reading-popover-' + ++wkReadingPopoverSerial; } while ( D.getElementById( next ) );
+			ids.set( old, next );
+			panel.id = next;
+		} );
+		target.querySelectorAll( 'button[popovertarget]' ).forEach( function ( button ) {
+			var id = ids.get( button.getAttribute( 'popovertarget' ) );
+			if ( id ) button.setAttribute( 'popovertarget', id );
+		} );
+	}
+
 	// The native fragment insertion is shared by the reader and hosted activities.
 	function wkReadingSetFragmentHtml( target, fragment ) {
 		if ( typeof fragment === 'string' ) target.innerHTML = fragment;
 		else target.replaceChildren( fragment );
+		wkReadingScopePopoverTargets( target );
 		// The reader has its own scrolling surface, not MobileFrontend's page
 		// section controller. The same fragment must be readable from either
 		// the canonical public cache or the authenticated parser.
@@ -1451,6 +1471,7 @@
 	W.wkReadingBuildParseRequestParams = wkReadingBuildParseRequestParams;
 	WK.wkReadingExtractFragment = wkReadingExtractFragment;
 	WK.wkReadingFragmentFromData = wkReadingFragmentFromData;
+	WK.wkReadingScopePopoverTargets = wkReadingScopePopoverTargets;
 	WK.wkReadingCachedFragment = wkReadingCachedFragment;
 	WK.wkReadingAvailableFragment = wkReadingAvailableFragment;
 	WK.wkReadingCanPrefetch = wkReadingCanPrefetch;
