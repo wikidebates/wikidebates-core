@@ -44,12 +44,19 @@ $wgMessageCacheType = CACHE_NONE;
 $wgParserCacheType = CACHE_NONE;
 $wgJobRunRate = 0;
 $wgUseFileCache = false;
+$wgInterwikiMagic = true;
 $wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
 if ( $wgDefaultSkin === 'minerva' ) {
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadSkin( 'MinervaNeue' );
+	if ( getenv( 'WD_NATIVE_HEADER_MENUS' ) === '1' ) {
+		$wgMinervaShowCategories = [ 'base' => true, 'loggedin' => true, 'amc' => true ];
+	}
 } else {
 	wfLoadSkin( 'Vector' );
+}
+if ( getenv( 'WD_NATIVE_EDIT_CONTROLS' ) === '1' ) {
+	wfLoadExtension( 'PageFormsWikidebates' );
 }
 wfLoadExtension( 'Wikidebates', getenv( 'WD_NATIVE_SEARCH_MANIFEST' ) );
 $wgWikidebatesReadingFragments = false;
@@ -118,6 +125,24 @@ save 'WD metadata portal' '{{#wksearch:native-cloud|type=arguments|keywords=wd-c
 save 'WD native help' '<span class="wk-help-tooltip wk-help-icon" id="wd-help-note"><span class="wk-help-content">Note [[Zebralab home|help link]]</span></span>
 
 <div class="wk-help-tooltip" id="wd-help-banner"><i>Instructions</i><div class="wk-help-content">More information</div></div>'
+if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	test -f "$mw/extensions/PageFormsWikidebates/extension.json"
+	if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 ]]; then
+		save 'User:Admin' 'Disposable user page'
+		# Only in the isolated SQLite wiki. Install the two actual
+		# interwiki records so Vector builds its real language portlet.
+		printf '%s\n' '$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase(); foreach (["fr","en"] as $prefix) { $db->newInsertQueryBuilder()->insertInto("interwiki")->row(["iw_prefix"=>$prefix,"iw_url"=>"https://example.test/\$1","iw_api"=>"","iw_wikiid"=>"","iw_local"=>0,"iw_trans"=>0])->ignore()->caller(__METHOD__)->execute(); }' | php maintenance/run.php eval
+	fi
+	# Actual native renderer output, not manually reconstructed edit links.
+	for kind in debate argument; do
+		source="$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
+		if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 && "$kind" == debate ]]; then
+			if [[ "$lang" == fr ]]; then other=en; else other=fr; fi
+			source=$(printf '%s\n%s\n' "$source" "[[$other:Example]]")
+		fi
+		save "WD edit controls $kind" "$source"
+	done
+fi
 php maintenance/run.php runJobs --maxjobs 1000
 php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
 server_pid=$!
@@ -130,7 +155,11 @@ for attempt in {1..60}; do
 	fi
 	sleep 0.25
 done
-if [[ $ready != 1 ]] || ! node "$source_root/tests/nativeSearchHttp/browser.cjs"; then
+browser_test="$source_root/tests/nativeSearchHttp/browser.cjs"
+if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	browser_test="$source_root/tests/nativeSearchHttp/editControls.cjs"
+fi
+if [[ $ready != 1 ]] || ! node "$browser_test"; then
 	tail -n 100 "$lab/http.log" >&2
 	if [[ -f "$lab/exceptions.log" ]]; then
 		tail -n 100 "$lab/exceptions.log" >&2
