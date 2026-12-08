@@ -221,3 +221,35 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		assert.equal( sidebar.querySelector( '[aria-current]' ).textContent, 'Argument 0' );
 	} );
 }
+
+
+test( 'Minerva assessment breadcrumb preserves the debate control and patches only the active argument', async ( t ) => {
+	const env = await environment( '<h1 id="firstHeading">Debate</h1><div id="bodyContent"></div>', { skin: 'minerva' } );
+	t.after( env.close );
+	const { window, run } = env, D = window.document;
+	window.scrollTo = () => {};
+	run( 'modules/common/parse.js' );
+	run( 'modules/reading/core.js' );
+	run( 'modules/reading/ui.minerva.js' );
+	const WK = window.Wikidebates;
+	let closed = 0;
+	assert.equal( WK.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Debate', siblings: true,
+		mount() {}, onClose() { closed++; } } ), true );
+	WK.wkReadingSetActivityHeading( 'A', 'pro', false );
+	const stack = D.getElementById( 'wk-reading-stack' );
+	const [ root, current ] = Array.from( stack.children );
+	const observer = new window.MutationObserver( () => {} );
+	observer.observe( stack, { subtree: true, childList: true, attributes: true, characterData: true } );
+	t.after( () => observer.disconnect() );
+	WK.wkReadingSetActivityHeading( 'B', 'con', false );
+	assert.equal( stack.children[ 0 ], root );
+	assert.equal( stack.children[ 1 ], current );
+	assert.equal( current.textContent, 'B' );
+	assert.ok( current.matches( '.is-current.is-con:not(.is-pro)' ) );
+	assert.ok( observer.takeRecords().every( change => current.contains( change.target ) ) );
+	WK.wkReadingSetActivityHeading( 'B', 'con', false );
+	assert.equal( observer.takeRecords().length, 0 );
+	root.click();
+	assert.equal( closed, 1 );
+	assert.equal( D.getElementById( 'wk-reading-mode' ), null );
+} );

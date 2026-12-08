@@ -28,14 +28,9 @@
 	function loadReadingUiForSkin() {
 		try {
 			var skin = mw && mw.config ? mw.config.get( 'skin' ) : '';
-			if ( skin === 'minerva' ) {
-				mw.loader.load( 'ext.wikidebates.reading.ui.minerva' );
-				return;
-			}
-			if ( skin === 'vector' || skin === 'vector-2022' ) {
-				mw.loader.load( 'ext.wikidebates.reading.ui.vector' );
-				return;
-			}
+			if ( skin !== 'minerva' && skin !== 'vector' && skin !== 'vector-2022' ) return;
+			var module = WK.wkReadingUiModule( skin );
+			if ( module ) mw.loader.load( module );
 		} catch ( e ) {}
 	}
 

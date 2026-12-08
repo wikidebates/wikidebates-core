@@ -229,3 +229,49 @@ for ( const skin of [ 'vector', 'minerva' ] ) {
 		await ready();
 	} );
 }
+
+
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': breadcrumb updates retain ancestors and use the latest navigation context', async ( t ) => {
+		const { WK, D, window, reply, ready, expectLinks } = await reader( t, skin );
+		const root = { page: '', title: 'Debate' };
+		const parent = { page: parentPage, title: 'Parent', type: 'pour', detailHref: parentHref, editHref: '/edit/first' };
+		const child = { page: childPage, title: 'Child', type: 'contre', detailHref: childHref, editHref: childEdit };
+		const open = chain => WK.wkOpenReadingModeFromPageTitle( chain.at( -1 ).page, chain, { history: false } );
+		open( [ root, parent, child ] );
+		reply(); await ready();
+		const stack = D.getElementById( 'wk-reading-stack' );
+		const [ rootNode, parentNode, current ] = Array.from( stack.children );
+		const observer = new window.MutationObserver( () => {} );
+		observer.observe( stack, { subtree: true, childList: true, attributes: true, characterData: true } );
+		t.after( () => observer.disconnect() );
+		open( [ root, { ...parent, editHref: '/edit/latest' }, child ] );
+		assert.equal( observer.takeRecords().length, 0, 'Identical visible trail performs no DOM writes' );
+		assert.equal( stack.children[ 0 ], rootNode );
+		assert.equal( stack.children[ 1 ], parentNode );
+		assert.equal( stack.children[ 2 ], current );
+		await ready();
+		const sibling = { page: siblingPage, title: 'Sibling', type: 'contre', editHref: childEdit };
+		open( [ root, { ...parent, editHref: '/edit/latest' }, sibling ] );
+		const mutations = observer.takeRecords();
+		assert.ok( mutations.length > 0 );
+		assert.ok( mutations.every( change => current.contains( change.target ) ) );
+		assert.equal( stack.children[ 0 ], rootNode );
+		assert.equal( stack.children[ 1 ], parentNode );
+		assert.equal( stack.children[ 2 ], current );
+		assert.equal( current.textContent, 'Sibling' );
+		assert.equal( current.dataset.page, siblingPage );
+		reply(); await ready();
+
+		parentNode.click();
+		assert.equal( stack.children.length, 2 );
+		assert.equal( stack.children[ 0 ], rootNode );
+		assert.equal( stack.children[ 1 ].getAttribute( 'aria-current' ), 'location' );
+		assert.notEqual( stack.children[ 1 ], parentNode, 'An ancestor becoming current uses a non-button' );
+		assert.equal( parentNode.isConnected, false );
+		expectLinks( parentPage, parentHref, '/edit/latest' );
+		reply(); await ready();
+		parentNode.click();
+		assert.equal( WK.WK_READING.state._wkCurrentPage, parentPage );
+	} );
+}

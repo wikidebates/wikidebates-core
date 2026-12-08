@@ -19,6 +19,7 @@
 	var wkReadingActivity = null;
 	// The view belongs to a single live sidebar, never to the reading history.
 	var wkReadingSiblingViews = new WeakMap();
+	var wkReadingBreadcrumbViews = new WeakMap();
 
 	var WK_READING = {
 		enabled: true,
@@ -458,67 +459,81 @@
 		}
 	}
 
-	// One breadcrumb renderer for native reading and hosted navigation.
+	// Both reading modes use the same incremental breadcrumb renderer and a
+	// single delegated handler. Retained ancestors always use the latest chain,
+	// including its edit/detail context, not a closure from an earlier render.
+	function wkReadingBreadcrumbView( ui ) {
+		var stack = ui.stack;
+		var view = wkReadingBreadcrumbViews.get( stack );
+		if ( view ) {
+			view.ui = ui;
+			return view;
+		}
+		view = { ui: ui, chain: [] };
+		wkReadingBreadcrumbViews.set( stack, view );
+		stack.addEventListener( 'click', function ( e ) {
+			var item = e.target && e.target.closest ? e.target.closest( 'button.wk-reading__item' ) : null;
+			if ( !item || item.parentNode !== stack || !item.isConnected ) return;
+			var idx = Number( item.dataset.index );
+			var chain = view.chain;
+			if ( !Number.isInteger( idx ) || idx < 0 || idx >= chain.length - 1 ||
+				stack.children[ idx ] !== item ) return;
+			var page = chain[ idx ].page;
+			if ( idx === 0 && !page ) {
+				wkCloseReadingMode();
+				var topEl = D.getElementById( 'top' );
+				if ( topEl && topEl.scrollIntoView ) topEl.scrollIntoView( { block: 'start' } );
+				else if ( $ ) $( 'html, body' ).stop( true ).animate( { scrollTop: 0 }, 120 );
+				else W.scrollTo( 0, 0 );
+				return;
+			}
+			if ( !page || wkReadingActivity ) return;
+			if ( view.ui.content ) view.ui.content.scrollTop = 0;
+			var chain2 = chain.slice( 0, idx + 1 );
+			WK_READING.state.chain = chain2;
+			wkOpenReadingModeFromPageTitle( page, chain2 );
+		} );
+		return view;
+	}
+
 	function wkReadingRenderBreadcrumbs( ui, chain ) {
 		if ( !ui || !ui.stack ) return;
-
-		ui.stack.textContent = '';
-		if ( !chain || !chain.length ) return;
-
+		var stack = ui.stack;
+		var view = wkReadingBreadcrumbView( ui );
+		// Copy the chain's navigation context independently of its visual text.
+		view.chain = wkReadingHistoryCloneChain( chain );
+		chain = view.chain;
 		for ( var i = 0; i < chain.length; i++ ) {
 			var it = chain[ i ];
-			var isLast = ( i === chain.length - 1 );
-
-			var item = D.createElement( isLast ? 'div' : 'button' );
-			item.className = 'wk-reading__item';
-			if ( !isLast ) item.type = 'button';
-			else item.setAttribute( 'aria-current', 'location' );
-
-			if ( isLast ) item.classList.add( 'is-current' );
-
-			if ( i === 0 && !it.page ) item.classList.add( 'is-root' );
-			else item.classList.add( it.type === 'contre' ? 'is-con' : 'is-pro' );
-
-			item.dataset.page = it.page || '';
-			item.dataset.index = String( i );
-
-			var title = D.createElement( 'span' );
-			title.className = 'wk-reading__title wk-icon-before wk-icon-argument';
-			title.textContent = it.title || '';
-			item.appendChild( title );
-
-			if ( !isLast ) {
-				( function ( page, idx, isRoot ) {
-					item.addEventListener( 'click', function () {
-						if ( !this.isConnected ) return;
-						if ( isRoot ) {
-							wkCloseReadingMode();
-
-							var topEl = D.getElementById( 'top' );
-							if ( topEl && topEl.scrollIntoView ) {
-								topEl.scrollIntoView( { block: 'start' } );
-							} else if ( $ ) {
-								$( 'html, body' ).stop( true ).animate( { scrollTop: 0 }, 120 );
-							} else {
-								W.scrollTo( 0, 0 );
-							}
-							return;
-						}
-
-						if ( !page ) return;
-
-						if ( ui && ui.content ) ui.content.scrollTop = 0;
-
-						var chain2 = chain.slice( 0, idx + 1 );
-						WK_READING.state.chain = chain2;
-
-						wkOpenReadingModeFromPageTitle( page, chain2 );
-					} );
-				} )( it.page, i, ( i === 0 && !it.page ) );
+			var isLast = i === chain.length - 1;
+			var tag = isLast ? 'DIV' : 'BUTTON';
+			var className = 'wk-reading__item' + ( isLast ? ' is-current' : '' ) +
+				( i === 0 && !it.page ? ' is-root' : it.type === 'contre' ? ' is-con' : ' is-pro' );
+			var item = stack.children[ i ];
+			if ( !item || item.tagName !== tag || !item.firstElementChild ||
+				!item.firstElementChild.classList.contains( 'wk-reading__title' ) ) {
+				var node = D.createElement( tag.toLowerCase() );
+				if ( isLast ) node.setAttribute( 'aria-current', 'location' );
+				else node.type = 'button';
+				var title = D.createElement( 'span' );
+				title.className = 'wk-reading__title wk-icon-before wk-icon-argument';
+				node.appendChild( title );
+				node.className = className;
+				node.dataset.page = it.page || '';
+				node.dataset.index = String( i );
+				title.textContent = it.title || '';
+				if ( item ) item.replaceWith( node );
+				else stack.appendChild( node );
+				continue;
 			}
-
-			ui.stack.appendChild( item );
+			if ( item.className !== className ) item.className = className;
+			if ( item.dataset.page !== ( it.page || '' ) ) item.dataset.page = it.page || '';
+			if ( item.dataset.index !== String( i ) ) item.dataset.index = String( i );
+			if ( item.firstElementChild.textContent !== ( it.title || '' ) ) {
+				item.firstElementChild.textContent = it.title || '';
+			}
 		}
+		while ( stack.children.length > chain.length ) stack.lastElementChild.remove();
 	}
 
 	function wkReadingRenderStack( ui, chain ) {
@@ -622,32 +637,29 @@
 	function wkReadingLoadFragment( params, cacheKey, options ) {
 		var requireNative = !!( options && options.requireNative );
 		var prefetch = !!( options && options.prefetch );
-		var entry = wkArgEmbedCache.get( cacheKey );
-		var cached = !!entry && ( !requireNative || typeof entry.title === 'string' );
 		var measurement = prefetch ? null : wkReadingCacheMeasurement;
 		var started, source;
 		if ( measurement ) {
 			started = W.performance.now();
-			source = cached ? 'fragment' : WK.wkPageParseCache.state( cacheKey );
+			source = wkReadingDisplayedEntry( cacheKey, requireNative ) ? 'fragment' : WK.wkPageParseCache.state( cacheKey );
 			measurement.opens++;
 			if ( measurement.seen.has( cacheKey ) ) measurement.reopens++;
 			measurement.seen.add( cacheKey );
 		}
 
-		// Both modes use the same local fragment, response LRU and in-flight
-		// request. There is no per-mode lifetime or revalidation timer.
-		var load = cached ? Promise.resolve( entry ) : new Promise( function ( resolve, reject ) {
-			WK.wkParsePage( params, { prefetch: prefetch } ).done( resolve ).fail( reject );
-		} ).then( function ( data ) {
-			var error = wkReadingNativeResponseError( data );
-			if ( requireNative && error ) throw new Error( error );
-			var html = wkReadingFragmentFromData( data );
-			// Ordinary reading still supports older API/parser responses. They
-			// must not bypass the hosted activity's native-response checks.
-			return Object.freeze( error ? { html: html } : {
-				html: html, title: data.reading.title, pageid: data.reading.pageid, revid: data.reading.revid
+		// The same lookup is used by foreground reading, hosted activities and
+		// mobile previews. A cache miss alone goes through the shared queue.
+		var load;
+		try {
+			var entry = wkReadingLookupFragment( cacheKey, requireNative );
+			load = entry ? Promise.resolve( entry ) : new Promise( function ( resolve, reject ) {
+				WK.wkParsePage( params, { prefetch: prefetch } ).done( resolve ).fail( reject );
+			} ).then( function ( data ) {
+				return wkReadingEntryFromData( data, requireNative );
 			} );
-		} );
+		} catch ( error ) {
+			load = Promise.reject( error );
+		}
 
 		if ( !measurement ) return load;
 		return load.then( function ( entry ) {
@@ -761,23 +773,65 @@
 		return null;
 	}
 
+	// The LRU is still the only store of merely fetched responses; do not
+	// promote speculative work or retain a second decoded response cache.
+	function wkReadingEntryFromData( data, requireNative ) {
+		var error = wkReadingNativeResponseError( data );
+		if ( requireNative && error ) throw new Error( error );
+		var html = wkReadingFragmentFromData( data );
+		return Object.freeze( error ? { html: html } : {
+			html: html, title: data.reading.title, pageid: data.reading.pageid, revid: data.reading.revid
+		} );
+	}
+
+	function wkReadingDisplayedEntry( cacheKey, requireNative ) {
+		var entry = wkArgEmbedCache.get( cacheKey );
+		return entry && ( !requireNative || typeof entry.title === 'string' ) ? entry : null;
+	}
+
+	function wkReadingLookupFragment( cacheKey, requireNative ) {
+		var entry = wkReadingDisplayedEntry( cacheKey, requireNative );
+		if ( entry ) return entry;
+		var response = WK.wkPageParseCache.get( cacheKey );
+		return response ? wkReadingEntryFromData( response, requireNative ) : null;
+	}
+
+	function wkReadingAvailableFragment( cacheKey ) {
+		var entry = wkReadingLookupFragment( cacheKey, false );
+		return entry ? entry.html : '';
+	}
+
+	function wkReadingCanPrefetch() {
+		var connection = W.navigator.connection;
+		return !( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
+			connection.effectiveType === '2g' ) );
+	}
+
+	// Explicit swipe previews can request a fragment even with data saving
+	// enabled; automatic neighbor/assessment speculation retains its guard.
+	function wkReadingPrefetchPage( page, options ) {
+		if ( typeof page !== 'string' || !page.trim() ||
+			( options && options.automatic && !wkReadingCanPrefetch() ) ) return Promise.resolve( null );
+		var params = wkReadingBuildParseRequestParams( page );
+		var cacheKey = WK.wkPageParseCache.key( params );
+		return wkReadingLoadFragment( params, cacheKey, {
+			prefetch: true, requireNative: !!( options && options.requireNative )
+		} );
+	}
+
 	function wkReadingLoadActivityFragment( argPage, retry, prefetch ) {
 		if ( !wkReadingActivity || typeof argPage !== 'string' || !argPage.trim() ) {
 			return Promise.reject( new Error( 'reading-activity-unavailable' ) );
 		}
-		if ( prefetch ) {
-			var connection = W.navigator.connection;
-			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
-				connection.effectiveType === '2g' ) ) return Promise.resolve( null );
-		}
+		if ( prefetch ) return wkReadingPrefetchPage( argPage, { automatic: true, requireNative: true } );
 		var params = wkReadingBuildParseRequestParams( argPage );
 		var cacheKey = WK.wkPageParseCache.key( params );
 		if ( retry ) wkReadingDiscardCachedFragment( cacheKey );
-		if ( !prefetch ) WK.wkCancelPagePrefetch( [ cacheKey ] );
-		return wkReadingLoadFragment( params, cacheKey, { requireNative: true, prefetch: prefetch } ).then( function ( entry ) {
+		WK.wkCancelPagePrefetch( [ cacheKey ] );
+		return wkReadingLoadFragment( params, cacheKey, { requireNative: true } ).then( function ( entry ) {
 			// Only actual display can promote a response into the shared
 			// unbounded fragment store; speculative requests stay bounded.
-			if ( !prefetch ) wkReadingActivityFragmentKeys.set( entry, cacheKey );
+			wkReadingActivityFragmentKeys.set( entry, cacheKey );
 			return entry;
 		} );
 	}
@@ -788,7 +842,7 @@
 	}
 
 	function wkReadingCachedFragment( cacheKey ) {
-		var entry = wkArgEmbedCache.get( cacheKey );
+		var entry = wkReadingDisplayedEntry( cacheKey, false );
 		return entry ? entry.html : '';
 	}
 
@@ -1398,6 +1452,9 @@
 	WK.wkReadingExtractFragment = wkReadingExtractFragment;
 	WK.wkReadingFragmentFromData = wkReadingFragmentFromData;
 	WK.wkReadingCachedFragment = wkReadingCachedFragment;
+	WK.wkReadingAvailableFragment = wkReadingAvailableFragment;
+	WK.wkReadingCanPrefetch = wkReadingCanPrefetch;
+	WK.wkReadingPrefetchPage = wkReadingPrefetchPage;
 	W.wkReadingExtractFragment = wkReadingExtractFragment;
 
 	// Local, opt-in measurements. No content, titles, samples or events are sent

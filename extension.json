@@ -1008,7 +1008,8 @@
 				"mediawiki.base",
 				"mediawiki.util",
 				"jquery",
-				"ext.wikidebates.assessment.button.styles"
+				"ext.wikidebates.assessment.button.styles",
+				"ext.wikidebates.common.core"
 			]
 		},
 		"ext.wikidebates.assessment.runtime": {

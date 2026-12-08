@@ -218,10 +218,6 @@
 			parentPeekHide( false );
 		}
 
-		function getFragmentFromParseData( data ) {
-			return typeof WK.wkReadingFragmentFromData === 'function' ? WK.wkReadingFragmentFromData( data ) : '';
-		}
-
 		function setPeekContentByPage( page, dir ) {
 			var layer = ensurePeekLayer();
 
@@ -238,11 +234,7 @@
 			}
 
 			var key = WKReadingParseCache.key( params );
-			var frag = typeof WK.wkReadingCachedFragment === 'function' ? WK.wkReadingCachedFragment( key ) : '';
-			if ( !frag ) {
-				var cached = WKReadingParseCache.get( key );
-				frag = cached ? getFragmentFromParseData( cached ) : '';
-			}
+			var frag = WK.wkReadingAvailableFragment( key );
 
 			if ( !frag ) {
 				ui._wkPeekPendingKey = key;

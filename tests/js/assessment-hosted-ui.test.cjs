@@ -407,6 +407,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel(),null);
         assert.equal(opener.getAttribute('aria-label'),m.resume,'The launcher returns to Resume after clearing the summary');
         assert.equal(runtime.evaluations(),1,'One runtime per session despite reopening');
+        assert.equal(runtime.requests.length,1,'No ResourceLoader request on reopening the assessment');
     });
 }
 
@@ -697,4 +698,27 @@ test('only the click loads the assessment engine and all its requested messages 
     for(const key of ['analysis','analysis-51','analysis-61','analysis-71','analysis-81','analysis-91','analysis-tie','detail-foundation','detail-importance','detail-unknown','result','zero'])engine.player.history(key);
     assert.deepEqual([...new Set(messageCalls)].sort(),runtime.messages);
     assert.equal(typeof engine.mount,'function');
+});
+
+
+test('native assessment reads skip detached and superseded requests before dispatch',async t=>{
+    const env=await environment('<div data-wk-reading-activity><div id="obsolete"></div><div id="current"></div></div>');
+    t.after(env.close);
+    const {window,run}=env,D=window.document;
+    run('modules/common/parse.js');
+    run('modules/reading/core.js');
+    const WK=window.Wikidebates,requests=[],rendered=[],ready=[];
+    WK.wkReadingLoadActivityFragment=page=>{requests.push(page);return Promise.resolve({title:page,html:'<h2 id="Summary">Fixture</h2>'});};
+    WK.wkReadingRenderActivityFragment=(target,result)=>{rendered.push(result.title);return true;};
+    const reader=load('native-reader.js').createReader(window.mw,D,{loading:'Loading',error:'Error',retry:'Retry'});
+    const obsolete=D.getElementById('obsolete'),current=D.getElementById('current');
+    reader.display(obsolete,'Detached',[],()=>ready.push('Detached'));
+    obsolete.remove();
+    reader.display(current,'Superseded',[],()=>ready.push('Superseded'));
+    reader.display(current,'Current',[],()=>ready.push('Current'));
+    await waitFor(()=>ready.length===1);
+    assert.deepEqual(requests,['Current']);
+    assert.deepEqual(rendered,['Current']);
+    assert.deepEqual(ready,['Current']);
+    assert.equal(current.hasAttribute('aria-busy'),false);
 });
