@@ -10,6 +10,7 @@
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 
 	function wkReplaceUserEditLink_Minerva() {
+		if ( D.getElementById( 'wk-ca-form-edit' ) ) return;
 		function replaceLink() {
 			var caEdit = D.querySelector( '#ca-edit' );
 			var pageName = mw.config.get( 'wgPageName' );
@@ -138,6 +139,10 @@
 					moveInterlanguage();
 					replaceEditIcon();
 				}, 4000 );
+			}
+			if ( D.getElementById( 'wk-ca-form-edit' ) ) {
+				if ( pendingEdit ) { pendingEdit(); pendingEdit = null; }
+				return;
 			}
 			var result = findEditLink();
 			if ( result ) {
