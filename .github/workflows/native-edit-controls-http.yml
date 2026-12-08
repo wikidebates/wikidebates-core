@@ -96,8 +96,19 @@
 					}
 				},
 				{
+					"name": "Exact farm PageForms fork (no SMW)",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-farm",
+						"ref": "67bca99840e726cb571984d7eff911696aedb98b",
+						"path": ".native-search-lab/farm",
+						"sparse-checkout": "extensions/PageFormsWikidebates",
+						"persist-credentials": false
+					}
+				},
+				{
 					"name": "Install isolated dependencies",
-					"run": "composer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "mv .native-search-lab/farm/extensions/PageFormsWikidebates .native-search-lab/mediawiki/extensions/\ncomposer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
 					"name": "Real native-renderer H2 links, no JS and mobile section interactions",

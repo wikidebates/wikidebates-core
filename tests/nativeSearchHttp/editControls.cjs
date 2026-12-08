@@ -49,6 +49,18 @@ async function newContext( browser, options = {} ) {
 	return context;
 }
 
+async function logIn( context ) {
+	const token = await context.request.get( origin + '/api.php', {
+		params: { action: 'query', meta: 'tokens', type: 'login', format: 'json' }
+	} );
+	assert.equal( token.status(), 200 );
+	const login = await context.request.post( origin + '/api.php', {
+		form: { action: 'login', lgname: 'Admin', lgpassword: 'Disposable-search-lab-only-2026!',
+			lgtoken: ( await token.json() ).query.tokens.logintoken, format: 'json' }
+	} );
+	assert.equal( ( await login.json() ).login.result, 'Success', 'Only use the disposable editor account' );
+}
+
 async function snapshot( page ) {
 	return page.locator( headings ).evaluateAll( ( elements, selector ) => elements.map( h => {
 		const heading = h.closest( '.section-heading, .mw-heading' ) || h;
@@ -56,7 +68,7 @@ async function snapshot( page ) {
 		return {
 			id: h.id || h.querySelector( '.mw-headline' )?.id || '',
 			text: h.textContent.trim(),
-			links: links.map( a => ( { href: a.href, title: a.title, label: a.getAttribute( 'aria-label' ) } ) ),
+			links: links.map( a => ( { href: a.href, title: a.title, label: a.getAttribute( 'aria-label' ), isRedLink: a.classList.contains( 'new' ) } ) ),
 			sectionId: heading.nextElementSibling?.id || null,
 			sectionTag: heading.nextElementSibling?.tagName || null,
 			isMobileSection: heading.classList.contains( 'section-heading' )
@@ -69,6 +81,7 @@ function verifyLinks( rows, kind ) {
 	for ( const row of rows ) {
 		assert.equal( row.links.length, 1, 'Exactly one editor per heading: ' + JSON.stringify( row ) );
 		const link = row.links[ 0 ];
+		assert.equal( link.isRedLink, false, 'PageForms must register the AddData special-page alias' );
 		assert.ok( link.title.trim(), 'Native HTML title required' );
 		assert.ok( link.label && link.label.trim(), 'Accessible name required for the icon-only editor' );
 		const target = routeTarget( link.href );
@@ -165,6 +178,7 @@ async function checkBeforeRuntime( browser ) {
 	if ( !mobile ) return;
 	const context = await newContext( browser );
 	try {
+		await logIn( context );
 		// Withhold external script downloads; the server's inline interim
 		// MobileFrontend handler can still run. Record baseline behaviour only.
 		await context.route( '**/*', route => route.request().resourceType() === 'script' ?
@@ -194,6 +208,7 @@ async function run( browser ) {
 		const noJs = await newContext( browser, { javaScriptEnabled: false } );
 		let initial;
 		try {
+			await logIn( noJs );
 			const page = await noJs.newPage();
 			assert.equal( ( await page.goto( viewUrl( kind ) ) ).status(), 200 );
 			initial = await snapshot( page );
@@ -214,9 +229,11 @@ async function run( browser ) {
 		}
 		const context = await newContext( browser );
 		try {
+			await logIn( context );
 			const page = await context.newPage();
 			assert.equal( ( await page.goto( viewUrl( kind ) ) ).status(), 200 );
 			await page.waitForFunction( () => window.mw && mw.loader );
+			assert.equal( await page.evaluate( () => mw.config.get( 'wgUserName' ) ), 'Admin' );
 			if ( mobile ) {
 				await exerciseMobile( page );
 			} else {

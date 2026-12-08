@@ -51,6 +51,9 @@ if ( $wgDefaultSkin === 'minerva' ) {
 } else {
 	wfLoadSkin( 'Vector' );
 }
+if ( getenv( 'WD_NATIVE_EDIT_CONTROLS' ) === '1' ) {
+	wfLoadExtension( 'PageFormsWikidebates' );
+}
 wfLoadExtension( 'Wikidebates', getenv( 'WD_NATIVE_SEARCH_MANIFEST' ) );
 $wgWikidebatesReadingFragments = false;
 $wgWikidebatesReadingCacheDirectory = false;
@@ -119,6 +122,7 @@ save 'WD native help' '<span class="wk-help-tooltip wk-help-icon" id="wd-help-no
 
 <div class="wk-help-tooltip" id="wd-help-banner"><i>Instructions</i><div class="wk-help-content">More information</div></div>'
 if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	test -f "$mw/extensions/PageFormsWikidebates/extension.json"
 	# Actual native renderer output, not manually reconstructed edit links.
 	for kind in debate argument; do
 		save "WD edit controls $kind" "$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
