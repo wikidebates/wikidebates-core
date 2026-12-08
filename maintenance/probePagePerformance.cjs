@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const { summarizeLongTasks, summarizeLoaderBundles } = require('./pagePerformanceProbeMetrics.cjs');
 const { measureInteraction } = require('./pagePerformanceProbeInteractions.cjs');
-const { observeLoaderCache } = require( './pagePerformanceLoaderCache.cjs' );
+const { observeLoaderCache, captureLoaderStore } = require( './pagePerformanceLoaderCache.cjs' );
 
 function parseOptions(args) {
 	const input = Object.create(null);
@@ -200,7 +200,10 @@ async function sample(browser, options, context, round) {
 			resourceTimingTruncated: snapshot.probe.resourceBufferFull,
 			longTasks: summarizeLongTasks( snapshot.probe ),
 			resourceLoaderBundles: summarizeLoaderBundles( snapshot.resources, origin ) };
-		if ( loaderObserver ) measurements.resourceLoaderCache = loaderObserver.snapshot();
+		if ( loaderObserver ) {
+			measurements.resourceLoaderCache = loaderObserver.snapshot();
+			measurements.resourceLoaderModuleStore = { initial: await page.evaluate( captureLoaderStore ) };
+		}
 		const headers={};
 		for(const name of ['cache-control','cf-cache-status','age','x-cache','x-minerva-file-cache','x-minerva-file-cache-age']){
 			const value=await response.headerValue(name);
@@ -220,6 +223,13 @@ async function sample(browser, options, context, round) {
 				...summarizeExperience( observed ),
 				longTasks: summarizeLongTasks( observed )
 			};
+		}
+		if ( loaderObserver ) {
+			// MW 1.43 debounces module store writes for at least 2 s and then
+			// uses an idle callback. Allow ordinary persistence without forcing
+			// a write or extending the initial latency observation.
+			await page.waitForTimeout( 2500 );
+			measurements.resourceLoaderModuleStore.beforeClose = await page.evaluate( captureLoaderStore );
 		}
 		return {round,browserCache:round===1||options.cache==='fresh'?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience,interaction};
 	} finally {

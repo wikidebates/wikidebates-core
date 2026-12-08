@@ -118,4 +118,36 @@ async function observeLoaderCache( context, page, origin ) {
 	}
 }
 
-module.exports = { createLoaderObserver, observeLoaderCache };
+// Runs in the page, with no external bindings. MediaWiki exposes these
+// private fields for debugging; read only, do not call set/flush or inspect
+// arbitrary modules. Only lengths and presence flags cross into the report.
+function captureLoaderStore() {
+	try {
+		const loader = window.mw?.loader;
+		const store = loader?.store;
+		const registry = loader?.moduleRegistry;
+		if ( !store || !registry || !store.items || typeof store.items !== 'object' ) return null;
+		const number = value => Number.isSafeInteger( value ) && value >= 0 ? value : null;
+		const stats = {};
+		for ( const name of [ 'hits', 'misses', 'expired', 'failed' ] ) stats[name] = number( store.stats?.[name] );
+		const modules = {};
+		for ( const name of [ 'jquery', 'vue', 'mobile.startup', 'skins.vector.search.codex.scripts' ] ) {
+			const descriptor = registry[name];
+			const state = descriptor?.state;
+			modules[name] = {
+				state: [ 'registered', 'loading', 'loaded', 'executing', 'ready', 'error', 'missing' ].includes( state ) ? state : null,
+				declaratorCodeUnits: typeof descriptor?.declarator === 'function' ?
+					Function.prototype.toString.call( descriptor.declarator ).length : null,
+				storedCurrentVersion: typeof descriptor?.version === 'string' ?
+					Object.hasOwn( store.items, name + '@' + descriptor.version ) : null
+			};
+		}
+		return {
+			enabled: typeof store.enabled === 'boolean' ? store.enabled : null,
+			stats, queued: Array.isArray( store.queue ) ? store.queue.length : null,
+			modules
+		};
+	} catch ( _ ) { return null; }
+}
+
+module.exports = { createLoaderObserver, observeLoaderCache, captureLoaderStore };

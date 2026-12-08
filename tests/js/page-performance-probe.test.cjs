@@ -149,3 +149,27 @@ test( 'loader cache observer reports browser cache, redirects, failures and a bo
 	assert.equal( report.requests[1].networkStatus, null );
 	assert.doesNotMatch( JSON.stringify( report ), /private detail/ );
 } );
+
+test( 'module-store diagnosis returns only selected states, sizes and current-version membership', () => {
+	const vm = require( 'node:vm' );
+	const { captureLoaderStore } = require( '../../maintenance/pagePerformanceLoaderCache.cjs' );
+	const jquery = function () { return 'private code'; };
+	const result = vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', {
+		window: { mw: { loader: {
+			store: { enabled: true, items: { 'jquery@current': 'private implementation', 'vue@old': 'private implementation', 'other@x': 'private implementation' },
+				stats: { hits: 3, misses: 4, expired: 1, failed: 0 }, queue: [ 'other' ] },
+			moduleRegistry: { jquery: { state: 'ready', version: 'current', declarator: jquery },
+				vue: { state: 'registered', version: 'new' } }
+		} } }
+	} );
+	assert.equal( result.modules.jquery.state, 'ready' );
+	assert.equal( result.modules.jquery.declaratorCodeUnits, jquery.toString().length );
+	assert.equal( result.modules.jquery.storedCurrentVersion, true );
+	assert.equal( result.modules.vue.storedCurrentVersion, false );
+	assert.equal( result.modules.vue.declaratorCodeUnits, null );
+	assert.equal( result.modules['mobile.startup'].state, null );
+	assert.equal( result.stats.hits, 3 );
+	assert.equal( result.queued, 1 );
+	assert.doesNotMatch( JSON.stringify( result ), /private code|private implementation|current@|other/ );
+	assert.equal( vm.runInNewContext( '(' + captureLoaderStore.toString() + ')()', { window: {} } ), null );
+} );
