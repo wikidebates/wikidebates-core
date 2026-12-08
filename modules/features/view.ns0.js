@@ -40,7 +40,17 @@
 		var pending = { module: module, promise: null };
 		// ResourceLoader joins a module already being downloaded by the idle loader.
 		pending.promise = Promise.resolve().then( function () {
-			return mw.loader.using( module );
+			var request = mw.loader.using( module );
+			// MediaWiki returns a jQuery promise. Its then() introduces an
+			// extra timer even when it is already settled. Bridge done/fail
+			// directly, so stale clicks clear busy state as soon as the load
+			// settles. Keep support for native promises and synchronous errors.
+			if ( request && typeof request.done === 'function' && typeof request.fail === 'function' ) {
+				return new Promise( function ( resolve, reject ) {
+					request.done( function () { resolve(); } ).fail( reject );
+				} );
+			}
+			return request;
 		} ).then( function () {
 			if ( readingUiPending === pending ) readingUiPending = null;
 		}, function ( error ) {

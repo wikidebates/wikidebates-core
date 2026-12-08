@@ -3,7 +3,7 @@ const model=require('ext.wikidebates.assessment.model');
 const {validate,needsImportance,points,shares,session,foundationValues,importanceValues,importanceKeys,exact}=model;
 const {createControls}=require('./assessment-controls.js');
 const {createNavigation,nextUnanswered}=require('./assessment-navigation.js');
-const {renderSummaryBody}=require('./assessment-summary.js');
+const {renderSummaryBody,bindSummaryReview}=require('./assessment-summary.js');
 function mount(host, definition, m, reader, personal, displayPrompt, options={}) {
     const hosted=options.hosted===true;
     const state=session(definition),data=state.definition,d=host.ownerDocument;
@@ -19,6 +19,16 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
     const navigation=createNavigation(panel,body);
+    // Keep at most one rendered hosted summary. Match the actual choices,
+    // not merely the weights: different appreciations can have equal scores.
+    let summaryCache=null;
+    if(hosted)bindSummaryReview(body,(id,action)=>{
+        if(view!=='summary')return;
+        const target=argumentIndex.get(id);
+        if(target===undefined)return;
+        navigation.rememberSummaryPosition(id,action);
+        reviewing=true;index=target;render(true);
+    });
     const progress=hosted?null:el('p');
     const progressBar=hosted?el('progress'):null;
     if(hosted){
@@ -41,7 +51,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();navigation.reset();reviewing=false;index=0;render(true);
+        state.clear();summaryCache=null;navigation.reset();reviewing=false;index=0;render(true);
     });
     if(hosted){
         reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
@@ -56,7 +66,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||
                     !Array.isArray(saved.rows))throw new Error('Invalid saved progress');
                 state.restore(saved.rows);
-                navigation.reset();reviewing=false;index=0;render(true);
+                summaryCache=null;navigation.reset();reviewing=false;index=0;render(true);
             }
         });
     }
@@ -81,6 +91,11 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     function render(focus=false,resumeTop=null){
         const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
         navigation.beginRender(hosted?resumeTop:null);
+        if(hosted&&view==='summary'&&summaryCache){
+            // Detach the existing nodes while an argument is being reviewed.
+            // No cached summary nodes are focusable or clickable in this view.
+            summaryCache.nodes.append(...body.childNodes);
+        }
         view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
         const sideArgs=sides[a.side];
@@ -236,21 +251,31 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(!hosted&&focus)h.focus();
     }
     function renderSummary(focus=true,resumeTop=null){
-        const result=state.summary();if(!result)return;
+        const answers=hosted?state.snapshot():null;
+        const reuse=hosted&&summaryCache&&answers.every((row,i)=>{
+            const old=summaryCache.answers[i];
+            return row.foundation===old.foundation&&row.importance===old.importance;
+        });
+        const result=reuse?null:state.summary();
+        if(!reuse&&!result)return;
+        const alreadyDisplayed=view==='summary';
         navigation.beginRender(null);
-        ++renderVersion;view='summary';reviewing=false;navigation.history.length=0;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
+        ++renderVersion;view='summary';reviewing=false;navigation.history.length=0;
+        if(hosted)body.classList.add('wk-assessment-summary');
+        if(!reuse){summaryCache=null;body.replaceChildren();}
+        actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
         const anchor=navigation.takeSummaryReturn();
         if(hosted){
             setHostedHeading(m.summary,null,focus&&!anchor);
             if(options.setSiblings)options.setSiblings(null,'',[],null,null);
         }
-        renderSummaryBody({body,result,data,m,hosted,oneSide,controls,
-            onReview(id,i,action){
-                navigation.rememberSummaryPosition(id,action);
-                reviewing=true;index=i;render(true);
-            }
-        });
+        if(reuse){
+            if(!alreadyDisplayed)body.replaceChildren(summaryCache.nodes);
+        }else{
+            renderSummaryBody({body,result,data,m,hosted,oneSide,controls});
+            if(hosted)summaryCache={answers,nodes:d.createDocumentFragment()};
+        }
         if(hosted){
             actions.append(reset);
             actions.hidden=reset.hidden;

@@ -83,7 +83,8 @@ for(const skin of ['vector-2022','minerva']){
             if(key.startsWith('wk-assessment-'))player[key.slice('wk-assessment-'.length)]=value;
             if(key.startsWith('wk-assessment-hosted-'))player[key.slice('wk-assessment-hosted-'.length)]=value;
         }
-        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>n+' points'});
+        let pointFormats=0;
+        Object.assign(player,{banner:(s,n,total)=>s+' '+n+' of '+total,adviceIntro:player.adviceintro,noWeight:player.noweight,oneSide:player.oneside,notApplicable:player.notapplicable,hostedDetails:'Detailed results',sideHeading:side=>'Arguments '+side,pointCount:n=>{pointFormats++;return n+' points';}});
         const data={origin:window.location.origin,base:window.location.href,indexPath:'/w/index.php',articlePath:'/wiki/$1',pageId:8,title:'Fictitious debate'};
         const runtime=installAssessmentRuntime(window,player,reader,m);
         const root=D.getElementById('root'),block=launch.attach(root,data,m,window.mw);
@@ -314,6 +315,8 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(reviewLink().tabIndex,0);
         assert.equal(reviewLink().nextSibling.nodeType,3);
         assert.equal(btn(player.back),undefined,'No restart link on the hosted summary');
+        const originalReview=reviewLink(),originalPie=panel().querySelector('.wk-assessment-share');
+        const formatted=pointFormats;
         panel().querySelector('#wk-reading-content').scrollTop=211;
         window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);
@@ -324,6 +327,9 @@ for(const skin of ['vector-2022','minerva']){
         await waitFor(()=>panel()&&heading().textContent===player.summary);
         assert.equal(panel().querySelector('#wk-reading-content').scrollTop,211,'Reopening the completed summary restores its scroll offset');
         assert.equal(requests.length,2,'Opening the summary does not reread any argument');
+        assert.equal(reviewLink(),originalReview,'Reopening retains the rendered summary');
+        assert.equal(panel().querySelector('.wk-assessment-share'),originalPie);
+        assert.equal(pointFormats,formatted,'No summary reformatting on reopening');
         // A later normal cache refresh may show updated article content, but
         // must not erase the user's earlier evaluation or its completion mark.
         now+=60001;rev=22;
@@ -342,8 +348,21 @@ for(const skin of ['vector-2022','minerva']){
             assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
             assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
         }
+        assert.equal(originalReview.isConnected,false);
+        originalReview.click();
+        assert.equal(heading().textContent,'Fixture A','Detached summary controls cannot reopen an argument');
         btn(player.results).click();
         assert.equal(heading().textContent,player.summary);
+        assert.equal(reviewLink(),originalReview,'Unchanged review reattaches the existing summary');
+        assert.equal(panel().querySelector('.wk-assessment-share'),originalPie);
+        assert.equal(pointFormats,formatted);
+        // Reconfirming an identical answer also reuses the summary.
+        reviewLink().click();
+        await waitFor(()=>btn(player.important)&&!btn(player.important).disabled);
+        btn(player.important).click();
+        assert.equal(heading().textContent,player.summary);
+        assert.equal(reviewLink(),originalReview);
+        assert.equal(pointFormats,formatted);
         reviewLink().focus();
         reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));
         assert.equal(heading().textContent,player.summary,'Space activates on keyup, not keydown');
@@ -351,10 +370,22 @@ for(const skin of ['vector-2022','minerva']){
         await waitFor(()=>btn(player.unknown)&&!btn(player.unknown).disabled);
         btn(player.unknown).click();
         assert.equal(heading().textContent,player.summary,'A revised choice returns directly to the summary');
+        assert.notEqual(reviewLink(),originalReview,'Changed answer invalidates the cached summary');
+        assert.ok(pointFormats>formatted);
+        assert.equal(originalReview.isConnected,false);
         assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
         assert.equal(requests.length,3);
         assert.ok(Array.from(panel().querySelectorAll('.wk-assessment-detail-row')).every(row=>!row.querySelector('.wk-assessment-point-marks')),'No empty point icon groups at zero');
+        // Unknown and unfounded both score zero, but are different choices.
+        const zeroReview=reviewLink(),zeroFormats=pointFormats;
+        zeroReview.click();
+        await waitFor(()=>btn(player.unfounded)&&!btn(player.unfounded).disabled);
+        btn(player.unfounded).click();
+        assert.equal(heading().textContent,player.summary);
+        assert.notEqual(reviewLink(),zeroReview,'Equal points must not conceal a changed appreciation');
+        assert.ok(pointFormats>zeroFormats);
+        assert.ok(reviewLink().closest('li').textContent.includes(player.unfounded));
         let confirmations=0;
         window.confirm=()=>{confirmations++;return false;};
         btn(player.reset).click();
@@ -366,6 +397,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(progress().value,0);
         assert.equal(btn(player.reset),undefined);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'false');
+        assert.equal(reviewLink(),undefined,'Reset discards the old summary');
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
         assert.equal(D.querySelectorAll('#wk-reading-mode').length,1);
         assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);

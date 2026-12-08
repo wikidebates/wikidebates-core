@@ -1,7 +1,35 @@
 'use strict';
 const {importanceValues,importanceKeys}=require('ext.wikidebates.assessment.model');
 const {renderChart}=require('./assessment-chart.js');
-function renderSummaryBody({body,result,data,m,hosted,oneSide,controls,onReview}){
+// One set of handlers for the whole summary, including its reused nodes.
+function bindSummaryReview(body,onReview){
+    function actionFor(event){
+        if(!body.isConnected||!body.classList.contains('wk-assessment-summary'))return null;
+        const action=event.target?.closest?.('.wk-assessment-review-link');
+        return action&&body.contains(action)?action:null;
+    }
+    function review(action){
+        const row=action.closest('[data-wk-assessment-argument]');
+        if(row&&body.contains(row))onReview(row.dataset.wkAssessmentArgument,action);
+    }
+    body.addEventListener('click',event=>{
+        const action=actionFor(event);
+        if(action)review(action);
+    });
+    body.addEventListener('keydown',event=>{
+        if(event.key!=='Enter'&&event.key!==' ')return;
+        const action=actionFor(event);
+        if(!action)return;
+        event.preventDefault();
+        if(event.key==='Enter'&&!event.repeat)review(action);
+    });
+    body.addEventListener('keyup',event=>{
+        if(event.key!==' ')return;
+        const action=actionFor(event);
+        if(action){event.preventDefault();review(action);}
+    });
+}
+function renderSummaryBody({body,result,data,m,hosted,oneSide,controls}){
     const {el,emphasis,sideClass}=controls,d=body.ownerDocument;
     const historical=hosted&&typeof m.history==='function';
     if(hosted){
@@ -65,20 +93,6 @@ function renderSummaryBody({body,result,data,m,hosted,oneSide,controls,onReview}
             action.className='wk-assessment-review-link';
             action.setAttribute('role','button');
             action.tabIndex=0;
-            const review=()=>{
-                if(!action.isConnected)return;
-                onReview(row.id,i,action);
-            };
-            action.addEventListener('click',review);
-            action.addEventListener('keydown',event=>{
-                if(event.key==='Enter'||event.key===' '){
-                    event.preventDefault();
-                    if(event.key==='Enter'&&!event.repeat)review();
-                }
-            });
-            action.addEventListener('keyup',event=>{
-                if(event.key===' '){event.preventDefault();review();}
-            });
             if(historical){
                 content.append(action,d.createTextNode('\u00a0: '));
                 const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
@@ -120,4 +134,4 @@ function renderSummaryBody({body,result,data,m,hosted,oneSide,controls,onReview}
         const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
     }
 }
-module.exports={renderSummaryBody};
+module.exports={renderSummaryBody,bindSummaryReview};

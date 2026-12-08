@@ -1529,8 +1529,11 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 				rank: Array.from( target().closest( 'ol' ).children ).indexOf( target().closest( 'li' ) ),
 				focused: document.activeElement === target()
 			} );
+			let savedTarget,savedPie;
 			window.assessmentFixture = {
 				mount, click, location, open,
+				rememberNodes() { savedTarget = target(); savedPie = host.querySelector( '.wk-assessment-share' ); },
+				sameNodes() { return savedTarget === target() && savedPie === host.querySelector( '.wk-assessment-share' ); },
 				close() { Wikidebates.wkCloseReadingMode(); },
 				openReview() { target().click(); },
 				mountAsync() {
@@ -1557,17 +1560,19 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		const before = await page.evaluate( () => assessmentFixture.positionReview() );
 		assert.ok( before.top > 0 );
 		assert.equal( before.rank, 8 );
-		await page.evaluate( () => assessmentFixture.close() );
+		await page.evaluate( () => { assessmentFixture.rememberNodes(); assessmentFixture.close(); } );
 		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
 		await page.evaluate( () => assessmentFixture.open() );
 		await settle();
 		const reopenedSummary = await page.evaluate( () => assessmentFixture.location() );
 		assert.ok( Math.abs( reopenedSummary.top - before.top ) <= 2, 'Closing and reopening the summary preserves its real scroll offset' );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), true, 'Closing and reopening retains both title and pie nodes' );
 		await page.evaluate( () => { assessmentFixture.openReview(); assessmentFixture.click( 'results', false ); } );
 		await settle();
 		const unchanged = await page.evaluate( () => assessmentFixture.location() );
 		assert.ok( Math.abs( unchanged.top - before.top ) <= 2, 'An unchanged review preserves scroll position' );
 		assert.ok( unchanged.focused );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), true, 'Unchanged review reuses the rendered summary' );
 		await page.evaluate( () => {
 			assessmentFixture.openReview();
 			assessmentFixture.click( 'founded' );
@@ -1576,6 +1581,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		await settle();
 		const revised = await page.evaluate( () => assessmentFixture.location() );
 		assert.equal( revised.rank, 3, 'Changed score moves this argument in the sorted results' );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), false, 'A revised answer replaces the old summary nodes' );
 		assert.ok( Math.abs( revised.offset - before.offset ) <= 2, 'The same argument stays at the same viewport offset' );
 		assert.ok( revised.top < before.top && revised.focused );
 		await page.evaluate( () => {
