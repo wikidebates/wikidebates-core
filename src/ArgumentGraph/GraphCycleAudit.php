@@ -8,6 +8,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
 use MediaWiki\Extension\Wikidebates\ArgumentCycleGuard;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\Extension\Wikidebates\TemplateSyntax;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -141,6 +142,65 @@ final class GraphCycleAudit {
 			'wage_child' => $child,
 			'wage_resolution' => $missing ? ( $redirected ? 'broken-redirect' : 'missing' ) : 'argument',
 			'wage_trace' => $redirected ? $trace : null,
+		];
+	}
+
+	/**
+	 * Observe the literal contract of the exact candidates about to be
+	 * staged. No graph writes, checkpoint, or transaction locks. This
+	 * measures the cost and completeness of a future incremental witness,
+	 * not an attestation that a repair will commit. Exclusions without a
+	 * bound candidate are deliberately not counted as positive evidence.
+	 */
+	public static function inspectPrepared( IContextSource $context, array $prepared, string $language ): array {
+		if ( PHP_SAPI !== 'cli' || !$prepared || count( $prepared ) > 10 ) {
+			throw new \InvalidArgumentException( 'Expected bounded private prepared observation' );
+		}
+		$services = MediaWikiServices::getInstance();
+		$config = AutoParentLink::supportedConfig( $language );
+		if ( $config === null || $services->getContentLanguage()->getCode() !== $language ) {
+			throw new \InvalidArgumentException( 'Prepared observation language differs' );
+		}
+		$start = hrtime( true );
+		$counts = $issues = $memo = [];
+		$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?array {
+			$key = 't:' . $name;
+			if ( !array_key_exists( $key, $memo ) ) {
+				$memo[$key] = self::resolveTarget( $context, $name, $config );
+			}
+			return $memo[$key];
+		};
+		foreach ( $prepared as $source ) {
+			$candidate = $source['candidate'];
+			$status = 'excluded-unverified';
+			if ( $candidate instanceof GraphCandidate ) {
+				$identity = AnonymousCacheSafety::forTitle( $candidate->title );
+				$revision = $services->getRevisionLookup()->getRevisionById(
+					$candidate->identity['revisionId'], IDBAccessObject::READ_LATEST
+				);
+				$content = $revision?->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+				if ( $source['origin'] !== 'private-projection' || $candidate->language !== $language ||
+					$identity !== $candidate->identity || $source['id'] !== $candidate->identity['pageId'] ||
+					!$revision || (int)$revision->getPageId() !== $source['id'] || $revision->getVisibility() !== 0 ||
+					!$content instanceof WikitextContent ||
+					!$context->getAuthority()->authorizeRead( 'read', $candidate->title ) ) {
+					$status = 'prepared-source-unavailable';
+				} else {
+					$status = self::compareSource( $content->getText(), $config, false, $candidate->kind,
+						array_map( static fn ( array $edge ): object => (object)$edge, $candidate->edges ), $resolve );
+				}
+			}
+			$counts[$status] = ( $counts[$status] ?? 0 ) + 1;
+			if ( !in_array( $status, [ 'argument', 'nonargument' ], true ) ) {
+				$issues[] = [ 'page_id' => $source['id'], 'reason' => $status ];
+			}
+		}
+		return [
+			'status' => $issues ? 'incomplete-prepared-observation' : 'prepared-parity-observed',
+			'sources' => count( $prepared ), 'counts' => $counts, 'issues' => $issues,
+			'unique_target_names' => count( $memo ), 'witness_format' => 'literal-target-trace-v2',
+			'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ),
+			'write_authorized' => false, 'checkpoint_written' => false,
 		];
 	}
 

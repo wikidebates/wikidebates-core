@@ -329,8 +329,18 @@ try {
 		'Real SQL capture closes the dirty fence' );
 	same( 'cycle', $validate( $a, $blank, $toLeaf ), 'Live literal guard rejects despite stale negative' );
 	$commit();
-	$repair = GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true );
+	$observed = [];
+	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 10, null, true, true, true,
+		static function ( array $prepared ) use ( $context, $language, &$observed ): void {
+			$observed[] = GraphCycleAudit::inspectPrepared( $context, $prepared, $language );
+		} );
 	same( 'reconciled-candidates', $repair['status'], 'Exact-token repair on real captured edit' );
+	check( $observed !== [], 'Incremental literal diagnostics invoked before verified repair' );
+	foreach ( $observed as $observation ) {
+		same( 'prepared-parity-observed', $observation['status'], 'Changed source and dependants have exact lexical witnesses' );
+		same( false, $observation['write_authorized'], 'Prepared parity does not grant write authority' );
+		same( false, $observation['checkpoint_written'], 'Prepared parity does not publish a seal' );
+	}
 	same( [], Journal::pending( $db ), 'Dirty journal drained' );
 	same( 1, GraphTraversal::walk( $db, $aid, 'up', 1500 )['distances'][$lid] ?? null,
 		'Repaired reverse CTE now contains the new ancestor' );
@@ -358,6 +368,23 @@ try {
 	$commit();
 	$GLOBALS['wgWikidebatesNativeGraphCycleReview'] = false;
 	$GLOBALS['wgWikidebatesNativeGraphReadReview'] = false;
+
+	// Existing alias retargeting is deliberately literal, even if a
+	// previously certified resolved graph exists. The new destination
+	// must not reach the edited alias through another argument.
+	$aliasToB = '#REDIRECT [[' . $b->getText() . ']]';
+	$aliasToLeaf = '#REDIRECT [[' . $wide->getText() . ']]';
+	$aliasBefore = '#REDIRECT [[' . $a->getText() . ']]';
+	same( 'cycle', $validate( $alias, $aliasBefore, $aliasToB ),
+		'Retargeting a referenced alias into its own parent is rejected' );
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $alias, $aliasBefore, $aliasToLeaf, $config,
+		$liveProof, $sqlProof ), 'Independent alias retarget remains available without SMW or SQL writer' );
+	check( !$sqlProof && ArgumentCycleGuard::stage( $alias, $aliasRevision, $aliasToLeaf, $config, $liveProof ),
+		'Retarget stages the literal read set' );
+	$commit();
+	same( true, $nativeSave( $alias, $aliasToLeaf ), 'Native alias retarget commits with literal proof' );
+	$commit();
 
 	$owner->rollback();
 	same( false, GraphStore::available( $db ), 'Experimental index removed' );

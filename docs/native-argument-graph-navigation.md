@@ -695,3 +695,14 @@ a new name or alias retargeting, its affected incoming sources must instead
 be derived from complete independently verified direct names and traces.
 This change does not authorize either of the latter mutation paths from
 SQL. Keep the existing literal fallback and fail closed.
+
+An optional lab-only prepared-candidate observer on `runCampaign` now
+measures the cost of the same strict literal target/trace comparison before
+the repair transaction. It requires verified private chunks of at most
+ten sources. The diagnostic callback receives only the current prepared
+chunk, never a new authority or journal-acknowledgement mechanism.
+Exclusions without a revision-bound candidate remain explicitly
+unverified by this observer. No scheduler invokes it by default. A
+positive prepared observation is not a commit receipt or a renewable
+attestation. The normal verification, exact dirty-token acknowledgement
+and rollback boundaries are unchanged.
