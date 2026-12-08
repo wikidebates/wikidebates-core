@@ -638,5 +638,8 @@
 	"wk-summary-net-quote-modify": "Modification d’une citation",
 	"wk-summary-net-reference-remove": "Suppression de la référence « $1 »",
 	"wk-summary-net-reference-modify": "Modification de la référence « $1 »",
-	"wk-summary-net-interlanguage-modify": "Modification du lien vers « $1 »"
+	"wk-summary-net-interlanguage-modify": "Modification du lien vers « $1 »",
+	"wikidebates-wikipedia-preview-unavailable": "L’aperçu Wikipédia est temporairement indisponible.",
+	"wikidebates-wikipedia-preview-name": "Wikipédia",
+	"wikidebates-wikipedia-preview-source": "Source : $1"
 }

@@ -26,10 +26,14 @@
 				return { type: 'map' };
 			}
 			if ( $wrap.hasClass( 'hover-wikipedia' ) ) {
-				return { type: 'wikipedia', template: WK.WK_T.hoverWP };
+				return { type: 'wikipedia' };
 			}
 			if ( $wrap.hasClass( 'hover-link' ) ) {
-				return { type: 'link' };
+				// Old See also Wikipedia markup uses hover-link. Recognize the
+				// actual FR/EN Wikipedia URL, not a legacy template name or label.
+				var $a = wkGetLinkNode( $wrap );
+				var target = $a && wkGetWikipediaTarget( $a );
+				return target ? { type: 'wikipedia', target: target } : { type: 'link' };
 			}
 			return null;
 		}
@@ -54,16 +58,18 @@
 			return WK.hrefToPageTitle( $a.attr( 'href' ) || '' );
 		}
 
-		function wkGetParamForWikipedia( $a ) {
-			var href = $a.attr( 'href' ) || '';
-			if ( !href ) return '';
-
+		function wkGetWikipediaTarget( $a ) {
 			try {
-				var m = href.match( /\/\/[^/]+\/wiki\/([^#?]+)/ );
-				if ( m && m[ 1 ] ) return decodeURIComponent( m[ 1 ].replace( /_/g, ' ' ) );
-			} catch ( e ) {}
-
-			return ( $a.text() || '' ).replace( /\s+/g, ' ' ).trim();
+				var url = new URL( $a.attr( 'href' ) || '', W.location.href );
+				var host = /^(fr|en)(?:\.m)?\.wikipedia\.org$/.exec( url.hostname );
+				if ( !host || ( url.protocol !== 'https:' && url.protocol !== 'http:' ) ||
+					url.port || url.username || url.password || url.pathname.indexOf( '/wiki/' ) !== 0 ) return null;
+				var article = decodeURIComponent( url.pathname.slice( 6 ) ).replace( /_/g, ' ' ).trim();
+				if ( !article || /[\[\]{}|<>#\x00-\x1f\x7f]/.test( article ) ) return null;
+				return { language: host[ 1 ], article: article };
+			} catch ( e ) {
+				return null;
+			}
 		}
 
 		// Read one local page, never a title or a property query supplied by data attributes.
@@ -95,12 +101,14 @@
 			var ds = ( el && el.dataset ) ? el.dataset : null;
 
 			if ( info.type === 'wikipedia' ) {
-				var p1 = wkGetParamForWikipedia( $a );
-				if ( !p1 ) return null;
+				var target = info.target || wkGetWikipediaTarget( $a );
+				if ( !target ) return null;
 
+				var key = JSON.stringify( [ target.language, target.article ] );
 				return {
-					query: WK_OPEN + info.template + WK_SEP + p1 + WK_SEP + WK_SEP + WK_CLOSE,
-					key: 'wikipedia|' + p1
+					query: 'wikipedia-preview:' + key,
+					key: 'wikipedia|' + key,
+					wikipediaPreview: target
 				};
 			}
 
@@ -184,14 +192,25 @@
 				}
 			}
 
+			// A repeated Wikipedia hover can open immediately from the bounded
+			// shared cache, without a new timer, parse or API request.
+			var hoverInfo = wkGetHoverTypeAndTpl( $wrap );
+			if ( hoverInfo && hoverInfo.type === 'wikipedia' && wkHoverVisible( el, $wrap ) ) {
+				var wikiLink = wkGetLinkNode( $wrap );
+				var wiki = wikiLink && wkBuildHoverQuery( hoverInfo, el, wikiLink );
+				var wikiCached = wiki ? WK.wkGetCachedWikipedia( wiki.query ) : null;
+				if ( wikiCached !== null && wkHasLinkPreview( wikiCached ) ) {
+					wkEnsureLocalHoverWrapper( $wrap ).attr( 'aria-hidden', 'false' ).html( wikiCached ).show();
+					return;
+				}
+			}
+
 			function showHover( built, pending ) {
 
 				if ( myToken !== wkHoverToken ) return;
 				if ( !wkHoverCurrent || wkHoverCurrent[ 0 ] !== el ) return;
 
 				if ( !wkHoverVisible( el, $wrap ) ) return;
-
-				if ( $wrap.hasClass( 'hover-wikipedia' ) ) WK.wkWarmI18nCaches();
 
 				if ( !built ) {
 					var info = wkGetHoverTypeAndTpl( $wrap );
@@ -207,7 +226,7 @@
 				// element-local cache equally strict, including the complete query.
 				var language = mw.config.get( 'wgUserLanguage' );
 				var cacheKey = JSON.stringify( [ language, built.query ] );
-				var stored = !built.map && wkHoverStore ? wkHoverStore.get( el ) : null;
+				var stored = !built.map && !built.wikipediaPreview && wkHoverStore ? wkHoverStore.get( el ) : null;
 				if ( stored && stored.key === cacheKey && stored.html ) {
 					$local.html( stored.html ).show();
 					return;
@@ -215,7 +234,7 @@
 
 				$local.hide().empty();
 
-				( pending || WK.wkParseWikitext( built.query, 'hover', { map: built.map, linkPreview: built.linkPreview } ) ).then( function ( html ) {
+				( pending || WK.wkParseWikitext( built.query, 'hover', { map: built.map, linkPreview: built.linkPreview, wikipediaPreview: built.wikipediaPreview } ) ).then( function ( html ) {
 					if ( myToken !== wkHoverToken ) return;
 					if ( !wkHoverCurrent || wkHoverCurrent[ 0 ] !== el ) return;
 					// An in-flight response belongs to the language and query at
@@ -226,11 +245,11 @@
 					var currentQuery = currentLink && wkBuildHoverQuery( currentInfo, el, currentLink );
 					if ( !currentQuery || currentQuery.query !== built.query ) return;
 
-					if ( built.linkPreview && !wkHasLinkPreview( html ) ) {
+					if ( ( built.linkPreview || built.wikipediaPreview ) && !wkHasLinkPreview( html ) ) {
 						$local.attr( 'aria-hidden', 'true' ).hide().empty();
 						return;
 					}
-					if ( !built.map && wkHoverStore ) {
+					if ( !built.map && !built.wikipediaPreview && wkHoverStore ) {
 						wkHoverStore.set( el, { key: cacheKey, html: html } );
 					}
 
