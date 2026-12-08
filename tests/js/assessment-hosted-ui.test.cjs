@@ -166,7 +166,16 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(progress().value,0);
         assert.equal(progress().max,2);
         assert.equal(progress().getAttribute('aria-label'),player.progress);
-        assert.equal(panel().querySelector('.wk-assessment-advice-disclosure').open,true);
+        const checkAdvice=()=>{
+            const evaluation=panel().querySelector('.wk-assessment-evaluation');
+            const advice=evaluation.querySelector(':scope > .wk-assessment-advice.boite-info');
+            assert.ok(advice,'The original advice box is directly visible under the evaluation heading');
+            assert.equal(advice.previousElementSibling.className,'wk-assessment-evaluate');
+            assert.equal(advice.closest('details,[hidden]'),null);
+            assert.equal(evaluation.querySelector('.wk-assessment-advice-disclosure'),null);
+            assert.match(advice.textContent,/Their sum allows/);
+        };
+        checkAdvice();
         assert.equal(btn(player.undo).hidden,true);
         // Arrow navigation changes focus, not the answer.
         btn(player.unfounded).focus();
@@ -198,6 +207,7 @@ for(const skin of ['vector-2022','minerva']){
         staleButton.dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
         const nextHeading=heading();
         assert.equal(nextHeading.textContent,'Fixture B');
+        assert.equal(panel().querySelector('.wk-assessment-advice'),null,'Advice is limited to the first argument');
         assert.ok(nextHeading.matches('.wk-icon-argument.is-con:not(.is-pro)'));
         assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.con.toLowerCase()));
         assert.equal(D.querySelector('.wk-reading-siblings__current').textContent,'Fixture B');
@@ -219,7 +229,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'false');
         assert.equal(progress().value,0);
         assert.equal(btn(player.undo).hidden,true);
-        assert.equal(panel().querySelector('.wk-assessment-advice-disclosure').open,false);
+        checkAdvice(); // Returning to the first argument never collapses the advice.
         btn(player.important).click();
         await waitFor(()=>heading().textContent==='Fixture B'&&!btn(player.unknown).disabled);
         assert.equal(progress().value,1);
@@ -243,6 +253,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
         assert.equal(heading().textContent,'Fixture A');
+        checkAdvice();
         assert.equal(progress().value,1);
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         btn(player.next).click();
