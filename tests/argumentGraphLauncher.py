@@ -87,6 +87,7 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'preflight':
 	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
+	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
 if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
@@ -279,6 +280,10 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_SAME":"1"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_BLOCKED":"en"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
@@ -311,6 +316,21 @@ with tempfile.TemporaryDirectory() as temporary:
 		path.write_text(json.dumps(payload))
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# V2 is explicit and independent of the legacy full runtime digest.
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		payload["maintenance_compatibility_sha256"] = "7" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	payload = json.loads(bad_path.read_text())
+	payload["maintenance_compatibility_sha256"] = None
+	bad_path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
 	for path, data in originals.items():
 		if path.name.endswith("-review.json"):
 			path.write_bytes(data)

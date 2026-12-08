@@ -203,6 +203,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$runtime = $this->runtimePreflight( $language );
 			$this->emit( 'preflight', $this->installation->readiness() + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
+				'maintenance_compatibility_sha256' => $runtime['maintenance_compatibility_sha256'],
+				'runtime_parts' => $runtime['parts'],
 				'before_models_sha256' => $runtime['before_models_sha256'],
 				'before_parser_sha256' => $runtime['before_parser_sha256'],
 				'initialization_changed_parts' => $runtime['initialization_changed_parts'],
@@ -366,6 +368,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->emit( 'transition-probed', $report + [
 			'language' => $language, 'migration_runtime_sha256' => $state['runtime_sha256'],
 			'candidate_runtime_sha256' => $runtime['runtime_sha256'], 'candidate_runtime_parts' => $runtime['parts'],
+			'maintenance_compatibility_sha256' => $runtime['maintenance_compatibility_sha256'],
 			'runtime_rebound' => false, 'checkpoint_written' => false, 'full_validation_performed' => false,
 		] );
 	}

@@ -64,18 +64,20 @@ def reviewed_inputs(args, root, mw, state_dir, plan):
 		review = load(path)
 		state = load(state_dir / (language + ".json"))
 		reader_keys = {"web_deployment_sha256", "reader_review_sha256"}
-		if isinstance(review, dict) and set(review) == keys | reader_keys:
+		required = keys | ({"maintenance_compatibility_sha256"}
+			if isinstance(review, dict) and "maintenance_compatibility_sha256" in review else set())
+		if isinstance(review, dict) and set(review) == required | reader_keys:
 			if any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
 				for key in reader_keys):
 				raise RuntimeError("Invalid reviewed reader approval for " + language)
-		elif not isinstance(review, dict) or set(review) != keys:
+		elif not isinstance(review, dict) or set(review) != required:
 			raise RuntimeError("Invalid reviewed descriptor fields for " + language)
 		if not isinstance(state, dict) or \
 			review["language"] != language or review["campaign_id"] != plan["tokens"][language] or \
 			review["database_sha256"] != plan["databases"][language] or \
 			not re.fullmatch(r"[0-9a-f]{32}", str(review["campaign_id"])) or \
 			any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
-				for key in keys - {"language", "campaign_id", "schema_sha256"}) or \
+				for key in required - {"language", "campaign_id", "schema_sha256"}) or \
 			not isinstance(review["schema_sha256"], dict) or set(review["schema_sha256"]) != schema_keys or \
 			any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
 				for value in review["schema_sha256"].values()):
@@ -89,6 +91,17 @@ def reviewed_inputs(args, root, mw, state_dir, plan):
 			raise RuntimeError("Review does not match completed migration for " + language)
 		reviews[language] = (path, review)
 	return reviews
+
+
+def reviewed_runtime_matches(review, observation):
+	# V1 descriptors keep exact runtime matching. V2 requires the observed
+	# compatibility digest even when the exact original digest still matches.
+	runtime = observation.get("runtime_sha256")
+	if not isinstance(runtime, str) or not re.fullmatch(r"[0-9a-f]{64}", runtime):
+		return False
+	if "maintenance_compatibility_sha256" in review:
+		return observation.get("maintenance_compatibility_sha256") == review["maintenance_compatibility_sha256"]
+	return runtime == review["maintenance_runtime_sha256"]
 
 
 def main():
@@ -313,15 +326,23 @@ def launch(args, php, mw, root, state_dir):
 		preflight_mode = "status" if args.mode == "rollback" or (
 			args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds == 0) else "preflight"
 		databases = {}
+		runtime_mismatches = set()
 		for language in languages:
 			result = invoke(language, preflight_mode)
 			databases[language] = result["database_sha256"]
 			summary["wikis"][language] = {"preflight": True}
 			if preflight_mode == "preflight" and result.get("ready") is not True:
 				raise RuntimeError("Preflight not ready")
-			if args.mode == "maintain-reviewed" and (result.get("database_sha256") != reviews[language][1]["database_sha256"] or
-				(preflight_mode == "preflight" and result.get("runtime_sha256") != reviews[language][1]["maintenance_runtime_sha256"])):
-				raise RuntimeError("Reviewed installation/runtime preflight differs for " + language)
+			if args.mode == "maintain-reviewed":
+				review = reviews[language][1]
+				if result.get("database_sha256") != review["database_sha256"]:
+					raise RuntimeError("Reviewed installation preflight differs for " + language)
+				if preflight_mode == "preflight" and not reviewed_runtime_matches(review, result):
+					runtime_mismatches.add(language)
+					summary["wikis"][language]["maintenance_status"] = "runtime-mismatch"
+					# Only runtime compatibility is independent. A database or
+					# readiness mismatch still stops the entire bilingual run.
+					continue
 		if databases["fr"] == databases["en"]:
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
@@ -331,9 +352,11 @@ def launch(args, php, mw, root, state_dir):
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
-		blocked = False
+		blocked = bool(runtime_mismatches)
 		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 			for language in languages:
+				if language in runtime_mismatches:
+					continue
 				try:
 					result = invoke(language, args.mode, databases[language])
 				except (RuntimeError, OSError, subprocess.SubprocessError) as error:

@@ -59,6 +59,24 @@ final class GraphValidationContext {
 		return $hash === false ? null : $hash;
 	}
 
+	/**
+	 * Versioned maintenance compatibility profile. The only excluded setting
+	 * is the ordinary cache epoch: verified projection repair uses fresh
+	 * parsing and independent current storage evidence, not ParserCache.
+	 * Keep all other settings, source, hooks and complete manifests bound.
+	 * A new profile must receive an explicit independent review.
+	 */
+	public static function maintenanceCompatibility( array $settings, array $parts ): ?string {
+		if ( !is_string( $settings['CacheEpoch'] ?? null ) ||
+			!preg_match( '/^[0-9]{14}$/D', $settings['CacheEpoch'] ) ||
+			( $parts['settings_sha256'] ?? null ) !== self::digest( $settings ) ) {
+			return null;
+		}
+		unset( $settings['CacheEpoch'] );
+		$parts['settings_sha256'] = self::digest( $settings );
+		return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v1', $parts ] );
+	}
+
 	/** Read-only observation of selected settings, registrations and on-disk files. */
 	public static function runtime(): array {
 		$services = MediaWikiServices::getInstance();
@@ -135,6 +153,8 @@ final class GraphValidationContext {
 		return [
 			'status' => $complete ? 'runtime-observed' : 'runtime-incomplete',
 			'runtime_sha256' => $complete ? self::digest( $parts ) : null,
+			'maintenance_compatibility_sha256' => $complete ?
+				self::maintenanceCompatibility( $settings, $parts ) : null,
 			'missing_or_unsupported_settings' => $missingSettings,
 			'unavailable_manifests' => $unavailableManifests, 'unavailable_files' => $unavailableFiles,
 			'settings_observed' => count( $settings ), 'components_observed' => count( $components ),

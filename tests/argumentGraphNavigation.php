@@ -10,6 +10,7 @@ use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
@@ -84,6 +85,51 @@ same( $readContract, ArgumentGraphReviewedMaintenance::contract( $readReview, 'e
 	'Reviewed publisher and reader derive exactly the same new domain' );
 same( $readContract, GraphReadReview::readerContract( array_reverse( $readReview, true ), 'en' ),
 	'Read review key order does not change domain' );
+
+// The compatibility digest removes only CacheEpoch, not any other runtime part.
+$settings = [ 'CacheEpoch' => '20261208165245', 'GroupPermissions' => [ '*' => [ 'read' => true ] ] ];
+$parts = [ 'settings_sha256' => hash( 'sha256', serialize( $settings ) ),
+	'components_sha256' => str_repeat( '1', 64 ), 'hook_descriptions_sha256' => str_repeat( '2', 64 ),
+	'wikidebates_source_sha256' => str_repeat( '3', 64 ), 'versions_sha256' => str_repeat( '4', 64 ),
+	'native_config_sha256' => str_repeat( '5', 64 ) ];
+$compatibility = GraphValidationContext::maintenanceCompatibility( $settings, $parts );
+check( is_string( $compatibility ) && strlen( $compatibility ) === 64, 'Compatibility observation produced' );
+$rotated = [ 'CacheEpoch' => '20261208170000' ] + $settings;
+$rotatedParts = [ 'settings_sha256' => hash( 'sha256', serialize( $rotated ) ) ] + $parts;
+same( $compatibility, GraphValidationContext::maintenanceCompatibility( $rotated, $rotatedParts ),
+	'Ordinary cache epoch rotation preserves maintenance compatibility' );
+$restricted = [ 'CacheEpoch' => $settings['CacheEpoch'], 'GroupPermissions' => [ '*' => [ 'read' => false ] ] ];
+check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $restricted,
+	[ 'settings_sha256' => hash( 'sha256', serialize( $restricted ) ) ] + $parts ), 'Permissions stay bound' );
+foreach ( array_keys( $parts ) as $part ) {
+	if ( $part !== 'settings_sha256' ) {
+		check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $settings,
+			[ $part => str_repeat( 'f', 64 ) ] + $parts ), 'Runtime component stays bound: ' . $part );
+	}
+}
+same( null, GraphValidationContext::maintenanceCompatibility( $rotated, $parts ), 'Inconsistent observation refused' );
+$invalidEpoch = [ 'CacheEpoch' => 'unknown' ] + $settings;
+same( null, GraphValidationContext::maintenanceCompatibility( $invalidEpoch,
+	[ 'settings_sha256' => hash( 'sha256', serialize( $invalidEpoch ) ) ] + $parts ), 'Malformed cache epoch refused' );
+$compatibleReview = $readReview + [ 'maintenance_compatibility_sha256' => $compatibility ];
+$compatibleContract = GraphReadReview::readerContract( $compatibleReview, 'en' );
+check( is_string( $compatibleContract ) && $compatibleContract !== $readContract,
+	'Explicit compatibility approval has a distinct reader contract' );
+same( $compatibleContract, ArgumentGraphReviewedMaintenance::contract( $compatibleReview, 'en' ),
+	'Compatibility approval binds maintenance and web readers to the same contract' );
+same( null, GraphReadReview::readerContract( [ 'maintenance_compatibility_sha256' => null ] + $compatibleReview, 'en' ),
+	'Null compatibility approval refused' );
+$observation = [ 'status' => 'runtime-observed', 'runtime_sha256' => str_repeat( 'f', 64 ),
+	'maintenance_compatibility_sha256' => $compatibility ];
+ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $observation, 'en' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $readReview, $observation, 'en' ),
+	'Existing v1 approval does not inherit compatibility authority' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview,
+	[ 'maintenance_compatibility_sha256' => str_repeat( 'f', 64 ),
+		'runtime_sha256' => $compatibleReview['maintenance_runtime_sha256'] ] + $observation, 'en' ),
+	'V2 requires compatibility even when the legacy hash matches' );
+rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview,
+	[ 'status' => 'runtime-incomplete' ] + $observation, 'en' ), 'Incomplete runtime cannot renew' );
 
 foreach ( [ 'fr', 'en' ] as $lang ) {
 	$title = $lang === 'fr' ? 'Un argument enfant' : 'A child argument';

@@ -2864,3 +2864,34 @@ owned checkpoints safely (the experimental installation currently
 refuses published checkpoints), complete deployment/permission/capture
 review and cache/fallback coordination. This helper cannot by itself
 grant reader authority, and historical assessment reports never grant it.
+
+
+## Versioned maintenance compatibility (opt-in)
+
+The legacy reviewed descriptor remains exact-runtime only. A separately
+reviewed descriptor may additionally contain `maintenance_compatibility_sha256`,
+from the stable initialized CLI preflight, while retaining the original
+`maintenance_runtime_sha256` for provenance. Both PHP and the bilingual launcher
+require the compatibility observation when this field is present. The additional
+field changes the maintenance/reader contract; it must not be copied into an
+existing production review without a coordinated, independently approved handoff.
+
+The first compatibility profile excludes only a well-formed ordinary
+`CacheEpoch` setting. It does not exclude other settings, PHP files, extension
+manifests, hook registrations, permissions, native configuration, schema or SQL
+capture. The full runtime digest remains available and is still used to detect
+changes during a single maintenance pass. Cache/reader visibility and generation
+checks are not relaxed. Do not downgrade CacheEpoch to resurrect old HTML.
+
+Once both database identities and readiness have been checked, a runtime-only
+preflight mismatch for one wiki no longer prevents a compatible wiki from
+renewing its own reviewed seal. The launcher reports the affected wiki as
+`runtime-mismatch` and exits unsuccessfully; it never repairs or acknowledges
+tokens for that wiki. Wrong database identity, incomplete readiness, and
+malformed review descriptors still stop the entire operation. Existing seals
+on a skipped wiki are not extended by the launcher.
+
+This profile is a foundation, not a general deployment transfer procedure.
+Changes to the hashed PHP or manifest bytes still require an independent
+review. Deployment locking, staged transition and rollback of private review
+files must be coordinated with the farm deployment process before activation.

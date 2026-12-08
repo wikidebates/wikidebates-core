@@ -46,9 +46,14 @@ final class ArgumentGraphReviewedMaintenance {
 	}
 
 	public static function assertRuntime( array $review, array $runtime, string $language ): void {
+		$compatible = array_key_exists( 'maintenance_compatibility_sha256', $review );
+		$observed = $compatible ? 'maintenance_compatibility_sha256' : 'runtime_sha256';
+		$approved = $compatible ? 'maintenance_compatibility_sha256' : 'maintenance_runtime_sha256';
 		if ( self::contract( $review, $language ) === null ||
 			( $runtime['status'] ?? null ) !== 'runtime-observed' ||
-			( $runtime['runtime_sha256'] ?? null ) !== $review['maintenance_runtime_sha256'] ) {
+			!is_string( $runtime['runtime_sha256'] ?? null ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $runtime['runtime_sha256'] ) ||
+			( $runtime[$observed] ?? null ) !== $review[$approved] ) {
 			throw new RuntimeException( 'Reviewed maintenance runtime differs' );
 		}
 	}

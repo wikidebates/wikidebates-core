@@ -310,6 +310,40 @@ try {
 	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $reviewedContract ), 'Reviewed seal revoked explicitly' );
 	$commit();
 	$owner->verifyInstalled();
+	// Exercise the v2 publication path against the same actual installation.
+	// The two observations below simulate a reviewed cache-only rotation;
+	// they are not production runtime evidence.
+	$compatible = $handoff + [ 'maintenance_compatibility_sha256' => str_repeat( '7', 64 ) ];
+	$compatibleContract = ArgumentGraphReviewedMaintenance::contract( $compatible, $language );
+	check( is_string( $compatibleContract ) && $compatibleContract !== $reviewedContract,
+		'Compatibility review creates a new explicit domain' );
+	$compatiblePass = static function ( array $observation ) use ( $owner, $state, $compatible,
+		$compatibleContract, $language, $db, $commit ): array {
+		$guard = static function () use ( $owner, $state, $compatible, $compatibleContract, $language, $observation ): void {
+			ArgumentGraphReviewedMaintenance::assertBinding( $state, $owner->verifyInstalled( $compatibleContract ),
+				$compatible, $language, $state['campaign_id'] );
+			ArgumentGraphReviewedMaintenance::assertRuntime( $compatible, $observation, $language );
+		};
+		$result = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $guard,
+			static function ( string $event, array $data ): void {} );
+		return ArgumentGraphCheckpointCycle::finish( $db, $language, $compatibleContract, 120, $result, $commit, $guard );
+	};
+	$observed = $runtime + [ 'maintenance_compatibility_sha256' => $compatible['maintenance_compatibility_sha256'] ];
+	$beforeRotation = $compatiblePass( $observed );
+	same( 'checkpoint-written', $beforeRotation['status'], 'V2 approved maintenance publishes' );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$afterRotation = $compatiblePass( [ 'runtime_sha256' => str_repeat( '8', 64 ) ] + $observed );
+	same( 'checkpoint-written', $afterRotation['status'], 'Compatible rotation repairs and renews the same domain' );
+	check( $afterRotation['epoch'] > $beforeRotation['epoch'], 'Repair uses new journal epoch after rotation' );
+	check( GraphChangeJournal::matchesFence( $db, $compatibleContract, time() ), 'V2 seal is visible after repair' );
+	$commit();
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatible,
+		[ 'maintenance_compatibility_sha256' => str_repeat( 'f', 64 ) ] + $observed, $language ), 'runtime differs' );
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $compatibleContract ), 'Leave v2 fixture unsealed' );
+	$commit();
+	$owner->verifyInstalled();
 	$epoch = GraphChangeJournal::epoch( $db );
 	$commit();
 	// Simulate expiry without a native page edit. Compact assessment
