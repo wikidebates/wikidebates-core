@@ -641,6 +641,5 @@
 	"wk-summary-net-interlanguage-modify": "Modification du lien vers « $1 »",
 	"wikidebates-wikipedia-preview-unavailable": "L’aperçu Wikipédia est temporairement indisponible.",
 	"wikidebates-wikipedia-preview-name": "Wikipédia",
-	"wikidebates-wikipedia-preview-source": "Source : $1",
-	"wikidebates-wikipedia-preview-license": "Extrait de Wikipédia abrégé et mis en forme — licence CC BY-SA 4.0"
+	"wikidebates-wikipedia-preview-source": "Source : $1"
 }

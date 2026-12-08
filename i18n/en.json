@@ -641,6 +641,5 @@
 	"wk-summary-net-interlanguage-modify": "Modified link to “$1”",
 	"wikidebates-wikipedia-preview-unavailable": "The Wikipedia preview is temporarily unavailable.",
 	"wikidebates-wikipedia-preview-name": "Wikipedia",
-	"wikidebates-wikipedia-preview-source": "Source: $1",
-	"wikidebates-wikipedia-preview-license": "Abridged and formatted Wikipedia extract — CC BY-SA 4.0 license"
+	"wikidebates-wikipedia-preview-source": "Source: $1"
 }
