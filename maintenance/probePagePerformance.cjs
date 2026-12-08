@@ -4,12 +4,14 @@
 // No logins, edits, purges, cache-busting parameters or visitor telemetry.
 // Run only on an explicitly selected URL, outside the normal CI suite.
 const fs = require('node:fs');
+const { summarizeLongTasks, summarizeLoaderBundles } = require('./pagePerformanceProbeMetrics.cjs');
+const { measureInteraction } = require('./pagePerformanceProbeInteractions.cjs');
 
 function parseOptions(args) {
 	const input = Object.create(null);
 	for (const item of args) {
-		const match = /^--(url|skin|out|rounds|argument)=(.+)$/.exec(item);
-		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument options.');
+		const match = /^--(url|skin|out|rounds|argument|cache|interaction)=(.+)$/.exec(item);
+		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument, --cache, --interaction options.');
 		input[match[1]] = match[2];
 	}
 	const url = new URL(input.url);
@@ -22,7 +24,13 @@ function parseOptions(args) {
 	if (!Number.isInteger(rounds) || rounds < 1 || rounds > 3) throw new Error('--rounds must be 1..3.');
 	const argument = input.argument || 'yes';
 	if (!['yes', 'no'].includes(argument)) throw new Error('--argument must be yes or no.');
-	return {url:url.href,skin,rounds,argument:argument==='yes',out:input.out||null};
+	const cache = input.cache || 'sequence';
+	if ( !['sequence', 'fresh'].includes(cache) ) throw new Error('--cache must be sequence or fresh.');
+	if ( input.argument && input.interaction ) throw new Error('Use either --argument or --interaction, not both.');
+	const interaction = input.interaction || (argument === 'yes' ? 'argument' : 'none');
+	if ( !['argument', 'menu', 'portal-modified', 'portal-created', 'none'].includes(interaction) ) throw new Error('Unsupported interaction.');
+	if ( interaction === 'menu' && skin !== 'minerva' ) throw new Error('Menu interaction requires Minerva.');
+	return {url:url.href,skin,rounds,argument:interaction==='argument',interaction,cache,out:input.out||null};
 }
 
 // Core Web Vitals lab approximations: do not report these as field data.
@@ -65,6 +73,7 @@ function requestKind( url, method, postData, origin ) {
 		const action = parsed.searchParams.get( 'action' ) || body?.get( 'action' );
 		if ( action === 'parse' ) return 'parse';
 		if ( action === 'wikidebatesreading' ) return 'reading';
+		if ( action === 'wikidebatesrecentdebates' ) return 'recent-debates';
 		return 'api';
 	}
 	if ( /\/rest\.php(?:\/|$)/.test( parsed.pathname ) ) return 'rest';
@@ -98,9 +107,11 @@ function summarizeAssets( resources, types, origin ) {
 }
 
 function requestSnapshot( counts ) {
+	const recent = counts['recent-debates'] || 0;
 	return {
-		httpRequests: counts['page-resource'] + counts.external + counts.api + counts.parse + counts.reading + counts.rest,
-		apiRequests: counts.api + counts.parse + counts.reading + counts.rest,
+		httpRequests: counts['page-resource'] + counts.external + counts.api + counts.parse + counts.reading + counts.rest + recent,
+		apiRequests: counts.api + counts.parse + counts.reading + counts.rest + recent,
+		recentDebateRequests: recent,
 		parseRequests: counts.parse,
 		readingRequests: counts.reading,
 		externalRequests: counts.external
@@ -111,7 +122,7 @@ async function sample(browser, options, context, round) {
 	const page = await context.newPage();
 	let readRequests=0;
 	const origin = new URL( options.url ).origin;
-	const counts = { 'page-resource': 0, external: 0, api: 0, parse: 0, reading: 0, rest: 0, other: 0 };
+	const counts = { 'page-resource': 0, external: 0, api: 0, parse: 0, reading: 0, 'recent-debates': 0, rest: 0, other: 0 };
 	const types = new Map();
 	page.on('request', request=>{
 		counts[requestKind( request.url(), request.method(), request.postData(), origin )]++;
@@ -124,7 +135,7 @@ async function sample(browser, options, context, round) {
 		}
 	});
 	await page.addInitScript(()=>{
-		const probe = window.__wdProbe = { lcp: null, shifts: [], events: [], clsSupported: false, eventSupported: false, truncated: false, resourceBufferFull: false };
+		const probe = window.__wdProbe = { lcp: null, shifts: [], events: [], longTasks: [], clsSupported: false, eventSupported: false, longTaskSupported: false, truncated: false, resourceBufferFull: false };
 		performance.setResourceTimingBufferSize( 3000 );
 		performance.addEventListener( 'resourcetimingbufferfull', () => { probe.resourceBufferFull = true; } );
 		const collect = ( type, key, project, options = {} ) => {
@@ -140,6 +151,7 @@ async function sample(browser, options, context, round) {
 		};
 		probe.clsSupported = collect( 'layout-shift', 'shifts', entry => ( { startTime: entry.startTime, value: entry.value, hadRecentInput: entry.hadRecentInput } ) );
 		probe.eventSupported = collect( 'event', 'events', entry => ( { interactionId: entry.interactionId, duration: entry.duration } ), { durationThreshold: 16 } );
+		probe.longTaskSupported = collect( 'longtask', 'longTasks', entry => ( { startTime: entry.startTime, duration: entry.duration } ) );
 		try{
 			const observer=new PerformanceObserver(list=>{
 				for(const entry of list.getEntries())window.__wdProbe.lcp=entry.startTime;
@@ -164,7 +176,7 @@ async function sample(browser, options, context, round) {
 			const sum=(entries,key)=>entries.reduce((n,entry)=>n+(entry[key]||0),0);
 			const paint=performance.getEntriesByName('first-contentful-paint')[0];
 			const scripts=resources.filter(entry=>entry.initiatorType==='script'||entry.name.includes('/load.php'));
-			return { resources: resources.map( entry => ( { name: entry.name, initiatorType: entry.initiatorType, transferSize: entry.transferSize } ) ),
+			return { resources: resources.map( entry => ( { name: entry.name, initiatorType: entry.initiatorType, transferSize: entry.transferSize, encodedBodySize: entry.encodedBodySize, decodedBodySize: entry.decodedBodySize } ) ),
 				probe: { ...window.__wdProbe, interactionCount: performance.interactionCount ?? null },
 				measurements: {
 				ttfbMs:nav.responseStart,domContentLoadedMs:nav.domContentLoadedEventEnd,
@@ -175,41 +187,36 @@ async function sample(browser, options, context, round) {
 				scriptAndLoaderTransferBytes:sum(scripts,'transferSize'),
 				readerState:window.mw?.loader?.getState?.('ext.wikidebates.reading.ui.'+(document.body.classList.contains('skin-minerva')?'minerva':'vector'))??null,
 				wikitextState:window.mw?.loader?.getState?.('ext.wikidebates.common.wikitextParse')??null,
-				assessmentRuntimeState:window.mw?.loader?.getState?.('ext.wikidebates.assessment.runtime')??null
+				assessmentRuntimeState:window.mw?.loader?.getState?.('ext.wikidebates.assessment.runtime')??null,
+				menuFallbackState:window.mw?.loader?.getState?.('ext.wikidebates.minerva.menuFallback')??null
 			} };
 		});
 		const measurements = { ...snapshot.measurements, ...summarizeAssets( snapshot.resources, types, origin ),
 			...requestSnapshot( counts ), cls: summarizeExperience( snapshot.probe ).cls,
-			resourceTimingTruncated: snapshot.probe.resourceBufferFull };
+			resourceTimingTruncated: snapshot.probe.resourceBufferFull,
+			longTasks: summarizeLongTasks( snapshot.probe ),
+			resourceLoaderBundles: summarizeLoaderBundles( snapshot.resources, origin ) };
 		const headers={};
 		for(const name of ['cache-control','cf-cache-status','age','x-cache','x-minerva-file-cache','x-minerva-file-cache-age']){
 			const value=await response.headerValue(name);
 			if(value!==null)headers[name]=value;
 		}
-		let firstArgument=null;
+		const mode = options.interaction || ( options.argument ? 'argument' : 'none' );
+		const interaction = await measureInteraction( page, mode, () => ( { ...requestSnapshot( counts ), requests: readRequests } ) );
+		const firstArgument = mode === 'argument' ? interaction.metrics || null : null;
 		let interactionExperience = null;
-		if(options.argument){
-			// Click the visible link itself, not the potentially full-width title container.
-			const target=page.locator('.argument-title:visible a[href]:visible').first();
-			if(await target.count()){
-				const before=readRequests;
-				const beforeRequests = requestSnapshot( counts );
-				const start=performance.now();
-				await target.click({timeout:5000});
-				await page.locator('#wk-reading-content').waitFor({state:'visible',timeout:15000});
-				await page.waitForFunction(()=>{const el=document.getElementById('wk-reading-content');return el&&!el.hasAttribute('aria-busy')&&el.childNodes.length>0;},{},{timeout:15000});
-				firstArgument={readyMs:performance.now()-start,requests:readRequests-before,
-					error:await page.locator('#wk-reading-content .wk-reading-retry').count()>0};
-				const afterRequests = requestSnapshot( counts );
-				for ( const key of Object.keys( afterRequests ) ) firstArgument[key] = afterRequests[key] - beforeRequests[key];
-				// Allow the next paint and Event Timing observer delivery.
-				await page.waitForTimeout( 500 );
-				interactionExperience = summarizeExperience( await page.evaluate( () => ( {
-					...window.__wdProbe, interactionCount: performance.interactionCount ?? null
-				} ) ) );
-			}
+		if ( interaction.metrics ) {
+			// Allow the next paint and Event Timing observer delivery.
+			await page.waitForTimeout( 500 );
+			const observed = await page.evaluate( () => ( {
+				...window.__wdProbe, interactionCount: performance.interactionCount ?? null
+			} ) );
+			interactionExperience = {
+				...summarizeExperience( observed ),
+				longTasks: summarizeLongTasks( observed )
+			};
 		}
-		return {round,browserCache:round===1?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience};
+		return {round,browserCache:round===1||options.cache==='fresh'?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience,interaction};
 	} finally { await page.close(); }
 }
 
@@ -219,20 +226,23 @@ async function run(options){
 	const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),headless:true,args:['--no-sandbox']});
 	try{
 		const mobile=options.skin==='minerva';
-		const context=await browser.newContext({
+		const contextOptions={
 			viewport:mobile?{width:390,height:844}:{width:1280,height:800},
 			isMobile:mobile,hasTouch:mobile,
 			userAgent:mobile?'Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36':undefined
-		});
+		};
+		let context = null;
 		try{
 			const samples=[];
 			for(let round=1;round<=options.rounds;round++){
+				if ( !context ) context = await browser.newContext( contextOptions );
 				samples.push(await sample(browser,options,context,round));
+				if ( options.cache === 'fresh' ) { await context.close(); context = null; }
 				if(round<options.rounds)await new Promise(resolve=>setTimeout(resolve,1500));
 			}
-			return {schema:2,measuredAt:new Date().toISOString(),url:options.url,skin:options.skin,browserVersion:browser.version(),viewport:mobile?{width:390,height:844}:{width:1280,height:800},samples,
-				note:'Anonymous bounded lab samples, not field Core Web Vitals. LCP and initial CLS observed before interaction; INP estimate covers observed interactions only (null when unavailable). Request-event counts include cached logical loads, redirects and external HTTP(S) resources; they are not a wire-level count; API counts cover same-origin api.php/rest.php. Asset transfer sizes are observed Resource Timing bytes including headers, zero may mean cache or unavailable cross-origin timing. Browser-cache temperature is not server-cache temperature. No purge or cache bypass.'};
-		}finally{await context.close();}
+			return {schema:3,cacheStrategy:options.cache||'sequence',measuredAt:new Date().toISOString(),url:options.url,skin:options.skin,browserVersion:browser.version(),viewport:mobile?{width:390,height:844}:{width:1280,height:800},samples,
+				note:'Anonymous bounded lab samples, not field Core Web Vitals. LCP and initial CLS observed before interaction; INP estimate covers observed interactions only (null when unavailable). Request-event counts include cached logical loads, redirects and external HTTP(S) resources; they are not a wire-level count; API counts cover same-origin api.php/rest.php. Asset transfer sizes are observed Resource Timing bytes including headers, zero may mean cache or unavailable cross-origin timing. ResourceLoader costs are observed bundle totals, not individual module sizes. Long tasks are the observed main-thread tasks of at least 50 ms; summed blocking portions are not Lighthouse TBT. Interaction preparation is separate; post-interaction experience is cumulative. Browser-cache temperature is not server-cache temperature. No purge or cache bypass.'};
+		}finally{if ( context ) await context.close();}
 	}finally{await browser.close();}
 }
 

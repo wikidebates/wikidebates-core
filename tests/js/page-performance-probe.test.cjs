@@ -7,13 +7,20 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 	assert.equal(options.rounds,3);
 	assert.equal(options.argument,false);
 	assert.equal(options.skin,'minerva');
+	assert.equal(options.cache,'sequence');
+	assert.equal(options.interaction,'none');
+	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--skin=minerva','--interaction=menu','--cache=fresh']).cache,'fresh');
 	for(const args of [
 		['--url=https://name:pass@wiki.test/wiki/Debate'],
 		['--url=https://wiki.test/wiki/Debate?action=purge'],
 		['--url=http://wiki.test/wiki/Debate'],
 		['--url=https://wiki.test/wiki/Debate','--rounds=4'],
 		['--url=https://wiki.test/wiki/Debate','--rounds=1','--rounds=2'],
-		['--url=https://wiki.test/wiki/Debate','--skin=unknown']
+		['--url=https://wiki.test/wiki/Debate','--skin=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--cache=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--interaction=menu'],
+		['--url=https://wiki.test/wiki/Debate','--interaction=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--argument=yes','--interaction=none']
 	])assert.throws(()=>parseOptions(args));
 });
 
@@ -46,6 +53,7 @@ test( 'counts GET and POST API calls and keeps CSS distinct from JS loader reque
 	const origin = 'https://wiki.test';
 	assert.equal( requestKind( origin + '/w/api.php?action=parse', 'GET', null, origin ), 'parse' );
 	assert.equal( requestKind( origin + '/w/api.php', 'POST', 'action=wikidebatesreading', origin ), 'reading' );
+	assert.equal( requestKind( origin + '/w/api.php', 'POST', 'action=wikidebatesrecentdebates', origin ), 'recent-debates' );
 	assert.equal( requestKind( origin + '/w/rest.php/v1/page/Test', 'GET', null, origin ), 'rest' );
 	assert.equal( requestKind( 'https://other.test/w/api.php?action=parse', 'GET', null, origin ), 'external' );
 	assert.equal( requestKind( 'data:text/plain,test', 'GET', null, origin ), 'other' );
@@ -57,5 +65,32 @@ test( 'counts GET and POST API calls and keeps CSS distinct from JS loader reque
 		{ name: 'https://other.test/main.js', transferSize: 0 }
 	], new Map(), origin ), { javascriptTransferBytes: 100, cssTransferBytes: 200, unknownAssetTransferCount: 1 } );
 	assert.deepEqual( requestSnapshot( { 'page-resource': 5, external: 2, api: 1, parse: 3, reading: 1, rest: 1, other: 2 } ),
-		{ httpRequests: 13, apiRequests: 6, parseRequests: 3, readingRequests: 1, externalRequests: 2 } );
+		{ httpRequests: 13, apiRequests: 6, recentDebateRequests: 0, parseRequests: 3, readingRequests: 1, externalRequests: 2 } );
+} );
+
+const { summarizeLoaderBundles, summarizeLongTasks } = require('../../maintenance/pagePerformanceProbeMetrics.cjs');
+
+test( 'loader bundles preserve aggregate packed labels, never arbitrary URL or query values', () => {
+	const origin = 'https://wiki.test';
+	const bundles = summarizeLoaderBundles( [
+		{ name: origin + '/w/load.php?modules=ext.foo.a,b%7Cjquery&only=scripts&secret=private', transferSize: 100, encodedBodySize: 80, decodedBodySize: 200 },
+		{ name: origin + '/w/load.php?only=scripts&modules=ext.foo.a,b%7Cjquery', transferSize: 0, encodedBodySize: 80, decodedBodySize: 200 },
+		{ name: origin + '/w/load.php?only=styles&modules=ext.foo.a,b%7Cjquery', transferSize: 20 },
+		{ name: origin + '/w/load.php?modules=https%3A%2F%2Fprivate.test%2Fhidden', transferSize: 50 },
+		{ name: 'https://external.test/w/load.php?modules=other', transferSize: 500 }
+	], origin );
+	assert.deepEqual( bundles, [
+		{ kind: 'scripts', packedModules: 'ext.foo.a,b|jquery', entries: 2, transferBytes: 100, encodedBodyBytes: 160, decodedBodyBytes: 400 },
+		{ kind: 'styles', packedModules: 'ext.foo.a,b|jquery', entries: 1, transferBytes: 20, encodedBodyBytes: 0, decodedBodyBytes: 0 },
+		{ kind: 'combined-or-unspecified', packedModules: null, entries: 1, transferBytes: 50, encodedBodyBytes: 0, decodedBodyBytes: 0 }
+	] );
+	assert.doesNotMatch( JSON.stringify( bundles ), /private|secret|https:/ );
+} );
+
+test( 'long tasks retain the blocking portion and never invent unsupported data', () => {
+	const probe = { longTaskSupported: true, longTasks: [ { duration: 60 }, { duration: 100 } ] };
+	assert.deepEqual( summarizeLongTasks( probe ), { count: 2, totalDurationMs: 160, blockingPortionMs: 60, maxDurationMs: 100 } );
+	assert.equal( summarizeLongTasks( { ...probe, truncated: true } ), null );
+	assert.equal( summarizeLongTasks( { ...probe, longTaskSupported: false } ), null );
+	assert.deepEqual( summarizeLongTasks( { ...probe, longTasks: [] } ), { count: 0, totalDurationMs: 0, blockingPortionMs: 0, maxDurationMs: 0 } );
 } );
