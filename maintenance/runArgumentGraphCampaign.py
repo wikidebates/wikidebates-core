@@ -4,6 +4,7 @@
 import argparse
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import zipfile
 
 
 PRODUCTION_MW = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
+HANDOFF_FILE = "review-handoff.json"
 
 
 def reviewed_deployment_lock(mw, root, mode, *, exclusive=False, production_root=PRODUCTION_MW, execute=os.execv):
@@ -67,29 +69,32 @@ def save(path, data):
 			file.flush()
 			os.fsync(file.fileno())
 		os.replace(name, path)
+		directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+		try:
+			os.fsync(directory_fd)
+		finally:
+			os.close(directory_fd)
 	finally:
 		if os.path.exists(name):
 			os.unlink(name)
 
 
 def load(path):
-	if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+	if path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid() or \
+		stat.S_IMODE(path.stat().st_mode) != 0o600:
 		raise RuntimeError("Expected a private regular campaign state file")
 	return json.loads(path.read_text(encoding="utf-8"))
 
 
-def reviewed_inputs(args, root, mw, state_dir, plan, *, previous=False):
+def reviewed_inputs(args, root, mw, state_dir, plan, *, role="review"):
 	# A reviewed pass must use the official deployed code, not an
 	# arbitrary experimental checkout or a newly created campaign.
 	if root != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
 		raise RuntimeError("Reviewed maintenance must use the deployed Wikidebates checkout")
-	keys = {"language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256",
-		"producer_runtime_sha256", "maintenance_runtime_sha256", "review_sha256"}
-	schema_keys = {"wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"}
 	reviews = {}
 	for language in ("en", "fr"):
-		source = getattr(args, language + ("_previous_review" if previous else "_review"))
-		if previous and source is None:
+		source = getattr(args, language + "_" + role)
+		if role != "review" and source is None:
 			continue
 		path = source.expanduser().absolute()
 		if path.parent.resolve(strict=True) != path.parent or path.parent.stat().st_uid != os.getuid() or \
@@ -97,35 +102,123 @@ def reviewed_inputs(args, root, mw, state_dir, plan, *, previous=False):
 			path.stat().st_uid != os.getuid() or path.stat().st_size > 16384:
 			raise RuntimeError("Expected private canonical review descriptor")
 		review = load(path)
-		state = load(state_dir / (language + ".json"))
-		reader_keys = {"web_deployment_sha256", "reader_review_sha256"}
-		required = keys | ({"maintenance_compatibility_sha256"}
-			if isinstance(review, dict) and "maintenance_compatibility_sha256" in review else set())
-		if isinstance(review, dict) and set(review) == required | reader_keys:
-			if any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
-				for key in reader_keys):
-				raise RuntimeError("Invalid reviewed reader approval for " + language)
-		elif not isinstance(review, dict) or set(review) != required:
-			raise RuntimeError("Invalid reviewed descriptor fields for " + language)
-		if not isinstance(state, dict) or \
-			review["language"] != language or review["campaign_id"] != plan["tokens"][language] or \
-			review["database_sha256"] != plan["databases"][language] or \
-			not re.fullmatch(r"[0-9a-f]{32}", str(review["campaign_id"])) or \
-			any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
-				for key in required - {"language", "campaign_id", "schema_sha256"}) or \
-			not isinstance(review["schema_sha256"], dict) or set(review["schema_sha256"]) != schema_keys or \
-			any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
-				for value in review["schema_sha256"].values()):
-			raise RuntimeError("Invalid reviewed maintenance descriptor for " + language)
-		if state.get("migration") != "verified-refresh-v1" or state.get("scan_complete") is not True or \
-			type(state.get("after")) is not int or type(state.get("through")) is not int or \
-			not 0 <= state["after"] <= state["through"] or \
-			any(state.get(key) != review[key] for key in
-				("language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256")) or \
-			state.get("runtime_sha256") != review["producer_runtime_sha256"]:
-			raise RuntimeError("Review does not match completed migration for " + language)
+		validate_review(review, language, state_dir, plan)
 		reviews[language] = (path, review)
 	return reviews
+
+
+def validate_review(review, language, state_dir, plan):
+	keys = {"language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256",
+		"producer_runtime_sha256", "maintenance_runtime_sha256", "review_sha256"}
+	schema_keys = {"wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"}
+	state = load(state_dir / (language + ".json"))
+	reader_keys = {"web_deployment_sha256", "reader_review_sha256"}
+	required = keys | ({"maintenance_compatibility_sha256"}
+		if isinstance(review, dict) and "maintenance_compatibility_sha256" in review else set())
+	if isinstance(review, dict) and set(review) == required | reader_keys:
+		if any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
+			for key in reader_keys):
+			raise RuntimeError("Invalid reviewed reader approval for " + language)
+	elif not isinstance(review, dict) or set(review) != required:
+		raise RuntimeError("Invalid reviewed descriptor fields for " + language)
+	if not isinstance(state, dict) or \
+		review["language"] != language or review["campaign_id"] != plan["tokens"][language] or \
+		review["database_sha256"] != plan["databases"][language] or \
+		not re.fullmatch(r"[0-9a-f]{32}", str(review["campaign_id"])) or \
+		any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
+			for key in required - {"language", "campaign_id", "schema_sha256"}) or \
+		not isinstance(review["schema_sha256"], dict) or set(review["schema_sha256"]) != schema_keys or \
+		any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+			for value in review["schema_sha256"].values()):
+		raise RuntimeError("Invalid reviewed maintenance descriptor for " + language)
+	if state.get("migration") != "verified-refresh-v1" or state.get("scan_complete") is not True or \
+		type(state.get("after")) is not int or type(state.get("through")) is not int or \
+		not 0 <= state["after"] <= state["through"] or \
+		any(state.get(key) != review[key] for key in
+			("language", "campaign_id", "schema_sha256", "database_sha256", "capture_sha256")) or \
+		state.get("runtime_sha256") != review["producer_runtime_sha256"]:
+		raise RuntimeError("Review does not match completed migration for " + language)
+
+
+def validate_handoff_pair(old, new, language):
+	if old["review_sha256"] == new["review_sha256"] or \
+		("web_deployment_sha256" in old) != ("web_deployment_sha256" in new) or \
+		("web_deployment_sha256" in old and old["web_deployment_sha256"] != new["web_deployment_sha256"]
+			and old["reader_review_sha256"] == new["reader_review_sha256"]):
+		raise RuntimeError("Handoff requires distinct independent reviews for " + language)
+
+
+def pending_handoff(state_dir):
+	path = state_dir / HANDOFF_FILE
+	if not path.exists() and not path.is_symlink():
+		return None
+	data = load(path)
+	if not isinstance(data, dict) or set(data) != {"version", "wikis"} or data["version"] != 1 or \
+		not isinstance(data["wikis"], dict) or not data["wikis"] or set(data["wikis"]) - {"fr", "en"}:
+		raise RuntimeError("Invalid pending graph handoff")
+	return data
+
+
+def prepare_handoff(state_dir, reviews, targets, plan):
+	"""Persist both reviewed endpoints before any config or checkout change."""
+	data = pending_handoff(state_dir)
+	if data is not None:
+		# A retry can only repeat the exact approved intent, even if an active
+		# review has already changed to the target.
+		if set(data["wikis"]) != set(targets):
+			raise RuntimeError("Another graph handoff is pending")
+		for language, (path, target) in targets.items():
+			entry = data["wikis"][language]
+			active_path, active = reviews[language]
+			if entry != {"active_path": str(active_path), "old": entry.get("old"), "new": target} or \
+				active not in (entry["old"], entry["new"]):
+				raise RuntimeError("Another graph handoff is pending")
+			for review in (entry["old"], entry["new"]):
+				validate_review(review, language, state_dir, plan)
+			validate_handoff_pair(entry["old"], entry["new"], language)
+		return
+	wikis = {}
+	for language, (path, target) in targets.items():
+		active_path, active = reviews[language]
+		if path == active_path:
+			raise RuntimeError("Stage the target in a separate private file")
+		validate_handoff_pair(active, target, language)
+		wikis[language] = {"active_path": str(active_path), "old": active, "new": target}
+	save(state_dir / HANDOFF_FILE, {"version": 1, "wikis": wikis})
+
+
+def recover_handoff(state_dir, reviews, plan, data):
+	"""Choose only a recorded predecessor for the currently active review."""
+	previous = {}
+	directions = {}
+	for language, entry in data["wikis"].items():
+		path, active = reviews[language]
+		if not isinstance(entry, dict) or set(entry) != {"active_path", "old", "new"} or \
+			entry["active_path"] != str(path):
+			raise RuntimeError("Pending handoff active review path differs for " + language)
+		old, new = entry["old"], entry["new"]
+		for review in (old, new):
+			validate_review(review, language, state_dir, plan)
+		validate_handoff_pair(old, new, language)
+		if active == new:
+			predecessor, direction = old, "forward"
+		elif active == old:
+			predecessor, direction = new, "reverse"
+		else:
+			raise RuntimeError("Active review is outside the pending handoff for " + language)
+		# Recreate a lost snapshot from the durable journal, not from current
+		# runtime observations. A changed snapshot must never be adopted.
+		digest = hashlib.sha256(json.dumps(predecessor, sort_keys=True).encode("utf-8")).hexdigest()
+		snapshot_dir = private_dir(state_dir / "review-handoff-snapshots")
+		snapshot = snapshot_dir / (language + "-" + digest + ".json")
+		if snapshot.exists() or snapshot.is_symlink():
+			if load(snapshot) != predecessor:
+				raise RuntimeError("Pending handoff snapshot differs")
+		else:
+			save(snapshot, predecessor)
+		previous[language] = (snapshot, predecessor)
+		directions[language] = direction
+	return previous, directions
 
 
 def reviewed_runtime_matches(review, observation):
@@ -152,6 +245,8 @@ def main():
 	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
+	parser.add_argument("--stage-review-handoff", action="store_true")
+	parser.add_argument("--complete-review-handoff", action="store_true")
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
@@ -160,6 +255,7 @@ def main():
 		parser.add_argument("--" + language + "-config", type=Path)
 		parser.add_argument("--" + language + "-review", type=Path)
 		parser.add_argument("--" + language + "-previous-review", type=Path)
+		parser.add_argument("--" + language + "-next-review", type=Path)
 		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
@@ -168,8 +264,13 @@ def main():
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
 	handoff = args.fr_previous_review is not None or args.en_previous_review is not None
-	if handoff and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
-		parser.error("Previous reviews require positive reviewed maintenance")
+	staging = args.stage_review_handoff
+	completing = args.complete_review_handoff
+	next_reviews = args.fr_next_review is not None or args.en_next_review is not None
+	if staging != next_reviews or (staging and completing) or ((staging or completing) and handoff):
+		parser.error("Stage, complete and explicit predecessor operations are separate")
+	if (handoff or staging or completing) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
+		parser.error("Review handoff requires positive reviewed maintenance")
 	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
 		"run": "install-experiment", "migrate": "migrate-experiment",
 		"reconcile": "reconcile-experiment", "maintain": "maintain-experiment", "rollback": "rollback-experiment"
@@ -178,6 +279,7 @@ def main():
 	if args.mode == "maintain-reviewed":
 		if args.reviewed_checkpoint_seconds is None or not 0 <= args.reviewed_checkpoint_seconds <= 3600 or \
 			not args.fr_review or not args.en_review or args.confirm != (
+				"stage-reviewed-graph-handoff" if staging else "complete-reviewed-graph-handoff" if completing else
 				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else "maintain-reviewed-graph") or \
 			(args.reviewed_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 				for name in ("repair_rounds", "renew_limit", "renew_before"))):
@@ -224,7 +326,10 @@ def main():
 		parser.error("PHP executable not found")
 	mw = args.mediawiki.resolve(strict=True)
 	root = Path(__file__).resolve().parent
-	deployment_fds = reviewed_deployment_lock(mw, root, args.mode, exclusive=handoff)
+	pending_path = args.directory.expanduser().absolute() / HANDOFF_FILE
+	pending = pending_path.exists() or pending_path.is_symlink()
+	deployment_fds = reviewed_deployment_lock(mw, root, args.mode,
+		exclusive=handoff or staging or completing or pending)
 	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
 		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
@@ -262,19 +367,36 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		save(plan_path, plan)
 	reviews = {}
 	previous_reviews = {}
+	targets = {}
+	directions = {}
+	intent = None
 	if args.mode == "maintain-reviewed":
 		if not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(languages) or \
 			not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(languages):
 			raise RuntimeError("Original bilingual installation plan required")
 		reviews = reviewed_inputs(args, root, mw, state_dir, plan)
-		previous_reviews = reviewed_inputs(args, root, mw, state_dir, plan, previous=True)
-		for language, (path, old) in previous_reviews.items():
-			new_path, new = reviews[language]
-			if path == new_path or old["review_sha256"] == new["review_sha256"] or \
-				("web_deployment_sha256" in old) != ("web_deployment_sha256" in new) or \
-				("web_deployment_sha256" in old and old["web_deployment_sha256"] != new["web_deployment_sha256"]
-					and old["reader_review_sha256"] == new["reader_review_sha256"]):
-				raise RuntimeError("Handoff requires distinct independent reviews for " + language)
+		intent = pending_handoff(state_dir)
+		if intent is not None and mw == PRODUCTION_MW and os.environ.get("WD_FARM_DEPLOY_LOCK_MODE") != "exclusive":
+			# An intent may have been staged while this launcher was waiting
+			# for a shared lock. Retry on the next ordinary cron invocation.
+			raise RuntimeError("Pending review handoff requires an exclusive deployment lock")
+		if args.stage_review_handoff:
+			targets = reviewed_inputs(args, root, mw, state_dir, plan, role="next_review")
+		elif args.reviewed_checkpoint_seconds > 0:
+			previous_reviews = reviewed_inputs(args, root, mw, state_dir, plan, role="previous_review")
+			if intent is not None:
+				if previous_reviews:
+					raise RuntimeError("Do not mix explicit predecessors with a pending review handoff")
+				previous_reviews, directions = recover_handoff(state_dir, reviews, plan, intent)
+			elif args.complete_review_handoff:
+				raise RuntimeError("No pending review handoff to complete")
+			for language, (path, old) in previous_reviews.items():
+				new_path, new = reviews[language]
+				if path == new_path:
+					raise RuntimeError("Predecessor and active review paths must differ")
+				validate_handoff_pair(old, new, language)
+			if args.complete_review_handoff and len(set(directions.values())) != 1:
+				raise RuntimeError("Cannot complete a handoff with mixed active directions")
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
@@ -318,7 +440,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
 		elif mode == "maintain-reviewed":
-			command.extend(["--confirm", args.confirm, "--state", str(state_dir / (language + ".json")),
+			command.extend(["--confirm", "maintain-reviewed-graph" if args.complete_review_handoff else args.confirm,
+				"--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
 			if language in previous_reviews:
@@ -406,6 +529,13 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			plan["databases"] = databases
 			save(plan_path, plan)
 		blocked = bool(runtime_mismatches)
+		if args.stage_review_handoff:
+			if blocked:
+				raise RuntimeError("Cannot stage a handoff from an incompatible active runtime")
+			prepare_handoff(state_dir, reviews, targets, plan)
+			summary["status"] = "complete"
+			summary["handoff"] = "staged"
+			return 0
 		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 			for language in languages:
 				if language in runtime_mismatches:
@@ -467,6 +597,20 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 						raise RuntimeError("Unexpected reconciliation status")
 					summary["wikis"][language]["reconciliation_status"] = status
 					blocked |= status == "experimental-reconciliation-blocked"
+		if args.complete_review_handoff and not blocked:
+			# Archive the durable intent only after both reviewed passes
+			# have succeeded. Snapshots remain available for explicit rollback.
+			archive_dir = private_dir(state_dir / "completed-review-handoffs")
+			save(archive_dir / (stamp + ".json"), intent)
+			(state_dir / HANDOFF_FILE).unlink()
+			fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY)
+			try:
+				os.fsync(fd)
+			finally:
+				os.close(fd)
+			summary["handoff"] = "completed"
+		elif directions:
+			summary["handoff_directions"] = directions
 		summary["status"] = "blocked" if blocked else "complete"
 		return 1 if blocked else 0
 	except BaseException as error:

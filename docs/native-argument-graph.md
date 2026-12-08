@@ -2942,3 +2942,37 @@ the corresponding production handoffs and HTTP checks succeed. The launcher
 does not edit LocalSettings, switch Git refs, or reload PHP-FPM. The Farm
 deployment workflow must orchestrate these operations and retain a durable
 recovery intent before any changes to production configuration.
+
+
+### Durable handoff intent and cron recovery
+
+A coordinated release may stage an intent before changing active private
+review files. Use the existing bilingual reviewed launcher with
+`--stage-review-handoff --confirm stage-reviewed-graph-handoff`, a positive
+checkpoint lifetime, both original active review paths, and an independently
+approved `--fr-next-review` and/or `--en-next-review` in separate private files.
+This validates the original campaign and active runtime, then atomically
+persists `review-handoff.json` in its private directory. It does not repair
+or publish any graph rows. Repeating an identical preparation is harmless.
+
+After staging, the normal cron invocation needs no new arguments. It
+recognizes only the old or the new descriptor recorded at the unchanged
+active path, chooses the opposite approved descriptor as predecessor and
+uses the exclusive Farm deployment lock. A different active review is
+refused. The PHP command still checks the exact target runtime, installation
+and configured reader authority. If a deployment was interrupted or reverted,
+ordinary maintenance can renew whichever recorded endpoint matches the live
+configuration and runtime, without recreating historical graph rows.
+
+Keep the intent until the coordinated deployment has checked the HTTP
+workers and cache behavior. Then use `--complete-review-handoff --confirm
+complete-reviewed-graph-handoff` with the usual positive reviewed maintenance
+options. Both wikis must renew successfully, and affected active reviews
+must all be on the same recorded side. The intent is archived privately only
+after success. Explicit predecessor options cannot be combined with a
+pending intent. Explicit revocation remains available for the active exact
+contract. No runtime or web approval is manufactured by this mechanism.
+
+The initial installation of this launcher is a one-time bootstrap: the old
+launcher does not understand these intents. Do not rely on this recovery
+mechanism when rolling back to code predating the feature.

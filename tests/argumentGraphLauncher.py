@@ -39,7 +39,8 @@ if mode == 'maintain-reviewed':
 	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
 	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
 	if previous:
-		assert Path(option('--previous-reviewed-maintenance-file')).name == previous
+		name = Path(option('--previous-reviewed-maintenance-file')).name
+		assert name == previous or (previous == 'snapshot' and name.startswith(language + '-'))
 	assert '--experimental-checkpoint-seconds' not in sys.argv
 	if seconds == '0':
 		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
@@ -397,6 +398,45 @@ with tempfile.TemporaryDirectory() as temporary:
 		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	assert json.loads(previous_path.read_text()) == previous
+	# Durable deployment intent: stage while current review is still active,
+	# then simulate an interrupted deployment changing only the active file.
+	stage_args = ("--mode", "maintain-reviewed", "--confirm", "stage-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", *review_args,
+		"--stage-review-handoff", "--fr-next-review", str(previous_path))
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	intent_path = directory / "review-handoff.json"
+	assert intent_path.is_file()
+	saved_intent = intent_path.read_bytes()
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert intent_path.read_bytes() == saved_intent
+	bad_path.write_text(json.dumps(previous))
+	invoke(directory, *reviewed, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# Rollback resumes with the previous target as predecessor.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	bad_path.write_text(json.dumps(previous | {"review_sha256": "4" * 64}))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	bad_path.write_text(json.dumps(previous))
+	complete_args = ("--mode", "maintain-reviewed", "--confirm", "complete-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--complete-review-handoff")
+	invoke(directory, *complete_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
+	assert len(list((directory / "completed-review-handoffs").glob("*.json"))) == 1
 	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
 	assert calls() == []
 	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)
