@@ -189,7 +189,8 @@ async function sample(browser, options, context, round) {
 		let firstArgument=null;
 		let interactionExperience = null;
 		if(options.argument){
-			const target=page.locator('.argument-title:visible').filter({has:page.locator('a[href]')}).first();
+			// Click the visible link itself, not the potentially full-width title container.
+			const target=page.locator('.argument-title:visible a[href]:visible').first();
 			if(await target.count()){
 				const before=readRequests;
 				const beforeRequests = requestSnapshot( counts );
