@@ -17,6 +17,7 @@ assert.equal( process.env.WD_NATIVE_EDIT_CONTROLS, '1' );
 assert.ok( [ 'vector-2022', 'minerva' ].includes( skin ) );
 assert.ok( [ 'fr', 'en' ].includes( language ) );
 const mobile = skin === 'minerva';
+const headerPlacement = process.env.WD_NATIVE_HEADER_PLACEMENT === '1';
 const headings = 'h2.section-modifiable';
 const mobileHeading = 'h2.section-modifiable.section-heading, .section-heading:has(h2.section-modifiable)';
 const editLink = '.wk-adddata-link a[href], a.wk-adddata-link[href]';
@@ -95,6 +96,47 @@ function verifyLinks( rows, kind ) {
 	}
 }
 
+async function verifyHeaderPlacement( page, kind ) {
+	if ( !headerPlacement ) return;
+	const rows = await page.evaluate( isMobile => {
+		const ids = [ 'bouton-renommer', 'bouton-modifier-sujet', 'bouton-modifier-categories' ];
+		return Object.fromEntries( ids.map( id => {
+			const els = Array.from( document.querySelectorAll( '[id="' + id + '"]' ) );
+			const element = els[ 0 ];
+			const link = element?.querySelector( 'a[href]' );
+			const target = id === ids[ 0 ] ? '#firstHeading' :
+				id === ids[ 1 ] ? ( isMobile ? '.pre-content .tagline' : '#contentSub' ) :
+					'#mw-normal-catlinks ul li:last-child';
+			return [ id, {
+				count: els.length,
+				targetExists: !!document.querySelector( target ),
+				placed: !!element?.closest( target ),
+				inBody: !!element?.closest( '#mw-content-text' ),
+				href: link?.href || null,
+				title: link?.title || null,
+				label: link?.getAttribute( 'aria-label' ) || null
+			} ];
+		} ) );
+	}, mobile );
+	for ( const [ id, row ] of Object.entries( rows ) ) {
+		if ( id === 'bouton-modifier-sujet' && kind === 'argument' && row.count === 0 ) continue;
+		assert.equal( row.count, 1, JSON.stringify( rows ) );
+		assert.ok( row.href && row.title, JSON.stringify( rows ) );
+		assert.equal( new URL( row.href ).origin, origin );
+		if ( row.targetExists ) {
+			assert.ok( row.placed && !row.inBody, 'Expected final skin position before JS: ' + JSON.stringify( rows ) );
+		} else {
+			// Never silently lose a marker if a skin suppresses its category
+			// region (e.g. Minerva with categories disabled).
+			assert.equal( id, 'bouton-modifier-categories', JSON.stringify( rows ) );
+			assert.equal( row.inBody, true, JSON.stringify( rows ) );
+		}
+	}
+	assert.ok( !await page.locator( 'head title' ).textContent().then( t => /Rename|Renommer/.test( t ) ), 'Plain document title unaffected' );
+	console.log( 'PASS native header placement ' + language + '/' + skin + '/' + kind + ': ' + JSON.stringify( rows ) );
+	return rows;
+}
+
 async function readState( heading ) {
 	return heading.evaluate( el => ( {
 		open: el.classList.contains( 'open-block' ),
@@ -142,7 +184,22 @@ async function observeEditClick( page, heading, mode ) {
 async function exerciseMobile( page ) {
 	const heading = page.locator( mobileHeading ).first();
 	await page.waitForFunction( selector => document.querySelector( selector )?.classList.contains( 'collapsible-heading' ), mobileHeading );
-	await heading.locator( editLink ).first().waitFor( { state: 'visible' } );
+	const firstLink = heading.locator( editLink ).first();
+	try {
+		await firstLink.waitFor( { state: 'visible', timeout: 8000 } );
+	} catch ( error ) {
+		const info = await firstLink.evaluate( element => {
+			const result = [];
+			for ( let n = element; n && result.length < 10; n = n.parentElement ) {
+				const style = getComputedStyle( n );
+				const r = n.getBoundingClientRect();
+				result.push( { tag: n.tagName, className: n.className, display: style.display,
+					visibility: style.visibility, width: r.width, height: r.height, hidden: n.hidden } );
+			}
+			return result;
+		} );
+		throw new Error( 'Actual form link hidden: ' + JSON.stringify( info ), { cause: error } );
+	}
 	const before = await readState( heading );
 	await page.evaluate( () => {
 		window.__wdEditEvents = [];
@@ -206,13 +263,14 @@ async function checkBeforeRuntime( browser ) {
 async function run( browser ) {
 	for ( const kind of [ 'debate', 'argument' ] ) {
 		const noJs = await newContext( browser, { javaScriptEnabled: false } );
-		let initial;
+		let initial, initialHeaders;
 		try {
 			await logIn( noJs );
 			const page = await noJs.newPage();
 			assert.equal( ( await page.goto( viewUrl( kind ) ) ).status(), 200 );
 			initial = await snapshot( page );
 			verifyLinks( initial, kind );
+			initialHeaders = await verifyHeaderPlacement( page, kind );
 			// Prove the editor is an ordinary HTML anchor and sends the expected
 			// navigation, without relying on or submitting a real form.
 			const link = page.locator( headings ).first().locator( editLink ).first();
@@ -241,6 +299,10 @@ async function run( browser ) {
 			}
 			const rendered = await snapshot( page );
 			verifyLinks( rendered, kind );
+			if ( headerPlacement ) {
+				assert.deepEqual( await verifyHeaderPlacement( page, kind ), initialHeaders,
+					'Legacy fallback must not disturb already placed header controls' );
+			}
 			assert.deepEqual( rendered.map( x => x.links ), initial.map( x => x.links ),
 				'No changed, lost or duplicated form link after scripts start' );
 			console.log( 'PASS H2 native edit controls ' + language + '/' + skin + '/' + kind + ': ' + JSON.stringify( rendered ) );
