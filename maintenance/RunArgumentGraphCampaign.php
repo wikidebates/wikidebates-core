@@ -23,6 +23,7 @@ require_once __DIR__ . '/ArgumentGraphMaintenancePass.php';
 require_once __DIR__ . '/ArgumentGraphCheckpointAssessment.php';
 require_once __DIR__ . '/ArgumentGraphCheckpointCycle.php';
 require_once __DIR__ . '/ArgumentGraphProductionCheckpoint.php';
+require_once __DIR__ . '/ArgumentGraphReviewedMaintenance.php';
 
 /**
  * One dedicated process per wiki; no web registration or first checkpoint.
@@ -36,13 +37,15 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, assess, transition, navigation-checkpoint, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, rollback', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
 		$this->addOption( 'state', 'Absolute state JSON path in a private 0700 directory', false, true );
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
 		$this->addOption( 'experimental-checkpoint-seconds', 'Maintain only: publish an experimental checkpoint for 1-3600 seconds, or 0 to revoke only; never authorizes web readers', false, true );
+		$this->addOption( 'reviewed-maintenance-file', 'Maintain-reviewed only: private reviewed handoff descriptor JSON', false, true );
+		$this->addOption( 'reviewed-checkpoint-seconds', 'Maintain-reviewed only: 1-3600 seconds, or 0 to revoke only; not a web-reader contract', false, true );
 		$this->addOption( 'navigation-review-file', 'Navigation checkpoint only: private reviewed descriptor JSON, also retained for revocation', false, true );
 		$this->addOption( 'navigation-checkpoint-seconds', 'Navigation checkpoint only: 1-300 seconds to publish, 0 to revoke', false, true );
 		$this->addOption( 'transition-pages', 'Transition diagnostic: 1-30 explicit argument IDs instead of sampling', false, true );
@@ -142,7 +145,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$language = $this->getOption( 'language' );
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'navigation-checkpoint', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'rollback' ], true ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
@@ -160,7 +163,13 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $this->hasOption( 'sample-per-kind' ) && $this->hasOption( 'transition-pages' ) ) ||
 			( $mode !== 'assess' && $this->hasOption( 'assess-seconds' ) ) ||
 			( $mode !== 'maintain' && $this->hasOption( 'experimental-checkpoint-seconds' ) ) ||
-			( $mode !== 'maintain' && ( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
+			( !in_array( $mode, [ 'maintain', 'maintain-reviewed' ], true ) &&
+				( $this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ||
+			( $mode === 'maintain-reviewed' && ( !$this->hasOption( 'expected-database' ) ||
+				!$this->hasOption( 'reviewed-maintenance-file' ) || !$this->hasOption( 'reviewed-checkpoint-seconds' ) ||
+				$this->hasOption( 'pause-ms' ) ) ) ||
+			( $mode !== 'maintain-reviewed' && ( $this->hasOption( 'reviewed-maintenance-file' ) ||
+				$this->hasOption( 'reviewed-checkpoint-seconds' ) ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
 				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
@@ -174,7 +183,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $navigationSeconds === 0 ? 'revoke-navigation-pilot' : 'publish-navigation-pilot' ) ) {
 			$this->fatalError( 'Explicit navigation publication or revocation confirmation required' );
 		}
+		$reviewedSeconds = $mode === 'maintain-reviewed' ?
+			$this->number( 'reviewed-checkpoint-seconds', 0, 0, 3600 ) : null;
+		if ( $reviewedSeconds !== null && $this->getOption( 'confirm' ) !==
+			( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' : 'maintain-reviewed-graph' ) ) {
+			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
+		}
 		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition' ], true ) ||
+			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
 			( $navigationSeconds !== null && $navigationSeconds > 0 ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
@@ -220,8 +236,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$this->probeTransition( $language, $token );
 				return;
 			}
-			if ( in_array( $mode, [ 'reconcile', 'maintain' ], true ) ) {
-				$this->reconcileCampaign( $language, $token, false, $mode === 'maintain' );
+			if ( in_array( $mode, [ 'reconcile', 'maintain', 'maintain-reviewed' ], true ) ) {
+				$this->reconcileCampaign( $language, $token, false, $mode !== 'reconcile', $reviewedSeconds );
 				return;
 			}
 			$this->runCampaign( $language, $token, $mode === 'migrate' );
@@ -649,12 +665,28 @@ class RunArgumentGraphCampaign extends Maintenance {
 	 * but does not silently rebind the reconstruction state.
 	 */
 	private function reconcileCampaign( string $language, string $token, bool $migration = false,
-		bool $maintain = false ): void {
+		bool $maintain = false, ?int $reviewedSeconds = null ): void {
 		$verify = $migration || $maintain || $this->hasOption( 'verified-repair' );
 		$db = GraphStore::database();
 		$rounds = $this->number( 'repair-rounds', 100, 1, 1000 );
-		$seconds = $maintain && $this->hasOption( 'experimental-checkpoint-seconds' ) ?
-			$this->number( 'experimental-checkpoint-seconds', 0, 0, 3600 ) : null;
+		$seconds = $reviewedSeconds ?? ( $maintain && $this->hasOption( 'experimental-checkpoint-seconds' ) ?
+			$this->number( 'experimental-checkpoint-seconds', 0, 0, 3600 ) : null );
+		$review = null;
+		$sealKey = $reviewedSeconds === null ? 'experimental_checkpoint' : 'reviewed_maintenance_checkpoint';
+		if ( $reviewedSeconds !== null ) {
+			$path = (string)$this->getOption( 'reviewed-maintenance-file' );
+			$parent = dirname( $path );
+			if ( !str_starts_with( $path, '/' ) || realpath( $parent ) !== $parent ||
+				!is_dir( $parent ) || ( fileperms( $parent ) & 0777 ) !== 0700 ||
+				is_link( $path ) || !is_file( $path ) || ( fileperms( $path ) & 0777 ) !== 0600 ||
+				filesize( $path ) > 16384 ) {
+				throw new RuntimeException( 'Private reviewed maintenance descriptor required' );
+			}
+			$review = json_decode( file_get_contents( $path ), true, 32, JSON_THROW_ON_ERROR );
+			if ( ArgumentGraphReviewedMaintenance::contract( $review, $language ) === null ) {
+				throw new RuntimeException( 'Invalid reviewed maintenance descriptor' );
+			}
+		}
 		if ( $seconds === 0 && ( $this->hasOption( 'repair-rounds' ) || $this->hasOption( 'renew-limit' ) ||
 			$this->hasOption( 'renew-before' ) ) ) {
 			throw new RuntimeException( 'Checkpoint revocation is a separate pass; no repair options' );
@@ -663,7 +695,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			throw new RuntimeException( 'Completed reconstruction state required for reconciliation' );
 		}
 		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
-		$contract = $seconds !== null && is_array( $state ) ? ArgumentGraphCheckpointCycle::contract( $state ) : null;
+		$contract = $review !== null ? ArgumentGraphReviewedMaintenance::contract( $review, $language ) :
+			( $seconds !== null && is_array( $state ) ? ArgumentGraphCheckpointCycle::contract( $state ) : null );
 		$installed = $this->installation->verifyInstalled( $contract );
 		if ( !is_array( $state ) || ( $state['scan_complete'] ?? false ) !== true ||
 			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
@@ -671,6 +704,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
 			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
+		}
+		if ( $review !== null ) {
+			ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed, $review, $language, $token );
 		}
 		// Revocation can remove our own old checkpoint even if the current
 		// projection runtime no longer matches. It cannot acknowledge tokens.
@@ -693,12 +729,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		};
 		if ( $seconds === 0 ) {
 			$this->emit( 'maintained', [ 'status' => 'idle', 'checkpoint_written' => false,
-				'experimental_checkpoint' => [ 'status' => $revoke() ], 'revocation_only' => true ] );
+				$sealKey => [ 'status' => $revoke() ], 'revocation_only' => true ] );
 			return;
 		}
 		try {
 			$runtime = $this->runtimePreflight( $language );
-			if ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+			if ( $review !== null ) {
+				ArgumentGraphReviewedMaintenance::assertRuntime( $review, $runtime, $language );
+			} elseif ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
 				( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
 				throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
 			}
@@ -711,6 +749,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->emit( 'reconciliation-start', [
 			'runtime_matches_reconstruction' => $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
 			'previous_scan_complete' => true,
+			'reviewed_maintenance' => $review !== null,
 			'metadata_sha256' => $installed['capture']['metadata_sha256'],
 		] );
 		if ( $maintain ) {
@@ -748,7 +787,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 				if ( $contract !== null ) {
 					$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
 						$result, fn () => $this->commit(), $guard );
-					$result['experimental_checkpoint'] = $seal;
+					$result[$sealKey] = $seal;
 					if ( $seal['status'] === 'blocked' ) {
 						$result['status'] = 'blocked';
 					}
@@ -760,6 +799,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 				throw $error;
 			}
 			$this->emit( 'maintained', $result );
+			if ( $review !== null && $result['status'] === 'blocked' ) {
+				throw new RuntimeException( 'Reviewed maintenance did not establish a clean checkpoint; inspect the maintenance report' );
+			}
 			return;
 		}
 		$refreshIds = [];

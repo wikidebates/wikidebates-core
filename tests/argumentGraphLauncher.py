@@ -2,6 +2,7 @@
 """Exercise bilingual orchestration without any SQL or live wiki."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -28,6 +29,19 @@ if os.environ.get('FAKE_SAME') == '1':
 if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
 	assert option('--expected-database') == database
 	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'maintain-reviewed':
+	assert option('--expected-database') == database
+	seconds = os.environ.get('FAKE_REVIEWED_SECONDS', '120')
+	assert option('--reviewed-checkpoint-seconds') == seconds
+	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
+	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	assert '--experimental-checkpoint-seconds' not in sys.argv
+	if seconds == '0':
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	else:
+		assert option('--repair-rounds') == '2'
+		assert option('--renew-limit') == '20'
+		assert option('--renew-before') == '600'
 if mode == 'transition':
 	assert option('--expected-database') == database
 	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
@@ -68,9 +82,15 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
+if mode == 'preflight':
+	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
+if mode == 'maintain-reviewed':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
+		('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -97,8 +117,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	fake.chmod(0o700)
 	trace = root / "trace"
 	env = os.environ | {"FAKE_TRACE": str(trace)}
-	def invoke(directory, *args, extra=None, ok=True):
-		command = [sys.executable, str(LAUNCHER), "--mediawiki", str(mw), "--directory", str(directory),
+	def invoke(directory, *args, extra=None, ok=True, launcher=LAUNCHER):
+		command = [sys.executable, str(launcher), "--mediawiki", str(mw), "--directory", str(directory),
 			"--php", str(fake), "--en-server", "en.example.test", "--fr-server", "fr.example.test", *args]
 		result = subprocess.run(command, env=env | (extra or {}), capture_output=True, text=True)
 		assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
@@ -230,6 +250,53 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,15660",
 		extra={"FAKE_FOCUS_EN":"9424", "FAKE_FOCUS_FR":"11763,15660"})
 	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	# Reviewed maintenance is only available from the deployed launcher.
+	deployed = mw / "extensions/Wikidebates/maintenance"
+	deployed.mkdir(parents=True)
+	reviewed_launcher = deployed / LAUNCHER.name
+	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	schema = dict.fromkeys(("wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"), "e" * 64)
+	originals = {}
+	for language in ("en", "fr"):
+		state = dict(language=language, campaign_id=plan["tokens"][language],
+			database_sha256=plan["databases"][language], capture_sha256="b" * 64,
+			schema_sha256=schema, runtime_sha256="c" * 64, migration="verified-refresh-v1",
+			scan_complete=True, after=100, through=100)
+		review = {key: state[key] for key in
+			("language", "campaign_id", "database_sha256", "capture_sha256", "schema_sha256")}
+		review.update(producer_runtime_sha256="c" * 64, maintenance_runtime_sha256="d" * 64, review_sha256="a" * 64)
+		for name, payload in ((language + ".json", state), (language + "-review.json", review)):
+			path = directory / name
+			path.write_text(json.dumps(payload))
+			path.chmod(0o600)
+			originals[path] = path.read_bytes()
+	review_args = ("--fr-review", str(directory / "fr-review.json"), "--en-review", str(directory / "en-review.json"))
+	reviewed = ("--mode", "maintain-reviewed", "--confirm", "maintain-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args)
+	invoke(directory, *reviewed, ok=False)
+	assert calls() == []
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_FAILURE":"en maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	bad_path = directory / "fr-review.json"
+	bad = json.loads(bad_path.read_text())
+	bad["producer_runtime_sha256"] = "0" * 64
+	bad_path.write_text(json.dumps(bad))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	bad_path.write_bytes(originals[bad_path])
+	invoke(directory, "--mode", "maintain-reviewed", "--confirm", "revoke-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
+		extra={"FAKE_REVIEWED_SECONDS":"0", "FAKE_DRIFT":"fr"})
+	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert all(path.read_bytes() == data for path, data in originals.items())
+	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
 	assert len(list(directory.glob("report-*.zip"))) == 18
