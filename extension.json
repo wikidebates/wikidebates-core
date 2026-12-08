@@ -182,13 +182,35 @@
 			],
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule"
 		},
-		"ext.wikidebates.common.parse": {
+		"ext.wikidebates.common.parseShared": {
 			"scripts": [
-				"common/parse.js"
+				"common/parse-shared.js"
 			],
 			"dependencies": [
 				"jquery",
 				"mediawiki.api"
+			]
+		},
+		"ext.wikidebates.common.pageParse": {
+			"scripts": [
+				"common/parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.wikitextParse": {
+			"scripts": [
+				"common/wikitext-parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.parse": {
+			"dependencies": [
+				"ext.wikidebates.common.pageParse",
+				"ext.wikidebates.common.wikitextParse"
 			]
 		},
 		"ext.wikidebates.features.scan": {
@@ -209,7 +231,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
+				"ext.wikidebates.common.wikitextParse"
 			]
 		},
 		"ext.wikidebates.features.autoId": {
@@ -231,7 +253,7 @@
 				"mediawiki.util",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse",
+				"ext.wikidebates.common.pageParse",
 				"ext.wikidebates.reading.controls.styles"
 			]
 		},
@@ -517,7 +539,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
+				"ext.wikidebates.common.wikitextParse"
 			]
 		},
 		"ext.wikidebates.features.helpTooltips": {
@@ -645,7 +667,6 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse",
 				"ext.wikidebates.features.autoId"
 			]
 		},

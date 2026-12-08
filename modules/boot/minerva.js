@@ -23,11 +23,6 @@
 		if ( fn ) fn();
 	}
 
-	function loadOnce( key, moduleName ) {
-		if ( !WK.wkOnce( key ) ) return;
-		try { mw.loader.load( moduleName ); } catch ( e ) {}
-	}
-
 	function env() {
 		if ( typeof WK.wkEnv === 'function' ) return WK.wkEnv();
 		return {
@@ -307,7 +302,7 @@
 		/*	Header buttons Minerva (si ns0 ou ns2 en lecture) */
 		try {
 			if ( WK.wkIsNs && WK.wkIsView && ( WK.wkIsNs( 0 ) || WK.wkIsNs( 2 ) ) && WK.wkIsView() ) {
-				loadOnce( 'wk:minerva:load:headerButtons', 'ext.wikidebates.minerva.headerButtons' );
+				WK.wkLoadOnce( 'ext.wikidebates.minerva.headerButtons' );
 			}
 		} catch ( e ) {}
 	}

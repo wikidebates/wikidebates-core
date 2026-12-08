@@ -52,37 +52,70 @@
 		return D;
 	}
 
-	/* Initial hook notifications often describe the same document. Merge them
-	 * once, then scan only the roots supplied by subsequent content updates. */
+	var contentScans = [];
+	var pendingRoots = [];
+	var scanScheduled = false;
+	var scanHooksBound = false;
+
+	function queueContentScan() {
+		if ( scanScheduled ) return;
+		scanScheduled = true;
+		setTimeout( function () {
+			var roots = pendingRoots;
+			pendingRoots = [];
+			scanScheduled = false;
+			contentScans.slice().forEach( function ( entry ) {
+				var targets = entry.initialized ? roots : [ D ];
+				entry.initialized = true;
+				targets.forEach( function ( root ) {
+					try { entry.scan( root ); } catch ( error ) { console.error( 'WK content scan failed', error ); }
+				} );
+			} );
+		}, 0 );
+	}
+
+	function scheduleContentScan( root ) {
+		var el = wkRootNode( root );
+		if ( pendingRoots.some( function ( parent ) { return parent === el || parent.contains( el ); } ) ) return;
+		pendingRoots = pendingRoots.filter( function ( child ) { return !el.contains( child ); } );
+		pendingRoots.push( el );
+		queueContentScan();
+	}
+
+	// Share the hooks, pending roots and scheduled flush. Late subscribers
+	// get their own initial document scan without rescanning earlier ones.
 	function wkBindContentScan( scan ) {
-		var pending = [];
-		var scheduled = false;
-		var initialized = false;
-
-		function flush() {
-			var roots = pending;
-			pending = [];
-			scheduled = false;
-			initialized = true;
-			roots.forEach( scan );
+		contentScans.push( { scan: scan, initialized: false } );
+		if ( !scanHooksBound ) {
+			scanHooksBound = true;
+			mw.hook( 'wikipage.ready' ).add( function () {
+				if ( !contentScans.some( function ( entry ) { return entry.initialized; } ) ) queueContentScan();
+			} );
+			mw.hook( 'wikipage.content' ).add( scheduleContentScan );
 		}
+		queueContentScan();
+	}
 
-		function schedule( root ) {
-			var el = initialized ? wkRootNode( root ) : D;
-			if ( pending.some( function ( parent ) { return parent === el || parent.contains( el ); } ) ) return;
-			pending = pending.filter( function ( child ) { return !el.contains( child ); } );
-			pending.push( el );
-			if ( !scheduled ) {
-				scheduled = true;
-				setTimeout( flush, 0 );
+	function wkHasIn( root, selector ) {
+		var el = wkRootNode( root );
+		try { return !!( ( el.matches && el.matches( selector ) ) || ( el.querySelector && el.querySelector( selector ) ) ); }
+		catch ( e ) { return false; }
+	}
+
+	function wkLoadOnce( moduleName, idle ) {
+		if ( !wkOnce( 'wk:module:' + moduleName ) ) return;
+		var load = function () { try { mw.loader.load( moduleName ); } catch ( e ) {} };
+		if ( idle ) WK.wkIdle( load );
+		else load();
+	}
+
+	function wkDetectFeatures( root, features ) {
+		features.forEach( function ( feature ) {
+			if ( !feature.loaded && wkHasIn( root, feature.selector ) ) {
+				feature.loaded = true;
+				wkLoadOnce( feature.module, true );
 			}
-		}
-
-		mw.hook( 'wikipage.ready' ).add( function () {
-			if ( !initialized ) schedule( D );
 		} );
-		mw.hook( 'wikipage.content' ).add( schedule );
-		schedule( D );
 	}
 
 	function wkIsNs( ns ) {
@@ -167,6 +200,9 @@
 	WK.wkWaitFor = wkWaitFor;
 	WK.wkRootNode = wkRootNode;
 	WK.wkBindContentScan = wkBindContentScan;
+	WK.wkHasIn = wkHasIn;
+	WK.wkLoadOnce = wkLoadOnce;
+	WK.wkDetectFeatures = wkDetectFeatures;
 
 	WK.wkIsNs = wkIsNs;
 	WK.wkIsView = wkIsView;

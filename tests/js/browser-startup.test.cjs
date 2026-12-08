@@ -98,3 +98,13 @@ for ( const skin of [ 'vector', 'vector-2022', 'minerva' ] ) {
 		check( inserted );
 	} );
 }
+
+for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+	test( skin + ': the idle reader is still preloaded even on an empty page', async ( t ) => {
+		const { run, loads, close } = await environment( '', { skin } );
+		t.after( close );
+		run( 'modules/features/view.ns0.idle.js' );
+		assert.ok( loads.includes( 'ext.wikidebates.reading.ui.' + ( skin === 'minerva' ? 'minerva' : 'vector' ) ) );
+		assert.ok( !loads.includes( 'ext.wikidebates.common.wikitextParse' ) );
+	} );
+}
