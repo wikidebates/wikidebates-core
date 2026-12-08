@@ -235,7 +235,7 @@ final class GraphCycleAudit {
 		$finalCapture = GraphSqlCapture::inspect( $db );
 		$finalRuntime = GraphValidationContext::runtime();
 		$commit();
-		if ( $finalCapture['status'] !== 'metadata-match' ||
+		if ( time() >= $started + $maxSeconds || $finalCapture['status'] !== 'metadata-match' ||
 			$finalCapture['metadata_sha256'] !== $report['capture_sha256'] ||
 			$finalRuntime['runtime_sha256'] !== $report['runtime_sha256'] ||
 			!GraphReadReview::currentEpochMatches( $contract, $epoch, $until ) ) {

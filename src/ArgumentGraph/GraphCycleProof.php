@@ -160,8 +160,9 @@ final class GraphCycleProof {
 			return false;
 		}
 		$now = time();
-		return $approval['valid_until'] > $now && GraphChangeJournal::lockedBaseline(
+		$until = GraphChangeJournal::lockedBaseline(
 			$db, $approval['epoch'], $approval['reader_contract'], $now
-		) !== null;
+		);
+		return $approval['valid_until'] > $now && $until !== null && $until >= $approval['valid_until'];
 	}
 }

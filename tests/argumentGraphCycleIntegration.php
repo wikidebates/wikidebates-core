@@ -21,6 +21,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentCycleGuard;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -57,6 +58,17 @@ $save = static function ( Title $title, string $text ) use ( $services, $user, $
 	$flush();
 	return $revision;
 };
+// PageUpdater must retain the graph write fence in its real save transaction.
+$nativeSave = static function ( Title $title, string $text ) use ( $db, $services, $user, $flush ): bool {
+	$ok = $db->doAtomicSection( __METHOD__, static function () use ( $services, $user, $title, $text ): bool {
+		$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+		$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+		$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Disposable SQL cycle proof save' ) );
+		return $updater->wasSuccessful() && $updater->wasRevisionCreated();
+	} );
+	$flush();
+	return $ok;
+};
 $wrap = static fn ( string $body ): string => '<noinclude>Fixture</noinclude><includeonly>' . $body . '</includeonly>';
 $save( Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] ),
 	$wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' ) );
@@ -78,6 +90,7 @@ $leaf = Title::newFromText( 'WD integration leaf' );
 $alias = Title::newFromText( 'WD integration alias' );
 $missing = Title::newFromText( 'WD integration missing' );
 $incoming = Title::newFromText( 'WD integration incoming' );
+$wide = Title::newFromText( 'WD integration wide argument' );
 $blank = $argument();
 $ar = $save( $a, $blank );
 $save( $alias, '#REDIRECT [[' . $a->getText() . ']]' );
@@ -85,6 +98,12 @@ $br = $save( $b, $argument( $field( 'Objection', $alias ) ) );
 $cr = $save( $c, $argument( $field( 'Justification', $b ) ) );
 $lr = $save( $leaf, $blank );
 $ir = $save( $incoming, $argument( $field( 'Justification', $missing ) ) );
+$wideList = '';
+for ( $i = 0; $i < 251; $i++ ) {
+	$wideList .= '{{' . $config['types']['Justification']['template'] . '|page=WD integration wide missing ' . $i . '}}';
+}
+$wideText = $argument( '|' . $config['types']['Justification']['parameter'] . '=' . $wideList );
+$wr = $save( $wide, $wideText );
 $aid = $ar->getPageId();
 $bid = $br->getPageId();
 $cid = $cr->getPageId();
@@ -104,7 +123,7 @@ $owner->acquire();
 try {
 	$owner->configure();
 	$owner->install();
-	foreach ( [ $aid, $bid, $cid, $lid, $ir->getPageId() ] as $id ) {
+	foreach ( [ $aid, $bid, $cid, $lid, $ir->getPageId(), $wr->getPageId() ] as $id ) {
 		$source = GraphStore::preparePage( $id, false, true );
 		check( GraphStore::actionable( $source ), 'Fresh source available' );
 		$commit();
@@ -125,7 +144,21 @@ try {
 	same( 'ok', $validate( $a, $blank, $toLeaf ), 'Unrelated candidate agrees with live literal guard' );
 	$commit();
 
-	$contract = hash( 'sha256', 'disposable cycle integration fixture only' );
+	// Fixture-only configured reader approval; it is not sufficient for
+	// SQL writes and never leaves the disposable test process.
+	$readerReview = [
+		'language' => $language, 'campaign_id' => str_repeat( 'c', 32 ),
+		'database_sha256' => str_repeat( '1', 64 ), 'capture_sha256' => str_repeat( '2', 64 ),
+		'producer_runtime_sha256' => str_repeat( '3', 64 ), 'maintenance_runtime_sha256' => str_repeat( '4', 64 ),
+		'review_sha256' => str_repeat( '5', 64 ), 'web_deployment_sha256' => str_repeat( '6', 64 ),
+		'reader_review_sha256' => str_repeat( '7', 64 ), 'schema_sha256' => [
+			Journal::TABLE => str_repeat( '8', 64 ),
+			GraphStore::EDGES => str_repeat( '9', 64 ), GraphStore::PAGES => str_repeat( '0', 64 ),
+		],
+	];
+	$GLOBALS['wgWikidebatesNativeGraphReadReview'] = $readerReview;
+	$contract = GraphReadReview::configuredContract( $language );
+	check( $contract !== null, 'Fixture reader contract configured' );
 	$now = time();
 	same( 'unavailable', GraphTraversal::walk( $db, $aid, 'up', 1500, $contract, $now )['status'],
 		'Absent checkpoint does not yield an empty authoritative graph' );
@@ -163,6 +196,21 @@ try {
 		'epoch' => $epoch, 'valid_until' => $now + 600, 'audit_sha256' => str_repeat( 'a', 64 ),
 		'write_review_sha256' => str_repeat( 'b', 64 ),
 	];
+	$wideRedirect = '#REDIRECT [[' . $wide->getText() . ']]';
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $a, $blank, $wideRedirect, $config,
+		$liveProof, $sqlProof ), 'Wide redirect accepted by live fallback before writer review' );
+	check( count( $liveProof ) > 250 && !$sqlProof, 'Reader-only configuration retains the full literal proof' );
+	$commit();
+	$GLOBALS['wgWikidebatesNativeGraphCycleReview'] = $review;
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $a, $blank, $wideRedirect, $config,
+		$liveProof, $sqlProof ), 'Reviewed SQL path accepts the same wide redirect' );
+	check( count( $liveProof ) === 2 && $sqlProof, 'Wide redirect proof contains only the two live endpoint identities' );
+	same( false, ArgumentCycleGuard::stage( $a, $ar, '#REDIRECT [[' . $leaf->getText() . ']]', $config,
+		$liveProof, $sqlProof ), 'SQL proof cannot be staged for a different redirect destination' );
+	$commit();
+
 	$approval = GraphCycleProof::approval( $review, $contract, $language, $now );
 	check( $approval !== null, 'Explicit fixture-only cycle approval' );
 	same( null, GraphCycleProof::approval( false, $contract, $language, $now ),
@@ -187,9 +235,22 @@ try {
 	same( true, $lockProof( $negative ), 'Negative proof rechecked under the originating transaction fence' );
 	$commit();
 
+	$leafRedirect = '#REDIRECT [[' . $leaf->getText() . ']]';
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $a, $blank, $leafRedirect, $config,
+		$liveProof, $sqlProof ), 'Stage the prospective redirect before the conflicting edit' );
+	check( $sqlProof && ArgumentCycleGuard::stage( $a, $ar, $leafRedirect, $config, $liveProof, $sqlProof ),
+		'Exact SQL proof staged for native PageUpdater' );
+	$commit();
+
 	// A real edit makes the formerly safe leaf an ancestor. The stored
 	// edge has not been repaired yet. No negative SQL result may permit A->leaf.
 	$save( $leaf, $argument( $field( 'Justification', $a ) ) );
+	same( false, $nativeSave( $a, $leafRedirect ), 'Native PageUpdater refuses the now-cyclic staged redirect' );
+	$remaining = $services->getRevisionLookup()->getRevisionByTitle( $a, 0,
+		\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+	same( (int)$ar->getId(), (int)$remaining->getId(), 'Refused redirect did not replace the source' );
+	$commit();
 	same( false, $lockProof( $negative ), 'An intervening captured edit invalidates a staged SQL proof' );
 	$commit();
 	same( false, isset( GraphTraversal::walk( $db, $aid, 'up', 1500 )['distances'][$lid] ),
@@ -206,6 +267,27 @@ try {
 	$commit();
 	same( false, $lockProof( $negative ), 'Repair to another generation cannot revive an earlier SQL proof' );
 	$commit();
+
+	// Renew ONLY this disposable fixture's approval for the new epoch.
+	// An unrelated existing argument can now safely become a redirect.
+	$now = time();
+	$newEpoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $newEpoch, $contract, $now + 600, $now ), 'New fixture checkpoint' );
+	$commit();
+	$GLOBALS['wgWikidebatesNativeGraphCycleReview'] =
+		[ 'epoch' => $newEpoch, 'valid_until' => $now + 600 ] + $review;
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $c, $argument( $field( 'Justification', $b ) ),
+		$wideRedirect, $config, $liveProof, $sqlProof ), 'Safe conversion with a current SQL proof' );
+	check( $sqlProof && ArgumentCycleGuard::stage( $c, $cr, $wideRedirect, $config, $liveProof, $sqlProof ),
+		'Stage exact safe SQL redirect' );
+	$commit();
+	same( true, $nativeSave( $c, $wideRedirect ), 'Current SQL proof authorizes a real native redirect save' );
+	check( Journal::pending( $db, 1 ) !== [], 'The committed redirect itself dirties the graph' );
+	$commit();
+	$GLOBALS['wgWikidebatesNativeGraphCycleReview'] = false;
+	$GLOBALS['wgWikidebatesNativeGraphReadReview'] = false;
 
 	$owner->rollback();
 	same( false, GraphStore::available( $db ), 'Experimental index removed' );

@@ -298,7 +298,8 @@ final class ArgumentCycleGuard {
 					return 'changed';
 				}
 				$proof = $observed;
-				$sqlProof = $candidate;
+				// Bind the literal redirect name as well as its resolved endpoint.
+				$sqlProof = $candidate + [ 'shape' => $newShape ];
 				return 'ok';
 			}
 		}
@@ -360,6 +361,7 @@ final class ArgumentCycleGuard {
 			return false;
 		}
 		if ( $sqlProof && ( $shape['kind'] !== 'redirect' || !$previous ||
+			( $sqlProof['shape'] ?? null ) !== $shape ||
 			( $sqlProof['source'] ?? null ) !== [
 				'id' => (int)$previous->getPageId(), 'revision' => (int)$previous->getId(),
 			] || ( $observed['t:' . $title->getDBkey()] ?? null ) !== $sqlProof['source'] ||
@@ -403,7 +405,8 @@ final class ArgumentCycleGuard {
 			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
 		if ( $actual === null || $actual != $proof['shape'] || $base !== $proof['base'] ||
 			( $proof['sql'] && !GraphCycleProof::lockConfigured( $proof['sql'] ) ) ||
-			!self::observationsMatch( $proof['observed'], $lock ) ) {
+			!self::observationsMatch( $proof['observed'], $lock ) ||
+			( $proof['sql'] && $proof['sql']['approval']['valid_until'] <= time() ) ) {
 			$status->fatal( 'wikidebates-argument-relation-changed' );
 			$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
 			return false;
