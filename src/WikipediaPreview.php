@@ -149,15 +149,10 @@ final class WikipediaPreview {
 		$label = MessageCatalog::plainMessage( 'wikidebates-wikipedia-preview-source', $language );
 		$link = '<a class="external text" href="' . self::escape( $articleUrl ) . '">' .
 			self::escape( $source ) . '</a>';
-		$licenseLabel = self::escape( MessageCatalog::plainMessage( 'wikidebates-wikipedia-preview-license', $language ) );
-		// The visible source stays compact; retain the license and modification notice
-		// in an explicitly labelled, keyboard-accessible link.
-		$license = '<small><a class="wk-wikipedia-license" rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/"' .
-			' title="' . $licenseLabel . '" aria-label="' . $licenseLabel . '">ⓘ</a></small>';
 		// The source message is escaped before inserting the generated article link.
 		// Only the previously sanitized, versioned cache payload is rendered.
 		return '<div class="mw-parser-output"><div class="interwikiextract">' .
 			$preview['html'] . '</div><p>' . str_replace( '$1', $link, self::escape( $label ) ) .
-			' ' . $license . '</p></div>';
+			'</p></div>';
 	}
 }
