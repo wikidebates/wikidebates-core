@@ -53,7 +53,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -155,6 +155,27 @@ final class WDGraphHttpLab {
 						'Actual HTTP response satisfies reviewed Vector prewarm contract' );
 				}
 			}
+		}
+	}
+
+	/** External policies remain authoritative, including after the early HTTP veto. */
+	public function assertExternalVeto( string $title, string $flag, string $reason ): void {
+		$this->setFlag( $flag, true );
+		try {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$response = $this->request( $title, $skin,
+					[ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+				same( 'BYPASS; reason=' . $reason, $response['cache'], 'External cache veto retained: ' . $flag );
+				$this->transport( $response );
+			}
+		} finally { $this->setFlag( $flag, false ); }
+	}
+
+	public function assertCookieBypass( string $title ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'Cookie: wd_test_preference=personal' ] );
+			check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
+				'Cookie-bearing request cannot replay or publish anonymous HTML' );
 		}
 	}
 

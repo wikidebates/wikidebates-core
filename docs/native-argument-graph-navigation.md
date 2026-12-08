@@ -579,3 +579,11 @@ reviewed mode except during the exact Article's scoped eligibility check.
 This covers the ActionEntryPoint shortcut (before ordinary Article read
 authorization), history, outage and legacy rebuild. The HTTP fixture plants
 actual old native view/history files before attempting reviewed reads.
+
+ViewAction's early conditional-response hook runs before Article can open
+an HTML candidate. On the compatible, explicitly enabled reviewed path,
+it closes HTTP transport via forcePrivateCacheResponse without modifying
+ordinary local eligibility. Existing extension vetoes are never reset.
+The paired fixture checks a late external veto on a cold response and an
+early IsFileCacheable veto on an already-warm response, along with cookie
+bypass and successful admission after veto removal.

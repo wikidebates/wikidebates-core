@@ -52,9 +52,10 @@ final class GraphNavigationCache {
 		if ( !self::protectsTitle( $out->getTitle() ) ) {
 			return null;
 		}
-		if ( GraphHtmlCache::candidate( $out ) ) {
-			$out->forcePrivateCacheResponse();
-		} else {
+		// ViewAction::show() reaches this hook before Article::view()
+		// registers the reviewed HTML candidate. A transport-only veto
+		// must not disable later local admission on that earlier call.
+		if ( !GraphHtmlCache::preparePrivateTransport( $out ) ) {
 			$out->disableClientCache();
 			$out->lowerCdnMaxage( 0 );
 		}

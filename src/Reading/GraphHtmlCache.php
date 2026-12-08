@@ -49,6 +49,17 @@ final class GraphHtmlCache {
 			class_exists(FileHooks::class);
 	}
 
+	/**
+	 * ViewAction checks HTTP validators before Article::view starts a candidate.
+	 * Close that transport path without consuming the ordinary local-cache veto.
+	 * Never call enableClientCache(), even for an otherwise eligible request.
+	 */
+	public static function preparePrivateTransport(object $out): bool {
+		if (!self::supported($out)) { return false; }
+		$out->forcePrivateCacheResponse();
+		return true;
+	}
+
 	/** Track the actual ParserOutput added to the selected OutputPage. */
 	public static function observeOutput(object $out, object $output): void {
 		if (!self::candidate($out)) { return; }

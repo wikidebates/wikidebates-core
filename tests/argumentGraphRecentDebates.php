@@ -393,9 +393,13 @@ try {
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
 		$httpLab->seedLegacy( $b );
+		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
 		$httpLab->warm( $b, [ $alpha, $beta ] );
 		$httpLab->warm( $portalName, [ $alpha, $beta ] );
 		$httpLab->warm( $neutralName, [ 'Ordinary content independent of the graph' ] );
+		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
+		$httpLab->assertCookieBypass( $b );
+		$httpLab->assertHit( $b );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );

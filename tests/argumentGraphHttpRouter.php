@@ -64,7 +64,13 @@ function wdGraphHttpSettings( $settings ): void {
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
 				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
 			} ],
+			'IsFileCacheable' => [ static function ( $article ) use ( $state ) {
+				return is_file( $state . '/veto-eligibility' ) ? false : null;
+			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				if ( is_file( $state . '/veto-output' ) ) {
+					$out->disableClientCache();
+				}
 				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );
 			} ],
 		],
