@@ -1343,6 +1343,92 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 	} );
 }
 
+
+test( 'Vector pinned reading sidebar keeps its final argument reachable in both reading modes', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 1280, height: 460 } );
+	// Reproduce the pinned Vector fork's sticky wrapper, independent max-height,
+	// clipped column and bottom fade, including content above the TOC.
+	await page.addStyleTag( { content:
+		'body { display:grid; grid-template-columns: 220px minmax(0,1fr); } ' +
+		'.vector-column-start { margin-top:45px; contain:paint; } ' +
+		'#fixture-main-menu { height:70px; } #bodyContent { min-height:1600px; position:relative; } ' +
+		'.vector-sticky-pinned-container { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:hidden auto; box-sizing:border-box; } ' +
+		'.vector-sticky-pinned-container::after { content:""; display:block; position:sticky; bottom:0; height:16px; background:white; pointer-events:none; }'
+	} );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin',
+			'<aside class="vector-column-start"><div id="fixture-main-menu"></div><div class="vector-sticky-pinned-container">' +
+			'<nav id="mw-panel-toc">Native TOC</nav></div></aside>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Argument content</p><h2 id="Parent_debates">Parents</h2>';
+	} );
+	for ( const activity of [ false, true ] ) {
+		await page.setViewportSize( { width: 1280, height: 460 } );
+		await page.evaluate( activity => {
+			document.getElementById( 'fixture-main-menu' ).style.height = '70px';
+			const items = Array.from( { length: 35 }, ( _, i ) => ( {
+				id: String( i ), page: 'Argument ' + i,
+				title: 'Argument ' + i + ': a long title on several lines that must remain completely readable',
+				completed: true, completedLabel: 'Evaluated'
+			} ) );
+			if ( activity ) {
+				Wikidebates.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Debate', siblings: true, mount( content ) {
+					Wikidebates.wkReadingSetActivityHeading( items[0].title, 'pro', false );
+					Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments', items, '0', () => {} );
+					content.textContent = 'Argument content';
+				} } );
+			} else {
+				Wikidebates.WK_READING.state.siblingsByDepth = { 1: items };
+				Wikidebates.wkOpenReadingModeFromPageTitle( items[0].page, [
+					{ page: '', title: 'Debate' }, { page: items[0].page, title: items[0].title, type: 'pour' }
+				], { history: false } );
+			}
+		}, activity );
+		await page.waitForSelector( '.wk-reading-siblings__item:last-child' );
+		const checkEnd = async () => {
+			await settle();
+			await page.waitForFunction( () => {
+				const left = document.getElementById( 'wk-reading-left' );
+				return left && left.style.getPropertyValue( '--wk-reading-left-available-height' ) &&
+					left.getBoundingClientRect().bottom <= innerHeight;
+			} );
+			const metrics = await page.evaluate( () => {
+				const left = document.getElementById( 'wk-reading-left' ), pinned = left.parentElement;
+				left.scrollTop = left.scrollHeight;
+				const last = left.querySelector( '.wk-reading-siblings__item:last-child' );
+				const r = last.getBoundingClientRect(), l = left.getBoundingClientRect();
+				const hit = document.elementFromPoint( r.left + r.width / 2, r.bottom - 2 );
+				return {
+					count: left.querySelectorAll( '.wk-reading-siblings__item' ).length,
+					scrollable: left.scrollHeight > left.clientHeight,
+					atEnd: left.scrollTop + left.clientHeight >= left.scrollHeight - 1,
+					inside: r.top >= l.top && r.bottom <= Math.min( l.bottom, innerHeight ) + 1,
+					lastHit: !!hit && last.contains( hit ),
+					outerOverflow: getComputedStyle( pinned ).overflowY,
+					fade: getComputedStyle( pinned, '::after' ).display,
+					top: l.top
+				};
+			} );
+			assert.equal( metrics.count, 35 );
+			assert.ok( metrics.top >= 100, 'The fixture reserves real space above the reading sidebar' );
+			assert.ok( metrics.scrollable && metrics.atEnd && metrics.inside && metrics.lastHit, JSON.stringify( metrics ) );
+			assert.equal( metrics.outerOverflow, 'visible' );
+			assert.equal( metrics.fade, 'none' );
+		};
+		await checkEnd();
+		await page.setViewportSize( { width: 1280, height: 360 } );
+		await checkEnd();
+		// Moving the menu without resizing the viewport must update the bound.
+		await page.locator( '#fixture-main-menu' ).evaluate( el => { el.style.height = '105px'; } );
+		await checkEnd();
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode( { fromPop: true } ) );
+		assert.equal( await page.locator( '#wk-reading-left' ).count(), 0 );
+		const native = page.locator( '.vector-column-start .vector-sticky-pinned-container' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el ).overflowY ), 'auto' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el, '::after' ).display ), 'block' );
+	}
+} );
+
 test( 'Vector native fallback sidebar is bounded and keeps long argument titles inside the reading panel', async ( t ) => {
 	const { page, settle } = await fixture( t, 'vector-2022' );
 	await page.setViewportSize( { width: 390, height: 700 } );

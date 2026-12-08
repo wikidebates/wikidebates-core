@@ -30,14 +30,16 @@ test( 'Assessment uses ordinary list metrics and removes only its launcher gap',
 				'<div id="Argument_map" class="wk-arg-map--top"></div></main>' +
 				'<div id="wk-reading-mode"><div class="mw-parser-output wk-assessment-hosted">' +
 				'<p class="wk-assessment-banner wk-icon-selfeval">Progression</p><progress class="wk-assessment-progress"></progress>' +
+				'<div class="wk-assessment-evaluation"><h2 class="wk-assessment-evaluate">Évaluez cet argument</h2>' +
+				'<div class="wk-assessment-advice boite-info"><p>Conseils</p></div></div>' +
 				'<div class="wk-assessment-summary"><h3 class="wk-icon-argument">Arguments</h3>' +
 				'<ol id="results" class="wk-assessment-detail-list"><li class="wk-assessment-detail-row">' +
 				'<div class="wk-assessment-detail-text">Un argument détaillé</div><div class="wk-assessment-detail-points">' +
-				'<span class="wk-assessment-point-marks"><span class="wk-assessment-point-mark is-pro"></span></span> 1 point</div>' +
+				'<span class="wk-assessment-point-marks"><span class="wk-assessment-point-mark wk-icon-argument is-pro"></span></span> <span>1 point</span></div>' +
 				'</li></ol><ol id="native"><li><div>Un argument détaillé</div><div>1 point</div></li></ol></div></div></div>' );
 			// A site-style fixture, not a copy of the production Common.css or skin.
 			await page.addStyleTag( { content: 'body { font: 16px Arial; } .mw-heading { margin-block-end: 8px; } ' +
-				'.mw-heading > h2 { margin-block-end: 4px; } .boite-info, .mf-section-2 { margin-block-start: 12px; } ' +
+				'.mw-heading > h2, .mw-parser-output h2 { margin-block-end: 4px; } .boite-info, .mf-section-2 { margin-block-start: 12px; } ' +
 				'.mw-parser-output ol { margin: .4em 0 .4em 1.6em; padding: 0; } .mw-parser-output li { margin-block: .2em; } ' +
 				'.wk-icon-selfeval::before, .wk-icon-argument::before { content: ""; }' } );
 			for ( const file of [ 'launch.css', 'hosted.css' ] ) {
@@ -66,6 +68,10 @@ test( 'Assessment uses ordinary list metrics and removes only its launcher gap',
 				};
 				const heading = document.querySelector( '.wk-debate-assessment-heading' );
 				const box = document.querySelector( '.wk-debate-assessment-launch' );
+				const evaluation = document.querySelector( '.wk-assessment-evaluate' ).getBoundingClientRect();
+				const advice = document.querySelector( '.wk-assessment-advice' ).getBoundingClientRect();
+				const icon = document.querySelector( '.wk-assessment-point-mark' ).getBoundingClientRect();
+				const score = document.querySelector( '.wk-assessment-detail-points > span:last-child' ).getBoundingClientRect();
 				return {
 					gap: box.getBoundingClientRect().top - heading.getBoundingClientRect().bottom,
 					headingMargin: css( '.wk-debate-assessment-heading' ).marginBlockEnd,
@@ -74,7 +80,10 @@ test( 'Assessment uses ordinary list metrics and removes only its launcher gap',
 					progress: [ css( '.wk-assessment-progress' ).marginBlockStart, css( '.wk-assessment-progress' ).marginBlockEnd ],
 					banner: css( '.wk-assessment-banner', '::before' ).width,
 					headingIcon: css( '.wk-assessment-summary h3', '::before' ).width,
-					point: css( '.wk-assessment-point-mark' ).width,
+					point: [ icon.width, icon.height ],
+					pointPseudo: css( '.wk-assessment-point-mark', '::before' ).width,
+					pointAlignment: Math.abs( ( icon.top + icon.bottom - score.top - score.bottom ) / 2 ),
+					adviceGap: advice.top - evaluation.bottom,
 					results: listStyle( '#results' ), native: listStyle( '#native' ),
 					resultRow: rowStyle( '#results > li' ), nativeRow: rowStyle( '#native > li' ),
 					scoreWeight: css( '.wk-assessment-detail-points' ).fontWeight
@@ -87,7 +96,10 @@ test( 'Assessment uses ordinary list metrics and removes only its launcher gap',
 			assert.deepEqual( metrics.progress, [ '16px', '16px' ] );
 			assert.equal( metrics.banner, '20px' );
 			assert.equal( metrics.headingIcon, '19px' );
-			assert.equal( metrics.point, '20px' );
+			assert.deepEqual( metrics.point, [ 14, 14 ] );
+			assert.equal( metrics.pointPseudo, '14px' );
+			assert.ok( metrics.pointAlignment < .5 );
+			assert.equal( metrics.adviceGap, 0, skin + ': advice directly touches the evaluation heading' );
 			assert.deepEqual( metrics.results, metrics.native );
 			assert.deepEqual( metrics.resultRow, metrics.nativeRow );
 			assert.equal( metrics.scoreWeight, '400' );
