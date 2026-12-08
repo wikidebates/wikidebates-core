@@ -28,9 +28,15 @@ final class WDGraphHttpLab {
 		$address = stream_socket_get_name( $probe, false );
 		fclose( $probe );
 		$this->origin = 'http://' . $address;
+		$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
+			// Project namespace names are derived from these settings. A
+			// different site name silently addresses a nonexistent main page.
+			'sitename' => $config->get( 'Sitename' ),
+			'meta_namespace' => $config->get( 'MetaNamespace' ),
+			'meta_namespace_talk' => $config->get( 'MetaNamespaceTalk' ),
 			'origin' => $this->origin,
 		], JSON_THROW_ON_ERROR ) );
 		$this->process = proc_open( [ PHP_BINARY, '-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
@@ -53,7 +59,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -92,7 +98,8 @@ final class WDGraphHttpLab {
 			'header_names' => array_keys( $headers ),
 			'connection' => $headers['connection'] ?? [],
 			'cache_control' => $headers['cache-control'] ?? [],
-			'vary' => $headers['vary'] ?? [] ];
+			'vary' => $headers['vary'] ?? [],
+			'response_substitute' => $headers['x-response-substitute'] ?? [] ];
 		check( is_string( $body ) && $status === 200, 'Real HTTP page ' . $title . ': ' . $status .
 			' location=' . ( $headers['location'][0] ?? '-' ) );
 		check( !str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ),
@@ -167,6 +174,8 @@ final class WDGraphHttpLab {
 		same( 'MISS', $first['cache'], 'Cold reviewed ' . $skin . ' publishes ' . $title );
 		$this->content( $first, $required, $absent );
 		$this->transport( $first );
+		check( !isset( $first['headers']['x-response-substitute'] ) && !isset( $first['headers']['x-database-lagged'] ),
+			'Healthy baseline must not be a substituted or lagged response' );
 		$before = $this->renderCount();
 		$second = $this->request( $title, $skin );
 		same( 'HIT', $second['cache'], 'Warm reviewed ' . $skin . ' replays ' . $title );
@@ -190,6 +199,10 @@ final class WDGraphHttpLab {
 				$response = $this->request( $title, $skin,
 					[ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
 				same( 'BYPASS; reason=' . $reason, $response['cache'], 'External cache veto retained: ' . $flag );
+				if ( $flag === 'veto-messages' ) {
+					same( [ 'true' ], $response['headers']['x-response-substitute'] ?? [],
+						'MediaWiki marks a response without database messages as a substitute' );
+				}
 				$this->transport( $response );
 			}
 		} finally { $this->setFlag( $flag, false ); }

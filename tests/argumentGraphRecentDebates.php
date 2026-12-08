@@ -394,6 +394,7 @@ try {
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
+		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );
 		$httpLab->warmGroup( [
 			[ $b, [ $alpha, $beta ], [] ],
 			[ $portalName, [ $alpha, $beta ], [] ],

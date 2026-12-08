@@ -252,7 +252,8 @@ final class GraphHtmlCache {
 					if ($headers === null) {
 						// Only bounded policy identifiers can leave the renderer.
 						$reason = in_array($reason, ['html', 'nonce', 'cache-control', 'vary',
-							'csp-nonce', 'transport', 'content-type', 'header-set-cookie'], true)
+							'csp-nonce', 'transport', 'content-type', 'header-set-cookie',
+							'header-x-response-substitute', 'header-x-database-lagged'], true)
 							? $reason : 'response-header';
 						self::bypass($context, $reason);
 						return $html;

@@ -27,15 +27,19 @@ function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
-		'Sitename' => 'Disposable graph HTTP', 'LanguageCode' => $cfg['language'],
+		'Sitename' => $cfg['sitename'], 'LanguageCode' => $cfg['language'],
+		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
-		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_NONE, 'ParserCacheType' => CACHE_DB,
+		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
 		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
-		'CacheEpoch' => '20200101000000', 'UseDatabaseMessages' => false, 'JobRunRate' => 0,
+		'CacheEpoch' => '20200101000000', 'JobRunRate' => 0,
+		// MW intentionally marks responses as substitutes if database messages
+		// are disabled. The baseline must exercise normal cacheable rendering.
+		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
 		'ShowExceptionDetails' => true,
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
