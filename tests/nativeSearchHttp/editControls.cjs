@@ -168,13 +168,12 @@ async function verifyHeaderMenus( page, kind ) {
 			wikicode: overflow ? { href: overflow.href, icon: !!overflow.querySelector( '.minerva-icon--wikicode' ) } : null
 		};
 	}, mobile );
-	if ( kind === 'debate' && menu.hasMenu ) {
+	if ( kind === 'debate' ) {
+		assert.ok( menu.hasMenu, 'The fixture must exercise the real language menu: ' + JSON.stringify( menu ) );
 		assert.ok( menu.language && menu.language.menu && !menu.source, 'Expected language editor in native menu: ' + JSON.stringify( menu ) );
 		assert.equal( menu.language.count, 1 );
 		assert.ok( menu.language.title && menu.language.label );
 		assert.ok( routeTarget( menu.language.href ).endsWith( '/WD edit controls debate' ) );
-	} else if ( kind === 'debate' ) {
-		assert.ok( menu.source, 'Unavailable language menu retains original marker' );
 	}
 	if ( mobile ) {
 		assert.ok( menu.fullEdit && menu.fullEdit.form === '1', 'Expected native full-form pencil: ' + JSON.stringify( menu ) );

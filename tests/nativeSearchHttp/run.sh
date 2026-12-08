@@ -44,6 +44,7 @@ $wgMessageCacheType = CACHE_NONE;
 $wgParserCacheType = CACHE_NONE;
 $wgJobRunRate = 0;
 $wgUseFileCache = false;
+$wgInterwikiMagic = true;
 $wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
 if ( $wgDefaultSkin === 'minerva' ) {
 	wfLoadExtension( 'MobileFrontend' );
@@ -128,10 +129,44 @@ if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
 	test -f "$mw/extensions/PageFormsWikidebates/extension.json"
 	if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 ]]; then
 		save 'User:Admin' 'Disposable user page'
+		# Only in the isolated SQLite wiki. Install the two actual
+		# interwiki records so Vector builds its real language portlet.
+		printf '%s\n' '$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase(); foreach (["fr","en"] as $prefix) { $db->newInsertQueryBuilder()->insertInto("interwiki")->row(["iw_prefix"=>$prefix,"iw_url"=>"https://example.test/\$1","iw_api"=>"","iw_wikiid"=>"","iw_local"=>0,"iw_trans"=>0])->ignore()->caller(__METHOD__)->execute(); }' | php maintenance/run.php eval
 	fi
 	# Actual native renderer output, not manually reconstructed edit links.
 	for kind in debate argument; do
-		save "WD edit controls $kind" "$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
+		source="$(php -r '$cases = require $argv[1]; echo $cases[$argv[2]];' "$source_root/tests/renderCases.php" "complete $kind $lang")"
+		if [[ ${WD_NATIVE_HEADER_MENUS:-} == 1 && "$kind" == debate ]]; then
+			if [[ "$lang" == fr ]]; then other=en; else other=fr; fi
+			source="$source"
+	done
+fi
+php maintenance/run.php runJobs --maxjobs 1000
+php -d opcache.enable_cli=0 -S 127.0.0.1:8767 -t "$mw" > "$lab/http.log" 2>&1 &
+server_pid=$!
+ready=0
+for attempt in {1..60}; do
+	if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+	if curl --silent --fail --max-time 2 'http://127.0.0.1:8767/index.php?title=Zebralab_home' >/dev/null; then
+		ready=1
+		break
+	fi
+	sleep 0.25
+done
+browser_test="$source_root/tests/nativeSearchHttp/browser.cjs"
+if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+	browser_test="$source_root/tests/nativeSearchHttp/editControls.cjs"
+fi
+if [[ $ready != 1 ]] || ! node "$browser_test"; then
+	tail -n 100 "$lab/http.log" >&2
+	if [[ -f "$lab/exceptions.log" ]]; then
+		tail -n 100 "$lab/exceptions.log" >&2
+	fi
+	exit 1
+fi
+\n'"[[$other:Example]]"
+		fi
+		save "WD edit controls $kind" "$source"
 	done
 fi
 php maintenance/run.php runJobs --maxjobs 1000
