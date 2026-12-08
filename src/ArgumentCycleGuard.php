@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\EditPage\EditPage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -15,6 +16,11 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class ArgumentCycleGuard {
 	private const MAX_TITLES = 250;
 	private const MAX_EDGES = 1500;
+	// Redirecting an existing page can merge two large argument branches.
+	// Keep the ordinary-edit limits; allow a separate, bounded live proof
+	// for a redirect instead of trusting an uncertified SQL negative result.
+	private const MAX_REDIRECT_TITLES = 2000;
+	private const MAX_REDIRECT_EDGES = 12000;
 	private static array $pending = [];
 
 	private static function targets( string $text, array $config ): ?array {
@@ -67,6 +73,11 @@ final class ArgumentCycleGuard {
 		}
 		$targets = self::targets( $text, $config );
 		return $targets === null ? null : [ 'kind' => 'argument', 'targets' => $targets ];
+	}
+
+	/** Independent, read-only audit of the actual edit guard's lexical contract. */
+	public static function literalShapeForAudit( string $text, array $config ): ?array {
+		return self::shape( $text, $config );
 	}
 
 	/** A title can be encountered through several independent redirect chains. */
@@ -154,8 +165,11 @@ final class ArgumentCycleGuard {
 	 */
 	public static function validate(
 		IContextSource $context, Title $subject, ?string $before, string $after, array $config,
-		?array &$proof = null
+		?array &$proof = null, ?array &$sqlProof = null
 	): string {
+		if ( $sqlProof !== null ) {
+			$sqlProof = [];
+		}
 		if ( $subject->getNamespace() !== NS_MAIN || $after === $before ) {
 			return 'ok';
 		}
@@ -173,11 +187,15 @@ final class ArgumentCycleGuard {
 			return 'ok';
 		}
 
+		$isRedirect = $newShape['kind'] === 'redirect';
+		$maxTitles = $isRedirect ? self::MAX_REDIRECT_TITLES : self::MAX_TITLES;
+		$maxEdges = $isRedirect ? self::MAX_REDIRECT_EDGES : self::MAX_EDGES;
 		$resolved = [];
 		$observed = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $subject, $config, &$resolved, &$observed, &$edges ): array {
-			if ( ++$edges > self::MAX_EDGES ) {
+		$resolve = static function ( string $name ) use ( $context, $subject, $config, $isRedirect,
+			$maxTitles, $maxEdges, &$resolved, &$observed, &$edges ): array {
+			if ( ++$edges > $maxEdges ) {
 				return [ 'status' => 'budget' ];
 			}
 			$title = ArgumentCandidates::title( $name );
@@ -189,7 +207,7 @@ final class ArgumentCycleGuard {
 			}
 			$key = 't:' . $title->getDBkey();
 			if ( !isset( $resolved[$key] ) ) {
-				if ( count( $resolved ) >= self::MAX_TITLES ) {
+				if ( count( $resolved ) >= $maxTitles ) {
 					return [ 'status' => 'budget' ];
 				}
 				// Request the public trace contract: restricted revisions or
@@ -209,7 +227,21 @@ final class ArgumentCycleGuard {
 				if ( !self::observeResolution( $observed, $item, $trace ) ) {
 					return [ 'status' => 'changed' ];
 				}
+				// Count the complete read set, including intermediate redirect
+				// names and missing terminals, for the larger redirect budget.
+				if ( $isRedirect && count( $observed ) > $maxTitles ) {
+					return [ 'status' => 'budget' ];
+				}
 				$resolved[$key] = $item;
+				if ( $isRedirect && in_array( $item['status'], [ 'argument', 'nonargument', 'missing' ], true ) ) {
+					// The suffix of a successfully resolved public chain has the
+					// same terminal and cannot exceed the resolver's hop limit.
+					// Reuse it only after recording every revision in the proof.
+					foreach ( $trace as $step ) {
+						$resolved['t:' . $step['title']] ??= $item;
+					}
+					$resolved['t:' . $item['title']->getDBkey()] ??= $item;
+				}
 			}
 			return $resolved[$key];
 		};
@@ -250,6 +282,25 @@ final class ArgumentCycleGuard {
 			} elseif ( $item['status'] !== 'missing' &&
 				!( $newShape['kind'] === 'redirect' && $item['status'] === 'nonargument' ) ) {
 				return in_array( $item['status'], [ 'budget', 'changed' ], true ) ? $item['status'] : 'unverified';
+			}
+		}
+
+		// The resolved graph is sufficient only when the old source is an
+		// existing argument. An old alias or a missing name has no such SQL
+		// identity. Only callers that can carry the final write fence may
+		// accept a negative; all others keep the live traversal.
+		if ( $isRedirect && ( $oldShape['kind'] ?? null ) === 'argument' &&
+			count( $pending ) === 1 && $proof !== null && $sqlProof !== null ) {
+			$candidate = GraphCycleProof::tryNegative( $context, $subject, $before, $pending[0] );
+			if ( $candidate !== null ) {
+				if ( !self::observe( $observed, $subject->getDBkey(), $candidate['source'] ) ||
+					!self::observationsMatch( $observed ) ) {
+					return 'changed';
+				}
+				$proof = $observed;
+				// Bind the literal redirect name as well as its resolved endpoint.
+				$sqlProof = $candidate + [ 'shape' => $newShape ];
+				return 'ok';
 			}
 		}
 
@@ -296,7 +347,8 @@ final class ArgumentCycleGuard {
 	 * and relation set. It is request-local and consumed only once.
 	 */
 	public static function stage(
-		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed
+		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed,
+		array $sqlProof = []
 	): bool {
 		self::discard( $title );
 		$shape = self::shape( $text, $config );
@@ -308,20 +360,29 @@ final class ArgumentCycleGuard {
 		] : null ) ) {
 			return false;
 		}
+		if ( $sqlProof && ( $shape['kind'] !== 'redirect' || !$previous ||
+			( $sqlProof['shape'] ?? null ) !== $shape ||
+			( $sqlProof['source'] ?? null ) !== [
+				'id' => (int)$previous->getPageId(), 'revision' => (int)$previous->getId(),
+			] || ( $observed['t:' . $title->getDBkey()] ?? null ) !== $sqlProof['source'] ||
+			( $observed['t:' . ( $sqlProof['target_title'] ?? '' )] ?? null ) !== ( $sqlProof['target'] ?? null ) ) ) {
+			return false;
+		}
 		self::$pending[$title->getDBkey()] = [
 			'base' => (int)( $previous?->getId() ?? 0 ),
 			'config' => $config,
 			'shape' => $shape,
 			'observed' => $observed,
+			'sql' => $sqlProof,
 		];
 		return true;
 	}
 
 	/**
 	 * PageUpdater calls this on the actual post-PST revision immediately
-	 * before writing. Lock only the read set of a graph-changing edit, not
-	 * every argument in the wiki. Existing page locks are transaction-bound
-	 * and released by MediaWiki. Low-level writers without a staged proof
+	 * before writing. Literal proofs lock their read set; a separately
+	 * approved SQL proof additionally locks the clean journal boundary.
+	 * All locks are transaction-bound and released by MediaWiki. Low-level writers without a staged proof
 	 * retain their existing contract.
 	 */
 	public static function onMultiContentSave( $rendered, $user, $summary, $flags, $status ): bool {
@@ -343,7 +404,9 @@ final class ArgumentCycleGuard {
 		$lock = PHP_SAPI !== 'cli' ||
 			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
 		if ( $actual === null || $actual != $proof['shape'] || $base !== $proof['base'] ||
-			!self::observationsMatch( $proof['observed'], $lock ) ) {
+			( $proof['sql'] && !GraphCycleProof::lockConfigured( $proof['sql'] ) ) ||
+			!self::observationsMatch( $proof['observed'], $lock ) ||
+			( $proof['sql'] && $proof['sql']['approval']['valid_until'] <= time() ) ) {
 			$status->fatal( 'wikidebates-argument-relation-changed' );
 			$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
 			return false;
@@ -370,10 +433,10 @@ final class ArgumentCycleGuard {
 		if ( $revision && !$previous instanceof WikitextContent ) {
 			$result = 'unverified';
 		} else {
-			$proof = [];
-			$result = self::validate( $context, $title, $previous?->getText(), $text, $config, $proof );
+			$proof = $sqlProof = [];
+			$result = self::validate( $context, $title, $previous?->getText(), $text, $config, $proof, $sqlProof );
 			if ( $result === 'ok' ) {
-				if ( self::stage( $title, $revision, $text, $config, $proof ) ) {
+				if ( self::stage( $title, $revision, $text, $config, $proof, $sqlProof ) ) {
 					return true;
 				}
 				$result = 'changed';

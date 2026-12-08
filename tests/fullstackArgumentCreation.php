@@ -424,6 +424,28 @@ same( 'ok', $validateGraph( $graphA, $graphText( $largeGraph ),
 same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
 	'Large new graphs fail closed with a distinct budget result' );
 
+// A redirect has a separate live proof budget. The normal edit limit still
+// applies above. Check a real wide argument and a cycle beyond that limit.
+$graphWide = Title::newFromText( 'WD cycle guard wide redirect destination' );
+$graphWideSource = Title::newFromText( 'WD cycle guard wide redirect source' );
+$save( $graphWide, $graphText( $largeGraph ) );
+$save( $graphWideSource, $blankGraph );
+$flush();
+$wideRedirect = ( $language === 'fr' ? '#REDIRECTION' : '#REDIRECT' ) .
+	' [[' . $graphWide->getText() . ']]';
+$wideProof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphWideSource, $blankGraph, $wideRedirect, $config, $wideProof
+), 'Safe redirect with over 250 distinct titles is accepted' );
+check( count( $wideProof ) > 250, 'Wide redirect retains the full revision and missing-name witness' );
+$wideAlias = Title::newFromText( 'WD cycle guard wide redirect alias' );
+$save( $wideAlias, '#REDIRECT [[' . $graphWideSource->getText() . ']]' );
+$save( $graphWide, $graphText( $largeGraph . '{{' . $config['types'][$graphRole]['template'] .
+	'|page=' . $wideAlias->getText() . '}}' ) );
+$flush();
+same( 'cycle', $validateGraph( $graphWideSource, $blankGraph, $wideRedirect ),
+	'Redirect into a wide graph still rejects a cycle through an alias after the old budget' );
+
 // Check the actual primary-database observation contract, including the
 // existence of a formerly missing terminal and retargeted intermediate aliases.
 $matchObservations = new \ReflectionMethod(
