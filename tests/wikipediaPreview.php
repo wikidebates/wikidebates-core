@@ -61,7 +61,23 @@ check( str_contains( $alias, 'https://fr.wikipedia.org/wiki/Alias_%C3%A9t%C3%A9'
 $english = WikipediaPreview::render( 'en', $preview, 'English article' );
 check( str_contains( $english, '<p>Source: <a class="external text" href="https://en.wikipedia.org/wiki/English_article">Wikipedia</a>' ),
 	'English source language follows the target wiki' );
-check( str_contains( $html, 'CC BY-SA 4.0' ), 'Attribution includes license' );
+foreach ( [
+	[ $html, 'Source : Wikipédia', 'Extrait de Wikipédia abrégé et mis en forme — licence CC BY-SA 4.0' ],
+	[ $english, 'Source: Wikipedia', 'Abridged and formatted Wikipedia extract — CC BY-SA 4.0 license' ]
+] as [ $rendered, $sourceText, $licenseLabel ] ) {
+	$doc = new DOMDocument();
+	check( $doc->loadHTML( '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' .
+		$rendered . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING ), 'Preview parses' );
+	$xpath = new DOMXPath( $doc );
+	$links = $xpath->query( '//a[@rel="license"]' );
+	same( 1, $links->length, 'Exactly one license link' );
+	$license = $links->item( 0 );
+	same( 'https://creativecommons.org/licenses/by-sa/4.0/', $license->getAttribute( 'href' ), 'License link remains usable' );
+	same( $licenseLabel, $license->getAttribute( 'title' ), 'Localized license and modification notice' );
+	same( $licenseLabel, $license->getAttribute( 'aria-label' ), 'Accessible license information' );
+	same( 'ⓘ', $license->textContent, 'No long visible copyright message' );
+	same( $sourceText . ' ⓘ', $license->parentNode->parentNode->textContent, 'Compact visible source attribution' );
+}
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 0, 'title' => 'Missing', 'missing' => true ] ) ), 'Missing article' );
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 1, 'title' => 'Talk:Example' ] ) ), 'No nonarticle extract' );
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 0, 'title' => 'Empty', 'extract' => " \n " ] ) ), 'No empty extract' );
