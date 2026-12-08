@@ -21,6 +21,7 @@ const headerPlacement = process.env.WD_NATIVE_HEADER_PLACEMENT === '1';
 const headings = 'h2.section-modifiable';
 const mobileHeading = 'h2.section-modifiable.section-heading, .section-heading:has(h2.section-modifiable)';
 const editLink = '.wk-adddata-link a[href], a.wk-adddata-link[href]';
+let formEditAliases;
 
 function viewUrl( kind ) {
 	return origin + '/index.php?' + new URLSearchParams( {
@@ -60,6 +61,17 @@ async function logIn( context ) {
 			lgtoken: ( await token.json() ).query.tokens.logintoken, format: 'json' }
 	} );
 	assert.equal( ( await login.json() ).login.result, 'Success', 'Only use the disposable editor account' );
+	// Real PageForms canonicalizes the historical AddData alias to the
+	// local primary alias (e.g. AjouterDonnees in French). Verify the
+	// installed MediaWiki alias table, not a hardcoded English spelling.
+	if ( !formEditAliases ) {
+		const response = await context.request.get( origin + '/api.php', {
+			params: { action: 'query', meta: 'siteinfo', siprop: 'specialpagealiases', format: 'json' }
+		} );
+		const aliases = ( await response.json() ).query.specialpagealiases.find( row => row.realname === 'FormEdit' );
+		assert.ok( aliases, 'Real PageForms special page must be registered' );
+		formEditAliases = new Set( [ aliases.realname, ...aliases.aliases ].map( x => x.replaceAll( '_', ' ' ).toLowerCase() ) );
+	}
 }
 
 async function snapshot( page ) {
@@ -86,7 +98,8 @@ function verifyLinks( rows, kind ) {
 		assert.ok( link.title.trim(), 'Native HTML title required' );
 		assert.ok( link.label && link.label.trim(), 'Accessible name required for the icon-only editor' );
 		const target = routeTarget( link.href );
-		assert.ok( /(?:^|:)AddData\/[^/]+\//i.test( target ), target );
+		const match = target.match( /^[^:]+:([^/]+)\/[^/]+\// );
+		assert.ok( match && formEditAliases.has( match[ 1 ].toLowerCase() ), target );
 		assert.ok( target.endsWith( '/WD edit controls ' + kind ), target );
 		if ( mobile ) {
 			assert.ok( row.isMobileSection, 'MobileFormatter must actually run' );
