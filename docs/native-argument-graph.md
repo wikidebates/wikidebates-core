@@ -3052,3 +3052,71 @@ does not perform these extra schema observations. Before rolling back to
 code predating this protocol, explicitly restore the original descriptors
 and verify the old code/runtime and reader source; the old launcher cannot
 read a new intent. Do not infer safety from the absence of a seal alone.
+
+
+### Explicit deployment acceptance hold
+
+A coordinated release may need to prevent ordinary cron from reopening a
+selected review before HTTP acceptance has succeeded. Under the exclusive
+Farm lock, the deployment coordinator can atomically persist
+`deployment-review-hold.json` in the same private campaign directory as
+`review-handoff.json`. Its complete schema is
+`{"version":1,"id":"<32 lowercase hexadecimal characters>"}`.
+Use the existing private state writer (0700 directory, regular 0600 file),
+a fresh random ID and a durable release record. Never replace an unrelated
+hold or unlink it on timeout.
+
+With the hold present, positive `maintain-reviewed` calls without an
+explicit matching `--deployment-hold-id` return 75 before PHP graph
+maintenance or descriptor selection. This applies even when a pending
+forward or reverse handoff would otherwise be automatically recovered.
+A matching override requires the exclusive Farm deployment lock in
+production. Invalid, stale or mismatched hold IDs never authorize a pass.
+Malformed private state fails closed. Revocation with zero seconds remains
+available, including for a malformed hold.
+
+The coordinator must retain the hold across checkout and any interruption.
+It still needs the ordinary independent review descriptors, installation,
+runtime and SQL certificate checks; the hold is not a new approval.
+Before changing incompatible code, revoke the existing exact-owned seal.
+Use the normal reviewed stage/select/complete protocol with the recorded
+hold ID for positive maintenance. If HTTP acceptance fails, revoke the
+selected exact-owned seal and leave the hold in place. After successful
+HTTP checks and completed handoff, the coordinator may atomically archive
+its release receipt and remove the exact hold under the same exclusive
+lock. Ordinary cron then resumes without changing its command.
+
+The hold alone does not revoke a live certificate, run a deployment,
+or prove what PHP-FPM serves. It must not be used across a checkout that
+predates this hold protocol. An unrelated direct Git or PHP maintenance
+command is outside the cooperating orchestration. This primitive is
+opt-in; existing cron behavior is unchanged when no hold exists.
+
+
+### Maintenance compatibility profile v3 (anonymous hook identity)
+
+MediaWiki 1.43's human-readable closure descriptions contain process-local
+object IDs. The runtime observation now preserves all hook names and ordered
+handler descriptions, replacing an anonymous closure token only after matching
+it to the actual registered object in the same HookContainer. The object ID
+is never included in the replacement digest. Source file bytes and location,
+static/binding scope, safe by-value captured data and supported extra
+arguments are bound. The observation never executes callbacks or creates
+hook services for this purpose. The read-only adapter is explicitly scoped
+to MediaWiki 1.43's cold and normalized registration structures.
+
+Unsupported closure state (objects, references, mutable static locals,
+unreadable/ambiguous source, or an unknown registration) makes the runtime
+incomplete. The private CLI exposes the hook fingerprint profile and a
+sanitized unavailable count; it does not print private source or capture
+values. Defining files are conservatively bound in full, including imports
+and local helpers. This is diagnostic evidence, not proof of arbitrary
+runtime behavior or of PHP-FPM's loaded OPcache bytes.
+
+Existing v1/v2 approved digests cannot authorize v3. Prepare independent
+FR and EN target reviews and use the coordinated Farm release transition.
+If the old process-local IDs cannot reproduce the previous approval, use
+only the explicitly approved revocation-only predecessor bootstrap with
+the old exact-owned checkpoint revoked and the target installation and
+runtime verified. Never regenerate a review solely from an observation or
+restart the completed SQL migration to accommodate the new profile.

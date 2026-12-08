@@ -37,6 +37,7 @@
 		prependH1: null,
 		applyContentTypeClass: null,
 		setActivityHeading: null,
+		onFragmentReady: null,
 		getParseParams: null,
 		closeUi: null
 	};
@@ -58,6 +59,7 @@
 		UI.prependH1 = adapter.prependH1 || null;
 		UI.applyContentTypeClass = adapter.applyContentTypeClass || null;
 		UI.setActivityHeading = adapter.setActivityHeading || null;
+		UI.onFragmentReady = adapter.onFragmentReady || null;
 		UI.getParseParams = adapter.getParseParams || null;
 		UI.closeUi = adapter.closeUi || null;
 	}
@@ -1308,6 +1310,9 @@
 				requestAnimationFrame( function () {
 					if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
 					if ( ui.panel ) ui.panel.classList.remove( 'is-loading' );
+					// Only a successfully displayed, still-current argument may
+					// schedule speculative work; adapters must not delay the read.
+					if ( UI.onFragmentReady ) UI.onFragmentReady( ui, openSeq );
 				} );
 			} )
 			.catch( function ( err ) {

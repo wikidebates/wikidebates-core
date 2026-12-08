@@ -160,7 +160,10 @@ for attempt in {1..60}; do
 	sleep 0.25
 done
 browser_test="$source_root/tests/nativeSearchHttp/browser.cjs"
-if [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
+if [[ ${WD_LOADER_STORE_TEST:-} == 1 ]]; then
+	test "$skin" = vector-2022
+	browser_test="$source_root/tests/nativeSearchHttp/loaderStore.cjs"
+elif [[ ${WD_NATIVE_EDIT_CONTROLS:-} == 1 ]]; then
 	browser_test="$source_root/tests/nativeSearchHttp/editControls.cjs"
 fi
 if [[ $ready != 1 ]] || ! node "$browser_test"; then

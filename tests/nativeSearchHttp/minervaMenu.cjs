@@ -153,6 +153,8 @@ async function checkMinervaMenu( browser, origin, language ) {
 				await page.locator( '#pt-about > a' ).waitFor( { state: 'visible' } );
 				assert.deepEqual( await snapshot( page ), expected, 'Native menu stays identical after opening' );
 				assert.equal( await page.evaluate( () => typeof window.Wikidebates.wkApplyMinervaMenuPatches ), 'undefined' );
+				assert.equal( await page.evaluate( () => mw.loader.getState( 'ext.wikidebates.minerva.menuFallback' ) ),
+					'registered', 'Native Minerva never requests the legacy menu script' );
 			}
 			console.log( 'PASS actual Minerva native menu', language, JSON.stringify( c ) );
 		} finally {

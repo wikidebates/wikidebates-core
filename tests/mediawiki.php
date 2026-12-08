@@ -514,3 +514,52 @@ echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single
 
 
 require __DIR__ . '/staticTooltipMarkup.php';
+require __DIR__ . '/wikipediaPreviewCache.php';
+require __DIR__ . '/wikipediaPreviewHttp.php';
+require __DIR__ . '/interwikiExtractUsageAudit.php';
+
+// Real stored current revision inventory, including system messages.
+$savePortal( 'WD audit interwiki active', '<nowiki>{{#InterwikiExtract:Science}}</nowiki>' );
+$savePortal( 'MediaWiki:Wd-audit-interwiki', '<nowiki>{{Wikipedia link hover|Science}}</nowiki>' );
+$savePortal( 'WD audit interwiki ordinary', 'Ordinary content' );
+$savePortal( 'Template:See also Wikipedia', 'Legacy banner fixture' );
+$savePortal( 'WD audit old banner caller', '{{See also Wikipedia|Article|Label}}' );
+$savePortal( 'Template:Voir aussi Wikipédia', 'Legacy French banner fixture' );
+$savePortal( 'WD audit old French banner caller', '{{Voir aussi Wikipédia|Article|Label}}' );
+$savePortal( 'Template:See also on Wikipedia', 'Legacy alternate banner fixture' );
+$savePortal( 'WD audit alternate banner caller', '{{See also on Wikipedia|Article|Label}}' );
+$extractAuditEvents = [];
+$extractAuditSummary = \MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::scan(
+	$services->getConnectionProvider()->getPrimaryDatabase(), $services->getRevisionLookup(),
+	[], [], static function ( array $event ) use ( &$extractAuditEvents ): void {
+		$extractAuditEvents[] = $event;
+	}, 7 );
+check( $extractAuditSummary['full_current_scan'], 'Stable current-slot scan on disposable MediaWiki' );
+$extractAuditCandidates = array_column( array_filter( $extractAuditEvents,
+	static fn ( $event ) => $event['type'] === 'candidate' ), null, 'title' );
+check( isset( $extractAuditCandidates['WD audit interwiki active'], $extractAuditCandidates['MediaWiki:Wd-audit-interwiki'] ),
+	'Scan includes normal pages and interface messages' );
+check( !isset( $extractAuditCandidates['WD audit interwiki ordinary'] ), 'Ordinary page is not a candidate' );
+check( in_array( 'legacy_wikipedia_banner', $extractAuditCandidates['WD audit old banner caller']['signals'] ?? [], true ),
+	'Current source inventory detects the obsolete banner itself' );
+check( in_array( 'legacy_wikipedia_banner', $extractAuditCandidates['WD audit old French banner caller']['signals'] ?? [], true ),
+	'Current source inventory detects French banner references' );
+check( in_array( 'legacy_wikipedia_banner_variant', $extractAuditCandidates['WD audit alternate banner caller']['signals'] ?? [], true ),
+	'Longer obsolete template name is detected' );
+foreach ( [ 'See also Wikipedia', 'Voir aussi Wikipédia', 'See also on Wikipedia' ] as $oldBannerTitle ) {
+	$oldTitle = Title::makeTitle( NS_TEMPLATE, $oldBannerTitle )->getPrefixedText();
+	check( in_array( 'legacy_template_title', $extractAuditCandidates[$oldTitle]['signals'] ?? [], true ),
+		'Template title itself is detected even with an unrelated body' );
+}
+check( \MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::isLegacyTemplateTitle(
+	'Template:Voir_aussi_Wikipédia', 3200, [ 3200 ] ), 'Archive title is recognized' );
+check( !\MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::isLegacyTemplateTitle(
+	'Voir_aussi_sur_Wikipédia', 106, [ 3200 ] ), 'Active form itself is not a retired template' );
+$extractDependencies = [];
+\MediaWiki\Extension\Wikidebates\InterwikiExtractUsageAudit::templateDependencies(
+	$services->getConnectionProvider()->getPrimaryDatabase(), static function ( array $event ) use ( &$extractDependencies ): void {
+		$extractDependencies[ $event['title'] ] = $event;
+	} );
+check( isset( $extractDependencies['WD audit old banner caller'], $extractDependencies['WD audit old French banner caller'],
+	$extractDependencies['WD audit alternate banner caller'] ), 'Stored template links cover both languages and legacy variants' );
+echo "OK: real database current-slot and stored-template-link InterwikiExtracts retirement inventory\n";

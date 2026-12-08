@@ -766,6 +766,72 @@ test( 'a real mobile opening promotes its queued neighbor without waiting for an
 	assert.deepEqual( await f.page.evaluate( () => schedulerCalls.map( ( call ) => call.page ) ), [ 'Slow neighbor', 'Argument 2' ], 'obsolete queued work was never sent' );
 } );
 
+test( 'a trusted Minerva swipe loads its neighbor even while optional prefetch is deferred', async ( t ) => {
+	const { page, beginOpen, settle } = await fixture( t, 'minerva', true );
+	await page.evaluate( () => {
+		// Hold only the optional quiet-interval timer. The real Deferred,
+		// fragment renderer, preview and touch event processing remain active.
+		const set = window.setTimeout.bind( window );
+		const clear = window.clearTimeout.bind( window );
+		window.quietTimers = new Map();
+		let id = 0;
+		window.setTimeout = ( callback, delay, ...args ) => {
+			if ( delay !== 750 ) return set( callback, delay, ...args );
+			window.quietTimers.set( --id, () => callback( ...args ) );
+			return id;
+		};
+		window.clearTimeout = timer => timer < 0 ? window.quietTimers.delete( timer ) : clear( timer );
+		window.readCalls = [];
+		Wikidebates.wkGetApi().get = params => {
+			const reply = jQuery.Deferred();
+			window.readCalls.push( { page: params.page, reply } );
+			return reply.promise();
+		};
+		Wikidebates.WK_READING.state.siblingsByDepth[ 1 ] = [
+			{ page: 'Previous', title: 'Previous' },
+			{ page: 'Argument 1', title: 'Current' },
+			{ page: 'Next', title: 'Next' }
+		];
+	} );
+	await beginOpen( 'Current', 900 );
+	const requestedPages = () => page.evaluate( () => window.readCalls.map( call => call.page ) );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ] );
+	assert.equal( await page.evaluate( () => window.quietTimers.size ), 0, 'no prefetch timer during the foreground load' );
+	await page.evaluate( () => window.readCalls[ 0 ].reply.resolve( { wikidebatesreading: {
+		html: '<h2 id="Summary">Summary</h2><p id="current-body">Current fragment</p>'
+	} } ) );
+	await page.waitForFunction( () => document.querySelector( '#current-body' ) && window.quietTimers.size === 1 );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ], 'automatic neighbors are not sent at first display' );
+	await page.evaluate( () => {
+		window.trustedHorizontalMoves = 0;
+		document.getElementById( 'wk-reading-content' ).addEventListener( 'touchmove', event => {
+			if ( event.isTrusted ) window.trustedHorizontalMoves++;
+		} );
+	} );
+	await settle();
+	const session = await page.context().newCDPSession( page );
+	try {
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x: 195, y: 300 } ] } );
+		for ( const x of [ 165, 115, 75 ] ) {
+			await session.send( 'Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [ { x, y: 300 } ] } );
+		}
+		await page.waitForFunction( () => window.readCalls.some( call => call.page === 'Next' ) );
+		assert.ok( await page.evaluate( () => window.trustedHorizontalMoves > 0 ) );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'the explicit swipe requests its own neighbor immediately' );
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } );
+		await page.waitForFunction( () => Wikidebates.WK_READING.state._wkCurrentPage === 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'commit joins the in-flight swipe request' );
+		await page.evaluate( () => window.readCalls[ 1 ].reply.resolve( { wikidebatesreading: {
+			html: '<h2 id="Summary">Summary</h2><p id="next-body">Next fragment</p>'
+		} } ) );
+		await page.waitForSelector( '#wk-reading-content #next-body' );
+		assert.equal( await page.locator( '#wk-reading-content .wk-reading-full-title' ).textContent(), 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ] );
+	} finally {
+		await session.detach();
+	}
+} );
+
 test( 'mobile swipe previews preserve the displayed title of a quoted backslash page name', async ( t ) => {
 	const { page, touch, scroll, open, settle } = await gestureFixture( t );
 	const target = 'C:\\temp "Quoted"';
@@ -1147,6 +1213,98 @@ test( 'Vector hover uses the user language in its element-local cache and reject
 	await page.waitForFunction( () => document.querySelector( '#browser-hover .hover-wrapper' )?.textContent === 'French result' );
 	assert.equal( await page.evaluate( () => tooltipRequests.length ), 2, 'the shared parse cache already holds the French response' );
 } );
+
+// Exercise the actual reader navigation and the same heading renderer in hosted
+// activities. The synthetic site stylesheet deliberately defaults titles to pro;
+// only the reader's explicit side should win, regardless of theme or CSS order.
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': contextual reading heading icons match the argument side in both modes and themes', async ( t ) => {
+		const { page, settle } = await fixture( t, skin, false, true );
+		await page.addStyleTag( { content: `
+			:root {
+				--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-light");
+				--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-light");
+			}
+			@media (prefers-color-scheme: dark) {
+				:root {
+					--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-dark");
+					--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-dark");
+				}
+			}
+			.wk-icon-argument::before { content: ""; background-image: var(--wd-arg-icon-pro); }
+			#wk-reading-panel .wk-icon-argument::before { background-image: var(--wd-arg-icon-pro) !important; }
+			#wk-reading-panel.is-con .argument-list.pour .wk-icon-argument::before,
+			#wk-reading-panel.is-pro .argument-list.contre .wk-icon-argument::before {
+				background-image: var(--wd-arg-icon-con) !important;
+			}
+		` } );
+		const titles = page.locator( '.wk-reading-h1__title, .wk-reading-full-title' );
+		async function assertIcons( side, theme, hasFragment ) {
+			const icons = await titles.evaluateAll( nodes => nodes.map( node => ( {
+				side: node.classList.contains( 'is-con' ) ? 'con' : node.classList.contains( 'is-pro' ) ? 'pro' : null,
+				image: getComputedStyle( node, '::before' ).backgroundImage
+			} ) ) );
+			assert.equal( icons.length, skin === 'minerva' ? 2 : 1 );
+			for ( const icon of icons ) {
+				assert.equal( icon.side, side );
+				assert.ok( icon.image.includes( '#' + side + '-' + theme ), icon.image );
+			}
+			if ( hasFragment ) {
+				for ( const [ id, expected ] of [ [ 'justification', side ], [ 'objection', side === 'pro' ? 'con' : 'pro' ] ] ) {
+					const image = await page.locator( '#wk-reading-content #' + id ).evaluate( node => getComputedStyle( node, '::before' ).backgroundImage );
+					assert.ok( image.includes( '#' + expected + '-' + theme ), image );
+				}
+			}
+		}
+		async function current( title ) {
+			await page.waitForFunction( title => Wikidebates.WK_READING.state._wkCurrentPage === title &&
+				!document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) &&
+				document.querySelector( '.wk-reading-h1__title' )?.textContent === title, title );
+			await settle();
+		}
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await page.evaluate( () => {
+			window.argumentHTML = '<h2 id="Summary">Summary</h2>' +
+				'<ul class="argument-list pour"><li class="argument"><div id="justification" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Support">Support</a></div></li></ul>' +
+				'<ul class="argument-list contre"><li class="argument"><div id="objection" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Objection">Objection</a></div></li></ul>' +
+				'<h2 id="Parent_debates">Parents</h2>';
+			document.getElementById( 'bodyContent' ).innerHTML = '<h1 id="firstHeading">Debate</h1>' +
+				'<ul class="argument-list contre"><li class="argument level-1"><div id="root-con" class="argument-title"><a href="/w/index.php?title=Against">Against</a></div></li></ul>';
+			Wikidebates.wkOpenReadingModeFromTitleEl( document.getElementById( 'root-con' ) );
+		} );
+		await current( 'Against' );
+		// No assessment stylesheet has been loaded: ordinary reading must work independently.
+		await assertIcons( 'con', 'light', true );
+		await page.emulateMedia( { colorScheme: 'dark' } );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #justification' ) ) );
+		await current( 'Support' );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #objection' ) ) );
+		await current( 'Objection' );
+		await assertIcons( 'pro', 'dark', true );
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await assertIcons( 'pro', 'light', true );
+		await page.goBack();
+		await current( 'Support' );
+		await assertIcons( 'con', 'light', true );
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+		await page.waitForFunction( () => !document.getElementById( 'wk-reading-mode' ) &&
+			!Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		assert.equal( await page.evaluate( () => Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount() {} } ) ), true );
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await page.emulateMedia( { colorScheme: theme } );
+			for ( const side of [ 'con', 'pro', 'con' ] ) {
+				assert.equal( await page.evaluate( side => Wikidebates.wkReadingSetActivityHeading( 'Argument ' + side, side ), side ), true );
+				await assertIcons( side, theme, false );
+			}
+		}
+		assert.equal( await page.evaluate( () => Wikidebates.wkReadingSetActivityHeading( 'Summary' ) ), true );
+		assert.equal( await titles.evaluateAll( nodes => nodes.every( node =>
+			!node.classList.contains( 'wk-icon-argument' ) && !node.classList.contains( 'is-pro' ) && !node.classList.contains( 'is-con' ) ) ), true );
+	} );
+}
 
 // Regression: hosted assessment uses the exact ordinary mobile heading and viewport.
 test( 'hosted activity shares the full mobile title, fade, side and exit gestures', async ( t ) => {
