@@ -688,6 +688,8 @@ test( 'vertical edge gestures still reveal the parent and open the contents shee
 	await touch( 'touchmove', 195, 294 );
 	assert.equal( ( await touch( 'touchmove', 195, 220 ) ).sheet, true );
 	assert.equal( ( await touch( 'touchend' ) ).sheet, true );
+	assert.equal( await page.locator( '#wk-reading-left' ).evaluate( el => el.inert ), false );
+	assert.equal( await page.locator( '#wk-reading-left' ).getAttribute( 'aria-hidden' ), null );
 } );
 
 test( 'a fresh pull from the top still opens the parent argument', async ( t ) => {
@@ -1317,4 +1319,92 @@ test( 'Vector native fallback sidebar is bounded and keeps long argument titles 
 	assert.ok( metrics.scrollWidth <= metrics.width + 1 );
 	assert.ok( metrics.contentHeight > 200 );
 	assert.ok( metrics.itemHeight > 24 );
+} );
+
+test( 'Minerva assessment shares the ordinary breadcrumb and contents sheet, with accessible touch and keyboard navigation', async ( t ) => {
+	const { page, settle } = await fixture( t, 'minerva', false, true );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin', '<h1 id="firstHeading">Visible debate title</h1>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Text</p><h2 id="Parent_debates">Parents</h2>';
+		Wikidebates.wkOpenReadingModeFromPageTitle( 'A', [ { page: '', title: 'Visible debate title' }, { page: 'A', title: 'First argument', type: 'pour' } ], { history: false } );
+	} );
+	await page.waitForFunction( () => !document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) );
+	await page.locator( '#wk-reading-navbtn' ).click();
+	await settle();
+	const geometry = () => page.evaluate( () => {
+		const sheet = document.getElementById( 'wk-reading-left' ), stack = document.getElementById( 'wk-reading-stack' );
+		const button = document.getElementById( 'wk-reading-navbtn' );
+		const properties = [ 'backgroundColor', 'fontSize', 'paddingInlineStart', 'paddingBlockStart', 'borderTopLeftRadius', 'maxHeight', 'position' ];
+		return [ sheet, stack, button, ...stack.querySelectorAll( '.wk-reading__title' ) ].map( node => {
+			const style = getComputedStyle( node );
+			return properties.map( property => style[ property ] );
+		} );
+	} );
+	const ordinary = await geometry();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( () => {
+		const WK = Wikidebates;
+		WK.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Fallback debate', siblings: true, mount( content ) {
+			const probe = document.createElement( 'div' ); probe.style.height = '1800px'; probe.textContent = 'Content'; content.append( probe );
+			const items = [ { id: 'a', title: 'First argument' }, { id: 'b', title: 'Second argument' } ];
+			function select( id ) {
+				WK.wkReadingSetActivityHeading( items.find( a => a.id === id ).title, 'pro', true );
+				WK.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, id, select );
+			}
+			select( 'a' );
+		} } );
+	} );
+	const sheet = page.locator( '#wk-reading-left' ), nav = page.locator( '#wk-reading-navbtn' );
+	await nav.focus(); await page.keyboard.press( 'Enter' ); await settle();
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-root' ).innerText(), 'Visible debate title' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).innerText(), 'First argument' );
+	assert.deepEqual( await geometry(), ordinary, 'The same native sheet and breadcrumb styles are used' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '#wk-reading-stack button.is-root' ) ), true );
+	await page.keyboard.press( 'Tab' );
+	assert.equal( await page.evaluate( () => document.activeElement.textContent ), 'Second argument' );
+	await page.keyboard.press( 'Enter' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '.wk-reading-full-title' ).innerText(), 'Second argument' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).textContent(), 'Second argument' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '.wk-reading-full-title' ) ), true );
+	const historyState = await page.evaluate( () => JSON.stringify( history.state ) );
+	async function pull( end ) {
+		await page.evaluate( end => {
+			const content = document.getElementById( 'wk-reading-content' );
+			content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' || type === 'touchcancel' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 150 ); send( end, 150 );
+		}, end );
+		await settle();
+	}
+	await pull( 'touchcancel' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-overlay' ).evaluate( e => e.style.pointerEvents ), '' );
+	await pull( 'touchend' );
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	await page.keyboard.press( 'Escape' );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-mode' ).count(), 1 );
+	assert.equal( await page.evaluate( () => JSON.stringify( history.state ) ), historyState );
+	await page.evaluate( () => {
+		Wikidebates.wkReadingSetActivityHeading( 'Bilan', null, true );
+		Wikidebates.wkReadingSetActivitySiblings( null, '', [], null, null );
+	} );
+	assert.equal( await nav.isVisible(), false );
+	assert.equal( await sheet.isVisible(), false );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await page.locator( '#wk-reading-stack > *' ).count(), 0 );
+	await page.keyboard.press( 'Escape' );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
 } );

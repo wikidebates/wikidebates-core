@@ -97,11 +97,20 @@ for(const skin of ['vector-2022','minerva']){
         assert.match(panel().textContent,/Native Fictitious A/);
         assert.ok(panel().querySelector('.wk-assessment-banner.bandeau-en-tete.wk-icon-selfeval'));
         assert.ok(heading().matches('.wk-icon-argument.is-pro'));
-        if(skin==='minerva')assert.equal(D.getElementById('wk-reading-siblings'),null);
-        else{
-            assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
-            assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
-            assert.ok(D.querySelector('.wk-reading-siblings__list.is-pro'));
+        assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
+        assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
+        assert.ok(D.querySelector('.wk-reading-siblings__list.is-pro'));
+        if(skin==='minerva'){
+            const nav=D.getElementById('wk-reading-navbtn'),sheet=D.getElementById('wk-reading-left');
+            assert.equal(nav.hidden,false);assert.equal(sheet.inert,true);
+            nav.click();
+            assert.equal(nav.getAttribute('aria-expanded'),'true');
+            assert.equal(sheet.inert,false);
+            assert.equal(sheet.querySelector('#wk-reading-stack button.is-root').textContent,'Fictitious debate');
+            assert.equal(sheet.querySelector('#wk-reading-stack .is-current.is-pro').textContent,'Fixture A');
+            D.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+            assert.ok(panel());assert.equal(sheet.inert,true);
+            assert.equal(nav.getAttribute('aria-expanded'),'false');
         }
         if(skin==='minerva')assert.equal(panel().querySelector('.wk-reading-h1__title').getAttribute('aria-hidden'),'true');
         else assert.equal(heading().getAttribute('role'),'heading');
@@ -127,7 +136,7 @@ for(const skin of ['vector-2022','minerva']){
         }
         assert.equal(panel().querySelector('.wk-assessment-debate-title,.wk-assessment-argument-title'),null);
         assert.equal(panel().querySelector('.wk-assessment-hosted > div').firstElementChild.classList.contains('wk-assessment-banner'),true);
-        assert.ok(!panel().textContent.includes('Fictitious debate'));
+        assert.ok(!panel().querySelector('#wk-reading-content').textContent.includes('Fictitious debate'));
         assert.ok(!panel().textContent.includes('Private assessment'));
         assert.ok(panel().querySelector('.wde-assessment-actions').hidden);
         assert.ok(btn(player.previous).hidden);
@@ -190,11 +199,10 @@ for(const skin of ['vector-2022','minerva']){
         const nextHeading=heading();
         assert.equal(nextHeading.textContent,'Fixture B');
         assert.ok(nextHeading.matches('.wk-icon-argument.is-con:not(.is-pro)'));
-        if(skin!=='minerva'){
-            assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.con.toLowerCase()));
-            assert.equal(D.querySelector('.wk-reading-siblings__current').textContent,'Fixture B');
-            assert.ok(D.querySelector('.wk-reading-siblings__list.is-con:not(.is-pro)'));
-        }
+        assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.con.toLowerCase()));
+        assert.equal(D.querySelector('.wk-reading-siblings__current').textContent,'Fixture B');
+        assert.ok(D.querySelector('.wk-reading-siblings__list.is-con:not(.is-pro)'));
+        if(skin==='minerva')assert.equal(D.querySelector('#wk-reading-stack .is-current.is-con:not(.is-pro)').textContent,'Fixture B');
         assert.ok(panel().querySelector('.wk-reading-panel').matches('.is-con:not(.is-pro)'));
         assert.equal(D.activeElement,nextHeading);
         assert.equal(scroller.scrollTop,0);
@@ -227,7 +235,10 @@ for(const skin of ['vector-2022','minerva']){
             assert.ok(panel(),'The reading root is inside, as in ordinary reading');
             const outside=new window.MouseEvent('click',{bubbles:true,cancelable:true});
             assert.equal(opener.dispatchEvent(outside),false,'Outside click closes without activating the underlying button');
-        }else window.Wikidebates.wkCloseReadingMode();
+        }else{
+            D.getElementById('wk-reading-navbtn').click();
+            D.querySelector('#wk-reading-stack button.is-root').click();
+        }
         assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
@@ -249,7 +260,11 @@ for(const skin of ['vector-2022','minerva']){
         assert.ok(panel().querySelector('.wk-assessment-share'));
         const summaryTitle=heading();
         assert.equal(summaryTitle.textContent,player.summary);
-        if(skin!=='minerva')assert.equal(D.getElementById('wk-reading-left').hidden,true);
+        assert.equal(D.getElementById('wk-reading-left').hidden,true);
+        if(skin==='minerva'){
+            assert.equal(D.getElementById('wk-reading-navbtn').hidden,true);
+            assert.equal(D.querySelector('#wk-reading-stack').children.length,0);
+        }
         assert.equal(summaryTitle.classList.contains('wk-icon-argument'),false);
         assert.equal(panel().querySelectorAll('.wk-reading-h1__title').length,1);
         assert.equal(panel().querySelector('.wk-assessment-summary-title,.wk-assessment-debate-title'),null);
@@ -269,6 +284,10 @@ for(const skin of ['vector-2022','minerva']){
         btn('Fixture A').click();
         await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
         assert.equal(heading().textContent,'Fixture A');
+        if(skin==='minerva'){
+            assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
+            assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
+        }
         btn(player.results).click();
         assert.equal(heading().textContent,player.summary);
         btn('Fixture A').click();
@@ -286,14 +305,15 @@ for(const skin of ['vector-2022','minerva']){
     });
 }
 
-test('Vector pinned assessment list navigates the same camp, handles loading errors and cannot omit arguments',async t=>{
-    const markup='<div class="vector-column-start"><div class="vector-sticky-pinned-container"><nav id="mw-panel-toc"></nav></div></div>'+
+for(const skin of ['vector-2022','minerva']){
+test(skin+': assessment list navigates the same camp, handles loading errors and cannot omit arguments',async t=>{
+    const markup='<h1 id="firstHeading"><span class="mw-page-title-main">Displayed debate title</span></h1><div class="vector-column-start"><div class="vector-sticky-pinned-container"><nav id="mw-panel-toc"></nav></div></div>'+
         '<div id="bodyContent"><main id="root"><div class="mw-parser-output"><h2 class="wk-icon-selfeval">Testez-vous</h2>'+
         '<div class="boite-info navigation-not-searchable noprint"><div class="wk-assessment-start-placeholder"><span class="wk-btn__label">Start</span></div></div>'+
         '<div id="Argument_map" class="wk-arg-map--top"></div>'+
         ['pro','con'].map(side=>'<ul class="argument-list is-'+side+'">'+
             (side==='pro'?['A','B']:['C','D']).map((letter,i)=>'<li id="'+(side==='pro'?'Pro':'Con')+'_argument_'+(i+1)+'" class="argument level-1"><div class="argument-title"><a href="/wiki/Fixture_'+letter+'">Fixture '+letter+'</a></div></li>').join('')+'</ul>').join('')+'</div></main></div>';
-    const env=await environment(markup,{skin:'vector-2022',wgWikidebatesReadingFragments:true});
+    const env=await environment(markup,{skin,wgWikidebatesReadingFragments:true});
     t.after(env.close);
     const {window,$,run}=env,D=window.document;
     window.scrollTo=()=>{};
@@ -304,7 +324,7 @@ test('Vector pinned assessment list navigates the same camp, handles loading err
         else deferred.resolve({wikidebatesreading:{title:params.page,pageid:11,revid:21,source:'fragment-cache',html:'<h2 id="Summary">Native '+params.page+'</h2>'}});
         return deferred.promise();
     };};
-    run('modules/common/parse.js');run('modules/reading/core.js');run('modules/reading/ui.vector.js');run('modules/features/view.ns0.js');
+    run('modules/common/parse.js');run('modules/reading/core.js');run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');run('modules/features/view.ns0.js');
     const catalog=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));
     const player={};
     for(const [key,value] of Object.entries(catalog)){
@@ -321,10 +341,21 @@ test('Vector pinned assessment list navigates the same camp, handles loading err
     const btn=text=>Array.from(panel()?.querySelectorAll('button')||[]).find(b=>b.textContent===text);
     const heading=()=>D.querySelector('.wk-reading-h1__title')?.textContent;
     const sidebar=()=>D.getElementById('wk-reading-siblings');
-    const choose=text=>Array.from(sidebar().querySelectorAll('button')).find(b=>b.textContent===text);
+    const choose=text=>{
+        if(skin==='minerva'){
+            const nav=D.getElementById('wk-reading-navbtn');nav.click();
+            assert.equal(nav.getAttribute('aria-expanded'),'true');
+            assert.equal(D.getElementById('wk-reading-left').inert,false);
+        }
+        return Array.from(sidebar().querySelectorAll('button')).find(b=>b.textContent===text);
+    };
     const ready=async title=>waitFor(()=>heading()===title&&btn(player.unknown)&&!btn(player.unknown).disabled);
     await ready('Fixture A');
-    assert.equal(sidebar().parentElement.parentElement,D.querySelector('.vector-column-start .vector-sticky-pinned-container'));
+    if(skin==='minerva'){
+        assert.equal(sidebar().parentElement.parentElement,panel());
+        assert.equal(D.querySelector('#wk-reading-stack .is-root').textContent,'Displayed debate title');
+        assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
+    }else assert.equal(sidebar().parentElement.parentElement,D.querySelector('.vector-column-start .vector-sticky-pinned-container'));
     assert.equal(sidebar().querySelector('.wk-reading-siblings__label').textContent,'Arguments « pour »');
     assert.equal(sidebar().getAttribute('aria-label'),'Arguments « pour »');
     assert.deepEqual(Array.from(sidebar().querySelectorAll('.wk-reading-siblings__item'),n=>n.textContent),['Fixture A','Fixture B']);
@@ -335,6 +366,11 @@ test('Vector pinned assessment list navigates the same camp, handles loading err
     await waitFor(()=>panel().querySelector('.wk-reading-error'));
     assert.equal(heading(),'Fixture B');
     assert.equal(sidebar().querySelector('[aria-current]').textContent,'Fixture B');
+    if(skin==='minerva'){
+        assert.equal(D.getElementById('wk-reading-left').inert,true);
+        assert.equal(D.getElementById('wk-reading-navbtn').getAttribute('aria-expanded'),'false');
+        assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture B');
+    }
     const warning=panel().querySelector('.wk-reading-error');
     assert.ok(warning.matches('.cdx-message.cdx-message--block.cdx-message--warning[role="alert"]'));
     assert.ok(warning.querySelector('.cdx-message__icon[aria-hidden="true"]'));
@@ -370,7 +406,9 @@ test('Vector pinned assessment list navigates the same camp, handles loading err
     window.Wikidebates.wkCloseReadingMode();
     assert.equal(D.getElementById('wk-reading-left'),null);
     assert.equal(D.documentElement.classList.contains('wk-reading-left-in-vector'),false);
+    assert.equal(D.getElementById('wk-reading-navbtn'),null);
 });
+}
 
 test('hosted historical result uses the original strict thresholds, neutral ties and local detailed wording',async t=>{
     const env=await environment('<div id="host"></div>',{skin:'vector-2022'});
