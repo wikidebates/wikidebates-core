@@ -18,6 +18,7 @@ use ReflectionReference;
  */
 final class GraphHookFingerprint {
 	public const PROFILE = 'wikidebates-graph-hook-descriptions-v2';
+	private const NOOP = '*no-op*';
 
 	private static function isClosureDescription( string $description ): bool {
 		return str_starts_with( $description, '*closure#' );
@@ -126,7 +127,7 @@ final class GraphHookFingerprint {
 				}
 				$callback = $raw['callback'] ?? null;
 				$args = $raw['args'] ?? [];
-				if ( ( $raw['functionName'] ?? null ) === HookContainer::NOOP ) {
+				if ( ( $raw['functionName'] ?? null ) === self::NOOP ) {
 					if ( $args !== [] ) {
 						return null;
 					}
@@ -185,7 +186,8 @@ final class GraphHookFingerprint {
 		// There is no non-instantiating public raw-handler API in 1.43.
 		// Read the exact state used by getHandlerDescriptions(), and refuse
 		// a different MediaWiki series or an unexpected representation.
-		if ( !defined( 'MW_VERSION' ) || !preg_match( '/^1\.43(?:\.|$)/D', MW_VERSION ) ) {
+		if ( !defined( 'MW_VERSION' ) || !preg_match( '/^1\.43(?:\.|$)/D', MW_VERSION ) ||
+			HookContainer::NOOP !== self::NOOP ) {
 			return null;
 		}
 		try {
