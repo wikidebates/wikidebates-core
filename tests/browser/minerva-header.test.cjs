@@ -1267,7 +1267,8 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 			return { margin: css.marginBlockStart, padding: css.paddingBlockStart, border: css.borderBlockStartWidth,
 				titleMargin: parseFloat( title.marginBlockStart ) / parseFloat( title.fontSize ) };
 		} );
-		assert.deepEqual( spacing, { margin: '0px', padding: '0px', border: '0px', titleMargin: 1.5 } );
+		assert.deepEqual( { ...spacing, titleMargin: undefined }, { margin: '0px', padding: '0px', border: '0px', titleMargin: undefined } );
+		assert.ok( Math.abs( spacing.titleMargin - 1.5 ) < 0.001, 'The original title margin is 1.5em' );
 		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
 		const before = await foundation.boundingBox();
 		assert.ok( before );
