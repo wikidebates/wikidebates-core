@@ -226,6 +226,9 @@ class RecentDebateChanges {
 	private static function queryNativeRecentChanges( Title $title, int $limit, ?array &$diagnostic = null ): array|string {
 		$started = hrtime( true );
 		$unavailable = static function ( string $stage, string $reason = '' ) use ( &$diagnostic, $started ): string {
+			if ( $reason !== '' && !preg_match( '/^[a-z0-9-]{1,80}$/D', $reason ) ) {
+				$reason = 'unclassified';
+			}
 			if ( $diagnostic !== null ) {
 				$diagnostic = [ 'status' => 'unavailable', 'stage' => $stage,
 					'reason' => $reason, 'milliseconds' => round( ( hrtime( true ) - $started ) / 1e6, 2 ) ];

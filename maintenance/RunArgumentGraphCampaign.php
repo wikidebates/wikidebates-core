@@ -212,6 +212,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 				'runtime_sha256' => $runtime['runtime_sha256'],
 				'maintenance_compatibility_sha256' => $runtime['maintenance_compatibility_sha256'],
 				'runtime_parts' => $runtime['parts'],
+				'hook_fingerprint_profile' => $runtime['hook_fingerprint_profile'],
+				'unavailable_hook_descriptions' => $runtime['unavailable_hook_descriptions'],
 				'before_models_sha256' => $runtime['before_models_sha256'],
 				'before_parser_sha256' => $runtime['before_parser_sha256'],
 				'initialization_changed_parts' => $runtime['initialization_changed_parts'],

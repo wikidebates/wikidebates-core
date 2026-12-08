@@ -358,6 +358,42 @@ with tempfile.TemporaryDirectory() as temporary:
 		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
 		extra={"FAKE_REVIEWED_SECONDS":"0", "FAKE_DRIFT":"fr"})
 	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	# A hold is private operational state, not permission to issue a new
+	# review. Ordinary cron must never run PHP maintenance while held.
+	hold_path = directory / "deployment-review-hold.json"
+	hold_id = "1" * 32
+	hold_args = ("--deployment-hold-id", hold_id)
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	hold_path.write_text(json.dumps({"version": 1, "id": hold_id}))
+	hold_path.chmod(0o600)
+	hold_bytes = hold_path.read_bytes()
+	result = invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout
+	assert calls() == []
+	invoke(directory, *reviewed, "--deployment-hold-id", "2" * 32, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert hold_path.read_bytes() == hold_bytes
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	# Revocation remains possible even for a malformed hold; positive
+	# maintenance cannot bypass it by interpreting invalid state as absent.
+	hold_path.write_text("{}")
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain-reviewed", "--confirm", "revoke-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
+		extra={"FAKE_REVIEWED_SECONDS":"0"})
+	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	hold_path.unlink()
+	hold_path.symlink_to(directory / "missing-hold")
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	hold_path.unlink()
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	# A complete independent reader review may extend the descriptor;
 	# a single extra digest or malformed digest must fail before PHP.
 	for language in ("en", "fr"):
@@ -459,6 +495,17 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert json.loads(bad_path.read_text()) == previous
 	selected_intent = json.loads(intent_path.read_text())
 	assert selected_intent["selection"] == "forward"
+	# A selected forward intent is normally crash-recoverable by cron.
+	# During an explicit deployment hold, recovery instead waits for the
+	# coordinator. No descriptor replacement or PHP invocation by cron.
+	hold_path.write_bytes(hold_bytes)
+	hold_path.chmod(0o600)
+	bad_path.write_text(json.dumps(current))
+	result = invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared, ok=False)
+	assert result.returncode == 75 and calls() == []
+	assert json.loads(bad_path.read_text()) == current
+	assert json.loads(intent_path.read_text()) == selected_intent
+	hold_path.unlink()
 	# Simulate a process interrupted after selection was saved but before
 	# replacing the active descriptor: ordinary cron resumes the selection.
 	bad_path.write_text(json.dumps(current))

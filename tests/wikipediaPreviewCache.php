@@ -17,12 +17,12 @@ $wikiFetch = static function ( string $url ) use ( &$wikiCalls, &$wikiMode ) {
 	parse_str( parse_url( $url, PHP_URL_QUERY ), $query );
 	check( $query['exsentences'] === '3' && !isset( $query['explaintext'] ), 'Actual cache transport preserves archived query' );
 	if ( $wikiMode === 'failure' ) {
-		return false;
+		return [ 'body' => null, 'retry_after' => 0 ];
 	}
 	$page = [ 'ns' => 0, 'title' => $query['titles'] ];
 	$page += $wikiMode === 'missing' ? [ 'missing' => true ] :
 		[ 'extract' => '<p><b>Été</b> &amp; winter.<script>NO</script></p>' ];
-	return json_encode( [ 'query' => [ 'pages' => [ $page ] ] ], JSON_THROW_ON_ERROR );
+	return [ 'body' => json_encode( [ 'query' => [ 'pages' => [ $page ] ] ], JSON_THROW_ON_ERROR ), 'retry_after' => 0 ];
 };
 $first = $wikiCache->get( 'fr', 'C++_100%', $wikiFetch );
 same( '<p><b>Été</b> &amp; winter.</p>', $first['html'], 'Cache holds sanitized rich extract' );
@@ -68,7 +68,7 @@ $outer = $wikiCache->get( 'en', 'Concurrent cold key',
 		$busy = $wikiCache->get( 'en', 'Concurrent cold key',
 			static function () use ( &$overlapCalls ) {
 				$overlapCalls++;
-				return false;
+				return [ 'body' => null, 'retry_after' => 0 ];
 			} );
 		same( [ 'unavailable' => true ], $busy, 'Cold overlap uses the nonpersistent busy fallback' );
 		return $wikiFetch( $url );
@@ -78,3 +78,23 @@ same( 0, $overlapCalls, 'Only the cold-key owner reaches the transport' );
 same( $outer, $wikiCache->get( 'en', 'Concurrent cold key', $wikiFetch ), 'Busy fallback does not poison cache' );
 same( 8, $wikiCalls, 'Exactly one additional upstream fetch' );
 echo "OK: native Wikipedia real WAN cache, normalized keys, language isolation, deterministic TTLs, cold contention and i18n\n";
+
+
+// Shared host cooldown: no additional cold fetches on FR, EN remains independent.
+$pausedCalls = 0;
+$pauseFetch = static function () use ( &$pausedCalls ): array {
+	$pausedCalls++;
+	return [ 'body' => null, 'retry_after' => 75 ];
+};
+same( [ 'unavailable' => true ], $wikiCache->get( 'fr', 'Overloaded host', $pauseFetch ), 'Upstream overload is reported' );
+same( [ 'unavailable' => true ], $wikiCache->get( 'fr', 'Other cold article', $pauseFetch ), 'Different title respects host cooldown' );
+same( 1, $pausedCalls, 'No remote calls during the shared pause' );
+same( $first, $wikiCache->get( 'fr', 'C++ 100%', $wikiFetch ), 'Warm previews survive an upstream overload' );
+check( isset( $wikiCache->get( 'en', 'Independent host', $wikiFetch )['html'] ), 'English remains independently available' );
+$wikiTime += 74;
+same( [ 'unavailable' => true ], $wikiCache->get( 'fr', 'Other cold article', $pauseFetch ), 'Pause does not expire early' );
+same( 1, $pausedCalls, 'No premature retry' );
+$wikiTime += 2;
+check( isset( $wikiCache->get( 'fr', 'Other cold article', $wikiFetch )['html'] ), 'Cold article recovers immediately after pause' );
+check( isset( $wikiCache->get( 'fr', 'Overloaded host', $wikiFetch )['html'] ), 'Overload is not cached indefinitely per title' );
+echo "OK: per-host shared cooldown, Retry-After, unaffected warm cache and other language\n";

@@ -18,6 +18,9 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 	same( '3', $query['exsentences'], 'Exactly the archived template sentence limit' );
 	check( !isset( $query['exchars'] ), 'No competing character limit' );
 	same( '1', $query['redirects'], 'Resolve Wikipedia article redirects' );
+	same( '60', $query['smaxage'], 'Allow Wikimedia shared GET cache' );
+	same( '60', $query['maxage'], 'Bound upstream cache lifetime' );
+	same( 'content', $query['uselang'], 'Stable content-language request' );
 }
 
 $rejected = false;
@@ -58,7 +61,25 @@ check( str_contains( $alias, 'https://fr.wikipedia.org/wiki/Alias_%C3%A9t%C3%A9'
 $english = WikipediaPreview::render( 'en', $preview, 'English article' );
 check( str_contains( $english, '<p>Source: <a class="external text" href="https://en.wikipedia.org/wiki/English_article">Wikipedia</a>' ),
 	'English source language follows the target wiki' );
-check( str_contains( $html, 'CC BY-SA 4.0' ), 'Attribution includes license' );
+foreach ( [
+	[ $html, 'Source : Wikipédia', 'https://fr.wikipedia.org/wiki/%C3%89t%C3%A9_%26_hiver' ],
+	[ $english, 'Source: Wikipedia', 'https://en.wikipedia.org/wiki/English_article' ]
+] as [ $rendered, $sourceText, $articleUrl ] ) {
+	$doc = new DOMDocument();
+	check( $doc->loadHTML( '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' .
+		$rendered . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING ), 'Preview parses' );
+	$xpath = new DOMXPath( $doc );
+	$footer = $xpath->query( '//div[@class="mw-parser-output"]/p' );
+	same( 1, $footer->length, 'Exactly one source paragraph' );
+	same( $sourceText, $footer->item( 0 )->textContent, 'Only the original source text' );
+	$links = $xpath->query( '//a' );
+	same( 1, $links->length, 'Only the article link' );
+	same( $articleUrl, $links->item( 0 )->getAttribute( 'href' ), 'Source links to the requested article' );
+	check( !$links->item( 0 )->hasAttribute( 'title' ) && !$links->item( 0 )->hasAttribute( 'aria-label' ),
+		'No added tooltip or license label' );
+	check( !str_contains( $rendered, 'CC BY-SA' ) && !str_contains( $rendered, 'ⓘ' ) &&
+		!str_contains( $rendered, 'creativecommons.org' ), 'No extra license message, icon or link' );
+}
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 0, 'title' => 'Missing', 'missing' => true ] ) ), 'Missing article' );
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 1, 'title' => 'Talk:Example' ] ) ), 'No nonarticle extract' );
 same( [], WikipediaPreview::decodeResponse( $body( [ 'ns' => 0, 'title' => 'Empty', 'extract' => " \n " ] ) ), 'No empty extract' );
