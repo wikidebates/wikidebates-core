@@ -799,6 +799,10 @@ class ArgumentRenderer {
 	}
 
 	protected function renderInitializationBlock($args = null, $pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
+		if ($cache?->navigationUnavailable && $this->context instanceof MediaWikiContext) {
+			return '<div class="warningbox navigation-not-searchable wk-graph-navigation-unavailable">' .
+				htmlspecialchars($this->context->parentNavigationUnavailableMessage(), ENT_QUOTES) . '</div>';
+		}
 		if (!empty($cache->breadcrumbDebates) || !empty($cache->justificationParents) || !empty($cache->objectionParents)) {
 			return '';
 		}
@@ -900,6 +904,14 @@ class ArgumentRenderer {
 				}
 				return;
 			}
+		}
+		if (!$this->hasSMW() && $this->context instanceof MediaWikiContext &&
+			$this->context->reviewedNavigationRequired()) {
+			// A refused or unsupported read is not proof of orphanhood.
+			$cache->navigationUnavailable = true;
+			$cache->breadcrumbChains = [];
+			$cache->breadcrumbDebates = [];
+			return;
 		}
 		$this->ensureLegacyBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
 	}

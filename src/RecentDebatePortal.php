@@ -6,6 +6,8 @@ use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
@@ -142,8 +144,13 @@ final class RecentDebatePortal {
 				throw new \InvalidArgumentException( 'Invalid recent debate portal parameters' );
 			}
 			$ids = isset( $params['ids'] ) ? self::expansionIds( $mode, $params['ids'] ) : null;
+			$reviewed = $mode !== 'created' && GraphReadReview::enabled();
+			if ( $reviewed ) {
+				$parser->getOutput()->updateCacheExpiry( 0 );
+				$frame->setVolatile();
+			}
 			if ( !$parser->incrementExpensiveFunctionCount() ||
-				( $ids === null && $mode !== 'created' && !NativeSemanticApi::available() ) ) {
+				( $ids === null && $mode !== 'created' && !$reviewed && !NativeSemanticApi::available() ) ) {
 				throw new \RuntimeException( 'Recent debate portal unavailable' );
 			}
 			$names = self::names( $lang->getCode() );
@@ -156,8 +163,9 @@ final class RecentDebatePortal {
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
-					self::changed( $services, $names, $mode, $lang,
-						self::context( $parser, $services, $names ), $limit );
+					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit ) :
+						self::changed( $services, $names, $mode, $lang,
+							self::context( $parser, $services, $names ), $limit ) );
 			}
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
@@ -332,6 +340,39 @@ final class RecentDebatePortal {
 			$sources[$row->source_title][] = (string)$row->parent_title;
 		}
 		return $sources;
+	}
+
+	/** All requested ranked identities must still be public and current. */
+	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
+		\Language $lang, int $limit ): array {
+		$language = $lang->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( $contract === null ) {
+			throw new \RuntimeException( 'Reviewed graph reader unavailable' );
+		}
+		$result = self::observeGraphRankings( $services, $language, $contract );
+		if ( $result['status'] !== 'candidate' ) {
+			throw new \RuntimeException( 'Reviewed graph ranking unavailable' );
+		}
+		$keys = array_slice( $result[$mode], 0, $limit );
+		$db = $services->getDBLoadBalancer()->getConnection(
+			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			throw new \RuntimeException( 'Fresh ranking materialization required' );
+		}
+		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db );
+		$rows = [];
+		foreach ( $keys as $key ) {
+			if ( !isset( $public[$key] ) ) {
+				throw new \RuntimeException( 'Incomplete reviewed graph ranking' );
+			}
+			$rows[] = $public[$key];
+		}
+		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
+			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
+		}
+		return $rows;
 	}
 
 	private static function changed( MediaWikiServices $services, array $names, string $mode, \Language $lang,
