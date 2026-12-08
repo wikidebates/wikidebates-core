@@ -214,7 +214,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 				'before_parser_sha256' => $runtime['before_parser_sha256'],
 				'initialization_changed_parts' => $runtime['initialization_changed_parts'],
 				'parser_initialization_changed_parts' => $runtime['parser_initialization_changed_parts'],
-			] );
+			] + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) );
 			return;
 		}
 		$this->installation->acquire();

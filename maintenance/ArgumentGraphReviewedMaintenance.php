@@ -83,6 +83,23 @@ final class ArgumentGraphReviewedMaintenance {
 		}
 	}
 
+	/** Observe a configured shared review without exporting the file or path. */
+	public static function configuredReviewObservation( string $language ): array {
+		$source = defined( 'WD_GRAPH_READ_REVIEW_SOURCE_SHA256' ) ?
+			constant( 'WD_GRAPH_READ_REVIEW_SOURCE_SHA256' ) : null;
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( $contract === null || !is_string( $source ) || !preg_match( '/^[0-9a-f]{64}$/D', $source ) ) {
+			return [ 'configured_review_source_sha256' => null, 'configured_review_descriptor_sha256' => null ];
+		}
+		$review = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig()->get( GraphReadReview::CONFIG );
+		ksort( $review, SORT_STRING );
+		ksort( $review['schema_sha256'], SORT_STRING );
+		return [
+			'configured_review_source_sha256' => $source,
+			'configured_review_descriptor_sha256' => hash( 'sha256', json_encode( $review, JSON_THROW_ON_ERROR ) ),
+		];
+	}
+
 	public static function assertRuntime( array $review, array $runtime, string $language ): void {
 		$compatible = array_key_exists( 'maintenance_compatibility_sha256', $review );
 		$observed = $compatible ? 'maintenance_compatibility_sha256' : 'runtime_sha256';

@@ -153,7 +153,8 @@ def pending_handoff(state_dir):
 	if not path.exists() and not path.is_symlink():
 		return None
 	data = load(path)
-	if not isinstance(data, dict) or set(data) != {"version", "wikis"} or type(data["version"]) is not int or \
+	if not isinstance(data, dict) or set(data) not in ({"version", "wikis"}, {"version", "wikis", "selection"}) or \
+		data.get("selection", "forward") not in ("forward", "reverse") or type(data["version"]) is not int or \
 		data["version"] != 1 or not isinstance(data["wikis"], dict) or not data["wikis"] or \
 		set(data["wikis"]) - {"fr", "en"} or any(
 			not isinstance(entry, dict) or set(entry) != {"active_path", "old", "new"} or
@@ -224,6 +225,48 @@ def recover_handoff(state_dir, reviews, plan, data):
 	return previous, directions
 
 
+def shared_review_matches(path, review, observation):
+	# Descriptor keys and values are validated ASCII digests, language and
+	# schema names. This canonical JSON matches the PHP observation.
+	digest = hashlib.sha256(json.dumps(review, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+	return ("web_deployment_sha256" in review and
+		observation.get("configured_review_source_sha256") == hashlib.sha256(os.fsencode(str(path))).hexdigest() and
+		observation.get("configured_review_descriptor_sha256") == digest)
+
+
+def select_handoff(state_dir, reviews, intent, observations, direction, explicit):
+	"""Replace only recorded active files, after both target runtimes match."""
+	key = "new" if direction == "forward" else "old"
+	selected = dict(reviews)
+	for language, entry in intent["wikis"].items():
+		path, active = reviews[language]
+		if str(path) != entry["active_path"] or active not in (entry["old"], entry["new"]):
+			raise RuntimeError("Active review is outside the pending handoff for " + language)
+		selected[language] = (path, entry[key])
+	for language, (path, target) in selected.items():
+		if not reviewed_runtime_matches(target, observations[language]):
+			if explicit:
+				raise RuntimeError("Selected review does not match deployed runtime for " + language)
+			return None
+		if language in intent["wikis"] and not shared_review_matches(path, reviews[language][1], observations[language]):
+			if explicit:
+				raise RuntimeError("Shared LocalSettings review source differs for " + language)
+			return None
+	# Commit selection before either file changes. A crash leaves the exact
+	# authorized direction for cron to resume, never an inferred new review.
+	if intent.get("selection") != direction:
+		intent["selection"] = direction
+		save(state_dir / HANDOFF_FILE, intent)
+	for language in ("en", "fr"):
+		path, active = reviews[language]
+		target = selected[language][1]
+		if load(path) != active:
+			raise RuntimeError("Active review changed during handoff")
+		if active != target:
+			save(path, target)
+	return selected
+
+
 def reviewed_runtime_matches(review, observation):
 	# V1 descriptors keep exact runtime matching. V2 requires the observed
 	# compatibility digest even when the exact original digest still matches.
@@ -250,6 +293,7 @@ def main():
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--stage-review-handoff", action="store_true")
 	parser.add_argument("--complete-review-handoff", action="store_true")
+	parser.add_argument("--select-review-handoff", choices=("forward", "reverse"))
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
 	parser.add_argument("--renew-before", type=int)
@@ -269,10 +313,11 @@ def main():
 	handoff = args.fr_previous_review is not None or args.en_previous_review is not None
 	staging = args.stage_review_handoff
 	completing = args.complete_review_handoff
+	selecting = args.select_review_handoff is not None
 	next_reviews = args.fr_next_review is not None or args.en_next_review is not None
-	if staging != next_reviews or (staging and completing) or ((staging or completing) and handoff):
-		parser.error("Stage, complete and explicit predecessor operations are separate")
-	if (handoff or staging or completing) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
+	if staging != next_reviews or sum((staging, completing, selecting, handoff)) > 1:
+		parser.error("Stage, select, complete and explicit predecessor operations are separate")
+	if (handoff or staging or completing or selecting) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
 		parser.error("Review handoff requires positive reviewed maintenance")
 	if args.mode in ("run", "migrate", "reconcile", "maintain", "rollback") and args.confirm != {
 		"run": "install-experiment", "migrate": "migrate-experiment",
@@ -283,6 +328,7 @@ def main():
 		if args.reviewed_checkpoint_seconds is None or not 0 <= args.reviewed_checkpoint_seconds <= 3600 or \
 			not args.fr_review or not args.en_review or args.confirm != (
 				"stage-reviewed-graph-handoff" if staging else "complete-reviewed-graph-handoff" if completing else
+				"select-reviewed-graph-handoff" if selecting else
 				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else "maintain-reviewed-graph") or \
 			(args.reviewed_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 				for name in ("repair_rounds", "renew_limit", "renew_before"))):
@@ -332,7 +378,7 @@ def main():
 	pending_path = args.directory.expanduser().absolute() / HANDOFF_FILE
 	pending = pending_path.exists() or pending_path.is_symlink()
 	deployment_fds = reviewed_deployment_lock(mw, root, args.mode,
-		exclusive=handoff or staging or completing or pending)
+		exclusive=handoff or staging or completing or selecting or pending)
 	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
 		check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
@@ -391,6 +437,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				if previous_reviews:
 					raise RuntimeError("Do not mix explicit predecessors with a pending review handoff")
 				previous_reviews, directions = recover_handoff(state_dir, reviews, plan, intent)
+			elif args.select_review_handoff:
+				raise RuntimeError("No pending review handoff to select")
 			elif args.complete_review_handoff:
 				# A crash after archiving and unlinking the intent must not
 				# require reconstructing or restaging it. No pending state
@@ -402,14 +450,15 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				if path == new_path:
 					raise RuntimeError("Predecessor and active review paths must differ")
 				validate_handoff_pair(old, new, language)
-			if args.complete_review_handoff and len(set(directions.values())) != 1:
-				raise RuntimeError("Cannot complete a handoff with mixed active directions")
+			if args.complete_review_handoff and (len(set(directions.values())) != 1 or
+				(intent.get("selection") is not None and set(directions.values()) != {intent["selection"]})):
+				raise RuntimeError("Cannot complete a handoff before all active reviews match the selected direction")
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
 
-	def invoke(language, mode, expected=None):
+	def invoke(language, mode, expected=None, phase=""):
 		settings = config[language]
 		env = os.environ.copy()
 		env.update(MW_INSTALL_PATH=str(mw), WD_GRAPH_BASE_SETTINGS=settings["base"],
@@ -447,7 +496,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
 		elif mode == "maintain-reviewed":
-			command.extend(["--confirm", "maintain-reviewed-graph" if args.complete_review_handoff else args.confirm,
+			command.extend(["--confirm", "maintain-reviewed-graph" if (args.complete_review_handoff or args.select_review_handoff) else args.confirm,
 				"--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
@@ -472,8 +521,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None
 		print("=== " + language + " / " + mode + " ===", flush=True)
-		with (reports / (language + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
-			(reports / (language + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
+		with (reports / (language + "-" + mode + phase + ".log")).open("x", encoding="utf-8") as raw, \
+			(reports / (language + "-" + mode + phase + ".jsonl")).open("x", encoding="utf-8") as structured:
 			# Preserve both locks across exec if the launcher is interrupted.
 			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
 				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, pass_fds=inherited_fds)
@@ -509,9 +558,11 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		preflight_mode = "status" if args.mode == "rollback" or (
 			args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds == 0) else "preflight"
 		databases = {}
+		observations = {}
 		runtime_mismatches = set()
 		for language in languages:
 			result = invoke(language, preflight_mode)
+			observations[language] = result
 			databases[language] = result["database_sha256"]
 			summary["wikis"][language] = {"preflight": True}
 			if preflight_mode == "preflight" and result.get("ready") is not True:
@@ -535,6 +586,31 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		if plan["databases"] is None:
 			plan["databases"] = databases
 			save(plan_path, plan)
+		selection = args.select_review_handoff or (intent.get("selection") if intent else None)
+		if (selection is not None and args.mode == "maintain-reviewed" and
+			args.reviewed_checkpoint_seconds > 0 and not args.stage_review_handoff and not args.complete_review_handoff):
+			selected = select_handoff(state_dir, reviews, intent, observations, selection,
+				explicit=args.select_review_handoff is not None)
+			if selected is not None:
+				changed = selected != reviews
+				reviews = selected
+				previous_reviews, directions = recover_handoff(state_dir, reviews, plan, intent)
+				if changed:
+					# Verify newly loaded configuration in fresh PHP processes
+					# before either SQL certificate can be published.
+					for language in languages:
+						result = invoke(language, "preflight", phase="-selected")
+						path, review = reviews[language]
+						if (result.get("ready") is not True or result.get("database_sha256") != databases[language] or
+							not reviewed_runtime_matches(review, result) or
+							(language in intent["wikis"] and not shared_review_matches(path, review, result))):
+							raise RuntimeError("Selected review verification failed for " + language)
+				for language in runtime_mismatches:
+					summary["wikis"][language].pop("maintenance_status", None)
+				runtime_mismatches.clear()
+				summary["handoff_selection"] = selection
+			else:
+				summary["handoff_selection"] = "deferred"
 		blocked = bool(runtime_mismatches)
 		if args.stage_review_handoff:
 			if blocked:

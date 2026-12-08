@@ -12,7 +12,7 @@ import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
 FAKE = """#!{python}
-import json, os, sys
+import hashlib, json, os, sys
 from pathlib import Path
 if sys.argv[1] == '-r':
 	sys.exit(0)
@@ -94,6 +94,13 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 if mode == 'preflight':
 	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
 	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
+	shared = os.environ.get('FAKE_SHARED_REVIEW_DIR')
+	if shared and os.environ.get('FAKE_WRONG_SOURCE') != language:
+		path = Path(shared) / (language + '-review.json')
+		review = json.loads(path.read_text())
+		event['configured_review_source_sha256'] = hashlib.sha256(os.fsencode(str(path))).hexdigest()
+		event['configured_review_descriptor_sha256'] = hashlib.sha256(
+			json.dumps(review,sort_keys=True,separators=(',',':')).encode('ascii')).hexdigest()
 if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
@@ -425,7 +432,36 @@ with tempfile.TemporaryDirectory() as temporary:
 	bad_path.write_text(json.dumps(previous | {"review_sha256": "4" * 64}))
 	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
 	assert calls() == []
-	bad_path.write_text(json.dumps(previous))
+	# Explicit selection validates both wikis before replacing any active
+	# file; a failed selection leaves the old journal and review untouched.
+	bad_path.write_text(json.dumps(current))
+	select_args = ("--mode", "maintain-reviewed", "--confirm", "select-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--select-review-handoff", "forward")
+	shared = {"FAKE_SHARED_REVIEW_DIR":str(directory), "FAKE_PREVIOUS_FR":"snapshot"}
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_WRONG_SOURCE":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	selected_intent = json.loads(intent_path.read_text())
+	assert selected_intent["selection"] == "forward"
+	# Simulate a process interrupted after selection was saved but before
+	# replacing the active descriptor: ordinary cron resumes the selection.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	saved_intent = intent_path.read_bytes()
 	complete_args = ("--mode", "maintain-reviewed", "--confirm", "complete-reviewed-graph-handoff",
 		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
 		"--renew-before", "600", *review_args, "--complete-review-handoff")

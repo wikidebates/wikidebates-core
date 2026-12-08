@@ -2992,3 +2992,35 @@ behavior is not inferred safe from its name. This avoids a repeat approval
 for an ordinary static asset-list adjustment while preserving conservative
 review for anything else. The initial production review must bind the actual
 v2 observation; the earlier experimental v1 digest is not accepted as v2.
+
+
+### Select an already approved shared descriptor
+
+With the optional Farm shared-settings helper installed and verified on
+both HTTP and CLI runtimes, the deployment can use the existing reviewed
+launcher with `--select-review-handoff forward --confirm
+select-reviewed-graph-handoff` (or `reverse` after restoring the old
+compatible deployment), its normal positive checkpoint lifetime, and the
+same active review paths. Stage the intent first. Hold the exclusive Farm
+lock across checkout, configuration and worker verification. Explicitly
+select only after the actual approved target code, permissions and web
+workers have been verified; the CLI preflight alone does not attest
+PHP-FPM. Do not retain an incompatible reader seal through an unreviewed
+projection or permission change.
+
+The command checks both database identities, target runtime observations,
+and the active shared descriptor's path and content digests before writing
+anything. The selected direction is persisted before atomic replacement
+of the recorded private files. Fresh PHP preflights check the selected
+configuration before ordinary verified SQL repair and publication. If
+interrupted, regular cron may finish the expressly selected direction only
+when both target runtimes and affected shared review sources match; it
+does not infer an approval or a new direction from a deployment hash.
+A different target runtime or source defers selection. Existing independent
+renewal of compatible active reviews remains available.
+
+After the coordinated HTTP checks, complete the same intent. A pending
+selection cannot be completed in the opposite direction. No Git checkout,
+PHP-FPM reload or production LocalSettings migration is performed by this
+command. The initial bootstrap and deployment-specific worker verification
+remain external obligations.
