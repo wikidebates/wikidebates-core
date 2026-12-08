@@ -114,6 +114,99 @@ test( 'recent changes targets only its clicked button, not the heading or other 
 	assert.notEqual( $( '#latest-a .mw-ui-button' ).css( 'display' ), 'none' );
 } );
 
+// Control only the one-second feedback timer, not AJAX or jQuery scheduling.
+function feedbackTimers( window ) {
+	const set = window.setTimeout.bind( window ), clear = window.clearTimeout.bind( window );
+	const pending = new Map();
+	let nextId = -1;
+	window.setTimeout = ( callback, delay, ...args ) => {
+		if ( delay !== 1000 ) return set( callback, delay, ...args );
+		const id = nextId--;
+		pending.set( id, () => callback( ...args ) );
+		return id;
+	};
+	window.clearTimeout = id => id < 0 ? pending.delete( id ) : clear( id );
+	return { pending, fire() {
+		for ( const [ id, callback ] of pending ) {
+			pending.delete( id );
+			callback();
+		}
+	} };
+}
+
+for ( const language of [ 'fr', 'en' ] ) {
+	test( language + ': recent contributions stay silent until slow, clear feedback, and retain retry', async ( t ) => {
+		const { $, window, calls, catalog, click, reject, resolve } = await fixture( t, language );
+		const timers = feedbackTimers( window );
+		const button = $( '#latest-a .mw-ui-button' );
+		const status = () => $( '#latest-a .wk-expand-status' );
+		click( '#latest-a .mw-ui-button' );
+		click( '#latest-a .mw-ui-button' );
+		await tick();
+		assert.equal( calls.length, 1 );
+		assert.equal( timers.pending.size, 1 );
+		assert.equal( button.attr( 'aria-busy' ), 'true' );
+		assert.equal( button.attr( 'aria-disabled' ), 'true' );
+		assert.notEqual( button.css( 'display' ), 'none' );
+		assert.equal( status().length, 0, 'No loading status for the fast path' );
+		reject( 0 );
+		await tick();
+		assert.equal( timers.pending.size, 0 );
+		assert.equal( status().attr( 'role' ), 'alert' );
+		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
+		assert.equal( button.attr( 'aria-disabled' ), undefined );
+		click( '#latest-a .mw-ui-button' );
+		await tick();
+		assert.equal( calls.length, 2 );
+		assert.equal( status().length, 0, 'Old error clears without replacing it with loading text' );
+		assert.equal( timers.pending.size, 1 );
+		timers.fire();
+		assert.equal( status().attr( 'role' ), 'status' );
+		assert.equal( status().text(), catalog[ 'wk-expand-loading' ] );
+		assert.equal( status()[ 0 ].tagName, 'DIV' );
+		assert.equal( $( '#latest-b .wk-expand-status' ).length, 0 );
+		assert.notEqual( button.css( 'display' ), 'none' );
+		reject( 1 );
+		await tick();
+		assert.equal( status().attr( 'role' ), 'alert' );
+		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
+		click( '#latest-a .mw-ui-button' );
+		await tick();
+		assert.equal( calls.length, 3 );
+		resolve( 2, '<ul id="fast-contributions"><li>Changed</li></ul>' );
+		await tick();
+		assert.equal( timers.pending.size, 0, 'Fast success cancels delayed status' );
+		timers.fire();
+		assert.equal( status().length, 0 );
+		assert.equal( $( '#fast-contributions' ).length, 1 );
+		assert.equal( button.css( 'display' ), 'none' );
+		assert.equal( button.attr( 'aria-busy' ), undefined );
+		click( '#latest-b .mw-ui-button' );
+		await tick();
+		timers.fire();
+		assert.equal( $( '#latest-b .wk-expand-status' ).attr( 'role' ), 'status' );
+		resolve( 3, '<ul id="slow-contributions"><li>Changed</li></ul>' );
+		await tick();
+		assert.equal( $( '#slow-contributions' ).length, 1 );
+		assert.equal( $( '#latest-b .wk-expand-status' ).length, 0 );
+	} );
+}
+
+test( 'detached contributions never receive a late loading status or response', async ( t ) => {
+	const { $, window, calls, click, resolve } = await fixture( t );
+	const timers = feedbackTimers( window );
+	click( '#latest-a .mw-ui-button' );
+	await tick();
+	const detached = $( '#latest-a' ).detach();
+	timers.fire();
+	assert.equal( detached.find( '.wk-expand-status' ).length, 0 );
+	resolve( 0, '<p id="late-contributions">Late</p>' );
+	await tick();
+	assert.equal( detached.find( '#late-contributions' ).length, 0 );
+	assert.equal( calls.length, 1 );
+	assert.equal( timers.pending.size, 0 );
+} );
+
 test( 'two independent more-content buttons never share their busy state', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
 	click( '#first .more-content-button' );
@@ -137,7 +230,7 @@ test( 'the status and error use the selected UI language, without new network re
 	const { $, calls, click, reject, catalog } = await fixture( t, 'en' );
 	click( '#latest-a .mw-ui-button' );
 	await tick();
-	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalog[ 'wk-expand-loading' ] );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
 	reject( 0 );
 	await tick();
 	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalog[ 'wk-expand-load-error' ] );
@@ -253,7 +346,7 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	await tick();
 	assert.deepEqual( modules, [ 'ext.wikidebates.common.wikitextParse' ] );
 	assert.equal( posts.length, 0 );
-	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-loading'] );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
 	loading.reject( 'offline' );
 	await tick();
 	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-load-error'] );
