@@ -18,7 +18,7 @@ $referenceField = $fr ? 'références-bibliographiques' : 'bibliography';
 $work = $fr ? 'ouvrage' : 'work';
 $authors = $fr ? 'auteurs' : 'authors';
 
-foreach ( [ 'A', 'B', 'C', 'Move', 'Replacement' ] as $suffix ) {
+foreach ( [ 'A', 'B', 'C', 'Move', 'Replacement', 'Intermediate' ] as $suffix ) {
 	$save( Title::newFromText( 'WD summary ' . $suffix ), '{{' . $template . '|' . $summary . '=Fixture}}' );
 }
 $save( Title::newFromText( 'WD summary alias' ), '#REDIRECT [[WD summary B]]' );
