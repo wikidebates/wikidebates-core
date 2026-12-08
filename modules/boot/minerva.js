@@ -289,7 +289,10 @@
 		/*	Header buttons Minerva (si ns0 ou ns2 en lecture) */
 		try {
 			if ( WK.wkIsNs && WK.wkIsView && ( WK.wkIsNs( 0 ) || WK.wkIsNs( 2 ) ) && WK.wkIsView() ) {
-				WK.wkLoadOnce( 'ext.wikidebates.minerva.headerButtons' );
+				var heading = D.getElementById( 'firstHeading' );
+				if ( !heading || !heading.hasAttribute( 'data-wk-native-header-ready' ) ) {
+					WK.wkLoadOnce( 'ext.wikidebates.minerva.headerButtons' );
+				}
 			}
 		} catch ( e ) {}
 	}

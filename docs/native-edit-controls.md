@@ -1,0 +1,17 @@
+# Native editing controls: skin integration contract
+
+## Current baseline
+
+The native debate/argument renderers already put a real Special:AddData link in each editable H2. Do not generate a second link or modify the wikitext/parser save path merely to position those buttons. Keep the existing headings, section IDs, link destinations, semantic/SEO output and ordinary reading fragments.
+
+For the farm MobileFrontend pin 94c64a5191a02c72674688ea862331309cd3fe7d, MakeSectionsTransform wraps the section content as a SECTION immediately after its heading (bare heading or mw-heading wrapper). Toggler listens on that heading, distinguishes clicks on anchors, and stops keypress propagation on existing links. Do not insert a sibling between heading and section; do not make a form anchor part of a role=button or remove it when constructing the toggle label. The inline mfTempOpenSection interim handler merits separate coverage before external scripts load; the test records its baseline behaviour rather than declaring it fixed. Keep the ordinary native reader's independent fragment-unwrapping behaviour. The alternative sectionCollapsing implementation replaces heading contents; it must not be used to relocate or discard edit links.
+
+## Proposed subsequent implementation
+
+Use the existing output-time native markup pass to identify only the original, unambiguous header-control anchors in the rendered article, preserving their destinations and attributes. Supply per-request data to the existing skin/menu construction, with explicit insertion points at H1, Vector subtitle, Minerva tagline, categories, and language/actions menus; prefer the native SkinTemplateNavigation::Universal and portlet hooks where they fit. Do not change the stored page title or SEO title to inject a button. The full edit link in Minerva should use the translated explicit form name, not a string substitution on a different URL. Respect existing authenticated/anonymous visibility and actual skin permissions. Leave section-level editors in their native HTML; preserve accessibility, no-JS navigation and proper link-vs-toggle behaviour.
+
+No additional full HTML pass, parser work, SQL, external form loads, cache invalidation or purge should be required by placement. Confirm output-time and actual save performance separately. Existing complete HTML caches need a compatible fallback until natural refresh, so do not simply remove the header JS modules in the first step. Exact private-fork Minerva verification is required separately; public CI checks the pinned public upstream baseline only.
+
+## HTTP baseline tests
+
+The test-only mode WD_NATIVE_EDIT_CONTROLS=1 of the existing disposable nativeSearchHttp lab creates actual complete FR/EN debate and argument fixtures without SMW. It verifies the H2 anchors in initial HTML without JS, their native title and accessible names, intercepted navigation to the expected form URL (not actual PageForms submission), preservation after scripts, and real legacy MobileFrontend collapse/expand, pointer, touch and keyboard separation. It explicitly requests the mobile format rather than assuming useskin=minerva triggers MobileFormatter. Interim-handler behaviour is recorded separately. Production CSS, real devices, authenticated menus and full HTML cache admission are additional migration acceptance checks. No runtime or production configuration changes are made by this baseline test.
