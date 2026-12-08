@@ -59,7 +59,7 @@ async function sample( source ) {
 async function main() {
 	if ( !process.argv[ 2 ] ) throw new Error( 'Pass a local baseline parse.js file' );
 	const before = fs.readFileSync( process.argv[ 2 ], 'utf8' );
-	const after = fs.readFileSync( path.join( __dirname, '../modules/common/parse.js' ), 'utf8' );
+	const after = require( './resourceModuleFiles.cjs' ).parseModuleFiles().map( file => fs.readFileSync( path.join( __dirname, '..', file ), 'utf8' ) ).join( '\n' );
 	const report = { node: process.version, source_sha256: {}, samples: { before: [], after: [] } };
 	for ( const [ key, source ] of Object.entries( { before, after } ) ) {
 		report.source_sha256[ key ] = crypto.createHash( 'sha256' ).update( source ).digest( 'hex' );

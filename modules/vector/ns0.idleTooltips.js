@@ -52,12 +52,7 @@
 			if ( !WK.wkOnce( 'wk:vector:ns0:idleTooltips' ) ) return;
 		}
 
-		try { wkFixAddDataAndRenameTooltipsOn( D ); } catch ( e3 ) {}
-
-		mw.hook( 'wikipage.content' ).add( function ( $content ) {
-			var root = ( $content && $content[ 0 ] ) ? $content[ 0 ] : D;
-			try { wkFixAddDataAndRenameTooltipsOn( root ); } catch ( e4 ) {}
-		} );
+		WK.wkBindContentScan( wkFixAddDataAndRenameTooltipsOn );
 	}
 
 	( WK.wkIdle || function ( fn ) { setTimeout( fn, 0 ); } )( function () {

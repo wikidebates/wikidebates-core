@@ -9,6 +9,8 @@ use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
 class LegacyNavigationFixture extends ArgumentTestContext {
@@ -64,6 +66,24 @@ $experimental = ArgumentGraphCheckpointCycle::contract( [
 	'runtime_sha256' => $review['producer_runtime_sha256'],
 ] + $review );
 check( $experimental !== $hash, 'Experimental checkpoint cannot authorize production pilot' );
+$handoff = $review;
+unset( $handoff['pilot_titles'], $handoff['deployment_sha256'] );
+$handoff['maintenance_runtime_sha256'] = str_repeat( '7', 64 );
+$maintenance = GraphReadReview::maintenanceContract( $handoff, 'en' );
+$readReview = $handoff + [ 'web_deployment_sha256' => str_repeat( '8', 64 ),
+	'reader_review_sha256' => str_repeat( '9', 64 ) ];
+$readContract = GraphReadReview::readerContract( $readReview, 'en' );
+check( is_string( $maintenance ) && is_string( $readContract ) && $readContract !== $maintenance &&
+	$readContract !== $experimental && $readContract !== $hash, 'Separate full reader domain' );
+same( null, GraphReadReview::readerContract( $handoff, 'en' ), 'Maintenance alone cannot authorize readers' );
+same( null, GraphReadReview::readerContract( $readReview, 'fr' ), 'Wrong language cannot authorize readers' );
+same( null, GraphReadReview::readerContract( [ 'reader_review_sha256' => 'bad' ] + $readReview, 'en' ),
+	'Malformed review refuses authority' );
+same( null, GraphReadReview::readerContract( [ 'extra' => true ] + $readReview, 'en' ), 'Unknown field refuses authority' );
+same( $readContract, ArgumentGraphReviewedMaintenance::contract( $readReview, 'en' ),
+	'Reviewed publisher and reader derive exactly the same new domain' );
+same( $readContract, GraphReadReview::readerContract( array_reverse( $readReview, true ), 'en' ),
+	'Read review key order does not change domain' );
 
 foreach ( [ 'fr', 'en' ] as $lang ) {
 	$title = $lang === 'fr' ? 'Un argument enfant' : 'A child argument';
@@ -177,4 +197,13 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		'Complete empty navigation preserves orphan behavior' );
 	same( $emptyLegacy->effects['ask'], $emptyNative->effects['ask'], 'Even complete native emptiness preserves legacy write reads' );
 }
+$body = '<html>Reviewed exact bytes</html>';
+$proof = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::proofForBody( $body, [ 'epoch' => 3 ] );
+$entry = [ 'body' => $body, 'reviewed_proof' => $proof ];
+same( [ 'epoch' => 3 ], \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( $entry ),
+	'Exact final HTML proof round trips' );
+same( null, \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( [ 'body' => $body . 'changed' ] + $entry ),
+	'Proof cannot be replayed with different bytes' );
+same( null, \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::stampForEntry( [ 'body' => $body ] ),
+	'Unmarked legacy HTML cannot supply reviewed provenance' );
 echo "OK: optional native navigation, all roles, breadcrumbs, fallback, no-SMW and per-render isolation\n";

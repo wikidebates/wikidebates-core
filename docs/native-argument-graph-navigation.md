@@ -434,3 +434,156 @@ production interval. Use explicit revocation (same reviews, zero
 seconds and `--confirm revoke-reviewed-graph`) without repair options;
 this uses status preflight so drift does not prevent revocation.
 No production scheduler is enabled by merging this code.
+
+### General reader contract and conservative cache boundary
+
+A separate reader approval extends the reviewed maintenance descriptor
+with exactly two more digests: web_deployment_sha256 and
+reader_review_sha256. Both publisher and reader derive a distinct
+reviewed-read-v1 seal; a maintenance-only checkpoint, an experimental
+checkpoint or an old scoped pilot checkpoint cannot authorize the
+general reader. An explicit matching local
+`WikidebatesNativeGraphReadReview` setting is required and defaults
+to false. The old scoped reader/cache pilot must be disabled. These
+digests require an independent review of the web runtime and
+permission/cache contract; the CLI does not prove what the HTTP
+workers or proxies execute.
+
+The native recent portal materializes the requested ranked identities
+on a fresh primary and rechecks the exact epoch before returning.
+Incomplete ranking is an error, never a successful empty list. Current
+anonymous root argument renders use the existing complete six-list
+reader and do not classify a refused read as an orphan. Private
+projection parses do not consult the reviewed reader or invalidate
+their observation expiry in response to a closed public seal. The
+disposable FR/EN MariaDB fixture exercises actual HTML before and after
+a real relation edit, not just diagnostic arrays.
+
+**Not ready for production activation.** The general setting uses an
+intentionally conservative transition guard: reject old parser-cache
+entries, prevent Vector/Minerva file reuse and reading fragment reuse,
+and disable early conditional/public cache responses across namespaces.
+It must not be used as the permanent cache solution. Historical
+revisions, logged-in views, current ApiParse/reading-mode contexts,
+permission-aware cache admission, upstream cache invalidation and
+ordinary delete/restore quarantine recovery still need end-to-end
+validation. No config, trigger, data or schedule changes are included.
+
+### Current saved-page request paths
+
+The general reviewed reader additionally admits ordinary registered-user
+page views and full saved-page ApiParse requests. ApiMakeParserOptions
+sets a private render-reason marker only after MediaWiki has authorized
+a current page/pageid request. Text/revid, oldid, previews, sections
+and Parsoid remain outside the reader. Both accepted paths still require
+the direct root Argument frame and exact current public revision; all
+ancestor identities and anonymous read permissions are checked as before.
+During the transition, ApiParse and the reading-fragment endpoint set
+private zero-age responses. No permanent parser, HTML or fragment cache
+admission is enabled by this change.
+
+The unavailable navigation state retains the hidden structural
+Parent_debates boundary with an explicit unavailable marker. It does
+not assert orphanhood. The reading fragment extractor can therefore
+still return the summary and other reading content during repairs.
+The bilingual disposable MariaDB fixture exercises actual ApiParse
+with page and pageid, anonymous and registered users, oldid and text
+preview refusals, and extraction before, during and after a repair.
+This does not replace a full HTTP Vector/Minerva reading-mode test.
+
+### Reviewed parser and reading-fragment cache admission
+
+A separate disabled-by-default setting, WikidebatesNativeGraphCacheReuse,
+requires the complete general reader review and neither SMW nor SRF
+loaded. Every eligible saved-page render records graph provenance:
+the outer namespace/title/revision and trusted render reason, the
+review contract, the exact clean graph epoch and deadline for dependent
+outputs, and the complete reached-node revision/title witness. Mixed
+epochs, missing/refused graph reads and witnesses exceeding 2000 nodes
+are uncacheable. Graph-neutral outputs receive an explicit marker only
+after an eligible render; unmarked legacy outputs are rejected.
+
+On a hit, validate current outer page identity and public permission
+using a fresh primary autocommit handle. For graph-dependent results,
+check every witnessed node's exact current public revision, stage
+state, expiry and anonymous read permission, and the clean epoch.
+Recent portal hits also recheck the ordered human source sample (up to
+250 identities) because a permission grant or bot eligibility change
+can affect membership without changing the graph. This avoids the
+inverse traversal on a portal hit, not the sample validation. No cache
+veto writes a page, triggers LinksUpdate or acknowledges journal work.
+Neutral page hits do not consult the graph epoch. Graph-dependent
+entries still expire on a changed epoch: no unsafe cross-epoch reuse
+or promise that frequent edits will leave all graph hits warm.
+
+Current page-view ParserCache is separated from LinksUpdate,
+historical, preview, maintenance and internal API output. The private
+reading-fragment store obtains an exact witness only from the
+synchronous saved-page ApiParse render and checks it before publication
+and on every disk hit. The metadata is not exposed to API clients.
+The existing page generation lock and publication race checks remain
+in force. Legacy fragments and legacy Vector/Minerva sources cannot
+supply reviewed proof. HTTP/CDN caching and early 304 remain vetoed.
+
+This is not yet a full HTML-file-cache solution. Vector and Minerva
+need exact proof/body binding at their own read and publication
+boundaries before permitting their existing files. Keep those file
+caches and opportunistic full-HTML capture vetoed in reviewed mode
+until that integration passes real HTTP tests. The disposable FR/EN
+MariaDB tests run with cache reuse both disabled and enabled, with
+actual ParserCache and reading-fragment hits, permission-only veto,
+mutation/repair, and graph-neutral hit survival. Production hit
+ratios, query cost and concurrent HTTP paths remain to be measured.
+
+### Paired full HTML cache candidate
+
+WikidebatesNativeGraphHtmlCacheReuse is a separate false-by-default
+switch requiring the general graph review, parser/fragment reuse and
+the compatible Farm #473 boundary. Vector and Minerva use the private
+Minerva store's new format, separate skin/request variants, atomic
+generation publication and body SHA-256 binding. The same decoded
+snapshot is validated and returned; there is no separate readfile
+after proof validation. A scoped Article check preserves all other
+eligibility vetoes; ordinary native HTML, rebuild and outage fallback
+must not replay unmarked files. HTTP transport remains private
+no-store with no early 304. Legacy opportunistic HTML-to-fragment
+extraction remains disabled in reviewed mode pending safe provenance
+handoff. Existing private fragment reuse remains available.
+
+Neither switch is approved for production. The paired disposable
+MariaDB FR/EN HTTP fixture must exercise actual HITs, graph mutations,
+permission-only changes, external hook vetoes, conditional requests,
+skin isolation, cookies and concurrent publication. Warming and
+performance must also be measured. A new review requires cache
+epoch rotation and explicit upstream cache invalidation; rollback
+must rotate/clear old legacy cache domains as well, since those old
+files might not reflect mutations performed while native readers
+were active. Never reuse a pre-transition legacy full HTML snapshot
+merely because its page_touched has not changed.
+
+### Reviewed Vector preparation
+
+The existing targeted Vector command branches before any legacy file access.
+In reviewed mode it makes one cookie-free anonymous HTTP GET to the exact
+configured wiki origin, using a fixed desktop User-Agent and the content
+language. Only a genuine reviewed HIT or successful publication MISS,
+private no-store transport, and the expected Vector skin may complete the
+queue phase. Bypasses, missing headers, redirects and transport failures
+remain retryable. Dry-run performs no HTTP. Legacy force/existing-only
+operations refuse to run in reviewed mode; targeted historical repairs
+apply only to the legacy domain. No proof is manufactured by maintenance.
+This warms the exact HTTP variant, not every possible User-Agent/language.
+
+The farm's low-level native file-cache eligibility is closed in general
+reviewed mode except during the exact Article's scoped eligibility check.
+This covers the ActionEntryPoint shortcut (before ordinary Article read
+authorization), history, outage and legacy rebuild. The HTTP fixture plants
+actual old native view/history files before attempting reviewed reads.
+
+ViewAction's early conditional-response hook runs before Article can open
+an HTML candidate. On the compatible, explicitly enabled reviewed path,
+it closes HTTP transport via forcePrivateCacheResponse without modifying
+ordinary local eligibility. Existing extension vetoes are never reset.
+The paired fixture checks a late external veto on a cold response and an
+early IsFileCacheable veto on an already-warm response, along with cookie
+bypass and successful admission after veto removal.

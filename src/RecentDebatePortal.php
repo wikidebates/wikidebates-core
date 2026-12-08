@@ -6,6 +6,9 @@ use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
@@ -142,8 +145,21 @@ final class RecentDebatePortal {
 				throw new \InvalidArgumentException( 'Invalid recent debate portal parameters' );
 			}
 			$ids = isset( $params['ids'] ) ? self::expansionIds( $mode, $params['ids'] ) : null;
+			$reviewed = $mode !== 'created' && GraphReadReview::enabled();
+			if ( $reviewed && $parser->getOptions()->getRenderReason() === 'wikidebates-argument-map' ) {
+				// A private projection must not depend on the graph it is
+				// repairing. This opaque HTML is not a public empty ranking.
+				return self::output( '<!-- Private graph projection: recent portal omitted -->' );
+			}
+			$proof = null;
+			if ( $reviewed ) {
+				if ( !GraphRenderCache::enabled() || $ids !== null ) {
+					GraphRenderCache::block( $parser );
+				}
+				$frame->setVolatile();
+			}
 			if ( !$parser->incrementExpensiveFunctionCount() ||
-				( $ids === null && $mode !== 'created' && !NativeSemanticApi::available() ) ) {
+				( $ids === null && $mode !== 'created' && !$reviewed && !NativeSemanticApi::available() ) ) {
 				throw new \RuntimeException( 'Recent debate portal unavailable' );
 			}
 			$names = self::names( $lang->getCode() );
@@ -156,8 +172,9 @@ final class RecentDebatePortal {
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
-					self::changed( $services, $names, $mode, $lang,
-						self::context( $parser, $services, $names ), $limit );
+					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit, $proof ) :
+						self::changed( $services, $names, $mode, $lang,
+							self::context( $parser, $services, $names ), $limit ) );
 			}
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
@@ -180,6 +197,14 @@ final class RecentDebatePortal {
 					// The marker distinguishes successful empty results from a parser error.
 					$text = Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
 						( $extra ? self::listText( self::renderItems( $parser, $extra, $lang ), $lang ) : '' ) . $footer );
+				}
+			}
+			if ( $reviewed && GraphRenderCache::enabled() && $ids === null ) {
+				if ( $proof === null ) {
+					GraphRenderCache::block( $parser );
+				} else {
+					GraphRenderCache::record( $parser, $proof['contract'], $proof['repair_epoch'],
+						$proof['valid_until'], $proof['cache_witness'], $proof['cache_sample'] );
 				}
 			}
 			return self::output( $text );
@@ -332,6 +357,42 @@ final class RecentDebatePortal {
 			$sources[$row->source_title][] = (string)$row->parent_title;
 		}
 		return $sources;
+	}
+
+	/** All requested ranked identities must still be public and current. */
+	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
+		\Language $lang, int $limit, ?array &$proof ): array {
+		$language = $lang->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( $contract === null ) {
+			throw new \RuntimeException( 'Reviewed graph reader unavailable' );
+		}
+		$result = self::observeGraphRankings( $services, $language, $contract );
+		if ( $result['status'] !== 'candidate' ) {
+			throw new \RuntimeException( 'Reviewed graph ranking unavailable' );
+		}
+		$keys = array_slice( $result[$mode], 0, $limit );
+		$db = $services->getDBLoadBalancer()->getConnection(
+			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			throw new \RuntimeException( 'Fresh ranking materialization required' );
+		}
+		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db );
+		$rows = [];
+		foreach ( $keys as $key ) {
+			if ( !isset( $public[$key] ) ) {
+				throw new \RuntimeException( 'Incomplete reviewed graph ranking' );
+			}
+			$rows[] = $public[$key];
+		}
+		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
+			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
+		}
+		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
+			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
+			'cache_sample' => $result['cache_sample'] ];
+		return $rows;
 	}
 
 	private static function changed( MediaWikiServices $services, array $names, string $mode, \Language $lang,

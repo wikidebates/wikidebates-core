@@ -1,22 +1,28 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { environment } = require('./fixture.cjs');
+const { environment, tick } = require('./fixture.cjs');
+
+async function waitFor(predicate){
+    for(let i=0;i<100;i++){if(predicate())return;await tick();}
+    assert.ok(predicate(),'Expected reading state was reached');
+}
 
 for (const skin of ['vector-2022','minerva']) {
-    test(skin + ': assessment shares native request cache and rechecks revision after 60 seconds', async t => {
+    test(skin + ': ordinary reading and assessment retain the same displayed fragments without a local expiry', async t => {
         const env = await environment('<button id="open">Open</button><div id="bodyContent"></div>', {
             skin, wgWikidebatesReadingFragments:true
         });
         t.after(env.close);
         const {window,$,run} = env, D=window.document;
         window.scrollTo=()=>{};
-        let requests=[], now=1000, rev=21, source='fragment-cache';
+        const requests=[];
+        let now=1000,rev=21,source='fragment-cache',htmlOverride=null;
         window.Date.now=()=>now;
         window.mw.Api=function(){
             this.get=params=>{
                 requests.push({...params});
                 return $.Deferred().resolve({wikidebatesreading:{
-                    html:source==='deferred-no-html'?'':'<h2 id="Summary">Fixture '+rev+'</h2>',
+                    html:source==='deferred-no-html'?'':htmlOverride??'<h2 id="Summary">Fixture '+rev+'</h2>',
                     title:params.page,pageid:11,revid:rev,source
                 }}).promise();
             };
@@ -25,37 +31,136 @@ for (const skin of ['vector-2022','minerva']) {
         run('modules/reading/core.js');
         run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
         const WK=window.Wikidebates;
-        await assert.rejects(WK.wkReadingLoadActivityFragment('Fictitious argument'),/unavailable/);
-        const params={action:'parse',formatversion:2,page:'Fictitious argument',prop:'text',usearticle:1,uselang:'fr',redirects:1,useskin:skin==='minerva'?'minerva':'vector'};
-        // An ordinary read filled the existing shared response cache.
-        await WK.wkParsePage(params);
-        assert.equal(requests.length,1);
-        assert.equal(WK.wkOpenReadingActivity({title:'Fictitious activity',mount(){}}),true);
-        let first=await WK.wkReadingLoadActivityFragment(params.page);
-        assert.equal(first.revid,21);
+        const params=page=>WK.wkReadingBuildParseRequestParams(page);
+        const key=page=>WK.wkPageParseCache.key(params(page));
+        const firstPage='Fictitious argument',secondPage='Second argument';
+        const content=()=>D.getElementById('wk-reading-content');
+        async function openOrdinary(page){
+            WK.wkOpenReadingModeFromPageTitle(page,[{page:'',title:'Debate'},{page,title:page,type:'pour'}],{history:false});
+            await waitFor(()=>content()&&!content().hasAttribute('aria-busy'));
+        }
+        async function close(){
+            WK.wkCloseReadingMode();
+            await waitFor(()=>!WK.WK_READING.state._wkHistorySkipNextPop);
+        }
+        const openActivity=()=>assert.equal(WK.wkOpenReadingActivity({title:'Fictitious activity',mount(){}}),true);
+        async function display(page,retry=false){
+            const entry=await WK.wkReadingLoadActivityFragment(page,retry);
+            assert.equal(WK.wkReadingRenderActivityFragment(content(),entry,true),true);
+            return entry;
+        }
+
+        await assert.rejects(WK.wkReadingLoadActivityFragment(firstPage),/unavailable/);
+        await openOrdinary(firstPage);
+        assert.match(content().textContent,/Fixture 21/);
+        assert.equal(WK.wkReadingCacheDiagnostics.snapshot().fragments.entries,1);
         assert.equal(requests.length,1);
         assert.equal(requests[0].action,'wikidebatesreading');
-        assert.equal(requests[0].useskin,params.useskin);
+        assert.equal(requests[0].useskin,skin==='minerva'?'minerva':'vector');
         assert.deepEqual(Object.keys(requests[0]).sort(),['action','formatversion','page','uselang','useskin']);
-        rev=22;now+=59999;
-        assert.equal((await WK.wkReadingLoadActivityFragment(params.page)).revid,21);
-        assert.equal(requests.length,1);
-        now+=1;
-        const second=await WK.wkReadingLoadActivityFragment(params.page);
+        await close();
+        openActivity();
+        now+=60001;rev=22;
+        const first=await display(firstPage);
+        assert.equal(first.revid,21);
+        assert.match(content().textContent,/Fixture 21/);
+        assert.equal(requests.length,1,'Ordinary fragment is reused in assessment even after 60 seconds');
+        assert.ok(Object.isFrozen(first));
+
+        const second=await WK.wkReadingLoadActivityFragment(secondPage);
         assert.equal(second.revid,22);
-        assert.equal(requests.length,2);
-        // No second response cache: ordinary read sees the same refreshed response.
-        assert.equal((await WK.wkParsePage(params)).reading.revid,22);
-        assert.equal(requests.length,2);
-        assert.equal(WK.wkReadingRenderActivityFragment(D.getElementById('wk-reading-content'),second.html),true);
-        assert.match(D.getElementById('wk-reading-content').textContent,/Fixture 22/);
+        assert.equal(WK.wkReadingCacheDiagnostics.snapshot().fragments.entries,1,'A fetched but undisplayed record stays in the response LRU');
+        const descriptor=Object.getOwnPropertyDescriptor(window.Element.prototype,'innerHTML');
+        let parses=0;
+        Object.defineProperty(window.Element.prototype,'innerHTML',{...descriptor,set(value){parses++;descriptor.set.call(this,value);}});
+        try{
+            const previous=content().innerHTML;
+            assert.equal(WK.wkReadingRenderActivityFragment(content(),'<p>Invalid fragment</p>',true),false);
+            assert.equal(content().innerHTML,previous,'Validation must happen before any live insertion');
+            assert.equal(WK.wkReadingRenderActivityFragment(content(),{...second},true),false,'An arbitrary record cannot enter the shared store');
+            parses=0;
+            assert.equal(WK.wkReadingRenderActivityFragment(content(),second,true),true);
+            assert.equal(parses,1,'The validated native fragment is parsed exactly once');
+        }finally{Object.defineProperty(window.Element.prototype,'innerHTML',descriptor);}
+        assert.match(content().textContent,/Fixture 22/);
+        assert.equal(WK.wkReadingCacheDiagnostics.snapshot().fragments.entries,2);
+
+        // Visit more arguments than the response LRU can hold. The common
+        // fragment store, not a second assessment-specific cache, retains them.
+        for(let i=0;i<51;i++)await display('Additional argument '+i);
+        const before=WK.wkReadingCacheDiagnostics.snapshot();
+        assert.equal(before.fragments.entries,53);
+        assert.equal(before.responses.entries,50);
+        assert.equal(WK.wkPageParseCache.state(key(firstPage)),'network');
+        assert.equal(WK.wkPageParseCache.state(key(secondPage)),'network');
+        const count=requests.length;
+        now+=3600000;rev=23;
+        WK.wkReadingCacheDiagnostics.start();
+        assert.equal(await display(firstPage),first);
+        assert.equal(await display(secondPage),second);
+        assert.equal(requests.length,count,'Both displayed fragments survive response eviction and arbitrary elapsed time');
+        assert.equal(WK.wkReadingCacheDiagnostics.stop().measurement.sources.fragment.count,2);
+        // An already displayed next argument does not generate a prefetch.
+        await WK.wkReadingLoadActivityFragment(firstPage,false,true);
+        assert.equal(requests.length,count);
+
+        await close();
+        await openOrdinary(secondPage);
+        assert.match(content().textContent,/Fixture 22/);
+        assert.equal(requests.length,count,'Assessment fragment is reused by ordinary reading after response eviction');
+        await close();
+        openActivity();
         source='deferred-no-html';
-        await assert.rejects(WK.wkReadingLoadActivityFragment(params.page,true),/cache-miss/);
-        source='fragment-cache';rev=23;
-        assert.equal((await WK.wkReadingLoadActivityFragment(params.page,true)).revid,23);
-        assert.equal(requests.length,4);
+        await assert.rejects(WK.wkReadingLoadActivityFragment(firstPage,true),/cache-miss/);
+        assert.equal(WK.wkReadingCachedFragment(key(firstPage)),'','Retry removes only its previous fragment');
+        assert.equal(await display(secondPage),second,'Retry does not disturb another displayed argument');
+        source='fragment-cache';
+        assert.equal((await display(firstPage,true)).revid,23);
+        assert.equal(requests.length,count+2);
+
+        htmlOverride='<p>Missing summary</p>';
+        const invalid=await WK.wkReadingLoadActivityFragment('Invalid argument');
+        assert.equal(WK.wkReadingRenderActivityFragment(content(),invalid,true),false);
+        assert.equal(WK.wkReadingCachedFragment(key('Invalid argument')),'','A fragment rejected by the renderer is not promoted');
+        htmlOverride=null;
+        await display('Invalid argument',true);
+        assert.match(content().textContent,/Fixture 23/);
+        await close();
+        await assert.rejects(WK.wkReadingLoadActivityFragment(firstPage),/unavailable/);
+        assert.equal(window.localStorage.length,0);
+        assert.equal(window.sessionStorage.length,0);
+    });
+
+    test(skin + ': shared fragments preserve the assessment native-response checks', async t => {
+        const env=await environment('<div id="bodyContent"></div>',{skin,wgWikidebatesReadingFragments:true});
+        t.after(env.close);
+        const {window,$,run}=env,D=window.document;
+        window.scrollTo=()=>{};
+        let requests=0,native=false;
+        window.mw.Api=function(){this.get=params=>{
+            requests++;
+            return $.Deferred().resolve({wikidebatesreading:{
+                html:'<h2 id="Summary">Fixture</h2>',
+                ...(native?{title:params.page,pageid:1,revid:2,source:'fragment-cache'}:{})
+            }}).promise();
+        };};
+        run('modules/common/parse.js');
+        run('modules/reading/core.js');
+        run('modules/reading/ui.'+(skin==='minerva'?'minerva':'vector')+'.js');
+        const WK=window.Wikidebates,page='Legacy fragment';
+        WK.wkOpenReadingModeFromPageTitle(page,[{page,title:page,type:'pour'}],{history:false});
+        await waitFor(()=>D.getElementById('wk-reading-content')&&!D.getElementById('wk-reading-content').hasAttribute('aria-busy'));
+        assert.match(D.getElementById('wk-reading-content').textContent,/Fixture/);
         WK.wkCloseReadingMode();
-        await assert.rejects(WK.wkReadingLoadActivityFragment(params.page),/unavailable/);
+        assert.equal(WK.wkOpenReadingActivity({title:'Fixture',mount(){}}),true);
+        await assert.rejects(WK.wkReadingLoadActivityFragment(page),/invalid-reading-response/);
+        assert.equal(requests,1,'Existing response is not repeatedly downloaded, nor accepted as native');
+        native=true;
+        const result=await WK.wkReadingLoadActivityFragment(page,true);
+        assert.equal(WK.wkReadingRenderActivityFragment(D.getElementById('wk-reading-content'),result,true),true);
+        assert.equal(requests,2);
+        assert.equal(await WK.wkReadingLoadActivityFragment(page),result);
+        WK.wkCloseReadingMode();
     });
 
     test(skin + ': native reader expands only MobileFrontend page scaffolding and retains native controls', async t => {
@@ -129,7 +234,12 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(requests.length,1);
         assert.equal(requests[0].useskin,skin==='minerva'?'minerva':'vector');
         release();
-        assert.deepEqual(await speculative,await foreground);
+        const prefetched=await speculative,opened=await foreground;
+        assert.deepEqual(prefetched,opened);
+        assert.equal(WK.wkReadingCacheDiagnostics.snapshot().fragments.entries,0,'Speculation cannot grow the fragment store');
+        assert.equal(WK.wkReadingRenderActivityFragment(window.document.getElementById('wk-reading-content'),opened,true),true);
+        assert.equal(WK.wkReadingCacheDiagnostics.snapshot().fragments.entries,1);
+        assert.equal(await WK.wkReadingLoadActivityFragment('Next argument'),opened);
         assert.equal((await WK.wkReadingLoadActivityFragment('Next argument')).revid,21);
         assert.equal(requests.length,1);
         connection.saveData=true;

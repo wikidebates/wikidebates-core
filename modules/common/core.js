@@ -45,6 +45,56 @@
 		tick();
 	}
 
+	// DOM-dependent controls need no periodic timer. Test immediately, then
+	// observe real insertions/attribute changes until success or a deadline.
+	// Disconnect before invoking the mutating callback.
+	function wkWaitForDom( test, done, timeout, root ) {
+		var observer = null, timer = null, stopped = false;
+		function stop() {
+			if ( stopped ) return;
+			stopped = true;
+			stop.pending = false;
+			if ( observer ) observer.disconnect();
+			if ( timer !== null ) W.clearTimeout( timer );
+		}
+		function check() {
+			if ( stopped ) return;
+			var result = null;
+			try { result = test(); } catch ( e ) {}
+			if ( result ) {
+				stop();
+				try { done( result ); } catch ( e ) { console.error( 'WK DOM control failed', e ); }
+			}
+		}
+		stop.pending = true;
+		check();
+		if ( !stopped && typeof W.MutationObserver === 'function' ) {
+			observer = new W.MutationObserver( check );
+			observer.observe( root || D.documentElement, {
+				childList: true, subtree: true, attributes: true,
+				attributeFilter: [ 'id', 'class', 'href' ]
+			} );
+		}
+		if ( !stopped ) timer = W.setTimeout( function () { check(); stop(); }, timeout || 4000 );
+		return stop;
+	}
+
+	function wkMovePageControl( control, destination, styles ) {
+		if ( !control || !destination ) return false;
+		if ( control.parentNode !== destination ) destination.appendChild( control );
+		Object.keys( styles || {} ).forEach( function ( name ) {
+			if ( control.style[ name ] !== styles[ name ] ) control.style[ name ] = styles[ name ];
+		} );
+		return true;
+	}
+
+	function wkMoveCategoryControl() {
+		var control = D.getElementById( 'bouton-modifier-categories' );
+		var categories = D.getElementById( 'mw-normal-catlinks' );
+		var list = categories && categories.querySelector( 'ul' );
+		return wkMovePageControl( control, list && list.querySelector( 'li:last-child' ), { display: 'inline' } );
+	}
+
 	function wkRootNode( root ) {
 		if ( !root ) return D;
 		if ( root.jquery && root.length ) return root[ 0 ];
@@ -52,37 +102,70 @@
 		return D;
 	}
 
-	/* Initial hook notifications often describe the same document. Merge them
-	 * once, then scan only the roots supplied by subsequent content updates. */
+	var contentScans = [];
+	var pendingRoots = [];
+	var scanScheduled = false;
+	var scanHooksBound = false;
+
+	function queueContentScan() {
+		if ( scanScheduled ) return;
+		scanScheduled = true;
+		setTimeout( function () {
+			var roots = pendingRoots;
+			pendingRoots = [];
+			scanScheduled = false;
+			contentScans.slice().forEach( function ( entry ) {
+				var targets = entry.initialized ? roots : [ D ];
+				entry.initialized = true;
+				targets.forEach( function ( root ) {
+					try { entry.scan( root ); } catch ( error ) { console.error( 'WK content scan failed', error ); }
+				} );
+			} );
+		}, 0 );
+	}
+
+	function scheduleContentScan( root ) {
+		var el = wkRootNode( root );
+		if ( pendingRoots.some( function ( parent ) { return parent === el || parent.contains( el ); } ) ) return;
+		pendingRoots = pendingRoots.filter( function ( child ) { return !el.contains( child ); } );
+		pendingRoots.push( el );
+		queueContentScan();
+	}
+
+	// Share the hooks, pending roots and scheduled flush. Late subscribers
+	// get their own initial document scan without rescanning earlier ones.
 	function wkBindContentScan( scan ) {
-		var pending = [];
-		var scheduled = false;
-		var initialized = false;
-
-		function flush() {
-			var roots = pending;
-			pending = [];
-			scheduled = false;
-			initialized = true;
-			roots.forEach( scan );
+		contentScans.push( { scan: scan, initialized: false } );
+		if ( !scanHooksBound ) {
+			scanHooksBound = true;
+			mw.hook( 'wikipage.ready' ).add( function () {
+				if ( !contentScans.some( function ( entry ) { return entry.initialized; } ) ) queueContentScan();
+			} );
+			mw.hook( 'wikipage.content' ).add( scheduleContentScan );
 		}
+		queueContentScan();
+	}
 
-		function schedule( root ) {
-			var el = initialized ? wkRootNode( root ) : D;
-			if ( pending.some( function ( parent ) { return parent === el || parent.contains( el ); } ) ) return;
-			pending = pending.filter( function ( child ) { return !el.contains( child ); } );
-			pending.push( el );
-			if ( !scheduled ) {
-				scheduled = true;
-				setTimeout( flush, 0 );
+	function wkHasIn( root, selector ) {
+		var el = wkRootNode( root );
+		try { return !!( ( el.matches && el.matches( selector ) ) || ( el.querySelector && el.querySelector( selector ) ) ); }
+		catch ( e ) { return false; }
+	}
+
+	function wkLoadOnce( moduleName, idle ) {
+		if ( !wkOnce( 'wk:module:' + moduleName ) ) return;
+		var load = function () { try { mw.loader.load( moduleName ); } catch ( e ) {} };
+		if ( idle ) WK.wkIdle( load );
+		else load();
+	}
+
+	function wkDetectFeatures( root, features ) {
+		features.forEach( function ( feature ) {
+			if ( !feature.loaded && wkHasIn( root, feature.selector ) ) {
+				feature.loaded = true;
+				wkLoadOnce( feature.module, true );
 			}
-		}
-
-		mw.hook( 'wikipage.ready' ).add( function () {
-			if ( !initialized ) schedule( D );
 		} );
-		mw.hook( 'wikipage.content' ).add( schedule );
-		schedule( D );
 	}
 
 	function wkIsNs( ns ) {
@@ -100,12 +183,16 @@
 	function wkReplaceHtml( $target, html ) {
 		if ( !$target || !$target.length ) return;
 
-		var tmp = D.createElement( 'div' );
-		tmp.innerHTML = html;
-
-		var frag = D.createDocumentFragment();
-		while ( tmp.firstChild ) frag.appendChild( tmp.firstChild );
-
+		// Keep the historical string API. Callers that already parsed and
+		// validated the HTML can pass its fragment without serializing it.
+		var frag = html;
+		if ( typeof html === 'string' ) {
+			var tmp = D.createElement( 'div' );
+			tmp.innerHTML = html;
+			frag = D.createDocumentFragment();
+			while ( tmp.firstChild ) frag.appendChild( tmp.firstChild );
+		}
+		if ( !frag || frag.nodeType !== 11 ) throw new Error( 'wkReplaceHtml:invalid-fragment' );
 		$target[ 0 ].replaceWith( frag );
 	}
 
@@ -133,14 +220,46 @@
 		return '';
 	}
 
+	// Same adapter selection and ResourceLoader bridge for ordinary reading
+	// and the assessment launcher. These helpers do not load a module by
+	// themselves; the respective click/idle policies remain in the callers.
+	function wkReadingUiModule( skin ) {
+		if ( skin === 'minerva' || skin === 'minervaneue' || skin === 'minervaNeue' ) return 'ext.wikidebates.reading.ui.minerva';
+		if ( skin === 'vector' || skin === 'vector-2022' ) return 'ext.wikidebates.reading.ui.vector';
+		return null;
+	}
+
+	function wkLoadModules( modules ) {
+		return Promise.resolve().then( function () {
+			var request = mw.loader.using( modules );
+			// A resolved jQuery thenable schedules a timer. Bridge its
+			// done/fail callbacks directly while accepting native promises.
+			if ( request && typeof request.done === 'function' && typeof request.fail === 'function' ) {
+				return new Promise( function ( resolve, reject ) {
+					request.done( function () { resolve(); } ).fail( reject );
+				} );
+			}
+			return request;
+		} );
+	}
+
+	WK.wkReadingUiModule = wkReadingUiModule;
+	WK.wkLoadModules = wkLoadModules;
+
 	WK.D = D;
 	WK.W = W;
 
 	WK.wkOnce = wkOnce;
 	WK.wkIdle = wkIdle;
 	WK.wkWaitFor = wkWaitFor;
+	WK.wkWaitForDom = wkWaitForDom;
+	WK.wkMovePageControl = wkMovePageControl;
+	WK.wkMoveCategoryControl = wkMoveCategoryControl;
 	WK.wkRootNode = wkRootNode;
 	WK.wkBindContentScan = wkBindContentScan;
+	WK.wkHasIn = wkHasIn;
+	WK.wkLoadOnce = wkLoadOnce;
+	WK.wkDetectFeatures = wkDetectFeatures;
 
 	WK.wkIsNs = wkIsNs;
 	WK.wkIsView = wkIsView;

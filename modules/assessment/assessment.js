@@ -1,105 +1,41 @@
 'use strict';
 const model=require('ext.wikidebates.assessment.model');
-const {validate,needsImportance,points,shares,session,foundationValues,importanceValues,exact}=model;
-let serial=0;
+const {validate,needsImportance,points,shares,session,foundationValues,importanceValues,importanceKeys,exact}=model;
+const {createControls}=require('./assessment-controls.js');
+const {createNavigation,nextUnanswered}=require('./assessment-navigation.js');
+const {renderSummaryBody,bindSummaryReview}=require('./assessment-summary.js');
 function mount(host, definition, m, reader, personal, displayPrompt, options={}) {
     const hosted=options.hosted===true;
-    const data=JSON.parse(JSON.stringify(validate(definition))), state=session(data), d=host.ownerDocument;
-    let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
-    const revisions=new Map();
-    // Hosted undo is one private, in-memory action, not an answer history.
-    let undoChange=null,renderVersion=0,ignorePointerUntil=0,adviceSeen=false;
-    const prefix='wde-assessment-'+(++serial)+'-';
-    const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
-    const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',event=>{if(!hosted||b.isConnected)fn(event);});return b;};
-    // Only the historical triple-apostrophe emphasis convention is recognized.
-    // Everything else (including any HTML-like text) remains a literal text node.
-    function emphasis(tag,message){
-        const node=el(tag);
-        const parts=String(message||'').split("'''");
-        if(parts.length%2===0){node.textContent=String(message||'');return node;}
-        parts.forEach((part,i)=>{if(part)node.append(i%2?el('strong',part):d.createTextNode(part));});
-        return node;
-    }
-    function sideClass(node,side){
-        node.classList.add('wk-icon-before','wk-icon-argument','is-'+side);
-        return node;
-    }
-    const labelSelect=(label,choices,value,onChange)=>{
-        const row=el('div'),caption=el('label',label),select=el('select');
-        do{select.id=prefix+'field-'+(++labelSerial);}while(d.getElementById(select.id));
-        caption.htmlFor=select.id;select.setAttribute('autocomplete','off');
-        const empty=el('option',m.choose);empty.value='';select.append(empty);
-        choices.forEach(([v,l])=>{const o=el('option',l);o.value=String(v);select.append(o);});
-        select.value=value===null?'':String(value);
-        select.addEventListener('change',()=>onChange(select.value));
-        row.append(caption,select);return {row,setValue:v=>{select.value=v===null?'':String(v);},setDisabled:v=>{select.disabled=v;},focusFirst:()=>select.focus()};
-    };
-    const buttonChoices=(label,choices,value,onChange)=>{
-        const row=el('fieldset'),legend=el('legend',label),group=el('div');
-        group.className='wk-assessment-choices';row.append(legend,group);
-        const buttons=choices.map(([v,l])=>{
-            const b=button(l,event=>onChange(String(v),event));
-            b.classList.add('wk-assessment-choice','cdx-button--action-progressive');
-            group.append(b);return [v,b];
-        });
-        function setValue(value){
-            buttons.forEach(([v,b])=>{
-                const selected=value!==null&&String(value)===String(v);
-                b.setAttribute('aria-pressed',String(selected));
-                // The native normal/primary variants express the historic inverse selection.
-                b.classList.toggle('cdx-button--weight-primary',!selected);
-            });
-        }
-        // Tab/Enter/Space retain their native behavior. Arrows and Home/End
-        // move focus within a choice group without selecting an answer.
-        group.addEventListener('keydown',event=>{
-            if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
-            const enabled=buttons.map(([,b])=>b).filter(b=>!b.disabled);
-            const current=enabled.indexOf(event.target);
-            if(current<0)return;
-            let next=current;
-            const rtl=d.defaultView.getComputedStyle(group).direction==='rtl';
-            switch(event.key){
-                case 'ArrowLeft': next+=(rtl?1:-1);break;
-                case 'ArrowRight': next+=(rtl?-1:1);break;
-                case 'ArrowUp': next--;break;
-                case 'ArrowDown': next++;break;
-                case 'Home': next=0;break;
-                case 'End': next=enabled.length-1;break;
-                default:return;
-            }
-            event.preventDefault();
-            enabled[(next+enabled.length)%enabled.length].focus();
-        });
-        setValue(value);
-        return {row,setValue,setDisabled:disabled=>buttons.forEach(([,b])=>{b.disabled=disabled;}),
-            focusFirst:()=>((buttons.find(([,b])=>b.getAttribute('aria-pressed')==='true')||buttons[0])[1]).focus()};
-    };
-    const choice=hosted?buttonChoices:labelSelect;
+    const state=session(definition),data=state.definition,d=host.ownerDocument;
+    let index=0,view='argument',reviewing=false,personalController=null;
+    const sides={pro:[],con:[]},argumentIndex=new Map();
+    data.arguments.forEach((arg,i)=>{sides[arg.side].push(arg);argumentIndex.set(arg.id,i);});
+    const oneSide=!sides.pro.length||!sides.con.length;
+    let renderVersion=0,ignorePointerUntil=0;
+    const controls=createControls(d,m,hosted);
+    const {el,button,emphasis,choice}=controls;
+    const foundationChoices=Object.keys(foundationValues).map(k=>[k,m[k]]);
+    const importanceChoices=importanceValues.map((v,i)=>[v,m[importanceKeys[i]]]);
     const panel=el('section');panel.className='wde-activity wde-assessment'+(hosted?' wk-assessment-hosted':'');panel.setAttribute('aria-label',data.title);
-    const title=el('h2',data.title),notice=el('p',m.local),progress=el('p');
-    progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     const body=el('div'),actions=el('div');actions.className='wde-assessment-actions';
-    const progressBar=el('progress');
-    progressBar.className='wk-assessment-progress';progressBar.max=data.arguments.length;
-    progressBar.setAttribute('aria-label',m.progress);
-    const undo=hosted?button(m.undo,()=>{
-        const change=undoChange;
-        if(!change)return;
-        undoChange=null;
-        // A newly fetched revision can still invalidate this answer on render.
-        // Never restore another argument's answers or a full stale snapshot.
-        const revision=revisions.get(change.id);
-        if(revision!==change.revision)return;
-        state.clearArgument(change.id);
-        state.setFoundation(change.id,change.before.foundation);
-        if(needsImportance(change.before.foundation))state.setImportance(change.id,change.before.importance);
-        index=change.index;reviewing=change.reviewing;render(true);
-    }):null;
-    if(undo)undo.classList.add('cdx-button--weight-quiet');
-    function recordUndo(a,before){
-        undoChange={id:a.id,index,reviewing,before,revision:revisions.get(a.id)};
+    const navigation=createNavigation(panel,body);
+    // Keep at most one rendered hosted summary. Match the actual choices,
+    // not merely the weights: different appreciations can have equal scores.
+    let summaryCache=null;
+    if(hosted)bindSummaryReview(body,(id,action)=>{
+        if(view!=='summary')return;
+        const target=argumentIndex.get(id);
+        if(target===undefined)return;
+        navigation.rememberSummaryPosition(id,action);
+        reviewing=true;index=target;render(true);
+    });
+    const progress=hosted?null:el('p');
+    const progressBar=hosted?el('progress'):null;
+    if(hosted){
+        progressBar.className='wk-assessment-progress';progressBar.max=data.arguments.length;
+        progressBar.setAttribute('aria-label',m.progress);
+    }else{
+        progress.setAttribute('role','status');progress.setAttribute('aria-live','polite');
     }
     function allowChoice(event){
         // A second rapid pointer click may otherwise hit the next step or
@@ -115,66 +51,79 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         if(state.progress()||data.arguments.some(a=>state.read(a.id).foundation!==null)){
             if(!d.defaultView.confirm(m.confirm))return;
         }
-        state.clear();revisions.clear();undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+        state.clear();summaryCache=null;navigation.reset();reviewing=false;index=0;render(true);
     });
     if(hosted){
         reset.classList.add('cdx-button--weight-quiet','wk-assessment-reset');
         panel.append(body,actions);
-    }else panel.append(title,el('p',displayPrompt||data.prompt),notice,progress,body,actions,reset);
-    const revisionNotice=el('p');revisionNotice.setAttribute('role','status');panel.append(revisionNotice);
+    }else panel.append(el('h2',data.title),el('p',displayPrompt||data.prompt),el('p',m.local),progress,body,actions,reset);
     if(personal){
         personalController=personal.attach(panel,data,{
-            snapshot:()=>({rows:state.snapshot(),revisions:Array.from(revisions,([id,rev])=>({id,...rev}))}),
+            // Retain the v1 archive shape for old encrypted files. The legacy
+            // field is always empty in new files and never affects choices.
+            snapshot:()=>({rows:state.snapshot(),revisions:[]}),
             restore(saved){
-                if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||saved.revisions.length>data.arguments.length||
+                if(!exact(saved,['rows','revisions'])||!Array.isArray(saved.revisions)||
                     !Array.isArray(saved.rows))throw new Error('Invalid saved progress');
-                const incoming=new Map();
-                for(const r of saved.revisions){
-                    if(!exact(r,['id','pageid','revid'])||!data.arguments.some(a=>a.id===r.id&&a.page)||incoming.has(r.id)||
-                        !Number.isSafeInteger(r.pageid)||r.pageid<1||!Number.isSafeInteger(r.revid)||r.revid<1)throw new Error('Invalid saved revision');
-                    incoming.set(r.id,{pageid:r.pageid,revid:r.revid});
-                }
-                for(const a of data.arguments.filter(a=>a.page)){
-                    const row=saved.rows.find(r=>r&&r.id===a.id);
-                    if(row&&row.foundation!==null&&!incoming.has(a.id))throw new Error('Missing saved revision');
-                }
-                // Validate the whole replacement before mutating the current session.
                 state.restore(saved.rows);
-                revisions.clear();incoming.forEach((v,k)=>revisions.set(k,v));
-                undoChange=null;revisionNotice.textContent='';reviewing=false;index=0;render(true);
+                summaryCache=null;navigation.reset();reviewing=false;index=0;render(true);
             }
         });
     }
     function updateProgress(){
-        progress.textContent=m.progress+' : '+state.progress()+'/'+data.arguments.length;
+        const count=state.progress();
+        const text=m.progress+' : '+count+'/'+data.arguments.length;
         if(hosted){
-            progressBar.value=state.progress();
-            progressBar.setAttribute('aria-valuetext',progress.textContent);
-            reset.hidden=!data.arguments.some(a=>state.read(a.id).foundation!==null);
-            undo.hidden=!undoChange;undo.disabled=!undoChange;
-        }
+            progressBar.value=count;
+            progressBar.setAttribute('aria-valuetext',text);
+            reset.hidden=!count&&!data.arguments.some(a=>state.read(a.id).foundation!==null);
+        }else progress.textContent=text;
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
     function setHostedHeading(label,side,focus){
         if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
     }
-    function render(focus=false){
+    function goTo(target){
+        if(target===index)return;
+        if(hosted)navigation.history.push(index);
+        index=target;render(true);
+    }
+    function render(focus=false,resumeTop=null){
         const version=++renderVersion,current=()=>version===renderVersion&&panel.isConnected;
+        navigation.beginRender(hosted?resumeTop:null);
+        if(hosted&&view==='summary'&&summaryCache){
+            // Detach the existing nodes while an argument is being reviewed.
+            // No cached summary nodes are focusable or clickable in this view.
+            summaryCache.nodes.append(...body.childNodes);
+        }
         view='argument';body.classList.remove('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
         const a=data.arguments[index],s=state.read(a.id);
-        const sideArgs=data.arguments.filter(arg=>arg.side===a.side);
+        const sideArgs=sides[a.side];
         const h=heading(hosted?m.banner(m[a.side].toLowerCase(),sideArgs.indexOf(a)+1,sideArgs.length):
             m.argument+' '+(index+1)+'/'+data.arguments.length+' — '+m[a.side],false,hosted?'div':'h3');
-        if(hosted){h.className='wk-assessment-banner bandeau-en-tete searchaux wk-icon-before wk-icon-selfeval';body.append(progressBar);}
+        if(hosted){
+            // The progress element replaces the legacy bandeau-en-tete CSS rule.
+            h.className='wk-assessment-banner searchaux wk-icon-before wk-icon-selfeval';
+            body.append(progressBar);
+        }
+        let displayedCompletion;
+        function refreshSiblings(){
+            if(!hosted||!options.setSiblings)return;
+            const complete=state.complete(a.id);
+            if(displayedCompletion===complete)return;
+            displayedCompletion=complete;
+            options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
+                sideArgs.map(arg=>({id:arg.id,title:arg.label,completed:state.complete(arg.id),
+                    completedLabel:m.completed})),a.id,id=>{
+                    if(!current())return;
+                    const next=argumentIndex.get(id);
+                    if(next===undefined||next===index||data.arguments[next].side!==a.side)return;
+                    goTo(next);
+                });
+        }
         if(hosted){
             setHostedHeading(a.label,a.side,focus);
-            if(options.setSiblings)options.setSiblings(a.side,m.sideHeading(m[a.side].toLowerCase()),
-                sideArgs.map(arg=>({id:arg.id,title:arg.label})),a.id,id=>{
-                    if(!current())return;
-                    const next=data.arguments.findIndex(arg=>arg.id===id&&arg.side===a.side);
-                    if(next<0||next===index)return;
-                    index=next;render(true);
-                });
+            refreshSiblings();
         }else body.append(el('h4',a.label));
         let loaded=!a.page;
         const fragmentHost=el('div');
@@ -210,231 +159,142 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
                 copy.append(list,emphasis('p',m.advice3),el('p',m.advice4));
                 advice.append(copy);
-                const disclosure=el('details');disclosure.className='wk-assessment-advice-disclosure';
-                disclosure.open=!adviceSeen;
-                disclosure.append(el('summary',m.advice),advice);
-                disclosure.addEventListener('toggle',()=>{if(current()&&!disclosure.open)adviceSeen=true;});
-                fs.append(disclosure);
+                fs.append(advice);
             }
         }else fs.append(el('legend',m.foundation));
-        const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,(v,event)=>{
+        const foundation=choice(hosted?m.step1:m.foundation,foundationChoices,s.foundation,(v,event)=>{
             if(hosted&&(!loaded||!current()||!allowChoice(event)))return;
-            const before=state.read(a.id);
-            if(hosted&&before.foundation!==(v||null))recordUndo(a,before);
-            if(hosted&&index===0)adviceSeen=true;
             state.setFoundation(a.id,v||null);
-            foundation.setValue(state.read(a.id).foundation);
-            importance.setValue(state.read(a.id).importance);
+            const selected=state.read(a.id);
+            // A terminal hosted choice replaces the whole view immediately.
+            // Do not rebuild its sibling list or controls just before leaving.
+            if(hosted&&!needsImportance(selected.foundation)){advance();return;}
+            foundation.setValue(selected.foundation);
+            importance.setValue(selected.importance);
             update();
-            if(hosted){
-                if(!needsImportance(state.read(a.id).foundation))advance();
-                else importance.focusFirst();
-            }
+            if(hosted)importance.focusFirst();
         });
-        const importance=choice(hosted?m.step2:m.importance,importanceValues.map((v,i)=>[v,m[['none','little','some','important','very'][i]]]),
+        const importance=choice(hosted?m.step2:m.importance,importanceChoices,
             s.importance,(v,event)=>{
                 if(hosted&&(!loaded||!current()||!needsImportance(state.read(a.id).foundation)||!allowChoice(event)))return;
-                const before=state.read(a.id),value=v===''?null:Number(v);
-                if(hosted&&before.importance!==value)recordUndo(a,before);
-                state.setImportance(a.id,value);importance.setValue(state.read(a.id).importance);update();
-                if(hosted)advance();
+                const value=v===''?null:Number(v);
+                state.setImportance(a.id,value);
+                if(hosted){advance();return;}
+                importance.setValue(state.read(a.id).importance);update();
             });
         fs.append(foundation.row,importance.row);body.append(fs);
-        const previous=button(m.previous,()=>{if(hosted&&!current())return;index--;render(true);});previous.disabled=index===0||reviewing;
-        // A direct jump can leave gaps. Hosted auto-advance follows the
-        // unanswered arguments, wrapping once, and never shows a partial result.
-        function nextUnanswered(){
-            let next=data.arguments.findIndex((arg,i)=>i>index&&!state.complete(arg.id));
-            if(next<0)next=data.arguments.findIndex((arg,i)=>i!==index&&!state.complete(arg.id));
-            return next;
-        }
+        const previous=button(m.previous,()=>{
+            if(hosted){
+                if(!current()||!navigation.history.length)return;
+                index=navigation.history.pop();
+            }else index--;
+            render(true);
+        });
+        previous.disabled=reviewing||(hosted?!navigation.history.length:index===0);
+        // Finish the current camp before moving to the other one, including
+        // gaps left by direct jumps and answers that are only partially filled.
         function advance(){
             if(!state.complete(a.id)||(hosted&&(!loaded||!current())))return;
             if(hosted){
-                if(state.summary()){renderSummary();return;}
+                if(state.allComplete()){
+                    navigation.retargetSummary(a.id);
+                    renderSummary();return;
+                }
                 reviewing=false;
-                const target=nextUnanswered();
-                if(target>=0){index=target;render(true);}
+                const target=nextUnanswered(data.arguments,index,state);
+                if(target>=0)goTo(target);
                 return;
             }
             if(index===data.arguments.length-1){
-                if(state.summary())renderSummary();
+                if(state.allComplete())renderSummary();
             }else{index++;render(true);}
         }
-        const next=button(reviewing||index===data.arguments.length-1?m.results:m.next,advance);
-        actions.append(previous,next);
+        // In the hosted debate every completed choice advances automatically.
+        // Only a review opened from the completed summary needs a return to it
+        // without changing or reconfirming an existing choice.
+        const next=hosted?(reviewing?button(m.results,advance):null):
+            button(index===data.arguments.length-1?m.results:m.next,advance);
+        actions.append(previous);
+        if(next)actions.append(next);
         if(hosted){
             previous.classList.add('cdx-button--weight-quiet');
-            next.classList.add('cdx-button--weight-quiet');
-            actions.append(undo,reset);
+            if(next)next.classList.add('cdx-button--weight-quiet');
         }
         function update(){
             const active=needsImportance(state.read(a.id).foundation);
             foundation.setDisabled(!loaded);
             importance.row.hidden=!active;importance.setDisabled(!active||!loaded);
-            next.disabled=!loaded||!state.complete(a.id)||(!hosted&&index===data.arguments.length-1&&!state.summary());
-            if(hosted)next.textContent=nextUnanswered()<0?m.results:m.next;
+            if(next)next.disabled=!loaded||!state.complete(a.id)||
+                ((hosted||index===data.arguments.length-1)&&!state.allComplete());
             updateProgress();
             if(hosted){
+                refreshSiblings();
                 previous.hidden=previous.disabled;
-                next.hidden=next.disabled;
-                actions.hidden=previous.hidden&&next.hidden&&undo.hidden&&reset.hidden;
+                if(next)next.hidden=next.disabled;
+                actions.hidden=previous.hidden&&(!next||next.hidden);
                 // Reveal the final enabled controls only after inserting the
                 // argument, never while the loading placeholder is visible.
                 fs.hidden=!loaded;
             }
         }
         update();
+        if(loaded)navigation.restorePendingScroll();
         if(a.page){
-            if(reader)reader.display(fragmentHost,a.page,[],meta=>{
+            if(reader)reader.display(fragmentHost,a.page,[],()=>{
                 if(hosted&&!current())return;
-                const previous=revisions.get(a.id);
-                if(previous&&(previous.pageid!==meta.pageid||previous.revid!==meta.revid)){
-                    state.clearArgument(a.id);
-                    if(undoChange?.id===a.id)undoChange=null;
-                    foundation.setValue(null);importance.setValue(null);
-                    revisionNotice.textContent=m.revised||'';
-                }
-                // Preserve identity for one-step undo when the revision is unchanged.
-                if(!previous||previous.pageid!==meta.pageid||previous.revid!==meta.revid)revisions.set(a.id,{pageid:meta.pageid,revid:meta.revid});
-                loaded=true;update();
-                const nextArgument=data.arguments[hosted?nextUnanswered():index+1];
+                loaded=true;update();navigation.restorePendingScroll();
+                const nextArgument=data.arguments[hosted?nextUnanswered(data.arguments,index,state):index+1];
                 if(hosted&&!reviewing&&nextArgument&&nextArgument.page&&reader.prefetch)reader.prefetch(nextArgument.page);
             });
             else fragmentHost.append(el('p',a.page));
         }
         if(!hosted&&focus)h.focus();
     }
-    function renderSummary(focus=true){
-        const result=state.summary();if(!result)return;
-        const historical=hosted&&typeof m.history==='function';
-        const oneSide=new Set(data.arguments.map(a=>a.side)).size===1;
-        ++renderVersion;view='summary';reviewing=false;if(hosted)body.classList.add('wk-assessment-summary');body.replaceChildren();actions.replaceChildren();updateProgress();
+    function renderSummary(focus=true,resumeTop=null){
+        const answers=hosted?state.snapshot():null;
+        const reuse=hosted&&summaryCache&&answers.every((row,i)=>{
+            const old=summaryCache.answers[i];
+            return row.foundation===old.foundation&&row.importance===old.importance;
+        });
+        const result=reuse?null:state.summary();
+        if(!reuse&&!result)return;
+        const alreadyDisplayed=view==='summary';
+        navigation.beginRender(null);
+        ++renderVersion;view='summary';reviewing=false;navigation.history.length=0;
+        if(hosted)body.classList.add('wk-assessment-summary');
+        if(!reuse){summaryCache=null;body.replaceChildren();}
+        actions.replaceChildren();updateProgress();
         const h=hosted?null:heading(m.weights,false);
+        const anchor=navigation.takeSummaryReturn();
         if(hosted){
-            setHostedHeading(m.summary,null,focus);
+            setHostedHeading(m.summary,null,focus&&!anchor);
             if(options.setSiblings)options.setSiblings(null,'',[],null,null);
         }
-        if(hosted){
-            if(!historical||oneSide)body.append(el('p',m.weights));
-            if(result.percentages){
-                const share=el('div');share.className='wk-assessment-share';share.setAttribute('role','img');
-                const value=100*result.totals.pro/(result.totals.pro+result.totals.con);
-                share.style.setProperty('--wk-assessment-pro-share',value+'%');
-                share.setAttribute('aria-label',m.pro+' : '+result.percentages.pro+' %; '+m.con+' : '+result.percentages.con+' %');
-                // Historical pie labels, positioned at the actual sector centres.
-                // Keep exact sector sizes even when rounded labels sum to 101.
-                for(const side of ['pro','con']){
-                    if(!result.totals[side])continue;
-                    const pct=side==='pro'?value:100-value;
-                    const angle=(side==='pro'?value/2:value+(100-value)/2)*Math.PI/50;
-                    const outside=pct<8;
-                    const radius=pct===100?0:outside?50:29;
-                    const label=el('span',result.percentages[side]+' %');
-                    label.className='wk-assessment-share-label is-'+side;
-                    if(outside){
-                        share.classList.add('wk-assessment-share--outside-label');
-                        label.classList.add('wk-assessment-share-label--outside');
-                    }
-                    label.setAttribute('aria-hidden','true');
-                    label.style.left=(50+radius*Math.sin(angle))+'%';
-                    label.style.top=(50-radius*Math.cos(angle))+'%';
-                    share.append(label);
-                }
-                body.append(share);
-            }
-        }
-        if(oneSide)body.append(el('p',m.oneSide));
-        for(const side of ['pro','con']){
-            const value=result.totals[side],pct=result.percentages;
-            const count=hosted?m.pointCount(value):value+' '+m.points.toLowerCase();
-            const label=el('p',m[side]+' : '+count+(pct?' ('+pct[side]+' %)':''));
-            if(hosted&&pct)label.className='wk-assessment-result wk-assessment-result--'+side;
-            if(!historical||oneSide)body.append(label);
-            if(pct){
-                const meter=el('meter');meter.min=0;meter.max=100;meter.value=pct[side];
-                meter.setAttribute('aria-label',m[side]+' : '+pct[side]+' %');body.append(meter);
-            }
-        }
-        if(historical&&!oneSide){
-            if(!result.percentages){
-                body.append(el('p',m.history('zero')));
-                body.append(el('p',m.noWeight));
-            }else{
-                const pct=result.percentages;
-                const winner=pct.pro===pct.con?null:pct.pro>pct.con?'pro':'con';
-                const score=Math.max(pct.pro,pct.con);
-                if(winner){
-                    const lead=el('p',m.history('result',m[winner].toLowerCase(),score));
-                    lead.className='wk-assessment-history-result';body.append(lead);
-                }else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-                // Historical text uses strictly greater-than boundaries on
-                // the rounded shares, not a diagnosis of the participant.
-                const interpretation=score>90?['91']:score>80?['81',data.title]:
-                    score>70?['71',m[winner].toLowerCase()]:
-                    score>60?['61',m[winner==='pro'?'con':'pro'].toLowerCase()]:
-                    score>50?['51',m[winner].toLowerCase()]:['tie'];
-                const analysis=el('p');
-                analysis.append(el('strong',m.history('analysis')),d.createTextNode(' '+m.history('analysis-'+interpretation[0],...interpretation.slice(1))));
-                body.append(analysis);
-            }
-        }else if(!result.percentages)body.append(el('p',m.noWeight));
-        else if(result.totals.pro===result.totals.con)body.append(el('p',m.tie));
-        const rounding=el('p',m.rounding);
-        if(historical)rounding.className='wk-assessment-history-note';
-        body.append(rounding,el(hosted?'h2':'h4',hosted?m.hostedDetails:m.details));
-        if(hosted)body.append(emphasis('p',m.formula));
-        const details=(row,i)=>{
-            const li=el('li'),description=m[row.foundation]+'; '+m.importance+' : '+
-                (row.importance===null?m.notApplicable:m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]])+
-                '; '+m.points+' : '+row.weight;
-            if(hosted){
-                li.className='wk-assessment-detail-row';
-                const content=el('div'),action=button(data.arguments[i].label,()=>{reviewing=true;index=i;render(true);});
-                action.classList.add('wk-assessment-review-link','cdx-button--action-progressive','cdx-button--weight-quiet');
-                if(historical){
-                    content.append(action,d.createTextNode(' : '));
-                    const description=emphasis('span',row.foundation==='unknown'?m.history('detail-unknown'):
-                        m.history('detail-foundation',m[row.foundation].toLowerCase()));
-                    content.append(description);
-                    if(row.importance!==null)content.append(emphasis('span',m.history('detail-importance',
-                        m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]].toLowerCase())));
-                    else content.append(d.createTextNode('.'));
-                }else{
-                    content.append(action,d.createTextNode(' — '),el('strong',m[row.foundation]));
-                    if(row.importance!==null){
-                        content.append(d.createTextNode(' · '),el('strong',m[['none','little','some','important','very'][importanceValues.indexOf(row.importance)]]));
-                    }
-                }
-                const score=el('div');score.className='wk-assessment-detail-points';
-                const marks=el('span');marks.className='wk-assessment-point-marks';marks.setAttribute('aria-hidden','true');
-                for(let n=0;n<row.weight;n++){
-                    const mark=sideClass(el('span'),row.side);mark.classList.add('wk-assessment-point-mark','mw-no-invert');marks.append(mark);
-                }
-                score.append(marks,el('span',m.pointCount(row.weight)));
-                li.append(content,score);
-            }else li.textContent=data.arguments[i].label+' — '+description;
-            return li;
-        };
-        if(hosted){
-            for(const side of ['pro','con']){
-                const rows=result.rows.map((row,i)=>({row,i})).filter(x=>x.row.side===side).sort((a,b)=>b.row.weight-a.row.weight);
-                if(!rows.length)continue;
-                const list=el('ol');list.className='wk-assessment-detail-list';
-                rows.forEach(({row,i})=>list.append(details(row,i)));
-                body.append(sideClass(el('h3',m.sideHeading(m[side].toLowerCase())),side),list);
-            }
+        if(reuse){
+            if(!alreadyDisplayed)body.replaceChildren(summaryCache.nodes);
         }else{
-            const ul=el('ul');result.rows.forEach((row,i)=>ul.append(details(row,i)));body.append(ul);
+            renderSummaryBody({body,result,data,m,hosted,oneSide,controls});
+            if(hosted)summaryCache={answers,nodes:d.createDocumentFragment()};
         }
         if(hosted){
-            actions.append(undo,reset);
-            actions.hidden=undo.hidden&&reset.hidden;
+            actions.append(reset);
+            actions.hidden=reset.hidden;
+            if(anchor)navigation.restoreSummaryPosition(anchor,focus);
+            else navigation.applyScroll(resumeTop);
         }else actions.append(button(m.back,()=>{index=0;render(true);}));
         if(!hosted&&focus)h.focus();
     }
     host.replaceChildren(panel);render();
-    return {resume(){if(view==='summary')renderSummary(false);else render(false);},
-        suspend(){if(personalController&&personalController.suspend)personalController.suspend();}};
+    return {
+        isSummary:()=>view==='summary',
+        resume(){
+            if(view==='summary')renderSummary(false,navigation.resumeTop());
+            else render(false,navigation.resumeTop());
+        },
+        suspend(top){
+            if(hosted)navigation.suspend(top);
+            if(personalController&&personalController.suspend)personalController.suspend();
+        }
+    };
 }
 module.exports={validate,needsImportance,points,shares,session,mount};

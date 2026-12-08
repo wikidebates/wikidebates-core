@@ -88,7 +88,9 @@
 		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
 		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
 		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
-		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave"
+		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
+		"ApiMakeParserOptions": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationPilot::onApiMakeParserOptions",
+		"ParserAfterParse": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
@@ -180,13 +182,46 @@
 			],
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule"
 		},
-		"ext.wikidebates.common.parse": {
+		"ext.wikidebates.common.parseShared": {
 			"scripts": [
-				"common/parse.js"
+				"common/parse-shared.js"
 			],
 			"dependencies": [
 				"jquery",
 				"mediawiki.api"
+			]
+		},
+		"ext.wikidebates.common.pageParse": {
+			"scripts": [
+				"common/parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.wikitextParse": {
+			"scripts": [
+				"common/wikitext-parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.expand": {
+			"scripts": [
+				"common/expand.js"
+			],
+			"dependencies": [
+				"jquery",
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
+			]
+		},
+		"ext.wikidebates.common.parse": {
+			"dependencies": [
+				"ext.wikidebates.common.pageParse",
+				"ext.wikidebates.common.wikitextParse",
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.scan": {
@@ -207,16 +242,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
-			]
-		},
-		"ext.wikidebates.features.autoId": {
-			"scripts": [
-				"features/autoId.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core"
+				"ext.wikidebates.common.wikitextParse"
 			]
 		},
 		"ext.wikidebates.reading.core": {
@@ -229,7 +255,7 @@
 				"mediawiki.util",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse",
+				"ext.wikidebates.common.pageParse",
 				"ext.wikidebates.reading.controls.styles"
 			]
 		},
@@ -313,7 +339,6 @@
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
 				"wk-assessment-debate-notice",
 				"wk-assessment-debate-prompt",
 				"wk-assessment-debate-resume",
@@ -323,13 +348,13 @@
 				"wk-assessment-file",
 				"wk-assessment-foundation",
 				"wk-assessment-founded",
-				"wk-assessment-hosted-advice",
 				"wk-assessment-hosted-advice1",
 				"wk-assessment-hosted-advice2",
 				"wk-assessment-hosted-advice3",
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
 				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
@@ -355,7 +380,6 @@
 				"wk-assessment-hosted-step2",
 				"wk-assessment-hosted-summary",
 				"wk-assessment-hosted-title",
-				"wk-assessment-hosted-undo",
 				"wk-assessment-importance",
 				"wk-assessment-important",
 				"wk-assessment-justifications",
@@ -387,7 +411,6 @@
 				"wk-assessment-restored",
 				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
 				"wk-assessment-saved",
 				"wk-assessment-saveerror",
@@ -518,7 +541,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.helpTooltips": {
@@ -646,8 +669,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse",
-				"ext.wikidebates.features.autoId"
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.vector.refTooltips": {
@@ -700,7 +722,6 @@
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
 				"wk-assessment-debate-notice",
 				"wk-assessment-debate-prompt",
 				"wk-assessment-debate-resume",
@@ -710,13 +731,13 @@
 				"wk-assessment-file",
 				"wk-assessment-foundation",
 				"wk-assessment-founded",
-				"wk-assessment-hosted-advice",
 				"wk-assessment-hosted-advice1",
 				"wk-assessment-hosted-advice2",
 				"wk-assessment-hosted-advice3",
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
 				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
@@ -742,7 +763,6 @@
 				"wk-assessment-hosted-step2",
 				"wk-assessment-hosted-summary",
 				"wk-assessment-hosted-title",
-				"wk-assessment-hosted-undo",
 				"wk-assessment-importance",
 				"wk-assessment-important",
 				"wk-assessment-justifications",
@@ -774,7 +794,6 @@
 				"wk-assessment-restored",
 				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
 				"wk-assessment-saved",
 				"wk-assessment-saveerror",
@@ -973,7 +992,11 @@
 		},
 		"ext.wikidebates.assessment.player": {
 			"packageFiles": [
-				"assessment/assessment.js"
+				"assessment/assessment.js",
+				"assessment/assessment-controls.js",
+				"assessment/assessment-navigation.js",
+				"assessment/assessment-summary.js",
+				"assessment/assessment-chart.js"
 			],
 			"styles": [
 				"assessment/assessment.css"
@@ -992,6 +1015,30 @@
 			"packageFiles": [
 				"assessment/init.js",
 				"assessment/launch.js",
+				"assessment/debate-shell.js"
+			],
+			"styles": [
+				"assessment/launch.css"
+			],
+			"messages": [
+				"wk-assessment-debate-resume",
+				"wk-assessment-debate-start",
+				"wk-assessment-debate-unavailable",
+				"wk-assessment-hosted-error",
+				"wk-assessment-hosted-title"
+			],
+			"dependencies": [
+				"mediawiki.base",
+				"mediawiki.util",
+				"jquery",
+				"ext.wikidebates.assessment.button.styles",
+				"ext.wikidebates.common.core"
+			]
+		},
+		"ext.wikidebates.assessment.runtime": {
+			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
+			"packageFiles": [
+				"assessment/runtime.js",
 				"assessment/debate-definition.js",
 				"assessment/native-reader.js"
 			],
@@ -999,31 +1046,18 @@
 				"assessment/hosted.css"
 			],
 			"messages": [
-				"wk-assessment-argument",
-				"wk-assessment-back",
-				"wk-assessment-choose",
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
-				"wk-assessment-debate-notice",
-				"wk-assessment-debate-prompt",
-				"wk-assessment-debate-resume",
-				"wk-assessment-debate-start",
-				"wk-assessment-debate-unavailable",
-				"wk-assessment-details",
-				"wk-assessment-file",
-				"wk-assessment-foundation",
 				"wk-assessment-founded",
-				"wk-assessment-hosted-advice",
 				"wk-assessment-hosted-advice1",
 				"wk-assessment-hosted-advice2",
 				"wk-assessment-hosted-advice3",
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
-				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
 				"wk-assessment-hosted-formula",
 				"wk-assessment-hosted-history-analysis",
@@ -1046,58 +1080,31 @@
 				"wk-assessment-hosted-step1",
 				"wk-assessment-hosted-step2",
 				"wk-assessment-hosted-summary",
-				"wk-assessment-hosted-title",
-				"wk-assessment-hosted-undo",
-				"wk-assessment-importance",
 				"wk-assessment-important",
 				"wk-assessment-justifications",
 				"wk-assessment-little",
-				"wk-assessment-local",
-				"wk-assessment-next",
 				"wk-assessment-none",
-				"wk-assessment-notapplicable",
 				"wk-assessment-noweight",
 				"wk-assessment-objections",
 				"wk-assessment-oneside",
-				"wk-assessment-password",
-				"wk-assessment-personal",
-				"wk-assessment-personalhelp",
-				"wk-assessment-points",
 				"wk-assessment-previous",
 				"wk-assessment-pro",
 				"wk-assessment-progress",
-				"wk-assessment-reading-cachemiss",
-				"wk-assessment-reading-cacheunavailable",
-				"wk-assessment-reading-error",
-				"wk-assessment-reading-expand",
-				"wk-assessment-reading-legacy",
 				"wk-assessment-reading-loading",
-				"wk-assessment-reading-open",
 				"wk-assessment-reading-retry",
-				"wk-assessment-replaceanswers",
 				"wk-assessment-reset",
-				"wk-assessment-restored",
-				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
-				"wk-assessment-saved",
-				"wk-assessment-saveerror",
-				"wk-assessment-savefile",
 				"wk-assessment-some",
-				"wk-assessment-static",
 				"wk-assessment-tie",
-				"wk-assessment-unavailable",
 				"wk-assessment-unfounded",
 				"wk-assessment-unknown",
 				"wk-assessment-very",
-				"wk-assessment-weights",
-				"wk-assessment-working"
+				"wk-assessment-weights"
 			],
 			"dependencies": [
 				"mediawiki.base",
 				"mediawiki.util",
-				"jquery",
 				"ext.wikidebates.assessment.model",
 				"ext.wikidebates.assessment.player",
 				"ext.wikidebates.assessment.button.styles"
@@ -1216,6 +1223,22 @@
 		},
 		"WikidebatesDebateAssessmentPilotTitles": {
 			"value": []
+		},
+		"WikidebatesNativeGraphReadReview": {
+			"value": false,
+			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
+		},
+		"WikidebatesNativeGraphCycleReview": {
+			"value": false,
+			"description": "Separate exact-epoch approval for SQL negative cycle proofs on existing argument-to-redirect edits. Disabled by default; reader approval alone is insufficient."
+		},
+		"WikidebatesNativeGraphCacheReuse": {
+			"value": false,
+			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."
+		},
+		"WikidebatesNativeGraphHtmlCacheReuse": {
+			"value": false,
+			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
 		}
 	},
 	"manifest_version": 2,

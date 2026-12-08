@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\EditPage\EditPage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -72,6 +73,11 @@ final class ArgumentCycleGuard {
 		}
 		$targets = self::targets( $text, $config );
 		return $targets === null ? null : [ 'kind' => 'argument', 'targets' => $targets ];
+	}
+
+	/** Independent, read-only audit of the actual edit guard's lexical contract. */
+	public static function literalShapeForAudit( string $text, array $config ): ?array {
+		return self::shape( $text, $config );
 	}
 
 	/** A title can be encountered through several independent redirect chains. */
@@ -159,8 +165,11 @@ final class ArgumentCycleGuard {
 	 */
 	public static function validate(
 		IContextSource $context, Title $subject, ?string $before, string $after, array $config,
-		?array &$proof = null
+		?array &$proof = null, ?array &$sqlProof = null
 	): string {
+		if ( $sqlProof !== null ) {
+			$sqlProof = [];
+		}
 		if ( $subject->getNamespace() !== NS_MAIN || $after === $before ) {
 			return 'ok';
 		}
@@ -276,6 +285,24 @@ final class ArgumentCycleGuard {
 			}
 		}
 
+		// The resolved graph is sufficient only when the old source is an
+		// existing argument. An old alias or a missing name has no such SQL
+		// identity. Only callers that can carry the final write fence may
+		// accept a negative; all others keep the live traversal.
+		if ( $isRedirect && ( $oldShape['kind'] ?? null ) === 'argument' &&
+			count( $pending ) === 1 && $proof !== null && $sqlProof !== null ) {
+			$candidate = GraphCycleProof::tryNegative( $context, $subject, $before, $pending[0] );
+			if ( $candidate !== null ) {
+				if ( !self::observe( $observed, $subject->getDBkey(), $candidate['source'] ) ||
+					!self::observationsMatch( $observed ) ) {
+					return 'changed';
+				}
+				$proof = $observed;
+				$sqlProof = $candidate;
+				return 'ok';
+			}
+		}
+
 		$seen = [];
 		while ( $pending ) {
 			$item = array_pop( $pending );
@@ -319,7 +346,8 @@ final class ArgumentCycleGuard {
 	 * and relation set. It is request-local and consumed only once.
 	 */
 	public static function stage(
-		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed
+		Title $title, ?RevisionRecord $previous, string $text, array $config, array $observed,
+		array $sqlProof = []
 	): bool {
 		self::discard( $title );
 		$shape = self::shape( $text, $config );
@@ -331,11 +359,19 @@ final class ArgumentCycleGuard {
 		] : null ) ) {
 			return false;
 		}
+		if ( $sqlProof && ( $shape['kind'] !== 'redirect' || !$previous ||
+			( $sqlProof['source'] ?? null ) !== [
+				'id' => (int)$previous->getPageId(), 'revision' => (int)$previous->getId(),
+			] || ( $observed['t:' . $title->getDBkey()] ?? null ) !== $sqlProof['source'] ||
+			( $observed['t:' . ( $sqlProof['target_title'] ?? '' )] ?? null ) !== ( $sqlProof['target'] ?? null ) ) ) {
+			return false;
+		}
 		self::$pending[$title->getDBkey()] = [
 			'base' => (int)( $previous?->getId() ?? 0 ),
 			'config' => $config,
 			'shape' => $shape,
 			'observed' => $observed,
+			'sql' => $sqlProof,
 		];
 		return true;
 	}
@@ -366,6 +402,7 @@ final class ArgumentCycleGuard {
 		$lock = PHP_SAPI !== 'cli' ||
 			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
 		if ( $actual === null || $actual != $proof['shape'] || $base !== $proof['base'] ||
+			( $proof['sql'] && !GraphCycleProof::lockConfigured( $proof['sql'] ) ) ||
 			!self::observationsMatch( $proof['observed'], $lock ) ) {
 			$status->fatal( 'wikidebates-argument-relation-changed' );
 			$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
@@ -393,10 +430,10 @@ final class ArgumentCycleGuard {
 		if ( $revision && !$previous instanceof WikitextContent ) {
 			$result = 'unverified';
 		} else {
-			$proof = [];
-			$result = self::validate( $context, $title, $previous?->getText(), $text, $config, $proof );
+			$proof = $sqlProof = [];
+			$result = self::validate( $context, $title, $previous?->getText(), $text, $config, $proof, $sqlProof );
 			if ( $result === 'ok' ) {
-				if ( self::stage( $title, $revision, $text, $config, $proof ) ) {
+				if ( self::stage( $title, $revision, $text, $config, $proof, $sqlProof ) ) {
 					return true;
 				}
 				$result = 'changed';

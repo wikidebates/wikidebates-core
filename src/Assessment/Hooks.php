@@ -3,6 +3,7 @@ namespace MediaWiki\Extension\Wikidebates\Assessment;
 
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Config\Config;
+use MediaWiki\Extension\Wikidebates\Seo\Metadata;
 
 final class Hooks {
     /** Validate the explicitly scoped pilot list (never a legacy global fallback). */
@@ -32,12 +33,20 @@ final class Hooks {
             $config->get( 'WikidebatesExercisesDebateAssessmentEnabled' ) === true &&
             self::pilotAllows( $dbKey, $config->get( 'WikidebatesExercisesDebateAssessmentPilotTitles' ) );
     }
+    /** Skip only a positively identified native argument; old ParserOutput may lack metadata. */
+    public static function renderedTypeAllows( mixed $data ): bool {
+        return !is_array( $data ) || ( $data['wd_kind'] ?? null ) !== 'argument';
+    }
+
     public static function onBeforePageDisplay( $out, $skin ): void {
         $config = MediaWikiServices::getInstance()->getMainConfig();
         $title = $out->getTitle();
         if ( !$title || $title->getNamespace() !== NS_MAIN ||
             !self::configuredPilotAllows( $config, $title->getDBkey() ) ||
             !in_array( $skin->getSkinName(), [ 'vector', 'vector-2022', 'minerva', 'minervaneue', 'minervaNeue' ], true ) ) {
+            return;
+        }
+        if ( $out->isArticle() && !self::renderedTypeAllows( $out->getProperty( Metadata::DATA_KEY ) ) ) {
             return;
         }
         $out->addJsConfigVars( 'wgWikidebatesDebateAssessment', true );

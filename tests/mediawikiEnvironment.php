@@ -99,13 +99,19 @@ function wikidebatesTestConfig($settings): void {
 			'WikidebatesNativeGraphCachePilotTitles' => ['WD_incremental_child'],
 			'WikidebatesNativeGraphCachePilotContract' => hash('sha256', 'fixture only local renewal ' . (getenv('WD_TEST_LANGUAGE') ?: 'en'))
 		] : []),
+		...(defined('WD_TEST_GRAPH_READ_REVIEW') ? [
+			'WikidebatesNativeGraphReadReview' => WD_TEST_GRAPH_READ_REVIEW
+		] : []),
 		...(defined('WD_TEST_GRAPH_SMW_REVIEW') ? [
 			'WikidebatesNativeGraphCachePilotTitles' => WD_TEST_GRAPH_SMW_REVIEW['pilot_titles'],
 			'WikidebatesNativeGraphCachePilotContract' => WD_TEST_GRAPH_SMW_CONTRACT,
 			'WikidebatesNativeGraphNavigationReview' => WD_TEST_GRAPH_SMW_REVIEW
 		] : []),
-		'WikidebatesReadingFragments' => $semanticCacheLab,
-		'WikidebatesReadingCacheDirectory' => $semanticCacheLab ? $temporary : false,
+		'WikidebatesReadingFragments' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE'),
+		'WikidebatesReadingCacheDirectory' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE') ? $temporary : false,
+		...(defined('WD_TEST_GRAPH_RENDER_CACHE') ? [
+			'WikidebatesNativeGraphCacheReuse' => true
+		] : []),
 		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
@@ -156,7 +162,7 @@ function wikidebatesTestConfig($settings): void {
 	if (defined('WD_TEST_LINK_PREVIEW')) {
 		$GLOBALS['wgPFEnableStringFunctions'] = true;
 	}
-	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW')) {
+	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE')) {
 		wfLoadSkin('Vector');
 	}
 	if (defined('WD_TEST_LUA_ARCHIVE')) {

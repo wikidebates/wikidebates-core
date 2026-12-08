@@ -1,0 +1,257 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
+
+/** Loopback-only real HTTP tests against the same disposable MariaDB fixture. */
+final class WDGraphHttpLab {
+	private string $state;
+	private string $origin;
+	private $process;
+	private array $measurements = [];
+
+	public function __construct( string $temporary, string $install, string $socket, string $database,
+		string $language, array $review, string $deniedTitle ) {
+		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
+			!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database ) ||
+			!is_file( $install . '/extensions/MinervaFileCache/extension.json' ) ||
+			!is_file( $install . '/skins/MinervaNeue/skin.json' ) ||
+			!is_file( $install . '/extensions/MobileFrontend/extension.json' ) ) {
+			throw new RuntimeException( 'HTTP lab requires exact farm and disposable database' );
+		}
+		$this->state = $temporary . '/graph-http';
+		mkdir( $this->state, 0700 );
+		foreach ( [ 'docroot', 'cache', 'html', 'legacy', 'reading' ] as $dir ) {
+			mkdir( $this->state . '/' . $dir, 0700 );
+		}
+		$probe = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $error );
+		if ( !$probe ) { throw new RuntimeException( 'Cannot reserve loopback test port' ); }
+		$address = stream_socket_get_name( $probe, false );
+		fclose( $probe );
+		$this->origin = 'http://' . $address;
+		$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
+		file_put_contents( $this->state . '/config.json', json_encode( [
+			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
+			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
+			// Project namespace names are derived from these settings. A
+			// different site name silently addresses a nonexistent main page.
+			'sitename' => $config->get( 'Sitename' ),
+			'meta_namespace' => $config->get( 'MetaNamespace' ),
+			'meta_namespace_talk' => $config->get( 'MetaNamespaceTalk' ),
+			'origin' => $this->origin,
+		], JSON_THROW_ON_ERROR ) );
+		$this->process = proc_open( [ PHP_BINARY, '-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
+			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ],
+			[ [ 'pipe', 'r' ], [ 'file', $this->state . '/server.log', 'a' ],
+				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null,
+			array_merge( getenv(), [ 'WD_GRAPH_HTTP_STATE' => $this->state ] ) );
+		if ( !is_resource( $this->process ) ) { throw new RuntimeException( 'Cannot start HTTP lab' ); }
+		fclose( $pipes[0] );
+		for ( $i = 0; $i < 100; $i++ ) {
+			if ( !proc_get_status( $this->process )['running'] ) { break; }
+			$ready = @file_get_contents( $this->origin . '/ready', false, stream_context_create( [
+				'http' => [ 'timeout' => 0.3, 'follow_location' => 0, 'ignore_errors' => true ],
+			] ) );
+			if ( $ready === 'WD_GRAPH_HTTP_READY' ) { return; }
+			usleep( 50000 );
+		}
+		$this->close();
+		throw new RuntimeException( 'Loopback fixture did not start' );
+	}
+
+	public function setFlag( string $flag, bool $enabled ): void {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages' ], true ) ) {
+			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
+		}
+		$path = $this->state . '/' . $flag;
+		if ( $enabled ) { touch( $path ); }
+		elseif ( is_file( $path ) ) { unlink( $path ); }
+	}
+
+	private function renderCount(): int {
+		$path = $this->state . '/renders.log';
+		return is_file( $path ) ? count( file( $path ) ) : 0;
+	}
+
+	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
+		$ua = $skin === 'minerva'
+			? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
+			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$start = hrtime( true );
+		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
+		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query ),
+			false, stream_context_create( [ 'http' => [
+				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
+				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', ...$extra ],
+			] ] ) );
+		$ms = ( hrtime( true ) - $start ) / 1e6;
+		$headers = [];
+		foreach ( $http_response_header ?? [] as $line ) {
+			if ( str_contains( $line, ':' ) ) {
+				[ $name, $value ] = explode( ':', $line, 2 );
+				$headers[strtolower( $name )][] = trim( $value );
+			}
+		}
+		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
+		$cache = $headers['x-wikidebates-graph-html-cache'][0] ?? '';
+		$this->measurements[] = [ 'title' => $title, 'skin' => $skin, 'http' => $status,
+			'cache' => $cache, 'milliseconds' => round( $ms, 2 ),
+			'header_names' => array_keys( $headers ),
+			'connection' => $headers['connection'] ?? [],
+			'cache_control' => $headers['cache-control'] ?? [],
+			'vary' => $headers['vary'] ?? [],
+			'response_substitute' => $headers['x-response-substitute'] ?? [] ];
+		check( is_string( $body ) && $status === 200, 'Real HTTP page ' . $title . ': ' . $status .
+			' location=' . ( $headers['location'][0] ?? '-' ) );
+		check( !str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ),
+			'Reviewed HTTP must never replay an unmarked native file, even at early entry point' );
+		check( str_contains( $body, 'skin-' . $skin ), 'Expected actual skin ' . $skin );
+		check( !isset( $headers['x-minerva-file-cache'] ), 'Reviewed mode never reports a legacy cache hit' );
+		return [ 'body' => $body, 'cache' => $cache, 'headers' => $headers ];
+	}
+
+	private function has( string $body, string $text ): bool {
+		return str_contains( $body, $text ) || str_contains( $body, str_replace( ' ', '_', $text ) );
+	}
+
+	private function content( array $response, array $required, array $absent ): void {
+		foreach ( $required as $text ) {
+			check( $this->has( $response['body'], $text ), 'HTTP content includes ' . $text );
+		}
+		foreach ( $absent as $text ) {
+			check( !$this->has( $response['body'], $text ), 'HTTP excludes former or denied ' . $text );
+		}
+	}
+
+	private function transport( array $response ): void {
+		same( [ 'private, no-store, max-age=0' ], $response['headers']['cache-control'] ?? [],
+			'Reviewed file response is never storable by browser or CDN' );
+		check( !isset( $response['headers']['etag'] ) && !isset( $response['headers']['last-modified'] ),
+			'Reviewed file response does not use HTTP validators' );
+	}
+
+	/** Install actual legacy view/history filenames without using the reviewed store. */
+	public function seedLegacy( string $title ): void {
+		$key = \MediaWiki\Cache\CacheKeyHelper::getKeyForPage( \MediaWiki\Title\Title::newFromText( $title ) );
+		$filename = str_replace( '.', '%2E', urlencode( $key ) ) . '.html';
+		mkdir( $this->state . '/legacy/history', 0700 );
+		$body = '<html><body class="skin-vector">WD_STALE_LEGACY_HTML_SENTINEL' .
+			str_repeat( ' legacy', 150 ) . '</body></html>';
+		foreach ( [ '', '/history' ] as $part ) {
+			$path = $this->state . '/legacy' . $part . '/' . $filename;
+			check( file_put_contents( $path, $body ) === strlen( $body ), 'Legacy snapshot physically planted' );
+		}
+		// The early ActionEntryPoint path also serves history in unreviewed mode.
+		$history = $this->request( $title, 'vector', [], [ 'action' => 'history' ] );
+		check( $history['cache'] !== 'HIT', 'History never replays legacy or reviewed view HTML' );
+		check( is_file( $this->state . '/legacy/' . $filename ),
+			'Legacy view still exists; admission rather than a purge must reject it' );
+	}
+
+	public function warm( string $title, array $required, array $absent = [] ): void {
+		$this->warmGroup( [ [ $title, $required, $absent ] ] );
+	}
+
+	/**
+	 * Probe all independent cold/warm pairs before failing the fixture.
+	 * Never enter the dependent edit/permission phases on a failed baseline.
+	 */
+	public function warmGroup( array $pages ): void {
+		$failures = [];
+		foreach ( $pages as [ $title, $required, $absent ] ) {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				try {
+					$this->warmSkin( $title, $skin, $required, $absent );
+				} catch ( \RuntimeException $error ) {
+					$failures[] = $skin . ' / ' . $title . ': ' . $error->getMessage();
+				}
+			}
+		}
+		check( $failures === [], 'Independent reviewed HTTP cache pairs: ' . implode( "\n", $failures ) );
+	}
+
+	private function warmSkin( string $title, string $skin, array $required, array $absent ): void {
+		$first = $this->request( $title, $skin );
+		same( 'MISS', $first['cache'], 'Cold reviewed ' . $skin . ' publishes ' . $title );
+		$this->content( $first, $required, $absent );
+		$this->transport( $first );
+		check( !isset( $first['headers']['x-response-substitute'] ) && !isset( $first['headers']['x-database-lagged'] ),
+			'Healthy baseline must not be a substituted or lagged response' );
+		$before = $this->renderCount();
+		$second = $this->request( $title, $skin );
+		same( 'HIT', $second['cache'], 'Warm reviewed ' . $skin . ' replays ' . $title );
+		same( $first['body'], $second['body'], 'Full HTML replay preserves exact bytes' );
+		same( $before, $this->renderCount(), 'HTML hit skips actual skin rendering' );
+		$this->transport( $second );
+		if ( $skin === 'vector' ) {
+			foreach ( [ 'CREATED' => $first, 'REUSED' => $second ] as $expected => $response ) {
+				same( $expected, VectorCacheEligibility::reviewedResponseState( 200, $response['cache'],
+					$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
+					'Actual HTTP response satisfies reviewed Vector prewarm contract' );
+			}
+		}
+	}
+
+	/** External policies remain authoritative, including after the early HTTP veto. */
+	public function assertExternalVeto( string $title, string $flag, string $reason ): void {
+		$this->setFlag( $flag, true );
+		try {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$response = $this->request( $title, $skin,
+					[ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+				same( 'BYPASS; reason=' . $reason, $response['cache'], 'External cache veto retained: ' . $flag );
+				if ( $flag === 'veto-messages' ) {
+					same( [ 'true' ], $response['headers']['x-response-substitute'] ?? [],
+						'MediaWiki marks a response without database messages as a substitute' );
+				}
+				$this->transport( $response );
+			}
+		} finally { $this->setFlag( $flag, false ); }
+	}
+
+	public function assertCookieBypass( string $title ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'Cookie: wd_test_preference=personal' ] );
+			check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
+				'Cookie-bearing request cannot replay or publish anonymous HTML' );
+		}
+	}
+
+	public function assertHit( string $title ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+			same( 'HIT', $response['cache'], 'Still admitted on conditional request: ' . $title );
+			$this->transport( $response );
+		}
+	}
+
+	public function assertBypass( string $title ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin );
+			check( $response['cache'] !== 'HIT', 'Disabling graph HTML cache refuses old file' );
+		}
+	}
+
+	public function closed( string $title, array $absent, string $marker ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+			check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ), 'Closed graph cannot publish or replay ' . $title );
+			$this->content( $response, [ $marker ], $absent );
+		}
+	}
+
+	public function close(): void {
+		if ( is_resource( $this->process ) ) {
+			proc_terminate( $this->process );
+			proc_close( $this->process );
+			$this->process = null;
+		}
+		echo json_encode( [ 'reviewed_html_http' => $this->measurements ], JSON_THROW_ON_ERROR ) . "\n";
+		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log' ] as $name ) {
+			$log = $this->state . '/' . $name;
+			if ( is_file( $log ) ) {
+				$lines = file( $log, FILE_IGNORE_NEW_LINES );
+				fwrite( STDERR, $name . ":\n" . implode( "\n", array_slice( $lines, -40 ) ) . "\n" );
+			}
+		}
+	}
+}

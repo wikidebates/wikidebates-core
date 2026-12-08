@@ -43,9 +43,9 @@ test( 'speculative Minerva neighbors respect data saving without blocking an exp
 	const D = window.document;
 	const WK = window.Wikidebates;
 	const requests = [];
+	run( 'modules/common/parse.js' );
+	run( 'modules/reading/core.js' );
 	WK.minervaReading = {};
-	WK.wkPageParseCache = { key: params => params.page, get: () => null };
-	WK.wkReadingBuildParseRequestParams = page => ( { page } );
 	WK.wkParsePage = ( params, options ) => {
 		requests.push( params.page );
 		assert.equal( options.prefetch, true );

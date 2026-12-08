@@ -19,6 +19,7 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentCycleGuard;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -134,9 +135,42 @@ try {
 		'Fixture fence matched' );
 	$commit();
 
+	// The fixture approval is deliberately separate from the reader seal,
+	// bound to a single exact epoch and not a production certificate.
+	$review = [
+		'format' => GraphCycleProof::FORMAT, 'language' => $language, 'reader_contract' => $contract,
+		'epoch' => $epoch, 'valid_until' => $now + 600, 'audit_sha256' => str_repeat( 'a', 64 ),
+		'write_review_sha256' => str_repeat( 'b', 64 ),
+	];
+	$approval = GraphCycleProof::approval( $review, $contract, $language, $now );
+	check( $approval !== null, 'Explicit fixture-only cycle approval' );
+	same( null, GraphCycleProof::approval( false, $contract, $language, $now ),
+		'Reader seal alone cannot authorize SQL writes' );
+	same( null, GraphCycleProof::approval( $review, hash( 'sha256', 'other reader' ), $language, $now ),
+		'Cycle approval cannot adopt a different graph contract' );
+	same( null, GraphCycleProof::approval( $review, $contract, $language, $now + 600 ),
+		'Expired cycle approval refused' );
+	$identity = static fn ( Title $title, RevisionRecord $rev ): array => [
+		'id' => (int)$rev->getPageId(), 'revision' => (int)$rev->getId(), 'title' => $title->getDBkey(),
+	];
+	$source = $identity( $a, $ar );
+	$negative = GraphCycleProof::probe( $db, $approval, $source, $identity( $leaf, $lr ), $now );
+	check( $negative !== null, 'Adaptive SQL finds a safe unrelated destination' );
+	same( null, GraphCycleProof::probe( $db, $approval, $source, $identity( $c, $cr ), $now ),
+		'A positive SQL candidate requires the live guard, including the alias path' );
+	same( null, GraphCycleProof::probe( $db, $approval, [ 'revision' => 999999999 ] + $source,
+		$identity( $leaf, $lr ), $now ), 'An endpoint revision mismatch cannot authorize a save' );
+	$commit();
+	$lockProof = static fn ( array $proof ): bool => $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphCycleProof::lock( $db, $approval, $proof, time() ) );
+	same( true, $lockProof( $negative ), 'Negative proof rechecked under the originating transaction fence' );
+	$commit();
+
 	// A real edit makes the formerly safe leaf an ancestor. The stored
 	// edge has not been repaired yet. No negative SQL result may permit A->leaf.
 	$save( $leaf, $argument( $field( 'Justification', $a ) ) );
+	same( false, $lockProof( $negative ), 'An intervening captured edit invalidates a staged SQL proof' );
+	$commit();
 	same( false, isset( GraphTraversal::walk( $db, $aid, 'up', 1500 )['distances'][$lid] ),
 		'Unfenced staged graph is deliberately stale' );
 	same( 'unavailable', GraphTraversal::walk( $db, $aid, 'up', 1500, $contract, $now )['status'],
@@ -148,6 +182,8 @@ try {
 	same( [], Journal::pending( $db ), 'Dirty journal drained' );
 	same( 1, GraphTraversal::walk( $db, $aid, 'up', 1500 )['distances'][$lid] ?? null,
 		'Repaired reverse CTE now contains the new ancestor' );
+	$commit();
+	same( false, $lockProof( $negative ), 'Repair to another generation cannot revive an earlier SQL proof' );
 	$commit();
 
 	$owner->rollback();

@@ -126,3 +126,8 @@ Recent debate changes use the configured MediaWiki WAN cache for at most 60 seco
 when a working backend is available. No additional parser or browser result cache
 extends that period. The currently displayed list is not automatically refreshed.
 The explicit account exclusion replaces filtering by membership in the bot group.
+
+
+### Démarrage et transports séparés
+
+Les tests de démarrage, de contenu et de parsing vérifient la conservation du préchargement de lecture, la séparation des dépendances pageParse/wikitextParse, une instance API commune, les notifications tardives, les contrôles déplacés sans polling et la compatibilité des pages dont les métadonnées de type sont absentes. Voir [optimisations de lecture et des formulaires](../docs/optimisations-lecture-formulaires.md).

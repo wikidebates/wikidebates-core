@@ -8,14 +8,8 @@
 /* Let MediaWiki's CdxButton own typography, padding, colors, focus and
    disabled states. Only constrain wrapping inside the reading panel. */
 .wk-assessment-hosted .wk-assessment-choice,
-.wk-assessment-hosted .wde-assessment-actions > .cdx-button,
-.wk-assessment-hosted .wk-assessment-review-link,
-.wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.wk-assessment-hosted .wde-assessment-actions > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .wk-assessment-hosted .wk-assessment-choice { min-block-size: 44px; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary { padding-block: .35em; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary:focus-visible {
-    outline: 2px solid currentColor; outline-offset: 2px;
-}
 /* Preserve the native palette. The upstream light hover tokens can fall
    below 4.5:1; use the corresponding native active tokens for hover. */
 .wk-assessment-hosted .wk-assessment-choices {
@@ -30,7 +24,7 @@
     appearance: none; overflow: hidden; border-radius: 2px;
     background: var(--background-color-neutral, #eaecf0);
     color: var(--color-subtle, #54595d); accent-color: currentColor;
-    margin-block: -.25em 1em;
+    margin-block: .25em 1em;
 }
 .wk-assessment-progress::-webkit-progress-bar { background: var(--background-color-neutral, #eaecf0); }
 .wk-assessment-progress::-webkit-progress-value { background: currentColor; }
@@ -48,7 +42,7 @@
 .wk-assessment-hosted .wde-assessment-actions[hidden],
 .wk-assessment-hosted .wde-assessment-actions > [hidden] { display: none !important; }
 .wk-assessment-hosted .wk-assessment-banner {
-    font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em;
+    font-size: 100%; font-style: italic; line-height: 1.4; margin-block: 1em 0;
     --wd-icon-size: 24px; --wd-arg-icon-size: 24px;
     --wd-icon-width: 24px; --wd-icon-height: 24px;
     display: flex; align-items: center; gap: .5em;
@@ -61,16 +55,24 @@
 .wk-assessment-hosted:has(.wk-assessment-fragment[aria-busy="true"]) > .wde-assessment-actions {
     visibility: hidden;
 }
-.wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument {
+/* Use a real icon box, not the wiki's absolutely positioned list icon. */
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument {
     --wd-arg-icon-size: 19px;
-    padding-inline-start: calc(19px + .5em);
+    display: flex; align-items: center; gap: .5em; padding-inline-start: 0;
 }
-.wk-assessment-hosted .wk-assessment-evaluation {
-    margin-block-start: 1.5em; padding-block-start: 1em;
-    border-block-start: 1px solid var(--border-color-subtle, #eaecf0);
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument::before {
+    position: static; flex: 0 0 19px; width: 19px; height: 19px; transform: none;
 }
-.wk-assessment-hosted .wk-assessment-evaluation > .wk-assessment-evaluate { margin-block-start: 0; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary { cursor: pointer; }
+/* The site may infer the icon from an enclosing pro list. In this activity,
+   the explicit side of the current heading or detailed result wins. */
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-pro::before {
+    background-image: var(--wd-arg-icon-pro) !important;
+}
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-con::before {
+    background-image: var(--wd-arg-icon-con) !important;
+}
+/* Original evaluation heading spacing; no added container gap or divider. */
+.wk-assessment-hosted .wk-assessment-evaluation > .wk-assessment-evaluate { margin-block-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-advice {
     display: flex; align-items: center; gap: .5em;
     box-sizing: border-box; margin-block: .75em 1em;
@@ -98,15 +100,17 @@
     color: var(--color-base, #202122); text-shadow: none;
     transform: translate(-50%, calc(-100% - .45em));
 }
-.wk-assessment-share-label--outside::after {
-    content: ''; position: absolute; inset-inline-start: 50%; inset-block-start: 100%;
-    block-size: .45em; border-inline-start: 1px solid currentColor;
+/* A single narrow sector can have an exterior label. The leader uses the
+   actual arc coordinates in the chart's coordinate space, not the label's. */
+.wk-assessment-share--outside-label::before {
+    content: ''; position: absolute;
+    left: var(--wk-assessment-leader-x); top: -.45em;
+    height: calc(var(--wk-assessment-leader-y) + .45em);
+    border-inline-start: 1px solid var(--color-base, #202122);
+    pointer-events: none;
 }
 .wk-assessment-hosted .wk-assessment-history-result {
     font-size: 125%; font-weight: bold; padding-block-start: .5em; margin-block-end: 1em;
-}
-.wk-assessment-hosted .wk-assessment-history-note {
-    font-size: .9em; color: var(--color-subtle, #54595d);
 }
 .wk-assessment-hosted .wk-assessment-result { font-size: 125%; font-weight: bold; }
 .wk-assessment-hosted .wk-assessment-result::before { content: ''; display: inline-block; inline-size: .75em; block-size: .75em; margin-inline-end: .45em; border: 1px solid currentColor; border-radius: .15em; vertical-align: baseline; }
@@ -116,8 +120,18 @@
    percentages already present the same information visually. */
 .wk-assessment-hosted .wk-assessment-summary > meter { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .wk-assessment-hosted .wk-assessment-detail-list { padding-inline-start: 1.5em; }
-.wk-assessment-hosted .wk-assessment-detail-row { border-bottom: 1px solid var(--border-color-subtle,#eaecf0); padding-block: .5em; }
-.wk-assessment-hosted .wk-assessment-detail-points { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-block-start: .25em; font-weight: bold; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-detail-row {
+    border-bottom: 1px solid var(--border-color-subtle,#eaecf0);
+    margin-block: 0; padding-block: .25em; text-align: start;
+}
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-detail-text {
+    margin: 0; padding: 0; text-align: start;
+    white-space: normal; overflow-wrap: break-word; line-height: inherit;
+}
+.wk-assessment-hosted .wk-assessment-detail-points {
+    display: flex; flex-wrap: wrap; align-items: center;
+    gap: .25em; margin-block: 0; font-weight: bold; text-align: start;
+}
 .wk-assessment-hosted .wk-assessment-point-marks { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 2px; }
 .wk-assessment-hosted .wk-assessment-point-mark {
     display: inline-block; position: relative; width: 20px; height: 20px; padding: 0;
@@ -125,6 +139,21 @@
     --wd-arg-icon-left: 0px; --wd-icon-left: 0px; --wd-icon-top: 0px;
     --wd-icon-transform: none;
 }
+.wk-assessment-hosted .wk-assessment-point-mark::before {
+    position: absolute; inset: 0; width: 100%; height: 100%; transform: none;
+}
 .wk-assessment-hosted .wk-assessment-point-mark.is-pro { color: #02a68f; }
 .wk-assessment-hosted .wk-assessment-point-mark.is-con { color: #d92343; }
-.wk-assessment-hosted .wk-assessment-review-link { justify-content: flex-start; text-align: start; }
+/* A text-level, keyboard-accessible action: its words wrap in the same
+   line boxes as the punctuation and description, without Codex button metrics. */
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link {
+    display: inline; margin: 0; padding: 0; border: 0;
+    color: var(--color-progressive, #36c); cursor: pointer;
+    font-weight: 600; line-height: inherit; vertical-align: baseline;
+    white-space: normal; overflow-wrap: inherit;
+}
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link:hover { text-decoration: underline; }
+#wk-reading-mode .wk-assessment-hosted .wk-assessment-review-link:focus-visible {
+    outline: 2px solid currentColor; outline-offset: 2px;
+}
+

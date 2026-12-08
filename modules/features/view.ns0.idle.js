@@ -14,8 +14,6 @@
 
 		$D.on( 'click.wkLatest', '.latest-changes-button.mw-ui-button', function () {
 			// The title and trigger share a CSS class. Only the clicked trigger is used.
-			WK.wkWarmI18nCaches();
-
 			var ds = this.dataset || null;
 			var page = ds && ds.page ? ds.page : jQuery( this ).data( 'page' );
 			if ( !page ) return;
@@ -28,14 +26,9 @@
 	function loadReadingUiForSkin() {
 		try {
 			var skin = mw && mw.config ? mw.config.get( 'skin' ) : '';
-			if ( skin === 'minerva' ) {
-				mw.loader.load( 'ext.wikidebates.reading.ui.minerva' );
-				return;
-			}
-			if ( skin === 'vector' || skin === 'vector-2022' ) {
-				mw.loader.load( 'ext.wikidebates.reading.ui.vector' );
-				return;
-			}
+			if ( skin !== 'minerva' && skin !== 'vector' && skin !== 'vector-2022' ) return;
+			var module = WK.wkReadingUiModule( skin );
+			if ( module ) mw.loader.load( module );
 		} catch ( e ) {}
 	}
 
@@ -82,8 +75,6 @@
 				e.stopPropagation();
 			} );
 		} catch ( e4 ) {}
-
-		/*	autoId est une dépendance de ce module : son IIFE s'exécute à l'import */
 	}
 
 	WK.latestChangesCall = latestChangesCall;

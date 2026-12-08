@@ -63,7 +63,14 @@ def reviewed_inputs(args, root, mw, state_dir, plan):
 			raise RuntimeError("Expected private canonical review descriptor")
 		review = load(path)
 		state = load(state_dir / (language + ".json"))
-		if not isinstance(review, dict) or set(review) != keys or not isinstance(state, dict) or \
+		reader_keys = {"web_deployment_sha256", "reader_review_sha256"}
+		if isinstance(review, dict) and set(review) == keys | reader_keys:
+			if any(not isinstance(review[key], str) or not re.fullmatch(r"[0-9a-f]{64}", review[key])
+				for key in reader_keys):
+				raise RuntimeError("Invalid reviewed reader approval for " + language)
+		elif not isinstance(review, dict) or set(review) != keys:
+			raise RuntimeError("Invalid reviewed descriptor fields for " + language)
+		if not isinstance(state, dict) or \
 			review["language"] != language or review["campaign_id"] != plan["tokens"][language] or \
 			review["database_sha256"] != plan["databases"][language] or \
 			not re.fullmatch(r"[0-9a-f]{32}", str(review["campaign_id"])) or \

@@ -9,15 +9,46 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+$reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
+$httpEnabled = getenv( 'WD_TEST_GRAPH_HTTP' ) === '1';
+if ( $httpEnabled && !$reuse ) {
+	throw new RuntimeException( 'HTTP lab requires the reviewed render cache' );
+}
+if ( $reuse ) {
+	define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+}
+define( 'WD_TEST_GRAPH_READ_REVIEW', [
+	'language' => $language, 'campaign_id' => str_repeat( 'd', 32 ),
+	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+	'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'maintenance_runtime_sha256' => str_repeat( 'e', 64 ),
+	'review_sha256' => str_repeat( 'f', 64 ), 'web_deployment_sha256' => str_repeat( 'a', 64 ),
+	'reader_review_sha256' => str_repeat( '9', 64 ),
+	'schema_sha256' => [
+		'wk_argument_graph_change' => str_repeat( '1', 64 ),
+		'wk_argument_graph_edge' => str_repeat( '2', 64 ),
+		'wk_argument_graph_page' => str_repeat( '3', 64 ),
+	],
+] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
+use MediaWiki\Api\ApiMain;
+use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
+use MediaWiki\Extension\Wikidebates\Reading\FragmentService;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Request\FauxRequest;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
@@ -85,7 +116,8 @@ $saveAt = static function ( string $name, string $source, string $timestamp ): v
 		MWTimestamp::setFakeTime( false );
 	}
 };
-$saveAt( $b, $argument(), '20260105000000' );
+$childSource = $argument( '|summary=WD graph readable summary' );
+$saveAt( $b, $childSource, '20260105000000' );
 $saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000' );
 $saveAt( $alpha, $debate( $field( $roles[0], $a ) ), '20260101000000' );
 $saveAt( $beta, $debate( $field( $roles[1], $a ) ), '20260102000000' );
@@ -96,8 +128,20 @@ $saveAt( $robotOnly, $argument(), '20260107000000' );
 $fsUser = $human;
 $commit();
 
+// Real outer pages for testing parser-cache admission; never cache the
+// synthetic diagnostic portal output under the child's revision.
+$portalName = 'Project:WD reviewed recent portals';
+$portalSource = '{{#recentdebates:modified|publish=no}}' . "\n" . '{{#recentdebates:active|publish=no}}';
+$neutralName = 'Project:WD reviewed ordinary page';
+if ( $reuse ) {
+	fsSave( $portalName, $portalSource );
+	fsSave( $neutralName, 'Ordinary content independent of the graph' );
+	fsFlush();
+	$commit();
+}
 $owner = new GraphInstallation( $db, str_repeat( 'd', 32 ) );
 $owner->acquire();
+$httpLab = null;
 try {
 	$owner->configure();
 	$owner->install();
@@ -113,7 +157,76 @@ try {
 		$commit();
 	}
 	same( [], Journal::pending( $db ), 'Clean disposable journal' );
-	$contract = hash( 'sha256', 'fixture only recent ranking ' . $language );
+	$contract = GraphReadReview::configuredContract( $language );
+	check( is_string( $contract ), 'Explicit synthetic reader review configured' );
+	check( GraphNavigationCache::protectsTitle( Title::newFromText( 'Project:Fixture' ) ),
+		'Transition also isolates non-main portal HTML' );
+	$context = RequestContext::getMain();
+	$childTitle = Title::newFromText( $b );
+	$revision = $services->getRevisionLookup()->getRevisionByTitle( $childTitle );
+	check( $revision !== null, 'Current child revision' );
+	$render = static function ( string $source, string $reason = 'page-view', bool $registered = false ) use (
+		$services, $context, $childTitle, $revision, $human
+	): ParserOutput {
+		$context->setTitle( $childTitle );
+		$context->setUser( $registered ? $human : $services->getUserFactory()->newAnonymous() );
+		$context->setRequest( new FauxRequest() );
+		try {
+			$options = $registered ? ParserOptions::newFromContext( $context ) : ParserOptions::newFromAnon();
+			$options->setRenderReason( $reason );
+			return $services->getParserFactory()->create()->parse( $source, $childTitle, $options, true, true, $revision->getId() );
+		} finally {
+			$context->setUser( $human );
+		}
+	};
+	$portal = static fn (): ParserOutput => $render( '{{#recentdebates:modified|publish=no}}' );
+	$activePortal = static fn (): ParserOutput => $render( '{{#recentdebates:active|publish=no}}' );
+	$childRender = static fn (): ParserOutput => $render( $childSource );
+	$apiHtml = static function ( array $params, bool $registered = false ) use ( $context, $services, $human ): string {
+		$originalRequest = $context->getRequest();
+		$originalTitle = $context->getTitle();
+		$originalUser = $context->getUser();
+		$derived = new DerivativeContext( $context );
+		$derived->setUser( $registered ? $human : $services->getUserFactory()->newAnonymous() );
+		$derived->setRequest( new FauxRequest( $params + [
+			'action' => 'parse', 'prop' => 'text|revid', 'formatversion' => 2,
+		] ) );
+		// Match the reading service's synchronous internal API boundary.
+		$context->setRequest( $derived->getRequest() );
+		$context->setUser( $derived->getUser() );
+		try {
+			$api = new ApiMain( $derived, false, true );
+			$api->execute();
+			$result = $api->getResult()->getResultData( [ 'parse' ], [ 'Strip' => 'all' ] );
+			$html = $result['text'] ?? null;
+			check( is_string( $html ) && $html !== '', 'Real ApiParse returns HTML' );
+			return $html;
+		} finally {
+			$context->setRequest( $originalRequest );
+			$context->setTitle( $originalTitle );
+			$context->setUser( $originalUser );
+		}
+	};
+	$hasTitle = static fn ( string $html, string $title ): bool =>
+		str_contains( $html, $title ) || str_contains( $html, str_replace( ' ', '_', $title ) );
+	$shows = static fn ( ParserOutput $po, string $title ): bool =>
+		str_contains( $po->getText(), $title ) || str_contains( $po->getText(), str_replace( ' ', '_', $title ) );
+	$unavailable = $childRender();
+	check( str_contains( $unavailable->getText(), 'wk-graph-navigation-unavailable' ),
+		'Unavailable graph is not an orphan classification' );
+	same( 0, $unavailable->getCacheExpiry(), 'Unavailable graph output is not cacheable' );
+	$closedApi = $apiHtml( [ 'page' => $b ] );
+	check( str_contains( $closedApi, 'wk-graph-navigation-unavailable' ) &&
+		!$hasTitle( $closedApi, $alpha ) && !$hasTitle( $closedApi, $beta ),
+		'Closed saved-page API refuses stale navigation' );
+	check( str_contains( FragmentExtractor::canonical( $closedApi ), 'WD graph readable summary' ),
+		'Reading content remains available while graph navigation is closed' );
+	check( str_contains( $portal()->getText(), 'class="error"' ), 'Closed portal is an error, not empty ranking' );
+	check( str_contains( $activePortal()->getText(), 'class="error"' ), 'Closed active portal is also an error' );
+	$cold = $render( $argument(), 'wikidebates-argument-map' );
+	check( $cold->getCacheExpiry() > 0, 'Private projection retains observation expiry while public seal is closed' );
+	same( null, $cold->getExtensionData( GraphNavigationCache::DATA_KEY ), 'Private projection never uses reader authority' );
+	$commit();
 	$read = static fn (): array => RecentDebatePortal::observeGraphRankings( $services, $language, $contract );
 	$closed = static function ( array $result, string $label ): void {
 		same( 'unavailable', $result['status'], $label );
@@ -140,6 +253,174 @@ try {
 	same( [ $key( $alpha ) ], $result['parents'][$key( $alpha )], 'Debate contributes itself' );
 	same( $parents, $result['modified'], 'Modified ranking first appearance and canonical title order' );
 	same( array_reverse( $parents ), $result['active'], 'Equal distinct counts keep descending title tie' );
+	$native = $childRender();
+	check( is_array( $native->getExtensionData( GraphNavigationCache::DATA_KEY ) ),
+		'Real no-SMW argument renderer selects reviewed SQL reader' );
+	check( $shows( $native, $alpha ) && $shows( $native, $beta ) &&
+		!str_contains( $native->getText(), 'wk-graph-navigation-unavailable' ), 'Both native roots visible in actual HTML' );
+	if ( $reuse ) {
+		check( $native->getCacheExpiry() > 0, 'Reviewed argument has bounded reusable output' );
+	} else {
+		same( 0, $native->getCacheExpiry(), 'Native HTML not cached during transition' );
+	}
+	$registeredView = $render( $childSource, 'page-view', true );
+	check( $shows( $registeredView, $alpha ) && $shows( $registeredView, $beta ),
+		'Registered current page view uses public native relationships' );
+	foreach ( [ false, true ] as $registered ) {
+		foreach ( [ [ 'page' => $b ], [ 'pageid' => $childTitle->getArticleID() ] ] as $params ) {
+			$html = $apiHtml( $params, $registered );
+			check( $hasTitle( $html, $alpha ) && $hasTitle( $html, $beta ) &&
+				!str_contains( $html, 'wk-graph-navigation-unavailable' ),
+				'Real current saved-page ApiParse exposes both native roots' );
+			check( str_contains( FragmentExtractor::canonical( $html ), 'WD graph readable summary' ),
+				'Canonical reading content preserved for both API user types' );
+		}
+	}
+	foreach ( [
+		[ 'oldid' => $revision->getId() ],
+		[ 'text' => $childSource, 'title' => $b, 'revid' => $revision->getId(), 'preview' => 1 ],
+	] as $params ) {
+		$refused = $apiHtml( $params );
+		check( !$hasTitle( $refused, $alpha ) && !$hasTitle( $refused, $beta ) &&
+			str_contains( $refused, 'wk-graph-navigation-unavailable' ),
+			'Explicit oldid and supplied text/revid cannot impersonate current navigation' );
+	}
+	foreach ( [ $portal(), $activePortal() ] as $portalOutput ) {
+		check( $shows( $portalOutput, $alpha ) && $shows( $portalOutput, $beta ) &&
+			!str_contains( $portalOutput->getText(), 'class="error"' ), 'Real no-SMW recent portal renders native ranking' );
+		if ( $reuse ) {
+			check( $portalOutput->getCacheExpiry() > 0, 'Reviewed portal output can be cached' );
+		} else {
+			same( 0, $portalOutput->getCacheExpiry(), 'Native portal output not cached during transition' );
+		}
+	}
+	$commit();
+
+	$cache = $services->getParserCache();
+	$viewOptions = static function (): ParserOptions {
+		$options = ParserOptions::newFromAnon();
+		$options->setRenderReason( 'page-view' );
+		return $options;
+	};
+	$cachedPage = static function ( string $name ) use ( $services ) {
+		$title = Title::newFromText( $name );
+		return $services->getPageStore()->getPageByName( $title->getNamespace(), $title->getDBkey(),
+			\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+	};
+	$hit = static fn ( string $name ) => $cache->get( $cachedPage( $name ), $viewOptions() );
+	$fragment = static function () use ( $context, $services, $b, $human ): array {
+		$originalRequest = $context->getRequest();
+		$context->setUser( $services->getUserFactory()->newAnonymous() );
+		$context->setRequest( new FauxRequest( [ 'action' => 'wikidebatesreading', 'page' => $b, 'useskin' => 'vector' ] ) );
+		try {
+			return FragmentService::read( $context, $b, 'vector' );
+		} finally {
+			$context->setRequest( $originalRequest );
+			$context->setUser( $human );
+		}
+	};
+	if ( $reuse ) {
+		check( GraphRenderCache::enabled(), 'Reviewed no-SMW cache admission explicitly enabled' );
+		$stamp = $native->getExtensionData( GraphRenderCache::DATA_KEY );
+		same( $epoch, $stamp['epoch'], 'Argument witness binds exact SQL epoch' );
+		same( 4, count( $stamp['nodes'] ), 'Witness includes child, intermediate parent and both roots' );
+		$cache->save( $native, $cachedPage( $b ), $viewOptions() );
+		$commit();
+		check( $hit( $b ) instanceof ParserOutput, 'Real ParserCache hit for native argument' );
+		$commit();
+		foreach ( [ $portalName => $portalSource, $neutralName => 'Ordinary content independent of the graph' ] as $name => $source ) {
+			$title = Title::newFromText( $name );
+			$context->setTitle( $title );
+			$context->setUser( $services->getUserFactory()->newAnonymous() );
+			$context->setRequest( new FauxRequest() );
+			$options = $viewOptions();
+			$page = $cachedPage( $name );
+			$po = $services->getParserFactory()->create()->parse( $source, $title, $options, true, true, $page->getLatest() );
+			$context->setUser( $human );
+			$proof = $po->getExtensionData( GraphRenderCache::DATA_KEY );
+			check( is_array( $proof ) && $po->isCacheable(), 'Complete current outer-page proof' );
+			if ( $name === $portalName ) {
+				check( is_string( $proof['recent_sample'] ) && $proof['epoch'] === $epoch,
+					'Combined portal witness includes exact human sample' );
+			} else {
+				same( null, $proof['epoch'], 'Independent page is not tied to graph epoch' );
+			}
+			$cache->save( $po, $page, $options );
+			$commit();
+			check( $hit( $name ) instanceof ParserOutput, 'Actual ParserCache accepts ' . $name );
+			$commit();
+		}
+		$context->setTitle( $childTitle );
+		$projectionOptions = ParserOptions::newFromAnon();
+		$projectionOptions->setRenderReason( 'wikidebates-argument-map' );
+		check( !$cache->get( $cachedPage( $b ), $projectionOptions ), 'Graph HTML cannot be replayed as private projection' );
+		$commit();
+		$first = $fragment();
+		same( 'parser', $first['source'], 'Cold reading request renders current page' );
+		check( str_contains( $first['html'], 'WD graph readable summary' ) && !isset( $first['_graph_cache'] ),
+			'Reading result excludes internal witness' );
+		$commit();
+		$warm = $fragment();
+		same( 'fragment-cache', $warm['source'], 'Actual disk reading-fragment hit' );
+		same( $first['html'], $warm['html'], 'Identical reading bytes on admitted hit' );
+		check( !isset( $warm['_graph_cache'] ), 'Cached result excludes internal witness' );
+		$commit();
+		$denied = Title::newFromText( $a )->getDBkey();
+		$deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+			static function ( $title, $user, $action, &$result ) use ( $denied ): bool {
+				if ( $action === 'read' && !$user->isRegistered() && $title->getDBkey() === $denied ) {
+					$result = 'badaccess-group0';
+					return false;
+				}
+				return true;
+			} );
+		try {
+			check( !$hit( $b ) && !$hit( $portalName ), 'Permission revocation vetoes all graph-dependent cached output' );
+			check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache unaffected by unrelated permission change' );
+			$commit();
+			same( 'parser', $fragment()['source'], 'Permission revocation vetoes previous reading fragment' );
+			$commit();
+			same( $epoch, Journal::epoch( $db ), 'Permission-only cache veto never advances epoch' );
+			same( [], Journal::pending( $db ), 'Permission-only cache veto never touches pages' );
+			$commit();
+		} finally { $deny = null; }
+		check( $hit( $b ) instanceof ParserOutput, 'Restored public permission readmits original valid cache' );
+		$commit();
+	}
+
+	if ( $httpEnabled ) {
+		$commit();
+		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
+			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		$httpLab->seedLegacy( $b );
+		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
+		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );
+		$httpLab->warmGroup( [
+			[ $b, [ $alpha, $beta ], [] ],
+			[ $portalName, [ $alpha, $beta ], [] ],
+			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
+		] );
+		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
+		$httpLab->assertCookieBypass( $b );
+		$httpLab->assertHit( $b );
+		$httpLab->setFlag( 'deny-parent', true );
+		try {
+			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+			$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
+			$httpLab->assertHit( $neutralName );
+		} finally { $httpLab->setFlag( 'deny-parent', false ); }
+		$httpLab->assertHit( $b );
+		$httpLab->assertHit( $portalName );
+		$httpLab->setFlag( 'disable-html', true );
+		try { $httpLab->assertBypass( $b ); }
+		finally { $httpLab->setFlag( 'disable-html', false ); }
+		$httpLab->setFlag( 'rotate-domain', true );
+		$httpLab->warmGroup( [
+			[ $b, [ $alpha, $beta ], [] ],
+			[ $portalName, [ $alpha, $beta ], [] ],
+			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
+		] );
+	}
 
 	$readDb = $services->getDBLoadBalancer()->getConnection(
 		ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
@@ -159,6 +440,29 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	if ( $httpLab ) {
+		$commit();
+		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
+		$httpLab->assertHit( $neutralName );
+	}
+	if ( $reuse ) {
+		check( !$hit( $b ) && !$hit( $portalName ), 'Dirty journal vetoes real dependent ParserCache values' );
+		check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache survives dirty journal' );
+		$commit();
+		same( 'parser', $fragment()['source'], 'Dirty journal refuses old reading-fragment hit' );
+		$commit();
+	}
+	check( str_contains( $childRender()->getText(), 'wk-graph-navigation-unavailable' ),
+		'Dirty graph no longer renders former parent links as current' );
+	check( str_contains( $portal()->getText(), 'class="error"' ), 'Dirty graph closes real portal' );
+	$dirtyApi = $apiHtml( [ 'page' => $b ] );
+	check( str_contains( $dirtyApi, 'wk-graph-navigation-unavailable' ) &&
+		!$hasTitle( $dirtyApi, $alpha ) && !$hasTitle( $dirtyApi, $beta ),
+		'Real ApiParse rejects previously read relationships after mutation' );
+	check( str_contains( FragmentExtractor::canonical( $dirtyApi ), 'WD graph readable summary' ),
+		'Dirty graph does not hide the main reading content' );
+	$commit();
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified incremental relation repair' );
 	same( [], Journal::pending( $db ), 'Exact dirty tokens acknowledged' );
@@ -169,6 +473,33 @@ try {
 	same( 'candidate', $result['status'], 'Fresh ranking after incremental repair' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Unedited descendant loses old inherited root' );
 	same( [ $key( $alpha ), $key( $beta ) ], $result['active'], 'Remaining active counts reflect actual graph' );
+	$updated = $childRender();
+	check( $shows( $updated, $alpha ) && !$shows( $updated, $beta ),
+		'Unedited child HTML reflects repaired native relationships' );
+	if ( $reuse ) {
+		check( !$hit( $b ) && !$hit( $portalName ), 'New epoch cannot readmit former graph output' );
+		check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache survives completed repair' );
+		$commit();
+		$cache->save( $updated, $cachedPage( $b ), $viewOptions() );
+		$commit();
+		$refreshed = $hit( $b );
+		check( $refreshed instanceof ParserOutput && !$shows( $refreshed, $beta ),
+			'Fresh repaired ParserCache output has no former root' );
+		$commit();
+		same( 'parser', $fragment()['source'], 'Old fragment epoch requires one fresh render' );
+		$commit();
+		same( 'fragment-cache', $fragment()['source'], 'Fresh repaired fragment is reusable' );
+		$commit();
+	}
+	if ( $httpLab ) {
+		$commit();
+		$httpLab->warm( $b, [ $alpha ], [ $beta ] );
+		$httpLab->assertHit( $neutralName );
+	}
+	$updatedApi = $apiHtml( [ 'page' => $b ] );
+	check( $hasTitle( $updatedApi, $alpha ) && !$hasTitle( $updatedApi, $beta ),
+		'Unedited child saved-page API reflects repaired graph' );
+	$commit();
 
 	// Real argument move: parent and descendant are connected through the
 	// old redirect until the editorial follow-up rewrites the literal link.
@@ -206,6 +537,7 @@ try {
 	fsFlush();
 	$closed( $read(), 'Restore cannot reuse old checkpoint' );
 } finally {
-	$owner->release();
+	try { $httpLab?->close(); }
+	finally { $owner->release(); }
 }
 echo "OK: $language real no-SMW recent graph ranking, human order, save/repair, rename/redirect, delete and restore fence\n";

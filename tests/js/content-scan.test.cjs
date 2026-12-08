@@ -43,3 +43,45 @@ test( 'feature dispatch detects an added root itself and stops searching for loa
 	assert.equal( repeatedSearches, 0 );
 	assert.equal( loads.filter( ( name ) => name === 'ext.wikidebates.features.frCollapsible' ).length, 1 );
 } );
+
+test( 'late content subscribers initialize once without triggering older scans', async ( t ) => {
+	const { window, close } = await environment( '<main><span id="node"></span></main>' );
+	t.after( close );
+	const WK = window.Wikidebates, D = window.document, a = [], b = [];
+	WK.wkBindContentScan( root => a.push( root ) );
+	await tick();
+	WK.wkBindContentScan( root => b.push( root ) );
+	await tick();
+	assert.deepEqual( a, [ D ] );
+	assert.deepEqual( b, [ D ] );
+	const node = D.getElementById( 'node' );
+	window.mw.hook( 'wikipage.content' ).fire( node );
+	window.mw.hook( 'wikipage.content' ).fire( node.parentNode );
+	await tick();
+	assert.deepEqual( a, [ D, node.parentNode ] );
+	assert.deepEqual( b, [ D, node.parentNode ] );
+} );
+
+
+test( 'DOM readiness waits for real mutations, not recurring polling', async ( t ) => {
+	const { window, close } = await environment();
+	t.after( close );
+	const D = window.document, WK = window.Wikidebates;
+	let checks = 0, calls = 0, value;
+	const stop = WK.wkWaitForDom( () => { checks++; return D.getElementById( 'late' ); },
+		node => { calls++; value = node; }, 1000 );
+	assert.equal( checks, 1 );
+	await new Promise( resolve => setTimeout( resolve, 80 ) );
+	assert.equal( checks, 1, 'No DOM mutation means no further test' );
+	const node = D.createElement( 'div' );
+	node.id = 'late';
+	D.body.appendChild( node );
+	await tick();
+	assert.equal( calls, 1 );
+	assert.equal( value, node );
+	const previous = checks;
+	D.body.appendChild( D.createElement( 'span' ) );
+	await tick();
+	assert.equal( checks, previous, 'Observer disconnected after success' );
+	stop();
+} );

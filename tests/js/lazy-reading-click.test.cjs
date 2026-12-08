@@ -108,11 +108,43 @@ test( 'loader resolution without a reading handler also navigates to the origina
 
 test( 'a navigation before lazy loading completes does not open a stale reader or leave busy state', async ( t ) => {
 	const { window, opens, fire, ready } = await fixture( t );
+	const title = window.document.getElementById( 'argument-a' );
 	fire( 'argument-a' );
+	assert.equal( title.getAttribute( 'aria-busy' ), 'true' );
 	window.history.pushState( null, '', '/wiki/Unrelated' );
 	ready();
-	await tick();
+	// The production bridge uses the settled Deferred callbacks, not its
+	// timer-scheduled then(). Drain the promise chain without a 5ms race.
+	await new Promise( setImmediate );
 	assert.deepEqual( opens, [] );
+	assert.equal( title.hasAttribute( 'aria-busy' ), false );
+	assert.equal( title.classList.contains( 'wk-reading-open-pending' ), false );
+	assert.equal( window.location.pathname, '/wiki/Unrelated' );
+} );
+
+test( 'a navigation before a lazy load failure clears the obsolete click without following its fallback', async ( t ) => {
+	const { window, deferred, opens, fire } = await fixture( t );
+	const title = window.document.getElementById( 'argument-a' );
+	fire( 'argument-a' );
+	window.history.pushState( null, '', '/wiki/Unrelated' );
+	deferred.reject( 'offline' );
+	await new Promise( setImmediate );
+	assert.deepEqual( opens, [] );
+	assert.equal( title.hasAttribute( 'aria-busy' ), false );
+	assert.equal( title.classList.contains( 'wk-reading-open-pending' ), false );
+	assert.equal( window.location.pathname, '/wiki/Unrelated' );
+} );
+
+test( 'the lazy reader also accepts a native promise without a jQuery Deferred', async ( t ) => {
+	const { window, opens, fire } = await fixture( t );
+	let resolve;
+	window.mw.loader.using = () => new Promise( done => { resolve = done; } );
+	fire( 'argument-a' );
+	await new Promise( setImmediate );
+	window.Wikidebates.wkOpenReadingModeFromTitleEl = el => opens.push( el.id );
+	resolve();
+	await new Promise( setImmediate );
+	assert.deepEqual( opens, [ 'argument-a' ] );
 	assert.equal( window.document.getElementById( 'argument-a' ).hasAttribute( 'aria-busy' ), false );
 } );
 

@@ -563,7 +563,6 @@
 	"wk-assessment-reading-open": "Ordinary article link.",
 	"wk-assessment-reading-expand": "Expand a linked justification or objection.",
 	"wk-assessment-reading-legacy": "Privacy warning on the old assessment form.",
-	"wk-assessment-revised": "Notice when a referenced argument no longer has its previously reviewed revision.",
 	"wk-assessment-personal": "Heading of private backup controls.",
 	"wk-assessment-personalhelp": "Explanation of encrypted offline backup.",
 	"wk-assessment-password": "Label for a user-chosen encryption password.",
@@ -579,7 +578,6 @@
 	"wk-assessment-reading-cachemiss": "No usable content returned by the reading service.",
 	"wk-assessment-reading-cacheunavailable": "Reading API unavailable, with a normal article link.",
 	"wk-assessment-debate-start": "Start button for the private debate self-assessment.",
-	"wk-assessment-debate-hide": "Hide the questionnaire without discarding its local state.",
 	"wk-assessment-debate-resume": "Reopen a hidden questionnaire on the same page.",
 	"wk-assessment-debate-notice": "Notice explaining the private alternative.",
 	"wk-assessment-debate-unavailable": "Explanation when the native debate structure is invalid or unsupported.",
@@ -597,6 +595,7 @@
 	"wk-assessment-hosted-advice1": "First instruction. Triple apostrophes delimit strong emphasis; rendered as text and safe strong nodes, never parsed as HTML.",
 	"wk-assessment-hosted-advice2": "Second instruction. Triple apostrophes delimit strong emphasis.",
 	"wk-assessment-hosted-advice3": "Clarification of independence of foundation and importance. Triple apostrophes delimit strong emphasis.",
+	"wk-assessment-hosted-completed": "Accessible status for the neutral completion check in the assessment sibling list. Indicates that both required choices (or a sufficient zero-weight choice) have been made, not that the argument is accepted.",
 	"wk-assessment-hosted-summary": "Heading of the private results.",
 	"wk-assessment-hosted-advice4": "Final historical instruction explaining the sum of the argument weights as an estimate of the participant's own opinion.",
 	"wk-assessment-hosted-details": "Heading of detailed assessment results.",
@@ -612,8 +611,6 @@
 	"wikidebates-search-more": "Link to the next native search result window.",
 	"wikidebates-search-all-cloud-tags": "Disclosure label for all weighted keywords, including words not placed in the graphical cloud.",
 	"wikidebates-help-tooltip": "Accessible label for a native help tooltip button with an icon and no visible text.",
-	"wk-assessment-hosted-undo": "Quiet button to undo only the last assessment choice, in memory.",
-	"wk-assessment-hosted-advice": "Disclosure summary for the original assessment advice.",
 	"wk-assessment-hosted-history-zero": "Historical hosted self-assessment wording from French template revision 235534. ",
 	"wk-assessment-hosted-history-result": "Historical hosted self-assessment wording from French template revision 235534. $1: leading side; $2: rounded percentage.",
 	"wk-assessment-hosted-history-analysis": "Historical hosted self-assessment wording from French template revision 235534. ",
@@ -625,5 +622,6 @@
 	"wk-assessment-hosted-history-analysis-tie": "Historical hosted self-assessment wording from French template revision 235534. ",
 	"wk-assessment-hosted-history-detail-foundation": "Historical hosted self-assessment wording from French template revision 235534. $1: translated foundation adjective, lower case; triple apostrophes mark emphasis.",
 	"wk-assessment-hosted-history-detail-unknown": "Historical hosted self-assessment wording from French template revision 235534. Triple apostrophes mark emphasis.",
-	"wk-assessment-hosted-history-detail-importance": "Historical hosted self-assessment wording from French template revision 235534. $1: translated importance adjective, lower case; triple apostrophes mark emphasis."
+	"wk-assessment-hosted-history-detail-importance": "Historical hosted self-assessment wording from French template revision 235534. $1: translated importance adjective, lower case; triple apostrophes mark emphasis.",
+	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan."
 }
