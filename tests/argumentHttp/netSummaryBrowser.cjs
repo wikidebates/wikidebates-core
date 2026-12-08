@@ -119,6 +119,8 @@ async function main() {
 				await showRow( first );
 				await setTokens( values( first ), [ 'WD summary Replacement' ] );
 				await waitSummary( marker( proSection ) + replacement( 'WD summary A', 'WD summary Replacement' ) );
+				await setTokens( values( first ), [ 'WD summary Intermediate' ] );
+				await waitSummary( marker( proSection ) + replacement( 'WD summary A', 'WD summary Intermediate' ) );
 				await setTokens( values( first ), [ 'WD summary A' ] );
 				await waitSummary( '' );
 				const displayed = first.locator( '[name$="[' + label + ']"]' );

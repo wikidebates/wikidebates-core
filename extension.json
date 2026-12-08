@@ -1148,8 +1148,8 @@
 	},
 	"config": {
 		"WikidebatesNetEditSummaries": {
-			"value": false,
-			"description": "Experimental declarative edit summaries. Requires the versioned PageForms adapter and explicit coordinated activation."
+			"value": true,
+			"description": "Use PageForms declarative net edit summaries for supported forms when the versioned adapter is available. Set false to disable automatic summaries; manual comments remain available."
 		},
 		"DebatePHPProfiling": {
 			"value": false,
