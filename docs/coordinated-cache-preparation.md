@@ -232,3 +232,12 @@ déclenchent la temporisation inter-pages. Les tests de fenêtre comprennent
 imminente, renouvellement à génération constante, édition, réparation et
 nouvelle certification). Le test de la file simule la coordination, et
 ne constitue pas une mesure de charge de production.
+
+Le préchauffage Vector consulte d'abord la variante locale exacte du GET
+canonique (origine, URI, habillage, langue et en-têtes). Le résultat
+`LOCAL_HIT` ne provoque aucune requête HTTP ; une absence ou une preuve
+non admise retombe sur le GET ordinaire. Le contrôle réutilise le format,
+l'identité, l'intégrité et le prédicat SQL de GraphHtmlCache, sans jamais
+émettre du HTML ni autoriser une requête publique. La permission courante
+de la page et de chaque nœud du témoin reste obligatoire. La variante
+Minerva pourra employer la même méthode après livraison coordonnée.

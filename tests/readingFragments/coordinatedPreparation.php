@@ -5,6 +5,7 @@ require __DIR__ . '/legacyJournalFixture.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
+require dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -12,6 +13,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationResults;
 use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache;
 
 if (!defined('SMW_NS_PROPERTY')) { define('SMW_NS_PROPERTY', 102); }
 if (!defined('SMW_NS_CONCEPT')) { define('SMW_NS_CONCEPT', 108); }
@@ -50,6 +52,16 @@ try {
 		$check(!VectorCacheEligibility::reviewedSameOrigin('https://fr.example.test', $url),
 			'Reviewed prewarm rejects a noncanonical origin');
 	}
+	$expectedVariant = [GraphHtmlCache::FORMAT, 'vector-2022', '/wiki/Test?curid=99',
+		'https', 'https://fr.example.test:8443', 'fr', 'fr.example.test:8443',
+		VectorCacheEligibility::REVIEWED_DESKTOP_UA, 'fr', false];
+	$check(json_decode(GraphHtmlCache::prewarmVariant('https://fr.example.test:8443/wiki/Test?curid=99',
+		'https://fr.example.test:8443', 'fr', 'vector-2022', VectorCacheEligibility::REVIEWED_DESKTOP_UA),
+		true) === $expectedVariant, 'Reviewed local variant uses the exact HTTP origin, path, language and headers');
+	$check(GraphHtmlCache::prewarmVariant('https://other.example.test/wiki/Test',
+		'https://fr.example.test', 'fr', 'minerva', 'ua') === null, 'A foreign origin cannot produce a local key');
+	$check(GraphHtmlCache::prewarmVariant('https://fr.example.test/wiki/Test',
+		'https://fr.example.test', 'fr', 'monobook', 'ua') === null, 'Unsupported skins have no local key');
 	$transport = 'private, no-store, max-age=0';
 	$vectorHtml = '<html><body class="mw-page skin-vector-2022">view</body></html>';
 	$check(VectorCacheEligibility::reviewedResponseState(200, 'MISS', $transport,
@@ -75,6 +87,11 @@ try {
 	$check(CachePreparationResults::interpret('vector', 99, 0,
 		'{"pageId":99,"state":"REUSED"}') === ['ok' => true, 'status' => 'REUSED'],
 		'A legacy local check still has no HTTP cost');
+	$check(CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"LOCAL_HIT","mode":"reviewed-local"}') === ['ok' => true, 'status' => 'LOCAL_HIT'],
+		'A reviewed local hit needs no HTTP pacing');
+	$check(!CachePreparationResults::interpret('vector', 99, 0,
+		'{"pageId":99,"state":"LOCAL_HIT"}')['ok'], 'Unmarked local hit cannot acknowledge');
 	$check(CachePreparationResults::knownVectorFailure(99,
 		'{"pageId":99,"state":"RETRY_REVIEWED_RESPONSE"}') === 'RETRY_REVIEWED_RESPONSE',
 		'Queue retains the bounded reviewed failure reason');
@@ -564,6 +581,10 @@ foreach ($argv as $arg) {
 	if (str_starts_with($arg, '--page-id=')) { $pageId = (int)substr($arg, 10); }
 }
 if ($pageId === 99) { exit(2); }
+if ($pageId === 98) {
+	echo json_encode(['pageId' => 98, 'state' => 'RETRY_REVIEWED_RESPONSE']), "\n";
+	exit(1);
+}
 switch ($argv[1] ?? '') {
 	case 'Wikidebates:prepareVectorViewCache':
 		echo json_encode(['pageId' => $pageId, 'state' => 'REUSED']), "\n";
@@ -587,6 +608,8 @@ PHP;
 		$check(!$commands->prepare($phase, 99)['ok'],
 			'Real shell-free subprocess runner rejects failing ' . $phase . ' exit');
 	}
+	$check($commands->prepare('vector', 98) === ['ok' => false, 'status' => 'RETRY_REVIEWED_RESPONSE'],
+		'Failed Vector subprocess preserves only a known bounded JSON diagnostic');
 	$dual = new CachePreparationCommands($root, 'fr', 250, 10, ['android', 'iphone']);
 	$dualStarted = microtime(true);
 	$dualResult = $dual->prepare('minerva', 17);

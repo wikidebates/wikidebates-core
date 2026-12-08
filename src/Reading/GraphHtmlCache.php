@@ -109,6 +109,61 @@ final class GraphHtmlCache {
 			$identity['revision'], $identity['touched'], 'page-view');
 	}
 
+	/** The identity is shared with the web renderer; do not normalize its types/order. */
+	private static function identity($config, string $contract, string $skin,
+		int $id, int $revision, string $touched): array {
+		return ['format' => self::FORMAT, 'pageid' => $id,
+			'revision' => $revision, 'touched' => $touched,
+			'epoch' => (string)$config->get('MinervaFileCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
+			'contract' => $contract, 'skin' => $skin];
+	}
+
+	/** Exact variant for the canonical, cookie-free HTTP prewarm request. */
+	public static function prewarmVariant(string $url, string $server, string $language,
+		string $skin, string $userAgent): ?string {
+		if (!in_array($skin, ['vector', 'vector-2022', 'minerva'], true) ||
+			!VectorCacheEligibility::reviewedSameOrigin($server, $url)) {
+			return null;
+		}
+		$parts = parse_url($url);
+		$uri = $parts['path'] . (isset($parts['query']) ? '?' . $parts['query'] : '');
+		$host = $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+		return json_encode([self::FORMAT, $skin, $uri, $parts['scheme'], $server, $language,
+			$host, $userAgent, $language, false], JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * Background scheduling only. A matching private file can avoid a
+	 * redundant GET; this never emits HTML, admits a visitor, manufactures
+	 * a parser witness, or relaxes any of tryView's HTTP eligibility checks.
+	 * A missing variant, stale graph, changed permissions, or unsupported
+	 * storage format is a miss. The caller may use the normal HTTP path.
+	 */
+	public static function prewarmLocalHit(\MediaWiki\Title\Title $title, int $id,
+		int $revision, string $touched, string $skin, string $url, string $userAgent): bool {
+		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			if (!self::supported(\MediaWiki\Context\RequestContext::getMain()->getOutput()) ||
+				!$config->get('MinervaFileCacheDirectory') ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled')) ||
+				($skin !== 'minerva' && $skin !== $config->get('DefaultSkin'))) {
+				return false;
+			}
+			$language = $config->get('LanguageCode');
+			$contract = GraphReadReview::configuredContract($language);
+			$variant = self::prewarmVariant($url, (string)$config->get('Server'), $language, $skin, $userAgent);
+			if ($contract === null || $variant === null || $title->getFullURL() !== $url) {
+				return false;
+			}
+			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
+			$entry = FileHooks::store($config)->readIfPresent($title->getPrefixedDBkey(), $variant, $identity)['entry'];
+			return ($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity);
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
 	private static function diagnostic($context, string $state): void {
 		if (!headers_sent() && $context->getConfig()->get('MinervaFileCacheDebugHeaders')) {
 			header('X-Wikidebates-Graph-HTML-Cache: ' . $state);
@@ -183,10 +238,8 @@ final class GraphHtmlCache {
 			$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
 			if ($contract === null) { return self::bypass($context, 'contract'); }
 			$page = $article->getPage();
-			$identity = ['format' => self::FORMAT, 'pageid' => (int)$page->getId(),
-				'revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched(),
-				'epoch' => (string)$config->get('MinervaFileCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
-				'contract' => $contract, 'skin' => $skin];
+			$identity = self::identity($config, $contract, $skin, (int)$page->getId(),
+				(int)$page->getLatest(), (string)$page->getTouched());
 			// All supported Vary values are represented in the variant.
 			// Gzip is negotiated after replay of the plaintext bytes.
 			$variant = json_encode([self::FORMAT, $skin, $request->getRequestURL(),

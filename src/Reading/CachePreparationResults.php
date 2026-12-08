@@ -53,6 +53,9 @@ final class CachePreparationResults {
 			if ($status === 'REUSED' && ($report['mode'] ?? null) === 'reviewed-http') {
 				return ['ok' => true, 'status' => 'HTTP_HIT'];
 			}
+			if ($status === 'LOCAL_HIT') {
+				return ['ok' => ($report['mode'] ?? null) === 'reviewed-local', 'status' => 'LOCAL_HIT'];
+			}
 			return [
 				'ok' => in_array($status, ['CREATED', 'REUSED', 'SKIPPED_NONCONTENT', 'SKIPPED_NONPUBLIC',
 					'SKIPPED_CACHE_POLICY', 'SKIPPED_REDIRECT_OR_INVALID', 'SKIPPED_SMW_ARTICLE',

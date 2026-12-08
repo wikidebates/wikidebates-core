@@ -445,9 +445,11 @@ try {
 		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
+		$httpLab->assertLocal( $b, true );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+			$httpLab->assertLocal( $b, false );
 			$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 			$httpLab->assertHit( $neutralName );
 		} finally { $httpLab->setFlag( 'deny-parent', false ); }
@@ -491,6 +493,7 @@ try {
 	if ( $httpLab ) {
 		$commit();
 		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+		$httpLab->assertLocal( $b, false );
 		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
 		$httpLab->assertHit( $neutralName );
 	}

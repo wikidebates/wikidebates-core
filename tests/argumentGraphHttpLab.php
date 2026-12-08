@@ -6,6 +6,7 @@ use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
 final class WDGraphHttpLab {
 	private string $state;
 	private string $origin;
+	private string $language;
 	private $process;
 	private array $measurements = [];
 
@@ -28,6 +29,7 @@ final class WDGraphHttpLab {
 		$address = stream_socket_get_name( $probe, false );
 		fclose( $probe );
 		$this->origin = 'http://' . $address;
+		$this->language = $language;
 		$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
@@ -78,10 +80,10 @@ final class WDGraphHttpLab {
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
-		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query ),
+		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query, '', '&', PHP_QUERY_RFC3986 ),
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
-				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', ...$extra ],
+				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', 'Accept-Language: ' . $this->language, ...$extra ],
 			] ] ) );
 		$ms = ( hrtime( true ) - $start ) / 1e6;
 		$headers = [];
@@ -206,6 +208,18 @@ final class WDGraphHttpLab {
 				$this->transport( $response );
 			}
 		} finally { $this->setFlag( $flag, false ); }
+	}
+
+	/** Exercise local prewarm admission against an actual web-written snapshot. */
+	public function assertLocal( string $title, bool $expected ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$path = $this->state . '/local-probe.json';
+			if ( is_file( $path ) ) { unlink( $path ); }
+			$this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
+			check( is_file( $path ), 'Test-only local admission probe executed' );
+			same( $expected, json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR ),
+				'Local prewarm admission for ' . $skin . ' / ' . $title );
+		}
 	}
 
 	public function assertCookieBypass( string $title ): void {
