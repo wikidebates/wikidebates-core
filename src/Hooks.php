@@ -27,8 +27,15 @@ class Hooks {
 			// Enrich the complete article/form HTML once, before the skin and
 			// the shared reading-file capture. Cached parser HTML is accepted.
 			$html = $out->getHTML();
+			// Only skins explicitly opting into the final-template adapter need
+			// request-local header controls. Existing skins and cached fragments
+			// retain their original presentation and JS fallback.
+			$headerControls = NativeHeaderControls::supports( $out, $skin ) ? [] : null;
 			$enhanced = StaticTooltipMarkup::enhance( $html,
-				MediaWikiServices::getInstance()->getContentLanguage()->getCode() );
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $headerControls );
+			if ( $headerControls !== null ) {
+				$out->setProperty( NativeHeaderControls::PROPERTY, $headerControls );
+			}
 			if ( $enhanced !== $html ) {
 				$out->clearHTML();
 				$out->addHTML( $enhanced );

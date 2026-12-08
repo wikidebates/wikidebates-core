@@ -16,7 +16,8 @@ final class StaticTooltipMarkup {
 	private const MAX_HTML = 4194304;
 	public const STYLES = 'ext.wikidebates.staticTooltips.styles';
 
-	public static function enhance(string $html, ?string $language = null): string {
+	public static function enhance(string $html, ?string $language = null, ?array &$headerControls = null): string {
+		if ($headerControls !== null) { $headerControls = []; }
 		if ($html === '' || strlen($html) > self::MAX_HTML ||
 			!class_exists(Tokenizer::class) ||
 			(!str_contains($html, 'data-wk-tooltip') && !str_contains($html, 'bouton-renommer') &&
@@ -36,8 +37,12 @@ final class StaticTooltipMarkup {
 			$used = [];
 			$notes = [];
 			$references = [];
+			$headerCandidates = [];
 			foreach ($nodes as $i => $node) {
 				$id = $node['attrs']['id'] ?? '';
+				if ($headerControls !== null && isset(NativeHeaderControls::IDS[$id])) {
+					$headerCandidates[$id] = array_key_exists($id, $headerCandidates) ? null : $i;
+				}
 				if ($id !== '') {
 					$used[$id] = true;
 				}
@@ -170,6 +175,9 @@ final class StaticTooltipMarkup {
 				$parts[] = substr($html, $start + $length, $boundary - $start - $length);
 				$parts[] = $replacement;
 				$boundary = $start;
+			}
+			if ($headerControls !== null && $headerCandidates !== []) {
+				$headerControls = NativeHeaderControls::capture($html, $nodes, $headerCandidates, $edits, $changes);
 			}
 			if ($parts === []) { return $html; }
 			$parts[] = substr($html, 0, $boundary);

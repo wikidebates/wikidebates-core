@@ -42,3 +42,65 @@ $nested = '<span class="wk-help-tooltip"><span class="wk-help-content"><span cla
 same($nested, StaticTooltipMarkup::enhance($nested, 'fr'), 'Nested help remains readable without conflicting triggers');
 same('<p>Ordinary article</p>', StaticTooltipMarkup::enhance('<p>Ordinary article</p>', 'fr'), 'No-op without markers');
 echo "OK: native static HTML titles, help, references, fallback and preserved source bytes\n";
+
+use MediaWiki\Extension\Wikidebates\NativeHeaderControls;
+
+// Use the identical pass already responsible for titles, with capture opted in.
+$headerSource = '<div class="mw-parser-output"><h2 class="section-modifiable">Pros' .
+	'<span class="wk-adddata-link" data-wk-tooltip="Edit pros"><a href="/wiki/Special:AddData/Pros/T">&nbsp;</a></span></h2>' .
+	'<section id="mf-section-1">Keep this body</section>' .
+	'<span id="bouton-renommer" class="bouton-modifier" style="display: none;"><a href="/wiki/Special:MovePage/T">Rename</a></span>' .
+	'<span id="bouton-modifier-sujet" style="display: none;"><span class="wk-adddata-link" data-wk-tooltip="Edit subject">' .
+	'<a href="/wiki/Special:AddData/Debate_topic/T">&nbsp;</a></span></span>' .
+	'<span id="bouton-modifier-categories" style="display: none;"><span class="wk-adddata-link" data-wk-tooltip="Edit sections">' .
+	'<a href="/wiki/Special:AddData/Debate_sections/T">&nbsp;</a></span></span>' .
+	'<span id="bouton-modifier-interlangue" style="display: none;"><a href="/wiki/Special:AddData/Languages/T">Edit</a></span></div>';
+$controls = [];
+$headerEnhanced = StaticTooltipMarkup::enhance($headerSource, 'en', $controls);
+same(StaticTooltipMarkup::enhance($headerSource, 'en'), $headerEnhanced, 'Opt-in snapshot does not change ordinary output bytes');
+same(array_keys(NativeHeaderControls::IDS), array_keys($controls), 'Only three first-stage header markers are captured');
+foreach ($controls as $control) {
+	same(1, substr_count($headerEnhanced, $control['source']), 'Exact source range after native title enhancement');
+}
+$recaptured = [];
+same($headerEnhanced, StaticTooltipMarkup::enhance($headerEnhanced, 'en', $recaptured), 'Already enhanced cached content stays idempotent');
+same($controls, $recaptured, 'Already enhanced source can be relocated without reparsing wikitext');
+$baseData = [
+	'html-title-heading' => '<h1 id="firstHeading">T</h1>',
+	'html-title' => 'T',
+	'is-title-blank' => false,
+	'html-subtitle' => '<div id="mw-content-subtitle">Topic</div>',
+	'html-minerva-tagline' => '<div class="tagline">Topic</div>',
+	'html-categories' => '<div id="catlinks"><div id="mw-normal-catlinks"><ul><li>Normal one</li><li>Normal two</li></ul></div>' .
+		'<div id="mw-hidden-catlinks"><ul><li>Hidden</li></ul></div></div>',
+	'html-body-content' => '<div id="mw-content-text">' . $headerEnhanced . '</div>',
+];
+foreach (['vector', 'vector-2022', 'minerva'] as $skin) {
+	$placed = NativeHeaderControls::place($baseData, $controls, $skin);
+	same('T', $placed['html-title'], 'Never change plain or SEO title');
+	check(str_contains($placed['html-title-heading'], 'id="bouton-renommer"'), 'Rename directly in H1');
+	$subjectKey = $skin === 'minerva' ? 'html-minerva-tagline' : 'html-subtitle';
+	check(str_contains($placed[$subjectKey], 'id="bouton-modifier-sujet"'), 'Subject in native skin target');
+	check(str_contains($placed['html-categories'], '<li>Normal two<span id="bouton-modifier-categories"'), 'Append to last normal category');
+	check(str_contains($placed['html-categories'], '<li>Hidden</li>'), 'Hidden categories untouched');
+	foreach ($controls as $id => $control) {
+		check(!str_contains($placed['html-body-content'], 'id="' . $id . '"'), 'Moved source removed exactly once');
+	}
+	check(str_contains($placed['html-body-content'], '<section id="mf-section-1">Keep this body</section>'), 'Section wrapper remains exact');
+	check(str_contains($placed['html-body-content'], 'Special:AddData/Pros/T'), 'H2 edit link stays in content');
+	check(str_contains($placed['html-body-content'], 'id="bouton-modifier-interlangue"'), 'Unmigrated language editor stays in content');
+	same($placed, NativeHeaderControls::place($placed, $controls, $skin), 'Placement is idempotent');
+}
+$missing = $baseData;
+unset($missing['html-categories']);
+$placed = NativeHeaderControls::place($missing, $controls, 'minerva');
+check(str_contains($placed['html-body-content'], 'id="bouton-modifier-categories"'), 'Missing destination retains legacy source');
+$duplicate = $baseData;
+$duplicate['html-body-content'] .= $controls['bouton-renommer']['source'];
+$placed = NativeHeaderControls::place($duplicate, $controls, 'vector-2022');
+same($baseData['html-title-heading'], $placed['html-title-heading'], 'Ambiguous source refuses relocation');
+$dupControls = [];
+StaticTooltipMarkup::enhance($headerSource . $controls['bouton-renommer']['source'], 'en', $dupControls);
+check(!isset($dupControls['bouton-renommer']), 'Duplicate marker IDs refuse capture');
+same($baseData, NativeHeaderControls::place($baseData, $controls, 'unsupported'), 'Unknown skin is unchanged');
+echo "OK: native header control capture and final template data placement, including old-content fallback\n";
