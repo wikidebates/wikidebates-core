@@ -8,7 +8,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
     let index=0, labelSerial=0, view='argument', reviewing=false, personalController=null;
     const revisions=new Map();
     // Hosted undo is one private, in-memory action, not an answer history.
-    let undoChange=null,renderVersion=0,ignorePointerUntil=0,adviceSeen=false;
+    let undoChange=null,renderVersion=0,ignorePointerUntil=0;
     const prefix='wde-assessment-'+(++serial)+'-';
     const el=(tag,content)=>{const n=d.createElement(tag);if(content!==undefined)n.textContent=content;return n;};
     const button=(label,fn)=>{const b=el('button',label);b.type='button';if(hosted)b.classList.add('cdx-button','cdx-button--size-large');b.addEventListener('click',event=>{if(!hosted||b.isConnected)fn(event);});return b;};
@@ -210,18 +210,13 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 const list=el('ol');list.append(emphasis('li',m.advice1),emphasis('li',m.advice2));
                 copy.append(list,emphasis('p',m.advice3),el('p',m.advice4));
                 advice.append(copy);
-                const disclosure=el('details');disclosure.className='wk-assessment-advice-disclosure';
-                disclosure.open=!adviceSeen;
-                disclosure.append(el('summary',m.advice),advice);
-                disclosure.addEventListener('toggle',()=>{if(current()&&!disclosure.open)adviceSeen=true;});
-                fs.append(disclosure);
+                fs.append(advice);
             }
         }else fs.append(el('legend',m.foundation));
         const foundation=choice(hosted?m.step1:m.foundation,Object.keys(foundationValues).map(k=>[k,m[k]]),s.foundation,(v,event)=>{
             if(hosted&&(!loaded||!current()||!allowChoice(event)))return;
             const before=state.read(a.id);
             if(hosted&&before.foundation!==(v||null))recordUndo(a,before);
-            if(hosted&&index===0)adviceSeen=true;
             state.setFoundation(a.id,v||null);
             foundation.setValue(state.read(a.id).foundation);
             importance.setValue(state.read(a.id).importance);
