@@ -9,18 +9,6 @@
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 
-	function ensureSmwTooltips( root ) {
-		var el = ( WK.wkRootNode ? WK.wkRootNode( root ) : ( root || D ) );
-		try {
-			if ( !el || !el.querySelector || !el.querySelector( '.logo-aide' ) ) return;
-		} catch ( e ) { return; }
-
-		// The tooltip module subscribes to the same content dispatcher.
-		// Its own initial scan covers late loading; do not reinitialize it
-		// again from each form notification.
-		WK.wkLoadOnce( 'ext.wikidebates.features.smwTooltips', true );
-	}
-
 	function init() {
 		try {
 			if ( typeof WK.wkIsFormEdit === 'function' && !WK.wkIsFormEdit() ) return;
@@ -516,10 +504,7 @@ function wkInitEditSummaries() {
 
 		/* Initial titlebar fix and coalesced dynamic-content updates. */
 		wkHideTitlebarOnAutoEval();
-		WK.wkBindContentScan( function ( root ) {
-			wkHideTitlebarOnAutoEval();
-			ensureSmwTooltips( root );
-		} );
+		WK.wkBindContentScan( wkHideTitlebarOnAutoEval );
 	}
 
 	init();

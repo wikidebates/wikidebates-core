@@ -559,15 +559,6 @@
 				"ext.wikidebates.common.expand"
 			]
 		},
-		"ext.wikidebates.features.smwTooltips": {
-			"scripts": [
-				"features/smwTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core"
-			]
-		},
 		"ext.wikidebates.features.editForm": {
 			"scripts": [
 				"features/editForm.js"

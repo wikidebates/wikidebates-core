@@ -137,6 +137,25 @@
 					"run": "php tests/seoCoexistence.php\nphp tests/mediawiki.php"
 				},
 				{
+					"name": "Checkout exact native PageForms help candidate (public farm)",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-farm",
+						"ref": "35c20dfce69cbb9fc324f21b3b610c5139b45dc7",
+						"path": ".pf-help-farm",
+						"sparse-checkout": "extensions/PageFormsWikidebates",
+						"persist-credentials": false
+					}
+				},
+				{
+					"name": "Actual PageForms native help and old reader fragments without SMW (FR/EN)",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab",
+						"WD_TEST_EXTENSIONS": "PageFormsWikidebates"
+					},
+					"run": "set -euo pipefail\nln -s \"$GITHUB_WORKSPACE/.pf-help-farm/extensions/PageFormsWikidebates\" \"$MW_INSTALL_PATH/extensions/PageFormsWikidebates\"\nfor lang in fr en; do\n  WD_TEST_LANGUAGE=\"$lang\" php tests/pageFormsHelpFragments.php\ndone\n"
+				},
+				{
 					"name": "Read-only semantic purge queue inspection (isolated SQLite)",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
