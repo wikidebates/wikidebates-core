@@ -118,6 +118,22 @@
 					"run": "php tests/mediawiki.php\nphp tests/bibliographyMediaWiki.php fr\nphp tests/bibliographyMediaWiki.php en\nphp tests/bibliographyReconciliationMediaWiki.php fr\nphp tests/bibliographyReconciliationMediaWiki.php en\nphp tests/pageTitleSuggestionsMediaWiki.php fr\nphp tests/pageTitleSuggestionsMediaWiki.php en\nphp tests/metadataIndexMediaWiki.php fr\nphp tests/metadataIndexMediaWiki.php en"
 				},
 				{
+					"name": "Measure native static tooltip output cost (isolated, no SMW)",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
+					},
+					"run": "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/static-tooltip-benchmark\"\nfor opcache in 0 1; do\n  php -d opcache.enable_cli=$opcache tests/staticTooltipBenchmark.php | tee \"$RUNNER_TEMP/static-tooltip-benchmark/opcache-$opcache.json\"\ndone\n"
+				},
+				{
+					"name": "Archive static tooltip benchmark samples",
+					"uses": "actions/upload-artifact@v7.0.2",
+					"with": {
+						"name": "static-tooltip-output-benchmark",
+						"path": "${{ runner.temp }}/static-tooltip-benchmark",
+						"if-no-files-found": "error"
+					}
+				},
+				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",
 					"if": "${{ matrix.php == '8.4' }}",
 					"uses": "actions/checkout@v7.0.1",
