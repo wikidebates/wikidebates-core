@@ -640,7 +640,8 @@
 				"add": "wk-summary-add-generic",
 				"remove": "wk-summary-keyword-remove",
 				"addMany": "wk-summary-net-keywords-add-many",
-				"removeMany": "wk-summary-net-keywords-remove-many"
+				"removeMany": "wk-summary-net-keywords-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"argument-sections": {
@@ -845,7 +846,8 @@
 				"add": "wk-summary-add-generic",
 				"remove": "wk-summary-keyword-remove",
 				"addMany": "wk-summary-net-keywords-add-many",
-				"removeMany": "wk-summary-net-keywords-remove-many"
+				"removeMany": "wk-summary-net-keywords-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"debate-sections": {
@@ -1042,7 +1044,8 @@
 				"modify": "wk-summary-net-argument-modify",
 				"reorder": "wk-summary-reorg-arguments",
 				"addMany": "wk-summary-net-arguments-add-many",
-				"removeMany": "wk-summary-net-arguments-remove-many"
+				"removeMany": "wk-summary-net-arguments-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"con": {
@@ -1088,7 +1091,8 @@
 				"modify": "wk-summary-net-argument-modify",
 				"reorder": "wk-summary-reorg-arguments",
 				"addMany": "wk-summary-net-arguments-add-many",
-				"removeMany": "wk-summary-net-arguments-remove-many"
+				"removeMany": "wk-summary-net-arguments-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"justifications": {
@@ -1134,7 +1138,8 @@
 				"modify": "wk-summary-net-argument-modify",
 				"reorder": "wk-summary-reorg-arguments",
 				"addMany": "wk-summary-net-arguments-add-many",
-				"removeMany": "wk-summary-net-arguments-remove-many"
+				"removeMany": "wk-summary-net-arguments-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"objections": {
@@ -1180,7 +1185,8 @@
 				"modify": "wk-summary-net-argument-modify",
 				"reorder": "wk-summary-reorg-arguments",
 				"addMany": "wk-summary-net-arguments-add-many",
-				"removeMany": "wk-summary-net-arguments-remove-many"
+				"removeMany": "wk-summary-net-arguments-remove-many",
+				"quote": "wk-summary-quoted-value"
 			}
 		},
 		"introduction": {

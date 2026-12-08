@@ -245,10 +245,11 @@ function wkBindCopyTitleFromPfTokens() {
 		if ( state.marker && !state.marker.isConnected ) state.marker = null;
 		var enabled = isActive && state.automatic && !state.editingBlank && state.target !== '' &&
 			wkArgumentPageValue( state.page ) === state.target && state.label.value === state.defaultTitle;
-		// Only expose a derived value after title resolution. The summary
-		// adapter checks the exact value again; explicit labels remain part
-		// of the comparison. This marker is advisory, never a save authority.
-		if ( enabled && ( state.resolution === 'direct' || state.resolution === 'redirect' ) ) {
+		// A generated presentation value is not an explicit edit, including
+		// while a title lookup is pending. The server independently decides
+		// whether the corresponding parameter may actually be omitted.
+		// Never infer automatic intent for an unresolved explicit old alias.
+		if ( enabled ) {
 			state.label.setAttribute( 'data-pf-summary-derived', state.label.value );
 		} else {
 			state.label.removeAttribute( 'data-pf-summary-derived' );
@@ -273,6 +274,11 @@ function wkBindCopyTitleFromPfTokens() {
 		if ( active( state ) && state.automatic && !state.editingBlank && state.label.value !== state.defaultTitle ) {
 			state.writing = true;
 			try {
+				// This must precede the input event and any initial PageForms
+				// snapshot, not depend on the asynchronous lookup finishing.
+				if ( state.target !== '' ) {
+					state.label.setAttribute( 'data-pf-summary-derived', state.defaultTitle );
+				}
 				state.label.value = state.defaultTitle;
 				fireNativeInputEvent( state.label );
 			} finally { state.writing = false; }
@@ -322,6 +328,14 @@ function wkBindCopyTitleFromPfTokens() {
 			if ( result.kind === 'direct' ) {
 				state.automatic = true;
 				render( state );
+				// The initial value was an exact direct-title default, even
+				// if the summary baseline was taken before verification.
+				// Do not recapture edited controls or normalize redirects.
+				if ( mw.pageFormsSummary && mw.pageFormsSummary.confirmDerivedInitial ) {
+					mw.pageFormsSummary.confirmDerivedInitial(
+						$( state.page.form ), state.label, state.initialLabel, state.initialTarget
+					);
+				}
 			}
 		} );
 		resolveCurrent( state );
