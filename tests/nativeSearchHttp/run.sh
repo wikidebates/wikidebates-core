@@ -49,6 +49,10 @@ $wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
 if ( $wgDefaultSkin === 'minerva' ) {
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadSkin( 'MinervaNeue' );
+	if ( getenv( 'WD_NATIVE_MINERVA_MENU_TEST' ) === '1' ) {
+		$wgMFAdvancedMobileContributions = true;
+		$wgMinervaAdvancedMainMenu = [ 'base' => false, 'amc' => true ];
+	}
 	if ( getenv( 'WD_NATIVE_HEADER_MENUS' ) === '1' ) {
 		$wgMinervaShowCategories = [ 'base' => true, 'loggedin' => true, 'amc' => true ];
 	}

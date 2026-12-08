@@ -248,6 +248,9 @@ async function checkSkin( browser, enabled ) {
 (async () => {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
 	try {
+		if ( mobile && process.env.WD_NATIVE_MINERVA_MENU_TEST === '1' ) {
+			await require( './minervaMenu.cjs' ).checkMinervaMenu( browser, origin, language );
+		}
 		await checkSkin( browser, false );
 		fs.writeFileSync( path.join( root, 'enabled' ), '1', { flag: 'wx', mode: 0o600 } );
 		await checkSkin( browser, true );
