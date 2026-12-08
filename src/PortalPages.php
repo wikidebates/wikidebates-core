@@ -82,15 +82,15 @@ final class PortalPages {
 		return $rows;
 	}
 
-	public static function knownLink( Parser $parser, Title $title, int $id ): string {
-		$parser->getOutput()->addLink( $title, $id );
+	public static function knownLink( ?Parser $parser, Title $title, int $id ): string {
+		$parser?->getOutput()->addLink( $title, $id );
 		return Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
 			$title->getText() );
 	}
 
 	/** User and footer links retain MediaWiki's normal known/missing-link behavior. */
-	public static function link( Parser $parser, Title $title, string $label ): string {
-		$parser->getOutput()->addLink( $title, $title->getArticleID() );
+	public static function link( ?Parser $parser, Title $title, string $label ): string {
+		$parser?->getOutput()->addLink( $title, $title->getArticleID() );
 		return MediaWikiServices::getInstance()->getLinkRenderer()->makeLink( $title, $label );
 	}
 }

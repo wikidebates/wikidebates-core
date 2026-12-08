@@ -118,8 +118,12 @@
 		// Recent changes must not reuse the browser's tooltip data cache.
 		var keyLocal = String( wikitext || '' );
 		var language = mw.config.get( 'wgUserLanguage' );
-		var cacheKey = JSON.stringify( [ language, keyLocal ] );
-		var inFlightKey = JSON.stringify( [ bucket, cacheKey ] );
+		// Native recent-portal requests share the existing concurrency and retry
+		// pool, but cannot reuse HTML from another route or a success cache.
+		var recentDebates = options && options.recentDebates;
+		if ( recentDebates && bucket !== 'latest' ) return Promise.reject( new Error( 'wkParse:invalid-recent-bucket' ) );
+		var cacheKey = JSON.stringify( recentDebates ? [ language, recentDebates.mode, recentDebates.ids ] : [ language, keyLocal ] );
+		var inFlightKey = JSON.stringify( recentDebates ? [ bucket, cacheKey, 'recent-debates' ] : [ bucket, cacheKey ] );
 
 		var cached = wkCachedParse( bucket, keyLocal, language );
 		if ( cached !== null ) return Promise.resolve( cached );
@@ -133,7 +137,8 @@
 			inFlightKey: inFlightKey, keyLocal: keyLocal, cacheKey: cacheKey,
 			bucket: bucket, language: language, finished: false,
 			isMap: wkIsMapQuery( bucket, keyLocal ), map: options && options.map,
-			linkPreview: options && options.linkPreview
+			linkPreview: options && options.linkPreview,
+			recentDebates: recentDebates ? { mode: recentDebates.mode, ids: recentDebates.ids } : null
 		};
 		job.promise = new Promise( function ( resolve, reject ) {
 			job.resolve = resolve;
@@ -213,7 +218,14 @@
 				params.disablelimitreport = 1;
 			}
 			var request;
-			if ( job.isMap && job.map ) {
+			if ( job.recentDebates ) {
+				// POST plus the private, zero-age API response: every new activation
+				// rechecks public visibility. Never send text or fall back on error.
+				request = wkGetApi().post( {
+					action: 'wikidebatesrecentdebates', mode: job.recentDebates.mode,
+					ids: job.recentDebates.ids, uselang: job.language, formatversion: 2
+				} );
+			} else if ( job.isMap && job.map ) {
 				request = wkGetApi().get( {
 					action: 'wikidebatesargumentmap', page: job.map.page, source: job.map.source,
 					mode: job.map.mode, uselang: job.language, formatversion: 2
@@ -234,8 +246,12 @@
 				if ( job.finished ) return;
 				var html;
 				try {
-					html = data && data.parse && data.parse.text;
-					if ( html && typeof html === 'object' ) html = html[ '*' ];
+					if ( job.recentDebates ) {
+						html = data && data.wikidebatesrecentdebates && data.wikidebatesrecentdebates.html;
+					} else {
+						html = data && data.parse && data.parse.text;
+						if ( html && typeof html === 'object' ) html = html[ '*' ];
+					}
 					if ( typeof html !== 'string' ) throw new Error( 'wkParse:invalid-response' );
 					html = html.replace( /<!--[\S\s]*?-->/gm, '' );
 					if ( job.bucket !== 'latest' ) {
