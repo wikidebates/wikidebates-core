@@ -1221,7 +1221,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 	test( skin + ': original advice and evaluation spacing, assessment controls, narrow pie label and neutral progress', async ( t ) => {
 		const { page, settle } = await fixture( t, skin );
 		const fs = require( 'node:fs' );
-		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js', 'assessment-controls.js', 'assessment-navigation.js', 'assessment-summary.js', 'assessment-chart.js' ].map( name =>
 			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
 		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
 		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
@@ -1253,7 +1253,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
 			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
 				const host = document.createElement( 'div' ); target.append( host );
-				controller = load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
 					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ) } );
 			} } );
 		}, { files, catalog } );
@@ -1463,7 +1463,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 	test( skin + ': assessment returns to the revised result even after ranking changes and keeps extreme pie labels readable', async ( t ) => {
 		const { page, settle } = await fixture( t, skin );
 		const fs = require( 'node:fs' );
-		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js', 'assessment-controls.js', 'assessment-navigation.js', 'assessment-summary.js', 'assessment-chart.js' ].map( name =>
 			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
 		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
 		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
@@ -1516,7 +1516,7 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 				} ) ) );
 				const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
 					arguments: args.map( ( { score, ...arg } ) => arg ) };
-				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+				controller = load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
 					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ),
 					setSiblings: ( ...args ) => Wikidebates.wkReadingSetActivitySiblings( ...args ) } );
 				for ( const arg of args ) for ( const key of choices[ arg.score ] ) click( key );

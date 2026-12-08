@@ -47,8 +47,19 @@ for (const skin of ['vector-2022','minerva']) {
         // No second response cache: ordinary read sees the same refreshed response.
         assert.equal((await WK.wkParsePage(params)).reading.revid,22);
         assert.equal(requests.length,2);
-        assert.equal(WK.wkReadingRenderActivityFragment(D.getElementById('wk-reading-content'),second.html),true);
-        assert.match(D.getElementById('wk-reading-content').textContent,/Fixture 22/);
+        const content=D.getElementById('wk-reading-content');
+        const descriptor=Object.getOwnPropertyDescriptor(window.Element.prototype,'innerHTML');
+        let parses=0;
+        Object.defineProperty(window.Element.prototype,'innerHTML',{...descriptor,set(value){parses++;descriptor.set.call(this,value);}});
+        try{
+            const previous=content.innerHTML;
+            assert.equal(WK.wkReadingRenderActivityFragment(content,'<p>Invalid fragment</p>',true),false);
+            assert.equal(content.innerHTML,previous,'Validation must happen before any live insertion');
+            parses=0;
+            assert.equal(WK.wkReadingRenderActivityFragment(content,second.html,true),true);
+            assert.equal(parses,1,'The validated native fragment is parsed exactly once');
+        }finally{Object.defineProperty(window.Element.prototype,'innerHTML',descriptor);}
+        assert.match(content.textContent,/Fixture 22/);
         source='deferred-no-html';
         await assert.rejects(WK.wkReadingLoadActivityFragment(params.page,true),/cache-miss/);
         source='fragment-cache';rev=23;

@@ -973,7 +973,11 @@
 		},
 		"ext.wikidebates.assessment.player": {
 			"packageFiles": [
-				"assessment/assessment.js"
+				"assessment/assessment.js",
+				"assessment/assessment-controls.js",
+				"assessment/assessment-navigation.js",
+				"assessment/assessment-summary.js",
+				"assessment/assessment-chart.js"
 			],
 			"styles": [
 				"assessment/assessment.css"

@@ -580,3 +580,24 @@ test('shared assessment archives restore choices without consulting obsolete rev
     ready({pageid:9,revid:100});
     assert.deepEqual(callbacks.snapshot().rows,[{id:'a',foundation:'founded',importance:4}]);
 });
+
+
+test('prepared assessment definitions are immutable and reused without sharing caller-owned mutations',()=>{
+    const model=load('assessment-model.js');
+    const original={schemaVersion:1,id:'fixture',type:'assessment',title:'Fixture',prompt:'Prompt',
+        arguments:[{id:'a',side:'pro',label:'Fixture A',summary:'Content',justifications:['Reason'],objections:[]}]};
+    const prepared=model.prepareDefinition(original);
+    assert.notEqual(prepared,original);
+    assert.ok(Object.isFrozen(prepared.arguments[0].justifications));
+    assert.equal(model.prepareDefinition(prepared),prepared);
+    const session=model.session(prepared);
+    assert.equal(session.definition,prepared);
+    original.arguments[0].justifications.push('Other');
+    assert.deepEqual(session.definition.arguments[0].justifications,['Reason']);
+    assert.throws(()=>session.definition.arguments.push({}));
+    assert.equal(session.allComplete(),false);
+    session.setFoundation('a','unknown');
+    assert.equal(session.allComplete(),true);
+    assert.equal(session.progress(),1);
+    assert.equal(session.summary().totals.pro,0);
+});

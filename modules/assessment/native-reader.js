@@ -18,9 +18,7 @@ function createReader(mw,doc,m){
         }).then(result=>{
             if(!valid()){finish();return;}
             pageName(result.title);
-            const inert=doc.createElement('template');inert.innerHTML=result.html;
-            if(!inert.content.querySelector('[id="Summary"]'))throw new Error('Invalid native fragment');
-            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result.html))throw new Error('Inactive reader');
+            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result.html,true))throw new Error('Invalid native fragment or inactive reader');
             finish();
             if(onReady)onReady();
         }).catch(error=>{

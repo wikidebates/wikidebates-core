@@ -57,6 +57,6 @@ function build(content,env){
     if(lists.some(l=>!l.classList.contains('is-pro')&&!l.classList.contains('is-con')))throw new Error('Unknown side');
     // The stable definition uses content labels, not the user's UI language.
     // The translated prompt is provided separately to the renderer.
-    return assessment.validate({schemaVersion:1,id:'debate-'+env.pageId,type:'assessment',title,prompt:title,arguments:args});
+    return assessment.prepareDefinition({schemaVersion:1,id:'debate-'+env.pageId,type:'assessment',title,prompt:title,arguments:args});
 }
 module.exports={eligible,browserEnv,locate,build};

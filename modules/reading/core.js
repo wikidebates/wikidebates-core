@@ -585,7 +585,8 @@
 
 	// The native fragment insertion is shared by the reader and hosted activities.
 	function wkReadingSetFragmentHtml( target, fragment ) {
-		target.innerHTML = fragment;
+		if ( typeof fragment === 'string' ) target.innerHTML = fragment;
+		else target.replaceChildren( fragment );
 		// The reader has its own scrolling surface, not MobileFrontend's page
 		// section controller. The same fragment must be readable from either
 		// the canonical public cache or the authenticated parser.
@@ -627,9 +628,17 @@
 
 	// Only native, server-rendered reading fragments may be passed here; never
 	// participant responses or arbitrary imported HTML. Keep the same renderer.
-	function wkReadingRenderActivityFragment( target, fragment ) {
+	function wkReadingRenderActivityFragment( target, fragment, requireSummary ) {
 		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ||
 			typeof fragment !== 'string' || !fragment.trim() ) return false;
+		if ( requireSummary === true ) {
+			// Parse and validate in an inert template, then adopt those same nodes.
+			// Never insert an invalid fragment or parse the source a second time.
+			var template = D.createElement( 'template' );
+			template.innerHTML = fragment;
+			if ( !template.content.querySelector( '[id="Summary"]' ) ) return false;
+			fragment = template.content;
+		}
 		// A mobile activity may replace the whole scroll body. Keep its native
 		// semantic heading when doing so, just as ordinary reading restores it.
 		var fullTitle = target === wkReadingActivity.ui.content &&
