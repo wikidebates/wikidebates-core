@@ -8,6 +8,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
 use MediaWiki\Extension\Wikidebates\ArgumentCycleGuard;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\Extension\Wikidebates\TemplateSyntax;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -22,11 +23,11 @@ final class GraphCycleAudit {
 
 	/**
 	 * Compare the exact lexical guard, not the renderer's model. Resolve
-	 * each literal target through the current public resolver. Only the
-	 * set of directed child identities matters for reachability; the two
-	 * argument roles and duplicate occurrences share the same graph.
-	 * The resolver returns an argument ID, zero for a missing leaf, or null
-	 * for an unverified target. Never approve a partial observation.
+	 * each literal target through the current public resolver. Both roles
+	 * share a graph, but the complete normalized name and redirect trace
+	 * matter for incremental repair, missing-name creation and alias retargeting.
+	 * The resolver returns the independent target witness or null. A matching
+	 * set of resolved child IDs alone is insufficient.
 	 */
 	public static function compareSource( string $text, array $config, bool $redirect,
 		?int $kind, array $edges, callable $resolve ): string {
@@ -60,37 +61,159 @@ final class GraphCycleAudit {
 		}
 		$expected = $actual = [];
 		foreach ( $shape['targets'] as $name ) {
-			$id = $resolve( $name );
-			if ( !is_int( $id ) || $id < 0 ) {
+			$title = ArgumentCandidates::title( $name );
+			if ( !$title ) {
 				return 'unverified-literal-target';
 			}
-			if ( $id > 0 ) {
-				$expected[$id] = true;
+			$key = 't:' . $title->getDBkey();
+			if ( !isset( $expected[$key] ) ) {
+				$witness = $resolve( $title->getDBkey() );
+				if ( !is_array( $witness ) ) {
+					return 'unverified-literal-target';
+				}
+				$expected[$key] = $witness;
 			}
 		}
-		foreach ( $edges as $edge ) {
-			if ( !in_array( (int)$edge->wage_type, [ RelationRows::JUSTIFICATION, RelationRows::OBJECTION ], true ) ) {
+		foreach ( $edges as $row ) {
+			if ( !in_array( (int)$row->wage_type, [ RelationRows::JUSTIFICATION, RelationRows::OBJECTION ], true ) ) {
 				return 'edge-role-mismatch';
 			}
-			if ( $edge->wage_resolution === 'argument' && (int)$edge->wage_child > 0 ) {
-				$actual[(int)$edge->wage_child] = true;
-			} elseif ( !in_array( $edge->wage_resolution, [ 'missing', 'broken-redirect' ], true ) ||
-				$edge->wage_child !== null ) {
+			$edge = GraphStore::edgeFromRow( $row );
+			$key = 't:' . $edge['wage_target_title'];
+			if ( $edge['wage_target_title'] === null || !isset( $expected[$key] ) ||
+				GraphCandidate::normalize( $edge['wage_target_raw'] ) !== $edge['wage_target_title'] ) {
+				return 'literal-name-set-mismatch';
+			}
+			try {
+				$witness = array_intersect_key( $edge, array_fill_keys( [
+					'wage_target_page', 'wage_target_revision', 'wage_child', 'wage_resolution', 'wage_trace',
+				], true ) );
+				if ( RelationRows::targetObservations( [ $edge ] ) === null ) {
+					return 'unverified-stored-target';
+				}
+				$witness['wage_trace'] = $witness['wage_trace'] === null ? null :
+					json_decode( $witness['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+			} catch ( \JsonException $error ) {
 				return 'unverified-stored-target';
 			}
+			if ( $witness !== $expected[$key] ) {
+				return 'target-witness-mismatch';
+			}
+			$actual[$key] = true;
 		}
-		ksort( $expected, SORT_NUMERIC );
-		ksort( $actual, SORT_NUMERIC );
-		return $expected === $actual ? 'argument' : 'child-set-mismatch';
+		return array_diff_key( $expected, $actual ) ? 'literal-name-set-mismatch' : 'argument';
+	}
+
+	/**
+	 * Independent public lexical resolver, including missing terminal names.
+	 * This witness has the same compact shape as the SQL row but is derived
+	 * exclusively from the live edit guard, never from a graph lookup.
+	 */
+	public static function resolveTarget( IContextSource $context, string $name, array $config ): ?array {
+		$title = ArgumentCandidates::title( $name );
+		if ( !$title ) {
+			return null;
+		}
+		$trace = [];
+		$item = ArgumentCandidates::resolveArgument(
+			$context, $title, $config, IDBAccessObject::READ_LATEST, $trace, true
+		);
+		if ( !in_array( $item['status'], [ 'argument', 'missing' ], true ) ) {
+			return null;
+		}
+		$missing = $item['status'] === 'missing';
+		$child = $missing ? null : (int)$item['revision']->getPageId();
+		$last = count( $trace ) - 1;
+		foreach ( $trace as $i => &$step ) {
+			$step['status'] = !$missing && $i === $last ? 'argument' : 'redirect';
+		}
+		unset( $step );
+		if ( $missing ) {
+			$trace[] = [ 'title' => $item['title']->getDBkey(), 'id' => null,
+				'revision' => null, 'status' => 'missing' ];
+		}
+		if ( !$trace || $trace[0]['title'] !== $title->getDBkey() ) {
+			return null;
+		}
+		$redirected = count( $trace ) > 1;
+		return [
+			'wage_target_page' => $trace[0]['id'],
+			'wage_target_revision' => $trace[0]['revision'],
+			'wage_child' => $child,
+			'wage_resolution' => $missing ? ( $redirected ? 'broken-redirect' : 'missing' ) : 'argument',
+			'wage_trace' => $redirected ? $trace : null,
+		];
+	}
+
+	/**
+	 * Observe the literal contract of the exact candidates about to be
+	 * staged. No graph writes, checkpoint, or transaction locks. This
+	 * measures the cost and completeness of a future incremental witness,
+	 * not an attestation that a repair will commit. Exclusions without a
+	 * bound candidate are deliberately not counted as positive evidence.
+	 */
+	public static function inspectPrepared( IContextSource $context, array $prepared, string $language ): array {
+		if ( PHP_SAPI !== 'cli' || !$prepared || count( $prepared ) > 10 ) {
+			throw new \InvalidArgumentException( 'Expected bounded private prepared observation' );
+		}
+		$services = MediaWikiServices::getInstance();
+		$config = AutoParentLink::supportedConfig( $language );
+		if ( $config === null || $services->getContentLanguage()->getCode() !== $language ) {
+			throw new \InvalidArgumentException( 'Prepared observation language differs' );
+		}
+		$start = hrtime( true );
+		$counts = $issues = $memo = [];
+		$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?array {
+			$key = 't:' . $name;
+			if ( !array_key_exists( $key, $memo ) ) {
+				$memo[$key] = self::resolveTarget( $context, $name, $config );
+			}
+			return $memo[$key];
+		};
+		foreach ( $prepared as $source ) {
+			$candidate = $source['candidate'];
+			$status = 'excluded-unverified';
+			if ( $candidate instanceof GraphCandidate ) {
+				$identity = AnonymousCacheSafety::forTitle( $candidate->title );
+				$revision = $services->getRevisionLookup()->getRevisionById(
+					$candidate->identity['revisionId'], IDBAccessObject::READ_LATEST
+				);
+				$content = $revision?->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+				if ( $source['origin'] !== 'private-projection' || $candidate->language !== $language ||
+					$identity !== $candidate->identity || $source['id'] !== $candidate->identity['pageId'] ||
+					!$revision || (int)$revision->getPageId() !== $source['id'] || $revision->getVisibility() !== 0 ||
+					!$content instanceof WikitextContent ||
+					!$context->getAuthority()->authorizeRead( 'read', $candidate->title ) ) {
+					$status = 'prepared-source-unavailable';
+				} else {
+					$status = self::compareSource( $content->getText(), $config, false, $candidate->kind,
+						array_map( static fn ( array $edge ): object => (object)$edge, $candidate->edges ), $resolve );
+				}
+			}
+			$counts[$status] = ( $counts[$status] ?? 0 ) + 1;
+			if ( !in_array( $status, [ 'argument', 'nonargument' ], true ) ) {
+				$issues[] = [ 'page_id' => $source['id'], 'reason' => $status ];
+			}
+		}
+		return [
+			'status' => $issues ? 'incomplete-prepared-observation' : 'prepared-parity-observed',
+			'sources' => count( $prepared ), 'counts' => $counts, 'issues' => $issues,
+			'unique_target_names' => count( $memo ), 'witness_format' => 'literal-target-trace-v2',
+			'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ),
+			'write_authorized' => false, 'checkpoint_written' => false,
+		];
 	}
 
 	/**
 	 * Dedicated CLI only. No repair, checkpoint publication, source text
 	 * export or write authorization. A bounded incomplete scan fails closed.
-	 * The same reader fence must still be clean on a fresh primary at the
-	 * end, and capture metadata must match the reviewed deployment.
+	 * The same reviewed fence must still be clean on a fresh primary at
+	 * the end, and capture metadata must match the reviewed deployment.
+	 * An explicit maintenance review is accepted only from a dedicated
+	 * caller that already checked the original campaign and installation.
 	 */
-	public static function run( IContextSource $context, int $maxPages, int $maxSeconds, callable $commit ): array {
+	public static function run( IContextSource $context, int $maxPages, int $maxSeconds, callable $commit,
+		?array $maintenanceReview = null ): array {
 		if ( PHP_SAPI !== 'cli' || $maxPages < 1 || $maxPages > self::MAX_PAGES ||
 			$maxSeconds < 1 || $maxSeconds > 3600 ) {
 			throw new \InvalidArgumentException( 'Expected bounded dedicated CLI cycle parity audit' );
@@ -98,20 +221,31 @@ final class GraphCycleAudit {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$config = AutoParentLink::supportedConfig( $language );
-		$contract = GraphReadReview::configuredContract( $language );
+		// An explicit private reviewed-maintenance caller can observe parity
+		// before enabling any web reader. This never grants write authority.
+		$readerReview = $maintenanceReview ?? $services->getMainConfig()->get( GraphReadReview::CONFIG );
+		$maintenanceContract = $maintenanceReview === null ? null :
+			GraphReadReview::maintenanceContract( $maintenanceReview, $language );
+		$contract = $maintenanceReview === null ? GraphReadReview::configuredContract( $language ) :
+			( $maintenanceContract ?? GraphReadReview::readerContract( $maintenanceReview, $language ) );
 		$db = GraphStore::database();
 		$started = time();
-		$report = [ 'language' => $language, 'reader_contract' => $contract, 'epoch' => null,
+		$start = hrtime( true );
+		$report = [ 'language' => $language, 'reader_contract' => $maintenanceContract === null ? $contract : null,
+			'graph_contract' => $contract,
+			'checkpoint_domain' => $maintenanceContract === null ? 'reader' : 'maintenance',
+			'write_authorized' => false, 'checkpoint_written' => false, 'epoch' => null,
+			'witness_format' => 'literal-target-trace-v2',
 			'valid_until' => null, 'pages' => 0, 'edges' => 0, 'counts' => [],
 			'issues' => [], 'complete' => false, 'coverage_certified' => false ];
-		$blocked = static function ( string $reason ) use ( &$report ): array {
-			return [ 'status' => 'blocked', 'reason' => $reason ] + $report;
+		$blocked = static function ( string $reason ) use ( &$report, $start ): array {
+			return [ 'status' => 'blocked', 'reason' => $reason,
+				'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ) ] + $report;
 		};
 		if ( $config === null || $contract === null || $db->getType() !== 'mysql' ||
 			!GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return $blocked( 'reviewed-graph-unavailable' );
 		}
-		$readerReview = $services->getMainConfig()->get( GraphReadReview::CONFIG );
 		$capture = GraphSqlCapture::inspect( $db );
 		if ( $capture['status'] !== 'metadata-match' || $capture['metadata_sha256'] !== $readerReview['capture_sha256'] ) {
 			return $blocked( 'capture-mismatch' );
@@ -119,6 +253,10 @@ final class GraphCycleAudit {
 		$runtime = GraphValidationContext::runtime();
 		if ( $runtime['status'] !== 'runtime-observed' ) {
 			return $blocked( 'runtime-unavailable' );
+		}
+		if ( $maintenanceReview !== null &&
+			$runtime['runtime_sha256'] !== $maintenanceReview['maintenance_runtime_sha256'] ) {
+			return $blocked( 'reviewed-runtime-mismatch' );
 		}
 		$report['runtime_sha256'] = $runtime['runtime_sha256'];
 		$report['capture_sha256'] = $capture['metadata_sha256'];
@@ -165,7 +303,8 @@ final class GraphCycleAudit {
 			$edges = [];
 			$count = 0;
 			foreach ( $db->newSelectQueryBuilder()->select( [
-				'wage_parent', 'wage_type', 'wage_position', 'wage_resolution', 'wage_child',
+				'wage_parent', 'wage_type', 'wage_position', 'wage_target_raw', 'wage_target_title',
+				'wage_target_page', 'wage_target_revision', 'wage_resolution', 'wage_child', 'wage_trace',
 			] )->from( GraphStore::EDGES )->where( [ 'wage_parent' => array_keys( $pages ) ] )
 				->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )->limit( self::EDGE_BUDGET + 1 )
 				->caller( __METHOD__ )->fetchResultSet() as $edge ) {
@@ -175,22 +314,10 @@ final class GraphCycleAudit {
 				$edges[(int)$edge->wage_parent][] = $edge;
 			}
 			$memo = [];
-			$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?int {
-				$title = ArgumentCandidates::title( $name );
-				if ( !$title ) {
-					return null;
-				}
-				$key = 't:' . $title->getDBkey();
+			$resolve = static function ( string $name ) use ( $context, $config, &$memo ): ?array {
+				$key = 't:' . $name;
 				if ( !array_key_exists( $key, $memo ) ) {
-					$trace = [];
-					$item = ArgumentCandidates::resolveArgument(
-						$context, $title, $config, IDBAccessObject::READ_LATEST, $trace, true
-					);
-					$memo[$key] = match ( $item['status'] ) {
-						'argument' => (int)$item['revision']->getPageId(),
-						'missing' => 0,
-						default => null,
-					};
+					$memo[$key] = self::resolveTarget( $context, $name, $config );
 				}
 				return $memo[$key];
 			};
@@ -243,7 +370,8 @@ final class GraphCycleAudit {
 		}
 		// Still requires independent review of permissions, installation,
 		// mutation completeness, runtime binding and native write races.
-		$result = [ 'status' => 'literal-parity-observed', 'reason' => null ] + $report;
+		$result = [ 'status' => 'literal-parity-observed', 'reason' => null,
+			'elapsed_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ) ] + $report;
 		return $result + [ 'audit_sha256' => hash( 'sha256', serialize( $result ) ) ];
 	}
 }

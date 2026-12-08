@@ -7,6 +7,8 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Title\Title;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
+use MediaWiki\Context\RequestContext;
 use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
@@ -46,6 +48,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'experimental-checkpoint-seconds', 'Maintain only: publish an experimental checkpoint for 1-3600 seconds, or 0 to revoke only; never authorizes web readers', false, true );
 		$this->addOption( 'reviewed-maintenance-file', 'Maintain-reviewed only: private reviewed handoff descriptor JSON', false, true );
 		$this->addOption( 'reviewed-checkpoint-seconds', 'Maintain-reviewed only: 1-3600 seconds, or 0 to revoke only; not a web-reader contract', false, true );
+		$this->addOption( 'cycle-guard-audit-seconds', 'Optional read-only literal cycle parity audit after a positive reviewed pass (1-3600 seconds); never publishes write authority', false, true );
 		$this->addOption( 'navigation-review-file', 'Navigation checkpoint only: private reviewed descriptor JSON, also retained for revocation', false, true );
 		$this->addOption( 'navigation-checkpoint-seconds', 'Navigation checkpoint only: 1-300 seconds to publish, 0 to revoke', false, true );
 		$this->addOption( 'transition-pages', 'Transition diagnostic: 1-30 explicit argument IDs instead of sampling', false, true );
@@ -188,6 +191,11 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( $reviewedSeconds !== null && $this->getOption( 'confirm' ) !==
 			( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' : 'maintain-reviewed-graph' ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
+		}
+		if ( $this->hasOption( 'cycle-guard-audit-seconds' ) &&
+			( $mode !== 'maintain-reviewed' || !$reviewedSeconds ||
+				$this->number( 'cycle-guard-audit-seconds', 300, 1, 3600 ) > $reviewedSeconds ) ) {
+			$this->fatalError( 'Cycle parity audit requires positive reviewed maintenance and a bounded lifetime' );
 		}
 		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition' ], true ) ||
 			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
@@ -797,6 +805,31 @@ class RunArgumentGraphCampaign extends Maintenance {
 					$this->emit( 'checkpoint-revoked', [ 'status' => $revoke() ] );
 				}
 				throw $error;
+			}
+			// Keep maintenance and writer diagnostics independent. The
+			// full lexical scan runs after checkpoint publication, without
+			// holding dirty-range write locks. It cannot publish a writer
+			// approval or revoke a usable maintenance/reader seal merely
+			// because lexical parity was not established.
+			if ( $this->hasOption( 'cycle-guard-audit-seconds' ) ) {
+				$audit = [ 'status' => 'blocked', 'reason' => 'maintenance-not-clean',
+					'write_authorized' => false, 'checkpoint_written' => false ];
+				if ( ( $result[$sealKey]['status'] ?? null ) === 'checkpoint-written' ) {
+					try {
+						$context = RequestContext::getMain();
+						$context->setUser( MediaWikiServices::getInstance()->getUserFactory()->newAnonymous() );
+						$audit = GraphCycleAudit::run( $context, 100000,
+							$this->number( 'cycle-guard-audit-seconds', 300, 1, 3600 ),
+							fn () => $this->commit(), $review );
+						$this->commit();
+					} catch ( Throwable $error ) {
+						MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+						$audit = [ 'status' => 'blocked', 'reason' => 'audit-error',
+							'error_class' => get_class( $error ),
+							'write_authorized' => false, 'checkpoint_written' => false ];
+					}
+				}
+				$result['cycle_guard_audit'] = $audit;
 			}
 			$this->emit( 'maintained', $result );
 			if ( $review !== null && $result['status'] === 'blocked' ) {

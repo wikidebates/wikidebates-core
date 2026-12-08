@@ -401,8 +401,12 @@ final class GraphRepairBatch {
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
-		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false ): array {
+		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false,
+		?callable $observePrepared = null ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
+		if ( $observePrepared !== null && ( !$verify || !$forcePrivate || $chunkSize > 10 ) ) {
+			throw new \InvalidArgumentException( 'Prepared diagnostics require bounded verified private repair' );
+		}
 		if ( $deferTerminalStates && !$verify ) {
 			throw new \InvalidArgumentException( 'Terminal deferral requires verified migration repair' );
 		}
@@ -442,6 +446,12 @@ final class GraphRepairBatch {
 				return [ 'status' => $status ] + $counts;
 			}
 			$source = self::prepareSources( array_slice( $plan['ids'], $offset, $chunkSize ), $parseMissing, $forcePrivate, $verify );
+			// Optional lab observer, strictly before the write transaction.
+			// A diagnostic result is not used to authorize or reject repair;
+			// a thrown DB error still aborts rather than reusing a failed read.
+			if ( $source['status'] === 'prepared' && $observePrepared !== null ) {
+				$observePrepared( $source['prepared'] );
+			}
 			$commit();
 			if ( $source['status'] !== 'prepared' ) {
 				return $source + $counts;

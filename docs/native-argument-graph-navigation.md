@@ -637,3 +637,72 @@ incremental writer certification or approval publisher in this change. A
 future reviewed producer must validate the exact literal guard for every
 changed source before renewable write authority can be considered. Move,
 restore, import and low-level write coverage are unchanged.
+
+### Optional maintenance-domain cycle parity observation
+
+The reviewed bilingual launcher accepts `--cycle-guard-audit-seconds N`
+on a positive `maintain-reviewed` pass only, with N no greater than the
+checkpoint lifetime. After successful maintenance publication it observes
+the full literal guard against that exact graph domain and runtime. It can
+run before the general reader is enabled; a maintenance-domain result has
+a null reader_contract. Reports include elapsed time, the bounded corpus
+counts and explicit write_authorized=false, checkpoint_written=false.
+A refusal is reported separately from successful maintenance; the CLI
+does not revoke the existing maintenance seal solely because the writer
+observation fails. No writer descriptor is created or renewed.
+
+Use this option on demand to size an initial audit, not on every normal
+two-minute pass. The scan does not hold the dirty-range writer locks,
+but the named maintenance lock remains held; ordinary mutations can still
+supersede the observation and the other wiki can be delayed. Do not extend
+the deadline merely to force a successful scan.
+
+### Requirements for renewable writer authority
+
+Keep writer approval independent from the maintenance/read seal. A
+successful full parity audit of one reviewed generation is the initial
+baseline, not a portable certificate. For incremental renewal, verify the
+exact lexical child set (including alias resolution and missing titles)
+for every affected source in the planned repair scope before acknowledging
+its exact dirty token. Carry the expected epoch across each committed
+verified chunk; reject skipped scopes, global quarantine, runtime drift,
+foreign repairs and interrupted chains. Publish a separately bound writer
+attestation only for the resulting clean epoch and bound its expiry by the
+underlying graph seal. Restart after a lost proof chain requires a new
+independent baseline, not adoption of a later epoch. Reader maintenance
+must remain useful when writer parity cannot be demonstrated.
+
+Measure full audit duration, incremental verification cost, endpoint
+witness count, final lock duration, lock waits and deadlocks on paired
+disposable FR/EN databases. No whole-corpus scan or remote I/O belongs
+under the originating save's dirty-range locks. Keep missing-source and
+alias-retarget edits literal until their changed-name/alias reachability
+semantics are proven. Move/restore/import and direct PageUpdater paths
+need real entry-point tests and transactional proofs; a pre-move check
+alone does not close the race. No default activation or production write
+authorization is included here.
+
+The stronger `literal-target-trace-v2` observation compares normalized
+literal names, including missing leaves, and every public redirect-chain
+identity and revision, not merely the resulting child-ID set. This is
+necessary to use the existing repair planner for a future incremental
+writer proof: two aliases resolving to the same argument today can have
+different dependencies tomorrow. For a prospective local redirect to an
+argument, a cycle can only be introduced by reaching the edited name
+(including through an alias chain). For an existing argument the current
+reverse graph is a useful exact witness only under writer approval. For
+a new name or alias retargeting, its affected incoming sources must instead
+be derived from complete independently verified direct names and traces.
+This change does not authorize either of the latter mutation paths from
+SQL. Keep the existing literal fallback and fail closed.
+
+An optional lab-only prepared-candidate observer on `runCampaign` now
+measures the cost of the same strict literal target/trace comparison before
+the repair transaction. It requires verified private chunks of at most
+ten sources. The diagnostic callback receives only the current prepared
+chunk, never a new authority or journal-acknowledgement mechanism.
+Exclusions without a revision-bound candidate remain explicitly
+unverified by this observer. No scheduler invokes it by default. A
+positive prepared observation is not a commit receipt or a renewable
+attestation. The normal verification, exact dirty-token acknowledgement
+and rollback boundaries are unchanged.

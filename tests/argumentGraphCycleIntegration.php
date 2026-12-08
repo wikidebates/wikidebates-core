@@ -22,6 +22,8 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
@@ -93,7 +95,7 @@ $incoming = Title::newFromText( 'WD integration incoming' );
 $wide = Title::newFromText( 'WD integration wide argument' );
 $blank = $argument();
 $ar = $save( $a, $blank );
-$save( $alias, '#REDIRECT [[' . $a->getText() . ']]' );
+$aliasRevision = $save( $alias, '#REDIRECT [[' . $a->getText() . ']]' );
 $br = $save( $b, $argument( $field( 'Objection', $alias ) ) );
 $cr = $save( $c, $argument( $field( 'Justification', $b ) ) );
 $lr = $save( $leaf, $blank );
@@ -144,6 +146,46 @@ try {
 	same( 'ok', $validate( $a, $blank, $toLeaf ), 'Unrelated candidate agrees with live literal guard' );
 	$commit();
 
+	// Observe full lexical parity against the *maintenance-only* domain
+	// without enabling the public graph reader or the SQL writer.
+	$runtime = GraphValidationContext::runtime();
+	$installed = $owner->verifyInstalled();
+	$commit();
+	$maintenanceReview = [
+		'language' => $language, 'campaign_id' => str_repeat( 'c', 32 ),
+		'database_sha256' => $installed['database_sha256'],
+		'capture_sha256' => $installed['capture']['metadata_sha256'],
+		'schema_sha256' => $installed['schema_sha256'],
+		'producer_runtime_sha256' => str_repeat( '3', 64 ),
+		'maintenance_runtime_sha256' => $runtime['runtime_sha256'],
+		'review_sha256' => str_repeat( '5', 64 ),
+	];
+	$maintenanceContract = GraphReadReview::maintenanceContract( $maintenanceReview, $language );
+	check( $maintenanceContract !== null, 'Maintenance-only fixture descriptor' );
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $maintenanceContract, time() + 600, time() ),
+		'Fixture maintenance-only seal' );
+	$commit();
+	same( false, GraphReadReview::enabled(), 'Web reader remains disabled during writer audit' );
+	$audit = GraphCycleAudit::run( $context, 100000, 30, $commit, $maintenanceReview );
+	same( 'literal-parity-observed', $audit['status'], 'Full real lexical parity against maintenance seal' );
+	same( 'maintenance', $audit['checkpoint_domain'], 'Correct diagnostic seal domain' );
+	same( null, $audit['reader_contract'], 'Maintenance cannot masquerade as reader approval' );
+	same( false, $audit['write_authorized'], 'Even complete parity is not writer authority' );
+	same( false, $audit['checkpoint_written'], 'Audit writes no checkpoint' );
+	same( $epoch, Journal::epoch( $db ), 'Audit does not advance repair epoch' );
+	$commit();
+	$badReview = [ 'maintenance_runtime_sha256' => str_repeat( 'a', 64 ) ] + $maintenanceReview;
+	$badAudit = GraphCycleAudit::run( $context, 100000, 30, $commit, $badReview );
+	same( 'reviewed-runtime-mismatch', $badAudit['reason'], 'Drift refuses the writer audit' );
+	$commit();
+	$partial = GraphCycleAudit::run( $context, 1, 30, $commit, $maintenanceReview );
+	same( 'page-budget', $partial['reason'], 'Partial lexical scan is never a successful audit' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::advance( $db, $epoch ) );
+	$commit();
+
 	// Fixture-only configured reader approval; it is not sufficient for
 	// SQL writes and never leaves the disposable test process.
 	$readerReview = [
@@ -173,15 +215,43 @@ try {
 	// Compare the real edit guard's lexical relation set, including an
 	// alias. A parser-derived graph can be structurally intact yet omit
 	// a literal edge, so a reader-only checkpoint is not enough.
-	$literalResolve = static fn ( string $name ): ?int =>
-		$name === $alias->getText() ? $aid : null;
+	$literalResolve = static fn ( string $name ): ?array =>
+		GraphCycleAudit::resolveTarget( $context, $name, $config );
 	$bText = $argument( $field( 'Objection', $alias ) );
-	$actualEdge = (object)[ 'wage_type' => RelationRows::OBJECTION,
-		'wage_resolution' => 'argument', 'wage_child' => $aid ];
+	$actualEdge = (object)[ 'wage_type' => RelationRows::OBJECTION, 'wage_position' => 1,
+		'wage_target_raw' => $alias->getText(), 'wage_target_title' => $alias->getDBkey(),
+		'wage_target_page' => $aliasRevision->getPageId(), 'wage_target_revision' => $aliasRevision->getId(),
+		'wage_resolution' => 'argument', 'wage_child' => $aid, 'wage_trace' => json_encode( [
+			[ 'title' => $alias->getDBkey(), 'id' => (int)$aliasRevision->getPageId(),
+				'revision' => (int)$aliasRevision->getId(), 'status' => 'redirect' ],
+			[ 'title' => $a->getDBkey(), 'id' => (int)$aid,
+				'revision' => (int)$ar->getId(), 'status' => 'argument' ],
+		], JSON_THROW_ON_ERROR ) ];
 	same( 'argument', GraphCycleAudit::compareSource( $bText, $config, false, RelationRows::ARGUMENT,
-		[ $actualEdge ], $literalResolve ), 'Literal guard alias resolves to the same SQL child' );
-	same( 'child-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
-		RelationRows::ARGUMENT, [], $literalResolve ), 'Missing SQL edge prevents cycle approval' );
+		[ $actualEdge ], $literalResolve ), 'Literal guard alias resolves through the exact SQL trace' );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [], $literalResolve ), 'Missing SQL name prevents cycle approval' );
+	$direct = (object)array_replace( (array)$actualEdge, [
+		'wage_target_raw' => $a->getText(), 'wage_target_title' => $a->getDBkey(),
+		'wage_target_page' => $aid, 'wage_target_revision' => $ar->getId(), 'wage_trace' => null,
+	] );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [ $direct ], $literalResolve ),
+		'Same resolved child does not excuse a lost alias dependency' );
+	$staleTrace = json_decode( $actualEdge->wage_trace, true, 512, JSON_THROW_ON_ERROR );
+	$staleTrace[1]['revision']++;
+	$stale = (object)array_replace( (array)$actualEdge, [ 'wage_trace' => json_encode( $staleTrace, JSON_THROW_ON_ERROR ) ] );
+	same( 'target-witness-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
+		RelationRows::ARGUMENT, [ $stale ], $literalResolve ), 'Stale redirect terminal revision refused' );
+	$missingText = $argument( $field( 'Justification', $missing ) );
+	$missingEdge = (object)[ 'wage_type' => RelationRows::JUSTIFICATION, 'wage_position' => 1,
+		'wage_target_raw' => $missing->getText(), 'wage_target_title' => $missing->getDBkey(),
+		'wage_target_page' => null, 'wage_target_revision' => null, 'wage_resolution' => 'missing',
+		'wage_child' => null, 'wage_trace' => null ];
+	same( 'argument', GraphCycleAudit::compareSource( $missingText, $config, false,
+		RelationRows::ARGUMENT, [ $missingEdge ], $literalResolve ), 'Exact missing title is witnessed' );
+	same( 'literal-name-set-mismatch', GraphCycleAudit::compareSource( $missingText, $config, false,
+		RelationRows::ARGUMENT, [], $literalResolve ), 'Omitting a missing title breaks incremental scope completeness' );
 	same( 'unverified-literal-target', GraphCycleAudit::compareSource( $bText, $config, false,
 		RelationRows::ARGUMENT, [ $actualEdge ], static fn () => null ), 'Unknown live target prevents approval' );
 	same( 'source-kind-mismatch', GraphCycleAudit::compareSource( $bText, $config, false,
@@ -259,8 +329,18 @@ try {
 		'Real SQL capture closes the dirty fence' );
 	same( 'cycle', $validate( $a, $blank, $toLeaf ), 'Live literal guard rejects despite stale negative' );
 	$commit();
-	$repair = GraphRepairBatch::runCampaign( 100, 25, false, 10, null, true );
+	$observed = [];
+	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 10, null, true, true, true,
+		static function ( array $prepared ) use ( $context, $language, &$observed ): void {
+			$observed[] = GraphCycleAudit::inspectPrepared( $context, $prepared, $language );
+		} );
 	same( 'reconciled-candidates', $repair['status'], 'Exact-token repair on real captured edit' );
+	check( $observed !== [], 'Incremental literal diagnostics invoked before verified repair' );
+	foreach ( $observed as $observation ) {
+		same( 'prepared-parity-observed', $observation['status'], 'Changed source and dependants have exact lexical witnesses' );
+		same( false, $observation['write_authorized'], 'Prepared parity does not grant write authority' );
+		same( false, $observation['checkpoint_written'], 'Prepared parity does not publish a seal' );
+	}
 	same( [], Journal::pending( $db ), 'Dirty journal drained' );
 	same( 1, GraphTraversal::walk( $db, $aid, 'up', 1500 )['distances'][$lid] ?? null,
 		'Repaired reverse CTE now contains the new ancestor' );
@@ -288,6 +368,23 @@ try {
 	$commit();
 	$GLOBALS['wgWikidebatesNativeGraphCycleReview'] = false;
 	$GLOBALS['wgWikidebatesNativeGraphReadReview'] = false;
+
+	// Existing alias retargeting is deliberately literal, even if a
+	// previously certified resolved graph exists. The new destination
+	// must not reach the edited alias through another argument.
+	$aliasToB = '#REDIRECT [[' . $b->getText() . ']]';
+	$aliasToLeaf = '#REDIRECT [[' . $wide->getText() . ']]';
+	$aliasBefore = '#REDIRECT [[' . $a->getText() . ']]';
+	same( 'cycle', $validate( $alias, $aliasBefore, $aliasToB ),
+		'Retargeting a referenced alias into its own parent is rejected' );
+	$liveProof = $sqlProof = [];
+	same( 'ok', ArgumentCycleGuard::validate( $context, $alias, $aliasBefore, $aliasToLeaf, $config,
+		$liveProof, $sqlProof ), 'Independent alias retarget remains available without SMW or SQL writer' );
+	check( !$sqlProof && ArgumentCycleGuard::stage( $alias, $aliasRevision, $aliasToLeaf, $config, $liveProof ),
+		'Retarget stages the literal read set' );
+	$commit();
+	same( true, $nativeSave( $alias, $aliasToLeaf ), 'Native alias retarget commits with literal proof' );
+	$commit();
 
 	$owner->rollback();
 	same( false, GraphStore::available( $db ), 'Experimental index removed' );
