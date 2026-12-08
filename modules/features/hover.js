@@ -188,6 +188,18 @@
 				}
 			}
 
+			// A repeated Wikipedia hover can open immediately from the bounded
+			// shared cache, without a new timer, parse or API request.
+			if ( !$wrap.hasClass( 'hover-map' ) && $wrap.hasClass( 'hover-wikipedia' ) && wkHoverVisible( el, $wrap ) ) {
+				var wikiLink = wkGetLinkNode( $wrap );
+				var wiki = wikiLink && wkBuildHoverQuery( { type: 'wikipedia' }, el, wikiLink );
+				var wikiCached = wiki ? WK.wkGetCachedWikipedia( wiki.query ) : null;
+				if ( wikiCached !== null && wkHasLinkPreview( wikiCached ) ) {
+					wkEnsureLocalHoverWrapper( $wrap ).attr( 'aria-hidden', 'false' ).html( wikiCached ).show();
+					return;
+				}
+			}
+
 			function showHover( built, pending ) {
 
 				if ( myToken !== wkHoverToken ) return;
@@ -209,7 +221,7 @@
 				// element-local cache equally strict, including the complete query.
 				var language = mw.config.get( 'wgUserLanguage' );
 				var cacheKey = JSON.stringify( [ language, built.query ] );
-				var stored = !built.map && wkHoverStore ? wkHoverStore.get( el ) : null;
+				var stored = !built.map && !built.wikipediaPreview && wkHoverStore ? wkHoverStore.get( el ) : null;
 				if ( stored && stored.key === cacheKey && stored.html ) {
 					$local.html( stored.html ).show();
 					return;
@@ -232,7 +244,7 @@
 						$local.attr( 'aria-hidden', 'true' ).hide().empty();
 						return;
 					}
-					if ( !built.map && wkHoverStore ) {
+					if ( !built.map && !built.wikipediaPreview && wkHoverStore ) {
 						wkHoverStore.set( el, { key: cacheKey, html: html } );
 					}
 

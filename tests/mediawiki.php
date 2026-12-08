@@ -514,3 +514,4 @@ echo "OK: MediaWiki " . MW_VERSION . ", $count canonical render fixtures, single
 
 
 require __DIR__ . '/staticTooltipMarkup.php';
+require __DIR__ . '/wikipediaPreviewCache.php';

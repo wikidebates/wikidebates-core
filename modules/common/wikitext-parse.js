@@ -28,6 +28,7 @@
 	var wkParseActive = 0;
 	var wkParseActiveMap = 0;
 	var WK_MAP_CACHE_TTL_MS = 60000;
+	var WK_WIKIPEDIA_CACHE_TTL_MS = 300000;
 	var wkParsePumping = false;
 	var WK_PARSE_FAIL_TTL_MS = 15000;
 	var WK_PARSE_FAIL_MAX = 128;
@@ -54,12 +55,16 @@
 		return bucket === 'hover' && text.indexOf( '{{#argumentmap:render|' ) === 0;
 	}
 
+	function wkIsWikipediaQuery( bucket, text ) {
+		return bucket === 'hover' && text.indexOf( 'wikipedia-preview:' ) === 0;
+	}
+
 	function wkCachedParse( bucket, text, language ) {
 		if ( bucket === 'latest' ) return null;
 		var cache = wkGetBucketCache( bucket );
 		var key = JSON.stringify( [ language, text ] );
 		var cached = wkCacheGetLRU( cache, key );
-		if ( cached === null || !wkIsMapQuery( bucket, text ) ) return cached;
+		if ( cached === null || ( !wkIsMapQuery( bucket, text ) && !wkIsWikipediaQuery( bucket, text ) ) ) return cached;
 		if ( cached.expires <= Date.now() ) {
 			cache.delete( key );
 			return null;
@@ -68,6 +73,10 @@
 	}
 
 	function wkGetCachedMap( text ) {
+		return wkCachedParse( 'hover', text, mw.config.get( 'wgUserLanguage' ) );
+	}
+
+	function wkGetCachedWikipedia( text ) {
 		return wkCachedParse( 'hover', text, mw.config.get( 'wgUserLanguage' ) );
 	}
 
@@ -250,8 +259,9 @@
 						var cache = wkGetBucketCache( job.bucket );
 						var max = WK_PARSE_CACHE_MAX[ job.bucket ];
 						if ( typeof max !== 'number' ) max = WK_PARSE_CACHE_MAX.def;
-						wkCacheSetLRU( cache, max, job.cacheKey, job.isMap ?
-							{ html: html, expires: Date.now() + WK_MAP_CACHE_TTL_MS } : html );
+						var ttl = job.isMap ? WK_MAP_CACHE_TTL_MS : job.wikipediaPreview ? WK_WIKIPEDIA_CACHE_TTL_MS : 0;
+						wkCacheSetLRU( cache, max, job.cacheKey, ttl ?
+							{ html: html, expires: Date.now() + ttl } : html );
 					}
 				} catch ( error ) {
 					wkParseFinish( job, false, error );
@@ -283,6 +293,7 @@
 
 	WK.wkParseWikitext = wkParseWikitext;
 	WK.wkGetCachedMap = wkGetCachedMap;
+	WK.wkGetCachedWikipedia = wkGetCachedWikipedia;
 	WK.wkGetActiveMap = wkGetActiveMap;
 	WK.wkParseCancel = wkParseCancel;
 	W.wkParseWikitext = wkParseWikitext;

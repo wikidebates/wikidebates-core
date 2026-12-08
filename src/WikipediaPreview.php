@@ -2,8 +2,25 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
+use DOMDocument;
+use DOMElement;
+use DOMNode;
+use DOMText;
+use MediaWiki\Extension\DebatePHP\MessageCatalog;
+
 /** The public Wikipedia extract contract, without a MediaWiki parser or template. */
 final class WikipediaPreview {
+	// No remote attributes, links, CSS, executable elements, or resource loads.
+	private const SAFE_TAGS = [
+		'p', 'div', 'span', 'b', 'strong', 'i', 'em', 'small', 'sub', 'sup', 'br',
+		'abbr', 'cite', 's', 'u', 'blockquote', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+		'bdi', 'bdo', 'ruby', 'rt', 'rp'
+	];
+	private const DROP_TAGS = [
+		'script', 'style', 'template', 'svg', 'math', 'iframe', 'object', 'embed',
+		'link', 'meta', 'head', 'form', 'input', 'button', 'textarea', 'select', 'noscript'
+	];
+
 	public static function normalizeArticle( string $article ): ?string {
 		if ( preg_match( '/[\x00-\x1f\x7f\[\]{}|<>#]/u', $article ) !== 0 ) {
 			return null;
@@ -19,9 +36,9 @@ final class WikipediaPreview {
 		return 'https://' . $language . '.wikipedia.org/w/api.php?' . http_build_query( [
 			'action' => 'query',
 			'prop' => 'extracts',
-			// Archived Wikipedia hover template: intro=true, format=text, sentences=3.
+			// InterwikiExtracts::getText() returns HTML unless plaintext is set.
+			// Neither archived FR/EN template sets plaintext; retain rich extracts.
 			'exintro' => 1,
-			'explaintext' => 1,
 			'exsentences' => 3,
 			'exlimit' => 1,
 			'redirects' => 1,
@@ -62,13 +79,57 @@ final class WikipediaPreview {
 			!is_string( $page['extract'] ?? null ) ) {
 			return null;
 		}
-		// TextExtracts has already applied exsentences=3, including across
-		// paragraph boundaries. Do not truncate it again at a line break.
-		$text = trim( $page['extract'] );
-		if ( $text === '' ) {
+		// TextExtracts has already applied exsentences=3. Sanitize on a
+		// cold cache miss only, retaining the original paragraphs and emphasis.
+		$html = self::sanitizeExtract( $page['extract'] );
+		if ( $html === '' ) {
 			return [];
 		}
-		return [ 'title' => $page['title'], 'text' => $text ];
+		return [ 'title' => $page['title'], 'html' => $html ];
+	}
+
+	private static function escape( string $value ): string {
+		return htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+	}
+
+	private static function sanitizeExtract( string $extract ): string {
+		if ( trim( $extract ) === '' ) {
+			return '';
+		}
+		$document = new DOMDocument();
+		if ( !$document->loadHTML( '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' .
+			$extract . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT ) ) {
+			return '';
+		}
+		$body = $document->getElementsByTagName( 'body' )->item( 0 );
+		$html = $body ? self::safeChildren( $body, 0 ) : '';
+		$visible = html_entity_decode( strip_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return preg_match( '/[^\s\p{Z}]/u', $visible ) === 1 ? trim( $html ) : '';
+	}
+
+	private static function safeChildren( DOMNode $parent, int $depth ): string {
+		if ( $depth >= 64 ) {
+			return '';
+		}
+		$html = '';
+		foreach ( $parent->childNodes as $node ) {
+			if ( $node instanceof DOMText ) {
+				$html .= self::escape( $node->nodeValue );
+			} elseif ( $node instanceof DOMElement ) {
+				$tag = strtolower( $node->tagName );
+				if ( in_array( $tag, self::DROP_TAGS, true ) ) {
+					continue;
+				}
+				if ( $tag === 'br' ) {
+					$html .= '<br>';
+					continue;
+				}
+				$children = self::safeChildren( $node, $depth + 1 );
+				$html .= in_array( $tag, self::SAFE_TAGS, true ) ?
+					'<' . $tag . '>' . $children . '</' . $tag . '>' : $children;
+			}
+		}
+		return $html;
 	}
 
 	public static function render( string $language, array $preview, string $requestedArticle ): string {
@@ -77,13 +138,14 @@ final class WikipediaPreview {
 		}
 		$articleUrl = 'https://' . $language . '.wikipedia.org/wiki/' .
 			rawurlencode( str_replace( ' ', '_', $requestedArticle ) );
-		$source = $language === 'fr' ? 'Wikipédia' : 'Wikipedia';
-		$label = $language === 'fr' ? 'Source : ' : 'Source: ';
-		$escape = static fn ( string $value ): string => htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		// Never insert remote HTML or interpret an extract as wikitext.
+		$source = MessageCatalog::plainMessage( 'wikidebates-wikipedia-preview-name', $language );
+		$label = MessageCatalog::plainMessage( 'wikidebates-wikipedia-preview-source', $language );
+		$link = '<a class="external text" href="' . self::escape( $articleUrl ) . '">' .
+			self::escape( $source ) . '</a>';
+		// The message is escaped before inserting the single generated link.
+		// Only the previously sanitized, versioned cache payload is rendered.
 		return '<div class="mw-parser-output"><div class="interwikiextract">' .
-			$escape( $preview['text'] ) . '</div><p>' . $label .
-			'<a class="external text" href="' . $escape( $articleUrl ) . '">' . $source . '</a>' .
+			$preview['html'] . '</div><p>' . str_replace( '$1', $link, self::escape( $label ) ) .
 			' <small>(<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)</small></p></div>';
 	}
 }

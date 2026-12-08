@@ -639,5 +639,7 @@
 	"wk-summary-net-reference-remove": "Removed reference “$1”",
 	"wk-summary-net-reference-modify": "Modified reference “$1”",
 	"wk-summary-net-interlanguage-modify": "Modified link to “$1”",
-	"wikidebates-wikipedia-preview-unavailable": "The Wikipedia preview is temporarily unavailable."
+	"wikidebates-wikipedia-preview-unavailable": "The Wikipedia preview is temporarily unavailable.",
+	"wikidebates-wikipedia-preview-name": "Wikipedia",
+	"wikidebates-wikipedia-preview-source": "Source: $1"
 }

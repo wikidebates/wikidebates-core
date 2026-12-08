@@ -457,3 +457,24 @@ test( 'native link preview failure never falls back to action=parse', async ( t 
 	assert.equal( calls.length, 2 );
 	assert.equal( calls[ 1 ].params.action, 'wikidebateslinkpreview' );
 } );
+
+
+test( 'Wikipedia shared cache is immediate and expires even on the same element', async ( t ) => {
+	const { window, $, calls, enter, leave, reply, contents } = await fixture( t, linkPreviewConfig() );
+	const link = setLinkPreview( window, 'https://fr.wikipedia.org/wiki/Example' );
+	link.parentElement.className = 'hover-wikipedia';
+	let now = 100000;
+	window.Date.now = () => now;
+	await enter();
+	await reply( 0, '<div class="interwikiextract"><p>Cached <b>extract</b></p></div>' );
+	leave();
+	$( '#hover' ).trigger( 'mouseenter' );
+	assert.match( contents(), /Cached <b>extract<\/b>/, 'Cache hit opens synchronously' );
+	assert.equal( calls.length, 1 );
+	leave();
+	now += 300001;
+	await enter();
+	assert.equal( calls.length, 2, 'The same element cannot bypass the shared TTL' );
+	await reply( 1, '<p>Fresh extract</p>' );
+	assert.match( contents(), /Fresh extract/ );
+} );

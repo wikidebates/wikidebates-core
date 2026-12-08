@@ -1,0 +1,64 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\WikipediaPreview;
+use MediaWiki\Extension\Wikidebates\WikipediaPreviewCache;
+use Wikimedia\ObjectCache\HashBagOStuff;
+use Wikimedia\ObjectCache\WANObjectCache;
+
+// Real MediaWiki 1.43 WAN cache, no external traffic and no production services.
+$wikiWan = new WANObjectCache( [ 'cache' => new HashBagOStuff() ] );
+$wikiTime = microtime( true );
+$wikiWan->setMockTime( $wikiTime );
+$wikiCache = new WikipediaPreviewCache( $wikiWan );
+$wikiCalls = 0;
+$wikiMode = 'success';
+$wikiFetch = static function ( string $url ) use ( &$wikiCalls, &$wikiMode ) {
+	$wikiCalls++;
+	parse_str( parse_url( $url, PHP_URL_QUERY ), $query );
+	check( $query['exsentences'] === '3' && !isset( $query['explaintext'] ), 'Actual cache transport preserves archived query' );
+	if ( $wikiMode === 'failure' ) {
+		return false;
+	}
+	$page = [ 'ns' => 0, 'title' => $query['titles'] ];
+	$page += $wikiMode === 'missing' ? [ 'missing' => true ] :
+		[ 'extract' => '<p><b>Été</b> &amp; winter.<script>NO</script></p>' ];
+	return json_encode( [ 'query' => [ 'pages' => [ $page ] ] ], JSON_THROW_ON_ERROR );
+};
+$first = $wikiCache->get( 'fr', 'C++_100%', $wikiFetch );
+same( '<p><b>Été</b> &amp; winter.</p>', $first['html'], 'Cache holds sanitized rich extract' );
+same( $first, ( new WikipediaPreviewCache( $wikiWan ) )->get( 'fr', 'C++ 100%', $wikiFetch ),
+	'Normalized title shares the persistent cache' );
+same( 1, $wikiCalls, 'Two requests, one remote fetch and one HTML sanitization' );
+$wikiCache->get( 'en', 'C++ 100%', $wikiFetch );
+same( 2, $wikiCalls, 'Target language isolates cache entries' );
+$wikiTime += 86390;
+same( $first, $wikiCache->get( 'fr', 'C++ 100%', $wikiFetch ), 'Warm cache before one day' );
+same( 2, $wikiCalls, 'No refresh before expiry' );
+$wikiTime += 20;
+$wikiCache->get( 'fr', 'C++ 100%', $wikiFetch );
+same( 3, $wikiCalls, 'Fetch after successful entry expires' );
+
+$wikiMode = 'missing';
+same( [], $wikiCache->get( 'fr', 'Missing page', $wikiFetch ), 'Missing article' );
+same( [], $wikiCache->get( 'fr', 'Missing page', $wikiFetch ), 'Negative cache reused' );
+same( 4, $wikiCalls, 'No repeated upstream miss' );
+$wikiTime += 301;
+$wikiMode = 'success';
+check( isset( $wikiCache->get( 'fr', 'Missing page', $wikiFetch )['html'] ), 'Missing article can appear after 5 minutes' );
+same( 5, $wikiCalls, 'Negative cache expires' );
+
+$wikiMode = 'failure';
+same( [ 'unavailable' => true ], $wikiCache->get( 'en', 'Temporary failure', $wikiFetch ), 'Transport failure distinct from missing' );
+same( [ 'unavailable' => true ], $wikiCache->get( 'en', 'Temporary failure', $wikiFetch ), 'Failure briefly cached' );
+same( 6, $wikiCalls, 'No repeated upstream failure' );
+$wikiTime += 31;
+$wikiMode = 'success';
+check( isset( $wikiCache->get( 'en', 'Temporary failure', $wikiFetch )['html'] ), 'Transient error cache expires after 30 seconds' );
+same( 7, $wikiCalls, 'Failure recovery fetch' );
+
+foreach ( [ 'fr' => 'Source : ', 'en' => 'Source: ' ] as $targetLang => $label ) {
+	$sourceHtml = WikipediaPreview::render( $targetLang, $first, 'C++ 100%' );
+	check( str_contains( $sourceHtml, '<p>' . $label . '<a class="external text"' ),
+		'Registered MediaWiki i18n message used in target language' );
+}
+echo "OK: native Wikipedia real WAN cache, normalized keys, language isolation, TTLs and i18n\n";

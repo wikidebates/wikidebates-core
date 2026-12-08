@@ -639,5 +639,7 @@
 	"wk-summary-net-reference-remove": "Automatic edit summary for reference remove. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-reference-modify": "Automatic edit summary for reference modify. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-interlanguage-modify": "Automatic edit summary for interlanguage modify. $1, if used, is the configured field or item label, or a list of item labels.",
-	"wikidebates-wikipedia-preview-unavailable": "API error returned when the public Wikipedia extract service is temporarily unavailable."
+	"wikidebates-wikipedia-preview-unavailable": "API error returned when the public Wikipedia extract service is temporarily unavailable.",
+	"wikidebates-wikipedia-preview-name": "Name of Wikipedia in the language of the linked article; link label in the hover preview.",
+	"wikidebates-wikipedia-preview-source": "Attribution below a Wikipedia hover extract. $1 is a generated HTML link to the requested Wikipedia article, with the localized Wikipedia name. Keep the placeholder."
 }

@@ -18,33 +18,22 @@ final class ApiWikipediaPreview extends ApiBase {
 		}
 
 		$services = MediaWikiServices::getInstance();
-		$cache = $services->getMainWANObjectCache();
-		$key = $cache->makeGlobalKey( 'wikidebates', 'wikipedia-preview', '2', $language, sha1( $article ) );
-		$preview = $cache->getWithSetCallback( $key, 86400,
-			function ( $oldValue, &$ttl ) use ( $services, $language, $article ) {
+		$cache = new WikipediaPreviewCache( $services->getMainWANObjectCache() );
+		$preview = $cache->get( $language, $article,
+			function ( string $url ) use ( $services ) {
 				if ( $this->getUser()->pingLimiter( 'wikidebateswikipediapreview' ) ) {
 					$this->dieWithError( 'apierror-ratelimited', 'ratelimited' );
 				}
-				$body = $services->getHttpRequestFactory()->get(
-					WikipediaPreview::requestUrl( $language, $article ), [
+				return $services->getHttpRequestFactory()->get(
+					$url, [
 						'timeout' => 4,
 						'connectTimeout' => 2,
 						'followRedirects' => false,
 						'userAgent' => 'Wikidebates/1.0 (https://fr.wikidebates.org/; https://github.com/wikidebates/wikidebates-core)'
 					], __METHOD__
 				);
-				$result = is_string( $body ) ? WikipediaPreview::decodeResponse( $body ) : null;
-				if ( $result === null ) {
-					// Briefly suppress repeated failures; do not cache them as missing articles.
-					$ttl = 30;
-					return [ 'unavailable' => true ];
-				}
-				if ( !$result ) {
-					$ttl = 300;
-				}
-				return $result;
-			}, [ 'lockTSE' => 10 ] );
-		if ( !is_array( $preview ) || isset( $preview['unavailable'] ) ) {
+			} );
+		if ( isset( $preview['unavailable'] ) ) {
 			$this->dieWithError( 'wikidebates-wikipedia-preview-unavailable', 'unavailable' );
 		}
 		$this->getResult()->addValue( null, $this->getModuleName(), [
