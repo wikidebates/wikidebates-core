@@ -108,3 +108,31 @@ for ( const skin of [ 'vector-2022', 'minerva' ] ) {
 		assert.ok( !loads.includes( 'ext.wikidebates.common.wikitextParse' ) );
 	} );
 }
+
+
+for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+	test( skin + ': shared header moves keep controls unique without polling', async ( t ) => {
+		const markup = '<h1 id="firstHeading">Title</h1><div id="contentSub"></div>' +
+			'<div class="pre-content heading-holder"><div class="tagline"></div></div>' +
+			'<div id="mw-normal-catlinks"><ul><li>Category</li></ul></div>' +
+			'<div id="bodyContent"><span id="bouton-renommer"><a href="/rename">Rename</a></span>' +
+			'<span id="bouton-modifier-sujet"><a href="/subject">Subject</a></span>' +
+			'<span id="bouton-modifier-categories"><a href="/category">Categories</a></span></div>';
+		const { window, run, close } = await environment( markup, { skin } );
+		t.after( close );
+		const D = window.document;
+		let intervals = 0;
+		const originalInterval = window.setInterval;
+		window.setInterval = ( ...args ) => { intervals++; return originalInterval.apply( window, args ); };
+		run( 'modules/' + ( skin === 'minerva' ? 'minerva' : 'vector' ) + '/headerButtons.js' );
+		await tick();
+		assert.equal( D.getElementById( 'bouton-renommer' ).parentNode.id, 'firstHeading' );
+		assert.equal( D.getElementById( 'bouton-modifier-sujet' ).parentNode,
+			D.querySelector( skin === 'minerva' ? '.tagline' : '#contentSub' ) );
+		assert.equal( D.getElementById( 'bouton-modifier-categories' ).parentNode, D.querySelector( '#mw-normal-catlinks li' ) );
+		window.mw.hook( 'wikipage.content' ).fire( D.getElementById( 'bodyContent' ) );
+		await tick();
+		assert.equal( D.querySelectorAll( '#bouton-renommer' ).length, 1 );
+		assert.equal( intervals, 0 );
+	} );
+}

@@ -264,26 +264,13 @@
 
 				btn.removeEventListener( 'click', onOpen );
 
-				var tries = 0;
-
-				function whenMenuReady() {
-					tries++;
-
-					/*	Le panneau Minerva est créé après le clic */
-					var menuLeft = D.getElementById( 'mw-mf-page-left' );
-					var nav = menuLeft && menuLeft.querySelector( 'ul#p-navigation' );
-					var inter = menuLeft && menuLeft.querySelector( 'ul#p-interaction' );
-					if ( menuLeft && ( nav || inter ) ) {
-						initMenu_Minerva();
-						try { WK.wkApplyMinervaMenuPatches(); } catch ( e ) {}
-						return;
-					}
-
-					/*	~ 10 frames max (≈ 160ms) */
-					if ( tries < 10 ) W.requestAnimationFrame( whenMenuReady );
-				}
-
-				W.requestAnimationFrame( whenMenuReady );
+				WK.wkWaitForDom( function () {
+					var menu = D.getElementById( 'mw-mf-page-left' );
+					return menu && menu.querySelector( 'ul#p-navigation, ul#p-interaction' ) ? menu : null;
+				}, function () {
+					initMenu_Minerva();
+					try { WK.wkApplyMinervaMenuPatches(); } catch ( e ) {}
+				}, 4000 );
 			};
 
 			btn.addEventListener( 'click', onOpen, { passive: true } );

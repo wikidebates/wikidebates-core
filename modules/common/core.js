@@ -45,6 +45,54 @@
 		tick();
 	}
 
+	// DOM-dependent controls need no periodic timer. Test immediately, then
+	// observe real insertions/attribute changes until success or a deadline.
+	// Disconnect before invoking the mutating callback.
+	function wkWaitForDom( test, done, timeout, root ) {
+		var observer = null, timer = null, stopped = false;
+		function stop() {
+			if ( stopped ) return;
+			stopped = true;
+			if ( observer ) observer.disconnect();
+			if ( timer !== null ) W.clearTimeout( timer );
+		}
+		function check() {
+			if ( stopped ) return;
+			var result = null;
+			try { result = test(); } catch ( e ) {}
+			if ( result ) {
+				stop();
+				done( result );
+			}
+		}
+		check();
+		if ( !stopped && typeof W.MutationObserver === 'function' ) {
+			observer = new W.MutationObserver( check );
+			observer.observe( root || D.documentElement, {
+				childList: true, subtree: true, attributes: true,
+				attributeFilter: [ 'id', 'class', 'href' ]
+			} );
+		}
+		if ( !stopped ) timer = W.setTimeout( function () { check(); stop(); }, timeout || 4000 );
+		return stop;
+	}
+
+	function wkMovePageControl( control, destination, styles ) {
+		if ( !control || !destination ) return false;
+		if ( control.parentNode !== destination ) destination.appendChild( control );
+		Object.keys( styles || {} ).forEach( function ( name ) {
+			if ( control.style[ name ] !== styles[ name ] ) control.style[ name ] = styles[ name ];
+		} );
+		return true;
+	}
+
+	function wkMoveCategoryControl() {
+		var control = D.getElementById( 'bouton-modifier-categories' );
+		var categories = D.getElementById( 'mw-normal-catlinks' );
+		var list = categories && categories.querySelector( 'ul' );
+		return wkMovePageControl( control, list && list.querySelector( 'li:last-child' ), { display: 'inline' } );
+	}
+
 	function wkRootNode( root ) {
 		if ( !root ) return D;
 		if ( root.jquery && root.length ) return root[ 0 ];
@@ -198,6 +246,9 @@
 	WK.wkOnce = wkOnce;
 	WK.wkIdle = wkIdle;
 	WK.wkWaitFor = wkWaitFor;
+	WK.wkWaitForDom = wkWaitForDom;
+	WK.wkMovePageControl = wkMovePageControl;
+	WK.wkMoveCategoryControl = wkMoveCategoryControl;
 	WK.wkRootNode = wkRootNode;
 	WK.wkBindContentScan = wkBindContentScan;
 	WK.wkHasIn = wkHasIn;
