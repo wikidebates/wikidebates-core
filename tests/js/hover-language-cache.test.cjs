@@ -478,3 +478,55 @@ test( 'Wikipedia shared cache is immediate and expires even on the same element'
 	await reply( 1, '<p>Fresh extract</p>' );
 	assert.match( contents(), /Fresh extract/ );
 } );
+
+
+test( 'legacy See also Wikipedia markup routes the actual link to the native preview and shares its cache', async ( t ) => {
+	const { window, $, calls, enter, leave, reply, contents, holdTimer } = await fixture( t, linkPreviewConfig() );
+	const wrap = window.document.getElementById( 'hover' );
+	wrap.className = 'hover-link';
+	wrap.dataset.template = 'Wikipedia link hover';
+	wrap.dataset.parameter1 = 'Displayed label, not the article title';
+	wrap.dataset.position = 'hover-top';
+	wrap.innerHTML = '<span><a href="https://en.wikipedia.org/wiki/Climate_change#History">Climate</a></span>' +
+		'<span class="hover-content-wrapper"></span>';
+	assert.equal( calls.length, 0, 'Legacy markup does not prefetch on initial rendering' );
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].method, 'GET' );
+	assert.equal( calls[ 0 ].params.action, 'wikidebateswikipediapreview' );
+	assert.equal( calls[ 0 ].params.article, 'Climate change' );
+	assert.equal( calls[ 0 ].params.language, 'en' );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'text' ), false );
+	await reply( 0, '<p>Native extract</p>' );
+	assert.match( contents(), /Native extract/ );
+	leave();
+	holdTimer();
+	$( wrap ).trigger( 'mouseenter' );
+	assert.match( contents(), /Native extract/, 'Legacy hover also opens synchronously from cache' );
+	assert.equal( calls.length, 1 );
+	leave();
+	wrap.className = 'hover-wikipedia';
+	delete wrap.dataset.template;
+	delete wrap.dataset.parameter1;
+	$( wrap ).trigger( 'mouseenter' );
+	assert.match( contents(), /Native extract/, 'Canonical markup shares the same cache entry' );
+	assert.equal( calls.length, 1 );
+	leave();
+} );
+
+test( 'legacy hover data cannot choose a remote host or turn a local link into a template invocation', async ( t ) => {
+	const { window, calls, enter, leave, reply } = await fixture( t );
+	const link = setLinkPreview( window, 'https://en.wikipedia.org.example.test/wiki/Article' );
+	link.parentElement.dataset.template = 'Wikipedia link hover';
+	link.parentElement.dataset.parameter1 = 'Injected template name';
+	await enter();
+	assert.equal( calls.length, 0 );
+	leave();
+	link.href = '/wiki/Article';
+	await enter();
+	assert.equal( calls.length, 1 );
+	assert.equal( calls[ 0 ].params.action, 'wikidebateslinkpreview' );
+	assert.equal( calls[ 0 ].params.page, 'Article' );
+	assert.equal( Object.hasOwn( calls[ 0 ].params, 'text' ), false );
+	await reply( 0, '<p>Local content</p>' );
+} );

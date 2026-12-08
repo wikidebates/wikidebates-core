@@ -29,7 +29,11 @@
 				return { type: 'wikipedia' };
 			}
 			if ( $wrap.hasClass( 'hover-link' ) ) {
-				return { type: 'link' };
+				// Old See also Wikipedia markup uses hover-link. Recognize the
+				// actual FR/EN Wikipedia URL, not a legacy template name or label.
+				var $a = wkGetLinkNode( $wrap );
+				var target = $a && wkGetWikipediaTarget( $a );
+				return target ? { type: 'wikipedia', target: target } : { type: 'link' };
 			}
 			return null;
 		}
@@ -97,7 +101,7 @@
 			var ds = ( el && el.dataset ) ? el.dataset : null;
 
 			if ( info.type === 'wikipedia' ) {
-				var target = wkGetWikipediaTarget( $a );
+				var target = info.target || wkGetWikipediaTarget( $a );
 				if ( !target ) return null;
 
 				var key = JSON.stringify( [ target.language, target.article ] );
@@ -190,9 +194,10 @@
 
 			// A repeated Wikipedia hover can open immediately from the bounded
 			// shared cache, without a new timer, parse or API request.
-			if ( !$wrap.hasClass( 'hover-map' ) && $wrap.hasClass( 'hover-wikipedia' ) && wkHoverVisible( el, $wrap ) ) {
+			var hoverInfo = wkGetHoverTypeAndTpl( $wrap );
+			if ( hoverInfo && hoverInfo.type === 'wikipedia' && wkHoverVisible( el, $wrap ) ) {
 				var wikiLink = wkGetLinkNode( $wrap );
-				var wiki = wikiLink && wkBuildHoverQuery( { type: 'wikipedia' }, el, wikiLink );
+				var wiki = wikiLink && wkBuildHoverQuery( hoverInfo, el, wikiLink );
 				var wikiCached = wiki ? WK.wkGetCachedWikipedia( wiki.query ) : null;
 				if ( wikiCached !== null && wkHasLinkPreview( wikiCached ) ) {
 					wkEnsureLocalHoverWrapper( $wrap ).attr( 'aria-hidden', 'false' ).html( wikiCached ).show();
