@@ -60,6 +60,11 @@
 			var doc = $wrapper[ 0 ].ownerDocument;
 			var template = doc.createElement( 'template' );
 			template.innerHTML = html;
+			// A parser-function refusal can arrive inside a successful HTTP
+			// response. Do not hide the recent-contributions trigger in that case.
+			if ( bucket === 'latest' && !recentDebates && template.content.querySelector( '.error' ) ) {
+				throw new Error( 'wkExpand:recent-contributions-unavailable' );
+			}
 			if ( expectedClass && !template.content.querySelector( '.' + expectedClass ) ) {
 				throw new Error( 'wkExpand:invalid-content' );
 			}

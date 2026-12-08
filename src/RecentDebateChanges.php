@@ -51,7 +51,7 @@ class RecentDebateChanges {
 				GraphRenderCache::block( $parser );
 				$frame->setVolatile();
 				if ( !$parser->incrementExpensiveFunctionCount() ) {
-					return self::makeError( 'wikidebates-recent-changes-error-internal' );
+					return self::nativeUnavailable( 'parser-budget' );
 				}
 			}
 			$page = trim( (string)( $params['page'] ?? '' ) );
@@ -184,7 +184,7 @@ class RecentDebateChanges {
 			return self::queryNativeRecentChanges( $title, $limit );
 		}
 		if ( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) ) {
-			return self::makeError( 'wikidebates-recent-changes-error-internal' );
+			return self::nativeUnavailable( 'review-not-enabled' );
 		}
 		// The result is public even when requested by a privileged visitor.
 		if ( !$services->getPermissionManager()->userCan(
@@ -212,46 +212,78 @@ class RecentDebateChanges {
 		);
 	}
 
+	/** Diagnostic codes are internal only; never log source titles, metadata or SQL. */
+	private static function nativeUnavailable( string $stage, string $reason = '' ): string {
+		if ( $reason !== '' && !preg_match( '/^[a-z0-9-]{1,80}$/D', $reason ) ) {
+			$reason = 'unclassified';
+		}
+		wfDebugLog( 'Wikidebates', 'Recent contributions unavailable: ' . $stage .
+			( $reason !== '' ? '/' . $reason : '' ) );
+		return self::makeError( 'wikidebates-recent-changes-error-internal' );
+	}
+
 	/** Bound descendant discovery, then the existing selected-root policy. */
-	private static function queryNativeRecentChanges( Title $title, int $limit ): array|string {
-		$unavailable = static fn (): string => self::makeError( 'wikidebates-recent-changes-error-internal' );
+	private static function queryNativeRecentChanges( Title $title, int $limit, ?array &$diagnostic = null ): array|string {
+		$started = hrtime( true );
+		$unavailable = static function ( string $stage, string $reason = '' ) use ( &$diagnostic, $started ): string {
+			if ( $reason !== '' && !preg_match( '/^[a-z0-9-]{1,80}$/D', $reason ) ) {
+				$reason = 'unclassified';
+			}
+			if ( $diagnostic !== null ) {
+				$diagnostic = [ 'status' => 'unavailable', 'stage' => $stage,
+					'reason' => $reason, 'milliseconds' => round( ( hrtime( true ) - $started ) / 1e6, 2 ) ];
+			}
+			return self::nativeUnavailable( $stage, $reason );
+		};
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
-		if ( $contract === null || $title->getNamespace() !== NS_MAIN || $title->getFragment() !== '' ) {
-			return $unavailable();
+		if ( $contract === null ) {
+			return $unavailable( 'configured-contract' );
 		}
+		if ( $title->getNamespace() !== NS_MAIN || $title->getFragment() !== '' ) {
+			return $unavailable( 'invalid-root' );
+		}
+		$stage = 'primary';
 		try {
 			$db = $services->getDBLoadBalancer()->getConnection(
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
 			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
 				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
-				return $unavailable();
+				return $unavailable( 'fresh-primary-required' );
 			}
+			$stage = 'fence';
 			$epoch = GraphChangeJournal::epoch( $db );
 			if ( !GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-				return $unavailable();
+				return $unavailable( 'fence-unavailable' );
 			}
+			$stage = 'root';
 			$root = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_latest', 'page_touched' ] )
 				->from( 'page' )->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $title->getDBkey(),
 					'page_is_redirect' => 0 ] )->caller( __METHOD__ )->fetchRow();
 			if ( !$root ) {
-				return $unavailable();
+				return $unavailable( 'root-unavailable' );
 			}
 			$rootId = (int)$root->page_id;
+			$stage = 'descendants';
 			$walk = GraphTraversal::walk( $db, $rootId, 'down', self::NATIVE_ROW_BUDGET, $contract, time(), false, $epoch );
-			if ( $walk['status'] !== 'candidate' || $walk['nodes'][$rootId]['kind'] !== RelationRows::DEBATE ||
-				$walk['nodes'][$rootId]['title'] !== $title->getDBkey() ) {
-				return $unavailable();
+			if ( $walk['status'] !== 'candidate' ) {
+				return $unavailable( 'descendants', $walk['reason'] ?? 'unclassified' );
 			}
+			if ( $walk['nodes'][$rootId]['kind'] !== RelationRows::DEBATE ||
+				$walk['nodes'][$rootId]['title'] !== $title->getDBkey() ) {
+				return $unavailable( 'root-identity' );
+			}
+			$stage = 'root-proof';
 			// Even an empty debate needs a current, public root.
 			$rootProof = GraphRecentDebates::observeOnPrimary( $db, $services, [
 				[ 'id' => $rootId, 'title' => $title->getDBkey(), 'revision' => (int)$root->page_latest,
 					'touched' => (string)$root->page_touched ],
 			], $language, $contract, $epoch );
 			if ( $rootProof['status'] !== 'candidate' ) {
-				return $unavailable();
+				return $unavailable( 'root-proof', $rootProof['reason'] ?? 'unclassified' );
 			}
+			$stage = 'human-revisions';
 			$until = $rootProof['valid_until'];
 			$ids = array_values( array_diff( array_keys( $walk['nodes'] ), [ $rootId ] ) );
 			$latestHuman = RecentEditPolicy::latestHumanRevisionSQL( $db, 'p', RecentEditPolicy::botActorIds( $db ) );
@@ -276,12 +308,13 @@ class RecentDebateChanges {
 			}
 			usort( $rows, static fn ( object $a, object $b ): int =>
 				strcmp( $b->rev_timestamp, $a->rev_timestamp ) ?: ( (int)$a->child_id <=> (int)$b->child_id ) );
+			$stage = 'ancestor-proof';
 			$selected = $related = [];
 			$work = self::NATIVE_ANCESTOR_WORK_BUDGET;
 			$rowBudget = self::NATIVE_ANCESTOR_ROW_BUDGET;
 			foreach ( array_chunk( $rows, 200 ) as $batch ) {
 				if ( $work < 1 || $rowBudget < 1 ) {
-					return $unavailable();
+					return $unavailable( 'ancestor-budget' );
 				}
 				$sources = array_map( static fn ( object $row ): array => [
 					'id' => (int)$row->child_id, 'title' => (string)$row->child_title,
@@ -290,7 +323,7 @@ class RecentDebateChanges {
 				$proof = GraphRecentDebates::observeOnPrimary( $db, $services, $sources, $language,
 					$contract, $epoch, $rootId, $rowBudget, $work );
 				if ( $proof['status'] !== 'candidate' ) {
-					return $unavailable();
+					return $unavailable( 'ancestor-proof', $proof['reason'] ?? 'unclassified' );
 				}
 				$work -= $proof['work'];
 				$rowBudget -= $proof['rows_read'];
@@ -307,6 +340,7 @@ class RecentDebateChanges {
 			}
 			// Only read author/comment content for the selected, publicly
 			// verified arguments, not every candidate in a large debate.
+			$stage = 'revision-details';
 			$details = [];
 			if ( $selected ) {
 				$revisionIds = array_map( static fn ( object $row ): int => (int)$row->rev_id, $selected );
@@ -325,20 +359,26 @@ class RecentDebateChanges {
 				foreach ( $selected as $row ) {
 					$detail = $details[(int)$row->rev_id] ?? null;
 					if ( !$detail || (int)$detail->rev_page !== (int)$row->child_id ) {
-						return $unavailable();
+						return $unavailable( 'revision-identity-changed' );
 					}
 					$row->rev_deleted = $detail->rev_deleted;
 					$row->actor_name = $detail->actor_name;
 					$row->comment_text = $detail->comment_text;
 				}
 			}
+			$stage = 'revision-visibility';
 			$items = self::applyPublicRevisionVisibility( self::formatRows( $selected, $related, $limit ), $db );
+			$stage = 'final-fence';
 			if ( !GraphReadReview::currentEpochMatches( $contract, $epoch, $until ) ) {
-				return $unavailable();
+				return $unavailable( 'final-fence' );
+			}
+			if ( $diagnostic !== null ) {
+				$diagnostic = [ 'status' => 'available', 'stage' => 'complete',
+					'count' => count( $items ), 'milliseconds' => round( ( hrtime( true ) - $started ) / 1e6, 2 ) ];
 			}
 			return $items;
 		} catch ( \Wikimedia\Rdbms\DBError $error ) {
-			return $unavailable();
+			return $unavailable( $stage, 'database-unavailable' );
 		}
 	}
 

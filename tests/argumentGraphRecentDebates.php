@@ -9,6 +9,8 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+// The production panel sends useskin=vector even with graph cache reuse disabled.
+define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
 $reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
 $httpEnabled = getenv( 'WD_TEST_GRAPH_HTTP' ) === '1';
 if ( $httpEnabled && !$reuse ) {
@@ -241,7 +243,25 @@ try {
 	};
 	$contributions = static fn ( string $name, int $limit = 100 ): ParserOutput =>
 		$render( '{{#recentdebatechanges:page=' . $name . '|limit=' . $limit . '}}' );
+	$nativeContributions = new ReflectionMethod(
+		\MediaWiki\Extension\Wikidebates\RecentDebateChanges::class, 'queryNativeRecentChanges' );
+	$inspectContributions = static function ( string $name ) use ( $nativeContributions ): array {
+		$diagnostic = [];
+		$result = $nativeContributions->invokeArgs( null, [ Title::newFromText( $name ), 100, &$diagnostic ] );
+		return [ $result, $diagnostic ];
+	};
+	$panelRequest = static fn ( string $name ): array => [
+		'text' => '{{#recentdebatechanges: page=' . $name . '|limit=100}}',
+		'contentmodel' => 'wikitext', 'usearticle' => 1, 'redirects' => 1,
+		'useskin' => 'vector', 'uselang' => $language,
+	];
 	$closed( $read(), 'No seal is not an empty ranking' );
+	[ $refusal, $diagnostic ] = $inspectContributions( $alpha );
+	check( is_string( $refusal ), 'Unavailable contribution diagnostic does not return rows' );
+	same( 'fence-unavailable', $diagnostic['stage'], 'Closed certificate has an exact internal reason' );
+	$refusedPanel = $apiHtml( $panelRequest( $alpha ) );
+	check( str_contains( $refusedPanel, 'class="error"' ) &&
+		!$hasTitle( $refusedPanel, $b ), 'Actual button ApiParse refuses a closed fence' );
 	check( str_contains( $contributions( $alpha )->getText(), 'class="error"' ),
 		'Closed graph is not an empty contribution panel' );
 	$epoch = $publish();
@@ -249,6 +269,17 @@ try {
 		\MediaWiki\Extension\Wikidebates\RecentDebateChanges::class, 'fetchRecentChanges' );
 	$items = $fetchContributions->invoke( null, $alpha, 100 );
 	check( is_array( $items ), 'Native contributions without SMW' );
+	[ $diagnosticItems, $diagnostic ] = $inspectContributions( $alpha );
+	same( $items, $diagnosticItems, 'Diagnostic observes the actual native reader' );
+	same( 'available', $diagnostic['status'], 'Successful native contribution diagnostic' );
+	same( count( $items ), $diagnostic['count'], 'No revision content in the diagnostic' );
+	foreach ( [ false, true ] as $registered ) {
+		$panelHtml = $apiHtml( $panelRequest( $alpha ), $registered );
+		check( str_contains( $panelHtml, 'onglet-externe' ) &&
+			!str_contains( $panelHtml, 'class="error"' ) &&
+			$hasTitle( $panelHtml, $b ) && $hasTitle( $panelHtml, $a ),
+			'Actual button ApiParse succeeds for both visitor types' );
+	}
 	same( [ $b, $a ], array_column( $items, 'title' ), 'Nested and direct human contributions sorted' );
 	same( [ $a, '' ], array_column( $items, 'argument_concerne' ), 'Debate-specific first argument on the selected path' );
 	same( [ $human->getName(), $human->getName() ], array_column( $items, 'user_label' ),
@@ -500,6 +531,9 @@ try {
 	same( 'candidate', $result['status'], 'Fresh ranking after incremental repair' );
 	same( [ $key( $alpha ) ], $result['parents'][$key( $b )], 'Unedited descendant loses old inherited root' );
 	same( [], $fetchContributions->invoke( null, $beta, 100 ), 'Removed relation yields genuine empty panel after repair' );
+	$emptyPanel = $apiHtml( $panelRequest( $beta ) );
+	check( str_contains( $emptyPanel, 'aucun-contenu' ) && !str_contains( $emptyPanel, 'class="error"' ),
+		'Actual button ApiParse distinguishes successful emptiness from refusal' );
 	same( [ $b, $a ], array_column( $fetchContributions->invoke( null, $alpha, 100 ), 'title' ),
 		'Other debate retains contributions after repair' );
 	same( [ $key( $alpha ), $key( $beta ) ], $result['active'], 'Remaining active counts reflect actual graph' );

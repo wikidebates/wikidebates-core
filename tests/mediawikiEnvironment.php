@@ -162,7 +162,8 @@ function wikidebatesTestConfig($settings): void {
 	if (defined('WD_TEST_LINK_PREVIEW')) {
 		$GLOBALS['wgPFEnableStringFunctions'] = true;
 	}
-	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE')) {
+	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE') ||
+		defined('WD_TEST_GRAPH_PANEL_SKIN')) {
 		wfLoadSkin('Vector');
 	}
 	if (defined('WD_TEST_LUA_ARCHIVE')) {
