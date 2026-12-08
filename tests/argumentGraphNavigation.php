@@ -111,6 +111,59 @@ same( null, GraphValidationContext::maintenanceCompatibility( $rotated, $parts )
 $invalidEpoch = [ 'CacheEpoch' => 'unknown' ] + $settings;
 same( null, GraphValidationContext::maintenanceCompatibility( $invalidEpoch,
 	[ 'settings_sha256' => hash( 'sha256', serialize( $invalidEpoch ) ) ] + $parts ), 'Malformed cache epoch refused' );
+// Only known static resource file lists may change in profile v2. Keep
+// all server-capable modules, other fields and other extensions exact.
+$manifest = [
+	'name' => 'Wikidebates',
+	'Hooks' => [ 'ParserFirstCallInit' => 'Example::init' ],
+	'ResourceModules' => [
+		'ext.test.static' => [ 'scripts' => [ 'a.js' ], 'styles' => 'a.css', 'dependencies' => [ 'jquery' ] ],
+		'ext.test.php' => [ 'class' => 'ExampleModule', 'scripts' => [ 'a.js' ] ],
+		'ext.test.dynamic' => [ 'packageFiles' => [ [ 'name' => 'data.json', 'callback' => 'Example::data' ] ] ],
+	],
+];
+$observeManifest = static function ( array $value, array $other = [] ) use ( $settings, $parts ): ?string {
+	$bytes = json_encode( $value, JSON_THROW_ON_ERROR );
+	$components = [ 'Wikidebates' => [ '1', hash( 'sha256', $bytes ) ],
+		'OtherExtension' => [ '1', str_repeat( '2', 64 ) ] ] + $other;
+	foreach ( $other as $name => $entry ) {
+		$components[$name] = $entry;
+	}
+	return GraphValidationContext::maintenanceCompatibility( $settings,
+		[ 'components_sha256' => hash( 'sha256', serialize( $components ) ) ] + $parts, $components, $bytes );
+};
+$staticCompatibility = $observeManifest( $manifest );
+check( is_string( $staticCompatibility ) && $staticCompatibility !== $compatibility, 'Distinct profile domain' );
+$changed = $manifest;
+$changed['ResourceModules']['ext.test.static']['scripts'] = [ 'new.js', 'other.js' ];
+$changed['ResourceModules']['ext.test.static']['styles'] = 'new.less';
+same( $staticCompatibility, $observeManifest( $changed ), 'Static assets of existing module remain compatible' );
+foreach ( [
+	[ 'ext.test.static', 'dependencies', [ 'mediawiki.api' ] ],
+	[ 'ext.test.static', 'messages', [ 'example' ] ],
+	[ 'ext.test.static', 'class', 'ServerModule' ],
+	[ 'ext.test.static', 'scripts', [ '../other.js' ] ],
+	[ 'ext.test.static', 'scripts', [ 'data.php' ] ],
+	[ 'ext.test.static', 'scripts', 'a.js' ],
+	[ 'ext.test.php', 'scripts', [ 'new.js' ] ],
+	[ 'ext.test.dynamic', 'packageFiles', [ [ 'name' => 'data.json', 'callback' => 'Other::data' ] ] ],
+] as [ $module, $field, $value ] ) {
+	$changed = $manifest;
+	$changed['ResourceModules'][$module][$field] = $value;
+	check( $staticCompatibility !== $observeManifest( $changed ), 'Unapproved module change stays bound: ' . $module . ':' . $field );
+}
+$changed = $manifest;
+$changed['ResourceModules']['ext.test.new'] = [ 'scripts' => [ 'new.js' ] ];
+check( $staticCompatibility !== $observeManifest( $changed ), 'New module name stays bound' );
+$changed = $manifest;
+$changed['Hooks']['ParserFirstCallInit'] = 'Other::init';
+check( $staticCompatibility !== $observeManifest( $changed ), 'Manifest hooks stay bound' );
+check( $staticCompatibility !== $observeManifest( $manifest, [ 'OtherExtension' => [ '1', str_repeat( '3', 64 ) ] ] ),
+	'Other extension manifest bytes stay bound' );
+same( null, GraphValidationContext::staticResourceManifestDigest( '{' ), 'Malformed manifest refused' );
+same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts, [], '{}' ),
+	'Unbound manifest observation refused' );
+
 $compatibleReview = $readReview + [ 'maintenance_compatibility_sha256' => $compatibility ];
 $compatibleContract = GraphReadReview::readerContract( $compatibleReview, 'en' );
 check( is_string( $compatibleContract ) && $compatibleContract !== $readContract,

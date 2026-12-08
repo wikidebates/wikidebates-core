@@ -60,13 +60,70 @@ final class GraphValidationContext {
 	}
 
 	/**
+	 * Normalize only file lists of existing, purely static Core ResourceLoader
+	 * modules. Module names, field presence, dependencies, messages, hooks,
+	 * config, autoload and every server-side module definition remain bound.
+	 * Unknown fields or nonliteral file entries keep the entire module bound.
+	 * Other extensions always retain their exact manifest bytes.
+	 */
+	public static function staticResourceManifestDigest( string $bytes ): ?string {
+		try {
+			$manifest = json_decode( $bytes, false, 512, JSON_THROW_ON_ERROR );
+			if ( !( $manifest instanceof \stdClass ) || ( $manifest->name ?? null ) !== 'Wikidebates' ||
+				!( ( $manifest->ResourceModules ?? null ) instanceof \stdClass ) ) {
+				return null;
+			}
+			$fileFields = [ 'scripts', 'styles', 'packageFiles' ];
+			$otherFields = [ 'dependencies', 'messages', 'targets', 'position' ];
+			foreach ( $manifest->ResourceModules as $module ) {
+				if ( !( $module instanceof \stdClass ) ||
+					array_diff( array_keys( get_object_vars( $module ) ), [ ...$fileFields, ...$otherFields ] ) ) {
+					continue;
+				}
+				$static = true;
+				foreach ( get_object_vars( $module ) as $field => $value ) {
+					$values = is_string( $value ) ? [ $value ] : $value;
+					if ( !is_array( $values ) || !array_is_list( $values ) ) {
+						$static = false;
+						break;
+					}
+					foreach ( $values as $entry ) {
+						if ( !is_string( $entry ) || $entry === '' ||
+							( in_array( $field, $fileFields, true ) &&
+								( !preg_match( '~^[A-Za-z0-9_./-]+\.(?:js|css|less)$~D', $entry ) ||
+									str_starts_with( $entry, '/' ) || in_array( '..', explode( '/', $entry ), true ) ) ) ) {
+							$static = false;
+							break 2;
+						}
+					}
+				}
+				if ( $static ) {
+					foreach ( $fileFields as $field ) {
+						if ( property_exists( $module, $field ) ) {
+							// Preserve the distinction between string/list and
+							// retain the field itself, but not static file paths.
+							$module->$field = is_string( $module->$field ) ? 'static-file' : [ 'static-file-list' ];
+						}
+					}
+				}
+			}
+			return hash( 'sha256', json_encode( $manifest, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION ) );
+		} catch ( \JsonException $error ) {
+			return null;
+		}
+	}
+
+	/**
 	 * Versioned maintenance compatibility profile. The only excluded setting
 	 * is the ordinary cache epoch: verified projection repair uses fresh
 	 * parsing and independent current storage evidence, not ParserCache.
-	 * Keep all other settings, source, hooks and complete manifests bound.
+	 * Keep other settings, all PHP source and hooks bound. The optional
+	 * static-resource observation is checked against the exact manifest
+	 * bytes already included in the full runtime digest.
 	 * A new profile must receive an explicit independent review.
 	 */
-	public static function maintenanceCompatibility( array $settings, array $parts ): ?string {
+	public static function maintenanceCompatibility( array $settings, array $parts,
+		?array $components = null, ?string $coreManifest = null ): ?string {
 		if ( !is_string( $settings['CacheEpoch'] ?? null ) ||
 			!preg_match( '/^[0-9]{14}$/D', $settings['CacheEpoch'] ) ||
 			( $parts['settings_sha256'] ?? null ) !== self::digest( $settings ) ) {
@@ -74,7 +131,21 @@ final class GraphValidationContext {
 		}
 		unset( $settings['CacheEpoch'] );
 		$parts['settings_sha256'] = self::digest( $settings );
-		return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v1', $parts ] );
+		if ( $components === null && $coreManifest === null ) {
+			return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v1', $parts ] );
+		}
+		if ( $components === null || $coreManifest === null ||
+			( $parts['components_sha256'] ?? null ) !== self::digest( $components ) ||
+			( $components['Wikidebates'][1] ?? null ) !== hash( 'sha256', $coreManifest ) ) {
+			return null;
+		}
+		$staticManifest = self::staticResourceManifestDigest( $coreManifest );
+		if ( $staticManifest === null ) {
+			return null;
+		}
+		$components['Wikidebates'][1] = $staticManifest;
+		$parts['components_sha256'] = self::digest( $components );
+		return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v2', $parts ] );
 	}
 
 	/** Read-only observation of selected settings, registrations and on-disk files. */
@@ -95,10 +166,19 @@ final class GraphValidationContext {
 			$settings[$name] = $value;
 		}
 		$components = [];
+		$coreManifest = null;
 		$unavailableManifests = 0;
 		foreach ( \ExtensionRegistry::getInstance()->getAllThings() as $name => $info ) {
-			$manifest = isset( $info['path'] ) && is_string( $info['path'] ) ?
-				self::fileDigest( $info['path'] ) : null;
+			$path = $info['path'] ?? null;
+			$manifest = is_string( $path ) ? self::fileDigest( $path ) : null;
+			if ( $name === 'Wikidebates' && $manifest !== null ) {
+				$bytes = @file_get_contents( $path );
+				if ( is_string( $bytes ) && hash( 'sha256', $bytes ) === $manifest ) {
+					$coreManifest = $bytes;
+				} else {
+					$manifest = null;
+				}
+			}
 			if ( $manifest === null ) {
 				$unavailableManifests++;
 			}
@@ -154,7 +234,7 @@ final class GraphValidationContext {
 			'status' => $complete ? 'runtime-observed' : 'runtime-incomplete',
 			'runtime_sha256' => $complete ? self::digest( $parts ) : null,
 			'maintenance_compatibility_sha256' => $complete ?
-				self::maintenanceCompatibility( $settings, $parts ) : null,
+				self::maintenanceCompatibility( $settings, $parts, $components, $coreManifest ) : null,
 			'missing_or_unsupported_settings' => $missingSettings,
 			'unavailable_manifests' => $unavailableManifests, 'unavailable_files' => $unavailableFiles,
 			'settings_observed' => count( $settings ), 'components_observed' => count( $components ),

@@ -2976,3 +2976,19 @@ contract. No runtime or web approval is manufactured by this mechanism.
 The initial installation of this launcher is a one-time bootstrap: the old
 launcher does not understand these intents. Do not rely on this recovery
 mechanism when rolling back to code predating the feature.
+
+
+### Narrow static ResourceLoader compatibility
+
+Before the first production activation, the compatibility profile is extended
+to version 2 (separate hash domain). The full runtime hash still binds every
+original manifest byte. Only the Core manifest's static file lists inside
+existing ordinary ResourceLoader modules may differ: literal relative JS,
+CSS or LESS paths, no callbacks, custom classes, data files or unknown module
+fields. Module identity, field presence, dependencies, messages, hooks,
+autoloading, permissions, other settings and all other extension manifests
+remain bound. All PHP source hashes remain exact. A new module or new server
+behavior is not inferred safe from its name. This avoids a repeat approval
+for an ordinary static asset-list adjustment while preserving conservative
+review for anything else. The initial production review must bind the actual
+v2 observation; the earlier experimental v1 digest is not accepted as v2.
