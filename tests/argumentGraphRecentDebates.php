@@ -9,6 +9,8 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+// The production panel sends useskin=vector even with graph cache reuse disabled.
+define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
 $reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
 $httpEnabled = getenv( 'WD_TEST_GRAPH_HTTP' ) === '1';
 if ( $httpEnabled && !$reuse ) {
