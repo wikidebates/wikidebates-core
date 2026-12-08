@@ -63,12 +63,12 @@
 #wk-reading-mode .wk-assessment-hosted .wk-assessment-summary > h3.wk-icon-argument::before {
 	position: static; flex: 0 0 19px; width: 19px; height: 19px; transform: none;
 }
-/* The site may infer the icon from an enclosing pro list. In this activity,
-   the explicit side of the current heading or detailed result wins. */
-#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-pro::before {
+/* Reader heading icons are handled by reading/base.css.
+   Only the assessment's own result icons need a local override. */
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-pro::before {
 	background-image: var(--wd-arg-icon-pro) !important;
 }
-#wk-reading-mode[data-wk-reading-activity] :is(.wk-reading-h1__title, .wk-reading-full-title, .wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-con::before {
+#wk-reading-mode[data-wk-reading-activity] :is(.wk-assessment-summary > h3, .wk-assessment-point-mark).wk-icon-argument.is-con::before {
 	background-image: var(--wd-arg-icon-con) !important;
 }
 /* Original evaluation heading spacing; no added container gap or divider. */
