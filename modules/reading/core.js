@@ -327,15 +327,16 @@
 			wkMsgD( 'wk-reading-siblings-label' ) );
 	}
 
-	// Only Vector mounts the optional hosted sidebar. No public reader state,
-	// history entries, visited markers or participant answers are changed.
+	// Both skins can mount the native navigation UI for a hosted activity.
+	// No public reader state, history, visited markers or answers are changed.
 	function wkReadingSetActivitySiblings( side, label, items, current, select ) {
 		if ( !wkReadingActivity ) return false;
 		var ui = wkReadingActivity.ui;
 		if ( !ui.left || !ui.left.isConnected || !ui.siblings ) return false;
 		var visible = ( side === 'pro' || side === 'con' ) && Array.isArray( items ) &&
 			items.length > 0 && typeof select === 'function';
-		ui.left.hidden = !visible;
+		if ( ui._wkLeftSetAvailable ) ui._wkLeftSetAvailable( visible );
+		else ui.left.hidden = !visible;
 		ui.siblings.setAttribute( 'aria-label', visible ? label : '' );
 		wkReadingRenderSiblingList( ui, visible ? items : [], current, side, label, select );
 		return true;
@@ -366,12 +367,12 @@
 		}
 	}
 
-	function wkReadingRenderStack( ui, chain ) {
-		if ( !ui || !ui.stack || !chain || !chain.length ) return;
-
-		wkReadingApplyContentTypeClass( ui, chain );
+	// One breadcrumb renderer for native reading and hosted navigation.
+	function wkReadingRenderBreadcrumbs( ui, chain ) {
+		if ( !ui || !ui.stack ) return;
 
 		ui.stack.textContent = '';
+		if ( !chain || !chain.length ) return;
 
 		for ( var i = 0; i < chain.length; i++ ) {
 			var it = chain[ i ];
@@ -398,6 +399,7 @@
 			if ( !isLast ) {
 				( function ( page, idx, isRoot ) {
 					item.addEventListener( 'click', function () {
+						if ( !this.isConnected ) return;
 						if ( isRoot ) {
 							wkCloseReadingMode();
 
@@ -426,7 +428,12 @@
 
 			ui.stack.appendChild( item );
 		}
+	}
 
+	function wkReadingRenderStack( ui, chain ) {
+		if ( !ui || !ui.stack || !chain || !chain.length ) return;
+		wkReadingApplyContentTypeClass( ui, chain );
+		wkReadingRenderBreadcrumbs( ui, chain );
 		wkReadingRenderSiblings( ui, chain );
 	}
 
@@ -971,10 +978,12 @@
 			D.documentElement.classList.contains( 'wk-reading-active' ) ||
 			D.getElementById( 'wk-reading-mode' ) || WK_READING.state._wkHistorySkipNextPop ) return false;
 		var previousFocus = D.activeElement;
+		var debateTitle = typeof options.debateTitle === 'string' && options.debateTitle.trim()
+			? ( wkGetDebateTitleFromHeading() || options.debateTitle ) : '';
 		var ui = UI.ensureUi( { activity: true, title: options.title, siblings: options.siblings === true } );
 		if ( !ui || !ui.root || !ui.content ) return false;
 		wkReadingReturnFocus = previousFocus !== D.body ? previousFocus : null;
-		wkReadingActivity = { root: ui.root, ui: ui, onClose: options.onClose };
+		wkReadingActivity = { root: ui.root, ui: ui, onClose: options.onClose, debateTitle: debateTitle };
 		wkReadingSetActive( true );
 		wkReadingBindScrollTrap( ui );
 		ui.content.tabIndex = -1;
@@ -997,8 +1006,19 @@
 		if ( !wkReadingActivity || typeof title !== 'string' || !title.trim() ) return false;
 		var ui = wkReadingActivity.ui;
 		if ( !ui.root.isConnected ) return false;
+		// Close a mobile contents sheet before moving focus to the new heading.
+		if ( ui._wkLeftClose ) ui._wkLeftClose();
 		var heading = ( UI.setActivityHeading || WK.readingActions.setActivityHeading )( ui, title, side );
 		if ( !heading ) return false;
+		if ( wkReadingActivity.debateTitle && ui.stack && ui.stack.isConnected ) {
+			// The root uses the same return-to-debate action as ordinary reading.
+			// No argument page or answer is written into the native reading chain.
+			var chain = ( side === 'pro' || side === 'con' ) ? [
+				{ title: wkReadingActivity.debateTitle, page: '' },
+				{ title: title, page: '', type: side === 'con' ? 'contre' : 'pour' }
+			] : [];
+			wkReadingRenderBreadcrumbs( ui, chain );
+		}
 		ui.content.scrollTop = 0;
 		if ( focus ) WK.readingActions.focus( heading );
 		return true;

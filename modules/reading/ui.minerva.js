@@ -32,7 +32,7 @@
 				content: D.getElementById( UI_IDS.contentId )
 			};
 
-			if ( !root.hasAttribute( 'data-wk-reading-activity' ) ) {
+			if ( ui.left && ui.left.isConnected ) {
 				wkReadingBindLeftSheet( ui );
 				wkReadingBindSiblingSwipeMinerva( ui );
 			}
@@ -44,6 +44,7 @@
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
 		var activity = !!( options && options.activity );
+		var showNavigation = !activity || options.siblings === true;
 		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
@@ -71,16 +72,17 @@
 
 		panel.appendChild( content );
 		root.appendChild( panel );
-		if ( !activity ) root.appendChild( left );
+		if ( showNavigation ) root.appendChild( left );
 
 		body.insertBefore( root, body.firstChild );
 
 		var ui2 = { root: root, panel: panel, left: left, stack: stack, siblings: siblings, content: content };
 
 		ensureH1Dom( ui2 );
-		if ( !activity ) {
-			updateH1Actions( ui2 );
+		if ( !activity ) updateH1Actions( ui2 );
+		if ( showNavigation ) {
 			wkReadingBindLeftSheet( ui2 );
+			if ( activity ) ui2._wkLeftSetAvailable( false );
 		}
 		wkReadingBindSiblingSwipeMinerva( ui2 );
 		wkReadingBindTitleFade( ui2 );

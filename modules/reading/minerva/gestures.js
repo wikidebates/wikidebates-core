@@ -119,6 +119,10 @@
 			return false;
 		}
 
+		function hasTocSheet() {
+			return !!( ui.left && ui.left.isConnected && !ui.left.hidden && ui._wkLeftOpen );
+		}
+
 		function openTocSheet() {
 			try {
 				if ( ui && ui._wkLeftOpen ) ui._wkLeftOpen();
@@ -130,7 +134,7 @@
 
 		function tocDragEnsureOpen() {
 			if ( _wkTocDragOpen ) return true;
-			if ( !ui || !ui.left || !ui.root ) return false;
+			if ( !hasTocSheet() || !ui.root ) return false;
 
 			var left = ui.left;
 			var overlay = D.getElementById( UI_IDS.overlayId );
@@ -293,7 +297,7 @@
 			_wkTocDragMax = 0;
 
 			vStartAtTop = atTop();
-			vStartAtBottom = activity ? getScrollPosition() >= Math.max( 0, ui.content.scrollHeight - ui.content.clientHeight ) - 1 : atBottom();
+			vStartAtBottom = hasTocSheet() ? atBottom() : activity ? getScrollPosition() >= Math.max( 0, ui.content.scrollHeight - ui.content.clientHeight ) - 1 : atBottom();
 		}, { passive: true } );
 
 		ui.content.addEventListener( 'touchmove', function ( e ) {
@@ -403,9 +407,9 @@
 
 				if ( canBottom && dy < -12 && Math.abs( dx ) < 10 ) {
 					vLocked = true;
-					// Activities have no TOC sheet. At the exact bottom only,
-					// the upward edge gesture exits instead.
-					if ( activity ) {
+					// Hosted activities with a native sheet use the ordinary TOC
+					// gesture; only activities without a sheet exit at the bottom.
+					if ( activity && !hasTocSheet() ) {
 						vAction = 'activity-exit-up';
 						e.preventDefault();
 						e.stopPropagation();
@@ -478,6 +482,7 @@
 
 		ui.content.addEventListener( 'touchend', endGesture, { passive: true } );
 		ui.content.addEventListener( 'touchcancel', function () {
+			if ( _wkTocDragOpen ) tocDragCancel();
 			locked = false;
 			vLocked = false;
 			vAction = '';
