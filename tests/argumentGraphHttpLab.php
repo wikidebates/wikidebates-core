@@ -188,10 +188,12 @@ final class WDGraphHttpLab {
 			$this->process = null;
 		}
 		echo json_encode( [ 'reviewed_html_http' => $this->measurements ], JSON_THROW_ON_ERROR ) . "\n";
-		$log = $this->state . '/server.log';
-		if ( is_file( $log ) ) {
-			$lines = file( $log, FILE_IGNORE_NEW_LINES );
-			fwrite( STDERR, implode( "\n", array_slice( $lines, -40 ) ) . "\n" );
+		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log' ] as $name ) {
+			$log = $this->state . '/' . $name;
+			if ( is_file( $log ) ) {
+				$lines = file( $log, FILE_IGNORE_NEW_LINES );
+				fwrite( STDERR, $name . ":\n" . implode( "\n", array_slice( $lines, -40 ) ) . "\n" );
+			}
 		}
 	}
 }

@@ -37,6 +37,10 @@ function wdGraphHttpSettings( $settings ): void {
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 		'CacheEpoch' => '20200101000000', 'UseDatabaseMessages' => false, 'JobRunRate' => 0,
 		'ShowExceptionDetails' => true,
+		'DebugLogGroups' => [
+			'WikidebatesReading' => $state . '/reading-debug.log',
+			'exception' => $state . '/exception-debug.log',
+		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
@@ -51,6 +55,14 @@ function wdGraphHttpSettings( $settings ): void {
 					$result = 'badaccess-group0';
 					return false;
 				}
+			} ],
+			'OutputPageParserOutput' => [ static function ( $out, $po ) use ( $state ) {
+				$proof = $po->getExtensionData( 'wikidebates-graph-render-cache-v1' );
+				file_put_contents( $state . '/proof-debug.log', json_encode( [
+					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
+					'cacheable' => $po->isCacheable(), 'proof' => $proof,
+					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
+				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
 				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );

@@ -54,9 +54,15 @@ final class GraphHtmlCache {
 		if (!self::candidate($out)) { return; }
 		$state = self::$candidates[$out];
 		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
-		if (!$output->isCacheable() || $output->getCacheRevisionId() !== $state->identity['revision'] ||
-			!is_array($proof) || ($state->seen && $state->stamp !== $proof)) {
-			$state->blocked = true;
+		$reason = match (true) {
+			!$output->isCacheable() => 'parser-expiry',
+			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
+			!is_array($proof) => 'parser-proof-missing',
+			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
+			default => null,
+		};
+		if ($reason !== null) {
+			$state->blocked = $reason;
 			return;
 		}
 		$state->seen = true;
@@ -98,6 +104,13 @@ final class GraphHtmlCache {
 		}
 	}
 
+	private static function bypass($context, string $reason): bool {
+		// Diagnostics contain fixed policy identifiers, not titles, graph data,
+		// header values, exception messages or other visitor information.
+		self::diagnostic($context, 'BYPASS; reason=' . $reason);
+		return false;
+	}
+
 	/**
 	 * Called only by the two reviewed farm Article file-cache boundaries.
 	 * The ordinary read authorization and current-revision check have
@@ -120,31 +133,44 @@ final class GraphHtmlCache {
 			$skin = $context->getSkin()->getSkinName();
 			if (!$config->get('UseFileCache') || !$config->get('MinervaFileCacheDirectory') ||
 				!in_array($skin, ['vector', 'vector-2022', 'minerva'], true) ||
-				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled')) ||
-				$request->getMethod() !== 'GET' || $user->isRegistered() ||
-				$request->getSession()->isPersistent() || !empty($_SERVER['REMOTE_USER']) ||
-				!empty($_SERVER['PHP_AUTH_USER']) || $request->getHeader('Authorization') ||
-				$request->getHeader('Cookie') || $request->getHeader('Range') ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled'))) {
+				return self::bypass($context, 'configuration');
+			}
+			if ($request->getMethod() !== 'GET') {
+				return self::bypass($context, 'method');
+			}
+			if ($user->isRegistered() || $request->getSession()->isPersistent() ||
+				!empty($_SERVER['REMOTE_USER']) || !empty($_SERVER['PHP_AUTH_USER']) ||
+				$request->getHeader('Authorization')) {
+				return self::bypass($context, 'session');
+			}
+			if ($request->getHeader('Cookie') || $request->getHeader('Range') ||
 				$request->getHeader('X-Requested-With') ||
-				preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control')) ||
-				array_diff(array_keys($request->getValues()), ['title', 'curid', 'action']) ||
-				$request->getVal('action', 'view') !== 'view' ||
-				$context->getLanguage()->getCode() !== $config->get('LanguageCode') ||
-				!$title->canExist() || $title->isExternal() || !$title->exists() || $title->isRedirect() ||
+				preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'))) {
+				return self::bypass($context, 'request-headers');
+			}
+			if (array_diff(array_keys($request->getValues()), ['title', 'curid', 'action']) ||
+				$request->getVal('action', 'view') !== 'view') {
+				return self::bypass($context, 'query');
+			}
+			if ($context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
+				return self::bypass($context, 'language');
+			}
+			if (!$title->canExist() || $title->isExternal() || !$title->exists() || $title->isRedirect() ||
 				$article->getRedirectedFrom() || !$context->getTitle()->equals($title) ||
 				MediaWikiServices::getInstance()->getTalkPageNotificationManager()->userHasNewMessages($user)) {
-				return false;
+				return self::bypass($context, 'page');
 			}
 			// Keep every other extension's cache veto; never globally remove
 			// the legacy-file guard. No ordinary file IO in this callback.
 			$previous = self::$checking;
 			self::$checking = $article;
 			try {
-				if (!$ordinaryEligibility()) { return false; }
+				if (!$ordinaryEligibility()) { return self::bypass($context, 'extension-veto'); }
 			} finally { self::$checking = $previous; }
 
 			$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
-			if ($contract === null) { return false; }
+			if ($contract === null) { return self::bypass($context, 'contract'); }
 			$page = $article->getPage();
 			$identity = ['format' => self::FORMAT, 'pageid' => (int)$page->getId(),
 				'revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched(),
@@ -176,12 +202,12 @@ final class GraphHtmlCache {
 			}
 			if (!$snapshot['fresh']) {
 				$fill = $store->startFill($key);
-				if (!$fill) { return false; }
+				if (!$fill) { return self::bypass($context, 'busy'); }
 				// Do not consume a later generation with an earlier render.
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 			}
 			$state = (object)['identity' => $identity, 'seen' => false, 'stamp' => null,
-				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => false, 'partial' => false];
+				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -194,20 +220,42 @@ final class GraphHtmlCache {
 						$state->partial = true;
 						return $html;
 					}
-					if (($phase & PHP_OUTPUT_HANDLER_CLEAN) || $state->partial || $state->blocked ||
-						!$state->complete || !$state->seen || $state->expires <= time() ||
-						headers_sent() || http_response_code() !== 200 || $out->getRedirect() !== '' ||
-						!$out->couldBePublicCached()) {
+					$reason = match (true) {
+						(bool)($phase & PHP_OUTPUT_HANDLER_CLEAN) => 'buffer-cleaned',
+						$state->partial => 'buffer-partial',
+						$state->blocked !== null => $state->blocked,
+						!$state->complete => 'output-incomplete',
+						!$state->seen => 'parser-output-missing',
+						$state->expires <= time() => 'parser-expiry',
+						headers_sent() => 'headers-sent',
+						http_response_code() !== 200 => 'http-status',
+						$out->getRedirect() !== '' => 'redirect',
+						!$out->couldBePublicCached() => 'not-public',
+						default => null,
+					};
+					if ($reason !== null) {
+						self::bypass($context, $reason);
 						return $html;
 					}
-					$headers = ResponsePolicy::headersForReviewedStorage($html, headers_list(), $skin);
-					if ($headers === null || !GraphRenderCache::admits($state->stamp, $title,
+					$headers = ResponsePolicy::headersForReviewedStorage($html, headers_list(), $skin, $reason);
+					if ($headers === null) {
+						// Only bounded policy identifiers can leave the renderer.
+						$reason = in_array($reason, ['html', 'nonce', 'cache-control', 'vary',
+							'csp-nonce', 'transport', 'content-type', 'header-set-cookie'], true)
+							? $reason : 'response-header';
+						self::bypass($context, $reason);
+						return $html;
+					}
+					if (!GraphRenderCache::admits($state->stamp, $title,
 						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
+						self::bypass($context, 'graph-proof');
 						return $html;
 					}
 					if ($store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
 						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp))) {
 						self::diagnostic($context, 'MISS');
+					} else {
+						self::bypass($context, 'not-stored');
 					}
 				} catch (\Throwable $error) {
 					self::diagnostic($context, 'BYPASS; reason=storage-error');
@@ -222,12 +270,13 @@ final class GraphHtmlCache {
 			});
 			if (!$started) {
 				unset(self::$candidates[$out]);
-				return false;
+				return self::bypass($context, 'buffer-unavailable');
 			}
 			$fill = false; // ownership transferred to the final buffer
 		} catch (\Throwable $error) {
 			if (self::candidate($out)) { unset(self::$candidates[$out]); }
 			FragmentService::log($error);
+			self::bypass($context, 'storage-error');
 		} finally {
 			if (is_resource($fill)) { fclose($fill); }
 		}
