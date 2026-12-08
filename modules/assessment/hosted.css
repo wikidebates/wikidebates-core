@@ -12,10 +12,6 @@
 .wk-assessment-hosted .wk-assessment-review-link,
 .wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .wk-assessment-hosted .wk-assessment-choice { min-block-size: 44px; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary { padding-block: .35em; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary:focus-visible {
-    outline: 2px solid currentColor; outline-offset: 2px;
-}
 /* Preserve the native palette. The upstream light hover tokens can fall
    below 4.5:1; use the corresponding native active tokens for hover. */
 .wk-assessment-hosted .wk-assessment-choices {
@@ -65,12 +61,8 @@
     --wd-arg-icon-size: 19px;
     padding-inline-start: calc(19px + .5em);
 }
-.wk-assessment-hosted .wk-assessment-evaluation {
-    margin-block-start: 1.5em; padding-block-start: 1em;
-    border-block-start: 1px solid var(--border-color-subtle, #eaecf0);
-}
-.wk-assessment-hosted .wk-assessment-evaluation > .wk-assessment-evaluate { margin-block-start: 0; }
-.wk-assessment-hosted .wk-assessment-advice-disclosure > summary { cursor: pointer; }
+/* Original evaluation heading spacing; no added container gap or divider. */
+.wk-assessment-hosted .wk-assessment-evaluation > .wk-assessment-evaluate { margin-block-start: 1.5em; }
 .wk-assessment-hosted .wk-assessment-advice {
     display: flex; align-items: center; gap: .5em;
     box-sizing: border-box; margin-block: .75em 1em;

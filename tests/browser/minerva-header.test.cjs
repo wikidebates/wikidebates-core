@@ -1218,7 +1218,7 @@ test( 'hosted assessment CSS leaves native argument content styled by the reader
 
 // Synthetic browser checks; no opinion data, network content or site-specific CSS.
 for ( const skin of [ 'minerva', 'vector-2022' ] ) {
-	test( skin + ': assessment controls, narrow pie label and neutral progress stay readable in both themes', async ( t ) => {
+	test( skin + ': original advice and evaluation spacing, assessment controls, narrow pie label and neutral progress', async ( t ) => {
 		const { page, settle } = await fixture( t, skin );
 		const fs = require( 'node:fs' );
 		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js' ].map( name =>
@@ -1258,6 +1258,16 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		await settle();
 		const progress = page.locator( '.wk-assessment-progress' );
 		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
+		const evaluation = page.locator( '.wk-assessment-evaluation' );
+		const advice = evaluation.locator( ':scope > .wk-assessment-advice.boite-info' );
+		assert.equal( await advice.isVisible(), true );
+		assert.equal( await evaluation.locator( '.wk-assessment-advice-disclosure' ).count(), 0 );
+		const spacing = await evaluation.evaluate( e => {
+			const css = getComputedStyle( e ), title = getComputedStyle( e.querySelector( '.wk-assessment-evaluate' ) );
+			return { margin: css.marginBlockStart, padding: css.paddingBlockStart, border: css.borderBlockStartWidth,
+				titleMargin: parseFloat( title.marginBlockStart ) / parseFloat( title.fontSize ) };
+		} );
+		assert.deepEqual( spacing, { margin: '0px', padding: '0px', border: '0px', titleMargin: 1.5 } );
 		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
 		const before = await foundation.boundingBox();
 		assert.ok( before );
