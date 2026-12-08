@@ -183,12 +183,16 @@
 	function wkReplaceHtml( $target, html ) {
 		if ( !$target || !$target.length ) return;
 
-		var tmp = D.createElement( 'div' );
-		tmp.innerHTML = html;
-
-		var frag = D.createDocumentFragment();
-		while ( tmp.firstChild ) frag.appendChild( tmp.firstChild );
-
+		// Keep the historical string API. Callers that already parsed and
+		// validated the HTML can pass its fragment without serializing it.
+		var frag = html;
+		if ( typeof html === 'string' ) {
+			var tmp = D.createElement( 'div' );
+			tmp.innerHTML = html;
+			frag = D.createDocumentFragment();
+			while ( tmp.firstChild ) frag.appendChild( tmp.firstChild );
+		}
+		if ( !frag || frag.nodeType !== 11 ) throw new Error( 'wkReplaceHtml:invalid-fragment' );
 		$target[ 0 ].replaceWith( frag );
 	}
 

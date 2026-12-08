@@ -15,11 +15,10 @@
 			if ( !el || !el.querySelector || !el.querySelector( '.logo-aide' ) ) return;
 		} catch ( e ) { return; }
 
-		mw.loader.using( 'ext.wikidebates.features.smwTooltips' ).then( function () {
-			try {
-				if ( typeof WK.wkReinitSMWTooltips === 'function' ) WK.wkReinitSMWTooltips( el );
-			} catch ( e2 ) {}
-		} );
+		// The tooltip module subscribes to the same content dispatcher.
+		// Its own initial scan covers late loading; do not reinitialize it
+		// again from each form notification.
+		WK.wkLoadOnce( 'ext.wikidebates.features.smwTooltips', true );
 	}
 
 	function init() {
@@ -1266,16 +1265,11 @@ function wkInitEditSummaries() {
 		/*	Init FormEdit (module séparé) */
 		try { wkInitEditSummaries(); } catch ( e2 ) {}
 
-		/*	SMW tooltips : lazy (si présent sur le formulaire) */
-		try { ensureSmwTooltips( D ); } catch ( e3 ) {}
-
-		/*	autogrow initial + contenus dynamiques */
+		/* Initial titlebar fix and coalesced dynamic-content updates. */
 		wkHideTitlebarOnAutoEval();
-
-		mw.hook( 'wikipage.content' ).add( function ( $content ) {
+		WK.wkBindContentScan( function ( root ) {
 			wkHideTitlebarOnAutoEval();
-			var root = ( $content && $content[ 0 ] ) ? $content[ 0 ] : D;
-			try { ensureSmwTooltips( root ); } catch ( e6 ) {}
+			ensureSmwTooltips( root );
 		} );
 	}
 

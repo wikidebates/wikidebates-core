@@ -14,8 +14,6 @@
 
 		$D.on( 'click.wkLatest', '.latest-changes-button.mw-ui-button', function () {
 			// The title and trigger share a CSS class. Only the clicked trigger is used.
-			WK.wkWarmI18nCaches();
-
 			var ds = this.dataset || null;
 			var page = ds && ds.page ? ds.page : jQuery( this ).data( 'page' );
 			if ( !page ) return;

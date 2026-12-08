@@ -971,6 +971,7 @@ test( 'dynamically inserted collapsible roots keep hidden links out of the real 
 		document.body.appendChild( after );
 		mw.hook( 'wikipage.content' ).fire( jQuery( section ) );
 	} );
+	await page.locator( '#dynamic-content[inert]' ).waitFor( { state: 'attached' } );
 	assert.equal( await page.locator( '#dynamic-content' ).getAttribute( 'inert' ), '' );
 	await page.focus( '#dynamic-toggle' );
 	await page.keyboard.press( 'Tab' );

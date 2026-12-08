@@ -722,3 +722,39 @@ test('native assessment reads skip detached and superseded requests before dispa
     assert.deepEqual(ready,['Current']);
     assert.equal(current.hasAttribute('aria-busy'),false);
 });
+
+
+test('assessment launcher subscribes to the common content dispatcher without loading runtime',async t=>{
+    const article='<div id="bodyContent"><main id="mw-content-text"><div class="mw-parser-output">'+
+        '<h2 class="wk-icon-selfeval">Testez-vous</h2><div class="boite-info navigation-not-searchable noprint">'+
+        '<div class="wk-btn wk-auto-id"><a href="/wiki/Legacy_(ID)"><span class="wk-btn__label">Start</span></a></div>'+
+        '</div><div id="Argument_map" class="wk-arg-map--top"></div></div></main></div>';
+    const env=await environment(article+'<aside><h2 class="wk-icon-selfeval">Unrelated</h2></aside>',{
+        wgWikidebatesDebateAssessment:true,wgAction:'view',wgRevisionId:9,wgCurRevisionId:9,wgArticleId:8,wgTitle:'Fixture debate',wgArticlePath:'/wiki/$1'
+    });
+    t.after(env.close);
+    const {window,loads}=env,D=window.document;
+    window.mw.message=key=>({text:()=>key});
+    window.mw.util.wikiScript=()=>'/w/index.php';
+    const calls=[];
+    window.mw.loader.using=names=>{calls.push(names);return env.$.Deferred().resolve().promise();};
+    const observed=[];
+    window.Wikidebates.wkBindContentScan(root=>observed.push(root));
+    await waitFor(()=>observed.length===1);
+    new Function('require','mw','document',fs.readFileSync(path.join(dir,'init.js'),'utf8'))(
+        name=>load(name.replace('./','')),window.mw,D);
+    await waitFor(()=>D.querySelector('.wk-assessment-start'));
+    const button=D.querySelector('.wk-assessment-start');
+    assert.equal(button.textContent,'➜Start');
+    assert.equal(D.querySelector('.wk-auto-id'),null);
+    assert.deepEqual(observed,[D],'Registering launcher does not rescan existing subscribers');
+    const root=D.getElementById('mw-content-text');
+    window.mw.hook('wikipage.content').fire(env.$(root.firstElementChild));
+    window.mw.hook('wikipage.content').fire(env.$(root));
+    await waitFor(()=>observed.length===2);
+    assert.equal(observed[1],root);
+    assert.equal(D.querySelector('.wk-assessment-start'),button);
+    assert.equal(D.querySelectorAll('.wk-assessment-start').length,1);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(loads,[]);
+});

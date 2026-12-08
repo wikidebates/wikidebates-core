@@ -28,13 +28,7 @@
 			replaceLink();
 		}, 4000 );
 
-		if ( typeof WK.wkLoadI18n === 'function' ) {
-			try {
-				$.when( WK.wkLoadI18n() ).always( function () {
-					replaceLink();
-				} );
-			} catch ( e ) {}
-		}
+		// ResourceLoader has already installed the messages and wiki names.
 	}
 
 	function wkMoveButtonsNS0_Minerva() {

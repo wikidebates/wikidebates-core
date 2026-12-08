@@ -4,6 +4,20 @@
 	var W = window;
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	if ( WK.wkExpandWikitext ) return;
+	var pendingTransport = null;
+
+	function ensureTransport() {
+		if ( typeof WK.wkParseWikitext === 'function' ) return Promise.resolve();
+		if ( !pendingTransport ) {
+			pendingTransport = WK.wkLoadModules( 'ext.wikidebates.common.wikitextParse' ).then( function () {
+				pendingTransport = null;
+			}, function ( error ) {
+				pendingTransport = null;
+				throw error;
+			} );
+		}
+		return pendingTransport;
+	}
 
 	/**
 	 * Shared UI for two on-demand wikitext expansions. Keep the trigger available
@@ -30,21 +44,34 @@
 		$status.attr( 'role', 'status' ).text( msg( 'wk-expand-loading', 'Loading...' ) );
 
 		return Promise.resolve().then( function () {
-			if ( typeof WK.wkParseWikitext !== 'function' ) {
-				return WK.wkLoadModules( 'ext.wikidebates.common.wikitextParse' );
-			}
+			if ( !$button[ 0 ].isConnected ) return;
+			if ( !$wrapper[ 0 ].isConnected ) throw new Error( 'wkExpand:missing-target' );
+			return ensureTransport();
 		} ).then( function () {
-			if ( !$button[ 0 ].isConnected || !$wrapper[ 0 ].isConnected ) return null;
+			if ( !$button[ 0 ].isConnected ) return null;
+			if ( !$wrapper[ 0 ].isConnected ) throw new Error( 'wkExpand:missing-target' );
 			return WK.wkParseWikitext( wikitext, bucket, { retry: true } );
 		} ).then( function ( html ) {
 			if ( html === null ) return;
 			if ( !$button[ 0 ].isConnected ) return;
 			if ( !$wrapper[ 0 ].isConnected ) throw new Error( 'wkExpand:missing-target' );
-			if ( expectedClass && !new W.DOMParser().parseFromString( html, 'text/html' ).getElementsByClassName( expectedClass ).length ) {
+			// Parse once in an inert template. Validate the response itself,
+			// before moving its original nodes into the live document.
+			var doc = $wrapper[ 0 ].ownerDocument;
+			var template = doc.createElement( 'template' );
+			template.innerHTML = html;
+			if ( expectedClass && !template.content.querySelector( '.' + expectedClass ) ) {
 				throw new Error( 'wkExpand:invalid-content' );
 			}
-			WK.wkReplaceHtml( $wrapper, '<div class="' + wrapperClass + '"><div class="' +
-				dropClass + ' show"></div>' + html + '</div>' );
+			var wrapper = doc.createElement( 'div' );
+			wrapper.className = wrapperClass;
+			var drop = doc.createElement( 'div' );
+			drop.className = dropClass + ' show';
+			wrapper.appendChild( drop );
+			wrapper.appendChild( template.content );
+			var fragment = doc.createDocumentFragment();
+			fragment.appendChild( wrapper );
+			WK.wkReplaceHtml( $wrapper, fragment );
 			$button.hide();
 			$status.remove();
 		} ).catch( function () {
