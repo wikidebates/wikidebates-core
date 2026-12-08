@@ -1,0 +1,126 @@
+{
+	"name": "Coordinated PageForms net summary browser contract",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"resources/edit-summary-rules.json",
+				"src/EditSummaryRules.php",
+				"modules/features/editForm.js",
+				"src/Hooks.php",
+				"extension.json",
+				"i18n/**",
+				"tests/argumentHttp/**",
+				".github/workflows/net-summary-browser.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"concurrency": {
+		"group": "${{ github.workflow }}-${{ github.event.pull_request.number }}",
+		"cancel-in-progress": true
+	},
+	"jobs": {
+		"net-summary": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 18,
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"language": [
+						"fr",
+						"en"
+					]
+				}
+			},
+			"steps": [
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring,intl,xml,pdo_sqlite,sqlite3,curl,gd,zip",
+						"coverage": "none",
+						"tools": "composer:v2"
+					}
+				},
+				{
+					"uses": "actions/setup-node@v7.1.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					}
+				},
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.12",
+						"path": ".summary-lab/mediawiki",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v5",
+					"name": "Exact candidate PageForms fork",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-farm",
+						"ref": "795af728ba61a1dbd6988d4781c21a8bcafd13dd",
+						"path": ".summary-lab/farm",
+						"sparse-checkout": "extensions/PageFormsWikidebates",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v5",
+					"name": "Actual pinned Wikidebates Vector",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-vector",
+						"ref": "b3abe7e8786656bfb1b90ee2040465fbc7912996",
+						"path": ".summary-lab/mediawiki/skins/Vector",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v5",
+					"name": "Upstream Minerva (private Wikidebates fork unavailable in public CI)",
+					"with": {
+						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
+						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"path": ".summary-lab/mediawiki/skins/MinervaNeue",
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "6ad6fec0e68c585bd0a5b047bd3ab404160ea090",
+						"path": ".summary-lab/mediawiki/extensions/MobileFrontend",
+						"persist-credentials": false
+					}
+				},
+				{
+					"name": "Install disposable dependencies",
+					"run": "test \"$(git -C .summary-lab/farm rev-parse HEAD)\" = '795af728ba61a1dbd6988d4781c21a8bcafd13dd'\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+				},
+				{
+					"name": "Test rule mapping and real bilingual FormEdit publication",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.summary-lab/mediawiki",
+						"WD_NET_SUMMARY_BROWSER": "1",
+						"WD_SUMMARY_LANGUAGE": "${{ matrix.language }}"
+					},
+					"run": "php tests/editSummaryRules.php\nphp -l tests/argumentHttp/netSummaryFixtures.php\nnode --check tests/argumentHttp/netSummaryBrowser.cjs\nphp tests/argumentHttp/run.php \"$WD_SUMMARY_LANGUAGE\""
+				}
+			]
+		}
+	}
+}

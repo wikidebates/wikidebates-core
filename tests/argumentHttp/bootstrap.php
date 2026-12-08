@@ -51,6 +51,7 @@ function wdArgumentHttpSettings( $settings ): void {
 			'error' => $root . '/exceptions.log',
 		],
 		'WikidebatesReadingFragments' => $semantic,
+		'WikidebatesNetEditSummaries' => getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1',
 		'WikidebatesReadingCacheDirectory' => $root . '/reading-cache',
 		'WikidebatesCachePreparationDirectory' => false,
 	] );
