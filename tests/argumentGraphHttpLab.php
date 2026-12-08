@@ -6,6 +6,7 @@ use MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility;
 final class WDGraphHttpLab {
 	private string $state;
 	private string $origin;
+	private string $language;
 	private $process;
 	private array $measurements = [];
 
@@ -28,6 +29,7 @@ final class WDGraphHttpLab {
 		$address = stream_socket_get_name( $probe, false );
 		fclose( $probe );
 		$this->origin = 'http://' . $address;
+		$this->language = $language;
 		$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
@@ -74,14 +76,14 @@ final class WDGraphHttpLab {
 
 	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
 		$ua = $skin === 'minerva'
-			? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
+			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
-		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query ),
+		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query, '', '&', PHP_QUERY_RFC3986 ),
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
-				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', ...$extra ],
+				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', 'Accept-Language: ' . $this->language, ...$extra ],
 			] ] ) );
 		$ms = ( hrtime( true ) - $start ) / 1e6;
 		$headers = [];
@@ -206,6 +208,63 @@ final class WDGraphHttpLab {
 				$this->transport( $response );
 			}
 		} finally { $this->setFlag( $flag, false ); }
+	}
+
+	/** Exercise local prewarm admission against an actual web-written snapshot. */
+	public function assertLocal( string $title, bool $expected ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$path = $this->state . '/local-probe.json';
+			if ( is_file( $path ) ) { unlink( $path ); }
+			$this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
+			check( is_file( $path ), 'Test-only local admission probe executed' );
+			same( $expected, json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR ),
+				'Local prewarm admission for ' . $skin . ' / ' . $title );
+		}
+	}
+
+	public function assertReading( string $title, string $status, ?string $source, string $mode = 'prepare' ): array {
+		$path = $this->state . '/reading-probe.json';
+		if ( is_file( $path ) ) { unlink( $path ); }
+		$this->request( $title, 'minerva', [ 'X-WD-Test-Reading-Probe: ' . $mode ] );
+		check( is_file( $path ), 'Test-only reading probe executed' );
+		$data = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
+		same( [ 'status' => $status, 'source' => $source ], $data['preparation'], 'Reading preparation outcome' );
+		check( !isset( $data['result']['_graph_html'] ) && !isset( $data['result']['_graph_cache'] ),
+			'Internal proof must not leave the reading service' );
+		if ( $source !== null ) {
+			check( str_contains( $data['result']['html'] ?? '', 'WD graph readable summary' ),
+				'Derived fragment retains the argument summary' );
+		}
+		return $data['result'];
+	}
+
+	/** Corrupt only the disposable fragment file; never the full HTML source. */
+	public function corruptReading( string $title, string $kind ): void {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' );
+		same( 1, count( $paths ), 'One private reviewed fragment fixture' );
+		$path = $paths[0];
+		$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+		check( isset( $entry['metadata']['_graph_html'] ) &&
+			$entry['metadata']['_graph_html']['stamp']['reason'] === 'page-view',
+			'Derived fragment retains actual page-view provenance' );
+		if ( $kind === 'body' ) {
+			$entry['body'] .= 'INVALID_DERIVED_FRAGMENT';
+		} elseif ( $kind === 'reason' ) {
+			$entry['metadata']['_graph_html']['stamp']['reason'] =
+				\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::API_REASON;
+		} elseif ( $kind === 'expiry' ) {
+			$entry['metadata']['_graph_html']['expires'] = time() - 1;
+		} else {
+			throw new InvalidArgumentException( 'Unknown corruption fixture' );
+		}
+		file_put_contents( $path, gzencode( json_encode( $entry, JSON_THROW_ON_ERROR ) ) );
+	}
+
+	public function warmMinervaFirst( string $title, array $required ): void {
+		$this->warmSkin( $title, 'minerva', $required, [] );
+		$this->assertReading( $title, 'created', 'minerva-file' );
+		$this->warmSkin( $title, 'vector', $required, [] );
 	}
 
 	public function assertCookieBypass( string $title ): void {

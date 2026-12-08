@@ -68,13 +68,43 @@ async function armPhase( locator, kind, sectionLocator = null ) {
 	}
 }
 
+const MAX_READING_DIAGNOSTIC_BYTES = 4 * 1024 * 1024;
+const READING_SOURCES = new Set( [ 'fragment-cache', 'parser', 'vector-file', 'minerva-file' ] );
+
+function readingSourceFromBody( body ) {
+	if ( !Buffer.isBuffer( body ) || body.length > MAX_READING_DIAGNOSTIC_BYTES ) return null;
+	try {
+		const data = JSON.parse( body.toString( 'utf8' ) )?.wikidebatesreading;
+		return typeof data?.html === 'string' && READING_SOURCES.has( data.source ) ? data.source : null;
+	} catch ( _ ) {
+		return null;
+	}
+}
+
+async function observeReadingSource( request, row ) {
+	if ( !row.finished || row.failed || row.redirected || row.status !== 200 ) return null;
+	try {
+		const response = await request.response();
+		if ( !response || !/^application\/json(?:\s*;|$)/i.test( response.headers()['content-type'] || '' ) ) return null;
+		const size = ( await request.sizes() ).responseBodySize;
+		if ( !Number.isFinite( size ) || size < 0 || size > MAX_READING_DIAGNOSTIC_BYTES ) return null;
+		// Retrieve only the already completed response, after timing is frozen.
+		// No extra HTTP request; neither response nor its HTML is retained.
+		return readingSourceFromBody( await response.body() );
+	} catch ( _ ) {
+		return null;
+	}
+}
+
 function observeReadingRequests( page, classify ) {
 	const rows = new Map();
 	let truncated = false;
 	page.on( 'request', request => {
 		if ( classify( request ) !== 'reading' ) return;
 		if ( rows.size >= 32 ) { truncated = true; return; }
-		rows.set( request, { status: null, failed: false, finished: false } );
+		const method = request.method();
+		rows.set( request, { status: null, failed: false, finished: false,
+			method: [ 'GET', 'POST' ].includes( method ) ? method : null } );
 	} );
 	page.on( 'response', response => {
 		const row = rows.get( response.request() );
@@ -93,12 +123,14 @@ function observeReadingRequests( page, classify ) {
 			origin: performance.timeOrigin, now: performance.now(),
 			phases: window.__wdInteractionPhases || {}
 		} ) );
+		const observed = Array.from( rows, ( [ request, row ] ) => ( {
+			request,
+			row: readingTiming( row, request.timing(), clock, clock.phases.argument,
+				!!( request.redirectedFrom() || request.redirectedTo() ) )
+		} ) );
 		const reading = [];
-		const click = clock.phases.argument;
-		for ( const [ request, row ] of rows ) {
-			const timing = request.timing();
-			reading.push( readingTiming( row, timing, clock, click,
-				!!( request.redirectedFrom() || request.redirectedTo() ) ) );
+		for ( const { request, row } of observed ) {
+			reading.push( { ...row, source: await observeReadingSource( request, row ) } );
 		}
 		return {
 			truncated, phases: clock.phases, reading,
@@ -127,4 +159,4 @@ function readingTiming( row, timing, clock, click, redirected ) {
 	return { ...row, redirected, window, start, requestStart, responseStart, responseEnd };
 }
 
-module.exports = { armPhase, observeReadingRequests, readingTiming };
+module.exports = { armPhase, observeReadingRequests, readingTiming, readingSourceFromBody };

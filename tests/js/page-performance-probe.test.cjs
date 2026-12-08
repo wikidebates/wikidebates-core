@@ -217,7 +217,20 @@ test( 'store diagnosis distinguishes memory membership from persisted reusable m
 	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
 } );
 
-const { readingTiming } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+const { readingTiming, readingSourceFromBody } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+
+test( 'reading provenance is limited to known response sources and bounded valid JSON', () => {
+	const body = source => Buffer.from( JSON.stringify( {
+		wikidebatesreading: { source, html: 'private fixture html', title: 'private fixture title' }
+	} ) );
+	for ( const source of [ 'fragment-cache', 'parser', 'vector-file', 'minerva-file' ] ) {
+		assert.equal( readingSourceFromBody( body( source ) ), source );
+	}
+	assert.equal( readingSourceFromBody( body( 'private source' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.from( '{' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.from( '{"wikidebatesreading":{"source":"parser"}}' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.alloc( 4 * 1024 * 1024 + 1 ) ), null );
+} );
 test( 'interaction network timeline uses browser time origin, preserves incomplete and post-ready observations', () => {
 	const clock = { origin: 1700000000000, now: 1000 };
 	const click = { eventStart: 100, readyFrame: 250 };

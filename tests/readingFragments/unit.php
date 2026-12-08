@@ -104,6 +104,60 @@ try {
 		'Unlimited pruning retains old fragments');
 	check($unlimited->read('Old', 'common', ['revision' => 3])['entry'] === null,
 		'Unlimited fragments still obey page identity');
+	$reader = '<div class="mw-parser-output"><h2><span id="Summary">Résumé</span></h2>' .
+		'<p>Débat public</p><h2><span id="Parent_debates">Débats parents</span></h2></div>';
+	$fullPage = '<html><body><aside><h2 id="Summary">Navigation</h2></aside>' .
+		'<div id="mw-content-text">' . $reader . '</div></body></html>';
+	$extracted = FragmentExtractor::fromReviewedPage($fullPage);
+	check($extracted !== '' && $extracted === FragmentExtractor::canonical($reader) &&
+		!str_contains($extracted, 'Navigation'), 'Reviewed extraction is confined to the article parser region');
+	check(FragmentExtractor::fromReviewedPage(str_replace($reader, $reader . $reader, $fullPage)) === '',
+		'Ambiguous parser region is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p id="Summary">Débat public</p>', $fullPage)) === '', 'Duplicate section marker is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p class="lazy-image-placeholder">Débat public</p>', $fullPage)) === '', 'Lossy mobile transform is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p nonce="secret">Débat public</p>', $fullPage)) === '', 'Nonce-bearing page is rejected');
+	$derived = $unlimited->read('Derived', 'common', $identity);
+	$deadline = time() + 300;
+	check($unlimited->publish('Derived', 'common', $identity, $derived['generation'],
+		'DERIVED', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Derived fragment is stored under the source deadline');
+	$entry = $unlimited->read('Derived', 'common', $identity)['entry'];
+	check($entry['expires'] === $deadline, 'Derived deadline is not extended by unlimited TTL');
+	$derivedPath = $dir . '/' . hash('sha256', 'unlimited-reading') . '/' .
+		substr(hash('sha256', 'Derived'), 0, 2) . '/' . hash('sha256', 'Derived') . '/' .
+		hash('sha256', 'common') . '.cache';
+	$entry['expires'] = time() - 1;
+	file_put_contents($derivedPath, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+	check($unlimited->read('Derived', 'common', $identity)['entry'] === null,
+		'Expired derived fragment misses even with unlimited configured TTL');
+	clearstatcache(true, $derivedPath);
+	check($unlimited->prune() === 0 && is_file($derivedPath),
+		'Unlimited legacy maintenance does not scan without opt-in');
+	check($unlimited->prune(true) === 1 && !is_file($derivedPath) && is_file($oldPath),
+		'Reviewed cleanup removes expired derived data without pruning legacy fragments');
+	$live = $unlimited->read('LiveDerived', 'common', $identity);
+	check($unlimited->publish('LiveDerived', 'common', $identity, $live['generation'],
+		'LIVE', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Fresh derived fragment can publish with an unlimited TTL');
+	check($unlimited->prune(true) === 0 &&
+		$unlimited->read('LiveDerived', 'common', $identity)['entry']['body'] === 'LIVE',
+		'Reviewed cleanup preserves fresh derived data');
+	$limitedDerived = new Store($dir, 'limited-derived', 3600, 4096);
+	$shot = $limitedDerived->read('A', 'common', $identity);
+	check($limitedDerived->publish('A', 'common', $identity, $shot['generation'],
+		'LIMITED', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Derived fragment has its own deadline even with a finite longer TTL');
+	$limitedPath = glob($dir . '/' . hash('sha256', 'limited-derived') . '/*/*/*.cache')[0];
+	$limitedEntry = json_decode(gzdecode(file_get_contents($limitedPath)), true, 512, JSON_THROW_ON_ERROR);
+	$limitedEntry['expires'] = time() - 1;
+	file_put_contents($limitedPath, gzencode(json_encode($limitedEntry, JSON_THROW_ON_ERROR)));
+	touch($limitedPath, time() - 1);
+	check($limitedDerived->prune() === 1 && !is_file($limitedPath),
+		'Normal finite-TTL cleanup honors a shorter derived source deadline');
+	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
 		'Direct page invalidation still removes unlimited fragments');

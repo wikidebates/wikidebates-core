@@ -193,3 +193,87 @@ script de remplissage.
 Le fichier publié peut être ancien, mais ne doit pas devenir accessible après suppression, masquage d'une révision ou retrait des permissions. Les mécanismes existants d'invalidation et les contrôles `AnonymousCacheSafety` doivent être conservés. Aucun rendu ne doit réutiliser les fichiers HTML anonymes pour un utilisateur connecté.
 
 Les anciennes procédures de suivi des dépendances SMW et de réparation des purges sémantiques sont historiques, non requises pour la politique ci-dessus et ne doivent pas être réactivées dans ce chantier.
+
+
+## Préchauffage après le retrait de SMW
+
+En mode SQL certifié, les consommateurs bornés de la file directe et du
+balayage quotidien ouvrent une fenêtre de travail sur la génération
+courante, auprès de la base primaire en autocommit. Ils vérifient que le
+certificat dispose d'au moins quinze secondes de validité avant une page,
+puis contrôlent la même génération avant et après chaque phase et avant
+l'acquittement. Un renouvellement de certificat pour la même génération
+n'interrompt pas le travail. La vérification est un contrôle de
+planification, pas une autorisation de réutiliser un résultat : chaque
+cache continue à appliquer intégralement ses propres preuves et permissions.
+
+`stop_reason: graph-deferred` est une interruption temporaire normale :
+le cron ne consomme ni la demande concernée ni le curseur historique, et
+ne la transforme pas en échec propre à la page. Les phases déjà réalisées
+ne sont pas détruites. Une exécution ultérieure reprend le travail dans
+une fenêtre propre. Même les pages indépendantes du graphe sont reportées
+par ce garde de *préchauffage* conservateur ; leur consultation ordinaire
+et leurs HIT publics restent inchangés.
+
+Le backfill parallèle historique n'est pas activable dans ce mode tant
+qu'il ne sait pas gérer les interruptions de génération et les coûts
+mesurés. Ses commandes de diagnostic et d'arrêt restent utilisables.
+Pour la première réactivation, privilégier les lots directs bornés
+(`prepareDailyCaches --queue-only`), sans relancer un balayage massif.
+La génération peut changer après une édition ou un renouvellement de
+projections ; les fichiers ne sont pas déclarés valides pour cette
+raison. Aucun cron de production n'est installé par ce changement.
+
+
+Les résultats Vector `HTTP_HIT` correspondent à un vrai GET ayant obtenu
+un HIT certifié ; contrairement à l'ancien `REUSED` local, ces résultats
+déclenchent la temporisation inter-pages. Les tests de fenêtre comprennent
+également une vraie base MariaDB FR/EN (certificat absent, expiration
+imminente, renouvellement à génération constante, édition, réparation et
+nouvelle certification). Le test de la file simule la coordination, et
+ne constitue pas une mesure de charge de production.
+
+Le préchauffage Vector consulte d'abord la variante locale exacte du GET
+canonique (origine, URI, habillage, langue et en-têtes). Le résultat
+`LOCAL_HIT` ne provoque aucune requête HTTP ; une absence ou une preuve
+non admise retombe sur le GET ordinaire. Le contrôle réutilise le format,
+l'identité, l'intégrité et le prédicat SQL de GraphHtmlCache, sans jamais
+émettre du HTML ni autoriser une requête publique. La permission courante
+de la page et de chaque nœud du témoin reste obligatoire. La variante
+Minerva pourra employer la même méthode après livraison coordonnée.
+
+Le préchauffage Lecture réutilise le contenu de la région de parseur du
+fichier HTML certifié, en essayant d'abord Vector puis les variantes Minerva
+Android/iPhone. Il n'effectue ni GET supplémentaire ni nouvelle analyse.
+Un fragment dérivé conserve séparément le témoin original `page-view`,
+le SHA-256 de la source, le SHA-256 du fragment et l'expiration de la
+source ; aucun témoin API n'est fabriqué. La réutilisation revalide le
+témoin SQL et les permissions, et refuse le fragment après expiration ou
+désactivation du cache HTML certifié. Les fragments API existants gardent
+leur provenance et leur politique de durée. Une absence de HTML admissible
+(`deferred-reviewed-html`) laisse la demande dans la file et empêche le
+balayage Lecture autonome d'avancer sur cette page. Le rendu API à froid
+reste disponible pour les consultations ordinaires.
+
+### Entretien du stockage et arrêt de la fenêtre
+
+La fenêtre historique reconnaît `graph-deferred` comme une pause normale :
+elle journalise le résultat puis termine sans relancer en boucle ni modifier
+le curseur. Le verrou, les limites de charge et la vérification des anciens
+checkpoints parallèles restent en place. Ne pas déclarer artificiellement
+un ancien backfill terminé pour contourner cette vérification.
+
+Avec un TTL Lecture illimité, le nettoyage ordinaire reste un no-op. Pour
+inspecter les fragments dérivés et supprimer ceux dont le délai réel est
+écoulé, utiliser explicitement :
+
+~~~sh
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=fr --reviewed
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=en --reviewed
+~~~
+
+Cette inspection parcourt le stockage privé ; ne pas l'ajouter à un cron
+fréquent sans mesurer son coût. Elle conserve les fragments anciens et API
+sans date limite, les verrous et les fichiers encore valides. Avec un TTL
+positif, le nettoyage normal respecte également le délai plus court des
+fragments dérivés. Aucun changement de configuration n'est effectué.

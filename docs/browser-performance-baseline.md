@@ -190,7 +190,15 @@ not necessarily JavaScript execution.
 
 Native reading requests are identified by their actual API action, including
 POSTs. Only numerical timing offsets and status flags are retained; no request
-URL, body, title, response body or identifier is reported. The Playwright
+URL, body, title, response body or identifier is reported. In the opt-in
+diagnostic only, freeze all timing and completion flags before inspecting the
+already completed same-origin JSON response, with 4 MiB encoded and decoded
+size checks. Retain only the request method (GET/POST) and the existing,
+allowlisted reading source (fragment-cache, parser, vector-file, minerva-file);
+unknown, redirected, oversized, malformed or incomplete responses yield null.
+No extra request, production instrumentation or response HTML is retained.
+A fragment-cache source is not proof of an HTTP cache hit, and a parser source
+does not by itself quantify CPU, SQL or a specific failed admission guard. The Playwright
 epoch-based request start is converted to the browser's performance time origin.
 Unknown/redirected/incomplete timing is not treated as a successful critical
 path. Requests before the click, during the click-to-ready window and after

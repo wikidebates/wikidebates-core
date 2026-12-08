@@ -103,7 +103,7 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 			counts.js++;
 			reply( 'application/javascript', 'document.querySelector(".section-heading").addEventListener("click",()=>document.querySelector("section").removeAttribute("hidden"));' +
 				'document.querySelector(".argument-title a[href=\'#open\']").addEventListener("click",async e=>{e.preventDefault();const el=document.querySelector("#wk-reading-content");el.hidden=false;el.setAttribute("aria-busy","true");' +
-				'el.textContent=await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesreading"})})).text();el.removeAttribute("aria-busy");});' +
+				'el.textContent=(await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesreading"})})).json()).wikidebatesreading.html;el.removeAttribute("aria-busy");});' +
 				'document.querySelector(".more-content-button").addEventListener("click",async e=>{const el=e.currentTarget;const html=await (await fetch("/w/api.php",{method:"POST",body:new URLSearchParams({action:"wikidebatesrecentdebates"})})).text();' +
 				'el.parentElement.querySelector(".more-content-wrapper").innerHTML=html;el.style.display="none";});', 'public, max-age=600' );
 		} else if ( url.pathname === '/w/api.php' && req.method === 'POST' ) {
@@ -115,7 +115,9 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 					reply( 'text/html', '<div class="wk-recent-debates-extra">More debates</div>' );
 				} else {
 					counts.reading++;
-					reply( 'text/plain', 'Rendered argument' );
+					reply( 'application/json; charset=utf-8', JSON.stringify( {
+						wikidebatesreading: { html: 'Private fixture text', title: 'Private fixture title', source: 'fragment-cache' }
+					} ) );
 				}
 			} );
 		} else {
@@ -146,6 +148,9 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 		}
 		assert.equal( report.reading.length, 1 );
 		assert.equal( report.reading[0].status, 200 );
+		assert.equal( report.reading[0].method, 'POST' );
+		assert.equal( report.reading[0].source, 'fragment-cache' );
+		assert.doesNotMatch( JSON.stringify( report ), /Private fixture/ );
 		assert.equal( report.reading[0].finished, true );
 		assert.equal( report.reading[0].window, 'click-to-ready' );
 		assert.ok( Number.isFinite( report.reading[0].responseEnd ) );

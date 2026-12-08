@@ -132,7 +132,7 @@ final class GraphValidationContext {
 		unset( $settings['CacheEpoch'] );
 		$parts['settings_sha256'] = self::digest( $settings );
 		if ( $components === null && $coreManifest === null ) {
-			return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v1', $parts ] );
+			return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v3-no-manifest', $parts ] );
 		}
 		if ( $components === null || $coreManifest === null ||
 			( $parts['components_sha256'] ?? null ) !== self::digest( $components ) ||
@@ -145,7 +145,7 @@ final class GraphValidationContext {
 		}
 		$components['Wikidebates'][1] = $staticManifest;
 		$parts['components_sha256'] = self::digest( $components );
-		return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v2', $parts ] );
+		return self::digest( [ 'wikidebates-graph-maintenance-compatibility-v3', $parts ] );
 	}
 
 	/** Read-only observation of selected settings, registrations and on-disk files. */
@@ -190,8 +190,13 @@ final class GraphValidationContext {
 		$names = $hooks->getHookNames();
 		sort( $names, SORT_STRING );
 		$handlers = [];
+		$unavailableHooks = 0;
 		foreach ( $names as $name ) {
-			$handlers[$name] = $hooks->getHandlerDescriptions( $name );
+			$descriptions = $hooks->getHandlerDescriptions( $name );
+			$handlers[$name] = GraphHookFingerprint::stableForHook( $hooks, $name, $descriptions );
+			if ( $handlers[$name] === null ) {
+				$unavailableHooks++;
+			}
 		}
 
 		// Hash the actual Wikidebates graph, parser and supporting PHP
@@ -219,13 +224,14 @@ final class GraphValidationContext {
 		ksort( $files, SORT_STRING );
 		$language = $services->getContentLanguage()->getCode();
 		$native = AutoParentLink::supportedConfig( $language );
-		$complete = !$missingSettings && !$unavailableManifests && !$unavailableFiles &&
+		$complete = !$missingSettings && !$unavailableManifests && !$unavailableFiles && !$unavailableHooks &&
 			isset( $files['src/ArgumentGraph/GraphValidationContext.php'], $files['debatephp/src/ArgumentMapProjection.php'] ) &&
 			isset( $components['Wikidebates'] ) && $native !== null && self::dataOnly( $native );
 		$parts = [
 			'settings_sha256' => self::digest( $settings ),
 			'components_sha256' => self::digest( $components ),
-			'hook_descriptions_sha256' => self::digest( $handlers ),
+			'hook_descriptions_sha256' => !$unavailableHooks ?
+				self::digest( [ GraphHookFingerprint::PROFILE, $handlers ] ) : null,
 			'wikidebates_source_sha256' => self::digest( $files ),
 			'versions_sha256' => self::digest( [ MW_VERSION, PHP_VERSION, $language, ArgumentMapProjection::DATA_KEY ] ),
 			'native_config_sha256' => $native !== null && self::dataOnly( $native ) ? self::digest( $native ) : null,
@@ -239,6 +245,8 @@ final class GraphValidationContext {
 			'unavailable_manifests' => $unavailableManifests, 'unavailable_files' => $unavailableFiles,
 			'settings_observed' => count( $settings ), 'components_observed' => count( $components ),
 			'hooks_observed' => count( $handlers ), 'php_files_observed' => count( $files ),
+			'hook_fingerprint_profile' => GraphHookFingerprint::PROFILE,
+			'unavailable_hook_descriptions' => $unavailableHooks,
 			'parts' => $parts, 'contract_certified' => false,
 		];
 	}

@@ -203,6 +203,11 @@ class PrepareParallelCaches extends Maintenance {
 		if (!$this->hasOption('execute')) {
 			$this->fatalError('Preparation is opt-in; use --execute, --status or --stop.');
 		}
+		if (\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled()) {
+			// The parallel historical backfill has no generation-aware
+			// throttling. Status and stop remain available for old journals.
+			$this->fatalError('Reviewed graph: use bounded prepareDailyCaches --queue-only; parallel backfill is not yet supported.');
+		}
 		if (!$config->get('WikidebatesReadingFragments') ||
 			!$config->get('WikidebatesReadingPrewarm') ||
 			!$config->get('MinervaFileCacheEnabled') ||

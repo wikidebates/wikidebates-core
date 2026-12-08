@@ -68,7 +68,8 @@ class PrepareVectorViewCache extends Maintenance {
 	 * The reviewed HTML format is owned by the web renderer. Maintenance
 	 * must not manufacture a ParserOutput witness or write a legacy file.
 	 */
-	private function prepareReviewed(int $id, Title $title, string $skin, string $identity): bool {
+	private function prepareReviewed(int $id, Title $title, string $skin, string $identity,
+		int $revision, string $touched): bool {
 		$config = $this->getServiceContainer()->getMainConfig();
 		if ($this->hasOption('force-view') || $this->hasOption('existing-only')) {
 			$this->report($id, 'RETRY_REVIEWED_LEGACY_OPTIONS');
@@ -88,6 +89,11 @@ class PrepareVectorViewCache extends Maintenance {
 		}
 		if ($this->hasOption('dry-run')) {
 			$this->report($id, 'WOULD_REQUEST_REVIEWED_HTTP');
+			return true;
+		}
+		if (GraphHtmlCache::prewarmLocalHit($title, $id, $revision, $touched, $skin, $url,
+			VectorCacheEligibility::REVIEWED_DESKTOP_UA) && AnonymousCacheSafety::fingerprint($id) === $identity) {
+			$this->report($id, 'LOCAL_HIT', ['mode' => 'reviewed-local']);
 			return true;
 		}
 		try {
@@ -185,9 +191,10 @@ class PrepareVectorViewCache extends Maintenance {
 		}
 
 		// Old repair options concern only legacy files; the reviewed domain
-		// is entered before any native file access, and uses the real HTTP path.
+		// is entered before any legacy file access, and uses exact reviewed local admission or HTTP.
 		if (GraphReadReview::enabled()) {
-			return $this->prepareReviewed($id, $title, $skinName, $publicIdentity);
+			return $this->prepareReviewed($id, $title, $skinName, $publicIdentity,
+				(int)$row->page_latest, (string)$row->page_touched);
 		}
 
 		$context = new RequestContext();
