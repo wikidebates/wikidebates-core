@@ -125,8 +125,15 @@ final class GraphNavigationCache {
 	 * Marked values remain rejected if the pilot is disabled or narrowed.
 	 */
 	public static function onRejectParserCacheValue( $output, $page, $options ): ?bool {
-		if ( GraphReadReview::enabled() ) {
-			return false;
+		$renderStamp = $output->getExtensionData( GraphRenderCache::DATA_KEY );
+		if ( GraphReadReview::enabled() || $renderStamp !== null ) {
+			// Deliberately keep API, LinksUpdate, old revisions, projection
+			// and maintenance renders separate from page-view ParserCache.
+			if ( $options->getRenderReason() !== 'page-view' || !$output->isCacheable() ) {
+				return false;
+			}
+			return GraphRenderCache::admits( $renderStamp, $page->getTitle(), (int)$page->getId(),
+				(int)$output->getCacheRevisionId(), (string)$page->getTouched(), 'page-view' ) ? null : false;
 		}
 		$stamp = $output->getExtensionData( self::DATA_KEY );
 		$title = $page->getTitle();

@@ -22,7 +22,7 @@ use Wikimedia\Rdbms\DBError;
  * never the experimental campaign's checkpoint hash.
  */
 final class GraphNavigationPilot {
-	private const CURRENT_API_REASON = 'wikidebates-current-api-parse';
+	private const CURRENT_API_REASON = GraphRenderCache::API_REASON;
 
 	/**
 	 * ApiParse has already validated its parameter mix and authorized
@@ -60,8 +60,15 @@ final class GraphNavigationPilot {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		if ( GraphReadReview::enabled() ) {
 			$contract = GraphReadReview::configuredContract( $language );
-			return $contract === null ? null : self::readCurrent( $parser, $frame, RequestContext::getMain(),
+			$navigation = $contract === null ? null : self::readCurrent( $parser, $frame, RequestContext::getMain(),
 				$title, $language, $contract, true );
+			// A refused graph call can never become a neutral cache entry.
+			// Private projection expiry must remain independent of readers.
+			if ( $navigation === null && $parser->getOptions()->getRenderReason() !== 'wikidebates-argument-map' ) {
+				$frame->setVolatile();
+				GraphRenderCache::block( $parser );
+			}
+			return $navigation;
 		}
 		$review = $config->get( GraphNavigationReview::CONFIG );
 		if ( $review === false ) {
@@ -154,7 +161,12 @@ final class GraphNavigationPilot {
 		// output with LinksUpdate or other request types until that broader
 		// cache/SMW coexistence contract has been reviewed.
 		GraphNavigationCache::record( $output, $result['cache_stamp'] );
-		$output->updateCacheExpiry( 0 );
+		if ( $reviewed && GraphRenderCache::enabled() ) {
+			GraphRenderCache::record( $parser, $contract, $result['repair_epoch'],
+				$result['cache_stamp']['valid_until'], $result['cache_witness'] );
+		} else {
+			$output->updateCacheExpiry( 0 );
+		}
 		$frame->setVolatile();
 		return $result['navigation'];
 	}
