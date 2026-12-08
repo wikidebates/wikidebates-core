@@ -608,5 +608,6 @@
 	"wikidebates-search-previous": "Previous results",
 	"wikidebates-search-more": "Further results",
 	"wikidebates-search-all-cloud-tags": "All cloud keywords",
-	"wikidebates-help-tooltip": "Help"
+	"wikidebates-help-tooltip": "Help",
+	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable."
 }

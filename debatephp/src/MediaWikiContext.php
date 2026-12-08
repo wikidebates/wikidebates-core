@@ -39,7 +39,10 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			GraphNavigationPilot::read( $this->parser, $this->caller, $title, $language ) : null;
 	}
 	public function reviewedNavigationRequired(): bool {
-		if (!GraphReadReview::enabled()) { return false; }
+		// The cold projection is never public HTML. Its expiry is needed
+		// to certify observations independently of the current read seal.
+		if (!GraphReadReview::enabled() ||
+			$this->parser->getOptions()->getRenderReason() === 'wikidebates-argument-map') { return false; }
 		$this->parser->getOutput()->updateCacheExpiry(0);
 		$this->caller->setVolatile();
 		return true;

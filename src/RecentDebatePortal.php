@@ -145,6 +145,11 @@ final class RecentDebatePortal {
 			}
 			$ids = isset( $params['ids'] ) ? self::expansionIds( $mode, $params['ids'] ) : null;
 			$reviewed = $mode !== 'created' && GraphReadReview::enabled();
+			if ( $reviewed && $parser->getOptions()->getRenderReason() === 'wikidebates-argument-map' ) {
+				// A private projection must not depend on the graph it is
+				// repairing. This opaque HTML is not a public empty ranking.
+				return self::output( '<!-- Private graph projection: recent portal omitted -->' );
+			}
 			if ( $reviewed ) {
 				$parser->getOutput()->updateCacheExpiry( 0 );
 				$frame->setVolatile();
