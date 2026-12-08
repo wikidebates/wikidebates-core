@@ -75,8 +75,6 @@
 				e.stopPropagation();
 			} );
 		} catch ( e4 ) {}
-
-		/*	autoId est une dépendance de ce module : son IIFE s'exécute à l'import */
 	}
 
 	WK.latestChangesCall = latestChangesCall;

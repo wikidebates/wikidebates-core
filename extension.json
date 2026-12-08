@@ -245,15 +245,6 @@
 				"ext.wikidebates.common.wikitextParse"
 			]
 		},
-		"ext.wikidebates.features.autoId": {
-			"scripts": [
-				"features/autoId.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core"
-			]
-		},
 		"ext.wikidebates.reading.core": {
 			"scripts": [
 				"reading/actions.js",
@@ -678,7 +669,6 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.features.autoId",
 				"ext.wikidebates.common.expand"
 			]
 		},

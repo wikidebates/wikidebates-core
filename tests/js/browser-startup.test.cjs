@@ -157,3 +157,18 @@ for ( const skin of [ 'vector-2022', 'minerva' ] ) {
 		assert.equal( menu.querySelectorAll( 'a[href$="/languages"]' ).length, 1 );
 	} );
 }
+
+
+test( 'retired assessment auto-ID script is absent from every ResourceLoader dependency', () => {
+	const fs = require( 'node:fs' );
+	const path = require( 'node:path' );
+	const root = path.resolve( __dirname, '../..' );
+	const modules = JSON.parse( fs.readFileSync( path.join( root, 'extension.json' ), 'utf8' ) ).ResourceModules;
+	const retired = 'ext.wikidebates.features.autoId';
+	assert.equal( modules[ retired ], undefined );
+	assert.equal( fs.existsSync( path.join( root, 'modules/features/autoId.js' ) ), false );
+	for ( const module of Object.values( modules ) ) {
+		assert.ok( !( module.dependencies || [] ).includes( retired ) );
+		assert.ok( !( module.scripts || [] ).includes( 'features/autoId.js' ) );
+	}
+} );

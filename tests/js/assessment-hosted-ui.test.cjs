@@ -49,7 +49,7 @@ for(const skin of ['vector-2022','minerva']){
     test(skin+': hosted debate uses native panel, buttons, edits and resumes private state',async t=>{
         const markup='<div id="bodyContent"><main id="root"><div class="mw-parser-output"><h2 class="wk-icon-selfeval">Testez-vous</h2>'+
             '<div class="boite-info navigation-not-searchable noprint"><p>Original message</p>'+
-            (skin==='minerva'?'<div class="wk-assessment-start-placeholder"><span class="wk-btn__label">Start</span></div>':'<div class="wk-btn wk-auto-id"><a href="/wiki/Legacy"><span class="wk-btn__label">Start</span></a></div>')+'</div>'+
+            (skin==='minerva'?'<div class="wk-assessment-start-placeholder" title="Start the self-assessment"><span class="wk-btn__label">Start</span></div>':'<div class="wk-btn wk-auto-id" title="Start the self-assessment"><a href="/wiki/Legacy"><span class="wk-btn__label">Start</span></a></div>')+'</div>'+
             '<div id="Argument_map" class="wk-arg-map--top"></div>'+
             '<ul class="argument-list is-pro"><li id="Pro_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_A">Fixture A</a></div></li></ul>'+
             '<ul class="argument-list is-con"><li id="Con_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_B">Fixture B</a></div></li></ul></div></main></div>';
@@ -90,6 +90,7 @@ for(const skin of ['vector-2022','minerva']){
         const root=D.getElementById('root'),block=launch.attach(root,data,m,window.mw);
         const opener=block.querySelector('button');
         assert.ok(opener);assert.ok(opener.classList.contains('cdx-button'));assert.equal(opener.getAttribute('aria-label'),'Start');assert.equal(requests.length,0);
+        assert.equal(opener.title,'Start the self-assessment','Native and cached placeholders preserve the static HTML tooltip');
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         assert.equal(block.textContent.trim(),'Original message➜Start');
         assert.equal(runtime.requests.length,0);
@@ -272,7 +273,7 @@ for(const skin of ['vector-2022','minerva']){
             D.getElementById('wk-reading-navbtn').click();
             D.querySelector('#wk-reading-stack button.is-root').click();
         }
-        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');
+        assert.equal(panel(),null);assert.equal(D.activeElement,opener);assert.equal(opener.querySelector('.wk-btn__label').textContent,'Resume');assert.equal(opener.getAttribute('aria-label'),'Resume');assert.equal(opener.title,'Resume');
         assert.equal(block.querySelector('.wk-assessment-duration'),null);
         await open();
         assert.equal(heading().textContent,'Fixture A');
@@ -322,6 +323,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(panel(),null);
         assert.equal(opener.querySelector('.wk-btn__label').textContent,player.results);
         assert.equal(opener.getAttribute('aria-label'),player.results);
+        assert.equal(opener.title,player.results,'The title describes opening the existing results');
         await waitFor(()=>!window.Wikidebates.WK_READING.state._wkHistorySkipNextPop);
         opener.click();
         await waitFor(()=>panel()&&heading().textContent===player.summary);
@@ -406,6 +408,7 @@ for(const skin of ['vector-2022','minerva']){
         window.Wikidebates.wkCloseReadingMode();
         assert.equal(panel(),null);
         assert.equal(opener.getAttribute('aria-label'),m.resume,'The launcher returns to Resume after clearing the summary');
+        assert.equal(opener.title,m.resume);
         assert.equal(runtime.evaluations(),1,'One runtime per session despite reopening');
         assert.equal(runtime.requests.length,1,'No ResourceLoader request on reopening the assessment');
     });
@@ -746,6 +749,7 @@ test('assessment launcher subscribes to the common content dispatcher without lo
     await waitFor(()=>D.querySelector('.wk-assessment-start'));
     const button=D.querySelector('.wk-assessment-start');
     assert.equal(button.textContent,'➜Start');
+    assert.equal(button.title,'wk-assessment-debate-start','A cached placeholder without a title uses the existing translated launcher message');
     assert.equal(D.querySelector('.wk-auto-id'),null);
     assert.deepEqual(observed,[D],'Registering launcher does not rescan existing subscribers');
     const root=D.getElementById('mw-content-text');
