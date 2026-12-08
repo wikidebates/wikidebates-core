@@ -15,6 +15,7 @@ async function reader( t, fragments = true ) {
 	t.after( env.close );
 	const { window, $ } = env;
 	const requests = [];
+	const displayed = [];
 	window.mw.Api = function () {
 		this.get = ( params ) => {
 			const result = $.Deferred();
@@ -31,6 +32,7 @@ async function reader( t, fragments = true ) {
 	window.document.body.appendChild( panel );
 	WK.wkReadingSetAdapter( {
 		ensureUi: () => ( { content, panel } ),
+		onFragmentReady: ( ui, seq ) => displayed.push( { seq, text: ui.content.textContent } ),
 		prependH1: ( ui, chain ) => {
 			const h1 = window.document.createElement( 'h1' );
 			h1.textContent = chain.at( -1 ).title;
@@ -42,7 +44,7 @@ async function reader( t, fragments = true ) {
 	const reply = ( text ) => requests.at( -1 ).result.resolve( fragments ?
 		{ wikidebatesreading: { html: text, title: requests.at( -1 ).params.page } } :
 		{ parse: { text: text ? '<h2 id="Summary">Summary</h2>' + text + '<h2 id="Parent_debates">Parents</h2>' : '<p>No extract</p>' } } );
-	return { ...env, WK, content, panel, requests, open, reply };
+	return { ...env, WK, content, panel, requests, displayed, open, reply };
 }
 
 for ( const fragments of [ false, true ] ) {
@@ -153,4 +155,27 @@ test( 'targeted response removal neither clears another page nor cancels shared 
 	assert.equal( requests.length, 2 );
 	requests.at( -1 ).result.resolve( { wikidebatesreading: { html: 'B' } } );
 	await pending;
+} );
+
+test( 'fragment-ready adapter runs only after a successful current read, not on errors or close', async ( t ) => {
+	const { open, reply, requests, displayed, content, WK } = await reader( t );
+	open( 'First' );
+	assert.deepEqual( displayed, [] );
+	requests.at( -1 ).result.reject( 'http' );
+	await waitFor( () => content.querySelector( '.wk-reading-error' ) );
+	await tick();
+	assert.deepEqual( displayed, [] );
+	open( 'Second' );
+	const old = requests.at( -1 );
+	open( 'Third' );
+	old.result.resolve( { wikidebatesreading: { html: '<p>Obsolete</p>' } } );
+	reply( '<p>Current fragment</p>' );
+	await waitFor( () => displayed.length === 1 );
+	assert.match( displayed[ 0 ].text, /Current fragment/ );
+	assert.equal( displayed[ 0 ].seq, WK.WK_READING.state._wkOpenSeq );
+	open( 'Closed' );
+	WK.wkCloseReadingMode( { fromPop: true } );
+	reply( '<p>Closed fragment</p>' );
+	await tick(); await tick();
+	assert.equal( displayed.length, 1 );
 } );

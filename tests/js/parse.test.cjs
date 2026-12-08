@@ -15,6 +15,35 @@ async function parseEnvironment( t, config = {} ) {
 }
 const params = ( page, extra = {} ) => ( { action: 'parse', page, prop: 'text', useskin: 'vector', uselang: 'fr', ...extra } );
 
+// Keep the normal Deferred/frame timers real, but advance only the new
+// optional-neighbor timer deterministically in the integration fixtures.
+function controlNeighborPrefetch( t, window, gets ) {
+	Object.defineProperty( window.document, 'visibilityState', { configurable: true, value: 'visible' } );
+	const set = window.setTimeout.bind( window );
+	const clear = window.clearTimeout.bind( window );
+	const timers = new Map();
+	let id = 0;
+	window.setTimeout = ( callback, delay, ...args ) => {
+		if ( delay !== 750 ) return set( callback, delay, ...args );
+		timers.set( --id, () => callback( ...args ) );
+		return id;
+	};
+	window.clearTimeout = ( timer ) => timer < 0 ? timers.delete( timer ) : clear( timer );
+	t.after( () => {
+		window.setTimeout = set;
+		window.clearTimeout = clear;
+	} );
+	return async () => {
+		for ( let attempt = 0; attempt < 80 && !timers.size; attempt++ ) await tick();
+		assert.equal( timers.size, 1, 'a successful read schedules exactly one quiet-interval timer' );
+		assert.equal( gets.length, 1, 'the foreground fragment alone was requested before the timer' );
+		assert.equal( window.document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ), false );
+		const callbacks = Array.from( timers.values() );
+		timers.clear();
+		callbacks.forEach( callback => callback() );
+	};
+}
+
 test( 'prefetch and foreground share one request and the cached response', async ( t ) => {
 	const { WK, gets } = await parseEnvironment( t );
 	const prefetch = WK.wkParsePage( params( 'Argument' ) );
@@ -50,11 +79,12 @@ test( 'prepared fragments open directly and reuse one request for foreground and
 test( 'mobile siblings and previews consume the same prepared-fragment response', async ( t ) => {
 	const { WK, gets, run, window } = await parseEnvironment( t, { skin: 'minerva', wgWikidebatesReadingFragments: true } );
 	run( 'modules/reading/core.js' ); run( 'modules/reading/ui.minerva.js' );
+	const advanceNeighbors = controlNeighborPrefetch( t, window, gets );
 	const chain = ( page ) => [ { page: '', title: 'Debate' }, { page, title: page, type: 'pour' } ];
 	WK.WK_READING.state.siblingsByDepth[ 1 ] = [ { page: 'A', title: 'A' }, { page: 'B', title: 'B' } ];
 	WK.wkOpenReadingModeFromPageTitle( 'A', chain( 'A' ), { history: false } );
 	gets[ 0 ].request.resolve( { wikidebatesreading: { html: '<h2 id="Summary">Résumé</h2><p>A</p>' } } );
-	await tick(); await tick(); await tick();
+	await advanceNeighbors();
 	assert.equal( gets.length, 2 );
 	assert.equal( gets[ 1 ].params.action, 'wikidebatesreading' );
 	const next = '<h2 id="Summary">Résumé</h2><p>B et sa référence</p>';
@@ -192,12 +222,12 @@ test( 'mobile navigation joins an actual sibling prefetch without patching the A
 	run( 'modules/reading/core.js' );
 	run( 'modules/reading/ui.minerva.js' );
 	const apiGet = WK.wkGetApi().get;
+	const advanceNeighbors = controlNeighborPrefetch( t, window, gets );
 	const chain = ( page ) => [ { page: '', title: 'Debate' }, { page, title: page, type: 'pour' } ];
 	WK.WK_READING.state.siblingsByDepth[ 1 ] = [ { page: 'A', title: 'A' }, { page: 'B', title: 'B' } ];
 	WK.wkOpenReadingModeFromPageTitle( 'A', chain( 'A' ), { history: false } );
 	gets[ 0 ].request.resolve( { parse: { text: '<h2 id="Summary">Summary</h2><p>A</p><h2 id="Parent_debates">Parents</h2>' } } );
-	await tick();
-	await tick();
+	await advanceNeighbors();
 	assert.equal( gets.length, 2, 'the mobile UI prefetched its next sibling' );
 	assert.equal( gets[ 1 ].params.page, 'B' );
 	WK.wkOpenReadingModeFromPageTitle( 'B', chain( 'B' ), { history: false } );
