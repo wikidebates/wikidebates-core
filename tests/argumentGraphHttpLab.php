@@ -229,14 +229,36 @@ final class WDGraphHttpLab {
 		check( is_file( $path ), 'Test-only reading probe executed' );
 		$data = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
 		same( [ 'status' => $status, 'source' => $source ], $data['preparation'], 'Reading preparation outcome' );
-		check( !isset( $data['result']['_graph_html'], $data['result']['_graph_cache'] ) &&
-			!isset( $data['result']['_graph_html'] ) && !isset( $data['result']['_graph_cache'] ),
+		check( !isset( $data['result']['_graph_html'] ) && !isset( $data['result']['_graph_cache'] ),
 			'Internal proof must not leave the reading service' );
 		if ( $source !== null ) {
 			check( str_contains( $data['result']['html'] ?? '', 'WD graph readable summary' ),
 				'Derived fragment retains the argument summary' );
 		}
 		return $data['result'];
+	}
+
+	/** Corrupt only the disposable fragment file; never the full HTML source. */
+	public function corruptReading( string $title, string $kind ): void {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' );
+		same( 1, count( $paths ), 'One private reviewed fragment fixture' );
+		$path = $paths[0];
+		$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+		check( isset( $entry['metadata']['_graph_html'] ) &&
+			$entry['metadata']['_graph_html']['stamp']['reason'] === 'page-view',
+			'Derived fragment retains actual page-view provenance' );
+		if ( $kind === 'body' ) {
+			$entry['body'] .= 'INVALID_DERIVED_FRAGMENT';
+		} elseif ( $kind === 'reason' ) {
+			$entry['metadata']['_graph_html']['stamp']['reason'] =
+				\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::API_REASON;
+		} elseif ( $kind === 'expiry' ) {
+			$entry['metadata']['_graph_html']['expires'] = time() - 1;
+		} else {
+			throw new InvalidArgumentException( 'Unknown corruption fixture' );
+		}
+		file_put_contents( $path, gzencode( json_encode( $entry, JSON_THROW_ON_ERROR ) ) );
 	}
 
 	public function warmMinervaFirst( string $title, array $required ): void {

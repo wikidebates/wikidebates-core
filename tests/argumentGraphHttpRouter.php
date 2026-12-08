@@ -63,7 +63,12 @@ function wdGraphHttpSettings( $settings ): void {
 					$services = \MediaWiki\MediaWikiServices::getInstance();
 					$context->setUser( $services->getUserFactory()->newAnonymous() );
 					$context->setLanguage( $services->getContentLanguage() );
-					$context->setRequest( new \MediaWiki\Request\FauxRequest( [ 'action' => 'wikidebatesreading' ] ) );
+					$context->setRequest( new class( [ 'action' => 'wikidebatesreading' ] ) extends \MediaWiki\Request\FauxRequest {
+						public function getProtocol() {
+							return parse_url( \MediaWiki\MediaWikiServices::getInstance()->getMainConfig()->get( 'Server' ),
+								PHP_URL_SCHEME ) ?: 'http';
+						}
+					} );
 					$preparation = [];
 					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
 					try {

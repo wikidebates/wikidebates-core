@@ -104,6 +104,21 @@ try {
 		'Unlimited pruning retains old fragments');
 	check($unlimited->read('Old', 'common', ['revision' => 3])['entry'] === null,
 		'Unlimited fragments still obey page identity');
+	$reader = '<div class="mw-parser-output"><h2><span id="Summary">Résumé</span></h2>' .
+		'<p>Débat public</p><h2><span id="Parent_debates">Débats parents</span></h2></div>';
+	$fullPage = '<html><body><aside><h2 id="Summary">Navigation</h2></aside>' .
+		'<div id="mw-content-text">' . $reader . '</div></body></html>';
+	$extracted = FragmentExtractor::fromReviewedPage($fullPage);
+	check($extracted !== '' && $extracted === FragmentExtractor::canonical($reader) &&
+		!str_contains($extracted, 'Navigation'), 'Reviewed extraction is confined to the article parser region');
+	check(FragmentExtractor::fromReviewedPage(str_replace($reader, $reader . $reader, $fullPage)) === '',
+		'Ambiguous parser region is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p id="Summary">Débat public</p>', $fullPage)) === '', 'Duplicate section marker is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p class="lazy-image-placeholder">Débat public</p>', $fullPage)) === '', 'Lossy mobile transform is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p nonce="secret">Débat public</p>', $fullPage)) === '', 'Nonce-bearing page is rejected');
 	$derived = $unlimited->read('Derived', 'common', $identity);
 	$deadline = time() + 300;
 	check($unlimited->publish('Derived', 'common', $identity, $derived['generation'],

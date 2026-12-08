@@ -449,6 +449,11 @@ try {
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
+		foreach ( [ 'body', 'reason', 'expiry' ] as $corruption ) {
+			$httpLab->corruptReading( $b, $corruption );
+			$repaired = $httpLab->assertReading( $b, 'created', 'vector-file' );
+			same( $preparedReading['html'], $repaired['html'], 'Invalid derived proof is rebuilt from the valid HTML' );
+		}
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
@@ -460,8 +465,10 @@ try {
 		$httpLab->assertHit( $b );
 		$httpLab->assertHit( $portalName );
 		$httpLab->setFlag( 'disable-html', true );
-		try { $httpLab->assertBypass( $b ); }
-		finally { $httpLab->setFlag( 'disable-html', false ); }
+		try {
+			$httpLab->assertBypass( $b );
+			$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
+		} finally { $httpLab->setFlag( 'disable-html', false ); }
 		$httpLab->setFlag( 'rotate-domain', true );
 		$httpLab->warmMinervaFirst( $b, [ $alpha, $beta ] );
 		$httpLab->warmGroup( [
