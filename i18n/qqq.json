@@ -641,6 +641,5 @@
 	"wk-summary-net-interlanguage-modify": "Automatic edit summary for interlanguage modify. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wikidebates-wikipedia-preview-unavailable": "API error returned when the public Wikipedia extract service is temporarily unavailable.",
 	"wikidebates-wikipedia-preview-name": "Name of Wikipedia in the language of the linked article; link label in the hover preview.",
-	"wikidebates-wikipedia-preview-source": "Attribution below a Wikipedia hover extract. $1 is a generated HTML link to the requested Wikipedia article, with the localized Wikipedia name. Keep the placeholder.",
-	"wikidebates-wikipedia-preview-license": "Accessible name and tooltip of the compact license link beside a Wikipedia extract. Identifies the license and that the extract has been abridged and formatted. Keep CC BY-SA 4.0."
+	"wikidebates-wikipedia-preview-source": "Attribution below a Wikipedia hover extract. $1 is a generated HTML link to the requested Wikipedia article, with the localized Wikipedia name. Keep the placeholder."
 }
