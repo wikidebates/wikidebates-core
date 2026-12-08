@@ -24,14 +24,7 @@ final class ApiWikipediaPreview extends ApiBase {
 				if ( $this->getUser()->pingLimiter( 'wikidebateswikipediapreview' ) ) {
 					$this->dieWithError( 'apierror-ratelimited', 'ratelimited' );
 				}
-				return $services->getHttpRequestFactory()->get(
-					$url, [
-						'timeout' => 4,
-						'connectTimeout' => 2,
-						'followRedirects' => false,
-						'userAgent' => 'Wikidebates/1.0 (https://fr.wikidebates.org/; https://github.com/wikidebates/wikidebates-core)'
-					], __METHOD__
-				);
+				return WikipediaPreviewHttp::fetch( $services->getHttpRequestFactory(), $url );
 			} );
 		if ( isset( $preview['unavailable'] ) ) {
 			$this->dieWithError( 'wikidebates-wikipedia-preview-unavailable', 'unavailable' );
