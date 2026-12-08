@@ -73,7 +73,8 @@
 			try {
 				var key = WKReadingParseCache.key( params );
 
-				if ( WKReadingParseCache.get( key ) ) return;
+				if ( ( typeof WK.wkReadingCachedFragment === 'function' && WK.wkReadingCachedFragment( key ) ) ||
+					WKReadingParseCache.get( key ) ) return;
 				WK.wkParsePage( params, { prefetch: true } ).fail( function () {
 					// Speculative failures/cancellations are silent; a click can retry.
 				} );

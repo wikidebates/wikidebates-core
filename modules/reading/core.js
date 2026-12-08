@@ -8,7 +8,12 @@
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 
+	// One page-lifetime store of displayed fragments for both reading modes.
+	// Records contain one HTML string and, for native responses, validated
+	// provenance. Weak keys bind loaded activity records to their request key
+	// until successful insertion, without retaining prefetched HTML separately.
 	var wkArgEmbedCache = new Map();
+	var wkReadingActivityFragmentKeys = new WeakMap();
 	var wkReadingCacheMeasurement = null;
 	var wkReadingReturnFocus = null;
 	var wkReadingActivity = null;
@@ -614,9 +619,12 @@
 		return wkExtractBetweenHeadingIds( html, 'Summary', 'Parent_debates' );
 	}
 
-	function wkReadingLoadFragment( params, cacheKey ) {
-		var cached = wkArgEmbedCache.has( cacheKey );
-		var measurement = wkReadingCacheMeasurement;
+	function wkReadingLoadFragment( params, cacheKey, options ) {
+		var requireNative = !!( options && options.requireNative );
+		var prefetch = !!( options && options.prefetch );
+		var entry = wkArgEmbedCache.get( cacheKey );
+		var cached = !!entry && ( !requireNative || typeof entry.title === 'string' );
+		var measurement = prefetch ? null : wkReadingCacheMeasurement;
 		var started, source;
 		if ( measurement ) {
 			started = W.performance.now();
@@ -626,20 +634,30 @@
 			measurement.seen.add( cacheKey );
 		}
 
-		var load = cached ? Promise.resolve( wkArgEmbedCache.get( cacheKey ) || '' ) :
-			WK.wkParsePage( params ).then( function ( data ) {
-				return wkReadingFragmentFromData( data );
+		// Both modes use the same local fragment, response LRU and in-flight
+		// request. There is no per-mode lifetime or revalidation timer.
+		var load = cached ? Promise.resolve( entry ) : new Promise( function ( resolve, reject ) {
+			WK.wkParsePage( params, { prefetch: prefetch } ).done( resolve ).fail( reject );
+		} ).then( function ( data ) {
+			var error = wkReadingNativeResponseError( data );
+			if ( requireNative && error ) throw new Error( error );
+			var html = wkReadingFragmentFromData( data );
+			// Ordinary reading still supports older API/parser responses. They
+			// must not bypass the hosted activity's native-response checks.
+			return Object.freeze( error ? { html: html } : {
+				html: html, title: data.reading.title, pageid: data.reading.pageid, revid: data.reading.revid
 			} );
+		} );
 
 		if ( !measurement ) return load;
-		return load.then( function ( fragment ) {
+		return load.then( function ( entry ) {
 			var duration = W.performance.now() - started;
 			var sample = measurement.sources[ source ];
 			sample.count++;
 			sample.totalMs += duration;
 			sample.maxMs = Math.max( sample.maxMs, duration );
-			if ( !fragment ) measurement.empty++;
-			return fragment;
+			if ( !entry.html ) measurement.empty++;
+			return entry;
 		}, function ( error ) {
 			measurement.failures++;
 			throw error;
@@ -698,8 +716,18 @@
 	// Only native, server-rendered reading fragments may be passed here; never
 	// participant responses or arbitrary imported HTML. Keep the same renderer.
 	function wkReadingRenderActivityFragment( target, fragment, requireSummary ) {
-		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ||
-			typeof fragment !== 'string' || !fragment.trim() ) return false;
+		if ( !wkReadingActivity || !target || !wkReadingActivity.root.contains( target ) ) return false;
+		// Existing generic hosted callers may supply a string. Only a record
+		// returned by the native loader can populate the shared fragment cache.
+		var entry = fragment && typeof fragment === 'object' ? fragment : null;
+		var cacheKey;
+		if ( entry ) {
+			cacheKey = wkReadingActivityFragmentKeys.get( entry );
+			if ( cacheKey === undefined ) return false;
+			fragment = entry.html;
+			requireSummary = true;
+		}
+		if ( typeof fragment !== 'string' || !fragment.trim() ) return false;
 		if ( requireSummary === true ) {
 			// Parse and validate in an inert template, then adopt those same nodes.
 			// Never insert an invalid fragment or parse the source a second time.
@@ -715,7 +743,22 @@
 		wkReadingSetFragmentHtml( target, fragment );
 		if ( fullTitle ) target.insertBefore( fullTitle, target.firstChild );
 		wkReadingActivityLinks( target );
+		if ( entry ) wkArgEmbedCache.set( cacheKey, entry );
 		return true;
+	}
+
+	// Validate the native response once on entry, independently of the
+	// assessment's choices. Never compare editorial versions or scores.
+	function wkReadingNativeResponseError( data ) {
+		var meta = data && data.reading;
+		if ( meta && meta.source === 'deferred-no-html' ) return 'cache-miss';
+		if ( !meta ) return 'cache-api-unavailable';
+		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
+			typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
+			typeof meta.title !== 'string' || !meta.title.trim() ||
+			!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
+			!Number.isSafeInteger( meta.revid ) || meta.revid < 1 ) return 'invalid-reading-response';
+		return null;
 	}
 
 	function wkReadingLoadActivityFragment( argPage, retry, prefetch ) {
@@ -729,40 +772,33 @@
 		}
 		var params = wkReadingBuildParseRequestParams( argPage );
 		var cacheKey = WK.wkPageParseCache.key( params );
-		if ( retry ) WK.wkPageParseCache.remove( cacheKey );
+		if ( retry ) wkReadingDiscardCachedFragment( cacheKey );
 		if ( !prefetch ) WK.wkCancelPagePrefetch( [ cacheKey ] );
-		// jQuery's then() schedules a timer even for a resolved cache hit.
-		// Bridge its done/fail callbacks directly so cached transitions can
-		// finish in the same rendering turn, without a second response cache.
-		return new Promise( function ( resolve, reject ) {
-			WK.wkParsePage( params, { maxAge: 60000, prefetch: !!prefetch } ).done( resolve ).fail( reject );
-		} ).then( function ( data ) {
-			var meta = data && data.reading;
-			if ( meta && meta.source === 'deferred-no-html' ) throw new Error( 'cache-miss' );
-			if ( !meta ) throw new Error( 'cache-api-unavailable' );
-			if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
-				typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
-				typeof meta.title !== 'string' || !meta.title.trim() ||
-				!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
-				!Number.isSafeInteger( meta.revid ) || meta.revid < 1 ) {
-				throw new Error( 'invalid-reading-response' );
-			}
-			var fragment = wkReadingFragmentFromData( data );
-			// Update an already cached reader fragment if it exists. Do not populate
-			// the reader's unbounded fragment store merely by taking an assessment.
-			if ( wkArgEmbedCache.has( cacheKey ) ) wkArgEmbedCache.set( cacheKey, fragment );
-			return { html: fragment, title: meta.title, pageid: meta.pageid, revid: meta.revid };
+		return wkReadingLoadFragment( params, cacheKey, { requireNative: true, prefetch: prefetch } ).then( function ( entry ) {
+			// Only actual display can promote a response into the shared
+			// unbounded fragment store; speculative requests stay bounded.
+			if ( !prefetch ) wkReadingActivityFragmentKeys.set( entry, cacheKey );
+			return entry;
 		} );
 	}
 
-	function wkReadingInjectFragment( ui, cacheKey, fragment ) {
-		if ( !ui || !ui.content || !fragment ) return;
+	function wkReadingDiscardCachedFragment( cacheKey ) {
+		wkArgEmbedCache.delete( cacheKey );
+		WK.wkPageParseCache.remove( cacheKey );
+	}
+
+	function wkReadingCachedFragment( cacheKey ) {
+		var entry = wkArgEmbedCache.get( cacheKey );
+		return entry ? entry.html : '';
+	}
+
+	function wkReadingInjectFragment( ui, cacheKey, entry ) {
+		if ( !ui || !ui.content || !entry || !entry.html ) return;
 
 		// Keep the key captured when loading started, even if rendering settings
-		// change while the request is pending. Fragments remain without eviction.
-		wkArgEmbedCache.set( cacheKey, fragment );
-
-		wkReadingSetFragmentHtml( ui.content, fragment );
+		// change while the request is pending. Both modes retain opened fragments.
+		wkReadingSetFragmentHtml( ui.content, entry.html );
+		wkArgEmbedCache.set( cacheKey, entry );
 
 		if ( UI.prependH1 ) UI.prependH1( ui, WK_READING.state.chain );
 
@@ -1172,25 +1208,25 @@
 		function retry() {
 			if ( WK_READING.state._wkOpenSeq !== openSeq ||
 				!D.documentElement.classList.contains( 'wk-reading-active' ) ) return;
-			// An empty response may have entered the shared response cache. Evict
-			// only this response, not other pages or a request shared by a prefetch.
-			WK.wkPageParseCache.remove( cacheKey );
+			// Explicit retry bypasses only this fragment and response, not other
+			// pages or a request already shared with a prefetch.
+			wkReadingDiscardCachedFragment( cacheKey );
 			wkOpenReadingModeFromPageTitle( argPage, retryChain, { history: false } );
 		}
 		ui.content.setAttribute( 'aria-busy', 'true' );
 		wkReadingLoadFragment( parseParams, cacheKey )
-			.then( function ( fragment ) {
+			.then( function ( entry ) {
 				if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
 				if ( !D.documentElement.classList.contains( 'wk-reading-active' ) ) return;
 
 				ui.content.removeAttribute( 'aria-busy' );
-				if ( !fragment ) {
+				if ( !entry.html ) {
 					wkReadingInjectLoadError( ui, argPage, true, retry );
 					if ( ui.panel ) ui.panel.classList.remove( 'is-loading' );
 					return;
 				}
 
-				wkReadingInjectFragment( ui, cacheKey, fragment );
+				wkReadingInjectFragment( ui, cacheKey, entry );
 
 				requestAnimationFrame( function () {
 					if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
@@ -1361,13 +1397,14 @@
 	W.wkReadingBuildParseRequestParams = wkReadingBuildParseRequestParams;
 	WK.wkReadingExtractFragment = wkReadingExtractFragment;
 	WK.wkReadingFragmentFromData = wkReadingFragmentFromData;
+	WK.wkReadingCachedFragment = wkReadingCachedFragment;
 	W.wkReadingExtractFragment = wkReadingExtractFragment;
 
 	// Local, opt-in measurements. No content, titles, samples or events are sent
 	// anywhere. Snapshot sizes count HTML code units, not JavaScript heap usage.
 	function wkReadingCacheSnapshot() {
 		var codeUnits = 0;
-		wkArgEmbedCache.forEach( function ( fragment ) { codeUnits += fragment.length; } );
+		wkArgEmbedCache.forEach( function ( entry ) { codeUnits += entry.html.length; } );
 		var result = {
 			fragments: { entries: wkArgEmbedCache.size, htmlCodeUnits: codeUnits },
 			responses: WK.wkPageParseCache.stats(),

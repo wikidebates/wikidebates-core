@@ -18,7 +18,7 @@ function createReader(mw,doc,m){
         }).then(result=>{
             if(!valid()){finish();return;}
             pageName(result.title);
-            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result.html,true))throw new Error('Invalid native fragment or inactive reader');
+            if(!doc.defaultView.Wikidebates.wkReadingRenderActivityFragment(target,result,true))throw new Error('Invalid native fragment or inactive reader');
             finish();
             if(onReady)onReady();
         }).catch(error=>{
@@ -31,7 +31,8 @@ function createReader(mw,doc,m){
         });
     }
     function prefetch(value){
-        // Reuse the reader's bounded response cache and low-priority queue.
+        // First reuse a displayed fragment; otherwise use the reader's bounded
+        // response cache and low-priority queue.
         // Speculative failure stays silent; foreground reads still own retry.
         try{
             const page=pageName(value);

@@ -238,9 +238,11 @@
 			}
 
 			var key = WKReadingParseCache.key( params );
-			var cached = WKReadingParseCache.get( key );
-
-			var frag = cached ? getFragmentFromParseData( cached ) : '';
+			var frag = typeof WK.wkReadingCachedFragment === 'function' ? WK.wkReadingCachedFragment( key ) : '';
+			if ( !frag ) {
+				var cached = WKReadingParseCache.get( key );
+				frag = cached ? getFragmentFromParseData( cached ) : '';
+			}
 
 			if ( !frag ) {
 				ui._wkPeekPendingKey = key;

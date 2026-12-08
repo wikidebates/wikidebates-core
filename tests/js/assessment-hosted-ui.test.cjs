@@ -330,20 +330,21 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(reviewLink(),originalReview,'Reopening retains the rendered summary');
         assert.equal(panel().querySelector('.wk-assessment-share'),originalPie);
         assert.equal(pointFormats,formatted,'No summary reformatting on reopening');
-        // A later normal cache refresh may show updated article content, but
-        // must not erase the user's earlier evaluation or its completion mark.
-        now+=60001;rev=22;
+        // The shared page-lifetime fragment is reused even long after the
+        // server content changes; neither the text nor the choices are refreshed.
+        now+=3600000;rev=22;
         reviewLink().focus();
         reviewLink().dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
         await waitFor(()=>btn(player.results)&&!btn(player.results).disabled);
         assert.equal(btn(player.next),undefined);
         assert.equal(heading().textContent,'Fixture A');
-        assert.match(panel().textContent,/Content 22/);
+        assert.match(panel().textContent,/Content 21/);
+        assert.doesNotMatch(panel().textContent,/Content 22/);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'true');
         assert.equal(btn(player.important).getAttribute('aria-pressed'),'true');
         assert.equal(progress().value,2);
         assert.ok(D.getElementById('wk-reading-siblings').querySelector('.wk-reading-siblings__completed'));
-        assert.equal(requests.length,3);
+        assert.equal(requests.length,2,'Revisiting after an hour needs no HTML request');
         if(skin==='minerva'){
             assert.equal(D.getElementById('wk-reading-navbtn').hidden,false);
             assert.equal(D.querySelector('#wk-reading-stack .is-current').textContent,'Fixture A');
@@ -375,7 +376,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(originalReview.isConnected,false);
         assert.ok(panel().textContent.includes(player.noWeight));
         assert.ok(Array.from(panel().querySelectorAll('strong')).some(x=>x.textContent.includes('foundation coefficient')));
-        assert.equal(requests.length,3);
+        assert.equal(requests.length,2);
         assert.ok(Array.from(panel().querySelectorAll('.wk-assessment-detail-row')).every(row=>!row.querySelector('.wk-assessment-point-marks')),'No empty point icon groups at zero');
         // Unknown and unfounded both score zero, but are different choices.
         const zeroReview=reviewLink(),zeroFormats=pointFormats;
@@ -398,6 +399,7 @@ for(const skin of ['vector-2022','minerva']){
         assert.equal(btn(player.reset),undefined);
         assert.equal(btn(player.founded).getAttribute('aria-pressed'),'false');
         assert.equal(reviewLink(),undefined,'Reset discards the old summary');
+        assert.equal(requests.length,2,'Resetting choices keeps the argument cache');
         for(const request of requests)assert.deepEqual(Object.keys(request).sort(),['action','formatversion','page','uselang','useskin']);
         assert.equal(D.querySelectorAll('#wk-reading-mode').length,1);
         assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
