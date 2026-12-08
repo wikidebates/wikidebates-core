@@ -92,23 +92,38 @@ async function readState( heading ) {
 
 async function observeEditClick( page, heading, mode ) {
 	const before = await readState( heading );
-	await page.evaluate( () => {
-		window.__wdEditClick = null;
-	} );
 	const link = heading.locator( editLink ).first();
-	if ( mode === 'keyboard' ) {
-		await link.focus();
-		await link.press( 'Enter' );
-	} else if ( mode === 'touch' ) {
-		await link.tap();
-	} else {
-		await link.click();
+	const href = await link.evaluate( a => a.href );
+	// Return 204 instead of preventing the click event. This preserves the
+	// document while proving the actual form navigation was not cancelled.
+	// Document-bubble listeners are unreliable for links in mobile headings.
+	await page.route( url => url.href === href, route => route.fulfill( { status: 204 } ) );
+	try {
+		await page.evaluate( () => {
+			window.__wdEditEvents = [];
+		} );
+		const request = page.waitForRequest( req => req.url() === href && req.isNavigationRequest(), { timeout: 8000 } );
+		const action = async () => {
+			if ( mode === 'keyboard' ) {
+				await link.focus();
+				await link.press( 'Enter' );
+			} else if ( mode === 'touch' ) {
+				await link.tap();
+			} else {
+				await link.click();
+			}
+		};
+		try {
+			await Promise.all( [ request, action() ] );
+		} catch ( error ) {
+			const events = await page.evaluate( () => window.__wdEditEvents );
+			throw new Error( 'Expected navigation for ' + mode + ' to ' + href + ': ' +
+				JSON.stringify( { before, after: await readState( heading ), events } ), { cause: error } );
+		}
+		assert.deepEqual( await readState( heading ), before, 'Edit action must not toggle the section: ' + mode );
+	} finally {
+		await page.unroute( url => url.href === href );
 	}
-	await page.waitForFunction( () => window.__wdEditClick !== null );
-	const observed = await page.evaluate( () => window.__wdEditClick );
-	assert.equal( observed.prevented, false, 'Native section handler must not cancel an edit link' );
-	assert.equal( observed.href, await link.getAttribute( 'href' ) );
-	assert.deepEqual( await readState( heading ), before, 'Edit action must not toggle the section: ' + mode );
 }
 
 async function exerciseMobile( page ) {
@@ -116,18 +131,22 @@ async function exerciseMobile( page ) {
 	await page.waitForFunction( selector => document.querySelector( selector )?.classList.contains( 'collapsible-heading' ), mobileHeading );
 	await heading.locator( editLink ).first().waitFor( { state: 'visible' } );
 	const before = await readState( heading );
-	// Let MobileFrontend's real click handler run before the test stops navigation.
-	await page.evaluate( selector => {
-		window.__wdEditClick = null;
-		document.addEventListener( 'click', function observer( ev ) {
-			const link = ev.target.closest( 'a[href]' );
-			if ( !link || !link.matches( selector ) || !link.closest( '.section-heading' ) ) {
-				return;
-			}
-			window.__wdEditClick = { href: link.getAttribute( 'href' ), prevented: ev.defaultPrevented };
-			ev.preventDefault();
-		} );
-	}, editLink );
+	await page.evaluate( () => {
+		window.__wdEditEvents = [];
+		for ( const name of [ 'click', 'keydown', 'keypress', 'touchend' ] ) {
+			document.addEventListener( name, ev => {
+				const target = ev.target;
+				window.__wdEditEvents.push( {
+					type: name, target: target.tagName, className: String( target.className || '' ),
+					href: target.closest( 'a[href]' )?.href || null,
+					key: ev.key || null
+				} );
+				queueMicrotask( () => {
+					window.__wdEditEvents.push( { type: name + '-after', prevented: ev.defaultPrevented } );
+				} );
+			}, true );
+		}
+	} );
 	for ( const mode of [ 'pointer', 'keyboard', 'touch' ] ) {
 		await observeEditClick( page, heading, mode );
 	}
