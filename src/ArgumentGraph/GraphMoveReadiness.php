@@ -6,6 +6,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
+use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\ILoadBalancer;
 
@@ -49,24 +50,8 @@ final class GraphMoveReadiness {
 				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
 				return false;
 			}
-			$ready = static function () use ( $db, $title, $id, $revision, $language, $contract ): string {
-				if ( !GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-					$pending = GraphChangeJournal::pending( $db, 1 );
-					return $pending && $pending[0]['namespace'] < 0 ? 'unavailable' : 'pending';
-				}
-				// Do not infer success from a clean journal. The actual
-				// canonical identity, revision and complete public path
-				// must be valid under the reviewed reader's own checks.
-				$result = GraphParentNavigation::observeCurrentOnPrimary(
-					$db, $id, $title->getDBkey(), $revision, $language, $contract );
-				if ( $result['status'] === 'candidate' ) {
-					return 'ready';
-				}
-				// If another commit closed the fence during the read,
-				// let the bounded waiter try again. Otherwise fail closed.
-				return GraphChangeJournal::matchesFence( $db, $contract, time() ) ?
-					'unavailable' : 'pending';
-			};
+			$ready = static fn (): string => self::observeOnPrimary(
+				$db, $title, $id, $revision, $language, $contract );
 			// One total budget even when a move also moves subpages or
 			// several deferred refreshes are queued in the same response.
 			$clock = static fn (): float => hrtime( true ) / 1e6;
@@ -78,6 +63,28 @@ final class GraphMoveReadiness {
 			// because optional readiness acceleration is unavailable.
 			return false;
 		}
+	}
+
+	/** Independently verify the exact current reader on an autocommit primary. */
+	public static function observeOnPrimary( DBConnRef $db, Title $title, int $id, int $revision,
+		string $language, string $contract ): string {
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			return 'unavailable';
+		}
+		if ( !GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			return $pending && $pending[0]['namespace'] < 0 ? 'unavailable' : 'pending';
+		}
+		// A clean journal is not sufficient. Verify the canonical current
+		// identity, revision and complete public path using the real reader.
+		$result = GraphParentNavigation::observeCurrentOnPrimary(
+			$db, $id, $title->getDBkey(), $revision, $language, $contract );
+		if ( $result['status'] === 'candidate' ) {
+			return 'ready';
+		}
+		return GraphChangeJournal::matchesFence( $db, $contract, time() ) ?
+			'unavailable' : 'pending';
 	}
 
 	/**
