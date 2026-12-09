@@ -145,7 +145,8 @@ final class GraphHtmlCache {
 	}
 
 	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
-		int $revision, string $touched, string $skin, string $url, string $userAgent): ?array {
+		int $revision, string $touched, string $skin, string $url, string $userAgent,
+		bool $allowExactSource = false): ?array {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -162,9 +163,18 @@ final class GraphHtmlCache {
 				return null;
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
-			$entry = FileHooks::store($config)->readIfPresent($title->getPrefixedDBkey(), $variant, $identity)['entry'];
-			return ($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)
-				? $entry : null;
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant);
+			// An old exact file must not acknowledge preparation of a new
+			// profile. Reading may still use an admitted exact source.
+			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
+			$store = FileHooks::store($config);
+			foreach ($variants as $lookup) {
+				$entry = $store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'];
+				if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+					return $entry;
+				}
+			}
+			return null;
 		} catch (\Throwable $error) {
 			return null;
 		}
@@ -198,7 +208,7 @@ final class GraphHtmlCache {
 			}
 			$url = $title->getFullURL();
 			foreach ($variants as [$skin, $ua]) {
-				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true);
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
 				if ($html === '') { continue; }
@@ -335,16 +345,18 @@ final class GraphHtmlCache {
 			$page = $article->getPage();
 			$identity = self::identity($config, $contract, $skin, (int)$page->getId(),
 				(int)$page->getLatest(), (string)$page->getTouched());
-			// All supported Vary values are represented in the variant.
+			// Keep the full exact variant unless a separate, bounded profile
+			// review explicitly approves these request dimensions.
 			// Gzip is negotiated after replay of the plaintext bytes.
 			$variant = json_encode([self::FORMAT, $skin, $request->getRequestURL(),
 				$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
 				$request->getHeader('Host'), $request->getHeader('User-Agent'),
 				$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+			$variant = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $variant) ?? $variant;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
-			if (self::admits($snapshot['entry'], $title, $identity)) {
+			if (($snapshot['entry']['variant'] ?? null) === $variant && self::admits($snapshot['entry'], $title, $identity)) {
 				$entry = $snapshot['entry'];
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
