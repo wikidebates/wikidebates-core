@@ -54,9 +54,10 @@ try {
 	$check(fgets($pipes[1]) === "LOCKED\n", 'Independent child did not acquire the live guard');
 	ParallelBackfillFarmGate::release($lease);
 	$lease = null;
-	$check($en->trySupervisor() === null && $fr->trySupervisor() === null &&
-		$fr->tryDaily() === false && $fr->tryWorker($session) === false,
-		'Loss of parent must exclude either new supervisor and same-wiki daily work while child lives');
+	$check($en->trySupervisor() === null, 'Orphan FR child must exclude a new EN supervisor');
+	$check($fr->trySupervisor() === null, 'Orphan FR child must exclude a new FR supervisor');
+	$check($fr->tryDaily() === false, 'Orphan FR child must exclude same-wiki daily work');
+	$check($fr->tryWorker($session) === false, 'A child must not inherit owner liveness across exec');
 	$peerDaily = $en->tryDaily();
 	$check(is_resource($peerDaily), 'Peer edits remain available during orphan collection');
 	fclose($peerDaily);

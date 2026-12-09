@@ -47,7 +47,9 @@ final class ParallelBackfillFarmGate {
 		}
 		$previous = umask(0077);
 		try {
-			$handle = @fopen($path, 'c+b');
+			// Close on exec: a child must independently own its local guard,
+			// never inherit the parent's exclusive owner or peer lock.
+			$handle = @fopen($path, 'c+be');
 		} finally {
 			umask($previous);
 		}
@@ -98,6 +100,11 @@ final class ParallelBackfillFarmGate {
 		$lease['owner'] = $owner;
 		$success = false;
 		try {
+			// An interrupted owner may leave a stale session witness on disk.
+			// Clear it before admitting a new journal or any children.
+			if (!ftruncate($owner, 0) || !fflush($owner)) {
+				throw new \RuntimeException('Cannot clear stale farm supervisor witness.');
+			}
 			foreach (self::WIKIS as $wiki) {
 				$guard = $this->lock($wiki, LOCK_EX);
 				if ($guard === false) {
