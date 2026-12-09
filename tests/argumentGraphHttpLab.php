@@ -243,6 +243,15 @@ final class WDGraphHttpLab {
 		$withoutRequestId = static fn ( string $html ): string => preg_replace(
 			'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/', '"wgRequestId":"FIXTURE_REQUEST_ID"', $html
 		);
+		// Additional known per-render measurements, confirmed by the first
+		// experiment. Normalize only in the comparison, never in the response.
+		$withoutDiagnostics = static function ( string $html ) use ( $withoutRequestId ): string {
+			return preg_replace( [
+				'/"wgBackendResponseTime"\s*:\s*[0-9]+(?=[,}])/',
+				'/<!-- MobileFormatter took [0-9]+(?:\.[0-9]+)? seconds -->/',
+			], [ '"wgBackendResponseTime":0', '<!-- MobileFormatter took 0 seconds -->' ],
+				$withoutRequestId( $html ) );
+		};
 		$semanticHeaders = [ 'content-type', 'content-language', 'vary', 'link',
 			'x-frame-options', 'content-security-policy', 'content-security-policy-report-only',
 			'referrer-policy', 'x-content-type-options', 'permissions-policy', 'feature-policy',
@@ -266,9 +275,9 @@ final class WDGraphHttpLab {
 			}
 			return $first + [ 'warm' => $warm ];
 		};
-		$compare = static function ( array $baseline, array $other ) use ( $withoutRequestId, $semanticHeaders ): array {
-			$a = $withoutRequestId( $baseline['body'] );
-			$b = $withoutRequestId( $other['body'] );
+		$compare = static function ( array $baseline, array $other ) use ( $withoutRequestId, $withoutDiagnostics, $semanticHeaders ): array {
+			$a = $withoutDiagnostics( $baseline['body'] );
+			$b = $withoutDiagnostics( $other['body'] );
 			$changedHeaders = [];
 			foreach ( $semanticHeaders as $name ) {
 				if ( ( $baseline['headers'][$name] ?? [] ) !== ( $other['headers'][$name] ?? [] ) ) {
@@ -288,15 +297,26 @@ final class WDGraphHttpLab {
 			}
 			return [ 'cold' => $other['cache'], 'warm' => $other['warm'],
 				'raw_equal' => $baseline['body'] === $other['body'],
-				'equal_without_request_id' => $a === $b,
+				'equal_without_request_id' => $withoutRequestId( $baseline['body'] ) === $withoutRequestId( $other['body'] ),
+				'equal_without_diagnostics' => $a === $b,
 				'changed_headers' => $changedHeaders,
 				'cookie_count' => count( $other['headers']['set-cookie'] ?? [] ),
 				'body_bytes' => strlen( $other['body'] ), 'first_difference' => $firstDiff ];
 		};
 		foreach ( $pages as $kind => $title ) {
+			$androidBaseline = null;
 			foreach ( $families as $family => [ $skin, $ua, $variants ] ) {
 				$baseline = $render( $title, $skin, $ua, $language );
 				same( 'MISS', $baseline['cache'], 'Canonical fixture variant is cacheable' );
+				if ( $family === 'android' ) {
+					$androidBaseline = $baseline;
+				} elseif ( $family === 'iphone' ) {
+					check( is_array( $androidBaseline ), 'Independent Android baseline exists' );
+					echo 'WD_VARIANT_STUDY ' . json_encode( [
+						'language' => $language, 'page_kind' => $kind, 'family' => 'mobile',
+						'case' => 'android-versus-iphone',
+					] + $compare( $androidBaseline, $baseline ), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE ) . "\n";
+				}
 				foreach ( $variants as $label => [ $otherUa, $accept ] ) {
 					$other = $render( $title, $skin, $otherUa, $accept );
 					echo 'WD_VARIANT_STUDY ' . json_encode( [
