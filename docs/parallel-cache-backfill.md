@@ -263,8 +263,8 @@ jeton ne peut ni modifier le checkpoint ni interrompre une nouvelle session.
 Une reprise explicite ouvre une nouvelle génération propre, mais exige
 les mêmes plages, paramètres d'identité des caches, contrat, certification
 HTML, environnement de rendu et variantes mobiles. Si ces derniers ont
-changé, la reprise est refusée : définir une procédure de retrait contrôlé
-du journal incomplet avant d'autoriser ce mode en production. La file
+changé, la reprise est refusée. Le retrait contrôlé ci-dessous permet de reprendre
+le balayage ordinaire sans hériter de la progression obsolète. La file
 directe reste disponible en `--queue-only` lorsqu'aucun superviseur ne
 détient le verrou. Ne pas transformer manuellement un journal inachevé en
 cycle terminé. Un balayage terminé indique un parcours, pas une garantie
@@ -276,3 +276,33 @@ la limite de temps, collision avec un worker ordinaire, mesure de charge
 et de latence HTTP sur un environnement jetable avant tout pilote réel.
 Aucune activation, modification de TTL ou installation de cron n'est
 incluse dans ce candidat.
+
+
+### Retrait explicite d'un cycle incompatible
+
+Un changement de contrat, de profil ou de configuration peut rendre le
+checkpoint incompatible avec la reprise. Ne pas supprimer le journal,
+modifier manuellement les plages ni annoncer un cycle terminé.
+
+1. Demander l'arrêt avec `--stop`, puis contrôler la disparition des
+   travailleurs. Lire `--status` : un checkpoint inachevé expose une
+   `retirement_reference` de 64 caractères qui identifie son état exact.
+2. Appeler séparément `--retire-cycle=<retirement_reference>`. La commande
+   refuse un état modifié depuis l'inspection, une session encore active,
+   ou un verrou de travailleur encore détenu, y compris par un orphelin.
+3. Le checkpoint d'origine est archivé dans le répertoire privé parallel
+   sans écraser d'archive existante. Le curseur quotidien revient à zéro,
+   puis le journal passe à `retired`, jamais à `complete`.
+4. Le parcours ordinaire peut repartir de zéro avec les vérifications
+   d'admissibilité normales. Un nouveau parcours parallèle exige encore
+   `--new-cycle` et les validations du mode concerné.
+
+Aucun fichier HTML, fragment, enregistrement de file ni journal d'erreur
+n'est supprimé. Les caches encore admissibles restent réutilisables.
+L'opération est relançable après interruption : tant que le dernier
+checkpoint n'est pas publié, l'ancien verrou logique bloque le scan
+ordinaire. Répéter une retraite déjà réussie ne recule pas un curseur
+quotidien qui a avancé depuis. La présence d'un état `retired` indique
+un abandon explicite de la progression ancienne, pas une couverture
+complète. Le support des liens physiques du stockage privé et le scénario
+CLI complet doivent être validés avant un usage en production.
