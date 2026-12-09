@@ -597,3 +597,14 @@ Les anciens remplissages, échecs et configurations inconnues conservent
 le blocage historique. La file directe conserve ses verrous existants.
 Ce changement ne modifie pas le dispatcher privé et ne suffit pas à autoriser
 le déploiement.
+
+
+#### Laboratoire avec deux identifiants de wiki réels
+
+La campagne HTTP CI peut créer les deux bases nommées uniquement dans
+le conteneur MariaDB jetable sans réseau, sans aucune base utilisateur
+préexistante. Les processus descendants vérifient le marqueur privé du
+laboratoire, le socket et leur liste de commandes. Le second wiki ne
+permet ici que le diagnostic de statut fixe utilisé pour vérifier le
+verrou commun. Les tests locaux ordinaires conservent leurs bases à
+identifiant aléatoire. Aucun changement de contrat de production.

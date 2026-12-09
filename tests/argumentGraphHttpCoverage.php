@@ -14,8 +14,10 @@ if (!defined('WD_TEST_HTTP_COVERAGE_ENTRYPOINT') ||
 final class WDGraphHttpCoverage extends Maintenance {
 	public function execute() {
 		$config = $this->getServiceContainer()->getMainConfig();
-		if (!preg_match('/\Awd_isolated_[a-f0-9]{16}\z/D', WikiMap::getCurrentWikiId()) ||
-			!in_array($config->get('LanguageCode'), ['fr', 'en'], true)) {
+		global $cfg, $state;
+		if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
+			WikiMap::getCurrentWikiId() !== $cfg['database'] ||
+			$config->get('LanguageCode') !== $cfg['language']) {
 			throw new RuntimeException('Invalid disposable coverage wiki');
 		}
 		$fence = GraphPreparationWindow::capture();

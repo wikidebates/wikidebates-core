@@ -43,6 +43,9 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
 		'WikidebatesReadingCacheDirectory' => $state . '/reading',
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
+		'WikidebatesCachePreparationFarmDirectory' => ($cfg['dual_wiki'] ?? false) === true ?
+			dirname($state) . (($cfg['fixture_peer'] ?? false) && is_file($state . '/peer-gate-mismatch') ?
+				'/farm-gate-peer-mismatch' : '/farm-gate') : false,
 		'WikidebatesReadingReviewedCookieNames' => is_file( $state . '/allow-reading-cookies' )
 			? [ 'cf_clearance', '_ga', '_ga_TEST123' ] : [],
 		'CacheVaryCookies' => is_file( $state . '/vary-reading-cookie' ) ? [ '_ga' ] :
@@ -193,6 +196,19 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 		],
 	] );
+	if (($cfg['fixture_peer'] ?? false) === true) {
+		// The guarded bootstrap permits peer status only; still keep all
+		// peer caches physically separate from the primary HTTP fixture.
+		$settings->overrideConfigValues([
+			'CacheDirectory' => dirname($state) . '/peer-cache',
+			'FileCacheDirectory' => dirname($state) . '/peer-legacy',
+			'MinervaFileCacheDirectory' => dirname($state) . '/peer-html',
+			'WikidebatesReadingCacheDirectory' => dirname($state) . '/peer-reading',
+			'WikidebatesNativeGraphCacheReuse' => false,
+			'WikidebatesNativeGraphHtmlCacheReuse' => false,
+			'WikidebatesNativeGraphHtmlProfileReview' => false,
+		]);
+	}
 	wfLoadSkin( 'Vector' );
 	wfLoadSkin( 'MinervaNeue' );
 	wfLoadExtension( 'MobileFrontend' );

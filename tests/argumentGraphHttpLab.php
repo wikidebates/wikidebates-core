@@ -13,8 +13,10 @@ final class WDGraphHttpLab {
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
 		string $language, array $review, string $deniedTitle ) {
+		$dual = defined('WD_TEST_DUAL_WIKI_HTTP') && WD_TEST_DUAL_WIKI_HTTP === true;
 		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
-			!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database ) ||
+			(!$dual && !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database )) ||
+			($dual && (!wdGraphHttpCiSocket($socket) || $database !== $language . 'wikidebates')) ||
 			!is_file( $install . '/extensions/MinervaFileCache/extension.json' ) ||
 			!is_file( $install . '/skins/MinervaNeue/skin.json' ) ||
 			!is_file( $install . '/extensions/MobileFrontend/extension.json' ) ) {
@@ -24,6 +26,12 @@ final class WDGraphHttpLab {
 		mkdir( $this->state, 0700 );
 		foreach ( [ 'docroot', 'cache', 'html', 'legacy', 'reading' ] as $dir ) {
 			mkdir( $this->state . '/' . $dir, 0700 );
+		}
+		if ($dual) {
+			foreach (['farm-gate', 'farm-gate-peer-mismatch', 'peer-cache', 'peer-html',
+				'peer-legacy', 'peer-reading'] as $dir) {
+				check(mkdir($temporary . '/' . $dir, 0700), 'Private dual-wiki fixture directory');
+			}
 		}
 		$probe = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $error );
 		if ( !$probe ) { throw new RuntimeException( 'Cannot reserve loopback test port' ); }
@@ -35,6 +43,7 @@ final class WDGraphHttpLab {
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
+			'dual_wiki' => $dual,
 			// Project namespace names are derived from these settings. A
 			// different site name silently addresses a nonexistent main page.
 			'sitename' => $config->get( 'Sitename' ),
@@ -319,8 +328,10 @@ final class WDGraphHttpLab {
 				'--queue-limit=0', '--minerva-delay-ms=250', '--max-seconds=480', '--json'
 			]);
 			[$collisionExit, $collisionLog] = $collect($children['collision'], 8);
-			check($collisionExit !== 0 && str_contains($collisionLog,
-				'Another preparation worker owns the wiki lock'), 'Ordinary worker is excluded by real supervisor lock');
+			$collisionReason = ($cfg['dual_wiki'] ?? false) ?
+				'Farm preparation gate busy' : 'Another preparation worker owns the wiki lock';
+			check($collisionExit !== 0 && str_contains($collisionLog, $collisionReason),
+				'Ordinary worker is excluded by real supervisor lock');
 			$mutate();
 			touch($release);
 			[$exit, $log] = $collect($children['first']);
