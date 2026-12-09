@@ -79,6 +79,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
+		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
+			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $state . '/reading',
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesReadingReviewedCookieNames' => is_file( $state . '/allow-reading-cookies' )
@@ -118,6 +120,12 @@ function wdGraphHttpSettings( $settings ): void {
 					}
 					file_put_contents( $state . '/move-fixture.log', "move-returned-success\n", FILE_APPEND );
 				}
+				if ( $request->getHeader( 'X-WD-Test-Profile-Environment' ) === 'yes' ) {
+					$digest = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::environmentDigest(
+						\MediaWiki\MediaWikiServices::getInstance()->getMainConfig()
+					);
+					file_put_contents( $state . '/profile-environment.json', json_encode( $digest, JSON_THROW_ON_ERROR ) );
+				}
 				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
 				if ( $reading === 'prepare' || $reading === 'read' ) {
 					$context = new \MediaWiki\Context\RequestContext();
@@ -134,11 +142,21 @@ function wdGraphHttpSettings( $settings ): void {
 					$preparation = [];
 					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
 					try {
+						$source = null;
+						if ( $reading === 'prepare' && is_file( $state . '/profile-review.json' ) ) {
+							$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
+							if ( $identity !== null ) {
+								$entry = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::readingSource(
+									$context, $title, $identity['pageId'], $identity['revisionId'], $identity['touched']
+								);
+								$source = $entry['_graph_html']['source_sha256'] ?? null;
+							}
+						}
 						$result = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::read(
 							$context, $title->getPrefixedText(), 'vector', null, $preparation, $reading === 'read'
 						);
 						file_put_contents( $state . '/reading-probe.json', json_encode(
-							[ 'preparation' => $preparation, 'result' => $result ], JSON_THROW_ON_ERROR
+							[ 'preparation' => $preparation, 'result' => $result, 'profile_source_sha256' => $source ], JSON_THROW_ON_ERROR
 						) );
 					} finally { \MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = false; }
 				}
