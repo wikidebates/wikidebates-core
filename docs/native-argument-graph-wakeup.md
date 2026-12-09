@@ -43,6 +43,9 @@ The first production 45-second SQL-polling observation stopped early on
 CPU time was 942.122 ms (about 3% of one core over that partial window);
 maximum RSS of a single child was 69608 KiB. No repair was launched.
 This is one interrupted observation, not an idle cost guarantee.
+The subsequent queue-hint observation completed in 42.064 s with zero
+SQL probe batches, zero child CPU and 0.073 s total user/system CPU
+(about 0.17% of one core in that window).
 
 Prefer the existing per-wiki private cache preparation directories as
 optional wakeup hints. Direct edits already atomically replace queue
@@ -51,7 +54,7 @@ also queues its current revision after commit, even when its revision ID
 is unchanged. This schedules ordinary future preparation; it does not
 purge or certify the graph.
 
-The observation-only alternative accepts the two exact existing private
+The preferred alternative accepts the two exact existing private
 per-wiki directories (not the common root):
 
 ```sh
@@ -65,8 +68,8 @@ inspected between signals; queue contents and page IDs are not read.
 A change starts one bounded read-only SQL probe pair under the ordinary
 shared deployment lock. No PHP child or deployment lock is needed for an
 unchanged directory. A missing, noncanonical, public or replaced directory
-is not accepted as a healthy observation. The mode cannot be combined
-with `--wake`. Queue cleanup and preparation can also change directory
+is not accepted as a healthy observation. Observation remains the default.
+Queue cleanup and preparation can also change directory
 metadata; the SQL journal, not the hint, distinguishes real dirty work.
 A change can be missed before/after a watch window, on an unconfigured
 queue, or for operations that do not publish a preparation record.
@@ -81,10 +84,17 @@ adopting this alternative. No recurring watcher is installed.
 ## Explicit, bounded wakeup experiment
 
 The installed script accepts `--wake` only from the actual deployed
-checkout. It discovers exactly the existing private minute runner through
+checkout, with both queue hints and the compatible Farm passive-proof
+exclusion guard. SQL-only polling is observation-only. It discovers
+exactly the existing private minute runner through
 the Farm's established cron inspection helper and checks its path/content
 again before execution. A private observer lock prevents duplicate
-watchers. One dirty hint can start **at most one** extra invocation of
+watchers. Only after a changed directory is confirmed dirty in SQL does
+the observer try the separate `journal-wakeup-exclusion.lock`. The
+Farm's `--verify-cron` holds this lock throughout its proof; a competing
+wake returns `wake-paused`. An ordinary minute renewal never takes it.
+The waiting shell inherits the guard until the original runner exits;
+idle observers do not hold it. One dirty hint can start **at most one** extra invocation of
 that runner; all existing installation locks, runtime review, handoff,
 incremental repair, publication and permission guards remain in force.
 A later edit or failed repair is left to the original minute cron. The
@@ -96,14 +106,18 @@ concurrent mutation can still delay publication. No graph table, trigger, settin
 protocol is modified; the optional queue hint uses the existing post-commit
 queue path as described above.
 
-Do not schedule recurring wakeups yet. First review exact CI evidence,
-observe real idle process cost, and test the single explicit wakeup with
-operator-approved ordinary editing. An additional cron observer must be
-distinguished from ordinary renewal receipts before enabling it: the
-existing passive minute-cron verification must remain meaningful, including
-after deployment. No second cron is installed by these tools.
+Do not schedule recurring wakeups yet. First deploy the compatible Farm
+proof guard and the coordinated Core revision. Verify that the existing
+private minute runner waits for its maintenance process (no detached
+writer), then test one explicit wake with an operator-approved ordinary
+edit, outside any passive verification. For that controlled test, append
+`--wake` to the queue-hint observation command above. Check real reader
+recovery rather than treating shell exit as certification. The verifier
+excludes compatible optional wakes, but still requires the operator not
+to start manual maintenance during its proof. Outside a proof, receipt
+origins are not attested by timing. No second cron is installed.
 
-To inspect the retained completed ordinary report timings (no raw
+To inspect retained completed paired report timings (no raw
 contents, titles, contracts or private log output):
 
 ```sh
