@@ -1,6 +1,7 @@
 #!/bin/sh
 # Scheduled historical cache audit in bounded, resumable 100-page batches.
-# Never launch until BOTH one-time parallel backfills report complete.
+# Never launch while either one-time backfill is unfinished.
+# Explicit retirement rewinds the daily cursor; it is not completion.
 # Existing direct-edit queue crons remain separate.
 set -eu
 umask 077
@@ -87,7 +88,7 @@ for required_wiki in fr en; do
 			!array_key_exists("checkpoint", $data)) {
 			exit(2);
 		}
-		exit(($data["checkpoint"]["state"] ?? null) === "complete" ? 0 : 1);
+		exit(in_array($data["checkpoint"]["state"] ?? null, ["complete", "retired"], true) ? 0 : 1);
 	' "$required_wiki""wikidebates"; then
 		:
 	else
