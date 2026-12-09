@@ -41,7 +41,7 @@ final class ArgumentGraphMaintenancePass {
 	 * An incomplete/global/unavailable scope is explicitly blocked.
 	 */
 	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
-		callable $commit, callable $guard, callable $progress ): array {
+		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null ): array {
 		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
 			$renewBefore < 0 || $renewBefore > 1209600 ) {
 			throw new InvalidArgumentException( 'Invalid maintenance budget' );
@@ -49,12 +49,55 @@ final class ArgumentGraphMaintenancePass {
 		$started = hrtime( true );
 		$guard();
 		$commit();
-		$renewed = 0;
+		$renewed = $identical = 0;
 		$initialPending = self::pendingCount( $db );
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		if ( !$pending ) {
 			$ids = self::dueIds( $db, time() + $renewBefore, $renewLimit );
 			$commit();
+			if ( $ids && $reviewedRenewal !== null ) {
+				// Do not queue synthetic dirty tokens for an observation that
+				// can be revalidated byte-for-byte. Real edits always use the
+				// original durable repair path. No new checkpoint is issued.
+				$remaining = [];
+				foreach ( array_chunk( $ids, 10 ) as $chunk ) {
+					$epoch = GraphChangeJournal::epoch( $db );
+					$live = GraphChangeJournal::matchesFence( $db, $reviewedRenewal['contract'], time() );
+					$commit();
+					if ( !$live ) {
+						$remaining = array_merge( $remaining, $chunk );
+						continue;
+					}
+					$guard();
+					$commit();
+					$sources = [];
+					foreach ( $chunk as $id ) {
+						$sources[] = GraphStore::preparePage( $id, false, true, true );
+					}
+					$commit();
+					$result = GraphStore::renewIdentical( $sources, $reviewedRenewal['language'],
+						$reviewedRenewal['contract'], $epoch );
+					$commit();
+					$guard( $result['renewed'] > 0 );
+					$commit();
+					$identical += $result['renewed'];
+					$progress( 'maintenance-identical-renewal', [
+						'selected' => count( $chunk ), 'renewed' => $result['renewed'],
+						'status' => $result['status'], 'reason' => $result['reason'] ?? null,
+					] );
+					if ( $result['renewed'] !== count( $chunk ) ) {
+						$remaining = array_merge( $remaining, $chunk );
+					}
+				}
+				$ids = $remaining;
+				// A real edit that arrived while preparing gets priority.
+				// Remaining due IDs will be selected in a later pass.
+				$pending = GraphChangeJournal::pending( $db, 1 );
+				$commit();
+				if ( $pending ) {
+					$ids = [];
+				}
+			}
 			if ( $ids ) {
 				$guard();
 				$commit();
@@ -69,7 +112,7 @@ final class ArgumentGraphMaintenancePass {
 			}
 		}
 		$commit();
-		$counts = [ 'renewal_queued' => $renewed, 'rounds' => 0, 'acknowledged' => 0,
+		$counts = [ 'renewal_queued' => $renewed, 'renewal_identical' => $identical, 'rounds' => 0, 'acknowledged' => 0,
 			'processed_sources' => 0, 'coverage_certified' => false ];
 		$status = 'idle';
 		$reason = null;
@@ -116,7 +159,7 @@ final class ArgumentGraphMaintenancePass {
 		$finalPending = self::pendingCount( $db );
 		$commit();
 		if ( $status !== 'blocked' ) {
-			$status = $pending ? 'pending' : ( $counts['rounds'] ? 'processed' : 'idle' );
+			$status = $pending ? 'pending' : ( $counts['rounds'] || $identical ? 'processed' : 'idle' );
 		}
 		return [
 			'status' => $status, 'reason' => $pending || $status === 'blocked' ? $reason : null,
