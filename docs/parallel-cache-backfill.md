@@ -520,3 +520,9 @@ moins une minute et les transmettre à `--regime-preview` sur le même
 runtime exact. Le résultat ne déclenche jamais une préparation. La
 persistance et le raccordement au dispatcher restent à réaliser ; aucune
 nouvelle cron ou activation de régime ne fait partie de ce candidat.
+
+Le laboratoire HTTP doit aussi attester `passive_paired_coverage` : le
+collecteur observe un argument dont les trois variantes HTTP et Lecture
+ont déjà été admis, sans modifier le checkpoint, changer le contexte SQL
+ni déclencher de nouveau rendu. Ce test porte sur le lecteur d'audit réel,
+pas encore sur le passage automatique du régime en production.

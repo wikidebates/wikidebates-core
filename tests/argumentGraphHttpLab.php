@@ -376,6 +376,23 @@ final class WDGraphHttpLab {
 				check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $mobile), 'Resumed Minerva CLI local admission');
 			}
 			same($renderCount, $this->renderCount(), 'All post-resume admission checks avoid new renders');
+			// The production producer reuses these pinned validators. Exercise
+			// its actual aggregate sample against the admitted fixture before
+			// another trial or HTTP request can change the observed files.
+			$coverageFence = \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::capture();
+			check($coverageFence !== null, 'Coverage fixture has a clean graph');
+			$coverage = \MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage::sampleHtml('http-lab-' . $this->language);
+			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Actual coverage sample observes the fully admitted fixture argument');
+			foreach ($coverage['groups'] as $group) {
+				same($group['selected'], $group['checked'] + $group['excluded_or_changed'],
+					'Coverage sample accounts for every selected page');
+				same($group['checked'], array_sum($group['joint']), 'Actual paired observations account for every checked page');
+			}
+			same($coverageFence, \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::capture(),
+				'Coverage sample preserves the clean graph generation');
+			same($done, $journal->snapshot(), 'Coverage sample does not change the durable checkpoint');
+			same($renderCount, $this->renderCount(), 'Coverage sample does not issue new renders');
 			// A second explicitly requested, disposable trial reuses the real
 			// supervisor and leaves the ordinary cursor to the daily command.
 			$queue->saveDailyCursor($id - 1);
@@ -458,7 +475,8 @@ final class WDGraphHttpLab {
 				'new_generation_resume' => true, 'canonical_http_hits' => 3,
 				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
 				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
-				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true
+				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true,
+				'passive_paired_coverage' => true
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);
