@@ -40,6 +40,10 @@ $paused = [
 ];
 $assert(ParallelBackfillHealth::incident($paused, $now) === null,
 	'Collected and durably paused supervisor is not an abandoned process');
+$retired = $paused;
+$retired['state'] = 'retired';
+$assert(ParallelBackfillHealth::incident($retired, $now) === null,
+	'Explicitly retired checkpoint is not a stalled supervisor');
 $failure = [
 	'state' => 'failed', 'run_id' => $session, 'heartbeat_at' => $now,
 	'last_failure' => ['reason' => 'worker-exit-unknown', 'lane' => -1,
