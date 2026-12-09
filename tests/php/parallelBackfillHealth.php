@@ -34,6 +34,16 @@ $assert($stale['type'] === 'supervisor-unresponsive' &&
 	$stale['at'] === $now - 901 &&
 	$stale['key'] === ParallelBackfillHealth::incident($running, $now + 500)['key'],
 	'A stale supervisor is identified once per session, without repeated alerts');
+$paused = [
+	'state' => 'paused', 'run_id' => $session, 'heartbeat_at' => $now - 10000,
+	'stop_requested' => true, 'desired_workers' => 0, 'pause_reason' => 'graph-deferred'
+];
+$assert(ParallelBackfillHealth::incident($paused, $now) === null,
+	'Collected and durably paused supervisor is not an abandoned process');
+$retired = $paused;
+$retired['state'] = 'retired';
+$assert(ParallelBackfillHealth::incident($retired, $now) === null,
+	'Explicitly retired checkpoint is not a stalled supervisor');
 $failure = [
 	'state' => 'failed', 'run_id' => $session, 'heartbeat_at' => $now,
 	'last_failure' => ['reason' => 'worker-exit-unknown', 'lane' => -1,

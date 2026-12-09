@@ -27,6 +27,8 @@ case "$2" in
 		state=complete
 		if [ "$wiki" = en ] && [ "${WD_CACHE_WINDOW_TEST_EN:-}" = incomplete ]; then
 			state=running
+		elif [ "$wiki" = en ] && [ "${WD_CACHE_WINDOW_TEST_EN:-}" = retired ]; then
+			state=retired
 		fi
 		printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","checkpoint":{"state":"%s"}}\n' "$wiki" "$state"
 		;;
@@ -90,8 +92,9 @@ sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/incomplete.log"
 grep -q 'reason=initial-backfill-incomplete' "$temp/incomplete.log"
 test "$(cat "$temp/count")" -eq 0
 
-unset WD_CACHE_WINDOW_TEST_EN
+export WD_CACHE_WINDOW_TEST_EN=retired
 sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/success.log"
+unset WD_CACHE_WINDOW_TEST_EN
 grep -q 'reason=cycle-complete' "$temp/success.log"
 test "$(cat "$temp/count")" -eq 3
 

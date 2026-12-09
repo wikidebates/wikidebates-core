@@ -226,6 +226,184 @@ final class WDGraphHttpLab {
 		return $text;
 	}
 
+	/**
+	 * Independent real supervisor, CLI children and HTTP origin. Hold one
+	 * in-flight render across a committed relation removal; resume only
+	 * after repair and certification. The governor uses actual CI resources.
+	 */
+	public function probeReviewedParallel(string $argument, string $healthTitle,
+		string $remainingParent, string $removedParent, callable $renew, callable $mutate,
+		callable $repair): void {
+		$cfg = json_decode(file_get_contents($this->state . '/config.json'), true, 32, JSON_THROW_ON_ERROR);
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		same($cfg['database'], $wiki, 'Isolated CLI wiki matches the MariaDB fixture');
+		$title = \MediaWiki\Title\Title::newFromText($argument);
+		$id = (int)$title->getArticleID();
+		$rev = (int)$title->getLatestRevID();
+		check($id > 1 && $rev > 0, 'Actual queued target identity');
+		$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(dirname($this->state), $wiki);
+		$journal = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal($queue, $wiki);
+		$failures = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures($queue);
+		check($journal->snapshot() === null, 'Independent parallel fixture starts without a checkpoint');
+		// Isolate the target from initial test-page creation events.
+		foreach ($queue->pending(10000) as $record) {
+			check($queue->acknowledge($record['pageId'], $record['revisionId'],
+				$record['generation'] ?? null), 'Clear only disposable fixture edit event');
+		}
+		check($queue->enqueue($id, $rev), 'Queue the target actual revision');
+		$queue->saveDailyCursor($id - 1);
+		$initialRecord = $queue->current($id);
+		$epoch = $renew();
+		check(is_int($epoch) && $epoch > 0, 'Clean initial generation');
+		$this->request($healthTitle, 'vector');
+
+		$ini = $this->state . '/parallel-ini';
+		check(mkdir($ini, 0700), 'Private descendant PHP ini directory');
+		file_put_contents($ini . '/99-wd-parallel.ini',
+			'auto_prepend_file=' . __DIR__ . '/argumentGraphParallelBootstrap.php' . "\n");
+		$env = array_merge(getenv(), [
+			'WD_GRAPH_HTTP_STATE' => $this->state,
+			'WD_TEST_REVIEWED_PARALLEL' => '1',
+			'PHP_INI_SCAN_DIR' => (getenv('PHP_INI_SCAN_DIR') ?: '') . ':' . $ini
+		]);
+		$command = [PHP_BINARY, $cfg['install'] . '/maintenance/run.php'];
+		$spawn = static function (string $name, array $args) use ($command, $env, $wiki): array {
+			$log = $env['WD_GRAPH_HTTP_STATE'] . '/parallel-' . $name . '.log';
+			$p = proc_open([...$command, ...$args, '--wiki=' . $wiki],
+				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']],
+				$pipes, null, $env);
+			check(is_resource($p), 'Independent parallel ' . $name . ' process started');
+			return [$p, $log];
+		};
+		$collect = static function (array &$child, int $seconds = 45): array {
+			$deadline = hrtime(true) + $seconds * 1000000000;
+			do {
+				$status = proc_get_status($child[0]);
+				if (!$status['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			check(!$status['running'], 'Independent parallel process did not drain: ' .
+				substr((string)file_get_contents($child[1]), -2500));
+			$exit = $status['exitcode'];
+			proc_close($child[0]);
+			$child[0] = null;
+			return [$exit, (string)file_get_contents($child[1])];
+		};
+		$options = ['Wikidebates:prepareParallelCaches', '--execute', '--reviewed-graph',
+			'--workers=3', '--minerva-devices=android,iphone', '--minerva-delay-ms=250',
+			'--max-load=4', '--reserve-mb=2048', '--max-health-ms=2500', '--max-db-ms=500',
+			'--max-seconds=600', '--health-title=' . $healthTitle];
+		$target = $this->state . '/parallel-render-target';
+		$entered = $this->state . '/parallel-render-entered';
+		$release = $this->state . '/parallel-render-release';
+		file_put_contents($target, $title->getPrefixedDBkey());
+		$children = [];
+		try {
+			$children['first'] = $spawn('first', $options);
+			$deadline = hrtime(true) + 60000000000;
+			do {
+				clearstatcache(true, $entered);
+				if (is_file($entered) || !proc_get_status($children['first'][0])['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			check(is_file($entered), 'Actual anonymous render reached barrier (real governor): ' .
+				substr((string)file_get_contents($children['first'][1]), -4000));
+			$before = $journal->snapshot();
+			check($before !== null && $before['state'] === 'running' &&
+				$before['desired_workers'] >= 2 && !$before['stop_requested'],
+				'Supervisor granted real queue and scan permits');
+			same($initialRecord, $queue->current($id), 'In-flight page is not acknowledged');
+			same($epoch, $renew(), 'Lease renewal keeps the real in-flight generation');
+			$children['collision'] = $spawn('collision', [
+				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1',
+				'--queue-limit=0', '--minerva-delay-ms=250', '--max-seconds=480', '--json'
+			]);
+			[$collisionExit, $collisionLog] = $collect($children['collision'], 8);
+			check($collisionExit !== 0 && str_contains($collisionLog,
+				'Another preparation worker owns the wiki lock'), 'Ordinary worker is excluded by real supervisor lock');
+			$mutate();
+			touch($release);
+			[$exit, $log] = $collect($children['first']);
+			$paused = $journal->snapshot();
+			check($exit === 0 && $paused['state'] === 'paused' &&
+				$paused['pause_reason'] === 'graph-deferred' && $paused['desired_workers'] === 0 &&
+				$paused['last_failure'] === null && $paused['stop_requested'],
+				'Real supervisor collects graph-deferred children and pauses: ' . substr($log, -4000));
+			same($before['metrics']['deferred'], $paused['metrics']['deferred'],
+				'Graph pause does not consume page deferral budget');
+			same($id - 1, $paused['lanes'][0]['after'], 'Interrupted page frontier did not advance');
+			same($id - 1, $queue->dailyCursor(), 'Historical daily cursor preserved');
+			check($queue->current($id) !== null, 'Interrupted target remains durably queued');
+			check(!array_filter($failures->summary()['recent'],
+				static fn(array $f): bool => $f['page_id'] === $id), 'Graph pause is not a target page error');
+			$children['closed'] = $spawn('closed', $options);
+			[$closedExit, $closedLog] = $collect($children['closed'], 12);
+			check($closedExit === 0 && str_contains($closedLog, '"state":"graph-deferred"') &&
+				$journal->snapshot() === $paused, 'Dirty graph refuses new session without changing checkpoint');
+			$this->closed($argument, [$remainingParent, $removedParent], 'wk-graph-navigation-unavailable');
+
+			$newEpoch = $repair();
+			check(is_int($newEpoch) && $newEpoch > $epoch, 'Real edited graph has a new sealed generation');
+			$children['resume'] = $spawn('resume', $options);
+			[$resumeExit, $resumeLog] = $collect($children['resume'], 100);
+			$done = $journal->snapshot();
+			check($resumeExit === 0 && $done['state'] === 'complete' &&
+				$done['run_id'] !== $paused['run_id'] &&
+				$done['metrics']['completed'] > $paused['metrics']['completed'] &&
+				$done['metrics']['cache_created'] > 0 &&
+				$done['metrics']['deferred'] === $paused['metrics']['deferred'] &&
+				$done['last_failure'] === null && $queue->dailyCursor() === 0 &&
+				$queue->current($id) === null, 'Resumed real workers complete the same lanes and queue: ' .
+					substr($resumeLog, -4000));
+			// Check the actual files through independent ordinary requests
+			// before issuing any new prewarm that could fill a missing entry.
+			$renderCount = $this->renderCount();
+			foreach ([
+				['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+				['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+				['minerva', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1']
+			] as [$skin, $ua]) {
+				$r = $this->request($argument, $skin, [], [], $ua, $this->language);
+				same('HIT', $r['cache'], 'Resumed actual canonical ' . $skin . ' HIT');
+				$this->content($r, [$remainingParent], [$removedParent, 'wk-graph-navigation-unavailable']);
+			}
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$vector = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+			check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $vector), 'Resumed Vector CLI local admission');
+			foreach (['android', 'iphone'] as $device) {
+				$mobile = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id,
+					'--device=' . $device, '--skip-valid']);
+				check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $mobile), 'Resumed Minerva CLI local admission');
+			}
+			same($renderCount, $this->renderCount(), 'All post-resume admission checks avoid new renders');
+			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
+				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
+				'renewal_same_generation' => true, 'ordinary_worker_excluded' => true,
+				'paused_without_frontier' => true, 'dirty_restart_refused' => true,
+				'new_generation_resume' => true, 'canonical_http_hits' => 3,
+				'canonical_cli_local_hits' => 3, 'reading_reused' => true
+			], JSON_THROW_ON_ERROR) . "\n";
+		} finally {
+			touch($release);
+			foreach ($children as &$child) {
+				if (is_resource($child[0])) {
+					$journal->stop();
+					try {
+						$collect($child, 15);
+					} catch (RuntimeException $error) {
+						proc_terminate($child[0]);
+						proc_close($child[0]);
+						$child[0] = null;
+					}
+				}
+			}
+			unset($child);
+			foreach ([$target, $entered, $release] as $path) {
+				if (is_file($path)) { unlink($path); }
+			}
+		}
+	}
+
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
 	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;

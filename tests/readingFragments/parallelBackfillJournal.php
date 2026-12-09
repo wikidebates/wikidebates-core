@@ -176,6 +176,118 @@ try {
 	$journal->stop();
 	parallelAssert($journal->snapshot()['stop_requested'], 'Stop request persists');
 
+	// Reviewed sessions start without render permits, and a graph pause
+	// retains the exact lane frontier without recording a failure.
+	$reviewRoot = $root . '/reviewed';
+	if (!mkdir($reviewRoot, 0700)) { throw new RuntimeException('Cannot make reviewed fixture'); }
+	$reviewQueue = new CachePreparationQueue($reviewRoot, 'reviewedwikidebates');
+	$reviewJournal = new ParallelBackfillJournal($reviewQueue, 'reviewedwikidebates');
+	$review = $reviewJournal->activate(100, 110, 3, $signature, false, true);
+	$oldToken = $review['run_id'];
+	parallelAssert($review['desired_workers'] === 0, 'No work before verified health sample');
+	$reviewJournal->heartbeat($oldToken, 2);
+	$reviewJournal->completed($oldToken, 0, 101, 'complete', ['vector' => 'LOCAL_HIT']);
+	$reviewQueue->enqueue(102, 202);
+	$pending = $reviewQueue->current(102);
+	$reviewJournal->stopForGraph($oldToken);
+	$reviewJournal->heartbeat($oldToken, 3);
+	$stopped = $reviewJournal->snapshot();
+	parallelAssert($stopped['stop_requested'] && $stopped['desired_workers'] === 0 &&
+		$stopped['pause_reason'] === 'graph-deferred', 'A racing health sample cannot grant new permits');
+	mustReject(fn() => $reviewJournal->completed($oldToken, 0, 102, 'graph-deferred', []));
+	$recorded = false;
+	parallelAssert(!$reviewJournal->completed($oldToken, 0, 102, 'complete', ['vector' => 'HTTP_HIT']) &&
+		!$reviewJournal->exhausted($oldToken, 0) &&
+		!$reviewJournal->deferred($oldToken, 0, 102, 'WRITE_FAILED', $reviewQueue,
+			static function () use (&$recorded): void { $recorded = true; }) &&
+		!$recorded && $reviewJournal->snapshot() === $stopped,
+		'A racing completed page or failure cannot advance a lane after the atomic graph pause');
+	$reviewJournal->markPaused($oldToken);
+	$paused = $reviewJournal->snapshot();
+	parallelAssert($paused['state'] === 'paused' && $paused['lanes'][0]['after'] === 101 &&
+		$paused['metrics']['deferred'] === 0 && $paused['last_failure'] === null &&
+		$reviewQueue->current(102) === $pending, 'Graph pause is not a page failure or acknowledgement');
+	$next = $reviewJournal->activate(100, 120, 3, $signature, false, true);
+	parallelAssert($next['run_id'] !== $oldToken && $next['state'] === 'running' &&
+		$next['desired_workers'] === 0 && !isset($next['pause_reason']) &&
+		$next['lanes'] === $paused['lanes'] && $next['high_watermark'] === 110,
+		'New generation session resumes exact saved lanes and waits for health');
+	mustReject(fn() => $reviewJournal->stopForGraph($oldToken));
+	mustReject(fn() => $reviewJournal->markPaused($next['run_id']));
+	parallelAssert(!$reviewJournal->snapshot()['stop_requested'],
+		'Stale worker cannot stop new supervisor');
+
+	// An incompatible checkpoint must never lend its cursor to a new
+	// contract. Retire only the exact stopped snapshot after all locks
+	// are free; preserve even a later lane's progress in the archive.
+	$retireRoot = $root . '/retirement';
+	if (!mkdir($retireRoot, 0700)) { throw new RuntimeException('Cannot make retirement fixture'); }
+	$retireQueue = new CachePreparationQueue($retireRoot, 'retirewikidebates');
+	$retireJournal = new ParallelBackfillJournal($retireQueue, 'retirewikidebates');
+	$retireQueue->saveDailyCursor(100);
+	$retireQueue->enqueue(103, 203);
+	$retireRecord = $retireQueue->current(103);
+	$retiring = $retireJournal->activate(100, 110, 2, $signature, false, true);
+	$retireToken = $retiring['run_id'];
+	$retireJournal->completed($retireToken, 0, 101, 'complete', ['vector' => 'CREATED']);
+	$retireJournal->completed($retireToken, 1, 106, 'complete', ['vector' => 'LOCAL_HIT']);
+	$runningRef = ParallelBackfillJournal::retirementReference($retireJournal->snapshot());
+	mustReject(fn() => $retireJournal->retire($runningRef));
+	$retireJournal->stopForGraph($retireToken);
+	$retireJournal->markPaused($retireToken);
+	$old = $retireJournal->snapshot();
+	$ref = ParallelBackfillJournal::retirementReference($old);
+	$changedSignature = hash('sha256', 'rotated reviewed contract');
+	mustReject(fn() => $retireJournal->activate(100, 110, 2, $changedSignature));
+	mustReject(fn() => $retireJournal->retire($runningRef));
+	$workerLock = $retireQueue->tryLockWorker();
+	parallelAssert(is_resource($workerLock), 'Daily worker lock fixture');
+	mustReject(fn() => $retireJournal->retire($ref));
+	fclose($workerLock);
+	$orphan = $retireJournal->tryLockLane(63);
+	parallelAssert(is_resource($orphan), 'Orphan edit-worker lock fixture');
+	mustReject(fn() => $retireJournal->retire($ref));
+	fclose($orphan);
+	$orphan = $retireJournal->tryLockLane(1);
+	mustReject(fn() => $retireJournal->retire($ref));
+	fclose($orphan);
+	parallelAssert($retireQueue->dailyCursor() === 100 &&
+		$retireJournal->snapshot() === $old, 'Rejected retirements leave the checkpoint and cursor intact');
+	$oldFile = $retireQueue->parallelDirectory() . '/checkpoint.json';
+	$archiveFile = $retireQueue->parallelDirectory() . '/retired-' . $ref . '.json';
+	$raw = file_get_contents($oldFile);
+	file_put_contents($archiveFile, 'unexpected archive');
+	chmod($archiveFile, 0600);
+	mustReject(fn() => $retireJournal->retire($ref));
+	parallelAssert($retireQueue->dailyCursor() === 100, 'Conflicting archive cannot advance recovery');
+	unlink($archiveFile);
+	// Simulate interruption after archival, before the final state write.
+	parallelAssert(link($oldFile, $archiveFile), 'Pre-existing exact archive fixture');
+	$retireQueue->saveDailyCursor(0);
+	$retireJournal->retire($ref);
+	$retired = $retireJournal->snapshot();
+	parallelAssert($retired['state'] === 'retired' &&
+		$retired['lanes'] === $old['lanes'] && $retired['metrics'] === $old['metrics'] &&
+		$retired['retirement_reference'] === $ref &&
+		file_get_contents($archiveFile) === $raw &&
+		(fileperms($archiveFile) & 0077) === 0 &&
+		$retireQueue->dailyCursor() === 0 && $retireQueue->current(103) === $retireRecord,
+		'Retirement preserves the incomplete scan and pending edits, and rewinds only the cursor');
+	parallelAssert(!ParallelBackfillJournal::blocksDailyScan($retired) &&
+		ParallelBackfillJournal::blocksDailyScan($old),
+		'Only explicit terminal retirement unblocks ordinary scanning');
+	mustReject(fn() => $retireJournal->completed($retireToken, 0, 102, 'complete', []));
+	$retireQueue->saveDailyCursor(7);
+	$retireJournal->retire($ref);
+	parallelAssert($retireQueue->dailyCursor() === 7, 'Retried retirement cannot rewind later daily work');
+	mustReject(fn() => $retireJournal->activate(7, 120, 2, $changedSignature));
+	$fresh = $retireJournal->activate(7, 120, 3, $changedSignature, true, true);
+	parallelAssert($fresh['start_after'] === 7 && $fresh['metrics']['completed'] === 0 &&
+		$fresh['run_id'] !== $retireToken && $fresh['desired_workers'] === 0 &&
+		file_get_contents($archiveFile) === $raw,
+		'New cycle follows the ordinary cursor and does not inherit obsolete completion metrics');
+	mustReject(fn() => $retireJournal->retire($ref));
+
 	// Separate session so the existing journal recovery assertions remain
 	// unchanged: "deferred" is neither a cache hit nor a discarded page.
 	$deferRoot = $root . '/deferred';
@@ -194,7 +306,14 @@ try {
 			$deferQueue->current(1) === $legacy, 'Retired records cannot justify advancing the scan');
 	}
 	parallelAssert($deferQueue->enqueue(1, 11), 'Prepare a durable retry queue record');
-	$deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue);
+	mustReject(fn() => $deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue,
+		static function (): void { throw new RuntimeException('Fixture diagnostic write failed'); }));
+	parallelAssert($deferJournal->snapshot()['lanes'][0]['after'] === 0,
+		'Failed diagnostic write cannot advance the scan frontier');
+	$recorded = false;
+	parallelAssert($deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue,
+		static function () use (&$recorded): void { $recorded = true; }) && $recorded,
+		'Real failure diagnostic is retained before publishing deferred frontier');
 	$deferred = $deferJournal->snapshot();
 	parallelAssert($deferred['lanes'][0]['after'] === 1 &&
 		$deferred['metrics']['deferred'] === 1 &&

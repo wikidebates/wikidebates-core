@@ -224,3 +224,95 @@ Vector, Minerva et Lecture. Ils ne remplacent PAS une mesure A/B du debit,
 du temps de reponse et de la saturation PHP-FPM/MariaDB sur le serveur 12
 coeurs. La borne optimale de travailleurs doit etre etablie lors de ces
 mesures sans perturber les sites publics.
+
+
+## Candidat expérimental avec graphe SQL certifié
+
+La préparation parallèle avec lecteur SQL nécessite maintenant l'option
+explicite `--reviewed-graph`. Ce mode a passé les essais indépendants MariaDB et HTTP FR/EN avec
+Minerva amont et le fork privé. Il reste **à valider en production sur un
+périmètre borné**. Ne pas l'ajouter aux crons
+ni l'utiliser sur la production tant que la procédure de reprise et les
+mesures de santé ne sont pas validées.
+
+Le superviseur réserve le contrat et la génération propre actuels, sans
+lier le travail à l'ancienne date d'expiration du bail. Chaque travailleur
+ouvre cette même fenêtre avant les phases de chaque page ; le coordinateur
+conserve les contrôles de génération, de révision, de visibilité et de preuve
+propres aux caches. Un renouvellement du même bail reste compatible.
+Une transition, un contrat différent ou une fenêtre indisponible demande
+l'arrêt de toute la session. Une page reportée pour le graphe ne consomme
+pas de retry, ne crée pas d'erreur locale et n'avance pas sa plage.
+
+Les permis démarrent à zéro avant le premier contrôle de santé. Le mode
+expérimental exige 2 ou 3 permis maximum, un seuil de charge de 4 au plus,
+2048 Mio de RAM disponible au minimum, un contrôle HTTP de 2500 ms au plus
+et un contrôle SQL de 500 ms au plus. Un permis est réservé au consommateur
+des modifications directes. Avec trois permis sains, deux plages historiques
+peuvent donc travailler en plus du consommateur de la file. Le contrôleur
+ne redémarre pas après une pause dure lorsque la charge reste au-dessus du
+seuil. Ces seuils sont des bornes prudentes de test, pas une preuve de
+capacité du serveur.
+
+Après collecte effective de tous les enfants, un arrêt incomplet devient
+`paused`, avec `pause_reason: graph-deferred` ou `stop-requested`.
+Il conserve toutes les plages, ne marque pas le cycle terminé et ne
+déclenche pas de fausse alerte de superviseur abandonné. Une disparition
+du superviseur avant collecte reste détectée comme incident. Un ancien
+jeton ne peut ni modifier le checkpoint ni interrompre une nouvelle session.
+
+Une reprise explicite ouvre une nouvelle génération propre, mais exige
+les mêmes plages, paramètres d'identité des caches, contrat, certification
+HTML, environnement de rendu et variantes mobiles. Si ces derniers ont
+changé, la reprise est refusée. Le retrait contrôlé ci-dessous permet de reprendre
+le balayage ordinaire sans hériter de la progression obsolète. La file
+directe reste disponible en `--queue-only` lorsqu'aucun superviseur ne
+détient le verrou. Ne pas transformer manuellement un journal inachevé en
+cycle terminé. Un balayage terminé indique un parcours, pas une garantie
+de couverture admissible de toutes les pages après des éditions ultérieures.
+
+Validation du candidat : les campagnes Ferme 48388626002 et Minerva privé
+48389766276 ont confirmé sur les deux langues la modification réelle d'un
+ancêtre pendant un rendu HTTP, le renouvellement du même bail, l'exclusion
+du travailleur ordinaire, la suspension sans avancer le curseur, le refus
+de reprendre sur le graphe sale, la reprise après réparation/certification,
+les HIT HTTP et CLI des trois variantes et la réutilisation Lecture.
+Ce scénario fait partie du laboratoire HTTP ordinaire.
+Le test CLI de retrait a également réussi ; la sonde de stockage 48388548002
+confirme les liens physiques non écrasants FR/EN en production.
+Il reste à observer l'arrêt sur budget temporel en mode certifié, et à mesurer
+le débit et les ressources, notamment la latence publique et la contention
+SQL/PHP, sur des essais bornés avant toute planification permanente.
+Aucune activation, modification de TTL ou installation de cron n'est
+incluse dans ce candidat.
+
+
+### Retrait explicite d'un cycle incompatible
+
+Un changement de contrat, de profil ou de configuration peut rendre le
+checkpoint incompatible avec la reprise. Ne pas supprimer le journal,
+modifier manuellement les plages ni annoncer un cycle terminé.
+
+1. Demander l'arrêt avec `--stop`, puis contrôler la disparition des
+   travailleurs. Lire `--status` : un checkpoint inachevé expose une
+   `retirement_reference` de 64 caractères qui identifie son état exact.
+2. Appeler séparément `--retire-cycle=<retirement_reference>`. La commande
+   refuse un état modifié depuis l'inspection, une session encore active,
+   ou un verrou de travailleur encore détenu, y compris par un orphelin.
+3. Le checkpoint d'origine est archivé dans le répertoire privé parallel
+   sans écraser d'archive existante. Le curseur quotidien revient à zéro,
+   puis le journal passe à `retired`, jamais à `complete`.
+4. Le parcours ordinaire peut repartir de zéro avec les vérifications
+   d'admissibilité normales. Un nouveau parcours parallèle exige encore
+   `--new-cycle` et les validations du mode concerné.
+
+Aucun fichier HTML, fragment, enregistrement de file ni journal d'erreur
+n'est supprimé. Les caches encore admissibles restent réutilisables.
+L'opération est relançable après interruption : tant que le dernier
+checkpoint n'est pas publié, l'ancien verrou logique bloque le scan
+ordinaire. Répéter une retraite déjà réussie ne recule pas un curseur
+quotidien qui a avancé depuis. La présence d'un état `retired` indique
+un abandon explicite de la progression ancienne, pas une couverture
+complète. Les liens physiques du stockage privé ont été vérifiés par des fichiers
+jetables, sans toucher les checkpoints réels. Le scénario CLI de retrait
+est testé en laboratoire ; ne pas retirer un cycle réel sans nécessité.
