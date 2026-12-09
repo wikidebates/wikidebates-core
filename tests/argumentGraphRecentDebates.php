@@ -18,7 +18,7 @@ if ( $httpEnabled && !$reuse ) {
 	throw new RuntimeException( 'HTTP lab requires the reviewed render cache' );
 }
 // Keep the targeted mutation sequence isolated from the existing full
-// regression fixture. Farm HTTP CI automatically executes both, with
+// regression fixture. Farm HTTP CI automatically executes each, with
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
@@ -30,6 +30,13 @@ if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_PROFILE_REUSE' => '1' ] ) );
 	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
 		throw new RuntimeException( 'Isolated reviewed HTML profile regression failed' );
+	}
+	// Keep the real supervisor mutation/restart scenario in the required
+	// Farm HTTP campaign, not only in a one-off test branch.
+	$process = proc_open([PHP_BINARY, __FILE__, $language], [STDIN, STDOUT, STDERR],
+		$pipes, null, array_merge(getenv(), ['WD_TEST_REVIEWED_PARALLEL' => '1']));
+	if (!is_resource($process) || proc_close($process) !== 0) {
+		throw new RuntimeException('Isolated reviewed parallel graph regression failed');
 	}
 }
 function checkTargetedReplayProcess( $process ): void {
