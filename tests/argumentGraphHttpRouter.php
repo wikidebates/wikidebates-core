@@ -52,7 +52,11 @@ function wdGraphHttpSettings( $settings ): void {
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
-		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
+		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
+			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),
+		// Request-local non-SQL stash only for this single-primary diagnostic.
+		// It exercises native cookie emission, not cross-request replication consistency.
+		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,
 		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 		'CacheEpoch' => '20200101000000', 'JobRunRate' => 0,

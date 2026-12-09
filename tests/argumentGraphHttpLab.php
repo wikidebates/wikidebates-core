@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -192,6 +192,43 @@ final class WDGraphHttpLab {
 					'Actual HTTP response satisfies reviewed Vector prewarm contract' );
 			}
 		}
+	}
+
+	/**
+	 * Observe real native chronology emission on repeated cookie-free GETs.
+	 * No artificial response header, no purge, no changes to application code.
+	 */
+	public function probeChronologyCold( array $pages ): void {
+		$this->setFlag( 'chronology-cold', true );
+		try {
+			foreach ( $pages as $title ) {
+				$observations = [];
+				foreach ( [ 'vector', 'vector', 'vector', 'minerva', 'minerva' ] as $skin ) {
+					$before = $this->renderCount();
+					$response = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
+					$local = json_decode( file_get_contents( $this->state . '/local-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
+					check( is_bool( $local ), 'Existing snapshot admission observed before each GET' );
+					$cookies = $response['headers']['set-cookie'] ?? [];
+					$state = $response['cache'];
+					$reason = VectorCacheEligibility::reviewedResponseFailure( $state, $cookies );
+					if ( $state === 'HIT' || $state === 'MISS' ) {
+						same( [], $cookies, 'No response cookie may be stored or replayed' );
+						$this->transport( $response );
+					}
+					if ( $reason === 'RETRY_REVIEWED_COOKIE_CHRONOLOGY' ) {
+						same( 'BYPASS; reason=header-set-cookie', $state, 'Native chronology response remains refused' );
+					}
+					$observations[] = [
+						'skin' => $skin, 'local_before' => $local,
+						'cache' => in_array( $state, [ 'MISS', 'HIT' ], true ) ? $state : $reason,
+						'cookie_count' => count( $cookies ), 'renders' => $this->renderCount() - $before,
+						'body_sha256' => hash( 'sha256', $response['body'] ),
+					];
+				}
+				echo json_encode( [ 'type' => 'chronology-cold-probe', 'language' => $this->language,
+					'fixture_title' => $title, 'observations' => $observations ], JSON_THROW_ON_ERROR ) . "\n";
+			}
+		} finally { $this->setFlag( 'chronology-cold', false ); }
 	}
 
 	/** External policies remain authoritative, including after the early HTTP veto. */
