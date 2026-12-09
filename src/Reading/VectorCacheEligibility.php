@@ -69,6 +69,39 @@ final class VectorCacheEligibility {
 		return $diagnostic === 'HIT' ? 'REUSED' : 'CREATED';
 	}
 
+	/**
+	 * Diagnostic only, called after the existing HTTP acceptance test failed.
+	 * Never return a success, an arbitrary remote string or any cookie value.
+	 * A chronology observation is not permission to store or replay a cookie.
+	 *
+	 * @param array $responseCookies All Set-Cookie field values, not the last one
+	 */
+	public static function reviewedResponseFailure(string $diagnostic, array $responseCookies): string {
+		if ($diagnostic === 'BYPASS; reason=header-set-cookie') {
+			if ($responseCookies === []) {
+				return 'RETRY_REVIEWED_COOKIE_UNOBSERVED';
+			}
+			$cookie = count($responseCookies) === 1 ? reset($responseCookies) : null;
+			if (is_string($cookie) && strlen($cookie) <= 8192 &&
+				!preg_match('/[\r\n]/', $cookie) &&
+				preg_match('/\AcpPosIndex=[1-9][0-9]{0,18}(?:@|%40)[1-9][0-9]{0,18}(?:#|%23)[a-f0-9]{32}(?:;|\z)/D', $cookie)) {
+				return 'RETRY_REVIEWED_COOKIE_CHRONOLOGY';
+			}
+			return 'RETRY_REVIEWED_COOKIE_OTHER';
+		}
+		return match ($diagnostic) {
+			'' => 'RETRY_REVIEWED_NO_HEADER',
+			'BYPASS; reason=graph-proof', 'BYPASS; reason=contract' => 'RETRY_REVIEWED_GRAPH_PROOF',
+			'BYPASS; reason=parser-proof-missing', 'BYPASS; reason=parser-proof-mixed',
+			'BYPASS; reason=parser-revision', 'BYPASS; reason=parser-output-missing' => 'RETRY_REVIEWED_PARSER_PROOF',
+			'BYPASS; reason=parser-expiry' => 'RETRY_REVIEWED_PARSER_EXPIRY',
+			'BYPASS; reason=not-stored', 'BYPASS; reason=storage-error',
+			'BYPASS; reason=busy' => 'RETRY_REVIEWED_NOT_STORED',
+			default => str_starts_with($diagnostic, 'BYPASS;') ?
+				'RETRY_REVIEWED_BYPASS' : 'RETRY_REVIEWED_RESPONSE',
+		};
+	}
+
 	public static function hasSmwSpecialArticle(int $namespace): bool {
 		foreach (['SMW_NS_PROPERTY', 'SMW_NS_CONCEPT'] as $constant) {
 			if (defined($constant) && constant($constant) === $namespace) {

@@ -96,6 +96,33 @@ try {
 		'{"pageId":99,"state":"RETRY_REVIEWED_RESPONSE"}') === 'RETRY_REVIEWED_RESPONSE',
 		'Queue retains the bounded reviewed failure reason');
 
+	$chronologyCookie = 'cpPosIndex=1%401796745990%23' . str_repeat('a', 32) .
+		'; expires=Wed, 09 Dec 2026 12:00:00 GMT; path=/; HttpOnly';
+	foreach ([
+		['BYPASS; reason=header-set-cookie', [$chronologyCookie], 'RETRY_REVIEWED_COOKIE_CHRONOLOGY'],
+		['BYPASS; reason=header-set-cookie', [$chronologyCookie, 'private=DO_NOT_LOG_FIXTURE'], 'RETRY_REVIEWED_COOKIE_OTHER'],
+		['BYPASS; reason=header-set-cookie', ['cpPosIndex=DO_NOT_LOG_FIXTURE'], 'RETRY_REVIEWED_COOKIE_OTHER'],
+		['BYPASS; reason=header-set-cookie', [], 'RETRY_REVIEWED_COOKIE_UNOBSERVED'],
+		['BYPASS; reason=graph-proof', [], 'RETRY_REVIEWED_GRAPH_PROOF'],
+		['BYPASS; reason=parser-proof-mixed', [], 'RETRY_REVIEWED_PARSER_PROOF'],
+		['BYPASS; reason=parser-expiry', [], 'RETRY_REVIEWED_PARSER_EXPIRY'],
+		['BYPASS; reason=not-stored', [], 'RETRY_REVIEWED_NOT_STORED'],
+		['', [], 'RETRY_REVIEWED_NO_HEADER'],
+		['BYPASS; reason=DO_NOT_LOG_FIXTURE', [], 'RETRY_REVIEWED_BYPASS'],
+		['DO_NOT_LOG_FIXTURE', [], 'RETRY_REVIEWED_RESPONSE'],
+		['HIT', [], 'RETRY_REVIEWED_RESPONSE'],
+	] as [$diagnostic, $cookies, $expected]) {
+		$failure = VectorCacheEligibility::reviewedResponseFailure($diagnostic, $cookies);
+		$check($failure === $expected, 'Reviewed Vector failure classification is bounded');
+		$json = json_encode(['pageId' => 99, 'state' => $failure], JSON_THROW_ON_ERROR);
+		$check(CachePreparationResults::knownVectorFailure(99, $json) === $expected,
+			'The same diagnostic survives a failed child process');
+		$check(!CachePreparationResults::interpret('vector', 99, 0, $json)['ok'],
+			'No diagnostic failure can acknowledge a page, even on exit zero');
+		$check(!str_contains($json, 'DO_NOT_LOG_FIXTURE') && !str_contains($json, $chronologyCookie),
+			'Neither private response values nor arbitrary diagnostics enter reports');
+	}
+
 	$queue = new CachePreparationQueue($root, 'fr');
 	$coordinator = new CachePreparationCoordinator($queue);
 	$lock = $queue->tryLockWorker();
@@ -586,7 +613,7 @@ foreach ($argv as $arg) {
 }
 if ($pageId === 99) { exit(2); }
 if ($pageId === 98) {
-	echo json_encode(['pageId' => 98, 'state' => 'RETRY_REVIEWED_RESPONSE']), "\n";
+	echo json_encode(['pageId' => 98, 'state' => 'RETRY_REVIEWED_COOKIE_CHRONOLOGY']), "\n";
 	exit(1);
 }
 switch ($argv[1] ?? '') {
@@ -612,7 +639,7 @@ PHP;
 		$check(!$commands->prepare($phase, 99)['ok'],
 			'Real shell-free subprocess runner rejects failing ' . $phase . ' exit');
 	}
-	$check($commands->prepare('vector', 98) === ['ok' => false, 'status' => 'RETRY_REVIEWED_RESPONSE'],
+	$check($commands->prepare('vector', 98) === ['ok' => false, 'status' => 'RETRY_REVIEWED_COOKIE_CHRONOLOGY'],
 		'Failed Vector subprocess preserves only a known bounded JSON diagnostic');
 	$dual = new CachePreparationCommands($root, 'fr', 250, 10, ['android', 'iphone']);
 	$dualStarted = microtime(true);
