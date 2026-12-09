@@ -118,6 +118,37 @@ final class GraphHtmlCache {
 			'contract' => $contract, 'skin' => $skin];
 	}
 
+	/** Read the same raw request dimensions at admission and publication. */
+	private static function requestVariant($context, string $skin): string {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return json_encode([self::FORMAT, $skin, $request->getRequestURL(),
+			$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
+			$request->getHeader('Host'), $request->getHeader('User-Agent'),
+			$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * A shared key is a stronger promise than an exact key. Recheck the
+	 * effective renderer and request envelope at publication, after hooks
+	 * have run. Never re-key a response whose initial profile changed.
+	 */
+	private static function sameProfile($context, $out, $title, string $skin,
+		string $contract, string $exact, string $profile, array $identity): bool {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return $context->getOutput() === $out &&
+			$context->getTitle()->equals($title) &&
+			$context->getSkin()->getSkinName() === $skin &&
+			!$context->getUser()->isRegistered() && !$request->getSession()->isPersistent() &&
+			empty($_SERVER['REMOTE_USER']) && empty($_SERVER['PHP_AUTH_USER']) &&
+			!$request->getHeader('Authorization') && !$request->getHeader('Cookie') &&
+			$request->getMethod() === 'GET' &&
+			GraphReadReview::configuredContract($config->get('LanguageCode')) === $contract &&
+			self::requestVariant($context, $skin) === $exact &&
+			GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity) === $profile;
+	}
+
 	/** Exact variant for the canonical, cookie-free HTTP prewarm request. */
 	public static function prewarmVariant(string $url, string $server, string $language,
 		string $skin, string $userAgent): ?string {
@@ -145,7 +176,8 @@ final class GraphHtmlCache {
 	}
 
 	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
-		int $revision, string $touched, string $skin, string $url, string $userAgent): ?array {
+		int $revision, string $touched, string $skin, string $url, string $userAgent,
+		bool $allowExactSource = false): ?array {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -162,9 +194,18 @@ final class GraphHtmlCache {
 				return null;
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
-			$entry = FileHooks::store($config)->readIfPresent($title->getPrefixedDBkey(), $variant, $identity)['entry'];
-			return ($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)
-				? $entry : null;
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant, $identity);
+			// An old exact file must not acknowledge preparation of a new
+			// profile. Reading may still use an admitted exact source.
+			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
+			$store = FileHooks::store($config);
+			foreach ($variants as $lookup) {
+				$entry = $store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'];
+				if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+					return $entry;
+				}
+			}
+			return null;
 		} catch (\Throwable $error) {
 			return null;
 		}
@@ -198,17 +239,27 @@ final class GraphHtmlCache {
 			}
 			$url = $title->getFullURL();
 			foreach ($variants as [$skin, $ua]) {
-				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true);
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
 				if ($html === '') { continue; }
+				$proof = [
+					'stamp' => self::stampForEntry($entry),
+					'source_sha256' => $entry['reviewed_proof']['body_sha256'],
+					'expires' => $entry['expires']
+				];
+				$exact = self::prewarmVariant($url, (string)$config->get('Server'),
+					$config->get('LanguageCode'), $skin, $ua);
+				if ($exact === null) { continue; }
+				if ($entry['variant'] !== $exact) {
+					// Only the approved shared key or the canonical exact key
+					// can come from prewarmEntry. Retain the former's approval
+					// in the fragment proof; never export the raw key or UA.
+					$proof['profile'] = ['skin' => $skin, 'variant_sha256' => hash('sha256', $entry['variant'])];
+				}
 				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
-					'_expires' => $entry['expires'], '_graph_html' => [
-						'stamp' => self::stampForEntry($entry),
-						'source_sha256' => $entry['reviewed_proof']['body_sha256'],
-						'expires' => $entry['expires']
-					]];
+					'_expires' => $entry['expires'], '_graph_html' => $proof];
 			}
 		} catch (\Throwable $error) {
 			FragmentService::log($error);
@@ -335,16 +386,16 @@ final class GraphHtmlCache {
 			$page = $article->getPage();
 			$identity = self::identity($config, $contract, $skin, (int)$page->getId(),
 				(int)$page->getLatest(), (string)$page->getTouched());
-			// All supported Vary values are represented in the variant.
+			// Keep the full exact variant unless a separate, bounded profile
+			// review explicitly approves these request dimensions.
 			// Gzip is negotiated after replay of the plaintext bytes.
-			$variant = json_encode([self::FORMAT, $skin, $request->getRequestURL(),
-				$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
-				$request->getHeader('Host'), $request->getHeader('User-Agent'),
-				$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+			$exact = self::requestVariant($context, $skin);
+			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity);
+			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
-			if (self::admits($snapshot['entry'], $title, $identity)) {
+			if (($snapshot['entry']['variant'] ?? null) === $variant && self::admits($snapshot['entry'], $title, $identity)) {
 				$entry = $snapshot['entry'];
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
@@ -372,7 +423,8 @@ final class GraphHtmlCache {
 			$out->forcePrivateCacheResponse();
 			$capturedFill = $fill;
 			$started = ob_start(static function ($html, $phase) use (
-				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill
+				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill,
+				$profile, $exact, $contract
 			) {
 				try {
 					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
@@ -394,6 +446,11 @@ final class GraphHtmlCache {
 					};
 					if ($reason !== null) {
 						self::bypass($context, $reason);
+						return $html;
+					}
+					if ($profile !== null &&
+						!self::sameProfile($context, $out, $title, $skin, $contract, $exact, $profile, $identity)) {
+						self::bypass($context, 'profile-changed');
 						return $html;
 					}
 					$headers = ResponsePolicy::headersForReviewedStorage($html,

@@ -21,10 +21,15 @@ if ( $httpEnabled && !$reuse ) {
 // regression fixture. Farm HTTP CI automatically executes both, with
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
-	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' ) {
+	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
+	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
+		$pipes, null, array_merge( getenv(), [ 'WD_TEST_PROFILE_REUSE' => '1' ] ) );
+	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
+		throw new RuntimeException( 'Isolated reviewed HTML profile regression failed' );
+	}
 }
 function checkTargetedReplayProcess( $process ): void {
 	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
@@ -502,6 +507,11 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if ( getenv( 'WD_TEST_PROFILE_REUSE' ) === '1' ) {
+			$publish();
+			$httpLab->probeReviewedProfile( $b, $neutralName, $orphan );
+			return;
+		}
 		if ( getenv( 'WD_TEST_CHRONOLOGY_COLD' ) === '1' ) {
 			$publish();
 			$httpLab->probeChronologyCold( [ $b, $neutralName ] );

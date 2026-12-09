@@ -1,0 +1,75 @@
+# Reviewed anonymous HTML request profiles
+
+The optional setting $wgWikidebatesNativeGraphHtmlProfileReview defaults to
+false. Keep it false until a separate review establishes equivalence for
+the exact deployed renderer, extensions, request tuples and page scope.
+The existing graph review is necessary but does not approve this policy.
+Disposable fixture success is not a production approval.
+
+A version 1 descriptor contains exactly:
+
+- version: integer 1
+- language: fr or en, matching the wiki
+- graph_contract: current configured reader contract (64 lowercase hex)
+- environment_sha256: GraphHtmlProfile::environmentDigest of both the actual
+  web and maintenance environment (64 lowercase hex)
+- review_sha256: independent approval/evidence digest (64 lowercase hex)
+- scope: either a nonempty list of at most 256 distinct page-identity SHA-256
+  digests (the initial bounded pilot), or the explicit string `main` for an
+  independently approved whole main-namespace envelope. No implicit default.
+  Compute a pilot digest with GraphHtmlProfile::pageDigest using the public
+  PRIMARY identity (title, page ID, current revision ID, page_touched). A
+  different title, revision or touch requires renewed evidence. This scope
+  does not replace existing graph/visibility proof checks.
+- cohorts: one or both of desktop and handset. Each is a nonempty list of
+  at most 256 exact [User-Agent, Accept-Language] string pairs. Desktop must
+  include the canonical Vector preparation pair. Handset must include both
+  canonical Minerva preparation pairs. No duplicates, wildcards or regexes.
+
+The environment digest is a bounded inventory and selected-settings guard,
+not a deployed-code attestation. Include the actual extension/hook,
+configuration, origin/transport and effective renderer review in the
+independent evidence. Re-review on every relevant change. No automatic
+approval or production descriptor is supplied by this change.
+
+Only canonical main-namespace FR/EN pages with matching UI and page language,
+no language conversion, stable anonymous mobile mode and the approved
+effective desktop/handset context can use a profile. Client hints, custom
+device/routing headers, unsupported pairs, malformed reviews and mismatched
+environments retain the original exact key. Ordinary permissions, extension
+vetoes, session/cookie/request eligibility, Vary and response policy, parser
+witness, revision/generation, graph admission and private transport remain
+unchanged. No request or response header is rewritten.
+
+Both the web and canonical prewarm lookup use the same typed key construction.
+The key is disjoint from legacy exact strings and includes the review digest.
+A pre-existing exact file must not acknowledge a new profile preparation.
+If a real canonical request cannot satisfy the profile predicate, normal HTTP
+preparation still works; it may do an additional HTTP lookup. Reading may use
+an independently admitted exact source as fallback during transition. Its
+preferred source is the corresponding shared file.
+
+Disable the setting to return immediately to exact keys. Do not purge old
+files or relax graph/cache checks. Review rotation creates a new key domain;
+ordinary pruning handles old entries. The coordinated release/graph review
+process still applies even when this option is disabled.
+
+At final HTML publication, re-evaluate the approved profile, the original
+request dimensions, selected renderer and anonymous context. A changed profile
+is refused with profile-changed and the normal response is returned without
+storing it. Do not re-key a response late in rendering.
+
+The Web and CLI must use the same effective CacheEpoch as well as the same
+profile review. MediaWiki 1.43 can derive CacheEpoch from the settings file's
+mtime. The disposable HTTP and CLI test harnesses deliberately share the same
+settings-file identity, without disabling this native invalidation rule. The
+actual maintenance entrypoints are exercised on both cold and warm profiles;
+Android then iPhone should require only one mobile render on an approved
+handset cohort.
+
+A Reading fragment extracted from shared HTML retains the source skin and
+SHA-256 of the typed profile key. Every read and publication rechecks that
+key against the current profile approval and page identity. Disabling,
+rotating or restricting the approval makes these derived fragments misses;
+canonical exact-source and API-derived fragments keep their independent
+admission. No source-file read or blanket purge is required for revocation.

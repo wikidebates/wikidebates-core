@@ -1263,6 +1263,10 @@
 		"WikidebatesNativeGraphHtmlCacheReuse": {
 			"value": false,
 			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
+		},
+		"WikidebatesNativeGraphHtmlProfileReview": {
+			"value": false,
+			"description": "Independent finite anonymous HTML request-cohort approval bound to the current reviewed graph contract and renderer environment. Disabled by default; unknown requests retain exact variants."
 		}
 	},
 	"manifest_version": 2,

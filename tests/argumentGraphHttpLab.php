@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -75,7 +75,8 @@ final class WDGraphHttpLab {
 		return is_file( $path ) ? count( file( $path ) ) : 0;
 	}
 
-	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
+	private function request( string $title, string $skin, array $extra = [], array $query = [],
+		?string $userAgent = null, ?string $acceptLanguage = null ): array {
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -88,7 +89,8 @@ final class WDGraphHttpLab {
 		$body = file_get_contents( $url,
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
-				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', 'Accept-Language: ' . $this->language, ...$extra ],
+				'header' => [ 'User-Agent: ' . ( $userAgent ?? $ua ), 'Accept-Encoding: identity',
+					'Accept-Language: ' . ( $acceptLanguage ?? $this->language ), ...$extra ],
 			] ] ) );
 		$ms = ( hrtime( true ) - $start ) / 1e6;
 		$headers = [];
@@ -195,6 +197,298 @@ final class WDGraphHttpLab {
 					$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
 					'Actual HTTP response satisfies reviewed Vector prewarm contract' );
 			}
+		}
+	}
+
+	/** Run the real CLI entrypoint, with the same renderer configuration. */
+	private function profileMaintenance( array $arguments ): string {
+		$log = $this->state . '/maintenance-' . bin2hex( random_bytes( 8 ) ) . '.log';
+		$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphHttpMaintenance.php', ...$arguments ],
+			[ [ 'pipe', 'r' ], [ 'file', $log, 'w' ], [ 'file', $log, 'a' ] ], $pipes, null,
+			array_merge( getenv(), [ 'WD_GRAPH_HTTP_STATE' => $this->state ] ) );
+		check( is_resource( $process ), 'Independent maintenance process started' );
+		fclose( $pipes[0] );
+		$deadline = hrtime( true ) + 45000000000;
+		do {
+			$status = proc_get_status( $process );
+			if ( !$status['running'] ) { break; }
+			usleep( 20000 );
+		} while ( hrtime( true ) < $deadline );
+		if ( $status['running'] ) {
+			proc_terminate( $process, 9 );
+			proc_close( $process );
+			throw new RuntimeException( 'Disposable maintenance process exceeded 45 seconds' );
+		}
+		$exit = $status['exitcode'];
+		proc_close( $process );
+		$text = file_get_contents( $log );
+		check( is_string( $text ) && $exit === 0, 'Actual maintenance exit ' . $exit . ': ' . $text );
+		return $text;
+	}
+
+	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
+	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
+		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$language = $this->language;
+		$regional = $language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+		$cases = [ [ 'vector', $desktop, $firefox ], [ 'minerva', $android, $iphone ] ];
+		$path = $this->state . '/profile-review.json';
+		$write = static function ( array $review ) use ( $path ): void {
+			file_put_contents( $path, json_encode( $review, JSON_THROW_ON_ERROR ) );
+		};
+		$old = [];
+		foreach ( $cases as [ $skin, $first, $second ] ) {
+			$r = $this->request( $argument, $skin, [ 'X-WD-Test-Profile-Environment: yes' ], [], $first, $language );
+			same( 'MISS', $r['cache'], 'Disabled-by-default exact file created' );
+			$old[$skin] = $r['body'];
+			same( 'HIT', $this->request( $argument, $skin, [], [], $first, $language )['cache'], 'Old exact file exists' );
+		}
+		$digest = json_decode( file_get_contents( $this->state . '/profile-environment.json' ), true, 16, JSON_THROW_ON_ERROR );
+		check( is_string( $digest ) && preg_match( '/^[a-f0-9]{64}$/D', $digest ), 'Actual web environment digest' );
+		$cfg = json_decode( file_get_contents( $this->state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
+		$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract( $cfg['review'], $language );
+		check( is_string( $contract ), 'Current reader contract' );
+		$review = [ 'version' => 1, 'language' => $language, 'graph_contract' => $contract,
+			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '7', 64 ), 'scope' => 'main',
+			'cohorts' => [
+				'desktop' => [ [ $desktop, $language ], [ $desktop, $regional ], [ $firefox, $language ], [ $firefox, $regional ] ],
+				'handset' => [ [ $android, $language ], [ $android, $regional ], [ $iphone, $language ], [ $iphone, $regional ] ],
+			] ];
+		$shared = [];
+		try {
+			$write( $review );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				$before = $this->renderCount();
+				$cold = $this->request( $argument, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $first, $language );
+				same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+					'Old exact file is not a successful profile preparation' );
+				same( 'MISS', $cold['cache'], 'New reviewed key renders independently' );
+				same( $before + 1, $this->renderCount(), 'Profile created by one skin render' );
+				$shared[$skin] = $cold['body'];
+				$hits = 0;
+				foreach ( [ [ $second, $language ], [ $first, $regional ], [ $second, $regional ] ] as [ $ua, $accept ] ) {
+					$r = $this->request( $argument, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua, $accept );
+					same( true, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+						'Canonical maintenance lookup finds the same reviewed profile' );
+					same( 'HIT', $r['cache'], 'Approved request reuses shared file' );
+					same( $cold['body'], $r['body'], 'Cross-browser replay exact bytes' );
+					same( $before + 1, $this->renderCount(), 'Profile replay skips skin render' );
+					same( [], $r['headers']['set-cookie'] ?? [], 'Profile replay has no cookie' );
+					$this->transport( $r );
+					$hits++;
+				}
+				$normalize = static fn ( string $html ): string => preg_replace( [
+					'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/',
+					'/"wgBackendResponseTime"\s*:\s*[0-9]+(?=[,}])/',
+					'/<!-- MobileFormatter took [0-9]+(?:\.[0-9]+)? seconds -->/',
+				], [ '"wgRequestId":"FIXTURE_REQUEST_ID"', '"wgBackendResponseTime":0',
+					'<!-- MobileFormatter took 0 seconds -->' ], $html );
+				$r = $this->request( $argument, $skin, [ 'Cache-Control: no-cache' ], [], $second, $regional );
+				same( 'BYPASS; reason=request-headers', $r['cache'], 'Explicit bypass remains authoritative' );
+				same( $normalize( $cold['body'] ), $normalize( $r['body'] ), 'Independent uncached body matches profile' );
+				$r = $this->request( $argument, $skin, [ 'Cookie: wd_test_preference=private' ], [], $second, $regional );
+				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Cookie veto retains precedence' );
+				foreach ( [ [ $second . ' WDUnreviewed/1.0', $language ], [ $second, 'de-DE,de;q=0.9' ] ] as [ $ua, $accept ] ) {
+					same( 'MISS', $this->request( $argument, $skin, [], [], $ua, $accept )['cache'], 'Unapproved pair remains exact' );
+					same( 'HIT', $this->request( $argument, $skin, [], [], $ua, $accept )['cache'], 'Exact fallback remains reusable' );
+				}
+				$r = $this->request( $argument, $skin, [ 'Sec-CH-UA: "WD Unknown";v="1"' ], [], $first, $language );
+				same( $old[$skin], $r['body'], 'Unreviewed client hint stays in old exact domain' );
+				same( 'MISS', $this->request( $outsideMain, $skin, [], [], $first, $language )['cache'], 'Outside-scope exact baseline' );
+				same( 'MISS', $this->request( $outsideMain, $skin, [], [], $second, $language )['cache'], 'Outside scope cannot share' );
+				echo 'WD_PROFILE_REVIEW ' . json_encode( [ 'language' => $language, 'skin' => $skin,
+					'cross_variant_hits' => $hits, 'canonical_local_hit' => true,
+					'old_exact_isolated' => true, 'unknown_exact_fallback' => true,
+					'outside_scope_exact' => true, 'uncached_body_equal' => true ], JSON_THROW_ON_ERROR ) . "\n";
+			}
+
+			// Each real maintenance invocation has its own PHP process, CLI
+			// setup, configuration and services; no mocked request context.
+			$id = \MediaWiki\Title\Title::newFromText( $argument )->getArticleID();
+			check( $id > 0, 'Actual target page exists' );
+			$target = '--page-id=' . $id;
+			$before = $this->renderCount();
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $vector ), 'Vector CLI local shared hit: ' . $vector );
+			foreach ( [ 'android', 'iphone' ] as $device ) {
+				$mobile = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] );
+				check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $mobile ), 'Minerva CLI local shared hit: ' . $mobile );
+			}
+			$this->clearReading( $argument );
+			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
+			check( preg_match( '/"created"\s*:\s*1\b/', $reading ) &&
+				preg_match( '/"vector-file"\s*:\s*1\b/', $reading ), 'Reading CLI uses the shared source: ' . $reading );
+			same( $before, $this->renderCount(), 'All four actual CLI commands need no skin render' );
+			echo 'WD_PROFILE_CLI ' . json_encode( [ 'language' => $language, 'vector_local' => true,
+				'android_local' => true, 'iphone_local' => true, 'reading_created' => true,
+				'additional_skin_renders' => 0 ], JSON_THROW_ON_ERROR ) . "\n";
+
+			$this->clearReading( $argument );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
+			same( hash( 'sha256', $shared['vector'] ), $probe['profile_source_sha256'],
+				'Reading uses the shared Vector file, not an old exact file' );
+
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			// A profile-derived fragment is not an independent authorization.
+			// Changing just the profile (not the graph contract) must refuse it.
+			$revoked = $review;
+			$revoked['review_sha256'] = str_repeat( '4', 64 );
+			$write( $revoked );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
+			same( hash( 'sha256', $old['vector'] ), $probe['profile_source_sha256'],
+				'Revoked fragment rebuilt from independently admitted exact source' );
+			$write( $review );
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			$this->clearReading( $argument );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			unlink( $path );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			$write( $review );
+			echo 'WD_PROFILE_READING_REVOCATION ' . json_encode( [ 'language' => $language,
+				'rotated_profile_refused' => true, 'disabled_profile_refused' => true,
+				'old_exact_fragment_reusable' => true ], JSON_THROW_ON_ERROR ) . "\n";
+
+			foreach ( [ 'graph_contract', 'environment_sha256', 'language' ] as $field ) {
+				$bad = $review;
+				$bad[$field] = $field === 'language' ? ( $language === 'fr' ? 'en' : 'fr' ) : str_repeat( '8', 64 );
+				$write( $bad );
+				foreach ( $cases as [ $skin, $first, $second ] ) {
+					$r = $this->request( $argument, $skin, [], [], $first, $language );
+					same( 'HIT', $r['cache'], 'Wrong approval retains exact cache' );
+					same( $old[$skin], $r['body'], 'Wrong approval cannot read shared file' );
+				}
+			}
+			$bad = $review;
+			$bad['cohorts']['desktop'][] = $bad['cohorts']['desktop'][0];
+			$write( $bad );
+			same( $old['vector'], $this->request( $argument, 'vector', [], [], $desktop, $language )['body'],
+				'Malformed duplicate approval remains exact' );
+			$revised = $review;
+			$revised['review_sha256'] = str_repeat( '6', 64 );
+			$write( $revised );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				$this->setFlag( 'late-profile-hint', true );
+				try {
+					$r = $this->request( $argument, $skin, [], [], $first, $language );
+					same( 'BYPASS; reason=profile-changed', $r['cache'], 'Late unsupported profile cannot publish' );
+					check( str_contains( $r['body'], 'WD graph readable summary' ), 'Ordinary HTML is still returned' );
+				} finally { $this->setFlag( 'late-profile-hint', false ); }
+				same( 'MISS', $this->request( $argument, $skin, [], [], $first, $language )['cache'],
+					'Rejected late render created no shared entry' );
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $language )['cache'],
+					'Unchanged final profile is reusable' );
+			}
+			echo 'WD_PROFILE_FINAL ' . json_encode( [ 'language' => $language,
+				'late_profile_veto' => true, 'no_publication_on_veto' => true,
+				'stable_profile_hit' => true ], JSON_THROW_ON_ERROR ) . "\n";
+			// A completely new profile domain, created by real maintenance
+			// commands rather than pre-seeded browser requests. In particular
+			// Android must create the only mobile file and iPhone must reuse
+			// it locally without performing a second HTTP request.
+			$coldReview = $review;
+			$coldReview['review_sha256'] = str_repeat( '5', 64 );
+			$write( $coldReview );
+			$before = $this->renderCount();
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"CREATED"/', $vector ), 'Vector CLI cold publication: ' . $vector );
+			$androidResult = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=android', '--skip-valid' ] );
+			check( preg_match( '/"MISS"\s*:\s*1\b/', $androidResult ), 'Android CLI cold publication: ' . $androidResult );
+			same( $before + 2, $this->renderCount(), 'Exactly one Vector and one mobile render' );
+			$iphoneResult = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=iphone', '--skip-valid' ] );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $iphoneResult ), 'iPhone CLI reuses Android publication locally: ' . $iphoneResult );
+			$again = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $again ), 'Vector CLI reuses its own publication locally: ' . $again );
+			$this->clearReading( $argument );
+			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
+			$readingReport = json_decode( trim( $reading ), true, 32, JSON_THROW_ON_ERROR );
+			same( 1, $readingReport['inspected'] ?? null, 'Reading CLI selects exactly the requested argument' );
+			same( 1, $readingReport['statuses']['created'] ?? null, 'Reading CLI creates the new fragment' );
+			same( 1, $readingReport['sources']['vector-file'] ?? null, 'Reading CLI uses reviewed HTML' );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'],
+					'Approved visitor reuses the CLI-created shared file' );
+			}
+			same( $before + 2, $this->renderCount(), 'No further render for Reading, second device, or visitors' );
+			echo 'WD_PROFILE_CLI_COLD ' . json_encode( [ 'language' => $language,
+				'vector_created' => true, 'android_created' => true, 'iphone_local' => true,
+				'reading_created' => true, 'visitor_hits' => 2, 'total_skin_renders' => 2 ],
+				JSON_THROW_ON_ERROR ) . "\n";
+
+			// Start a bounded rollout with a new explicitly scoped approval.
+			$pageTitle = \MediaWiki\Title\Title::newFromText( $argument );
+			$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $pageTitle );
+			check( is_array( $identity ), 'Current public pilot page identity' );
+			$pageDigest = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+				$pageTitle, $identity['pageId'], $identity['revisionId'], $identity['touched'] );
+			check( is_string( $pageDigest ), 'Pilot identity digest' );
+			$pilot = $review;
+			$pilot['scope'] = [ $pageDigest ];
+			$write( $pilot );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				same( 'MISS', $this->request( $argument, $skin, [], [], $first, $language )['cache'], 'Approved pilot publishes' );
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'], 'Approved pilot shares' );
+				same( 'MISS', $this->request( $otherMain, $skin, [], [], $first, $language )['cache'], 'Unapproved main page exact' );
+				same( 'MISS', $this->request( $otherMain, $skin, [], [], $second, $language )['cache'], 'Unapproved main page cannot share' );
+			}
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $vector ), 'Scoped pilot CLI finds shared entry' );
+			$this->clearReading( $argument );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			foreach ( [ [], [ $pageDigest, $pageDigest ], [ 'not-a-digest' ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					$pageTitle, $identity['pageId'], $identity['revisionId'] + 1, $identity['touched'] ) ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					$pageTitle, $identity['pageId'], $identity['revisionId'], '20000101000000' ) ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					\MediaWiki\Title\Title::newFromText( $otherMain ), $identity['pageId'], $identity['revisionId'], $identity['touched'] ) ]
+			] as $wrongScope ) {
+				$bad = $pilot;
+				$bad['scope'] = $wrongScope;
+				$write( $bad );
+				same( $old['vector'], $this->request( $argument, 'vector', [], [], $desktop, $language )['body'],
+					'Malformed or different page identity cannot replay pilot HTML' );
+			}
+			$bad = $pilot;
+			unset( $bad['scope'] );
+			$write( $bad );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			same( $old['vector'], $this->request( $argument, 'vector', [], [], $desktop, $language )['body'],
+				'Missing explicit scope cannot admit profile' );
+			echo 'WD_PROFILE_PILOT ' . json_encode( [ 'language' => $language,
+				'approved_identity_hit' => true, 'other_main_exact' => true, 'cli_local_hit' => true,
+				'mismatched_identity_exact' => true, 'malformed_scope_exact' => true,
+				'revoked_reading_refused' => true ], JSON_THROW_ON_ERROR ) . "\n";
+
+			$write( $review );
+			$this->assertExternalVeto( $argument, 'veto-eligibility', 'extension-veto' );
+			$this->setFlag( 'deny-parent', true );
+			try {
+				foreach ( $cases as [ $skin, $first, $second ] ) {
+					$r = $this->request( $argument, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $second, $regional );
+					check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Denied graph ancestor vetoes shared profile' );
+					same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+						'Denied ancestor also vetoes maintenance lookup' );
+				}
+				$this->clearReading( $argument );
+				$this->assertReading( $argument, 'deferred-reviewed-html', null );
+			} finally { $this->setFlag( 'deny-parent', false ); }
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				$r = $this->request( $argument, $skin, [], [], $second, $regional );
+				same( 'HIT', $r['cache'], 'Restored public permission readmits original profile' );
+				same( $shared[$skin], $r['body'], 'Same shared bytes after permission restoration' );
+			}
+			echo 'WD_PROFILE_REVIEW_PROTECTION ' . json_encode( [ 'language' => $language,
+				'reading_source_shared' => true, 'review_binding' => true, 'review_rotation' => true,
+				'external_veto' => true, 'ancestor_permission_veto' => true, 'local_veto' => true,
+				'reading_veto' => true, 'restored_permission_hit' => true ], JSON_THROW_ON_ERROR ) . "\n";
+		} finally {
+			if ( is_file( $path ) ) { unlink( $path ); }
 		}
 	}
 
