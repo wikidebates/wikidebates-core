@@ -302,3 +302,18 @@ de balayage doivent être mesurés sur `dialectica`.
 Le courrier de monitoring dépend du Mailer MediaWiki et d'un cron actif :
 un incident qui empêcherait simultanément PHP et le Mailer de fonctionner
 nécessiterait une supervision externe indépendante.
+
+### Refus de la préparation Vector certifiée
+
+Le code générique `RETRY_REVIEWED_RESPONSE` reste un échec. Lorsque le
+serveur fournit un diagnostic de refus reconnu, la préparation distingue
+les preuves de graphe ou de parseur, l'expiration, le stockage, l'absence
+d'en-tête et le refus `header-set-cookie`. Pour ce dernier, les codes
+`RETRY_REVIEWED_COOKIE_CHRONOLOGY`, `RETRY_REVIEWED_COOKIE_OTHER` et
+`RETRY_REVIEWED_COOKIE_UNOBSERVED` décrivent seulement les en-têtes reçus
+par le client HTTP (marqueur de chronologie reconnaissable, autres ou
+multiples cookies, ou aucun cookie visible). Aucun nom inconnu, valeur de
+cookie, corps de réponse ou diagnostic libre n'est journalisé. Ces codes
+ne permettent ni la mise en cache d'une réponse refusée, ni la suppression
+d'un cookie, ni une nouvelle tentative HTTP immédiate. La reprise reste
+celle de la file de préparation existante.
