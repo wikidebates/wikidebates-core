@@ -10,15 +10,15 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * hold a lane lock, and all journal mutations are serialized here.
  *
  * The journal never acknowledges queue records, publishes HTML, or resets
- * the daily cursor. Only the controller may reset the legacy cursor after
- * the journal reports that every lane is exhausted.
+ * the daily cursor during normal worker updates. The controller resets it
+ * after exhaustion, or an explicit audited retirement rewinds it to zero.
  */
 final class ParallelBackfillJournal {
 	private string $directory;
 	private string $path;
 	private string $lockPath;
 
-	public function __construct(CachePreparationQueue $queue, private string $wiki) {
+	public function __construct(private CachePreparationQueue $queue, private string $wiki) {
 		if (!preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/D', $wiki)) {
 			throw new \InvalidArgumentException('Invalid backfill wiki');
 		}
@@ -53,6 +53,88 @@ final class ParallelBackfillJournal {
 		return $this->locked(false, fn() => $this->read());
 	}
 
+	/** A retired sweep is not complete, but no longer owns the daily cursor. */
+	public static function blocksDailyScan(?array $checkpoint): bool {
+		return $checkpoint !== null &&
+			!in_array($checkpoint['state'] ?? null, ['complete', 'retired'], true);
+	}
+
+	/** Exact compare-and-retire reference, without exporting a worker token. */
+	public static function retirementReference(array $checkpoint): string {
+		return hash('sha256', json_encode($checkpoint, JSON_THROW_ON_ERROR |
+			JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION));
+	}
+
+	/**
+	 * Explicit recovery for an incompatible or abandoned unfinished sweep.
+	 * Never adopt its frontier under new cache rules. Archive the checkpoint
+	 * unchanged, rewind the daily cursor, then publish the terminal state.
+	 * An interruption before the last write leaves the old scan blocked;
+	 * retrying the same reference is safe. No HTML or edit record is removed.
+	 */
+	public function retire(string $expected): void {
+		if (!preg_match('/\A[a-f0-9]{64}\z/D', $expected)) {
+			throw new \InvalidArgumentException('Invalid retirement reference');
+		}
+		$worker = $this->queue->tryLockWorker();
+		if (!$worker) {
+			throw new \RuntimeException('Cannot retire while a supervisor or daily worker owns the wiki');
+		}
+		$lanes = [];
+		try {
+			// A crashed supervisor may have left a live child. Never retire
+			// until every possible scan lane and the edit worker are free.
+			foreach ([...range(0, 15), 63] as $lane) {
+				$lock = $this->tryLockLane($lane);
+				if (!$lock) {
+					throw new \RuntimeException('Cannot retire while a parallel child owns a lane');
+				}
+				$lanes[] = $lock;
+			}
+			$this->locked(true, function () use ($expected) {
+				$data = $this->read();
+				if ($data === null) {
+					throw new \RuntimeException('No parallel checkpoint to retire');
+				}
+				if ($data['state'] === 'retired' &&
+					hash_equals($data['retirement_reference'], $expected)) {
+					return; // A retry must not rewind a later daily scan.
+				}
+				if (!self::blocksDailyScan($data) ||
+					($data['state'] === 'running' && !$data['stop_requested']) ||
+					!hash_equals(self::retirementReference($data), $expected)) {
+					throw new \RuntimeException('Checkpoint changed, is complete, or has not been stopped');
+				}
+				$archive = $this->directory . '/retired-' . $expected . '.json';
+				$raw = file_get_contents($this->path);
+				if (!is_string($raw) || (fileperms($this->path) & 0077) !== 0 ||
+					is_link($archive)) {
+					throw new \RuntimeException('Unsafe retirement archive');
+				}
+				// Atomic, non-overwriting archival of the existing private
+				// inode. Later checkpoint writes replace rather than edit it.
+				if (!file_exists($archive) && !@link($this->path, $archive)) {
+					throw new \RuntimeException('Cannot retain original parallel checkpoint');
+				}
+				if (!is_file($archive) || is_link($archive) ||
+					(fileperms($archive) & 0077) !== 0 || filesize($archive) !== strlen($raw) ||
+					file_get_contents($archive) !== $raw) {
+					throw new \RuntimeException('Retirement archive does not match checkpoint');
+				}
+				$this->queue->saveDailyCursor(0);
+				$data['state'] = 'retired';
+				$data['stop_requested'] = true;
+				$data['desired_workers'] = 0;
+				$data['retirement_reference'] = $expected;
+				$data['retired_at'] = time();
+				$this->write($data);
+			});
+		} finally {
+			foreach ($lanes as $lock) { fclose($lock); }
+			fclose($worker);
+		}
+	}
+
 	/**
 	 * Begin or resume the same bounded sweep. Repartitioning an unfinished
 	 * sweep is forbidden: each saved lane cursor is tied to its original range.
@@ -70,7 +152,7 @@ final class ParallelBackfillJournal {
 		}
 		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused) {
 			$data = $this->read();
-			if ($data !== null && $data['state'] !== 'complete') {
+			if (self::blocksDailyScan($data)) {
 				if ($newCycle || $data['start_after'] !== $startAfter ||
 					!hash_equals($data['cache_signature'], $cacheSignature) ||
 					count($data['lanes']) !== $workers) {
@@ -88,7 +170,7 @@ final class ParallelBackfillJournal {
 				$data['last_failure'] = null;
 			} else {
 				if ($data !== null && !$newCycle) {
-					throw new \RuntimeException('Parallel cycle complete; --new-cycle required');
+					throw new \RuntimeException('Parallel cycle complete or retired; --new-cycle required');
 				}
 				if ($highWatermark <= $startAfter) {
 					throw new \RuntimeException('No page IDs above the starting cursor');
@@ -431,7 +513,7 @@ final class ParallelBackfillJournal {
 			!is_int($data['heartbeat_at'] ?? null) ||
 			!is_string($data['run_id'] ?? null) ||
 			!preg_match('/\A[a-f0-9]{32}\z/D', $data['run_id']) ||
-			!in_array($data['state'] ?? null, ['running', 'failed', 'complete', 'paused'], true) ||
+			!in_array($data['state'] ?? null, ['running', 'failed', 'complete', 'paused', 'retired'], true) ||
 			!is_int($data['desired_workers'] ?? null) ||
 			!is_bool($data['stop_requested'] ?? null) ||
 			!is_int($data['cooldown_until'] ?? null) || $data['cooldown_until'] < 0 ||
@@ -447,7 +529,11 @@ final class ParallelBackfillJournal {
 			(isset($data['pause_reason']) && !in_array($data['pause_reason'],
 				['graph-deferred', 'stop-requested'], true)) ||
 			($data['state'] === 'paused' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
-				!isset($data['pause_reason']) || $state->finished()))) {
+				!isset($data['pause_reason']) || $state->finished())) ||
+			($data['state'] === 'retired' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
+				!is_string($data['retirement_reference'] ?? null) ||
+				!preg_match('/\A[a-f0-9]{64}\z/D', $data['retirement_reference']) ||
+				!is_int($data['retired_at'] ?? null)))) {
 			throw new \RuntimeException('Inconsistent parallel backfill bounds');
 		}
 		foreach (['completed', 'skipped', 'queue_acknowledged', 'cache_created', 'cache_reused'] as $key) {
