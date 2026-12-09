@@ -3138,3 +3138,35 @@ repair path. Real edits take priority. A refused chunk rolls back entirely;
 a database/runtime error is not silently treated as a successful no-op.
 The ordinary checkpoint assessment still runs before renewal of authority.
 This does not change the global epoch behavior of actual repairs. See #398.
+
+## Reviewed complete reverse cache witnesses
+
+The existing graph-render cache v2 proof is still valid only in its exact
+certified generation (and only in the same reviewed runtime/reader contract).
+Successful complete parent-navigation reads may record a v3 proof containing
+a canonical digest of the entire reverse closure, including all incoming
+resolved edges and a positive witness of zero incoming edges. The query uses
+the existing `wage_child_parent` index, checks current staged/core identities
+and is bounded to 2,000 nodes and 10,000 rows. Failure to obtain a complete
+digest keeps the existing v2 behavior. Combined or unsupported readers,
+including recent portals, remain generation-bound unless every graph read
+has a complete reverse witness. V2 entries are never promoted on replay.
+
+Ordinary same-generation hits keep the original admission queries. For an
+older v3 proof, only a strictly newer clean certificate of the same contract
+can trigger a fresh digest comparison; a different digest or an incomplete
+closure refuses the hit. New parents outside the original closure, including
+the first parent of an orphan, cannot be missed. Current outer identity,
+current node identities and anonymous permissions, and the final live fence
+are checked exactly as before. No old proof or cached bytes are rewritten,
+no TTL is shortened, and no new table, job or configuration is required.
+Consequently repeated reads of a still-valid old-generation proof repeat the
+bounded comparison; a shared result cache is deliberately not introduced.
+Runtime changes still require the existing coordinated release/reader review.
+
+The disposable FR/EN fixtures exercise actual ParserCache, Vector and Minerva
+HTML, direct and HTML-derived reading fragments, independent edits, dirty
+and expired certificates, changed relations, permission denial, contract
+mismatch and first-parent invalidation. The native graph workflow includes
+the targeted CLI regression; the ordinary Farm HTTP suite also runs the
+separate targeted mutation sequence before its existing full regression.

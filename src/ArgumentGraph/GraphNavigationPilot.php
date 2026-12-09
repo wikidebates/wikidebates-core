@@ -164,7 +164,7 @@ final class GraphNavigationPilot {
 		GraphNavigationCache::record( $output, $result['cache_stamp'], !$reviewedReuse );
 		if ( $reviewedReuse ) {
 			GraphRenderCache::record( $parser, $contract, $result['repair_epoch'],
-				$result['cache_stamp']['valid_until'], $result['cache_witness'] );
+				$result['cache_stamp']['valid_until'], $result['cache_witness'], closedReverse: true );
 		} else {
 			$output->updateCacheExpiry( 0 );
 		}

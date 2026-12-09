@@ -419,6 +419,29 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** Only for the disposable targeted-replay experiment. */
+	public function targetedHtmlSnapshot( string $title ): array {
+		$before = $this->renderCount();
+		$snapshot = [];
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin );
+			same( 'HIT', $response['cache'], 'Targeted replay requires a real ' . $skin . ' hit' );
+			$this->transport( $response );
+			$snapshot[$skin] = hash( 'sha256', $response['body'] );
+		}
+		same( $before, $this->renderCount(), 'Targeted HTML replay performed no skin rendering' );
+		return $snapshot;
+	}
+
+	public function targetedDerived( string $title ): array {
+		$this->clearReading( $title );
+		return $this->assertReading( $title, 'created', 'vector-file' );
+	}
+
+	public function targetedFragmentFiles( string $title ): array {
+		return $this->readingSnapshot( $title );
+	}
+
 	public function assertHit( string $title ): void {
 		foreach ( [ 'vector', 'minerva' ] as $skin ) {
 			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );

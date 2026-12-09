@@ -16,6 +16,19 @@ $httpEnabled = getenv( 'WD_TEST_GRAPH_HTTP' ) === '1';
 if ( $httpEnabled && !$reuse ) {
 	throw new RuntimeException( 'HTTP lab requires the reviewed render cache' );
 }
+// Keep the targeted mutation sequence isolated from the existing full
+// regression fixture. Farm HTTP CI automatically executes both, with
+// separate disposable databases and no changes to production commands.
+if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' ) {
+	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
+		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
+	checkTargetedReplayProcess( $process );
+}
+function checkTargetedReplayProcess( $process ): void {
+	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
+		throw new RuntimeException( 'Isolated targeted HTTP replay regression failed' );
+	}
+}
 if ( $reuse ) {
 	define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
 	define( 'WD_TEST_GRAPH_PREWARM_WINDOW', true );
@@ -394,7 +407,7 @@ try {
 		check( GraphRenderCache::enabled(), 'Reviewed no-SMW cache admission explicitly enabled' );
 		$stamp = $native->getExtensionData( GraphRenderCache::DATA_KEY );
 		same( $epoch, $stamp['epoch'], 'Argument witness binds exact SQL epoch' );
-		same( GraphRenderCache::PROOF_VERSION, $stamp['version'], 'New reviewed proof version' );
+		same( GraphRenderCache::REVERSE_PROOF_VERSION, $stamp['version'], 'Complete reverse proof version' );
 		check( $native->getCacheExpiry() > $stamp['valid_until'] - time(), 'Static parser output is not clamped to original lease' );
 		same( 4, count( $stamp['nodes'] ), 'Witness includes child, intermediate parent and both roots' );
 		$cache->save( $native, $cachedPage( $b ), $viewOptions() );
@@ -461,6 +474,12 @@ try {
 		} finally { $deny = null; }
 		check( $hit( $b ) instanceof ParserOutput, 'Restored public permission readmits original valid cache' );
 		$commit();
+	}
+
+	if ( getenv( 'WD_TEST_TARGETED_REPLAY' ) === '1' ) {
+		check( $reuse, 'Targeted cache replay requires reviewed reuse' );
+		require __DIR__ . '/argumentGraphTargetedReplay.php';
+		return;
 	}
 
 	if ( $httpEnabled ) {
