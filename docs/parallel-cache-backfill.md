@@ -466,3 +466,25 @@ une reconstruction intégrale terminée. Aucun changement de la politique
 de reprise ou de retraite explicite d'un essai échoué n'est introduit.
 La reconstruction permanente et le choix automatique des cycles restent
 soumis aux validations du dispatcher et aux mesures en production.
+
+#### Mesure des pages distinctes durant un essai
+
+Le superviseur collecte sur les pipes stdout existants des événements privés
+après chaque validation durable d'une page historique ou acquittement de
+file directe. Il ne conserve ni ne publie la liste des identifiants dans
+son rapport : seuls les agrégats sont exportés. Les autres diagnostics
+continuent à être transmis. Cette instrumentation est limitée aux essais.
+
+`page_measurements.status=reconciled` signifie que les quatre compteurs
+observés correspondent exactement aux deltas du journal pour cette session
+(`completed`, `skipped`, `deferred`, `queue_acknowledged`). Les plages sont
+contrôlées et les événements du balayage doivent être croissants. Les
+acquittements répétés et communs aux deux sources comptent plusieurs
+opérations mais une seule page distincte. Un événement perdu (par exemple
+après la mise à jour durable et avant l'écriture du pipe), incohérent,
+incomplet ou au-delà du budget de 200 000 événements invalide uniquement
+la mesure, pas le checkpoint. `unavailable` ne doit jamais être interprété
+comme zéro page. Les comptes distincts sont limités à la session observée,
+non cumulables entre reprises sans déduplication et ne démontrent ni la
+couverture ni l'admissibilité persistante des caches. Les compteurs de
+créations et de réutilisations par phase restent distincts.

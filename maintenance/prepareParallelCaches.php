@@ -10,6 +10,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillTrialMeasurements;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
@@ -457,6 +458,7 @@ class PrepareParallelCaches extends Maintenance {
 	): bool {
 		$started = microtime(true);
 		$runId = $run['run_id'];
+		$measurements = ($run['trial'] ?? false) ? new ParallelBackfillTrialMeasurements($run['lanes']) : null;
 		$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
 		$entrypoint = realpath($root . '/maintenance/run.php');
 		if ($entrypoint === false) {
@@ -577,7 +579,10 @@ class PrepareParallelCaches extends Maintenance {
 					foreach ([1, 2] as $channel) {
 						$chunk = @fread($child['pipes'][$channel], 8192);
 						if (is_string($chunk) && $chunk !== '') {
-							fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $chunk);
+							if ($channel === 1 && $measurements !== null) {
+								$chunk = $measurements->consume($key, $chunk);
+							}
+							if ($chunk !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $chunk); }
 						}
 					}
 					$status = proc_get_status($child['process']);
@@ -585,7 +590,14 @@ class PrepareParallelCaches extends Maintenance {
 					foreach ([1, 2] as $channel) {
 						$remaining = stream_get_contents($child['pipes'][$channel]);
 						if (is_string($remaining) && $remaining !== '') {
-							fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $remaining);
+							if ($channel === 1 && $measurements !== null) {
+								$remaining = $measurements->consume($key, $remaining);
+							}
+							if ($remaining !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $remaining); }
+						}
+						if ($channel === 1 && $measurements !== null) {
+							$tail = $measurements->workerExited($key);
+							if ($tail !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $tail); }
 						}
 						fclose($child['pipes'][$channel]);
 					}
@@ -661,6 +673,7 @@ class PrepareParallelCaches extends Maintenance {
 				'contiguous_after' => $state->contiguousAfter(),
 				'high_watermark' => $snapshot['high_watermark'],
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
+				'page_measurements' => $measurements?->summarize($run['metrics'], $snapshot['metrics'], $snapshot['lanes']),
 				'pause_reason' => $snapshot['pause_reason'] ?? null,
 				'trial' => $snapshot['trial'] ?? false,
 				'start_after' => $snapshot['start_after'],
@@ -695,6 +708,14 @@ class PrepareParallelCaches extends Maintenance {
 		stream_set_blocking($pipes[1], false);
 		stream_set_blocking($pipes[2], false);
 		return ['process' => $proc, 'pipes' => $pipes];
+	}
+
+	/** Private worker telemetry, emitted only AFTER the durable journal update. */
+	private function reportTrialPage(array $snapshot, int $id, string $state): void {
+		if (($snapshot['trial'] ?? false) === true) {
+			$this->report(['type' => ParallelBackfillTrialMeasurements::TYPE,
+				'page_id' => $id, 'state' => $state]);
+		}
 	}
 
 	/** Each lane processes only its own monotonically increasing ID range. */
@@ -783,6 +804,7 @@ class PrepareParallelCaches extends Maintenance {
 							unset($deferredQueuePages[$id]);
 							$failures->resolved($id);
 							$journal->acknowledgedQueue($session, $result['phases']);
+							$this->reportTrialPage($snapshot, $id, 'acknowledged');
 							$this->report(['mode' => 'queue', 'page_id' => $id,
 								'state' => 'acknowledged']);
 						} elseif ($result['state'] === 'discarded-deleted') {
@@ -941,6 +963,7 @@ class PrepareParallelCaches extends Maintenance {
 						} finally {
 							fclose($build);
 						}
+						$this->reportTrialPage($snapshot, $id, 'deferred');
 						$consecutiveErrors++;
 						$this->report(['mode' => 'scan-deferred', 'lane' => $lane,
 							'page_id' => $id, 'reason' => $reason,
@@ -960,6 +983,7 @@ class PrepareParallelCaches extends Maintenance {
 						$result['state'], $result['phases'])) {
 						return true;
 					}
+					$this->reportTrialPage($snapshot, $id, $result['state']);
 					$failures->resolved($id);
 					$consecutiveErrors = 0;
 					if ($result['state'] === 'skipped-cache-policy') {
