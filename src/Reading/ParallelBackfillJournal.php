@@ -294,8 +294,8 @@ final class ParallelBackfillJournal {
 	 * Called only after the real coordinator has confirmed a successful,
 	 * final-identity-checked full page. A failed page is never checkpointed.
 	 */
-	public function completed(string $runId, int $lane, int $pageId, string $status, array $phases): void {
-		$this->locked(true, function () use ($runId, $lane, $pageId, $status, $phases) {
+	public function completed(string $runId, int $lane, int $pageId, string $status, array $phases): bool {
+		return $this->locked(true, function () use ($runId, $lane, $pageId, $status, $phases): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot checkpoint a failed run');
@@ -304,6 +304,9 @@ final class ParallelBackfillJournal {
 				'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged'
 			], true)) {
 				throw new \InvalidArgumentException('Unsafe parallel completion');
+			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false; // Another child already observed a graph transition.
 			}
 			if ($status === 'skipped-cache-policy' &&
 				!CachePreparationCoordinator::hasExplicitNoCachePolicy($phases)) {
@@ -319,6 +322,7 @@ final class ParallelBackfillJournal {
 			}
 			$this->recordPhases($data['metrics'], $phases);
 			$this->write($data);
+			return true;
 		});
 	}
 
@@ -331,11 +335,14 @@ final class ParallelBackfillJournal {
 	public function deferred(
 		string $runId, int $lane, int $pageId, string $reason,
 		CachePreparationQueue $queue
-	): void {
-		$this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue) {
+	): bool {
+		return $this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot defer a page in a failed run');
+			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false;
 			}
 			$record = $queue->current($pageId);
 			if ($record === null || $record['schema'] === 3 || ($record['revisionId'] ?? 0) < 1) {
@@ -351,6 +358,7 @@ final class ParallelBackfillJournal {
 				'at' => time()
 			];
 			$this->write($data);
+			return true;
 		});
 	}
 
@@ -368,14 +376,18 @@ final class ParallelBackfillJournal {
 	}
 
 	/** Exhaustion is only legal after the caller has queried the entire lane. */
-	public function exhausted(string $runId, int $lane): void {
-		$this->locked(true, function () use ($runId, $lane) {
+	public function exhausted(string $runId, int $lane): bool {
+		return $this->locked(true, function () use ($runId, $lane): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot exhaust a lane after failure');
 			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false;
+			}
 			$data['lanes'] = (new ParallelBackfillState($data['lanes']))->exhausted($lane)->lanes();
 			$this->write($data);
+			return true;
 		});
 	}
 
