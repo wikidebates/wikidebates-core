@@ -155,7 +155,12 @@ test( 'Minerva section preparation, actual menu and portal interactions, indepen
 		assert.equal( report.reading[0].source, 'fragment-cache' );
 		assert.deepEqual( report.reading[0].requestPolicy, {
 			cookiePresent: true, authorizationPresent: false, rangePresent: false,
-			cacheControlVeto: true, unexpectedQuery: null
+			cacheControlVeto: true, unexpectedQuery: null,
+			cookieSummary: {
+				prefixKnown: false,
+				counts: { session: 0, identity: 0, clientPreferences: 0, anonymousClientId: 0,
+					mobilePreferences: 0, forceHttps: 0, possibleMediaWiki: 0, other: 1, malformed: 0 }
+			}
 		} );
 		assert.doesNotMatch( JSON.stringify( report ), /Private fixture|private-cookie-fixture|wd_probe=/ );
 		assert.equal( report.reading[0].finished, true );

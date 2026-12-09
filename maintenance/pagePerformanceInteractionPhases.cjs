@@ -105,7 +105,38 @@ function readingRequestPolicy( method, url, headers ) {
 	};
 }
 
-async function observeReadingPolicy( request, row ) {
+// Diagnostic categories only: these are NOT an allowlist for cache admission.
+// Do not retain raw names, values, prefixes, identity or arbitrary header text.
+function summarizeReadingCookies( header, prefix ) {
+	if ( typeof header !== 'string' || header.length > 32768 ) return null;
+	const prefixKnown = typeof prefix === 'string' && /^[A-Za-z0-9_.-]{0,128}$/.test( prefix );
+	const counts = {
+		session: 0, identity: 0, clientPreferences: 0, anonymousClientId: 0,
+		mobilePreferences: 0, forceHttps: 0, possibleMediaWiki: 0, other: 0, malformed: 0
+	};
+	if ( header.trim() ) {
+		for ( const pair of header.split( ';' ) ) {
+			const eq = pair.indexOf( '=' );
+			const name = eq > 0 ? pair.slice( 0, eq ).trim() : '';
+			if ( !name || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test( name ) ) {
+				counts.malformed++;
+				continue;
+			}
+			const key = prefixKnown && name.startsWith( prefix ) ? name.slice( prefix.length ) : null;
+			if ( key === '_session' ) counts.session++;
+			else if ( [ 'UserID', 'UserName', 'Token', 'LoggedOut' ].includes( key ) ) counts.identity++;
+			else if ( key === 'mwclientpreferences' || name === 'mwclientpreferences' ) counts.clientPreferences++;
+			else if ( key === 'mwuser-sessionId' || name === 'mwuser-sessionId' ) counts.anonymousClientId++;
+			else if ( [ 'optin', 'stopMobileRedirect', 'mf_useformat' ].includes( name ) ) counts.mobilePreferences++;
+			else if ( name === 'forceHTTPS' ) counts.forceHttps++;
+			else if ( !prefixKnown && /(?:_session|UserID|UserName|Token|LoggedOut|mwclientpreferences|mwuser-sessionId)$/.test( name ) ) counts.possibleMediaWiki++;
+			else counts.other++;
+		}
+	}
+	return { prefixKnown, counts };
+}
+
+async function observeReadingPolicy( request, row, cookiePrefix ) {
 	if ( row.redirected || !row.finished || row.failed ) return null;
 	let headers = null;
 	try {
@@ -114,7 +145,10 @@ async function observeReadingPolicy( request, row ) {
 		// to booleans. Never log or retain a header value or parameter name.
 		headers = await request.allHeaders();
 	} catch ( _ ) {}
-	return readingRequestPolicy( row.method, request.url(), headers );
+	return {
+		...readingRequestPolicy( row.method, request.url(), headers ),
+		cookieSummary: headers === null ? null : summarizeReadingCookies( headers.cookie || '', cookiePrefix )
+	};
 }
 
 async function observeReadingSource( request, row ) {
@@ -157,7 +191,8 @@ function observeReadingRequests( page, classify ) {
 	return async function snapshot() {
 		const clock = await page.evaluate( () => ( {
 			origin: performance.timeOrigin, now: performance.now(),
-			phases: window.__wdInteractionPhases || {}
+			phases: window.__wdInteractionPhases || {},
+			cookiePrefix: window.mw?.config?.get( 'wgCookiePrefix' ) ?? null
 		} ) );
 		const observed = Array.from( rows, ( [ request, row ] ) => ( {
 			request,
@@ -167,7 +202,7 @@ function observeReadingRequests( page, classify ) {
 		const reading = [];
 		for ( const { request, row } of observed ) {
 			reading.push( { ...row, source: await observeReadingSource( request, row ),
-				requestPolicy: await observeReadingPolicy( request, row ) } );
+				requestPolicy: await observeReadingPolicy( request, row, clock.cookiePrefix ) } );
 		}
 		return {
 			truncated, phases: clock.phases, reading,
@@ -196,4 +231,4 @@ function readingTiming( row, timing, clock, click, redirected ) {
 	return { ...row, redirected, window, start, requestStart, responseStart, responseEnd };
 }
 
-module.exports = { armPhase, observeReadingRequests, readingTiming, readingSourceFromBody, readingRequestPolicy };
+module.exports = { armPhase, observeReadingRequests, readingTiming, readingSourceFromBody, readingRequestPolicy, summarizeReadingCookies };

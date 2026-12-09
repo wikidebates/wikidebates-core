@@ -217,7 +217,7 @@ test( 'store diagnosis distinguishes memory membership from persisted reusable m
 	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
 } );
 
-const { readingTiming, readingSourceFromBody, readingRequestPolicy } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+const { readingTiming, readingSourceFromBody, readingRequestPolicy, summarizeReadingCookies } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
 
 test( 'reading request policy reports booleans only and preserves unknown evidence', () => {
 	const url = 'https://wiki.test/w/api.php?action=wikidebatesreading&page=private-title&requestid=private-id';
@@ -270,4 +270,24 @@ test( 'interaction network timeline uses browser time origin, preserves incomple
 	assert.equal( readingTiming( row, { ...timing, startTime: -1 }, clock, click, false ).start, null );
 	assert.equal( readingTiming( { ...row, finished: false }, timing, clock, click, false ).responseEnd, null );
 	assert.equal( readingTiming( row, { ...timing, responseStart: -1 }, clock, click, false ).responseStart, null );
+} );
+
+test( 'reading cookie inventory reduces names and values to fixed diagnostic categories', () => {
+	const summary = summarizeReadingCookies(
+		'privateprefix_session=private-session; privateprefixUserID=private-id; ' +
+		'privateprefixmwclientpreferences=private-preference; privateprefixmwuser-sessionId=private-anon; ' +
+		'mf_useformat=private-format; forceHTTPS=private-https; private-other=secret; malformed',
+		'privateprefix'
+	);
+	assert.deepEqual( summary, {
+		prefixKnown: true,
+		counts: { session: 1, identity: 1, clientPreferences: 1, anonymousClientId: 1,
+			mobilePreferences: 1, forceHttps: 1, possibleMediaWiki: 0, other: 1, malformed: 1 }
+	} );
+	assert.doesNotMatch( JSON.stringify( summary ), /private|secret/ );
+	assert.equal( summarizeReadingCookies( 'wiki_session=secret', null ).counts.possibleMediaWiki, 1 );
+	assert.equal( summarizeReadingCookies( 'wiki_session=secret', 'other' ).counts.other, 1 );
+	assert.equal( summarizeReadingCookies( 'mwclientpreferences=x', '' ).counts.clientPreferences, 1 );
+	assert.equal( summarizeReadingCookies( '', null ).counts.other, 0 );
+	assert.equal( summarizeReadingCookies( 'x'.repeat( 32769 ), 'wiki' ), null );
 } );

@@ -203,7 +203,14 @@ and the no-cache/no-store directive flag. For GET it reports only whether
 an unexpected parameter name exists, using the current FragmentService
 allowlist; POST query admission is unknown. Unavailable headers remain null.
 No cookie values, credentials, header values, parameter names or URLs enter
-the report. These flags describe what the browser sent, not what the server
+the report. Cookie names are reduced to fixed counters for known MediaWiki
+session/identity, client preference, anonymous client ID, MobileFrontend
+preference and HTTPS cookies, plus possible MediaWiki, other and malformed
+names. The cookie prefix is used locally if exposed by the loaded MediaWiki
+configuration and is never retained. A suffix match without a known prefix
+is only a candidate, not an identification. A missing or oversized header
+inventory stays unknown. These categories are diagnostic only and never
+authorize cache admission; unrecognized names remain unclassified. These flags describe what the browser sent, not what the server
 received or whether a server-side session, graph proof, permission, config
 or storage guard accepted the request. The fixture intentionally exercises
 a synthetic HttpOnly cookie and cache-control directive without adding
