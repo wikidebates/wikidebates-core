@@ -21,6 +21,7 @@ final class GraphRenderCache {
 	public const DATA_KEY = 'wikidebates-graph-render-cache-v1';
 	// Keep the extension-data key to recognize and reject old serialized proofs.
 	public const PROOF_VERSION = 2;
+	public const REVERSE_PROOF_VERSION = 3;
 	public const API_REASON = 'wikidebates-current-api-parse';
 	private const MAX_NODES = 2000;
 
@@ -71,13 +72,24 @@ final class GraphRenderCache {
 		return $byId;
 	}
 
+	private static function reverseProof( array $stamp ): bool {
+		return count( $stamp ) === 11 && ( $stamp['version'] ?? null ) === self::REVERSE_PROOF_VERSION &&
+			is_string( $stamp['reverse_sha256'] ?? null ) &&
+			preg_match( '/\A[a-f0-9]{64}\z/D', $stamp['reverse_sha256'] ) === 1;
+	}
+
+	private static function proofShape( array $stamp ): bool {
+		return ( count( $stamp ) === 10 && ( $stamp['version'] ?? null ) === self::PROOF_VERSION ) ||
+			self::reverseProof( $stamp );
+	}
+
 	/**
 	 * Called only by successful, complete graph readers. Multiple reads on
 	 * one page must agree on the exact epoch and every overlapping node.
 	 * An oversize/mixed/unsupported witness is safe to render but not cache.
 	 */
 	public static function record( Parser $parser, string $contract, int $epoch, int $until, array $witness,
-		?string $recentSample = null ): bool {
+		?string $recentSample = null, bool $closedReverse = false ): bool {
 		$subject = self::subject( $parser );
 		$nodes = self::nodes( $witness );
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
@@ -93,7 +105,7 @@ final class GraphRenderCache {
 			'epoch' => $epoch, 'valid_until' => $until,
 			'nodes' => array_values( $nodes ), 'recent_sample' => $recentSample ];
 		if ( $previous !== null ) {
-			if ( !is_array( $previous ) || ( $previous['version'] ?? null ) !== self::PROOF_VERSION ||
+			if ( !is_array( $previous ) || !self::proofShape( $previous ) ||
 				array_diff_assoc( $subject, array_intersect_key( $previous, $subject ) ) ||
 				( $previous['contract'] ?? null ) !== $contract || ( $previous['epoch'] ?? null ) !== $epoch ||
 				!is_int( $previous['valid_until'] ?? null ) || $previous['valid_until'] <= time() ||
@@ -122,10 +134,28 @@ final class GraphRenderCache {
 			$stamp['nodes'] = array_values( $nodes );
 			$stamp['valid_until'] = min( $until, $previous['valid_until'] );
 		}
+		// TEST-ONLY candidate: only an explicitly complete reverse reader
+		// can certify a cross-generation witness. One unsupported reader,
+		// including the recent ranking, keeps the combined proof epoch-bound.
+		// Failure to obtain the extra proof does not shorten cache expiry.
+		if ( $closedReverse && $stamp['recent_sample'] === null && $nodes !== [] &&
+			( $previous === null || self::reverseProof( $previous ) ) ) {
+			try {
+				$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
+					ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+				$digest = GraphReverseCacheWitness::digest( $db, $nodes, $language, $contract, $epoch );
+				if ( $digest !== null && GraphReadReview::currentEpochMatches( $contract, $epoch,
+					$stamp['valid_until'] ) ) {
+					$stamp['version'] = self::REVERSE_PROOF_VERSION;
+					$stamp['reverse_sha256'] = $digest;
+				}
+			} catch ( \Throwable $error ) {
+				// Retain the existing exact-generation proof, never a partial digest.
+			}
+		}
 		$output->setExtensionData( self::DATA_KEY, $stamp );
 		// valid_until describes the original live observation, not the age
-		// of the bytes. Replay requires a CURRENT certificate of the SAME
-		// generation. Preserve independent ParserOutput expiry limits.
+		// of the bytes. Preserve independent ParserOutput expiry limits.
 		return true;
 	}
 
@@ -163,8 +193,7 @@ final class GraphRenderCache {
 	 */
 	public static function admits( mixed $stamp, Title $title, int $id, int $revision,
 		string $touched, string $reason ): bool {
-		if ( !self::enabled() || !is_array( $stamp ) || count( $stamp ) !== 10 ||
-			( $stamp['version'] ?? null ) !== self::PROOF_VERSION ||
+		if ( !self::enabled() || !is_array( $stamp ) || !self::proofShape( $stamp ) ||
 			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
 			!preg_match( '/^[0-9]{14}$/D', $touched ) ||
 			!in_array( $reason, [ 'page-view', self::API_REASON ], true ) ||
@@ -185,6 +214,10 @@ final class GraphRenderCache {
 		$epoch = $stamp['epoch'];
 		$until = $stamp['valid_until'];
 		$recentSample = $stamp['recent_sample'];
+		$reverse = self::reverseProof( $stamp );
+		if ( $reverse && ( $epoch === null || $nodes === [] || $recentSample !== null ) ) {
+			return false;
+		}
 		if ( ( $recentSample !== null && ( !is_string( $recentSample ) ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $recentSample ) ) ) ||
 			( $epoch === null ? ( $until !== null || $nodes !== [] || $recentSample !== null ) :
@@ -208,9 +241,30 @@ final class GraphRenderCache {
 			if ( $epoch !== null ) {
 				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
 			}
-			$matched = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
-				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-				->where( $conditions )->caller( __METHOD__ )->fetchField();
+			$findSubject = static fn ( array $where ) => $db->newSelectQueryBuilder()->select( 'p.page_id' )
+				->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
+				->where( $where )->caller( __METHOD__ )->fetchField();
+			$matched = $findSubject( $conditions );
+			// Ordinary hits keep the original exact-epoch query and perform
+			// no adjacency read. A v2 proof is never promoted on replay.
+			if ( (int)$matched !== $id && $reverse ) {
+				$current = (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
+					->from( GraphChangeJournal::TABLE )->where( [
+						'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
+						GraphChangeJournal::fencePredicate( $db, $contract, time() ),
+					] )->caller( __METHOD__ )->fetchField();
+				if ( $current <= $epoch ) {
+					return false;
+				}
+				$digest = GraphReverseCacheWitness::digest( $db, $nodes, $language, $contract, $current );
+				if ( $digest === null || !hash_equals( $stamp['reverse_sha256'], $digest ) ) {
+					return false;
+				}
+				$epoch = $current;
+				array_pop( $conditions );
+				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
+				$matched = $findSubject( $conditions );
+			}
 			if ( (int)$matched !== $id || !$permissions->userCan( 'read', $anonymous, $title ) ) {
 				return false;
 			}

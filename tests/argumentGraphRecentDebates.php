@@ -394,7 +394,7 @@ try {
 		check( GraphRenderCache::enabled(), 'Reviewed no-SMW cache admission explicitly enabled' );
 		$stamp = $native->getExtensionData( GraphRenderCache::DATA_KEY );
 		same( $epoch, $stamp['epoch'], 'Argument witness binds exact SQL epoch' );
-		same( GraphRenderCache::PROOF_VERSION, $stamp['version'], 'New reviewed proof version' );
+		same( GraphRenderCache::REVERSE_PROOF_VERSION, $stamp['version'], 'Complete reverse proof version' );
 		check( $native->getCacheExpiry() > $stamp['valid_until'] - time(), 'Static parser output is not clamped to original lease' );
 		same( 4, count( $stamp['nodes'] ), 'Witness includes child, intermediate parent and both roots' );
 		$cache->save( $native, $cachedPage( $b ), $viewOptions() );
@@ -461,6 +461,12 @@ try {
 		} finally { $deny = null; }
 		check( $hit( $b ) instanceof ParserOutput, 'Restored public permission readmits original valid cache' );
 		$commit();
+	}
+
+	if ( getenv( 'WD_TEST_TARGETED_REPLAY' ) === '1' ) {
+		check( $reuse, 'Targeted cache replay requires reviewed reuse' );
+		require __DIR__ . '/argumentGraphTargetedReplay.php';
+		return;
 	}
 
 	if ( $httpEnabled ) {
