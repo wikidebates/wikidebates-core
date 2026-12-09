@@ -470,6 +470,37 @@ try {
 		$rebuildQueue->dailyCursor() === 103 && $rebuildQueue->current(103) === $pending,
 		'Exhausted full reconstruction preserves ordinary cursor and pending direct edits');
 
+	$history = ParallelBackfillJournal::reconstructionHistory($done);
+	parallelAssert(ParallelBackfillJournal::validReconstructionHistory($history) &&
+		$history['cache_signature'] === $signature &&
+		$history['completed_at'] === $done['heartbeat_at'] &&
+		$history['cycle'] !== $done['run_id'] && $done['desired_workers'] === 0,
+		'Completed reconstruction has a durable non-session completion identity');
+	$oldFormat = $done;
+	unset($oldFormat['last_reconstruction']);
+	parallelAssert(ParallelBackfillJournal::reconstructionHistory($oldFormat) === $history,
+		'Older completed reconstruction can supply its original identity');
+	$afterRebuild = $rebuildJournal->activate(103, 110, 2, $signature, true, true, true);
+	parallelAssert($afterRebuild['last_reconstruction'] === $history,
+		'New measurement trial cannot erase previous completed reconstruction history');
+	$rebuildJournal->stop();
+	$rebuildJournal->markTrialEnded($afterRebuild['run_id']);
+	$next = $rebuildJournal->activate(0, 120, 3, $signature, true, true, false, null, 103);
+	parallelAssert($next['last_reconstruction'] === $history,
+		'New incomplete reconstruction does not replace last completed one');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($next['run_id']);
+	parallelAssert($rebuildJournal->snapshot()['last_reconstruction'] === $history,
+		'Pause does not claim another completed reconstruction');
+	$next = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($next['run_id'], $lane); }
+	$rebuildJournal->stop();
+	$rebuildJournal->markComplete($next['run_id']);
+	$latestHistory = ParallelBackfillJournal::reconstructionHistory($rebuildJournal->snapshot());
+	parallelAssert($latestHistory['cycle'] !== $history['cycle'] &&
+		$latestHistory['cache_signature'] === $signature,
+		'Only actual exhaustion and collected completion publish a new cycle identity');
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());

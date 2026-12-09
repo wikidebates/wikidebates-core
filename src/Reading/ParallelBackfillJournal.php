@@ -60,6 +60,32 @@ final class ParallelBackfillJournal {
 			!(($checkpoint['state'] ?? null) === 'trial-ended' && ($checkpoint['trial'] ?? null) === true);
 	}
 
+	/**
+	 * Keep the last actually completed full reconstruction across subsequent
+	 * trials and cycles. Its identity is not a worker session credential.
+	 * Older completed reconstruction checkpoints can be read conservatively.
+	 */
+	public static function reconstructionHistory(?array $checkpoint): ?array {
+		if ($checkpoint === null) { return null; }
+		if (isset($checkpoint['last_reconstruction'])) { return $checkpoint['last_reconstruction']; }
+		if (($checkpoint['state'] ?? null) !== 'complete' ||
+			!isset($checkpoint['reconstruction_cursor_before'])) { return null; }
+		return self::completedReconstruction($checkpoint, $checkpoint['heartbeat_at']);
+	}
+
+	private static function completedReconstruction(array $data, int $at): array {
+		return ['cycle' => hash('sha256', 'full-reconstruction:' . $data['run_id']),
+			'cache_signature' => $data['cache_signature'], 'completed_at' => $at];
+	}
+
+	public static function validReconstructionHistory(mixed $history): bool {
+		return is_array($history) && count($history) === 3 &&
+			is_string($history['cycle'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $history['cycle']) === 1 &&
+			is_string($history['cache_signature'] ?? null) &&
+			preg_match('/\A[a-f0-9]{64}\z/D', $history['cache_signature']) === 1 &&
+			is_int($history['completed_at'] ?? null) && $history['completed_at'] > 0;
+	}
+
 	/** Exact compare-and-retire reference, without exporting a worker token. */
 	public static function retirementReference(array $checkpoint): string {
 		return hash('sha256', json_encode($checkpoint, JSON_THROW_ON_ERROR |
@@ -189,6 +215,7 @@ final class ParallelBackfillJournal {
 				if ($highWatermark <= $startAfter) {
 					throw new \RuntimeException('No page IDs above the starting cursor');
 				}
+				$history = self::reconstructionHistory($data);
 				$data = [
 					'version' => 1,
 					'wiki' => $this->wiki,
@@ -215,6 +242,7 @@ final class ParallelBackfillJournal {
 					],
 					'last_failure' => null
 				];
+				if ($history !== null) { $data['last_reconstruction'] = $history; }
 				if ($trial) { $data['trial'] = true; }
 				if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
 				if ($reconstructionCursorBefore !== null) {
@@ -513,6 +541,11 @@ final class ParallelBackfillJournal {
 			}
 			$data['state'] = 'complete';
 			$data['stop_requested'] = true;
+			if (isset($data['reconstruction_cursor_before'])) {
+				$data['desired_workers'] = 0;
+				$data['heartbeat_at'] = time();
+				$data['last_reconstruction'] = self::completedReconstruction($data, $data['heartbeat_at']);
+			}
 			$this->write($data);
 		});
 	}
@@ -611,6 +644,12 @@ final class ParallelBackfillJournal {
 			($trial || $data['start_after'] !== 0 ||
 				!is_int($data['reconstruction_cursor_before']) || $data['reconstruction_cursor_before'] < 0)) {
 			throw new \RuntimeException('Malformed full reconstruction checkpoint');
+		}
+		if (array_key_exists('last_reconstruction', $data) &&
+			(!self::validReconstructionHistory($data['last_reconstruction']) ||
+				($data['state'] === 'complete' && isset($data['reconstruction_cursor_before']) &&
+					$data['last_reconstruction'] !== self::completedReconstruction($data, $data['heartbeat_at'])))) {
+			throw new \RuntimeException('Malformed reconstruction completion history');
 		}
 		if ($data['state'] === 'trial-ended') {
 			$reason = $data['trial_end_reason'] ?? null;

@@ -619,3 +619,14 @@ géométrie de plages, doit couvrir exactement les IDs non redirigés du
 jeu de données. Le curseur ordinaire reste intact, y compris au terme
 du cycle. Le témoin `durable_reconstruction_resumed` identifie ce test ;
 il ne constitue pas un benchmark de production.
+
+
+#### Mémoire de la dernière reconstruction terminée
+
+Le checkpoint conserve `last_reconstruction` après la fin réelle d'un
+balayage intégral. Il contient seulement une identité de cycle dérivée,
+la signature du cache et l'instant de fin. Un essai, une interruption
+ou un nouveau cycle non terminé ne remplace pas cette mémoire. Les anciens
+checkpoints de reconstruction terminés restent lisibles. Cette information
+doit permettre à la planification de distinguer un cache à reconstruire
+d'un balayage déjà effectué dont certains fichiers restent inéligibles.
