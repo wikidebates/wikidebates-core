@@ -41,6 +41,16 @@
 					}
 				},
 				{
+					"name": "Pinned farm Vector for actual parser fixture",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/wikidebates-mediawiki-vector",
+						"ref": "b3abe7e8786656bfb1b90ee2040465fbc7912996",
+						"path": ".graph-lab/mediawiki/skins/Vector",
+						"persist-credentials": false
+					}
+				},
+				{
 					"name": "Install isolated MediaWiki dependencies",
 					"run": "composer install --working-dir=.graph-lab/mediawiki --no-interaction --prefer-dist --no-progress"
 				},
@@ -54,6 +64,15 @@
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
 					},
 					"run": "php -l tests/argumentGraphTargetedCacheWitness.php\nphp tests/argumentGraphTargetedCacheWitness.php"
+				},
+				{
+					"name": "Real FR and EN page edits, candidate proof and permission checks",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki",
+						"WD_TEST_GRAPH_CACHE_REUSE": "1",
+						"WD_TEST_TARGETED_WITNESS": "1"
+					},
+					"run": "php -l tests/argumentGraphTargetedCacheMediaWiki.php\nphp -l tests/argumentGraphRecentDebates.php\nphp tests/argumentGraphRecentDebates.php fr\nphp tests/argumentGraphRecentDebates.php en"
 				},
 				{
 					"name": "Stop disposable server",

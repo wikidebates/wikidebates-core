@@ -463,6 +463,12 @@ try {
 		$commit();
 	}
 
+	if ( getenv( 'WD_TEST_TARGETED_WITNESS' ) === '1' ) {
+		check( $reuse && !$httpEnabled, 'Targeted proof experiment uses only disposable CLI cache paths' );
+		require __DIR__ . '/argumentGraphTargetedCacheMediaWiki.php';
+		return;
+	}
+
 	if ( $httpEnabled ) {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
