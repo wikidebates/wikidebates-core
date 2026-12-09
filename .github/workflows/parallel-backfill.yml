@@ -26,6 +26,8 @@ on:
       - 'tests/php/parallelBackfillState.php'
       - 'tests/php/parallelBackfillGovernor.php'
       - 'tests/php/parallelBackfillRegimePolicy.php'
+      - 'src/Reading/ReviewedCacheCoverage.php'
+      - 'tests/php/reviewedCacheCoverage.php'
       - 'tests/php/parallelBackfillTrialMeasurements.php'
       - 'tests/php/parallelBackfillFarmGate.php'
       - 'tests/php/parallelBackfillRetryPolicy.php'
@@ -56,6 +58,8 @@ jobs:
           php -l src/Reading/ParallelBackfillGovernor.php
           php -l src/Reading/ParallelBackfillRegimePolicy.php
           php -l tests/php/parallelBackfillRegimePolicy.php
+          php -l src/Reading/ReviewedCacheCoverage.php
+          php -l tests/php/reviewedCacheCoverage.php
           php -l src/Reading/ParallelBackfillTrialMeasurements.php
           php -l tests/php/parallelBackfillTrialMeasurements.php
           php -l src/Reading/ParallelBackfillFarmGate.php
@@ -94,6 +98,7 @@ jobs:
           php tests/php/parallelBackfillState.php
           php tests/php/parallelBackfillGovernor.php
           php tests/php/parallelBackfillRegimePolicy.php
+          php tests/php/reviewedCacheCoverage.php
           php tests/php/parallelBackfillTrialMeasurements.php
           php tests/php/parallelBackfillFarmGate.php
           php tests/php/parallelBackfillRetryPolicy.php

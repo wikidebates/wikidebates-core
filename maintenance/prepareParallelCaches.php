@@ -12,6 +12,7 @@ use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillTrialMeasurements;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
+use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
@@ -42,6 +43,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('execute', 'Explicitly enable cache creation and durable state changes.');
 		$this->addOption('status', 'Read-only progress report.');
 		$this->addOption('regime-context', 'Read-only reviewed coverage observation context.');
+		$this->addOption('regime-observation', 'Read-only bounded profile-aware coverage sample and FR/EN queue totals.');
 		$this->addOption('regime-preview', 'Read-only regime recommendation from two bounded JSON observations on stdin.');
 		$this->addOption('report-errors', 'Read-only per-page and supervisor incident summary.');
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
@@ -87,7 +89,8 @@ class PrepareParallelCaches extends Maintenance {
 		$services = $this->getServiceContainer();
 		$config = $services->getMainConfig();
 		// These modes must not open the queue/journal or acquire write locks.
-		if ($this->hasOption('regime-context') || $this->hasOption('regime-preview')) {
+		if ($this->hasOption('regime-context') || $this->hasOption('regime-preview') ||
+			$this->hasOption('regime-observation')) {
 			return $this->previewRegime($config, WikiMap::getCurrentWikiId());
 		}
 		$directory = $config->get('WikidebatesCachePreparationDirectory');
@@ -1136,8 +1139,10 @@ class PrepareParallelCaches extends Maintenance {
 				$this->fatalError('Regime diagnostics cannot be combined with preparation options.');
 			}
 		}
-		if ($this->hasOption('regime-context') === $this->hasOption('regime-preview') ||
-			!$this->hasOption('reviewed-graph') || !in_array($wiki, ['frwikidebates', 'enwikidebates'], true)) {
+		$modes = (int)$this->hasOption('regime-context') + (int)$this->hasOption('regime-preview') +
+			(int)$this->hasOption('regime-observation');
+		if ($modes !== 1 || !$this->hasOption('reviewed-graph') ||
+			!in_array($wiki, ['frwikidebates', 'enwikidebates'], true)) {
 			$this->fatalError('Select exactly one regime diagnostic with --reviewed-graph on FR or EN.');
 		}
 		$fence = GraphPreparationWindow::capture();
@@ -1146,6 +1151,9 @@ class PrepareParallelCaches extends Maintenance {
 			'signature' => $this->cacheSignature($config, ['android', 'iphone']),
 			'graph_epoch' => $fence['epoch']
 		];
+		if ($this->hasOption('regime-observation')) {
+			return $this->observeRegime($config, $wiki, $context, $fence);
+		}
 		if ($this->hasOption('regime-context')) {
 			// Recheck after computing the configuration signature. A clean
 			// graph generation is a scheduling hint, not a render proof.
@@ -1182,6 +1190,58 @@ class PrepareParallelCaches extends Maintenance {
 		);
 		$this->report(['type' => 'wikidebates-cache-regime-preview-v1', 'wiki' => $wiki,
 			'preview_only' => true, 'health' => $health] + $result);
+		return true;
+	}
+
+	/**
+	 * Produce one observation from the installed validators, never from a
+	 * pasted or synthesized report. The caller must hold the shared Farm
+	 * deployment lock. No persistent evidence or scheduling state is written.
+	 */
+	private function observeRegime($config, string $wiki, ?array $context, ?array $fence): bool {
+		$report = ['type' => 'wikidebates-cache-regime-observation-v1', 'wiki' => $wiki,
+			'preview_only' => true, 'execution_authorized' => false];
+		$reason = 'reviewed-context-unavailable';
+		$observation = null;
+		try {
+			$load = sys_getloadavg();
+			$memory = $this->availableMemoryMb();
+			if ($context !== null && is_array($load) && isset($load[0]) &&
+				$load[0] <= 4 && $memory !== null && $memory >= 2048) {
+				$reason = 'queue-observation-unavailable';
+				$started = time();
+				$queues = [];
+				foreach (['fr', 'en'] as $peer) {
+					$runner = new CachePreparationCommands(MW_INSTALL_PATH, $peer, 250, 30);
+					$count = $runner->queueSummary();
+					if ($count === null) { break; }
+					$queues[$peer . 'wikidebates'] = $count;
+				}
+				if (count($queues) === 2) {
+					$reason = 'coverage-validator-or-sample-unavailable';
+					$this->getServiceContainer()->getReadOnlyMode()->setReason('Reviewed cache regime observation');
+					$sample = ReviewedCacheCoverage::sampleHtml(bin2hex(random_bytes(16)));
+					$finished = time();
+					$reason = 'context-changed-or-incomplete-sample';
+					if ($sample['complete'] === true && $finished - $started <= 300 &&
+						$fence === GraphPreparationWindow::capture() &&
+						hash_equals($context['signature'], $this->cacheSignature($config, ['android', 'iphone'])) &&
+						$fence === GraphPreparationWindow::capture()) {
+						$observation = ['context' => $context, 'started_at' => $started,
+							'finished_at' => $finished, 'seed' => $sample['seed'],
+							'mode' => 'html', 'complete' => true, 'profile_aware' => true,
+							'groups' => $sample['groups'], 'queues' => $queues];
+						$reason = 'observed';
+					}
+				}
+			} elseif ($context !== null) {
+				$reason = 'resource-pressure-or-unavailable';
+			}
+		} catch (\Throwable $error) {
+			// A diagnostic failure must not reveal private paths or SQL.
+			$observation = null;
+		}
+		$this->report($report + ['reason' => $reason, 'observation' => $observation]);
 		return true;
 	}
 

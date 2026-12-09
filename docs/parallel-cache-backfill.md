@@ -495,3 +495,28 @@ la reprise réelle du curseur ordinaire. Les témoins
 `full_sweep_preserved_cursor` et `distinct_page_measurements` doivent
 être présents dans les validations publiques et privées du candidat exact.
 Ces tests ne requièrent pas une reconstruction complète de la production.
+
+#### Production d'une observation de régime (candidat, lecture seule)
+
+`prepareParallelCaches --reviewed-graph --regime-observation --wiki=fr`
+(ou `en`) produit une observation ou `observation: null`. Réutilise la
+mesure passive précédemment exercée, maintenant dans le candidat : lecture
+des mêmes clés de profil que le préchauffage, verrous existants non bloquants,
+validation exacte des entrées, preuve SQL, échantillon de 200 par strate.
+Les empreintes Git des validateurs privés directement réutilisés sont
+figées pour ce candidat (Core et MinervaFileCache de la Ferme #694) ; une
+version inconnue refuse la mesure, ne doit pas être acceptée en modifiant
+simplement les empreintes sans revue et tests. Aucun appel de rendu, de
+publication HTML ou d'acquittement. Les deux totaux de file sont mesurés
+par le diagnostic existant et son lanceur borné, avec les effets ordinaires
+des verrous de cette inspection, pas des écritures de contenu. Les mesures
+restent non atomiques ; elles ne sont pas un taux de HIT visiteurs.
+
+Exécuter uniquement sous le verrou partagé de déploiement existant. Le
+collecteur vérifie le contexte SQL et la signature avant/après et refuse
+les observations incomplètes ; la graine est aléatoire et distincte. Un
+producteur de confiance doit conserver deux observations séparées d'au
+moins une minute et les transmettre à `--regime-preview` sur le même
+runtime exact. Le résultat ne déclenche jamais une préparation. La
+persistance et le raccordement au dispatcher restent à réaliser ; aucune
+nouvelle cron ou activation de régime ne fait partie de ce candidat.

@@ -92,6 +92,23 @@ final class CachePreparationCommands {
 		return CachePreparationResults::interpret($phase, $pageId, 0, $result['stdout']);
 	}
 
+	/** Fixed read-only queue summary, not an arbitrary command interface. */
+	public function queueSummary(): ?int {
+		$result = $this->execute([PHP_BINARY, $this->entrypoint,
+			'Wikidebates:inspectCachePreparationQueue', '--wiki=' . $this->wiki, '--summary', '--json']);
+		if (!$result['ok']) { return null; }
+		$row = json_decode($result['stdout'], true);
+		$wiki = match ($this->wiki) {
+			'fr' => 'frwikidebates', 'en' => 'enwikidebates', default => $this->wiki
+		};
+		if (!is_array($row) || ($row['wiki'] ?? null) !== $wiki ||
+			($row['mode'] ?? null) !== 'summary' || !is_int($row['total'] ?? null) ||
+			$row['total'] < 0 || $row['total'] > 1000000) {
+			return null;
+		}
+		return $row['total'];
+	}
+
 	/**
 	 * Never assemble a shell command. Drain stdout/stderr concurrently and
 	 * reject noisy, blocking or overlong child processes.
