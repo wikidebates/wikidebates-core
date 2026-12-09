@@ -40,6 +40,9 @@ final class ReviewedCacheCoverage {
 			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		];
 		foreach ($blobs as $class => $hash) {
+			if (!class_exists($class)) {
+				throw new \RuntimeException('Unavailable installed coverage validator: ' . $class);
+			}
 			$file = (new \ReflectionClass($class))->getFileName();
 			$bytes = is_string($file) ? file_get_contents($file) : false;
 			if (!is_string($bytes) || !hash_equals($hash, sha1('blob ' . strlen($bytes) . "\0" . $bytes))) {

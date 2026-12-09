@@ -381,7 +381,10 @@ final class WDGraphHttpLab {
 			// another trial or HTTP request can change the observed files.
 			$coverageFence = \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::capture();
 			check($coverageFence !== null, 'Coverage fixture has a clean graph');
-			$coverage = \MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage::sampleHtml('http-lab-' . $this->language);
+			// The parent uses a graph-only config; load the exact same extensions,
+			// origins and cache directories as the independent CLI renderers.
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check(is_array($coverage), 'Independent CLI coverage report');
 			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
 				'Actual coverage sample observes the fully admitted fixture argument');
 			foreach ($coverage['groups'] as $group) {

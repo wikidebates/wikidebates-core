@@ -1,0 +1,35 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
+use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
+use MediaWiki\WikiMap\WikiMap;
+
+/** Only invoked through the guarded disposable HTTP CLI fixture. */
+if (!defined('WD_TEST_HTTP_COVERAGE_ENTRYPOINT') ||
+	WD_TEST_HTTP_COVERAGE_ENTRYPOINT !== true ||
+	getenv('WD_TEST_DISPOSABLE_MARIADB') !== '1' || PHP_SAPI !== 'cli') {
+	throw new RuntimeException('Not the guarded coverage fixture');
+}
+
+final class WDGraphHttpCoverage extends Maintenance {
+	public function execute() {
+		$config = $this->getServiceContainer()->getMainConfig();
+		if (!preg_match('/\Awd_isolated_[a-f0-9]{16}\z/D', WikiMap::getCurrentWikiId()) ||
+			!in_array($config->get('LanguageCode'), ['fr', 'en'], true)) {
+			throw new RuntimeException('Invalid disposable coverage wiki');
+		}
+		$fence = GraphPreparationWindow::capture();
+		if ($fence === null) {
+			throw new RuntimeException('Coverage fixture requires a clean graph');
+		}
+		$this->getServiceContainer()->getReadOnlyMode()->setReason('Disposable coverage observation');
+		$sample = ReviewedCacheCoverage::sampleHtml('http-lab-' . $config->get('LanguageCode'));
+		if ($fence !== GraphPreparationWindow::capture()) {
+			throw new RuntimeException('Coverage fixture graph changed during observation');
+		}
+		$this->output(json_encode($sample, JSON_THROW_ON_ERROR) . "\n");
+		return true;
+	}
+}
+
+$maintClass = WDGraphHttpCoverage::class;
