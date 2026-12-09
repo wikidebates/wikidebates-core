@@ -34,6 +34,9 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 ] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
 use MediaWiki\Api\ApiMain;
@@ -684,6 +687,54 @@ try {
 		'Unedited child saved-page API reflects repaired graph' );
 	$commit();
 
+	// Measure the actual maintenance and atomic checkpoint publication
+	// primitives, rather than the fixture-only direct seal. The installation
+	// guard is real; synthetic reader approval and the already booted CLI
+	// exclude production runtime fingerprints, launcher and scheduling delay.
+	$recoveryGuard = static fn () => $owner->verifyInstalled( $contract );
+	$runRecovery = static function ( string $case, string $page, ?string $parent, int $mutationFinished ) use (
+		$db, $language, $contract, $commit, $recoveryGuard, $apiHtml, $hasTitle, $reuse, $httpEnabled
+	): void {
+		$started = hrtime( true );
+		$repairMs = 0.0;
+		$pass = ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit, $recoveryGuard,
+			static function ( string $event, array $data ) use ( &$repairMs ): void {
+				if ( $event === 'maintenance-repair' ) {
+					$repairMs += $data['repair_elapsed_ms'];
+				}
+			} );
+		$passFinished = hrtime( true );
+		same( 'processed', $pass['status'], 'Ordinary worker processes the committed mutation: ' . $case );
+		check( $pass['pending_count_before_observed'] > 0 && $pass['acknowledged'] > 0,
+			'Actual durable mutation captured: ' . $case );
+		same( 0, $pass['pending_count_after_observed'], 'Ordinary worker drains the journal: ' . $case );
+		$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300, $pass, $commit, $recoveryGuard );
+		$published = hrtime( true );
+		same( 'checkpoint-written', $seal['status'], 'Actual compact assessment and publication: ' . $case );
+		check( $seal['checkpoint_written'] && Journal::matchesFence( $db, $contract, time() ),
+			'Fresh certificate admits the actual reader: ' . $case );
+		$commit();
+		foreach ( [ false, true ] as $registered ) {
+			$html = $apiHtml( [ 'page' => $page ], $registered );
+			check( !str_contains( $html, 'wk-graph-navigation-unavailable' ) &&
+				( $parent === null || $hasTitle( $html, $parent ) ),
+				'Current parent navigation after real worker: ' . $case );
+		}
+		$readFinished = hrtime( true );
+		$commit();
+		echo json_encode( [
+			'type' => 'wd-graph-recovery-lab', 'language' => $language, 'case' => $case,
+			'cache_reuse' => $reuse, 'http_fixture' => $httpEnabled,
+			'pending_before' => $pass['pending_count_before_observed'],
+			'acknowledged' => $pass['acknowledged'], 'sources' => $pass['processed_sources'],
+			'rounds' => $pass['rounds'], 'repair_ms' => round( $repairMs, 3 ),
+			'pass_ms' => round( ( $passFinished - $started ) / 1e6, 3 ),
+			'publication_ms' => round( ( $published - $passFinished ) / 1e6, 3 ),
+			'api_checks_ms' => round( ( $readFinished - $published ) / 1e6, 3 ),
+			'after_flush_to_reader_ms' => round( ( $readFinished - $mutationFinished ) / 1e6, 3 ),
+		], JSON_THROW_ON_ERROR ) . "\n";
+	};
+
 	// Real argument move: parent and descendant are connected through the
 	// old redirect until the editorial follow-up rewrites the literal link.
 	$renamed = 'WD native recent renamed parent';
@@ -693,16 +744,13 @@ try {
 	check( $move->isOK(), 'Real move with redirect succeeds without SMW' );
 	fsFlush();
 	Title::clearCaches();
+	$mutationFinished = hrtime( true );
 	$closed( $read(), 'Real move closes the old graph fence' );
 	$moveApi = $apiHtml( [ 'page' => $renamed ] );
 	check( str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && !$hasTitle( $moveApi, $alpha ),
 		'Renamed argument cannot render stale parents before verified repair' );
 	$commit();
-	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
-	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers old and new names and affected source' );
-	same( [], Journal::pending( $db ), 'Move journal drained without source rewrites' );
-	$commit();
-	$publish();
+	$runRecovery( 'move-with-redirect', $renamed, $alpha, $mutationFinished );
 	$result = $read();
 	same( 'candidate', $result['status'], 'Current ranking after real move' );
 	check( !isset( $result['parents'][$key( $a )] ) && isset( $result['parents'][$key( $renamed )] ),
@@ -760,6 +808,21 @@ try {
 		'Late refresh cannot make the repaired parent disappear' );
 	$commit();
 
+	// A subsequent editorial rewrite of the parent's old title and an
+	// ordinary content-only save each create their own real journal work.
+	fsSave( $alpha, $debate( $field( $roles[0], $renamed ) ) );
+	fsFlush();
+	$mutationFinished = hrtime( true );
+	$closed( $read(), 'Editorial parent rewrite closes the old fence' );
+	$commit();
+	$runRecovery( 'editorial-parent-rewrite', $renamed, $alpha, $mutationFinished );
+	fsSave( $b, $argument( '|summary=WD graph readable summary changed' ) );
+	fsFlush();
+	$mutationFinished = hrtime( true );
+	$closed( $read(), 'Ordinary argument save closes the old fence' );
+	$commit();
+	$runRecovery( 'ordinary-argument-save', $b, $alpha, $mutationFinished );
+
 	// Real move without redirect, followed by the same delayed cache refresh.
 	$renamedOrphan = 'WD native recent renamed orphan';
 	$oldOrphan = Title::newFromText( $orphan );
@@ -769,12 +832,10 @@ try {
 	check( $move->isOK(), 'Real move without redirect succeeds' );
 	fsFlush();
 	Title::clearCaches();
+	$mutationFinished = hrtime( true );
 	$closed( $read(), 'Move without redirect closes the old graph fence' );
-	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
-	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers a move without redirect' );
-	same( [], Journal::pending( $db ), 'Move without redirect journal drained' );
 	$commit();
-	$publish();
+	$runRecovery( 'move-without-redirect', $renamedOrphan, null, $mutationFinished );
 	$lateRefresh( $newOrphan, [] );
 	check( !str_contains( $apiHtml( [ 'page' => $renamedOrphan ] ), 'wk-graph-navigation-unavailable' ),
 		'Current parent navigation is available for a renamed genuine orphan' );
