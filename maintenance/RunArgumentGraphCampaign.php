@@ -813,7 +813,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 					$this->number( 'renew-limit', 50, 0, 100 ),
 					$this->number( 'renew-before', 3600, 0, 1209600 ),
 					fn () => $this->commit(), $guard,
-					fn ( string $event, array $data ) => $this->emit( $event, $data ) );
+					fn ( string $event, array $data ) => $this->emit( $event, $data ),
+					$review !== null && $previousContract === null && $contract !== null
+						? [ 'language' => $language, 'contract' => $contract ] : null );
 				if ( $contract !== null ) {
 					$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
 						$result, fn () => $this->commit(), $guard, $previousContract );

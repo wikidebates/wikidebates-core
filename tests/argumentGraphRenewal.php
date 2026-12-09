@@ -160,6 +160,79 @@ if ( $db->getType() === 'mysql' ) {
 	installGraphSqlComplement( $testSocket, $testDatabase, true );
 	require __DIR__ . '/argumentGraphSqlQuarantine.php';
 	installGraphSqlQuarantine( $testSocket, $testDatabase );
+	// A clean verified no-op must keep the original epoch, dirty journal,
+	// checkpoint deadline, every graph field and edge. Only the projection
+	// freshness timestamp may advance. Fixture changes to expiry simulate
+	// an upcoming renewal without waiting for the normal parser lifetime.
+	require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+	$oldExpiry = time() + 600;
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => $oldExpiry ],
+		[ 'wagp_page' => $parentId ], __METHOD__ );
+	$commit();
+	$renewalSnapshot = static function () use ( $db, $parentId, $commit ): array {
+		$state = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+			->where( [ 'wagp_page' => $parentId ] )->caller( __METHOD__ )->fetchRow();
+		$edges = [];
+		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+			->where( [ 'wage_parent' => $parentId ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+			->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$edges[] = GraphStore::edgeFromRow( $row );
+		}
+		$control = (array)$db->newSelectQueryBuilder()->select( '*' )->from( Journal::TABLE )
+			->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+			->caller( __METHOD__ )->fetchRow();
+		$pending = Journal::pending( $db );
+		$commit();
+		return compact( 'state', 'edges', 'control', 'pending' );
+	};
+	$before = $renewalSnapshot();
+	$source = GraphStore::preparePage( $parentId, false, true, true );
+	$commit();
+	$renewalEpoch = (int)$before['control']['wagc_generation'];
+	check( $source['candidate'] !== null && $source['candidate']->validUntil > $oldExpiry,
+		'Fresh traced candidate has later independent expiry' );
+	// Negative control: identical saved hash is insufficient when the
+	// actual stored row differs. No publication or journal edit on refusal.
+	$db->update( GraphStore::EDGES, [ 'wage_target_raw' => 'WD corrupt edge fixture' ],
+		[ 'wage_parent' => $parentId ], __METHOD__ );
+	$commit();
+	$corrupt = $renewalSnapshot();
+	$refused = GraphStore::renewIdentical( [ $source ], $language, $contract, $renewalEpoch );
+	$commit();
+	same( 'changed-edges', $refused['reason'], 'Actual ordered edge mismatch vetoes no-op' );
+	same( $corrupt, $renewalSnapshot(), 'Refusal changes no row, expiry, checkpoint or token' );
+	$db->update( GraphStore::EDGES, [ 'wage_target_raw' => $before['edges'][0]['wage_target_raw'] ],
+		[ 'wage_parent' => $parentId ], __METHOD__ );
+	$commit();
+	// Negative control: an unchanged edge set with a changed fingerprint
+	// is not evidence that the source and dependencies are equivalent.
+	$db->update( GraphStore::PAGES, [ 'wagp_fingerprint' => str_repeat( 'a', 64 ) ],
+		[ 'wagp_page' => $parentId ], __METHOD__ );
+	$commit();
+	$corrupt = $renewalSnapshot();
+	$refused = GraphStore::renewIdentical( [ $source ], $language, $contract, $renewalEpoch );
+	$commit();
+	same( 'changed-state', $refused['reason'], 'Changed source metadata vetoes identical edges' );
+	same( $corrupt, $renewalSnapshot(), 'Metadata refusal is atomic' );
+	$db->update( GraphStore::PAGES, [ 'wagp_fingerprint' => $before['state']['wagp_fingerprint'] ],
+		[ 'wagp_page' => $parentId ], __METHOD__ );
+	$commit();
+	// Exercise the exact production maintenance pass, not just its helper.
+	$progress = [];
+	$maintained = ArgumentGraphMaintenancePass::run( $db, 1, 1, 3600, $commit,
+		static function ( bool $wrote = false ): void {},
+		static function ( string $event, array $data ) use ( &$progress ): void {
+			$progress[$event] = $data;
+		}, [ 'language' => $language, 'contract' => $contract ] );
+	same( 1, $maintained['renewal_identical'], 'Real maintenance selects the verified no-op route' );
+	same( 0, $maintained['renewal_queued'], 'No synthetic dirty token for identical projection' );
+	same( 0, $maintained['acknowledged'], 'No dirty token acknowledged' );
+	same( 'renewed-identically', $progress['maintenance-identical-renewal']['status'], 'Reported explicit no-op proof' );
+	$after = $renewalSnapshot();
+	check( (int)$after['state']['wagp_valid_until'] > $oldExpiry, 'Projection expiry advanced' );
+	$after['state']['wagp_valid_until'] = $before['state']['wagp_valid_until'];
+	same( $before, $after, 'Only expiry changed; all graph bytes, epoch and original seal preserved' );
+	check( $fence(), 'Live clean certificate stays readable after no-op renewal' );
 } else {
 	$services->getHookContainer()->register( 'RevisionFromEditComplete',
 		static function ( $page, RevisionRecord $revision ) use ( $db ): void {
@@ -175,6 +248,13 @@ $childId = $child->getPageId();
 $cold( $childId );
 $cold( $parentId );
 check( !$fence(), 'Real creation vetoes the old baseline' );
+if ( $db->getType() === 'mysql' ) {
+	$beforeDirty = $renewalSnapshot();
+	$refused = GraphStore::renewIdentical( [ $source ], $language, $contract, $renewalEpoch );
+	$commit();
+	same( 'not-clean', $refused['reason'], 'Real mutation vetoes the no-op route' );
+	same( $beforeDirty, $renewalSnapshot(), 'Real mutation token is untouched on refusal' );
+}
 $plan = $prepare();
 $observer = $db->getType() === 'mysql' ? new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ) : null;
 $observerGate = static function () use ( $observer, $contract ): bool {

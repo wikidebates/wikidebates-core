@@ -570,7 +570,7 @@ final class GraphStoredAudit {
 				'template_witnessed_sources' => $report['template_witnessed_sources'] ?? 0,
 				'literal_unwitnessed_by_kind' => $unwitnessed,
 			];
-			throw new \RuntimeException( 'Prepared refresh comparison failed for sources ' .
+			throw new GraphPreparedComparisonFailure( 'Prepared refresh comparison failed for sources ' .
 				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $diagnostic, JSON_THROW_ON_ERROR ) );
 		}
 		return $report + [ 'excluded' => count( $excluded ), 'coverage_certified' => false ];
@@ -752,4 +752,8 @@ final class GraphStoredAudit {
 			'coverage_certified' => false,
 		] + $totals;
 	}
+}
+
+/** A verified refresh comparison failed; the entire caller transaction must roll back. */
+final class GraphPreparedComparisonFailure extends \RuntimeException {
 }
