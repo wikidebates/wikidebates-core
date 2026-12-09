@@ -131,6 +131,78 @@ class WakeupTest(unittest.TestCase):
 			with self.assertRaises(ValueError):
 				M["directory_stamp"](root / "alias", root / "web")
 
+	def test_queue_hint_wakes_only_on_confirmed_dirty_journal(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+
+			for status in ("idle", "dirty", "quarantined", "unavailable", "deployment-busy"):
+				clock = Clock()
+				wakes = []
+
+				def edit(seconds):
+					clock.sleep(seconds)
+					if clock.now == 1:
+						(directories[0] / (status + ".json")).touch()
+
+				def probe(*args, **kwargs):
+					self.assertEqual(kwargs, {"single": True})
+					return status
+
+				def wake():
+					wakes.append(True)
+					return "runner-returned-zero"
+
+				result = M["observe_queue_hints"](10, 1000, directories, root / "web",
+					probe, wake=wake, clock=clock.clock, sleep=edit)
+				self.assertEqual(len(wakes), 1 if status == "dirty" else 0)
+				self.assertEqual(result[0], {"idle": "no-dirty-hint",
+					"dirty": "runner-returned-zero"}.get(status, status))
+
+	def test_guarded_wakeup_defers_to_passive_proof(self):
+		import os
+		with tempfile.TemporaryDirectory() as directory:
+			state = Path(directory)
+			path = state / "journal-wakeup-exclusion.lock"
+			acquire = lambda root: M["private_lock"](root / path.name)
+			calls = []
+
+			def invoke(fd):
+				self.assertTrue(M["busy"](path))
+				calls.append(True)
+				return "runner-returned-zero"
+
+			fd = acquire(state)
+			try:
+				self.assertEqual(M["guarded_wakeup"](state, acquire, lambda: True, invoke), "wake-paused")
+			finally:
+				os.close(fd)
+			self.assertEqual(M["guarded_wakeup"](state, acquire, lambda: False, invoke), "wake-deferred")
+			self.assertEqual(M["guarded_wakeup"](state, acquire, lambda: True, invoke), "runner-returned-zero")
+			self.assertEqual(calls, [True])
+			self.assertFalse(M["busy"](path))
+
+	def test_waiting_shell_retains_guard_after_observer_closes_its_fd(self):
+		import os
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			path = root / "journal-wakeup-exclusion.lock"
+			runner = root / "runner.sh"
+			runner.write_text('while [ ! -f release ]; do sleep 0.02; done\nexit 0\n', encoding="utf-8")
+			fd = M["private_lock"](path)
+			try:
+				process = M["start_guarded_runner"](runner, root, fd)
+			finally:
+				os.close(fd)
+			try:
+				self.assertTrue(M["busy"](path))
+			finally:
+				(root / "release").touch()
+				self.assertEqual(process.wait(timeout=5), 0)
+			self.assertFalse(M["busy"](path))
+
 	def test_lock_is_not_authority(self):
 		with tempfile.TemporaryDirectory() as directory:
 			path = Path(directory) / "observer.lock"
