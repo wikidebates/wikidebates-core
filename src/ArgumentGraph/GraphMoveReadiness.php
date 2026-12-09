@@ -56,8 +56,13 @@ final class GraphMoveReadiness {
 			// several deferred refreshes are queued in the same response.
 			$clock = static fn (): float => hrtime( true ) / 1e6;
 			self::$requestDeadline ??= $clock() + self::BUDGET_MS;
-			return self::waitUntilReady( $ready, $active, $clock, null,
+			$started = $clock();
+			wfDebugLog( 'WikidebatesGraphMove', 'Move readiness wait started' );
+			$available = self::waitUntilReady( $ready, $active, $clock, null,
 				max( 0, self::$requestDeadline - $clock() ) );
+			wfDebugLog( 'WikidebatesGraphMove', 'Move readiness ' . ( $available ? 'ready' : 'deferred' ) .
+				' after ' . round( $clock() - $started, 1 ) . ' ms' );
+			return $available;
 		} catch ( \Throwable $error ) {
 			// A successful editorial move must not be reported as failed
 			// because optional readiness acceleration is unavailable.
