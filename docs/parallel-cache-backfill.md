@@ -396,3 +396,11 @@ manuels hors coordinateurs ne participent pas à cette garantie et doivent
 pas l'exclusion inter-wikis : la vérification coordonnée du réglage est
 obligatoire avant toute mise en service. Les crons et le dispatcher privé
 restent inchangés.
+
+Les descripteurs du superviseur sont fermés lors des exec des enfants.
+Les gardes effectivement acquises par un coordinateur quotidien ou un
+travailleur restent en revanche héritables par ses sous-processus de rendu :
+une disparition du travailleur ne doit pas rendre son rendu orphelin invisible
+au prochain superviseur. Ce comportement est vérifié sur de vrais processus
+PHP jetables et dépend du modèle Linux/exec testé ; aucune promesse de
+compatibilité avec un autre système d'exploitation n'est faite.

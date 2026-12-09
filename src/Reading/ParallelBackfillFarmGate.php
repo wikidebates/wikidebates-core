@@ -39,7 +39,7 @@ final class ParallelBackfillFarmGate {
 	}
 
 	/** @return resource */
-	private function open(string $name) {
+	private function open(string $name, bool $inheritGuard = false) {
 		$path = $this->directory . '/cache-farm-' . $name . '.lock';
 		clearstatcache(true, $path);
 		if (is_link($path)) {
@@ -47,9 +47,10 @@ final class ParallelBackfillFarmGate {
 		}
 		$previous = umask(0077);
 		try {
-			// Close on exec: a child must independently own its local guard,
-			// never inherit the parent's exclusive owner or peer lock.
-			$handle = @fopen($path, 'c+be');
+			// Never pass a supervisor's owner or peer locks across exec.
+			// Actual preparation guards deliberately survive exec into
+			// renderer subprocesses, including a renderer orphaned by PHP.
+			$handle = @fopen($path, $inheritGuard ? 'c+b' : 'c+be');
 		} finally {
 			umask($previous);
 		}
@@ -72,8 +73,8 @@ final class ParallelBackfillFarmGate {
 	}
 
 	/** @return resource|false */
-	private function lock(string $name, int $mode) {
-		$handle = $this->open($name);
+	private function lock(string $name, int $mode, bool $inheritGuard = false) {
+		$handle = $this->open($name, $inheritGuard);
 		$busy = 0;
 		if (!flock($handle, $mode | LOCK_NB, $busy)) {
 			fclose($handle);
@@ -157,7 +158,7 @@ final class ParallelBackfillFarmGate {
 	 */
 	public function tryWorker(string $session) {
 		$expected = $this->witness($session);
-		$guard = $this->lock($this->wiki, LOCK_SH);
+		$guard = $this->lock($this->wiki, LOCK_SH, true);
 		if ($guard === false) {
 			return false;
 		}
@@ -185,7 +186,7 @@ final class ParallelBackfillFarmGate {
 
 	/** @return resource|false */
 	public function tryDaily() {
-		return $this->lock($this->wiki, LOCK_EX);
+		return $this->lock($this->wiki, LOCK_EX, true);
 	}
 
 	public static function release(array $lease): void {
