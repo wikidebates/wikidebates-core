@@ -130,13 +130,13 @@ def directory_stamp(path, webroot):
 
 
 def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
-		clock=time.monotonic, sleep=time.sleep):
+		wake=None, clock=time.monotonic, sleep=time.sleep):
 	"""Only directory metadata while idle; SQL confirms a changed hint.
 
 	The existing queue publishes records by atomic rename. Background queue
 	maintenance can also change the directory, and events can be missed
 	across windows. No hint provides graph authority; cron is unchanged.
-	This experimental mode deliberately never invokes the writing runner.
+	Only a confirmed dirty journal may wake the existing reviewed runner.
 	"""
 	deadline = clock() + seconds
 	def snapshot():
@@ -155,6 +155,8 @@ def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
 		previous = current
 		checks += 1
 		status = probe(min(6, deadline - clock()), interval_ms, single=True)
+		if status == "dirty" and wake is not None and deadline - clock() >= 3:
+			return wake(), checks
 		if status != "idle":
 			return status, checks
 	return "no-dirty-hint", checks
@@ -189,6 +191,28 @@ def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic,
 	return ("idle" if observed else "maintenance-busy"), batches
 
 
+def start_guarded_runner(path, cwd, guard_fd, spawn=subprocess.Popen):
+	# A waiting shell retains the same open lock description even if the
+	# observer is interrupted. Do not exec the runner from this shell and
+	# do not use subprocess.run(), which can kill its child on interruption.
+	return spawn(["/bin/sh", "-c", '/bin/sh "$1"; rc=$?; exit "$rc"',
+		"graph-wakeup", str(path)], cwd=cwd, stdin=subprocess.DEVNULL,
+		stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(guard_fd,))
+
+
+def guarded_wakeup(state, acquire, eligible, invoke):
+	try:
+		fd = acquire(state)
+	except BlockingIOError:
+		return "wake-paused"
+	try:
+		if not eligible():
+			return "wake-deferred"
+		return invoke(fd)
+	finally:
+		os.close(fd)
+
+
 def main():
 	os.umask(0o077)
 	parser = argparse.ArgumentParser(description=__doc__)
@@ -196,14 +220,14 @@ def main():
 	parser.add_argument("--review-directory", type=Path, default=Path.home() / "files/wikidebates-graph-reviews")
 	parser.add_argument("--seconds", type=int, default=45)
 	parser.add_argument("--interval-ms", type=int, default=1000)
-	parser.add_argument("--hint-fr", type=Path, help="Existing private FR cache preparation queue (observation only)")
-	parser.add_argument("--hint-en", type=Path, help="Existing private EN cache preparation queue (observation only)")
+	parser.add_argument("--hint-fr", type=Path, help="Existing private FR cache preparation queue")
+	parser.add_argument("--hint-en", type=Path, help="Existing private EN cache preparation queue")
 	parser.add_argument("--wake", action="store_true", help="Explicitly allow one extra invocation of the existing minute runner")
 	args = parser.parse_args()
 	if not 5 <= args.seconds <= 50 or not 500 <= args.interval_ms <= 2000:
 		parser.error("Expected 5–50 seconds and 500–2000 ms")
-	if (args.hint_fr is None) != (args.hint_en is None) or (args.hint_fr is not None and args.wake):
-		parser.error("Both queue hints are required; this mode is observation only")
+	if (args.hint_fr is None) != (args.hint_en is None) or (args.wake and args.hint_fr is None):
+		parser.error("Both queue hints are required for wake mode")
 	mw = PRODUCTION.resolve(strict=True)
 	root = (mw / "extensions/Wikidebates/maintenance").resolve(strict=True)
 	probe_root = Path(__file__).resolve().parent
@@ -212,6 +236,9 @@ def main():
 	# Resolve the same private campaign and lock helpers as the ordinary
 	# launcher. They remain the sole authority for the subsequent repair.
 	I = runpy.run_path(str(mw / "maintenance/inspectGraphRelease.py"))
+	if args.wake and (I.get("WAKEUP_EXCLUSION_VERSION") != 1 or
+		not callable(I.get("acquire_wakeup_exclusion"))):
+		parser.error("Install the compatible passive cron exclusion guard first")
 	L = runpy.run_path(str(root / "runArgumentGraphCampaign.py"))
 	F = runpy.run_path(str(mw / "maintenance/withFarmDeploymentLock.py"))
 	state = args.directory.expanduser().absolute()
@@ -274,14 +301,17 @@ def main():
 			os.close(fd)
 
 	def wake():
-		# Revalidate the private minute entry, without printing its command.
-		# Do NOT hold the deployment or launcher lock across the call: the
-		# original runner obtains and validates both itself.
-		if blocked() or busy(state / "launcher.lock") or runner() != original:
-			return "wake-deferred"
-		result = subprocess.run(["/bin/sh", str(original[0])], cwd=mw,
-			stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-		return "runner-returned-zero" if result.returncode == 0 else "runner-returned-nonzero"
+		# Only the actual extra pass holds the exclusion guard; idle
+		# observation never prevents a passive cron proof. The original
+		# minute runner still owns deployment and launcher locking.
+		def eligible():
+			return not blocked() and not busy(state / "launcher.lock") and runner() == original
+
+		def invoke(guard_fd):
+			process = start_guarded_runner(original[0], mw, guard_fd)
+			return "runner-returned-zero" if process.wait() == 0 else "runner-returned-nonzero"
+
+		return guarded_wakeup(state, I["acquire_wakeup_exclusion"], eligible, invoke)
 
 	# The observer lock is separate from all write and deployment authority.
 	# Its sole purpose is to exclude duplicate optional observers.
@@ -296,9 +326,9 @@ def main():
 			if args.hint_fr.resolve(strict=True) == args.hint_en.resolve(strict=True):
 				raise ValueError("Expected distinct queue directories")
 			status, batches = observe_queue_hints(args.seconds, args.interval_ms,
-				(args.hint_fr, args.hint_en), mw, probe)
+				(args.hint_fr, args.hint_en), mw, probe, wake if args.wake else None)
 		else:
-			status, batches = observe_window(args.seconds, args.interval_ms, probe, wake if args.wake else None)
+			status, batches = observe_window(args.seconds, args.interval_ms, probe)
 	except BlockingIOError:
 		status, batches = "observer-busy", 0
 	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
