@@ -54,6 +54,9 @@ case "$2" in
 			failed-report)
 				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"systemic-page-errors","queue_processed":1,"scan_processed":0,"scan_deferred":12,"last_page_id":100,"pages":[{"pageId":101,"phases":{"vector":"CREATED","minerva":"subprocess-exit-1"},"secret":"DO_NOT_LOG_FIXTURE"}]}'
 				exit 1 ;;
+			cookie-report)
+				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"systemic-page-errors","queue_processed":1,"scan_processed":0,"scan_deferred":12,"last_page_id":100,"pages":[{"phases":{"vector":"RETRY_REVIEWED_COOKIE_CHRONOLOGY"},"secret":"DO_NOT_LOG_FIXTURE"}]}'
+				exit 1 ;;
 			unsafe-report)
 				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"retry-required","queue_processed":0,"scan_processed":0,"scan_deferred":0,"last_page_id":100,"pages":[{"phases":{"reading":"DO_NOT_LOG_FIXTURE"}}]}'
 				exit 1 ;;
@@ -112,7 +115,7 @@ if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/invalid.log" 2>&1; then
 fi
 grep -q 'reason=invalid-batch-report' "$temp/invalid.log"
 
-for mode in failed-report unsafe-report failed-raw failed-success; do
+for mode in failed-report cookie-report unsafe-report failed-raw failed-success; do
 	export WD_CACHE_WINDOW_TEST_MODE="$mode"
 	before=$(cat "$temp/count")
 	if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/$mode.log" 2>&1; then
@@ -126,6 +129,7 @@ for mode in failed-report unsafe-report failed-raw failed-success; do
 	fi
 done
 grep -q 'reason=systemic-page-errors exit_code=1 phase=minerva failure=subprocess-exit-1' "$temp/failed-report.log"
+grep -q 'reason=systemic-page-errors exit_code=1 phase=vector failure=RETRY_REVIEWED_COOKIE_CHRONOLOGY' "$temp/cookie-report.log"
 grep -q 'reason=retry-required exit_code=1 phase=reading failure=unknown' "$temp/unsafe-report.log"
 grep -q 'reason=cache-command-failed exit_code=9 diagnostic=unavailable' "$temp/failed-raw.log"
 grep -q 'reason=cache-command-failed exit_code=1 diagnostic=unavailable' "$temp/failed-success.log"

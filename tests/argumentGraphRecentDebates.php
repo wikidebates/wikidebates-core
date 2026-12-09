@@ -721,6 +721,10 @@ try {
 		'Move queue records the current canonical revision' );
 	$closed( $read(), 'Real move closes the old graph fence' );
 	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed rename signals wakeup' );
+	$moveApi = $apiHtml( [ 'page' => $renamed ] );
+	check( str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && !$hasTitle( $moveApi, $alpha ),
+		'Renamed argument cannot render stale parents before verified repair' );
+	$commit();
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers old and new names and affected source' );
 	same( [], Journal::pending( $db ), 'Move journal drained without source rewrites' );
@@ -741,14 +745,56 @@ try {
 	same( [ $b => $renamed, $renamed => '' ], $renamedByTitle,
 		'Canonical renamed contribution and related argument follow the redirect destination' );
 
-	// A move without redirect must also provide a hint without requiring
-	// an editorial parent rewrite or an ordinary page edit.
-	$orphanOld = Title::newFromText( $orphan );
-	$orphanNew = Title::newFromText( 'WD native recent moved orphan' );
-	$orphanId = $orphanOld->getArticleID();
+	$moveApi = $apiHtml( [ 'page' => $renamed ] );
+	check( !str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && $hasTitle( $moveApi, $alpha ),
+		'Renamed argument renders its real parent after repair' );
+	$commit();
+
+	// A queued rename refresh may run after the maintenance worker has
+	// already repaired and certified the move (or the editorial source edit).
+	// It must not create another source mutation just to invalidate caches.
+	$lateRefresh = static function ( Title $title, array $sources ) use ( $db, $commit, $contract ): void {
+		$row = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_touched' ] )->from( 'page' )
+			->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $title->getDBkey() ] )
+			->caller( __METHOD__ )->fetchRow();
+		check( $row !== false, 'Renamed page exists on primary' );
+		$epoch = Journal::epoch( $db );
+		$commit();
+		// Use a later timestamp so a redundant purge cannot pass merely
+		// because the repair and callback happen in the same second.
+		MWTimestamp::setFakeTime( wfTimestamp( TS_MW, max( time(), (int)wfTimestamp( TS_UNIX, $row->page_touched ) ) + 5 ) );
+		try {
+			\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::afterRename(
+				$title, (int)$row->page_id, $sources );
+			fsFlush();
+		} finally {
+			MWTimestamp::setFakeTime( false );
+		}
+		$touched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+			->where( [ 'page_id' => (int)$row->page_id ] )->caller( __METHOD__ )->fetchField();
+		same( $row->page_touched, $touched, 'Late rename cache invalidation does not touch the page' );
+		same( [], Journal::pending( $db ), 'Late rename refresh never dirties the repaired graph' );
+		same( $epoch, Journal::epoch( $db ), 'Late rename refresh preserves the certified generation' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Late rename refresh preserves reader authority' );
+		$commit();
+	};
+	$redirectId = (int)$db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+		->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $old->getDBkey(), 'page_is_redirect' => 1 ] )
+		->caller( __METHOD__ )->fetchField();
+	check( $redirectId > 0, 'Actual move redirect exists' );
+	$lateRefresh( $new, [ [ 'title' => $old, 'id' => $redirectId, 'revision' => null ] ] );
+	check( $hasTitle( $apiHtml( [ 'page' => $renamed ] ), $alpha ),
+		'Late refresh cannot make the repaired parent disappear' );
+	$commit();
+
+	// Real move without redirect, followed by the same delayed cache refresh.
+	$renamedOrphan = 'WD native recent renamed orphan';
+	$oldOrphan = Title::newFromText( $orphan );
+	$newOrphan = Title::newFromText( $renamedOrphan );
+	$orphanId = $oldOrphan->getArticleID();
 	$before = $queue->current( $orphanId );
 	check( is_array( $before ), 'Orphan direct edit already queued' );
-	$move = $services->getMovePageFactory()->newMovePage( $orphanOld, $orphanNew )
+	$move = $services->getMovePageFactory()->newMovePage( $oldOrphan, $newOrphan )
 		->move( $human, 'Fixture move without redirect', false );
 	check( $move->isOK(), 'Real move without redirect succeeds' );
 	fsFlush();
@@ -756,11 +802,20 @@ try {
 	$after = $queue->current( $orphanId );
 	check( is_array( $after ) && $after['generation'] !== $before['generation'],
 		'Move without redirect republishes the preparation generation' );
-	same( $services->getRevisionLookup()->getRevisionByTitle( $orphanNew )->getId(), $after['revisionId'],
+	same( $services->getRevisionLookup()->getRevisionByTitle( $newOrphan )->getId(), $after['revisionId'],
 		'Move without redirect queues the current revision' );
 	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Move without redirect signals SQL mutation' );
+	$closed( $read(), 'Move without redirect closes the old graph fence' );
+	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
+	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers a move without redirect' );
+	same( [], Journal::pending( $db ), 'Move without redirect journal drained' );
 	$commit();
-	$orphan = $orphanNew->getText();
+	$publish();
+	$lateRefresh( $newOrphan, [] );
+	check( !str_contains( $apiHtml( [ 'page' => $renamedOrphan ] ), 'wk-graph-navigation-unavailable' ),
+		'Current parent navigation is available for a renamed genuine orphan' );
+	$commit();
+	$orphan = $renamedOrphan;
 
 	// Destructive operations must not turn a closed or quarantined graph
 	// into a successful empty ranking. Do not waive quarantine in tests.
