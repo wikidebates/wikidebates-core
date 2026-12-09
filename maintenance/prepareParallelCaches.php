@@ -10,6 +10,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
@@ -39,6 +40,8 @@ class PrepareParallelCaches extends Maintenance {
 		$this->requireExtension('Wikidebates');
 		$this->addOption('execute', 'Explicitly enable cache creation and durable state changes.');
 		$this->addOption('status', 'Read-only progress report.');
+		$this->addOption('regime-context', 'Read-only reviewed coverage observation context.');
+		$this->addOption('regime-preview', 'Read-only regime recommendation from two bounded JSON observations on stdin.');
 		$this->addOption('report-errors', 'Read-only per-page and supervisor incident summary.');
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
 		$this->addOption('test-mail', 'With --report-errors --mail-errors: send one explicit delivery-test email.');
@@ -81,6 +84,10 @@ class PrepareParallelCaches extends Maintenance {
 	public function execute() {
 		$services = $this->getServiceContainer();
 		$config = $services->getMainConfig();
+		// These modes must not open the queue/journal or acquire write locks.
+		if ($this->hasOption('regime-context') || $this->hasOption('regime-preview')) {
+			return $this->previewRegime($config, WikiMap::getCurrentWikiId());
+		}
 		$directory = $config->get('WikidebatesCachePreparationDirectory');
 		if (!is_string($directory) || $directory === '') {
 			$this->fatalError('A private per-wiki preparation directory must be configured.');
@@ -1083,6 +1090,65 @@ class PrepareParallelCaches extends Maintenance {
 			]);
 		}
 		return ['state' => 'retry', 'phases' => []];
+	}
+
+	private function previewRegime($config, string $wiki): bool {
+		foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
+			'retire-cycle', 'trial', 'new-cycle', 'regime', 'active-workers', 'workers',
+			'worker-lane', 'worker-queue', 'session', 'graph-epoch', 'minerva-devices',
+			'minerva-delay-ms', 'max-load', 'reserve-mb', 'max-health-ms', 'max-db-ms',
+			'health-title', 'fpm-status-url', 'max-seconds'] as $option) {
+			if ($this->hasOption($option)) {
+				$this->fatalError('Regime diagnostics cannot be combined with preparation options.');
+			}
+		}
+		if ($this->hasOption('regime-context') === $this->hasOption('regime-preview') ||
+			!$this->hasOption('reviewed-graph') || !in_array($wiki, ['frwikidebates', 'enwikidebates'], true)) {
+			$this->fatalError('Select exactly one regime diagnostic with --reviewed-graph on FR or EN.');
+		}
+		$fence = GraphPreparationWindow::capture();
+		$context = $fence === null ? null : [
+			'wiki' => $wiki,
+			'signature' => $this->cacheSignature($config, ['android', 'iphone']),
+			'graph_epoch' => $fence['epoch']
+		];
+		if ($this->hasOption('regime-context')) {
+			// Recheck after computing the configuration signature. A clean
+			// graph generation is a scheduling hint, not a render proof.
+			if ($fence !== GraphPreparationWindow::capture()) { $context = null; }
+			$this->report(['type' => 'wikidebates-cache-regime-context-v1', 'wiki' => $wiki,
+				'context' => $context, 'observed_at' => time(), 'preview_only' => true]);
+			return true;
+		}
+		$raw = stream_get_contents(STDIN, 65537);
+		if (!is_string($raw) || strlen($raw) > 65536) {
+			$this->fatalError('Regime evidence exceeds its bounded input.');
+		}
+		try {
+			$input = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+		} catch (\JsonException $error) {
+			$this->fatalError('Invalid regime evidence JSON.');
+		}
+		if (!is_array($input) || !is_string($input['current_regime'] ?? null) ||
+			!is_array($input['observations'] ?? null)) {
+			$this->fatalError('Expected current_regime and observations.');
+		}
+		$load = sys_getloadavg();
+		$cpu = ParallelBackfillGovernor::observedLinuxCpuCapacity();
+		$memory = $this->availableMemoryMb();
+		$sql = $context === null ? null : $this->probeDatabaseLatency();
+		$health = [
+			'cpu_capacity' => $cpu,
+			'load_1m' => is_array($load) && isset($load[0]) ? (float)$load[0] : null,
+			'available_mb' => $memory, 'database_ms' => $sql
+		];
+		if ($fence !== GraphPreparationWindow::capture()) { $context = null; }
+		$result = ParallelBackfillRegimePolicy::recommend(
+			$input['current_regime'], $context, $input['observations'], $health, time()
+		);
+		$this->report(['type' => 'wikidebates-cache-regime-preview-v1', 'wiki' => $wiki,
+			'preview_only' => true, 'health' => $health] + $result);
+		return true;
 	}
 
 	/**

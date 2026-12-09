@@ -404,3 +404,50 @@ une disparition du travailleur ne doit pas rendre son rendu orphelin invisible
 au prochain superviseur. Ce comportement est vérifié sur de vrais processus
 PHP jetables et dépend du modèle Linux/exec testé ; aucune promesse de
 compatibilité avec un autre système d'exploitation n'est faite.
+
+#### Choix du régime à partir de la couverture (prévisualisation seulement)
+
+Le calcul est partagé dans `ParallelBackfillRegimePolicy`. Il n'exécute
+aucun rendu, ne modifie aucun journal et ne choisit pas un nombre de workers.
+Les deux commandes de diagnostic du superviseur utilisent `--reviewed-graph`
+et ne peuvent pas être combinées avec `--execute` ni avec les options de
+préparation. `--regime-context` rapporte la signature du contexte et la
+génération propre. Un collecteur local de confiance doit vérifier la même
+version exacte du logiciel, capturer ce contexte avant et après chaque audit,
+et ne transmettre que des observations complètes avec contexte inchangé.
+Le contexte n'est ni une preuve de provenance du rapport, ni une autorisation
+de rendu. Le collecteur de production reste à raccorder et valider.
+
+`--regime-preview` lit au maximum 64 Kio de JSON sur stdin :
+`current_regime` (`maintenance` ou `massive`) et `observations`, une liste
+ordonnée de deux objets. Chaque objet contient `context` (le contexte exact),
+`started_at`, `finished_at` (secondes Unix), `seed` (distinct d'un audit à
+l'autre), `mode: html`, `complete: true`, `profile_aware: true`, `groups`
+(les deux strates du rapport d'admissibilité conjointe, avec `population`,
+`selected`, `checked`, `excluded_or_changed`, `variants` et `joint`), et
+`queues` (totaux FR/EN par identifiant de wiki). Les audits doivent porter
+sur 200 pages par strate, ou toute la strate si elle est plus petite.
+Ils sont séparés d'au moins une minute, durent au plus cinq minutes chacun,
+remontent à moins de 30 minutes et le dernier à moins de cinq minutes.
+
+La politique pondère les strates par leur population, garde les exclusions
+et les observations incertaines dans le dénominateur, et soustrait une borne
+supérieure des refus de preuve SQL des pages présentant une lacune. Une
+lacune candidate n'est pas une garantie de cacheabilité. Deux observations
+avec au moins 60 % de lacunes candidates et une estimation d'au moins 1 000
+pages candidates permettent de recommander le régime massif ; deux mesures
+avec au moins 90 % de pages entièrement admises recommandent le retour à
+l'entretien. Entre les seuils, conserver le régime déclaré. Des refus de
+preuve ou autres observations douteuses dépassant 5 %, une augmentation
+marquée de l'une des files, une preuve périmée ou une pression sur les
+ressources ramènent la recommandation à l'entretien. Les estimations ne sont
+ni un recensement ni des HIT visiteurs ; ne pas additionner files et lacunes.
+
+La prévisualisation réutilise les lectures CPU, RAM et latence SQL du
+superviseur, sans lancer de GET HTTP. Elle est destinée aux frontières de
+lots collectés, pas à l'augmentation des permis d'un superviseur actif.
+Les seuils sont des valeurs initiales prudentes à calibrer. Les contrôles
+HTTP/PHP-FPM et le budget commun des deux wikis restent obligatoires pour
+une exécution réelle ; ce rapport ne peut jamais l'autoriser. Le passage
+automatique effectif, la provenance durable des observations, l'intégration
+au collecteur et au dispatcher restent à valider avant activation.
