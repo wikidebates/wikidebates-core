@@ -18,6 +18,7 @@ use Wikimedia\Rdbms\ILoadBalancer;
 final class GraphMoveReadiness {
 	private const BUDGET_MS = 3000;
 	private const INTERVAL_MS = 125;
+	private static ?float $requestDeadline = null;
 
 	/**
 	 * A fresh read-only probe; no transaction round from the caller is
@@ -66,7 +67,12 @@ final class GraphMoveReadiness {
 				return GraphChangeJournal::matchesFence( $db, $contract, time() ) ?
 					'unavailable' : 'pending';
 			};
-			return self::waitUntilReady( $ready, $active );
+			// One total budget even when a move also moves subpages or
+			// several deferred refreshes are queued in the same response.
+			$clock = static fn (): float => hrtime( true ) / 1e6;
+			self::$requestDeadline ??= $clock() + self::BUDGET_MS;
+			return self::waitUntilReady( $ready, $active, $clock, null,
+				max( 0, self::$requestDeadline - $clock() ) );
 		} catch ( \Throwable $error ) {
 			// A successful editorial move must not be reported as failed
 			// because optional readiness acceleration is unavailable.
@@ -80,7 +86,7 @@ final class GraphMoveReadiness {
 	 * The ordinary reader still independently validates its next request.
 	 */
 	public static function waitUntilReady( callable $observe, callable $active,
-		?callable $clock = null, ?callable $sleep = null ): bool {
+		?callable $clock = null, ?callable $sleep = null, float $budgetMs = self::BUDGET_MS ): bool {
 		$clock ??= static fn (): float => hrtime( true ) / 1e6;
 		$sleep ??= static function ( float $milliseconds ): void {
 			usleep( (int)ceil( $milliseconds * 1000 ) );
@@ -88,7 +94,7 @@ final class GraphMoveReadiness {
 		if ( !$active() ) {
 			return false;
 		}
-		$deadline = $clock() + self::BUDGET_MS;
+		$deadline = $clock() + min( self::BUDGET_MS, max( 0, $budgetMs ) );
 		while ( true ) {
 			$status = $observe();
 			if ( $status === 'ready' ) {
