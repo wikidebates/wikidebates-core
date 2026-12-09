@@ -19,6 +19,10 @@ $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
 if ( !in_array( $path, [ '/index.php', '/api.php' ], true ) ) { http_response_code( 404 ); return; }
 define( 'MW_INSTALL_PATH', $cfg['install'] );
+// Use the very same readable configuration file as maintenance --conf.
+// MediaWiki derives CacheEpoch from its mtime when invalidation on settings
+// changes is enabled. The two processes must not use different epochs.
+define( 'MW_CONFIG_FILE', __DIR__ . '/argumentGraphHttpSettings.php' );
 define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
 $_SERVER['SCRIPT_NAME'] = $path;
 $_SERVER['PHP_SELF'] = $path;
