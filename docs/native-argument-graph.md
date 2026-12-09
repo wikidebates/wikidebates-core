@@ -3120,3 +3120,21 @@ only the explicitly approved revocation-only predecessor bootstrap with
 the old exact-owned checkpoint revoked and the target installation and
 runtime verified. Never regenerate a review solely from an observation or
 restart the completed SQL migration to accommodate the new profile.
+
+## Reviewed expiry-only renewal (cache longevity)
+
+The reviewed maintenance pass may revalidate a due projection without
+advancing the repair generation, but only on the already live, clean,
+matching reviewed contract. It prepares at most ten fresh private
+projections at a time; under the control and both dirty-range locks it
+requires a still-live prior expiry, identical complete state (except
+expiry), identical actual ordered edge rows, current source/dependency/
+target identities, and the same independent post-write audit without
+terminal deferral. It updates only `wagp_valid_until`. No synthetic dirty
+identity, acknowledgement, graph edge rewrite or new certificate is
+permitted on this path. All ordinary mutations, exclusions, disagreements,
+expired baselines and unproven observations retain the existing journal
+repair path. Real edits take priority. A refused chunk rolls back entirely;
+a database/runtime error is not silently treated as a successful no-op.
+The ordinary checkpoint assessment still runs before renewal of authority.
+This does not change the global epoch behavior of actual repairs. See #398.

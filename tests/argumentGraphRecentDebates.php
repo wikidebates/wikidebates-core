@@ -512,6 +512,33 @@ try {
 		same( $epoch, $publish(), 'Fresh clean lease recovers unchanged graph' );
 		$httpLab->assertHit( $b );
 		$httpLab->readApi( $b, 'minerva', 'fragment-cache', 'recertified-same-epoch' );
+		// In the disposable fixture, make the current projection due but
+		// keep its earlier expiry beyond the live 300-second lease. Use
+		// the real traced no-op transaction, never forge a cache witness.
+		$renewProjection = static function () use ( $db, $b, $cachedPage, $language, $contract, $epoch, $commit ): void {
+			$id = $cachedPage( $b )->getId();
+			$oldExpiry = time() + 600;
+			$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => $oldExpiry ],
+				[ 'wagp_page' => $id ], __METHOD__ );
+			$commit();
+			$source = GraphStore::preparePage( $id, false, true, true );
+			$commit();
+			$renewed = GraphStore::renewIdentical( [ $source ], $language, $contract, $epoch );
+			$commit();
+			same( 'renewed-identically', $renewed['status'], 'Traced identical expiry renewal: ' . ( $renewed['reason'] ?? 'ok' ) );
+			same( $epoch, Journal::epoch( $db ), 'Projection renewal retains exact cache generation' );
+			same( [], Journal::pending( $db ), 'Projection renewal creates no dirty token' );
+			$commit();
+		};
+		$renewProjection();
+		$afterProjection = $hit( $b );
+		check( $afterProjection instanceof ParserOutput, 'ParserCache survives an actual no-op projection renewal' );
+		same( $leaseStamp, $afterProjection->getExtensionData( GraphRenderCache::DATA_KEY ), 'Original parser witness retained' );
+		$httpLab->assertHit( $b );
+		$httpLab->assertLocal( $b, true );
+		$projectionApi = $httpLab->readApi( $b, 'vector', 'fragment-cache', 'projection-renewal-api' );
+		same( $leaseWarm['html'], $projectionApi['html'], 'Direct API bytes unchanged after no-op projection renewal' );
+		$commit();
 		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );
@@ -521,6 +548,10 @@ try {
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
+		$renewProjection();
+		$httpLab->assertHit( $b );
+		$afterDerivedRenewal = $httpLab->readApi( $b, 'minerva', 'fragment-cache', 'projection-renewal-derived' );
+		same( $preparedReading['html'], $afterDerivedRenewal['html'], 'Derived fragment survives actual no-op projection renewal' );
 		foreach ( [ 'vector', 'minerva' ] as $skin ) {
 			$apiReading = $httpLab->readApi( $b, $skin, 'fragment-cache', 'prepared-html' );
 			same( $preparedReading['html'], $apiReading['html'],

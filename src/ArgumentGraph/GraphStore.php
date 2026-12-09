@@ -86,6 +86,97 @@ final class GraphStore {
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
+	/**
+	 * Maintenance-only fast path for a bounded, freshly reconstructed expiry
+	 * batch. Never acknowledge a dirty token or issue a checkpoint here.
+	 * The old live reviewed seal, exact graph state and both empty dirty
+	 * ranges must survive until the transaction commits. Only the expiry
+	 * column may change; a matching edge hash alone is insufficient.
+	 *
+	 * Caller owns the private reviewed runtime guard and commit boundaries.
+	 * Any refusal rolls back the ENTIRE chunk; use the ordinary durable
+	 * repair path instead. The caller must commit before starting a new chunk.
+	 */
+	public static function renewIdentical( array $sources, string $language, string $contract, int $epoch ): array {
+		if ( !$sources || count( $sources ) > 10 || !in_array( $language, [ 'fr', 'en' ], true ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $epoch < 1 ) {
+			throw new \InvalidArgumentException( 'Expected bounded reviewed expiry batch' );
+		}
+		$db = self::database();
+		if ( $db->trxLevel() ) {
+			throw new \LogicException( 'Expiry renewal requires a fresh maintenance transaction' );
+		}
+		try {
+			return $db->doAtomicSection( __METHOD__, static function () use ( $db, $sources, $language, $contract, $epoch ): array {
+				if ( GraphChangeJournal::lockCleanEpoch( $db, $epoch ) !== 'locked' ) {
+					throw new GraphIdenticalRenewalAbort( 'not-clean' );
+				}
+				$baseline = GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, time() );
+				if ( $baseline === null ) {
+					throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
+				}
+				$seen = [];
+				foreach ( $sources as $source ) {
+					$candidate = $source['candidate'] ?? null;
+					$id = $source['id'] ?? null;
+					if ( !$candidate instanceof GraphCandidate || !is_int( $id ) ||
+						$id !== $candidate->identity['pageId'] || isset( $seen[$id] ) ||
+						$candidate->language !== $language || ( $source['origin'] ?? null ) !== 'private-projection' ||
+						( $source['template_evidence']['status'] ?? null ) !== 'agrees' ) {
+						throw new GraphIdenticalRenewalAbort( 'unverified-source' );
+					}
+					$seen[$id] = true;
+					// The control and dirty-range locks precede all consistent
+					// input reads. A captured mutation cannot commit behind
+					// these locks. Do not lock an editor's page row in the
+					// reverse order (page -> dirty range in source triggers).
+					if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
+						throw new GraphIdenticalRenewalAbort( 'changed-input' );
+					}
+					$expected = self::candidateState( $candidate );
+					$row = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+						->where( [ 'wagp_page' => $id ] )->forUpdate()->caller( __METHOD__ )->fetchRow();
+					$stored = $row ? (array)$row : [];
+					$oldUntil = (int)( $stored['wagp_valid_until'] ?? 0 );
+					if ( count( $stored ) !== count( $expected ) || $oldUntil <= time() ||
+						$candidate->validUntil <= $oldUntil ) {
+						throw new GraphIdenticalRenewalAbort( 'not-live-extension' );
+					}
+					unset( $stored['wagp_valid_until'], $expected['wagp_valid_until'] );
+					foreach ( $expected as $field => $value ) {
+						// DB adapters return integral fields as ints or strings.
+						// Compare their canonical bytes, including every other
+						// column, never numeric coercion of arbitrary strings.
+						if ( !isset( $stored[$field] ) ||
+							( !is_int( $stored[$field] ) && !is_string( $stored[$field] ) ) ||
+							(string)$stored[$field] !== (string)$value ) {
+							throw new GraphIdenticalRenewalAbort( 'changed-state' );
+						}
+					}
+					if ( self::storedEdges( $db, $id, true ) !== $candidate->edges ) {
+						throw new GraphIdenticalRenewalAbort( 'changed-edges' );
+					}
+					$db->update( self::PAGES, [ 'wagp_valid_until' => $candidate->validUntil ],
+						[ 'wagp_page' => $id, 'wagp_valid_until' => $oldUntil ], __METHOD__ );
+					if ( $db->affectedRows() !== 1 ) {
+						throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
+					}
+				}
+				// The same independent post-write proof required by the
+				// ordinary verified repair, with no deferred terminal checks.
+				GraphStoredAudit::verifyPrepared( $sources, $language );
+				if ( $baseline <= time() ) {
+					throw new GraphIdenticalRenewalAbort( 'baseline-expired' );
+				}
+				return [ 'status' => 'renewed-identically', 'renewed' => count( $seen ) ];
+			}, IDatabase::ATOMIC_CANCELABLE );
+		} catch ( GraphIdenticalRenewalAbort $error ) {
+			return [ 'status' => 'refused', 'reason' => $error->getMessage(), 'renewed' => 0 ];
+		} catch ( GraphPreparedComparisonFailure $error ) {
+			return [ 'status' => 'refused', 'reason' => 'independent-comparison', 'renewed' => 0 ];
+		}
+	}
+
 	/** Shared exact digest of ordered, typed stored edge rows. */
 	public static function edgeHash( array $edges ): string {
 		return hash( 'sha256', json_encode( $edges, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) );
@@ -289,4 +380,8 @@ final class GraphStore {
 			return 'excluded-cleared';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
+}
+
+/** Internal rollback of a no-op expiry chunk, never a successful repair. */
+final class GraphIdenticalRenewalAbort extends \RuntimeException {
 }
