@@ -98,7 +98,7 @@ idle observers do not hold it. One dirty hint can start **at most one** extra in
 that runner; all existing installation locks, runtime review, handoff,
 incremental repair, publication and permission guards remain in force.
 A later edit or failed repair is left to the original minute cron. The
-observer never times out, kills or retries a writing process.
+observer never times out or kills a writing process; one-shot mode does not retry it.
 
 A shell exit code is not proof of recovery; inspect ordinary private
 reports and the actual reader. A dirty state in the other wiki or a
@@ -115,7 +115,64 @@ edit, outside any passive verification. For that controlled test, append
 recovery rather than treating shell exit as certification. The verifier
 excludes compatible optional wakes, but still requires the operator not
 to start manual maintenance during its proof. Outside a proof, receipt
-origins are not attested by timing. No second cron is installed.
+origins are not attested by timing. No second cron is installed. The separate recurring-window experiment is described below.
+
+## Finish an actual rename before the first article visit
+
+Production on 2026-12-09: the original affected page eventually returned
+a healthy reviewed graph with 55 public nodes in 4.93 ms, pending=0 and
+matching current revision/title/touched. Both its normal HTML and saved
+page API returned HTTP 200 without the unavailable marker. A subsequent
+capitalization-only move reproduced the temporary unavailable message.
+This is evidence of recovery, not an outage duration measurement.
+
+The original one-shot watcher can miss an edit between windows. The
+optional service mode retains a private, bounded directory metadata
+watermark under the existing campaign state directory. It only advances
+that watermark after an idle SQL observation. Changes during observation,
+lock contention, failed repairs and changes near the end of a window
+are therefore not deliberately discarded. The normal minute runner is
+still authoritative. For the next controlled test use the two existing
+queue directories and the following installed command:
+
+```sh
+python3 extensions/Wikidebates/maintenance/watchArgumentGraphJournal.py \
+	--hint-fr "$FR_QUEUE_DIRECTORY" --hint-en "$EN_QUEUE_DIRECTORY" \
+	--seconds 60 --interval-ms 250 --service --wake
+```
+
+This is one bounded service window, not a cron installer. It makes at
+most 12 SQL probe attempts and four optional runner invocations per
+window. It rechecks dirty work after a runner returns zero; it does not
+infer a clean graph from the shell exit code. The writer is never
+interrupted at the end of the observation window. The existing passive
+cron proof lock still excludes optional invocations. Idle observation
+does not keep PHP processes or a shared deployment lock alive.
+
+The observer holds a private liveness lock in each queue's existing
+`locks/` subdirectory while it is active. The web move and parent-title
+rewrite already schedule a PRESEND cache invalidation after commit.
+In reviewed native mode this callback now also checks whether an
+observer is active. If so, it briefly observes the current SQL fence
+and the actual current public parent traversal for the moved title,
+page ID and revision. It never writes graph rows, runs a shell, extends a
+certificate or serves stale data. It does not sleep when the observer
+is absent, and it stops on global quarantine or an incompatible clean
+graph. There is a three-second shared waiting budget per response
+(plus actual database I/O); ordinary page views are unchanged. An
+optional `WikidebatesGraphMove` debug log records aggregate readiness and
+elapsed time, without page titles, IDs or content.
+
+This is a best-effort completion barrier, not a strict immediate-read
+guarantee under a deployment, concurrent edits, worker failure or an
+expensive repair. The first page view independently validates the
+current graph. No cron is installed by the candidate. Validate the
+actual web PRESEND transaction boundary and first Vector/Minerva article
+response on disposable FR/EN MariaDB, then measure real production
+commit-to-readiness with the private runner before scheduling service
+windows. A fixture-only checkpoint is not a production authorization.
+The additional PHP source changes require the ordinary reviewed
+coordinated runtime deployment.
 
 To inspect retained completed paired report timings (no raw
 contents, titles, contracts or private log output):
