@@ -17,15 +17,19 @@ use Wikimedia\Rdbms\ILoadBalancer;
 final class GraphPreparationWindow {
 	/** Bind the exact clean generation at the supervisor or page boundary. */
 	public static function open(?array $expected = null): ?\Closure {
-		if (!GraphReadReview::enabled()) {
-			return $expected === null ? static fn(): bool => true : null;
-		}
-		$fence = self::capture();
-		if ($fence === null || ($expected !== null && $fence !== $expected)) {
+		try {
+			if (!GraphReadReview::enabled()) {
+				return $expected === null ? static fn(): bool => true : null;
+			}
+			$fence = self::capture();
+			if ($fence === null || ($expected !== null && $fence !== $expected)) {
+				return null;
+			}
+			return static fn(): bool => GraphReadReview::currentEpochMatches(
+				$fence['contract'], $fence['epoch'], PHP_INT_MAX);
+		} catch (\Throwable $error) {
 			return null;
 		}
-		return static fn(): bool => GraphReadReview::currentEpochMatches(
-			$fence['contract'], $fence['epoch'], PHP_INT_MAX);
 	}
 
 	/**
