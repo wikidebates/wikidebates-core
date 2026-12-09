@@ -12,6 +12,7 @@ use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillTrialMeasurements;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimeObservations;
 use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
@@ -45,6 +46,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('regime-context', 'Read-only reviewed coverage observation context.');
 		$this->addOption('regime-observation', 'Read-only bounded profile-aware coverage sample and FR/EN queue totals.');
 		$this->addOption('regime-preview', 'Read-only regime recommendation from two bounded JSON observations on stdin.');
+		$this->addOption('regime-refresh', 'Persist bounded local observations and compute advice only; no cache preparation.');
 		$this->addOption('report-errors', 'Read-only per-page and supervisor incident summary.');
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
 		$this->addOption('test-mail', 'With --report-errors --mail-errors: send one explicit delivery-test email.');
@@ -88,9 +90,9 @@ class PrepareParallelCaches extends Maintenance {
 	public function execute() {
 		$services = $this->getServiceContainer();
 		$config = $services->getMainConfig();
-		// These modes must not open the queue/journal or acquire write locks.
+		// Only explicit --regime-refresh may write the separate advice state.
 		if ($this->hasOption('regime-context') || $this->hasOption('regime-preview') ||
-			$this->hasOption('regime-observation')) {
+			$this->hasOption('regime-observation') || $this->hasOption('regime-refresh')) {
 			return $this->previewRegime($config, WikiMap::getCurrentWikiId());
 		}
 		$directory = $config->get('WikidebatesCachePreparationDirectory');
@@ -1140,10 +1142,13 @@ class PrepareParallelCaches extends Maintenance {
 			}
 		}
 		$modes = (int)$this->hasOption('regime-context') + (int)$this->hasOption('regime-preview') +
-			(int)$this->hasOption('regime-observation');
+			(int)$this->hasOption('regime-observation') + (int)$this->hasOption('regime-refresh');
 		if ($modes !== 1 || !$this->hasOption('reviewed-graph') ||
 			!in_array($wiki, ['frwikidebates', 'enwikidebates'], true)) {
 			$this->fatalError('Select exactly one regime diagnostic with --reviewed-graph on FR or EN.');
+		}
+		if ($this->hasOption('regime-refresh')) {
+			return $this->refreshRegime($config, $wiki);
 		}
 		$fence = GraphPreparationWindow::capture();
 		$context = $fence === null ? null : [
@@ -1175,15 +1180,7 @@ class PrepareParallelCaches extends Maintenance {
 			!is_array($input['observations'] ?? null)) {
 			$this->fatalError('Expected current_regime and observations.');
 		}
-		$load = sys_getloadavg();
-		$cpu = ParallelBackfillGovernor::observedLinuxCpuCapacity();
-		$memory = $this->availableMemoryMb();
-		$sql = $context === null ? null : $this->probeDatabaseLatency();
-		$health = [
-			'cpu_capacity' => $cpu,
-			'load_1m' => is_array($load) && isset($load[0]) ? (float)$load[0] : null,
-			'available_mb' => $memory, 'database_ms' => $sql
-		];
+		$health = $this->regimeHealth($context);
 		if ($fence !== GraphPreparationWindow::capture()) { $context = null; }
 		$result = ParallelBackfillRegimePolicy::recommend(
 			$input['current_regime'], $context, $input['observations'], $health, time()
@@ -1201,6 +1198,59 @@ class PrepareParallelCaches extends Maintenance {
 	private function observeRegime($config, string $wiki, ?array $context, ?array $fence): bool {
 		$report = ['type' => 'wikidebates-cache-regime-observation-v1', 'wiki' => $wiki,
 			'preview_only' => true, 'execution_authorized' => false];
+		$this->report($report + $this->collectRegimeObservation($config, $context, $fence));
+		return true;
+	}
+
+	private function regimeHealth(?array $context): array {
+		$load = sys_getloadavg();
+		return [
+			'cpu_capacity' => ParallelBackfillGovernor::observedLinuxCpuCapacity(),
+			'load_1m' => is_array($load) && isset($load[0]) ? (float)$load[0] : null,
+			'available_mb' => $this->availableMemoryMb(),
+			'database_ms' => $context === null ? null : $this->probeDatabaseLatency()
+		];
+	}
+
+	private function refreshRegime($config, string $wiki): bool {
+		$report = ['type' => 'wikidebates-cache-regime-refresh-v1', 'wiki' => $wiki,
+			'preview_only' => true, 'execution_authorized' => false];
+		try {
+			// Use the existing deployment helper for each bounded observation.
+			// Its environment is a misuse check, not an authorization grant.
+			if (getenv('WD_FARM_DEPLOY_LOCK_MODE') !== 'shared' ||
+				!ctype_digit((string)getenv('WD_FARM_DEPLOY_LOCK_FD'))) {
+				throw new \RuntimeException('Shared deployment helper required');
+			}
+			$directory = $config->get('WikidebatesCachePreparationDirectory');
+			if (!is_string($directory)) { throw new \RuntimeException('Private preparation directory required'); }
+			$store = new ParallelBackfillRegimeObservations(new CachePreparationQueue($directory, $wiki), $wiki);
+			$context = function () use ($config, $wiki): ?array {
+				try {
+					$fence = GraphPreparationWindow::capture();
+					if ($fence === null) { return null; }
+					$signature = $this->cacheSignature($config, ['android', 'iphone']);
+					return $fence === GraphPreparationWindow::capture() ?
+						['wiki' => $wiki, 'signature' => $signature, 'graph_epoch' => $fence['epoch']] : null;
+				} catch (\Throwable $error) { return null; }
+			};
+			$result = $store->refresh($context,
+				function (array $current) use ($config, $context): ?array {
+					$fence = GraphPreparationWindow::capture();
+					if ($fence === null || $fence['epoch'] !== $current['graph_epoch'] || $context() !== $current) {
+						return null;
+					}
+					return $this->collectRegimeObservation($config, $current, $fence)['observation'];
+				}, fn(?array $current): array => $this->regimeHealth($current), static fn(): int => time());
+			$this->report($report + $result);
+		} catch (\Throwable $error) {
+			$this->report($report + ['regime' => 'maintenance', 'reason' => 'observation-state-unavailable',
+				'collection' => 'unavailable', 'retained' => 0]);
+		}
+		return true;
+	}
+
+	private function collectRegimeObservation($config, ?array $context, ?array $fence): array {
 		$reason = 'reviewed-context-unavailable';
 		$observation = null;
 		try {
@@ -1241,8 +1291,7 @@ class PrepareParallelCaches extends Maintenance {
 			// A diagnostic failure must not reveal private paths or SQL.
 			$observation = null;
 		}
-		$this->report($report + ['reason' => $reason, 'observation' => $observation]);
-		return true;
+		return ['reason' => $reason, 'observation' => $observation];
 	}
 
 	/**

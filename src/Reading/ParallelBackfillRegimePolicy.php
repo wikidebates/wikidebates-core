@@ -74,6 +74,11 @@ final class ParallelBackfillRegimePolicy {
 		] + $details;
 	}
 
+	/** Validate persisted evidence with the same rules as scheduling advice. */
+	public static function acceptsObservation(array $row, ?array $context, int $now): bool {
+		return self::validContext($context) && $now > 0 && self::observe($row, $context, $now) !== null;
+	}
+
 	private static function validContext(?array $context): bool {
 		return $context !== null && count($context) === 3 &&
 			in_array($context['wiki'] ?? null, self::WIKIS, true) &&

@@ -526,3 +526,20 @@ collecteur observe un argument dont les trois variantes HTTP et Lecture
 ont déjà été admis, sans modifier le checkpoint, changer le contexte SQL
 ni déclencher de nouveau rendu. Ce test porte sur le lecteur d'audit réel,
 pas encore sur le passage automatique du régime en production.
+
+
+#### Conservation des observations (candidat, conseil uniquement)
+
+Sous le même verrou partagé de déploiement, `prepareParallelCaches
+--wiki=fr --reviewed-graph --regime-refresh` conserve au plus deux
+observations dans le répertoire parallèle privé du wiki. Une nouvelle
+collecte ne démarre pas moins d'une minute après la précédente, même entre
+processus. Une mesure échouée ou un contexte différent casse la chaîne
+de preuves. Un verrou non bloquant empêche les collectes concurrentes ;
+l'état est publié par remplacement atomique et ne modifie ni le checkpoint
+ni le curseur ordinaire. Une interruption pendant la collecte laisse
+une tentative persistante sans recommandation massive. Les ressources et
+le contexte sont vérifiés à nouveau avant toute recommandation.
+L'état ne contient aucune autorisation d'exécution. Ce mode reste
+explicitement demandé ; aucun cron, benchmark ou régime massif automatique
+n'est activé par ce candidat.
