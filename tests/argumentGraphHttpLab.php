@@ -75,7 +75,8 @@ final class WDGraphHttpLab {
 		return is_file( $path ) ? count( file( $path ) ) : 0;
 	}
 
-	private function request( string $title, string $skin, array $extra = [], array $query = [] ): array {
+	private function request( string $title, string $skin, array $extra = [], array $query = [],
+		?string $userAgent = null, ?string $acceptLanguage = null ): array {
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -88,7 +89,8 @@ final class WDGraphHttpLab {
 		$body = file_get_contents( $url,
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
-				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', 'Accept-Language: ' . $this->language, ...$extra ],
+				'header' => [ 'User-Agent: ' . ( $userAgent ?? $ua ), 'Accept-Encoding: identity',
+					'Accept-Language: ' . ( $acceptLanguage ?? $this->language ), ...$extra ],
 			] ] ) );
 		$ms = ( hrtime( true ) - $start ) / 1e6;
 		$headers = [];
@@ -194,6 +196,126 @@ final class WDGraphHttpLab {
 				same( $expected, VectorCacheEligibility::reviewedResponseState( 200, $response['cache'],
 					$response['headers']['cache-control'][0] ?? '', $response['body'], $skin ),
 					'Actual HTTP response satisfies reviewed Vector prewarm contract' );
+			}
+		}
+	}
+
+	/**
+	 * Test-only comparison of independently rendered exact request variants.
+	 * No normalized lookup, header rewrite or runtime cache-policy change.
+	 * Equality on the fixture is evidence, not an authorization to share HTML.
+	 */
+	public function probeVariantEquivalence( array $pages ): void {
+		check( getenv( 'WD_TEST_VARIANT_STUDY' ) === '1' &&
+			getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) === '1', 'Isolated variant study only' );
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$language = $this->language;
+		$regional = $language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+		$foreign = $language === 'fr' ? 'en-US,en;q=0.9' : 'fr-FR,fr;q=0.9';
+		$families = [
+			'desktop' => [ 'vector', $desktop, [
+				'chrome-version' => [ str_replace( '130.0.0.0', '140.0.0.0', $desktop ), $language ],
+				'windows-chrome' => [ 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', $language ],
+				'windows-firefox' => [ 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0', $language ],
+				'mac-safari' => [ 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15', $language ],
+				'regional-language' => [ $desktop, $regional ],
+				'foreign-language' => [ $desktop, $foreign ],
+			] ],
+			'android' => [ 'minerva', $android, [
+				'chrome-version' => [ str_replace( '130.0', '140.0', $android ), $language ],
+				'android-model' => [ 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36', $language ],
+				'android-firefox' => [ 'Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0', $language ],
+				'regional-language' => [ $android, $regional ],
+				'foreign-language' => [ $android, $foreign ],
+			] ],
+			'iphone' => [ 'minerva', $iphone, [
+				'safari-version' => [ str_replace( [ '17_6', '17.6' ], [ '18_6', '18.6' ], $iphone ), $language ],
+				'ios-chrome' => [ 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.0.0 Mobile/15E148 Safari/604.1', $language ],
+				'regional-language' => [ $iphone, $regional ],
+				'foreign-language' => [ $iphone, $foreign ],
+			] ],
+		];
+		// Record exact body equality, then one explicitly identified volatile
+		// request identifier separately. Do not ignore arbitrary scripts,
+		// comments, language, modules, links, or skin differences.
+		$withoutRequestId = static fn ( string $html ): string => preg_replace(
+			'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/', '"wgRequestId":"FIXTURE_REQUEST_ID"', $html
+		);
+		$semanticHeaders = [ 'content-type', 'content-language', 'vary', 'link',
+			'x-frame-options', 'content-security-policy', 'content-security-policy-report-only',
+			'referrer-policy', 'x-content-type-options', 'permissions-policy', 'feature-policy',
+			'feature-policy-report-only', 'origin-trial', 'report-to', 'cross-origin-opener-policy',
+			'cross-origin-resource-policy', 'cross-origin-embedder-policy', 'cache-control' ];
+		$render = function ( string $title, string $skin, string $ua, string $accept ): array {
+			$before = $this->renderCount();
+			$first = $this->request( $title, $skin, [], [], $ua, $accept );
+			check( $first['cache'] !== 'HIT' && $this->renderCount() === $before + 1,
+				'Comparison requires an independent skin render, not replay' );
+			$this->transport( $first );
+			$warm = null;
+			if ( $first['cache'] === 'MISS' ) {
+				$second = $this->request( $title, $skin, [], [], $ua, $accept );
+				same( 'HIT', $second['cache'], 'Exact variant can replay' );
+				same( $first['body'], $second['body'], 'Exact variant replay preserves full body' );
+				same( $before + 1, $this->renderCount(), 'Exact hit skips skin rendering' );
+				same( [], $second['headers']['set-cookie'] ?? [], 'Replay never emits a client cookie' );
+				$this->transport( $second );
+				$warm = $second['cache'];
+			}
+			return $first + [ 'warm' => $warm ];
+		};
+		$compare = static function ( array $baseline, array $other ) use ( $withoutRequestId, $semanticHeaders ): array {
+			$a = $withoutRequestId( $baseline['body'] );
+			$b = $withoutRequestId( $other['body'] );
+			$changedHeaders = [];
+			foreach ( $semanticHeaders as $name ) {
+				if ( ( $baseline['headers'][$name] ?? [] ) !== ( $other['headers'][$name] ?? [] ) ) {
+					$changedHeaders[] = $name;
+				}
+			}
+			$firstDiff = null;
+			if ( $a !== $b ) {
+				$i = 0;
+				$limit = min( strlen( $a ), strlen( $b ) );
+				while ( $i < $limit && $a[$i] === $b[$i] ) { $i++; }
+				// Disposable synthetic HTML only. Retain the location and
+				// short differing excerpts, not any response header values.
+				$firstDiff = [ 'offset' => $i,
+					'baseline' => substr( $a, max( 0, $i - 35 ), 120 ),
+					'variant' => substr( $b, max( 0, $i - 35 ), 120 ) ];
+			}
+			return [ 'cold' => $other['cache'], 'warm' => $other['warm'],
+				'raw_equal' => $baseline['body'] === $other['body'],
+				'equal_without_request_id' => $a === $b,
+				'changed_headers' => $changedHeaders,
+				'cookie_count' => count( $other['headers']['set-cookie'] ?? [] ),
+				'body_bytes' => strlen( $other['body'] ), 'first_difference' => $firstDiff ];
+		};
+		foreach ( $pages as $kind => $title ) {
+			foreach ( $families as $family => [ $skin, $ua, $variants ] ) {
+				$baseline = $render( $title, $skin, $ua, $language );
+				same( 'MISS', $baseline['cache'], 'Canonical fixture variant is cacheable' );
+				foreach ( $variants as $label => [ $otherUa, $accept ] ) {
+					$other = $render( $title, $skin, $otherUa, $accept );
+					echo 'WD_VARIANT_STUDY ' . json_encode( [
+						'language' => $language, 'page_kind' => $kind, 'family' => $family,
+						'case' => $label,
+					] + $compare( $baseline, $other ), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE ) . "\n";
+				}
+				// Fresh independent control with the same headers as baseline.
+				// The guarded loopback server is sequential. Only this fixture's
+				// own cache payloads are removed, never locks or generations.
+				$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+				foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' ) as $file ) {
+					check( is_file( $file ) && !is_link( $file ) && unlink( $file ), 'Clear disposable HTML payload' );
+				}
+				$control = $render( $title, $skin, $ua, $language );
+				echo 'WD_VARIANT_STUDY ' . json_encode( [
+					'language' => $language, 'page_kind' => $kind, 'family' => $family,
+					'case' => 'same-headers-independent-control',
+				] + $compare( $baseline, $control ), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE ) . "\n";
 			}
 		}
 	}
