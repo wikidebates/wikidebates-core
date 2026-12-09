@@ -841,10 +841,10 @@ class PrepareParallelCaches extends Maintenance {
 								return true;
 							}
 							$queue->enqueue($id, $revision);
-							if (!$journal->deferred($session, $lane, $id, $reason, $queue)) {
+							if (!$journal->deferred($session, $lane, $id, $reason, $queue,
+								static fn() => $failures->record($id, $revision, $reason))) {
 								return true;
 							}
-							$failures->record($id, $revision, $reason);
 						} finally {
 							fclose($build);
 						}
