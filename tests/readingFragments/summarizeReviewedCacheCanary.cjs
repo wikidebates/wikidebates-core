@@ -2,7 +2,7 @@
 
 // Offline read-only analysis of a single reviewed parallel trial.
 // Do not use as proof of cache coverage or authority to activate a cron.
-function summarizeCanary(beforeText, logText, afterText) {
+function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, cursorAfterText) {
 	const type = 'wikidebates-parallel-backfill';
 	const fail = (message) => { throw new Error(message); };
 	const parse = (input) => {
@@ -135,12 +135,38 @@ function summarizeCanary(beforeText, logText, afterText) {
 			min: values[0] ?? null, p50: percentile(0.5), p95: percentile(0.95),
 			max: values.at(-1) ?? null };
 	};
+	// Daily preview may simulate advancing last_page_id; only start_after
+	// is the independently observed persisted cursor. Capture both previews
+	// outside the supervisor, within the same protected measurement window.
+	let cursorObservation = { status: 'not-observed' };
+	if (cursorBeforeText !== undefined || cursorAfterText !== undefined) {
+		if (typeof cursorBeforeText !== 'string' || typeof cursorAfterText !== 'string' ||
+			current.state !== 'trial-ended') { fail('Expected two daily cursor previews for a collected trial'); }
+		const observedCursor = input => {
+			let record;
+			try { record = JSON.parse(input); } catch { fail('Invalid daily cursor preview'); }
+			if (!record || record.type !== 'wikidebates-daily-cache-preparation' ||
+				record.wiki !== wiki || record.mode !== 'preview' || record.limit !== 1 ||
+				record.queue_processed !== 0 || record.queue_acknowledged !== 0 ||
+				record.queue_discarded_deleted !== 0 || !Number.isSafeInteger(record.start_after) ||
+				record.start_after < 0) { fail('Invalid daily cursor preview'); }
+			return record.start_after;
+		};
+		const beforeCursor = observedCursor(cursorBeforeText);
+		const afterCursor = observedCursor(cursorAfterText);
+		if (beforeCursor !== current.start_after || afterCursor !== beforeCursor) {
+			fail('Ordinary cursor differs from trial start or changed during measurement');
+		}
+		cursorObservation = { status: 'unchanged-at-observation', before: beforeCursor, after: afterCursor,
+			trial_start: current.start_after };
+	}
 	const rate = n => Number((n * 60 / end.duration_seconds).toFixed(3));
 	return {
 		wiki, resumed, state: end.state, trial: current.trial === true,
 		trial_end_reason: current.trial_end_reason ?? null, pause_reason: current.pause_reason ?? null,
 		duration_seconds: end.duration_seconds, configured_workers: current.lanes.length,
-		counters, by_phase: byPhase, historical_completed_per_min: rate(counters.completed),
+		counters, by_phase: byPhase, ordinary_cursor: cursorObservation,
+		historical_completed_per_min: rate(counters.completed),
 		historical_processed_per_min: rate(counters.completed + counters.skipped + counters.deferred),
 		cache_creations_per_min: rate(counters.cache_created),
 		samples: samples.length, zero_permit_samples: samples.filter(row => row.permits === 0).length,
@@ -148,7 +174,7 @@ function summarizeCanary(beforeText, logText, afterText) {
 		non_200_samples: samples.filter(row => row.health_http !== 200).length,
 		resources: Object.fromEntries(['permits', 'load_1m', 'available_mb', 'health_ms',
 			'database_ms', 'fpm_active', 'fpm_idle', 'fpm_listen_queue'].map(key => [key, stats(key)])),
-		note: 'Aggregate operations, not unique pages or coverage. Samples are not time-weighted; health URL is not representative visitor latency. Reviewed supervisor reserves one permit for the edit queue; historical permit capacity is not utilization. These reports do not independently observe the ordinary daily cursor. No automatic activation decision.'
+		note: 'Aggregate operations, not unique pages or coverage. Samples are not time-weighted; health URL is not representative visitor latency. Reviewed supervisor reserves one permit for the edit queue; historical permit capacity is not utilization. Optional independent daily previews attest only observed cursor equality; exclude concurrent historical scans and verify cron resumption separately. No automatic activation decision.'
 	};
 }
 
@@ -217,7 +243,24 @@ function selfTest(summarize) {
 	const graph = {...trial,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'};
 	const graphLog = [json(sample),json({...final,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'})].join('\n');
 	check(summarize(status(prior),graphLog,status(graph)).trial_end_reason==='graph-deferred','graph-interrupted collected trial');
-	return {passed:29};
+	const cursor = (start, overrides = {}) => json({type:'wikidebates-daily-cache-preparation',
+		wiki,mode:'preview',limit:1,start_after:start,last_page_id:start+7,
+		queue_processed:0,queue_acknowledged:0,queue_discarded_deleted:0,...overrides});
+	const withCursor = (a,b) => summarize(status(prior),trialLog,status(trial),a,b);
+	check(trialResult.ordinary_cursor.status==='not-observed','no cursor attestation without previews');
+	check(withCursor(cursor(0),cursor(0,{last_page_id:19})).ordinary_cursor.status===
+		'unchanged-at-observation','preview frontier is not persisted cursor');
+	const rejectsCursor = (a,b,label) => {
+		let rejected=false;try{withCursor(a,b)}catch{rejected=true}check(rejected,label);
+	};
+	rejectsCursor(cursor(0),cursor(1),'changed ordinary cursor');
+	rejectsCursor(cursor(1),cursor(1),'cursor differs from trial start');
+	rejectsCursor(cursor(0),undefined,'missing second cursor');
+	rejectsCursor(cursor(0),cursor(0,{mode:'execute'}),'execution is not passive preview');
+	rejectsCursor(cursor(0),cursor(0,{wiki:'enwikidebates'}),'mixed cursor wiki');
+	rejectsCursor(cursor(0,{queue_processed:1}),cursor(0),'queue activity in preview');
+	rejectsCursor(cursor(0),'{bad json}','invalid cursor input');
+	return {passed:38};
 }
 
 if (require.main === module) {
@@ -227,7 +270,7 @@ if (require.main === module) {
 		if (args.length === 1 && args[0] === '--self-test') {
 			console.log(JSON.stringify(selfTest(summarizeCanary)));
 		} else {
-			if (args.length !== 3) { throw new Error('Usage: node summarizeReviewedCacheCanary.cjs BEFORE.json RUN.log AFTER.json'); }
+			if (![3, 5].includes(args.length)) { throw new Error('Usage: node summarizeReviewedCacheCanary.cjs BEFORE.json RUN.log AFTER.json [CURSOR_BEFORE.json CURSOR_AFTER.json]'); }
 			console.log(JSON.stringify(summarizeCanary(...args.map(path => fs.readFileSync(path, 'utf8'))), null, '\t'));
 		}
 	} catch (error) {
