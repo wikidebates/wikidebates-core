@@ -129,6 +129,21 @@ def directory_stamp(path, webroot):
 	return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def active_queue_locks(directories, webroot):
+	"""Non-authoritative liveness for a bounded web move-response wait."""
+	fds = []
+	try:
+		for path in directories:
+			directory_stamp(path, webroot)
+			directory_stamp(path / "locks", webroot)
+			fds.append(private_lock(path / "locks" / "graph-wakeup-active.lock"))
+		return fds
+	except BaseException:
+		for fd in fds:
+			os.close(fd)
+		raise
+
+
 def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
 		wake=None, clock=time.monotonic, sleep=time.sleep):
 	"""Only directory metadata while idle; SQL confirms a changed hint.
@@ -316,6 +331,7 @@ def main():
 	# The observer lock is separate from all write and deployment authority.
 	# Its sole purpose is to exclude duplicate optional observers.
 	fd = None
+	active_fds = []
 	start = time.monotonic()
 	before = resource.getrusage(resource.RUSAGE_CHILDREN)
 	try:
@@ -325,8 +341,11 @@ def main():
 		if args.hint_fr is not None:
 			if args.hint_fr.resolve(strict=True) == args.hint_en.resolve(strict=True):
 				raise ValueError("Expected distinct queue directories")
+			directories = (args.hint_fr, args.hint_en)
+			if args.wake:
+				active_fds = active_queue_locks(directories, mw)
 			status, batches = observe_queue_hints(args.seconds, args.interval_ms,
-				(args.hint_fr, args.hint_en), mw, probe, wake if args.wake else None)
+				directories, mw, probe, wake if args.wake else None)
 		else:
 			status, batches = observe_window(args.seconds, args.interval_ms, probe)
 	except BlockingIOError:
@@ -334,6 +353,8 @@ def main():
 	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
 		status, batches = "unavailable", 0
 	finally:
+		for active_fd in active_fds:
+			os.close(active_fd)
 		if fd is not None:
 			os.close(fd)
 	after = resource.getrusage(resource.RUSAGE_CHILDREN)
