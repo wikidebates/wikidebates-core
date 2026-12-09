@@ -394,6 +394,8 @@ try {
 		check( GraphRenderCache::enabled(), 'Reviewed no-SMW cache admission explicitly enabled' );
 		$stamp = $native->getExtensionData( GraphRenderCache::DATA_KEY );
 		same( $epoch, $stamp['epoch'], 'Argument witness binds exact SQL epoch' );
+		same( GraphRenderCache::PROOF_VERSION, $stamp['version'], 'New reviewed proof version' );
+		check( $native->getCacheExpiry() > $stamp['valid_until'] - time(), 'Static parser output is not clamped to original lease' );
 		same( 4, count( $stamp['nodes'] ), 'Witness includes child, intermediate parent and both roots' );
 		$cache->save( $native, $cachedPage( $b ), $viewOptions() );
 		$commit();
@@ -468,11 +470,48 @@ try {
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
 		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );
+		// Use a real short fixture lease, not an edited cache timestamp.
+		// Warm all three paths before expiry, then renew the same generation.
+		$firstLease = time() + 30;
+		check( Journal::checkpoint( $db, $epoch, $contract, $firstLease, time() ), 'Short live HTTP fixture lease' );
+		$commit();
+		$leaseOutput = $childRender();
+		$leaseStamp = $leaseOutput->getExtensionData( GraphRenderCache::DATA_KEY );
+		same( $firstLease, $leaseStamp['valid_until'], 'Parser proof observes the short original deadline' );
+		$cache->save( $leaseOutput, $cachedPage( $b ), $viewOptions() );
+		$commit();
 		$httpLab->warmGroup( [
 			[ $b, [ $alpha, $beta ], [] ],
 			[ $portalName, [ $alpha, $beta ], [] ],
 			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
 		] );
+		$leaseCold = $httpLab->readApi( $b, 'vector', 'parser', 'short-lease-cold' );
+		$leaseWarm = $httpLab->readApi( $b, 'minerva', 'fragment-cache', 'short-lease-warm' );
+		same( $leaseCold['html'], $leaseWarm['html'], 'Same reviewed API bytes within original lease' );
+		check( time() < $firstLease, 'Warming completed under original live lease' );
+		same( $epoch, $publish(), 'Renew without graph generation change' );
+		while ( time() <= $firstLease ) { usleep( 100000 ); }
+		$afterLease = $hit( $b );
+		check( $afterLease instanceof ParserOutput, 'ParserCache survives original lease deadline' );
+		same( $leaseStamp, $afterLease->getExtensionData( GraphRenderCache::DATA_KEY ), 'No new parser proof was generated' );
+		$httpLab->assertHit( $b );
+		$httpLab->assertHit( $portalName );
+		$httpLab->assertLocal( $b, true );
+		$afterApi = $httpLab->readApi( $b, 'vector', 'fragment-cache', 'renewed-lease-api' );
+		same( $leaseWarm['html'], $afterApi['html'], 'Existing API fragment survives original lease' );
+		$commit();
+		// Disposable fixture only: let the CURRENT lease become expired.
+		// No authorization is inferred from old bytes while the gate is closed.
+		$db->update( Journal::TABLE, [ 'wagc_valid_until' => time() - 1 ],
+			[ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ], __METHOD__ );
+		$commit();
+		check( !$hit( $b ), 'Expired current certificate vetoes ParserCache' );
+		$commit();
+		$httpLab->assertLocal( $b, false );
+		$httpLab->readApi( $b, 'vector', 'parser', 'expired-current-lease' );
+		same( $epoch, $publish(), 'Fresh clean lease recovers unchanged graph' );
+		$httpLab->assertHit( $b );
+		$httpLab->readApi( $b, 'minerva', 'fragment-cache', 'recertified-same-epoch' );
 		$httpLab->assertExternalVeto( $b, 'veto-eligibility', 'extension-veto' );
 		$httpLab->assertCookieBypass( $b );
 		$httpLab->assertHit( $b );

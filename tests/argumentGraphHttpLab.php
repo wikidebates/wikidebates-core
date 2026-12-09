@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -333,6 +333,7 @@ final class WDGraphHttpLab {
 	/** Test actual API replay with inert synthetic cookie names, not a proxy challenge. */
 	public function assertReviewedCookieReplay( string $title ): void {
 		$cookie = [ 'Cookie: cf_clearance=fixture; _ga=fixture; _ga_TEST123=fixture' ];
+		$chronology = [ $cookie[0] . '; cpPosIndex=1%40' . time() . '%23' . str_repeat( 'a', 32 ) ];
 		$this->clearReading( $title );
 		try {
 			$cold = $this->readingSnapshot( $title );
@@ -340,17 +341,22 @@ final class WDGraphHttpLab {
 			same( $cold, $this->readingSnapshot( $title ), 'Default cookie miss does not write' );
 			$this->setFlag( 'allow-reading-cookies', true );
 			$this->readApi( $title, 'vector', 'parser', 'cookie-enabled-cold', $cookie );
+			$this->readApi( $title, 'vector', 'parser', 'chronology-enabled-cold', $chronology );
 			same( $cold, $this->readingSnapshot( $title ), 'Opt-in cookie miss cannot initialize or publish' );
 			$normal = $this->readApi( $title, 'vector', 'parser', 'cookie-fixture-producer' );
 			$warm = $this->readingSnapshot( $title );
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
 				$hit = $this->readApi( $title, $skin, 'fragment-cache', 'cookie-replay', $cookie );
 				same( $normal['html'], $hit['html'], 'Cookie replay preserves canonical public fragment' );
+				$hit = $this->readApi( $title, $skin, 'fragment-cache', 'chronology-replay', $chronology );
+				same( $normal['html'], $hit['html'], 'Single-primary chronology replay preserves public bytes' );
 				$hit = $this->readApi( $title, $skin, 'fragment-cache', 'cookie-replay-different-value',
 					[ 'Cookie: _ga=different-fixture' ] );
 				same( $normal['html'], $hit['html'], 'Cookie value does not select or change shared bytes' );
 				foreach ( [
 					'unknown' => [ 'Cookie: _ga=fixture; unknown=fixture' ],
+					'chronology-malformed' => [ 'Cookie: _ga=fixture; cpPosIndex=broken' ],
+					'chronology-routing' => [ $chronology[0] . '; UseDC=master' ],
 					'duplicate' => [ 'Cookie: _ga=fixture; _ga=another' ],
 					'unapproved-suffix' => [ 'Cookie: _ga_OTHER=fixture' ],
 					'no-cache' => [ ...$cookie, 'Cache-Control: no-cache' ],
@@ -361,12 +367,17 @@ final class WDGraphHttpLab {
 			$this->setFlag( 'vary-reading-cookie', true );
 			$this->readApi( $title, 'vector', 'parser', 'cookie-vary-veto', $cookie );
 			$this->setFlag( 'vary-reading-cookie', false );
+			$this->setFlag( 'vary-chronology-cookie', true );
+			$this->readApi( $title, 'vector', 'parser', 'chronology-vary-veto', $chronology );
+			$this->setFlag( 'vary-chronology-cookie', false );
 			$this->setFlag( 'allow-reading-cookies', false );
+			$this->readApi( $title, 'vector', 'parser', 'chronology-disabled-warm', $chronology );
 			$this->readApi( $title, 'vector', 'parser', 'cookie-disabled-warm', $cookie );
 			same( $warm, $this->readingSnapshot( $title ), 'All cookie-bearing paths preserve existing files' );
 		} finally {
 			$this->setFlag( 'allow-reading-cookies', false );
 			$this->setFlag( 'vary-reading-cookie', false );
+			$this->setFlag( 'vary-chronology-cookie', false );
 			$this->clearReading( $title );
 		}
 	}

@@ -32,6 +32,16 @@ try {
 		check(!ReadingCookiePolicy::allows('_ga=fixture', $bad, []), 'Invalid or missing explicit policy rejected');
 	}
 	check(!ReadingCookiePolicy::allows($header, $approved, ['cf_clearance']), 'MediaWiki/extension vary cookie veto');
+	$chronology = 'cpPosIndex=1%401796775000%23' . str_repeat('a', 32);
+	check(!ReadingCookiePolicy::allows($header . '; ' . $chronology, $approved, []), 'Chronology denied without single-primary proof');
+	check(ReadingCookiePolicy::allows($header . '; ' . $chronology, $approved, [], true), 'Single-primary native encoded chronology marker');
+	check(ReadingCookiePolicy::allows(rawurldecode($chronology), $approved, [], true), 'Native raw chronology marker');
+	check(!ReadingCookiePolicy::allows($chronology, [], [], true), 'Chronology does not enable default-off replay');
+	check(!ReadingCookiePolicy::allows($chronology, $approved, ['cpPosIndex'], true), 'Chronology vary-cookie veto');
+	foreach ([$chronology . '; ' . $chronology, $chronology . '; UseDC=master', $chronology . '; wiki_session=fixture',
+		'cpPosIndex=broken', 'cpPosIndex=0%401796775000%23' . str_repeat('a', 32), '%63pPosIndex=fixture'] as $bad) {
+		check(!ReadingCookiePolicy::allows($bad, $approved, [], true), 'Malformed, duplicate, session or routing cookie denied');
+	}
 	$store = new Store($dir, 'wiki-one', 300, 4096);
 	check($store->readExisting('Not created', 'android', []) === null && glob($dir . '/*') === [],
 		'Read-only cache miss creates no directory or generation');
@@ -164,6 +174,18 @@ try {
 	check($unlimited->prune(true) === 0 &&
 		$unlimited->read('LiveDerived', 'common', $identity)['entry']['body'] === 'LIVE',
 		'Reviewed cleanup preserves fresh derived data');
+	$direct = $unlimited->read('ReviewedApi', 'common', $identity);
+	check($unlimited->publish('ReviewedApi', 'common', $identity, $direct['generation'],
+		'API', ['_graph_cache' => ['version' => 2]], $deadline), 'V2 direct API keeps independent parser expiry');
+	$directPath = $dir . '/' . hash('sha256', 'unlimited-reading') . '/' .
+		substr(hash('sha256', 'ReviewedApi'), 0, 2) . '/' . hash('sha256', 'ReviewedApi') . '/' .
+		hash('sha256', 'common') . '.cache';
+	$directEntry = $unlimited->readExisting('ReviewedApi', 'common', $identity);
+	check($directEntry['expires'] === $deadline, 'V2 API deadline obeys parser expiry despite TTL zero');
+	$directEntry['expires'] = time() - 1;
+	file_put_contents($directPath, gzencode(json_encode($directEntry, JSON_THROW_ON_ERROR)));
+	check($unlimited->readExisting('ReviewedApi', 'common', $identity) === null, 'Expired reviewed API cannot replay');
+	check($unlimited->prune(true) === 1 && !is_file($directPath) && is_file($oldPath), 'Cleanup preserves legacy unlimited fragments');
 	$limitedDerived = new Store($dir, 'limited-derived', 3600, 4096);
 	$shot = $limitedDerived->read('A', 'common', $identity);
 	check($limitedDerived->publish('A', 'common', $identity, $shot['generation'],
