@@ -63,11 +63,13 @@ function wdGraphHttpSettings( $settings ): void {
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
 			'exception' => $state . '/exception-debug.log',
+			'WikidebatesGraphMove' => $state . '/move-readiness.log',
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $state . '/reading',
+		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesReadingReviewedCookieNames' => is_file( $state . '/allow-reading-cookies' )
 			? [ 'cf_clearance', '_ga', '_ga_TEST123' ] : [],
 		'CacheVaryCookies' => is_file( $state . '/vary-reading-cookie' ) ? [ '_ga' ] :
@@ -79,6 +81,24 @@ function wdGraphHttpSettings( $settings ): void {
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
 			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				// Exercise the real MovePage hook in an actual web response.
+				// This route exists only on the guarded loopback disposable
+				// fixture above; no production test action or authorization.
+				if ( $request->getHeader( 'X-WD-Test-Move' ) === 'run' &&
+					$title->isSpecial( 'BlankPage' ) && is_file( $state . '/move-request.json' ) ) {
+					$move = json_decode( file_get_contents( $state . '/move-request.json' ),
+						true, 512, JSON_THROW_ON_ERROR );
+					unlink( $state . '/move-request.json' );
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$actor = $services->getUserFactory()->newFromId( $move['actor'] );
+					$from = \MediaWiki\Title\Title::newFromText( $move['from'] );
+					$to = \MediaWiki\Title\Title::newFromText( $move['to'] );
+					if ( !$actor->getId() || !$from || !$to ||
+						!$services->getMovePageFactory()->newMovePage( $from, $to )
+							->move( $actor, 'HTTP fixture capitalization move', true )->isOK() ) {
+						throw new RuntimeException( 'Disposable HTTP move failed' );
+					}
+				}
 				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
 				if ( $reading === 'prepare' || $reading === 'read' ) {
 					$context = new \MediaWiki\Context\RequestContext();
