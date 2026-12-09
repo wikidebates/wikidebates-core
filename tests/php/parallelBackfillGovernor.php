@@ -24,6 +24,10 @@ $controller->sample(2.0, 1024, 200, 100);
 if ($controller->permitted() !== 0) {
 	throw new RuntimeException('Insufficient memory must pause all new pages');
 }
+$controller->sample(10.1, 12000, 200, 100);
+if ($controller->permitted() !== 0) {
+	throw new RuntimeException('A paused supervisor must not restart while load is above its limit');
+}
 for ($i = 0; $i < 6; $i++) {
 	$controller->sample(2.0, 12000, 200, 100);
 }

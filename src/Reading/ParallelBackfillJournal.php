@@ -10,15 +10,15 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * hold a lane lock, and all journal mutations are serialized here.
  *
  * The journal never acknowledges queue records, publishes HTML, or resets
- * the daily cursor. Only the controller may reset the legacy cursor after
- * the journal reports that every lane is exhausted.
+ * the daily cursor during normal worker updates. The controller resets it
+ * after exhaustion, or an explicit audited retirement rewinds it to zero.
  */
 final class ParallelBackfillJournal {
 	private string $directory;
 	private string $path;
 	private string $lockPath;
 
-	public function __construct(CachePreparationQueue $queue, private string $wiki) {
+	public function __construct(private CachePreparationQueue $queue, private string $wiki) {
 		if (!preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/D', $wiki)) {
 			throw new \InvalidArgumentException('Invalid backfill wiki');
 		}
@@ -53,6 +53,88 @@ final class ParallelBackfillJournal {
 		return $this->locked(false, fn() => $this->read());
 	}
 
+	/** A retired sweep is not complete, but no longer owns the daily cursor. */
+	public static function blocksDailyScan(?array $checkpoint): bool {
+		return $checkpoint !== null &&
+			!in_array($checkpoint['state'] ?? null, ['complete', 'retired'], true);
+	}
+
+	/** Exact compare-and-retire reference, without exporting a worker token. */
+	public static function retirementReference(array $checkpoint): string {
+		return hash('sha256', json_encode($checkpoint, JSON_THROW_ON_ERROR |
+			JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION));
+	}
+
+	/**
+	 * Explicit recovery for an incompatible or abandoned unfinished sweep.
+	 * Never adopt its frontier under new cache rules. Archive the checkpoint
+	 * unchanged, rewind the daily cursor, then publish the terminal state.
+	 * An interruption before the last write leaves the old scan blocked;
+	 * retrying the same reference is safe. No HTML or edit record is removed.
+	 */
+	public function retire(string $expected): void {
+		if (!preg_match('/\A[a-f0-9]{64}\z/D', $expected)) {
+			throw new \InvalidArgumentException('Invalid retirement reference');
+		}
+		$worker = $this->queue->tryLockWorker();
+		if (!$worker) {
+			throw new \RuntimeException('Cannot retire while a supervisor or daily worker owns the wiki');
+		}
+		$lanes = [];
+		try {
+			// A crashed supervisor may have left a live child. Never retire
+			// until every possible scan lane and the edit worker are free.
+			foreach ([...range(0, 15), 63] as $lane) {
+				$lock = $this->tryLockLane($lane);
+				if (!$lock) {
+					throw new \RuntimeException('Cannot retire while a parallel child owns a lane');
+				}
+				$lanes[] = $lock;
+			}
+			$this->locked(true, function () use ($expected) {
+				$data = $this->read();
+				if ($data === null) {
+					throw new \RuntimeException('No parallel checkpoint to retire');
+				}
+				if ($data['state'] === 'retired' &&
+					hash_equals($data['retirement_reference'], $expected)) {
+					return; // A retry must not rewind a later daily scan.
+				}
+				if (!self::blocksDailyScan($data) ||
+					($data['state'] === 'running' && !$data['stop_requested']) ||
+					!hash_equals(self::retirementReference($data), $expected)) {
+					throw new \RuntimeException('Checkpoint changed, is complete, or has not been stopped');
+				}
+				$archive = $this->directory . '/retired-' . $expected . '.json';
+				$raw = file_get_contents($this->path);
+				if (!is_string($raw) || (fileperms($this->path) & 0077) !== 0 ||
+					is_link($archive)) {
+					throw new \RuntimeException('Unsafe retirement archive');
+				}
+				// Atomic, non-overwriting archival of the existing private
+				// inode. Later checkpoint writes replace rather than edit it.
+				if (!file_exists($archive) && !@link($this->path, $archive)) {
+					throw new \RuntimeException('Cannot retain original parallel checkpoint');
+				}
+				if (!is_file($archive) || is_link($archive) ||
+					(fileperms($archive) & 0077) !== 0 || filesize($archive) !== strlen($raw) ||
+					file_get_contents($archive) !== $raw) {
+					throw new \RuntimeException('Retirement archive does not match checkpoint');
+				}
+				$this->queue->saveDailyCursor(0);
+				$data['state'] = 'retired';
+				$data['stop_requested'] = true;
+				$data['desired_workers'] = 0;
+				$data['retirement_reference'] = $expected;
+				$data['retired_at'] = time();
+				$this->write($data);
+			});
+		} finally {
+			foreach ($lanes as $lock) { fclose($lock); }
+			fclose($worker);
+		}
+	}
+
 	/**
 	 * Begin or resume the same bounded sweep. Repartitioning an unfinished
 	 * sweep is forbidden: each saved lane cursor is tied to its original range.
@@ -61,16 +143,16 @@ final class ParallelBackfillJournal {
 	 */
 	public function activate(
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
-		bool $newCycle = false
+		bool $newCycle = false, bool $startPaused = false
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
 			$workers < 1 || $workers > 16) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle) {
+		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused) {
 			$data = $this->read();
-			if ($data !== null && $data['state'] !== 'complete') {
+			if (self::blocksDailyScan($data)) {
 				if ($newCycle || $data['start_after'] !== $startAfter ||
 					!hash_equals($data['cache_signature'], $cacheSignature) ||
 					count($data['lanes']) !== $workers) {
@@ -81,13 +163,14 @@ final class ParallelBackfillJournal {
 				$data['run_id'] = bin2hex(random_bytes(16));
 				$data['state'] = 'running';
 				$data['stop_requested'] = false;
-				$data['desired_workers'] = min(2, $workers);
+				$data['desired_workers'] = $startPaused ? 0 : min(2, $workers);
+				unset($data['pause_reason']);
 				$data['heartbeat_at'] = time();
 				$data['cooldown_until'] = 0;
 				$data['last_failure'] = null;
 			} else {
 				if ($data !== null && !$newCycle) {
-					throw new \RuntimeException('Parallel cycle complete; --new-cycle required');
+					throw new \RuntimeException('Parallel cycle complete or retired; --new-cycle required');
 				}
 				if ($highWatermark <= $startAfter) {
 					throw new \RuntimeException('No page IDs above the starting cursor');
@@ -102,7 +185,7 @@ final class ParallelBackfillJournal {
 					'run_id' => bin2hex(random_bytes(16)),
 					'state' => 'running',
 					'heartbeat_at' => time(),
-					'desired_workers' => min(2, $workers),
+					'desired_workers' => $startPaused ? 0 : min(2, $workers),
 					'stop_requested' => false,
 					'cooldown_until' => 0,
 					'lanes' => ParallelBackfillState::create($startAfter, $highWatermark, $workers)->lanes(),
@@ -140,7 +223,7 @@ final class ParallelBackfillJournal {
 				throw new \InvalidArgumentException('Invalid measured preparation throughput');
 			}
 			$data['heartbeat_at'] = time();
-			$data['desired_workers'] = $desiredWorkers;
+			$data['desired_workers'] = $data['stop_requested'] ? 0 : $desiredWorkers;
 			$data['metrics']['rate_current'] = round($currentRate, 3);
 			$data['metrics']['rate_average'] = round($averageRate, 3);
 			$this->write($data);
@@ -177,11 +260,42 @@ final class ParallelBackfillJournal {
 	}
 
 	/**
+	 * A graph transition interrupts the whole session, never the page's
+	 * retry budget. A stale child cannot stop a later supervisor.
+	 */
+	public function stopForGraph(string $runId): void {
+		$this->locked(true, function () use ($runId) {
+			$data = $this->requireRun($runId);
+			if ($data['state'] !== 'running') { return; }
+			$data['stop_requested'] = true;
+			$data['desired_workers'] = 0;
+			$data['pause_reason'] = 'graph-deferred';
+			$this->write($data);
+		});
+	}
+
+	/** Only the supervisor calls this after collecting all its children. */
+	public function markPaused(string $runId): void {
+		$this->locked(true, function () use ($runId) {
+			$data = $this->requireRun($runId);
+			if ($data['state'] !== 'running' || !$data['stop_requested'] ||
+				(new ParallelBackfillState($data['lanes']))->finished()) {
+				throw new \RuntimeException('Cannot pause an active, failed or completed run');
+			}
+			$data['state'] = 'paused';
+			$data['desired_workers'] = 0;
+			$data['pause_reason'] ??= 'stop-requested';
+			$data['heartbeat_at'] = time();
+			$this->write($data);
+		});
+	}
+
+	/**
 	 * Called only after the real coordinator has confirmed a successful,
 	 * final-identity-checked full page. A failed page is never checkpointed.
 	 */
-	public function completed(string $runId, int $lane, int $pageId, string $status, array $phases): void {
-		$this->locked(true, function () use ($runId, $lane, $pageId, $status, $phases) {
+	public function completed(string $runId, int $lane, int $pageId, string $status, array $phases): bool {
+		return $this->locked(true, function () use ($runId, $lane, $pageId, $status, $phases): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot checkpoint a failed run');
@@ -190,6 +304,9 @@ final class ParallelBackfillJournal {
 				'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged'
 			], true)) {
 				throw new \InvalidArgumentException('Unsafe parallel completion');
+			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false; // Another child already observed a graph transition.
 			}
 			if ($status === 'skipped-cache-policy' &&
 				!CachePreparationCoordinator::hasExplicitNoCachePolicy($phases)) {
@@ -205,6 +322,7 @@ final class ParallelBackfillJournal {
 			}
 			$this->recordPhases($data['metrics'], $phases);
 			$this->write($data);
+			return true;
 		});
 	}
 
@@ -216,12 +334,15 @@ final class ParallelBackfillJournal {
 	 */
 	public function deferred(
 		string $runId, int $lane, int $pageId, string $reason,
-		CachePreparationQueue $queue
-	): void {
-		$this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue) {
+		CachePreparationQueue $queue, ?callable $recordFailure = null
+	): bool {
+		return $this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue, $recordFailure): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot defer a page in a failed run');
+			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false;
 			}
 			$record = $queue->current($pageId);
 			if ($record === null || $record['schema'] === 3 || ($record['revisionId'] ?? 0) < 1) {
@@ -236,7 +357,13 @@ final class ParallelBackfillJournal {
 					? $reason : 'invalid-outcome',
 				'at' => time()
 			];
+			// Retain the diagnostic before publishing a deferred frontier, but
+			// only after the atomic graph-pause check has admitted the update.
+			if ($recordFailure !== null) {
+				$recordFailure();
+			}
 			$this->write($data);
+			return true;
 		});
 	}
 
@@ -254,14 +381,18 @@ final class ParallelBackfillJournal {
 	}
 
 	/** Exhaustion is only legal after the caller has queried the entire lane. */
-	public function exhausted(string $runId, int $lane): void {
-		$this->locked(true, function () use ($runId, $lane) {
+	public function exhausted(string $runId, int $lane): bool {
+		return $this->locked(true, function () use ($runId, $lane): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot exhaust a lane after failure');
 			}
+			if (($data['pause_reason'] ?? null) === 'graph-deferred') {
+				return false;
+			}
 			$data['lanes'] = (new ParallelBackfillState($data['lanes']))->exhausted($lane)->lanes();
 			$this->write($data);
+			return true;
 		});
 	}
 
@@ -339,7 +470,7 @@ final class ParallelBackfillJournal {
 			foreach ($tokens as $token) {
 				$state = str_contains($token, '=') ? substr($token, strpos($token, '=') + 1) : $token;
 				$key = in_array($state, ['CREATED', 'MISS', 'created'], true) ? 'created' :
-					(in_array($state, ['REUSED', 'HIT', 'LOCAL_HIT', 'already-valid'], true) ?
+					(in_array($state, ['REUSED', 'HIT', 'HTTP_HIT', 'LOCAL_HIT', 'already-valid'], true) ?
 						'reused' : 'skipped');
 				$metrics['by_phase'][$phase][$key]++;
 				if ($key === 'created') { $metrics['cache_created']++; }
@@ -399,7 +530,7 @@ final class ParallelBackfillJournal {
 			!is_int($data['heartbeat_at'] ?? null) ||
 			!is_string($data['run_id'] ?? null) ||
 			!preg_match('/\A[a-f0-9]{32}\z/D', $data['run_id']) ||
-			!in_array($data['state'] ?? null, ['running', 'failed', 'complete'], true) ||
+			!in_array($data['state'] ?? null, ['running', 'failed', 'complete', 'paused', 'retired'], true) ||
 			!is_int($data['desired_workers'] ?? null) ||
 			!is_bool($data['stop_requested'] ?? null) ||
 			!is_int($data['cooldown_until'] ?? null) || $data['cooldown_until'] < 0 ||
@@ -411,7 +542,15 @@ final class ParallelBackfillJournal {
 		if ($data['start_after'] !== $data['lanes'][0]['start'] ||
 			$data['high_watermark'] !== $data['lanes'][array_key_last($data['lanes'])]['end'] ||
 			$data['desired_workers'] < 0 || $data['desired_workers'] > count($data['lanes']) ||
-			($data['state'] === 'complete' && !$state->finished())) {
+			($data['state'] === 'complete' && !$state->finished()) ||
+			(isset($data['pause_reason']) && !in_array($data['pause_reason'],
+				['graph-deferred', 'stop-requested'], true)) ||
+			($data['state'] === 'paused' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
+				!isset($data['pause_reason']) || $state->finished())) ||
+			($data['state'] === 'retired' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
+				!is_string($data['retirement_reference'] ?? null) ||
+				!preg_match('/\A[a-f0-9]{64}\z/D', $data['retirement_reference']) ||
+				!is_int($data['retired_at'] ?? null)))) {
 			throw new \RuntimeException('Inconsistent parallel backfill bounds');
 		}
 		foreach (['completed', 'skipped', 'queue_acknowledged', 'cache_created', 'cache_reused'] as $key) {

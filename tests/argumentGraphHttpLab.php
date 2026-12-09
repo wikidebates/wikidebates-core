@@ -226,6 +226,184 @@ final class WDGraphHttpLab {
 		return $text;
 	}
 
+	/**
+	 * Independent real supervisor, CLI children and HTTP origin. Hold one
+	 * in-flight render across a committed relation removal; resume only
+	 * after repair and certification. The governor uses actual CI resources.
+	 */
+	public function probeReviewedParallel(string $argument, string $healthTitle,
+		string $remainingParent, string $removedParent, callable $renew, callable $mutate,
+		callable $repair): void {
+		$cfg = json_decode(file_get_contents($this->state . '/config.json'), true, 32, JSON_THROW_ON_ERROR);
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		same($cfg['database'], $wiki, 'Isolated CLI wiki matches the MariaDB fixture');
+		$title = \MediaWiki\Title\Title::newFromText($argument);
+		$id = (int)$title->getArticleID();
+		$rev = (int)$title->getLatestRevID();
+		check($id > 1 && $rev > 0, 'Actual queued target identity');
+		$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(dirname($this->state), $wiki);
+		$journal = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal($queue, $wiki);
+		$failures = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures($queue);
+		check($journal->snapshot() === null, 'Independent parallel fixture starts without a checkpoint');
+		// Isolate the target from initial test-page creation events.
+		foreach ($queue->pending(10000) as $record) {
+			check($queue->acknowledge($record['pageId'], $record['revisionId'],
+				$record['generation'] ?? null), 'Clear only disposable fixture edit event');
+		}
+		check($queue->enqueue($id, $rev), 'Queue the target actual revision');
+		$queue->saveDailyCursor($id - 1);
+		$initialRecord = $queue->current($id);
+		$epoch = $renew();
+		check(is_int($epoch) && $epoch > 0, 'Clean initial generation');
+		$this->request($healthTitle, 'vector');
+
+		$ini = $this->state . '/parallel-ini';
+		check(mkdir($ini, 0700), 'Private descendant PHP ini directory');
+		file_put_contents($ini . '/99-wd-parallel.ini',
+			'auto_prepend_file=' . __DIR__ . '/argumentGraphParallelBootstrap.php' . "\n");
+		$env = array_merge(getenv(), [
+			'WD_GRAPH_HTTP_STATE' => $this->state,
+			'WD_TEST_REVIEWED_PARALLEL' => '1',
+			'PHP_INI_SCAN_DIR' => (getenv('PHP_INI_SCAN_DIR') ?: '') . ':' . $ini
+		]);
+		$command = [PHP_BINARY, $cfg['install'] . '/maintenance/run.php'];
+		$spawn = static function (string $name, array $args) use ($command, $env, $wiki): array {
+			$log = $env['WD_GRAPH_HTTP_STATE'] . '/parallel-' . $name . '.log';
+			$p = proc_open([...$command, ...$args, '--wiki=' . $wiki],
+				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']],
+				$pipes, null, $env);
+			check(is_resource($p), 'Independent parallel ' . $name . ' process started');
+			return [$p, $log];
+		};
+		$collect = static function (array &$child, int $seconds = 45): array {
+			$deadline = hrtime(true) + $seconds * 1000000000;
+			do {
+				$status = proc_get_status($child[0]);
+				if (!$status['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			check(!$status['running'], 'Independent parallel process did not drain: ' .
+				substr((string)file_get_contents($child[1]), -2500));
+			$exit = $status['exitcode'];
+			proc_close($child[0]);
+			$child[0] = null;
+			return [$exit, (string)file_get_contents($child[1])];
+		};
+		$options = ['Wikidebates:prepareParallelCaches', '--execute', '--reviewed-graph',
+			'--workers=3', '--minerva-devices=android,iphone', '--minerva-delay-ms=250',
+			'--max-load=4', '--reserve-mb=2048', '--max-health-ms=2500', '--max-db-ms=500',
+			'--max-seconds=600', '--health-title=' . $healthTitle];
+		$target = $this->state . '/parallel-render-target';
+		$entered = $this->state . '/parallel-render-entered';
+		$release = $this->state . '/parallel-render-release';
+		file_put_contents($target, $title->getPrefixedDBkey());
+		$children = [];
+		try {
+			$children['first'] = $spawn('first', $options);
+			$deadline = hrtime(true) + 60000000000;
+			do {
+				clearstatcache(true, $entered);
+				if (is_file($entered) || !proc_get_status($children['first'][0])['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			check(is_file($entered), 'Actual anonymous render reached barrier (real governor): ' .
+				substr((string)file_get_contents($children['first'][1]), -4000));
+			$before = $journal->snapshot();
+			check($before !== null && $before['state'] === 'running' &&
+				$before['desired_workers'] >= 2 && !$before['stop_requested'],
+				'Supervisor granted real queue and scan permits');
+			same($initialRecord, $queue->current($id), 'In-flight page is not acknowledged');
+			same($epoch, $renew(), 'Lease renewal keeps the real in-flight generation');
+			$children['collision'] = $spawn('collision', [
+				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1',
+				'--queue-limit=0', '--minerva-delay-ms=250', '--max-seconds=480', '--json'
+			]);
+			[$collisionExit, $collisionLog] = $collect($children['collision'], 8);
+			check($collisionExit !== 0 && str_contains($collisionLog,
+				'Another preparation worker owns the wiki lock'), 'Ordinary worker is excluded by real supervisor lock');
+			$mutate();
+			touch($release);
+			[$exit, $log] = $collect($children['first']);
+			$paused = $journal->snapshot();
+			check($exit === 0 && $paused['state'] === 'paused' &&
+				$paused['pause_reason'] === 'graph-deferred' && $paused['desired_workers'] === 0 &&
+				$paused['last_failure'] === null && $paused['stop_requested'],
+				'Real supervisor collects graph-deferred children and pauses: ' . substr($log, -4000));
+			same($before['metrics']['deferred'], $paused['metrics']['deferred'],
+				'Graph pause does not consume page deferral budget');
+			same($id - 1, $paused['lanes'][0]['after'], 'Interrupted page frontier did not advance');
+			same($id - 1, $queue->dailyCursor(), 'Historical daily cursor preserved');
+			check($queue->current($id) !== null, 'Interrupted target remains durably queued');
+			check(!array_filter($failures->summary()['recent'],
+				static fn(array $f): bool => $f['page_id'] === $id), 'Graph pause is not a target page error');
+			$children['closed'] = $spawn('closed', $options);
+			[$closedExit, $closedLog] = $collect($children['closed'], 12);
+			check($closedExit === 0 && str_contains($closedLog, '"state":"graph-deferred"') &&
+				$journal->snapshot() === $paused, 'Dirty graph refuses new session without changing checkpoint');
+			$this->closed($argument, [$remainingParent, $removedParent], 'wk-graph-navigation-unavailable');
+
+			$newEpoch = $repair();
+			check(is_int($newEpoch) && $newEpoch > $epoch, 'Real edited graph has a new sealed generation');
+			$children['resume'] = $spawn('resume', $options);
+			[$resumeExit, $resumeLog] = $collect($children['resume'], 100);
+			$done = $journal->snapshot();
+			check($resumeExit === 0 && $done['state'] === 'complete' &&
+				$done['run_id'] !== $paused['run_id'] &&
+				$done['metrics']['completed'] > $paused['metrics']['completed'] &&
+				$done['metrics']['cache_created'] > 0 &&
+				$done['metrics']['deferred'] === $paused['metrics']['deferred'] &&
+				$done['last_failure'] === null && $queue->dailyCursor() === 0 &&
+				$queue->current($id) === null, 'Resumed real workers complete the same lanes and queue: ' .
+					substr($resumeLog, -4000));
+			// Check the actual files through independent ordinary requests
+			// before issuing any new prewarm that could fill a missing entry.
+			$renderCount = $this->renderCount();
+			foreach ([
+				['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+				['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+				['minerva', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1']
+			] as [$skin, $ua]) {
+				$r = $this->request($argument, $skin, [], [], $ua, $this->language);
+				same('HIT', $r['cache'], 'Resumed actual canonical ' . $skin . ' HIT');
+				$this->content($r, [$remainingParent], [$removedParent, 'wk-graph-navigation-unavailable']);
+			}
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$vector = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+			check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $vector), 'Resumed Vector CLI local admission');
+			foreach (['android', 'iphone'] as $device) {
+				$mobile = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id,
+					'--device=' . $device, '--skip-valid']);
+				check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $mobile), 'Resumed Minerva CLI local admission');
+			}
+			same($renderCount, $this->renderCount(), 'All post-resume admission checks avoid new renders');
+			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
+				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
+				'renewal_same_generation' => true, 'ordinary_worker_excluded' => true,
+				'paused_without_frontier' => true, 'dirty_restart_refused' => true,
+				'new_generation_resume' => true, 'canonical_http_hits' => 3,
+				'canonical_cli_local_hits' => 3, 'reading_reused' => true
+			], JSON_THROW_ON_ERROR) . "\n";
+		} finally {
+			touch($release);
+			foreach ($children as &$child) {
+				if (is_resource($child[0])) {
+					$journal->stop();
+					try {
+						$collect($child, 15);
+					} catch (RuntimeException $error) {
+						proc_terminate($child[0]);
+						proc_close($child[0]);
+						$child[0] = null;
+					}
+				}
+			}
+			unset($child);
+			foreach ([$target, $entered, $release] as $path) {
+				if (is_file($path)) { unlink($path); }
+			}
+		}
+	}
+
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
 	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -916,6 +1094,167 @@ PHP;
 				proc_close( $process );
 			}
 			if ( is_file( $request ) ) { unlink( $request ); }
+			fclose( $guard );
+		}
+	}
+
+
+	/** Only the disposable loopback wiki; preserve its actual authenticated session. */
+	private function editorialRequest( string $path, array &$cookies, ?array $post = null ): array {
+		$parsed = parse_url( $path );
+		check( is_array( $parsed ) && in_array( $parsed['path'] ?? '', [ '/api.php', '/index.php' ], true ),
+			'Editorial test uses an actual disposable wiki entry point' );
+		$url = $this->origin . $parsed['path'] . ( isset( $parsed['query'] ) ? '?' . $parsed['query'] : '' );
+		$headers = [ 'Accept-Encoding: identity', 'User-Agent: ' . VectorCacheEligibility::REVIEWED_DESKTOP_UA ];
+		if ( $cookies ) {
+			$headers[] = 'Cookie: ' . self::cookieHeader( $cookies );
+		}
+		if ( $post !== null ) {
+			$headers[] = 'Content-Type: application/x-www-form-urlencoded';
+		}
+		$body = file_get_contents( $url, false, stream_context_create( [ 'http' => [
+			'method' => $post === null ? 'GET' : 'POST',
+			'content' => $post === null ? '' : http_build_query( $post ),
+			'header' => $headers, 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+		] ] ) );
+		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
+		$location = '';
+		foreach ( $http_response_header ?? [] as $header ) {
+			if ( stripos( $header, 'Set-Cookie: ' ) === 0 ) {
+				[ $pair ] = explode( ';', substr( $header, 12 ), 2 );
+				[ $name, $value ] = explode( '=', $pair, 2 );
+				if ( $value === '' || preg_match( '/;\s*Max-Age=0(?:;|$)/i', $header ) ) {
+					unset( $cookies[$name] );
+				} else {
+					$cookies[$name] = $value;
+				}
+			} elseif ( stripos( $header, 'Location: ' ) === 0 ) {
+				$location = substr( $header, 10 );
+			}
+		}
+		check( is_string( $body ), 'Disposable editorial HTTP response' );
+		return [ 'status' => $status, 'body' => $body, 'location' => $location ];
+	}
+
+	private static function cookieHeader( array $cookies ): string {
+		return implode( '; ', array_map( static fn ( string $name ): string => $name . '=' . $cookies[$name],
+			array_keys( $cookies ) ) );
+	}
+
+	private static function editorialForm( string $html, string $id ): array {
+		$dom = new DOMDocument();
+		check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ), 'Parse disposable editorial form' );
+		$xpath = new DOMXPath( $dom );
+		$forms = $xpath->query( '//form[@id="' . $id . '"]' );
+		check( $forms->length === 1, 'Expected actual editorial form ' . $id );
+		$form = $forms->item( 0 );
+		$pairs = [];
+		foreach ( $xpath->query( './/input[@name] | .//textarea[@name]', $form ) as $field ) {
+			$type = strtolower( $field->getAttribute( 'type' ) );
+			if ( $field->hasAttribute( 'disabled' ) ||
+				in_array( $type, [ 'submit', 'button', 'reset', 'file', 'image' ], true ) ||
+				( in_array( $type, [ 'checkbox', 'radio' ], true ) && !$field->hasAttribute( 'checked' ) ) ) {
+				continue;
+			}
+			$value = $field->tagName === 'textarea' ? $field->textContent : $field->getAttribute( 'value' );
+			$pairs[] = urlencode( $field->getAttribute( 'name' ) ) . '=' . urlencode( $value );
+		}
+		parse_str( implode( '&', $pairs ), $values );
+		return [ $form->getAttribute( 'action' ), $values ];
+	}
+
+	/** Exercise both actual special-page POSTs, with independent graph maintenance between them. */
+	public function confirmRenameWithWorker( string $from, string $to, string $editor, string $password,
+		int $parentId, callable $repairAfterMove, callable $repairAfterConfirm, array $required ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable editor authenticated' );
+		$move = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $move['status'], [ 302, 303 ], true ) ) {
+			$move = $this->editorialRequest( $move['location'], $cookies );
+		}
+		same( 200, $move['status'], 'Actual native move form' );
+		[ $action, $fields ] = self::editorialForm( $move['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable combined rename';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual native move success page' );
+		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
+		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
+		$repairAfterMove();
+
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-wakeup-active.lock';
+		$guard = fopen( $lockPath, 'c+b' );
+		check( is_resource( $guard ), 'Disposable confirmation observer lock opens' );
+		chmod( $lockPath, 0600 );
+		$process = null;
+		$log = $this->state . '/move-readiness.log';
+		try {
+			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable confirmation observer active' );
+			if ( is_file( $log ) ) { unlink( $log ); }
+			$parsed = parse_url( $action );
+			same( '/index.php', $parsed['path'], 'Confirmation posts to the actual special page' );
+			$client = <<<'PHP'
+$body = file_get_contents( $argv[1], false, stream_context_create( [
+	'http' => [ 'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+		'header' => [ 'Cookie: ' . $argv[2], 'Content-Type: application/x-www-form-urlencoded' ],
+		'content' => $argv[3] ],
+] ) );
+if ( $body === false || !str_contains( $http_response_header[0] ?? '', ' 303 ' ) ) {
+	fwrite( STDERR, 'Disposable confirmation HTTP status: ' . ( $http_response_header[0] ?? 'missing' ) . "\n" );
+	exit( 1 );
+}
+foreach ( $http_response_header as $line ) {
+	if ( stripos( $line, 'Location: ' ) === 0 ) {
+		parse_str( (string)parse_url( substr( $line, 10 ), PHP_URL_QUERY ), $query );
+		exit( str_replace( '_', ' ', $query['title'] ?? '' ) === $argv[4] ? 0 : 1 );
+	}
+}
+exit( 1 );
+PHP;
+			$process = proc_open( [ PHP_BINARY, '-r', $client,
+				$this->origin . '/index.php?' . ( $parsed['query'] ?? '' ),
+				self::cookieHeader( $cookies ), http_build_query( $fields ), $to ],
+				[ STDIN, STDOUT, STDERR ], $pipes );
+			check( is_resource( $process ), 'Independent real confirmation POST launched' );
+			$deadline = hrtime( true ) + 10000000000;
+			$started = false;
+			while ( hrtime( true ) < $deadline ) {
+				clearstatcache( true, $log );
+				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
+				if ( $started || !proc_get_status( $process )['running'] ) { break; }
+				usleep( 10000 );
+			}
+			check( $started && proc_get_status( $process )['running'],
+				'Actual parent confirmation entered the post-commit readiness barrier' );
+			$repairAfterConfirm();
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real parent confirmation redirects to the current argument' );
+			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
+				'Confirmed parent edit has current graph before the redirect' );
+			$first = $this->editorialRequest( '/index.php?' . http_build_query( [ 'title' => $to, 'useskin' => 'vector-2022' ] ), $cookies );
+			same( 200, $first['status'], 'First editor return after confirmation' );
+			$this->content( $first, $required, [ 'wk-graph-navigation-unavailable' ] );
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$this->content( $this->request( $to, $skin ), $required, [ 'wk-graph-navigation-unavailable' ] );
+			}
+		} finally {
+			if ( is_resource( $process ) ) {
+				proc_terminate( $process );
+				proc_close( $process );
+			}
 			fclose( $guard );
 		}
 	}

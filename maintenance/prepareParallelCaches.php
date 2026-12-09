@@ -1,5 +1,8 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -39,7 +42,10 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
 		$this->addOption('test-mail', 'With --report-errors --mail-errors: send one explicit delivery-test email.');
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
-		$this->addOption('new-cycle', 'Start a fresh cycle only after the previous one completed.');
+		$this->addOption('new-cycle', 'Start a fresh cycle after completion or explicit retirement.');
+		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
+		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
+		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
 		$this->addOption('workers', 'Number of parallel scan lanes (1-8; default 4).', false, true);
 		$this->addOption('minerva-devices', 'android, iphone, or android,iphone.', false, true);
 		$this->addOption('minerva-delay-ms', 'Pause between mobile variants (250-60000; default 250).', false, true);
@@ -79,6 +85,19 @@ class PrepareParallelCaches extends Maintenance {
 		$queue = new CachePreparationQueue($directory, $wiki);
 		$journal = new ParallelBackfillJournal($queue, $wiki);
 
+		if ($this->hasOption('retire-cycle')) {
+			foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
+				'new-cycle', 'worker-lane', 'worker-queue', 'session', 'graph-epoch', 'reviewed-graph'] as $option) {
+				if ($this->hasOption($option)) {
+					$this->fatalError('--retire-cycle is a separate explicit recovery operation.');
+				}
+			}
+			$journal->retire((string)$this->getOption('retire-cycle'));
+			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+				'mode' => 'retire', 'state' => 'retired', 'no_cache_deleted' => true]);
+			return true;
+		}
+
 		if ($this->hasOption('report-errors')) {
 			if ($this->hasOption('status') || $this->hasOption('stop') ||
 				$this->hasOption('execute') || $this->hasOption('worker-lane') ||
@@ -98,7 +117,7 @@ class PrepareParallelCaches extends Maintenance {
 				$frJournal = new ParallelBackfillJournal($frQueue, 'frwikidebates');
 				$incident = ParallelBackfillHealth::missingNextWiki($frJournal->snapshot());
 			}
-			if ($incident === null && $snapshot !== null && $snapshot['state'] === 'complete') {
+			if ($incident === null && $snapshot !== null && !ParallelBackfillJournal::blocksDailyScan($snapshot)) {
 				$incident = (new DailyCacheScanIncident($queue))->incident();
 			}
 			$summary = $failures->summary();
@@ -182,6 +201,9 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$snapshot = $journal->snapshot();
 			if ($snapshot !== null) {
+				if (ParallelBackfillJournal::blocksDailyScan($snapshot)) {
+					$snapshot['retirement_reference'] = ParallelBackfillJournal::retirementReference($snapshot);
+				}
 				$snapshot['metrics']['deferred'] ??= 0;
 				$snapshot['contiguous_after'] =
 					(new ParallelBackfillState($snapshot['lanes']))->contiguousAfter();
@@ -203,11 +225,11 @@ class PrepareParallelCaches extends Maintenance {
 		if (!$this->hasOption('execute')) {
 			$this->fatalError('Preparation is opt-in; use --execute, --status or --stop.');
 		}
-		if (\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled()) {
-			// The parallel historical backfill has no generation-aware
-			// throttling. Status and stop remain available for old journals.
-			$this->fatalError('Reviewed graph: use bounded prepareDailyCaches --queue-only; parallel backfill is not yet supported.');
+		$reviewed = GraphReadReview::enabled();
+		if ($reviewed !== $this->hasOption('reviewed-graph')) {
+			$this->fatalError('Reviewed graph execution requires explicit --reviewed-graph; legacy mode forbids it.');
 		}
+		$fence = null;
 		if (!$config->get('WikidebatesReadingFragments') ||
 			!$config->get('WikidebatesReadingPrewarm') ||
 			!$config->get('MinervaFileCacheEnabled') ||
@@ -227,11 +249,21 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$lane = $this->hasOption('worker-lane') ?
 				$this->number('worker-lane', 0, 0, 15) : null;
+			if ($reviewed) {
+				$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+				if ($contract === null || !$this->hasOption('graph-epoch')) {
+					$this->fatalError('Reviewed worker requires the supervisor graph generation and contract.');
+				}
+				$fence = ['contract' => $contract,
+					'epoch' => $this->number('graph-epoch', 0, 1, PHP_INT_MAX)];
+			} elseif ($this->hasOption('graph-epoch')) {
+				$this->fatalError('Graph epoch is only valid for a reviewed worker.');
+			}
 			return $this->runWorker($queue, $journal, $wiki, $session, $lane,
-				$devices, $minervaDelay);
+				$devices, $minervaDelay, $fence);
 		}
-		if ($session !== '') {
-			$this->fatalError('--session is only valid for internal workers.');
+		if ($session !== '' || $this->hasOption('graph-epoch')) {
+			$this->fatalError('Session and graph epoch are only valid for internal workers.');
 		}
 		$workers = $this->number('workers', 4, 1, 8);
 		$loadRaw = (string)$this->getOption('max-load', '10');
@@ -243,6 +275,12 @@ class PrepareParallelCaches extends Maintenance {
 		$healthMs = $this->number('max-health-ms', 2500, 200, 20000);
 		$dbMsLimit = $this->number('max-db-ms', 500, 50, 5000);
 		$maxSeconds = $this->number('max-seconds', 28800, 600, 86400);
+		// Reviewed pilot reserves one permit for the direct-edit queue.
+		// Keep the total number of concurrently preparing children bounded.
+		if ($reviewed && ($workers < 2 || $workers > 3 || (float)$loadRaw > 4 ||
+			$reserveMb < 2048 || $healthMs > 2500 || $dbMsLimit > 500)) {
+			$this->fatalError('Reviewed pilot requires 2-3 permits, load <= 4, RAM >= 2048 MB and conservative health limits.');
+		}
 		$fpmUrl = (string)$this->getOption('fpm-status-url', '');
 		if ($fpmUrl !== '') {
 			$fpmParts = parse_url($fpmUrl);
@@ -291,9 +329,17 @@ class PrepareParallelCaches extends Maintenance {
 			$this->fatalError('A normal or parallel cache preparation worker is already active.');
 		}
 		try {
+			if ($reviewed) {
+				$fence = GraphPreparationWindow::capture();
+				if ($fence === null) {
+					$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+						'mode' => 'execute', 'state' => 'graph-deferred']);
+					return true;
+				}
+			}
 			$existing = $journal->snapshot();
 			$cursor = $queue->dailyCursor();
-			if ($existing !== null && $existing['state'] !== 'complete' &&
+			if (ParallelBackfillJournal::blocksDailyScan($existing) &&
 				$cursor !== $existing['start_after'] &&
 				!(new ParallelBackfillState($existing['lanes']))->finished()) {
 				$this->fatalError('Legacy cursor changed during unfinished parallel run; refusing resume.');
@@ -306,14 +352,14 @@ class PrepareParallelCaches extends Maintenance {
 				return true;
 			}
 			$run = $journal->activate(
-				$existing !== null && $existing['state'] !== 'complete'
+				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $cursor,
-				$highest, $workers, $this->cacheSignature($config),
-				$this->hasOption('new-cycle')
+				$highest, $workers, $this->cacheSignature($config, $devices),
+				$this->hasOption('new-cycle'), $reviewed
 			);
 			return $this->supervise($queue, $journal, $wiki, $run, $workers,
 				$devices, $minervaDelay, (float)$loadRaw, $reserveMb,
-				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit);
+				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit, $fence);
 		} finally {
 			fclose($lock);
 		}
@@ -327,7 +373,7 @@ class PrepareParallelCaches extends Maintenance {
 		CachePreparationQueue $queue, ParallelBackfillJournal $journal, string $wiki,
 		array $run, int $workers, array $devices, int $minervaDelay,
 		float $maxLoad, int $reserveMb, int $healthMs, int $maxSeconds,
-		string $healthUrl, string $fpmUrl, int $dbMsLimit
+		string $healthUrl, string $fpmUrl, int $dbMsLimit, ?array $fence
 	): bool {
 		$started = microtime(true);
 		$runId = $run['run_id'];
@@ -346,13 +392,14 @@ class PrepareParallelCaches extends Maintenance {
 		$initialCompleted = $previousCompleted;
 		$longPressureSince = null;
 		$failure = false;
+		$graphArgs = $fence === null ? [] : ['--reviewed-graph', '--graph-epoch=' . $fence['epoch']];
 		try {
 			foreach ($run['lanes'] as $lane => $checkpoint) {
 				if ($checkpoint['done']) { continue; }
 				$command = [PHP_BINARY, $entrypoint, 'Wikidebates:prepareParallelCaches',
 					'--wiki=' . $wiki, '--execute', '--worker-lane=' . $lane,
 					'--session=' . $runId, '--minerva-devices=' . implode(',', $devices),
-					'--minerva-delay-ms=' . $minervaDelay];
+					'--minerva-delay-ms=' . $minervaDelay, ...$graphArgs];
 				$key = 'lane-' . $lane;
 				$commands[$key] = $command;
 				$restartCounts[$key] = 0;
@@ -362,7 +409,7 @@ class PrepareParallelCaches extends Maintenance {
 				$command = [PHP_BINARY, $entrypoint, 'Wikidebates:prepareParallelCaches',
 					'--wiki=' . $wiki, '--execute', '--worker-queue', '--session=' . $runId,
 					'--minerva-devices=' . implode(',', $devices),
-					'--minerva-delay-ms=' . $minervaDelay];
+					'--minerva-delay-ms=' . $minervaDelay, ...$graphArgs];
 				$commands['queue'] = $command;
 				$restartCounts['queue'] = 0;
 				$children['queue'] = $this->spawn($command);
@@ -379,6 +426,11 @@ class PrepareParallelCaches extends Maintenance {
 				}
 				if ($snapshot['state'] === 'failed') {
 					$failure = true;
+				}
+				if ($fence !== null && $now - $lastProbe >= 5 && !$snapshot['stop_requested'] &&
+					$snapshot['state'] === 'running' && GraphPreparationWindow::open($fence) === null) {
+					$journal->stopForGraph($runId);
+					$snapshot = $journal->snapshot();
 				}
 				if ($now - $lastProbe >= 5 && !$snapshot['stop_requested'] &&
 					$snapshot['state'] === 'running') {
@@ -403,7 +455,12 @@ class PrepareParallelCaches extends Maintenance {
 						max(0.001, $now - $started);
 					$previousProgressAt = $now;
 					$previousCompleted = $totalCompleted;
-					$journal->heartbeat($runId, $permits, $currentRate, $averageRate);
+					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+						$journal->stopForGraph($runId);
+						$permits = 0;
+					} else {
+						$journal->heartbeat($runId, $permits, $currentRate, $averageRate);
+					}
 					if ($healthPermits === 0) {
 						$longPressureSince ??= $now;
 					} else {
@@ -504,6 +561,10 @@ class PrepareParallelCaches extends Maintenance {
 				$queue->saveDailyCursor(0);
 				$journal->markComplete($runId);
 				$snapshot = $journal->snapshot();
+			} elseif ($fence !== null && !$failure && $snapshot['state'] === 'running' &&
+				$snapshot['stop_requested']) {
+				$journal->markPaused($runId);
+				$snapshot = $journal->snapshot();
 			}
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 				'mode' => 'execute', 'state' => $snapshot['state'],
@@ -511,8 +572,10 @@ class PrepareParallelCaches extends Maintenance {
 				'contiguous_after' => $state->contiguousAfter(),
 				'high_watermark' => $snapshot['high_watermark'],
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
+				'pause_reason' => $snapshot['pause_reason'] ?? null,
 				'duration_seconds' => round(microtime(true) - $started, 3)]);
-			return !$failure && $snapshot['state'] === 'complete';
+			return !$failure && ($snapshot['state'] === 'complete' ||
+				($fence !== null && $snapshot['state'] === 'paused'));
 		} finally {
 			if ($children !== []) {
 				$journal->stop();
@@ -544,7 +607,7 @@ class PrepareParallelCaches extends Maintenance {
 	/** Each lane processes only its own monotonically increasing ID range. */
 	private function runWorker(
 		CachePreparationQueue $queue, ParallelBackfillJournal $journal, string $wiki,
-		string $session, ?int $lane, array $devices, int $minervaDelay
+		string $session, ?int $lane, array $devices, int $minervaDelay, ?array $fence
 	): bool {
 		$lock = $lane === null ? $journal->tryLockLane(63) : $journal->tryLockLane($lane);
 		if (!$lock) {
@@ -561,7 +624,8 @@ class PrepareParallelCaches extends Maintenance {
 			$identity = static fn(int $id): ?string => AnonymousCacheSafety::fingerprint($id);
 			$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
 			$commands = new CachePreparationCommands($root, $wiki, $minervaDelay, 180, $devices);
-			$coordinator = new CachePreparationCoordinator($queue);
+			$coordinator = new CachePreparationCoordinator($queue,
+				$fence === null ? null : static fn() => GraphPreparationWindow::open($fence));
 			$failures = new ParallelBackfillFailures($queue);
 			$prepare = static fn(string $phase, int $id): array =>
 				$phase === 'reading' && !ArgumentCategory::containsPage($db, $id, $categoryKey)
@@ -573,7 +637,7 @@ class PrepareParallelCaches extends Maintenance {
 			while (true) {
 				$snapshot = $journal->snapshot();
 				if ($snapshot === null || $snapshot['run_id'] !== $session ||
-					!hash_equals($snapshot['cache_signature'], $this->cacheSignature($config)) ||
+					!hash_equals($snapshot['cache_signature'], $this->cacheSignature($config, $devices)) ||
 					$lane !== null && !isset($snapshot['lanes'][$lane])) {
 					return false;
 				}
@@ -587,6 +651,10 @@ class PrepareParallelCaches extends Maintenance {
 				if (!$this->lanePermitted($snapshot, $lane)) {
 					usleep(500000);
 					continue;
+				}
+				if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+					$journal->stopForGraph($session);
+					return true;
 				}
 				if ($lane === null) {
 					// A private/deleted/superseded direct-edit record must not
@@ -603,7 +671,7 @@ class PrepareParallelCaches extends Maintenance {
 						}
 						$attempts++;
 						$result = $this->processWithRetry(
-							$queue, $journal, $session, $id, null,
+							$queue, $journal, $session, $id, null, $fence,
 							static function () use ($queue, $coordinator, $latest, $prepare, $identity, $id): array {
 								$current = $queue->current($id);
 								if ($current === null || $current['schema'] === 3) {
@@ -613,6 +681,11 @@ class PrepareParallelCaches extends Maintenance {
 							}
 						);
 						if ($result['state'] === 'interrupted') { return true; }
+						if ($result['state'] === 'graph-deferred' ||
+							($fence !== null && GraphPreparationWindow::open($fence) === null)) {
+							$journal->stopForGraph($session);
+							return true;
+						}
 						if ($result['state'] === 'acknowledged') {
 							unset($deferredQueuePages[$id]);
 							$failures->resolved($id);
@@ -674,7 +747,7 @@ class PrepareParallelCaches extends Maintenance {
 						break;
 					}
 					$result = $this->processWithRetry(
-						$queue, $journal, $session, $id, $lane,
+						$queue, $journal, $session, $id, $lane, $fence,
 						static function () use (
 							$queue, $coordinator, $latest, $prepare, $identity, $id, $db
 						): array {
@@ -715,6 +788,11 @@ class PrepareParallelCaches extends Maintenance {
 						}
 					);
 					if ($result['state'] === 'interrupted') { return true; }
+					if ($result['state'] === 'graph-deferred' ||
+						($fence !== null && GraphPreparationWindow::open($fence) === null)) {
+						$journal->stopForGraph($session);
+						return true;
+					}
 					// A page that explicitly forbids all anonymous file-cache
 					// variants must not stop the entire sweep merely because
 					// page_touched changed during the mobile GETs. Only skip if
@@ -758,9 +836,15 @@ class PrepareParallelCaches extends Maintenance {
 								$journal->failed($session, $lane, $id, 'missing-retry-revision');
 								return false;
 							}
+							if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+								$journal->stopForGraph($session);
+								return true;
+							}
 							$queue->enqueue($id, $revision);
-							$failures->record($id, $revision, $reason);
-							$journal->deferred($session, $lane, $id, $reason, $queue);
+							if (!$journal->deferred($session, $lane, $id, $reason, $queue,
+								static fn() => $failures->record($id, $revision, $reason))) {
+								return true;
+							}
 						} finally {
 							fclose($build);
 						}
@@ -775,8 +859,14 @@ class PrepareParallelCaches extends Maintenance {
 						}
 						continue;
 					}
-					$journal->completed($session, $lane, $id,
-						$result['state'], $result['phases']);
+					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+						$journal->stopForGraph($session);
+						return true;
+					}
+					if (!$journal->completed($session, $lane, $id,
+						$result['state'], $result['phases'])) {
+						return true;
+					}
 					$failures->resolved($id);
 					$consecutiveErrors = 0;
 					if ($result['state'] === 'skipped-cache-policy') {
@@ -794,7 +884,13 @@ class PrepareParallelCaches extends Maintenance {
 					}
 				}
 				if ($found === 0) {
-					$journal->exhausted($session, $lane);
+					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+						$journal->stopForGraph($session);
+						return true;
+					}
+					if (!$journal->exhausted($session, $lane)) {
+						return true;
+					}
 					$this->report(['mode' => 'lane-complete', 'lane' => $lane,
 						'processed' => $processed, 'after' => $end]);
 					return true;
@@ -828,8 +924,11 @@ class PrepareParallelCaches extends Maintenance {
 		if ($lane === null) {
 			return true;
 		}
-		return (new ParallelBackfillState($snapshot['lanes']))->laneMayRun(
-			$lane, $snapshot['desired_workers']
+		// In the reviewed pilot the queue worker consumes one of the
+		// granted permits, instead of silently exceeding the governor.
+		$scanPermits = $snapshot['desired_workers'] - ($this->hasOption('reviewed-graph') ? 1 : 0);
+		return $scanPermits > 0 && (new ParallelBackfillState($snapshot['lanes']))->laneMayRun(
+			$lane, $scanPermits
 		);
 	}
 
@@ -843,7 +942,7 @@ class PrepareParallelCaches extends Maintenance {
 	 */
 	private function processWithRetry(
 		CachePreparationQueue $queue, ParallelBackfillJournal $journal,
-		string $session, int $pageId, ?int $lane, callable $prepareAttempt
+		string $session, int $pageId, ?int $lane, ?array $fence, callable $prepareAttempt
 	): array {
 		for ($attempt = 0; $attempt < 3; $attempt++) {
 			while (true) {
@@ -860,6 +959,21 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$build = $queue->lockBuildPage($pageId);
 			try {
+				// Lock acquisition can block behind another lane. Do not start
+				// work using permissions sampled before acquiring that lock.
+				$snapshot = $journal->snapshot();
+				if ($snapshot === null || $snapshot['run_id'] !== $session ||
+					$snapshot['stop_requested'] || $snapshot['state'] !== 'running' ||
+					time() - $snapshot['heartbeat_at'] > 45) {
+					return ['state' => 'interrupted', 'phases' => []];
+				}
+				if (!$this->lanePermitted($snapshot, $lane)) {
+					$attempt--; // No actual attempt consumed.
+					continue;
+				}
+				if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+					return ['state' => 'graph-deferred', 'phases' => []];
+				}
 				$result = $prepareAttempt();
 			} finally {
 				fclose($build);
@@ -899,7 +1013,7 @@ class PrepareParallelCaches extends Maintenance {
 	 * Resume may not skip an earlier range when the cache identity/config
 	 * changed and all files in that range need regeneration.
 	 */
-	private function cacheSignature($config): string {
+	private function cacheSignature($config, array $devices): string {
 		$keys = [
 			'CacheEpoch', 'MinervaFileCacheEpoch', 'WikidebatesReadingCacheEpoch',
 			'FileCacheDirectory', 'MinervaFileCacheDirectory',
@@ -910,6 +1024,15 @@ class PrepareParallelCaches extends Maintenance {
 		$values = [];
 		foreach ($keys as $key) {
 			$values[$key] = $config->get($key);
+		}
+		if ($this->hasOption('reviewed-graph')) {
+			$values['reviewedContract'] = GraphReadReview::configuredContract($config->get('LanguageCode'));
+			$values['profileEnvironment'] = GraphHtmlProfile::environmentDigest($config);
+			$values['profileReview'] = $config->get(GraphHtmlProfile::CONFIG);
+			$values['minervaDevices'] = $devices;
+			if ($values['reviewedContract'] === null || $values['profileEnvironment'] === null) {
+				throw new \RuntimeException('Unusable reviewed cache signature');
+			}
 		}
 		return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR));
 	}

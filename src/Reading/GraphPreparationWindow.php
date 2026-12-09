@@ -15,11 +15,32 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * Every real cache read and publication still validates its own proof.
  */
 final class GraphPreparationWindow {
-	public static function open(): ?\Closure {
+	/** Bind the exact clean generation at the supervisor or page boundary. */
+	public static function open(?array $expected = null): ?\Closure {
 		try {
 			if (!GraphReadReview::enabled()) {
-				return static fn(): bool => true;
+				return $expected === null ? static fn(): bool => true : null;
 			}
+			$fence = self::capture();
+			if ($fence === null || ($expected !== null && $fence !== $expected)) {
+				return null;
+			}
+			return static fn(): bool => GraphReadReview::currentEpochMatches(
+				$fence['contract'], $fence['epoch'], PHP_INT_MAX);
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/**
+	 * A scheduling snapshot, not a render proof. Pin the contract and
+	 * generation, not the renewable lease deadline.
+	 *
+	 * @return array{contract:string,epoch:int}|null
+	 */
+	public static function capture(): ?array {
+		try {
+			if (!GraphReadReview::enabled()) { return null; }
 			$services = MediaWikiServices::getInstance();
 			if (!GraphRenderCache::enabled() ||
 				$services->getMainConfig()->get(GraphHtmlCache::CONFIG) !== true) {
@@ -45,7 +66,7 @@ final class GraphPreparationWindow {
 			if ($epoch < 1 || $db->trxLevel()) {
 				return null;
 			}
-			return static fn(): bool => GraphReadReview::currentEpochMatches($contract, $epoch, PHP_INT_MAX);
+			return ['contract' => $contract, 'epoch' => $epoch];
 		} catch (\Throwable $error) {
 			return null;
 		}
