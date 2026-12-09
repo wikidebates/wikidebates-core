@@ -42,7 +42,8 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
 		$this->addOption('test-mail', 'With --report-errors --mail-errors: send one explicit delivery-test email.');
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
-		$this->addOption('new-cycle', 'Start a fresh cycle only after the previous one completed.');
+		$this->addOption('new-cycle', 'Start a fresh cycle after completion or explicit retirement.');
+		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
 		$this->addOption('workers', 'Number of parallel scan lanes (1-8; default 4).', false, true);
@@ -84,6 +85,19 @@ class PrepareParallelCaches extends Maintenance {
 		$queue = new CachePreparationQueue($directory, $wiki);
 		$journal = new ParallelBackfillJournal($queue, $wiki);
 
+		if ($this->hasOption('retire-cycle')) {
+			foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
+				'new-cycle', 'worker-lane', 'worker-queue', 'session', 'graph-epoch', 'reviewed-graph'] as $option) {
+				if ($this->hasOption($option)) {
+					$this->fatalError('--retire-cycle is a separate explicit recovery operation.');
+				}
+			}
+			$journal->retire((string)$this->getOption('retire-cycle'));
+			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+				'mode' => 'retire', 'state' => 'retired', 'no_cache_deleted' => true]);
+			return true;
+		}
+
 		if ($this->hasOption('report-errors')) {
 			if ($this->hasOption('status') || $this->hasOption('stop') ||
 				$this->hasOption('execute') || $this->hasOption('worker-lane') ||
@@ -103,7 +117,7 @@ class PrepareParallelCaches extends Maintenance {
 				$frJournal = new ParallelBackfillJournal($frQueue, 'frwikidebates');
 				$incident = ParallelBackfillHealth::missingNextWiki($frJournal->snapshot());
 			}
-			if ($incident === null && $snapshot !== null && $snapshot['state'] === 'complete') {
+			if ($incident === null && $snapshot !== null && !ParallelBackfillJournal::blocksDailyScan($snapshot)) {
 				$incident = (new DailyCacheScanIncident($queue))->incident();
 			}
 			$summary = $failures->summary();
@@ -187,6 +201,9 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$snapshot = $journal->snapshot();
 			if ($snapshot !== null) {
+				if (ParallelBackfillJournal::blocksDailyScan($snapshot)) {
+					$snapshot['retirement_reference'] = ParallelBackfillJournal::retirementReference($snapshot);
+				}
 				$snapshot['metrics']['deferred'] ??= 0;
 				$snapshot['contiguous_after'] =
 					(new ParallelBackfillState($snapshot['lanes']))->contiguousAfter();
@@ -322,7 +339,7 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$existing = $journal->snapshot();
 			$cursor = $queue->dailyCursor();
-			if ($existing !== null && $existing['state'] !== 'complete' &&
+			if (ParallelBackfillJournal::blocksDailyScan($existing) &&
 				$cursor !== $existing['start_after'] &&
 				!(new ParallelBackfillState($existing['lanes']))->finished()) {
 				$this->fatalError('Legacy cursor changed during unfinished parallel run; refusing resume.');
@@ -335,7 +352,7 @@ class PrepareParallelCaches extends Maintenance {
 				return true;
 			}
 			$run = $journal->activate(
-				$existing !== null && $existing['state'] !== 'complete'
+				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $cursor,
 				$highest, $workers, $this->cacheSignature($config, $devices),
 				$this->hasOption('new-cycle'), $reviewed
