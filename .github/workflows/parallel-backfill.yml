@@ -93,6 +93,14 @@ jobs:
           php tests/php/dailyCacheDeferral.php
           php tests/php/dailyCacheScanIncident.php
           sh tests/readingFragments/scanWindowScript.sh
+      - name: Test the actual Farm shared deployment lock per batch
+        run: |
+          FARM="$RUNNER_TEMP/cache-window-farm-lock"
+          git init -q "$FARM"
+          git -C "$FARM" remote add origin https://github.com/wikidebates/wikidebates-mediawiki-farm.git
+          git -C "$FARM" fetch --quiet --depth=1 --filter=blob:none origin f2d66ed20b57eb5f9fbaceb1b5db4d2dbd3e04d4
+          git -C "$FARM" show FETCH_HEAD:maintenance/withFarmDeploymentLock.py > "$FARM/withFarmDeploymentLock.py"
+          WD_CACHE_WINDOW_TEST_REAL_HELPER="$FARM/withFarmDeploymentLock.py" sh tests/readingFragments/scanWindowScript.sh
 
   fullstack-2-workers:
     runs-on: ubuntu-24.04
