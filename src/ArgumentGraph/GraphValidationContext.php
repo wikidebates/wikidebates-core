@@ -28,6 +28,7 @@ final class GraphValidationContext {
 		'CacheEpoch', 'GroupPermissions', 'RevokePermissions', 'GroupInheritsPermissions',
 		'WhitelistRead', 'WhitelistReadRegexp', 'ImplicitGroups', 'ImplicitRights',
 		'NamespaceProtection', 'Autopromote',
+		'WikidebatesReadingReviewedCookieNames',
 	];
 
 	private static function dataOnly( mixed $value, int $depth = 0 ): bool {

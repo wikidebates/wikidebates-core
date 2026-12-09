@@ -77,19 +77,37 @@ class FragmentStore {
 			}
 			if ($variant === null) { return ['generation' => $generation, 'entry' => null]; }
 			$path = $dir . '/' . hash('sha256', $variant) . '.cache';
-			$entry = $this->decode($path);
-			if (!$entry || ($entry['generation'] ?? null) !== $generation ||
-				($entry['identity'] ?? null) !== $identity ||
-				(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
-					($this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
-				!is_string($entry['body'] ?? null) || !is_array($entry['metadata'] ?? null)) {
-				$entry = null;
-			}
-			if (isset($entry['metadata']['_graph_html']) && $entry['expires'] <= time()) {
-				$entry = null;
-			}
+			$entry = $this->validatedEntry($path, $generation, $identity);
 			return ['generation' => $generation, 'entry' => $entry];
 		} finally { if (is_resource($lock)) { fclose($lock); } }
+	}
+
+	/** Existing snapshot only: never create a directory, lock or generation. */
+	public function readExisting(string $page, string $variant, array $identity): ?array {
+		$dir = $this->pageDirectory($page, false);
+		$lock = @fopen($dir . '/page.lock', 'r');
+		if (!$lock) { return null; }
+		try {
+			if (!@flock($lock, LOCK_SH)) { return null; }
+			$generation = @file_get_contents($dir . '/generation');
+			if (!is_string($generation) || !preg_match('/\\A[a-f0-9]{32}\\z/D', $generation)) { return null; }
+			return $this->validatedEntry($dir . '/' . hash('sha256', $variant) . '.cache', $generation, $identity);
+		} finally { fclose($lock); }
+	}
+
+	private function validatedEntry(string $path, string $generation, array $identity): ?array {
+		$entry = $this->decode($path);
+		if (!$entry || ($entry['generation'] ?? null) !== $generation ||
+			($entry['identity'] ?? null) !== $identity ||
+			(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
+				($this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
+			!is_string($entry['body'] ?? null) || !is_array($entry['metadata'] ?? null)) {
+			$entry = null;
+		}
+		if (isset($entry['metadata']['_graph_html']) && $entry['expires'] <= time()) {
+			$entry = null;
+		}
+		return $entry;
 	}
 
 	private function decode(string $path): ?array {

@@ -68,6 +68,9 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $state . '/reading',
+		'WikidebatesReadingReviewedCookieNames' => is_file( $state . '/allow-reading-cookies' )
+			? [ 'cf_clearance', '_ga', '_ga_TEST123' ] : [],
+		'CacheVaryCookies' => is_file( $state . '/vary-reading-cookie' ) ? [ '_ga' ] : [],
 		'MinervaFileCacheEnabled' => true, 'MinervaFileCacheDirectory' => $state . '/html',
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,

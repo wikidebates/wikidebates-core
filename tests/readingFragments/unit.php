@@ -2,8 +2,10 @@
 
 require dirname(__DIR__, 2) . '/src/Reading/FragmentStore.php';
 require dirname(__DIR__, 2) . '/src/Reading/FragmentExtractor.php';
+require dirname(__DIR__, 2) . '/src/Reading/ReadingCookiePolicy.php';
 use MediaWiki\Extension\Wikidebates\Reading\FragmentStore as Store;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
+use MediaWiki\Extension\Wikidebates\Reading\ReadingCookiePolicy;
 
 $assertions = 0;
 function check($value, string $message): void {
@@ -17,7 +19,22 @@ try {
 	$metadata = json_decode(file_get_contents(dirname(__DIR__, 2) . '/extension.json'), true, 512, JSON_THROW_ON_ERROR);
 	check($metadata['config']['WikidebatesReadingCacheTTL']['value'] === 0,
 		'Reading fragments do not expire by default');
+	check($metadata['config'][ReadingCookiePolicy::CONFIG]['value'] === [], 'Cookie replay disabled by default');
+	$approved = ['cf_clearance', '_ga', '_ga_TEST123'];
+	$header = 'cf_clearance=fixture-token; _ga=GA1.1.fixture; _ga_TEST123=fixture';
+	check(ReadingCookiePolicy::allows($header, $approved, []), 'Exact configured external cookie names');
+	check(ReadingCookiePolicy::allows('_ga=fixture', $approved, []), 'A subset of approved names');
+	foreach (['', '0', '_ga=', '_ga=one; _ga=two', '_ga=one; unknown=two', '_ga=one; _ga_OTHER=two',
+		'%5Fga=one', '_ga=one,unknown=two', '_ga="one"', "_ga=one\r\n", '_ga=one;', str_repeat('x', 8193)] as $bad) {
+		check(!ReadingCookiePolicy::allows($bad, $approved, []), 'Unknown, ambiguous or malformed cookie rejected');
+	}
+	foreach ([false, [], ['_ga*'], ['_ga', '_ga'], ['wiki_session'], ['_ga', 1], ['name' => '_ga']] as $bad) {
+		check(!ReadingCookiePolicy::allows('_ga=fixture', $bad, []), 'Invalid or missing explicit policy rejected');
+	}
+	check(!ReadingCookiePolicy::allows($header, $approved, ['cf_clearance']), 'MediaWiki/extension vary cookie veto');
 	$store = new Store($dir, 'wiki-one', 300, 4096);
+	check($store->readExisting('Not created', 'android', []) === null && glob($dir . '/*') === [],
+		'Read-only cache miss creates no directory or generation');
 	$identity = ['revision' => 1, 'touched' => '20261022000000'];
 	$generation = $store->generation('A');
 	$first = $store->read('A', 'android', $identity);
@@ -28,6 +45,8 @@ try {
 	check($store->publish('A', 'android', $identity, $first['generation'], '<html>Résumé</html>', ['revid' => 1], time() + 300), 'Atomic publication succeeds');
 	fclose($fill);
 	check($store->read('A', 'android', $identity)['entry']['body'] === '<html>Résumé</html>', 'Body bytes round-trip exactly');
+	check($store->readExisting('A', 'android', $identity)['body'] === '<html>Résumé</html>', 'Existing snapshot replay');
+	check($store->readExisting('A', 'android', ['revision' => 2]) === null, 'Existing snapshot checks identity');
 	check($store->read('A', 'iphone', $identity)['entry'] === null, 'User agent variants are isolated');
 	check($store->read('A', 'android', ['revision' => 2])['entry'] === null, 'Revision identity invalidates a file');
 	$other = new Store($dir, 'wiki-two', 300, 4096);

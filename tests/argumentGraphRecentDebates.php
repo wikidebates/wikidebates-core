@@ -478,6 +478,7 @@ try {
 		$httpLab->assertHit( $b );
 		$httpLab->assertLocal( $b, true );
 		$httpLab->benchmarkReadingApi( $b );
+		$httpLab->assertReviewedCookieReplay( $b );
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );

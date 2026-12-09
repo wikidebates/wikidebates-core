@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -313,6 +313,60 @@ final class WDGraphHttpLab {
 			$this->readApi( $title, 'vector', 'parser', 'cookie-bypass', [ 'Cookie: wd_test_preference=personal' ] );
 			$this->readApi( $title, 'vector', 'fragment-cache', 'after-cookie-bypass' );
 		} finally {
+			$this->clearReading( $title );
+		}
+	}
+
+	/** Exact fixture payload and generation identities, never production files. */
+	private function readingSnapshot( string $title ): array {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$result = [];
+		foreach ( glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*' ) as $path ) {
+			clearstatcache( true, $path );
+			if ( is_file( $path ) ) {
+				$result[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+			}
+		}
+		return $result;
+	}
+
+	/** Test actual API replay with inert synthetic cookie names, not a proxy challenge. */
+	public function assertReviewedCookieReplay( string $title ): void {
+		$cookie = [ 'Cookie: cf_clearance=fixture; _ga=fixture; _ga_TEST123=fixture' ];
+		$this->clearReading( $title );
+		try {
+			$cold = $this->readingSnapshot( $title );
+			$this->readApi( $title, 'vector', 'parser', 'cookie-disabled-cold', $cookie );
+			same( $cold, $this->readingSnapshot( $title ), 'Default cookie miss does not write' );
+			$this->setFlag( 'allow-reading-cookies', true );
+			$this->readApi( $title, 'vector', 'parser', 'cookie-enabled-cold', $cookie );
+			same( $cold, $this->readingSnapshot( $title ), 'Opt-in cookie miss cannot initialize or publish' );
+			$normal = $this->readApi( $title, 'vector', 'parser', 'cookie-fixture-producer' );
+			$warm = $this->readingSnapshot( $title );
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$hit = $this->readApi( $title, $skin, 'fragment-cache', 'cookie-replay', $cookie );
+				same( $normal['html'], $hit['html'], 'Cookie replay preserves canonical public fragment' );
+				$hit = $this->readApi( $title, $skin, 'fragment-cache', 'cookie-replay-different-value',
+					[ 'Cookie: _ga=different-fixture' ] );
+				same( $normal['html'], $hit['html'], 'Cookie value does not select or change shared bytes' );
+				foreach ( [
+					'unknown' => [ 'Cookie: _ga=fixture; unknown=fixture' ],
+					'duplicate' => [ 'Cookie: _ga=fixture; _ga=another' ],
+					'unapproved-suffix' => [ 'Cookie: _ga_OTHER=fixture' ],
+					'no-cache' => [ ...$cookie, 'Cache-Control: no-cache' ],
+				] as $label => $headers ) {
+					$this->readApi( $title, $skin, 'parser', 'cookie-veto-' . $label, $headers );
+				}
+			}
+			$this->setFlag( 'vary-reading-cookie', true );
+			$this->readApi( $title, 'vector', 'parser', 'cookie-vary-veto', $cookie );
+			$this->setFlag( 'vary-reading-cookie', false );
+			$this->setFlag( 'allow-reading-cookies', false );
+			$this->readApi( $title, 'vector', 'parser', 'cookie-disabled-warm', $cookie );
+			same( $warm, $this->readingSnapshot( $title ), 'All cookie-bearing paths preserve existing files' );
+		} finally {
+			$this->setFlag( 'allow-reading-cookies', false );
+			$this->setFlag( 'vary-reading-cookie', false );
 			$this->clearReading( $title );
 		}
 	}
