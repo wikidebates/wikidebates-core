@@ -224,3 +224,55 @@ Vector, Minerva et Lecture. Ils ne remplacent PAS une mesure A/B du debit,
 du temps de reponse et de la saturation PHP-FPM/MariaDB sur le serveur 12
 coeurs. La borne optimale de travailleurs doit etre etablie lors de ces
 mesures sans perturber les sites publics.
+
+
+## Candidat expérimental avec graphe SQL certifié
+
+La préparation parallèle avec lecteur SQL nécessite maintenant l'option
+explicite `--reviewed-graph`. Ce mode reste **à valider en laboratoire
+FR/EN et en production sur un périmètre borné**. Ne pas l'ajouter aux crons
+ni l'utiliser sur la production tant que la procédure de reprise et les
+mesures de santé ne sont pas validées.
+
+Le superviseur réserve le contrat et la génération propre actuels, sans
+lier le travail à l'ancienne date d'expiration du bail. Chaque travailleur
+ouvre cette même fenêtre avant les phases de chaque page ; le coordinateur
+conserve les contrôles de génération, de révision, de visibilité et de preuve
+propres aux caches. Un renouvellement du même bail reste compatible.
+Une transition, un contrat différent ou une fenêtre indisponible demande
+l'arrêt de toute la session. Une page reportée pour le graphe ne consomme
+pas de retry, ne crée pas d'erreur locale et n'avance pas sa plage.
+
+Les permis démarrent à zéro avant le premier contrôle de santé. Le mode
+expérimental exige 2 ou 3 permis maximum, un seuil de charge de 4 au plus,
+2048 Mio de RAM disponible au minimum, un contrôle HTTP de 2500 ms au plus
+et un contrôle SQL de 500 ms au plus. Un permis est réservé au consommateur
+des modifications directes. Avec trois permis sains, deux plages historiques
+peuvent donc travailler en plus du consommateur de la file. Le contrôleur
+ne redémarre pas après une pause dure lorsque la charge reste au-dessus du
+seuil. Ces seuils sont des bornes prudentes de test, pas une preuve de
+capacité du serveur.
+
+Après collecte effective de tous les enfants, un arrêt incomplet devient
+`paused`, avec `pause_reason: graph-deferred` ou `stop-requested`.
+Il conserve toutes les plages, ne marque pas le cycle terminé et ne
+déclenche pas de fausse alerte de superviseur abandonné. Une disparition
+du superviseur avant collecte reste détectée comme incident. Un ancien
+jeton ne peut ni modifier le checkpoint ni interrompre une nouvelle session.
+
+Une reprise explicite ouvre une nouvelle génération propre, mais exige
+les mêmes plages, paramètres d'identité des caches, contrat, certification
+HTML, environnement de rendu et variantes mobiles. Si ces derniers ont
+changé, la reprise est refusée : définir une procédure de retrait contrôlé
+du journal incomplet avant d'autoriser ce mode en production. La file
+directe reste disponible en `--queue-only` lorsqu'aucun superviseur ne
+détient le verrou. Ne pas transformer manuellement un journal inachevé en
+cycle terminé. Un balayage terminé indique un parcours, pas une garantie
+de couverture admissible de toutes les pages après des éditions ultérieures.
+
+Validation restante : essais multi-processus réels avec graphe MariaDB,
+mutation pendant un rendu, rotation de génération et reprise, arrêt à
+la limite de temps, collision avec un worker ordinaire, mesure de charge
+et de latence HTTP sur un environnement jetable avant tout pilote réel.
+Aucune activation, modification de TTL ou installation de cron n'est
+incluse dans ce candidat.
