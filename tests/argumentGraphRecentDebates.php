@@ -20,7 +20,8 @@ if ( $httpEnabled && !$reuse ) {
 // Keep the targeted mutation sequence isolated from the existing full
 // regression fixture. Farm HTTP CI automatically executes both, with
 // separate disposable databases and no changes to production commands.
-if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' ) {
+if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
+	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
