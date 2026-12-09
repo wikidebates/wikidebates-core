@@ -3,6 +3,8 @@
 require_once __DIR__ . '/../../src/Reading/CachePreparationQueue.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillRegimePolicy.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillRegimeObservations.php';
+require_once __DIR__ . '/../../src/Reading/ParallelBackfillJournal.php';
+require_once __DIR__ . '/../../src/Reading/ParallelBackfillReconstructionPolicy.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimeObservations;
@@ -32,7 +34,8 @@ try {
 	$fail = false;
 	$change = false;
 	$pressure = false;
-	$collect = static function (array $ctx) use (&$now, &$collections, &$fail, &$change, &$context): ?array {
+	$warm = false;
+	$collect = static function (array $ctx) use (&$now, &$collections, &$fail, &$change, &$context, &$warm): ?array {
 		$collections++;
 		if ($fail) { return null; }
 		if ($change) { $context['graph_epoch']++; }
@@ -41,8 +44,9 @@ try {
 			'seed' => 'sample-' . $collections, 'started_at' => $now, 'finished_at' => $now,
 			'queues' => ['frwikidebates' => 10, 'enwikidebates' => 20],
 			'groups' => ['arguments' => ['population' => 10000, 'selected' => 200, 'checked' => 200,
-				'excluded_or_changed' => 0, 'variants' => array_fill_keys($variants, ['missing' => 200]),
-				'joint' => ['all-admitted' => 0, 'some-admitted' => 0, 'none-admitted' => 200, 'uncertain' => 0]],
+				'excluded_or_changed' => 0, 'variants' => array_fill_keys($variants, $warm ? ['admitted' => 200] : ['missing' => 200]),
+				'joint' => ['all-admitted' => $warm ? 200 : 0, 'some-admitted' => 0,
+					'none-admitted' => $warm ? 0 : 200, 'uncertain' => 0]],
 				'other' => ['population' => 0, 'selected' => 0, 'checked' => 0, 'excluded_or_changed' => 0,
 					'variants' => [], 'joint' => ['all-admitted' => 0, 'some-admitted' => 0,
 						'none-admitted' => 0, 'uncertain' => 0]]]];
@@ -111,6 +115,64 @@ try {
 	$check($queue->dailyCursor() === 42 && !is_file($dir . '/checkpoint.json'), 'Cursor and work journal untouched');
 	$peer = new CachePreparationQueue($root, 'enwikidebates');
 	$check($peer->parallelDirectory() !== $dir, 'FR/EN observations isolated');
+	$cacheSignature = str_repeat('c', 64);
+	$checkpoint = ['wiki' => 'frwikidebates', 'state' => 'complete', 'cache_signature' => $cacheSignature,
+		'last_reconstruction' => ['cycle' => str_repeat('d', 64), 'cache_signature' => $cacheSignature,
+			'completed_at' => $now]];
+	$health = ['cpu_capacity' => 12, 'load_1m' => 1.0, 'available_mb' => 50000, 'database_ms' => 5];
+	$scheduleRun = static function () use ($queue, &$context, &$now, $collect, &$checkpoint, $cacheSignature, $health): array {
+		return (new ParallelBackfillRegimeObservations($queue, 'frwikidebates'))->refresh(
+			static function () use (&$context) { return $context; }, $collect,
+			static fn(): array => $health, static function () use (&$now) { return $now; },
+			static function () use (&$checkpoint, $cacheSignature): array {
+				return ['checkpoint' => $checkpoint, 'cache_signature' => $cacheSignature];
+			});
+	};
+	$now += 60;
+	$scheduleRun();
+	$now += 60;
+	$r = $scheduleRun();
+	$check($r['regime'] === 'massive' && $r['schedule']['action'] === 'maintenance' &&
+		$r['schedule']['reason'] === 'already-reconstructed-without-new-loss', 'Completed cycle prevents repeated schedule');
+	$warm = true;
+	$now += 60;
+	$scheduleRun();
+	$now += 60;
+	$r = $scheduleRun();
+	$saved = json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
+	$check($r['reason'] === 'coverage-restored' && $saved['recovery']['at'] === $now &&
+		$saved['recovery']['cycle'] === $checkpoint['last_reconstruction']['cycle'],
+		'Recovery proof survives an independent cron invocation');
+	$warm = false;
+	$context['graph_epoch']++;
+	$now += 60;
+	$scheduleRun();
+	$now += 60;
+	$r = $scheduleRun();
+	$check($r['schedule']['action'] === 'start' && $r['execution_authorized'] === false,
+		'Later fresh loss after recovered coverage suggests a new cycle');
+	$readPlan = static fn(array $cp, int $time): array =>
+		(new ParallelBackfillRegimeObservations($queue, 'frwikidebates'))->schedule(
+			$cp, $cacheSignature, $context, $health, $time);
+	$before = file_get_contents($path);
+	$check($readPlan($checkpoint, $now)['action'] === 'start' && file_get_contents($path) === $before,
+		'Execution-side recheck reads evidence but never writes advice');
+	$check($readPlan($checkpoint, $now + 301)['action'] !== 'start', 'Freshness is rechecked at admission');
+	$checkpoint['last_reconstruction']['cycle'] = str_repeat('e', 64);
+	$checkpoint['last_reconstruction']['completed_at'] = $now;
+	$check($readPlan($checkpoint, $now)['action'] !== 'start', 'Another completed cycle invalidates previous advice');
+	$now += 60;
+	$scheduleRun();
+	$saved = json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
+	$check($saved['recovery'] === null && $queue->dailyCursor() === 42 &&
+		!is_file($dir . '/checkpoint.json'), 'Recovery state is separate from the work journal');
+	$legacy = $saved;
+	$legacy['schema'] = 1;
+	unset($legacy['recovery']);
+	file_put_contents($path, json_encode($legacy, JSON_THROW_ON_ERROR));
+	$scheduleRun();
+	$saved = json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
+	$check($saved['schema'] === 2 && $saved['recovery'] === null, 'Version one evidence migrates without inventing recovery');
 	unlink($path);
 	symlink($root . '/target', $path);
 	$thrown = false;

@@ -13,6 +13,7 @@ use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillTrialMeasurements;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimeObservations;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillReconstructionPolicy;
 use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
@@ -281,7 +282,7 @@ class PrepareParallelCaches extends Maintenance {
 			if ($this->hasOption('worker-lane') || $this->hasOption('worker-queue')) {
 				$this->fatalError('--stop cannot be used by a worker.');
 			}
-			$journal->stop();
+			$journal->requestManualStop();
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 				'mode' => 'stop-requested']);
 			return true;
@@ -1240,7 +1241,7 @@ class PrepareParallelCaches extends Maintenance {
 		ReviewedCacheCoverage::verifyRelease();
 		$hashes = [];
 		foreach ([ReviewedCacheCoverage::class, ParallelBackfillRegimePolicy::class,
-			ParallelBackfillRegimeObservations::class] as $class) {
+			ParallelBackfillRegimeObservations::class, ParallelBackfillReconstructionPolicy::class] as $class) {
 			$file = (new \ReflectionClass($class))->getFileName();
 			$hash = is_string($file) ? @hash_file('sha256', $file) : false;
 			if (!is_string($hash)) { throw new \RuntimeException('Unusable regime observation release'); }
@@ -1281,7 +1282,9 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$directory = $config->get('WikidebatesCachePreparationDirectory');
 			if (!is_string($directory)) { throw new \RuntimeException('Private preparation directory required'); }
-			$store = new ParallelBackfillRegimeObservations(new CachePreparationQueue($directory, $wiki), $wiki);
+			$queue = new CachePreparationQueue($directory, $wiki);
+			$store = new ParallelBackfillRegimeObservations($queue, $wiki);
+			$journal = new ParallelBackfillJournal($queue, $wiki);
 			$context = fn(): ?array => $this->regimeContext($config, $wiki, GraphPreparationWindow::capture());
 			$result = $store->refresh($context,
 				function (array $current) use ($config, $context): ?array {
@@ -1290,11 +1293,14 @@ class PrepareParallelCaches extends Maintenance {
 						return null;
 					}
 					return $this->collectRegimeObservation($config, $current, $fence)['observation'];
-				}, fn(?array $current): array => $this->regimeHealth($current), static fn(): int => time());
+				}, fn(?array $current): array => $this->regimeHealth($current), static fn(): int => time(),
+				fn(): array => ['checkpoint' => $journal->snapshot(),
+					'cache_signature' => $this->cacheSignature($config, ['android', 'iphone'])]);
 			$this->report($report + $result);
 		} catch (\Throwable $error) {
 			$this->report($report + ['regime' => 'maintenance', 'reason' => 'observation-state-unavailable',
-				'collection' => 'unavailable', 'retained' => 0]);
+				'collection' => 'unavailable', 'retained' => 0,
+				'schedule' => ['action' => 'wait', 'reason' => 'observation-state-unavailable']]);
 		}
 		return true;
 	}

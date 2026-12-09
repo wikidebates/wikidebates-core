@@ -59,8 +59,8 @@ final class ParallelBackfillRegimeObservations {
 	}
 
 	private function emptyState(): array {
-		return ['schema' => 1, 'wiki' => $this->wiki, 'regime' => 'maintenance',
-			'last_attempt' => 0, 'observations' => []];
+		return ['schema' => 2, 'wiki' => $this->wiki, 'regime' => 'maintenance',
+			'last_attempt' => 0, 'observations' => [], 'recovery' => null];
 	}
 
 	private function read(): array {
@@ -75,13 +75,21 @@ final class ParallelBackfillRegimeObservations {
 		$raw = @file_get_contents($path, false, null, 0, self::MAX_BYTES + 1);
 		if (!is_string($raw)) { throw new \RuntimeException('Cannot read regime observation state'); }
 		$state = json_decode($raw, true, 16);
-		if (!is_array($state) || count($state) !== 5 || ($state['schema'] ?? null) !== 1 ||
+		if (!is_array($state) ||
+			!in_array($state['schema'] ?? null, [1, 2], true) ||
+			count($state) !== ($state['schema'] === 1 ? 5 : 6) ||
+			($state['schema'] === 2 && (!array_key_exists('recovery', $state) ||
+				($state['recovery'] !== null && !ParallelBackfillReconstructionPolicy::validRecovery($state['recovery'])))) ||
 			($state['wiki'] ?? null) !== $this->wiki ||
 			!in_array($state['regime'] ?? null, ['maintenance', 'massive'], true) ||
 			!is_int($state['last_attempt'] ?? null) || $state['last_attempt'] < 0 ||
 			!is_array($state['observations'] ?? null) || !array_is_list($state['observations']) ||
 			count($state['observations']) > 2) {
 			return $this->emptyState();
+		}
+		if ($state['schema'] === 1) {
+			$state['schema'] = 2;
+			$state['recovery'] = null;
 		}
 		return $state;
 	}
@@ -107,15 +115,43 @@ final class ParallelBackfillRegimeObservations {
 	}
 
 	/**
+	 * Re-evaluate persisted local evidence, without collecting/rendering or
+	 * publishing advice. The caller holds the supervisor and wiki guards,
+	 * supplies the actual checkpoint, and rechecks the context afterward.
+	 */
+	public function schedule(?array $checkpoint, string $cacheSignature, ?array $context,
+		array $health, int $now): array {
+		$lock = $this->tryLock();
+		if ($lock === false) { return ['action' => 'wait', 'reason' => 'observation-lock-busy']; }
+		try {
+			$state = $this->read();
+			$rows = $state['observations'];
+			foreach ($rows as $row) {
+				if (!is_array($row) || !ParallelBackfillRegimePolicy::acceptsObservation($row, $context, $now) ||
+					$row['finished_at'] > $state['last_attempt'] || $state['last_attempt'] > $now) {
+					$rows = [];
+					break;
+				}
+			}
+			return ParallelBackfillReconstructionPolicy::plan($checkpoint, $cacheSignature, $context,
+				$rows, $health, $now, $state['recovery']);
+		} finally {
+			fclose($lock);
+		}
+	}
+
+	/**
 	 * At most one collection per minute, across processes. Collect only
 	 * through the trusted local callback, never from stdin or a report.
 	 * A failed attempt breaks the evidence chain. A new context invalidates
 	 * earlier observations and hysteresis; current health is always checked.
 	 */
-	public function refresh(callable $context, callable $collect, callable $health, callable $clock): array {
+	public function refresh(callable $context, callable $collect, callable $health, callable $clock,
+		?callable $scheduleContext = null): array {
 		$lock = $this->tryLock();
 		if ($lock === false) {
-			return self::fallback('observation-lock-busy') + ['collection' => 'busy', 'retained' => 0];
+			return self::fallback('observation-lock-busy') + ['collection' => 'busy', 'retained' => 0,
+				'schedule' => ['action' => 'wait', 'reason' => 'observation-lock-busy']];
 		}
 		try {
 			$state = $this->read();
@@ -170,8 +206,26 @@ final class ParallelBackfillRegimeObservations {
 			}
 			$state['regime'] = $decision['regime'];
 			$state['observations'] = $rows;
+			$schedule = ['action' => 'wait', 'reason' => 'schedule-context-unavailable'];
+			if ($scheduleContext !== null) {
+				try {
+					$inputs = $scheduleContext();
+					if (is_array($inputs) && is_string($inputs['cache_signature'] ?? null) &&
+						array_key_exists('checkpoint', $inputs)) {
+						$state['recovery'] = ParallelBackfillReconstructionPolicy::recovery(
+							$state['recovery'], $inputs['checkpoint'], $inputs['cache_signature'],
+							$current, $rows, $resources, $now);
+						$schedule = ParallelBackfillReconstructionPolicy::plan(
+							$inputs['checkpoint'], $inputs['cache_signature'], $current,
+							$rows, $resources, $now, $state['recovery']);
+					}
+				} catch (\Throwable $error) {
+					$schedule = ['action' => 'wait', 'reason' => 'schedule-context-unavailable'];
+				}
+			}
 			$this->write($state);
-			return $decision + ['collection' => $collection, 'retained' => count($rows)];
+			return $decision + ['collection' => $collection, 'retained' => count($rows),
+				'schedule' => $schedule];
 		} finally {
 			fclose($lock);
 		}

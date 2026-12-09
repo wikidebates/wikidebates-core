@@ -39,7 +39,9 @@ $history = ['cycle' => str_repeat('c', 64), 'cache_signature' => $signature, 'co
 $checkpoint['last_reconstruction'] = $history;
 $check($plan($checkpoint, $sample(false))['reason'] === 'already-reconstructed-without-new-loss',
 	'Persistent missing files after completed reconstruction cannot loop');
-$check($plan($checkpoint, $sample(false, 19500))['reason'] === 'fresh-post-reconstruction-observations-required',
+$overlap = $sample(false, 19600);
+$overlap[1]['started_at'] = $overlap[1]['finished_at'] = 19720;
+$check($plan($checkpoint, $overlap)['reason'] === 'fresh-post-reconstruction-observations-required',
 	'Observations older than completed reconstruction cannot start a second cycle');
 $recovery = Scheduler::recovery(null, $checkpoint, $signature, $context, $sample(true), $health, $now);
 $check(Scheduler::validRecovery($recovery) && $recovery['at'] === 19760 && $recovery['cycle'] === $history['cycle'],

@@ -649,3 +649,13 @@ ne peut adopter un cycle manuel, en échec, retiré, incompatible ou
 explicitement arrêté par l'opérateur. Un battement de coeur récent interdit
 la reprise automatique. Ce code exprime un conseil ; les verrous et les
 autres conditions de lancement restent obligatoires.
+
+
+La preuve de rétablissement est conservée dans le fichier privé des
+observations (schéma 2, migration du schéma 1 sans preuve inventée).
+Le diagnostic `--regime-refresh` publie également `schedule.action`
+(start, resume, maintenance, wait), toujours avec
+`execution_authorized=false`. L'admission peut relire ces mesures
+localement en recalculant la décision, sans accepter de preuve fournie
+sur stdin ni écrire le journal des travaux. Le diagnostic ne déclenche
+aucune exécution.
