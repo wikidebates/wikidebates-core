@@ -53,7 +53,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
 		$this->addOption('new-cycle', 'Start a fresh cycle after completion, trial end or explicit retirement.');
 		$this->addOption('trial', 'Reviewed bounded measurement; after a clean stop retain evidence without advancing the daily cursor.');
-		$this->addOption('full-sweep', 'With --trial: scan from page ID zero without rewinding the ordinary cursor.');
+		$this->addOption('full-sweep', 'Scan from zero; explicit reviewed trial or bounded maintenance reconstruction.');
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
@@ -104,11 +104,16 @@ class PrepareParallelCaches extends Maintenance {
 		$journal = new ParallelBackfillJournal($queue, $wiki);
 		$trial = $this->hasOption('trial');
 		$fullSweep = $this->hasOption('full-sweep');
-		if ($fullSweep && !$trial) {
-			$this->fatalError('--full-sweep requires an explicit reviewed trial.');
-		}
+		$reconstruction = $fullSweep && !$trial;
 		$explicitRegime = $this->hasOption('regime');
 		$regime = (string)$this->getOption('regime', 'maintenance');
+		// Durable reconstruction is a separate, explicitly requested pilot.
+		// High-permit massive execution still requires the bounded trial
+		// until production benchmarks and dispatcher integration are reviewed.
+		if ($reconstruction && (!$explicitRegime || $regime !== 'maintenance' ||
+			!$this->hasOption('max-load') || !$this->hasOption('max-seconds'))) {
+			$this->fatalError('Full reconstruction requires explicit bounded reviewed maintenance limits.');
+		}
 		if ($explicitRegime || $this->hasOption('active-workers')) {
 			if (!$explicitRegime || !$this->hasOption('active-workers') || !$this->hasOption('workers') ||
 				!$this->hasOption('execute') || !$this->hasOption('reviewed-graph') ||
@@ -295,8 +300,8 @@ class PrepareParallelCaches extends Maintenance {
 		}
 		$minervaDelay = $this->number('minerva-delay-ms', 250, 250, 60000);
 		$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
-		if ($regime === 'massive' && $gate === null) {
-			$this->fatalError('Massive preparation requires the reviewed common FR/EN farm gate.');
+		if (($regime === 'massive' || $reconstruction) && $gate === null) {
+			$this->fatalError('Massive preparation or full reconstruction requires the reviewed common FR/EN farm gate.');
 		}
 		$session = (string)$this->getOption('session', '');
 		if ($this->hasOption('worker-lane') || $this->hasOption('worker-queue')) {
@@ -340,8 +345,8 @@ class PrepareParallelCaches extends Maintenance {
 		$healthMs = $this->number('max-health-ms', 2500, 200, 20000);
 		$dbMsLimit = $this->number('max-db-ms', 500, 50, 5000);
 		$maxSeconds = $this->number('max-seconds', 28800, 600, 86400);
-		if ($trial && $maxSeconds > 1800) {
-			$this->fatalError('Trial requires an explicit 600-1800 second budget.');
+		if (($trial || $reconstruction) && $maxSeconds > 1800) {
+			$this->fatalError('Trial or full reconstruction requires an explicit 600-1800 second budget.');
 		}
 		// Lane geometry is durable; the active ceiling is an execution parameter.
 		// Neither regime may weaken the reviewed graph or health protections.
@@ -418,8 +423,10 @@ class PrepareParallelCaches extends Maintenance {
 			$existing = $journal->snapshot();
 			$cursor = $queue->dailyCursor();
 			if (ParallelBackfillJournal::blocksDailyScan($existing)) {
-				$expectedCursor = $existing['trial_cursor_before'] ?? $existing['start_after'];
-				if ($cursor !== $expectedCursor && (($existing['trial'] ?? false) ||
+				$expectedCursor = $existing['reconstruction_cursor_before'] ??
+					$existing['trial_cursor_before'] ?? $existing['start_after'];
+				if ($cursor !== $expectedCursor && (isset($existing['reconstruction_cursor_before']) ||
+					($existing['trial'] ?? false) ||
 					!(new ParallelBackfillState($existing['lanes']))->finished())) {
 					$this->fatalError('Legacy cursor changed during unfinished parallel run; refusing resume.');
 				}
@@ -436,7 +443,8 @@ class PrepareParallelCaches extends Maintenance {
 				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $scanStart,
 				$highest, $workers, $this->cacheSignature($config, $devices),
-				$this->hasOption('new-cycle'), $reviewed, $trial, $fullSweep ? $cursor : null
+				$this->hasOption('new-cycle'), $reviewed, $trial, ($fullSweep && $trial) ? $cursor : null,
+				$reconstruction ? $cursor : null
 			);
 			if ($gate !== null) {
 				$gate->publishSupervisor($lease, $run['run_id']);
@@ -662,7 +670,13 @@ class PrepareParallelCaches extends Maintenance {
 				$snapshot = $journal->snapshot();
 			} elseif (!$failure && $state->finished() && $snapshot['state'] === 'running') {
 				// No unfinished page can be hidden behind an optimistic cursor.
-				$queue->saveDailyCursor(0);
+				// The independent full-range cycle never publishes its frontier
+				// to the ordinary scan, even when it finishes.
+				if (isset($snapshot['reconstruction_cursor_before'])) {
+					if (!$snapshot['stop_requested']) { $journal->stop(); }
+				} else {
+					$queue->saveDailyCursor(0);
+				}
 				$journal->markComplete($runId);
 				$snapshot = $journal->snapshot();
 			} elseif ($fence !== null && !$failure && $snapshot['state'] === 'running' &&
@@ -683,6 +697,7 @@ class PrepareParallelCaches extends Maintenance {
 				'trial' => $snapshot['trial'] ?? false,
 				'start_after' => $snapshot['start_after'],
 				'trial_cursor_before' => $snapshot['trial_cursor_before'] ?? null,
+				'reconstruction_cursor_before' => $snapshot['reconstruction_cursor_before'] ?? null,
 				'trial_end_reason' => $snapshot['trial_end_reason'] ?? null,
 				'duration_seconds' => round(microtime(true) - $started, 3)]);
 			return !$failure && (in_array($snapshot['state'], ['complete', 'trial-ended'], true) ||

@@ -558,3 +558,26 @@ partagé par commande. Le résultat est réduit à des champs autorisés ; une
 observation indisponible ne bloque pas l'entretien ordinaire. Le conseil
 n'est jamais utilisé pour lancer un superviseur parallèle par ce script.
 Le défaut reste 0 ; aucune modification de crontab n'est prévue ici.
+
+
+#### Reconstruction intégrale reprenable (pilote explicite)
+
+`--full-sweep` sans `--trial` est désormais un cycle de reconstruction
+distinct et reprenable, initialement limité au régime explicite maintenance
+(2–3 préparations, maximum 1800 secondes par session et plafond de charge
+explicite). Le verrou commun FR/EN est obligatoire. Une nouvelle
+reconstruction requiert un checkpoint historique précédent et
+`--new-cycle` ; une reprise ne doit pas comporter `--new-cycle`.
+La géométrie des plages, le seuil supérieur des IDs, la signature et
+`reconstruction_cursor_before` doivent correspondre. Le curseur ordinaire
+reste inchangé même après épuisement de la reconstruction. Les traitements
+directs continuent avec les protections existantes. Ce n'est pas un essai
+collecté : un arrêt laisse un checkpoint reprenable, jamais un succès
+intégral. Une modification de signature refuse la reprise et exige la
+procédure de retrait explicite existante ; aucune adoption de l'ancien
+frontier n'est permise. Les nouveaux IDs restent à la charge de la file
+directe et des cycles ultérieurs.
+
+Ce pilote ne doit pas être activé tant que le dispatcher et les validations
+coordonnées ne sont pas compatibles. Le régime massif à plus de trois
+permis reste réservé aux essais, en attendant les benchmarks de production.

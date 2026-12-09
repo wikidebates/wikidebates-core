@@ -415,6 +415,61 @@ try {
 	parallelAssert(ParallelBackfillJournal::blocksDailyScan($trialJournal->snapshot()),
 		'Failed trial must not clear the safety gate');
 
+	// Durable reconstruction is not a collected trial. A clean stop
+	// preserves the ranges and the independently held ordinary cursor.
+	$rebuildQueue = new CachePreparationQueue($root, 'rebuildwikidebates');
+	$rebuildJournal = new ParallelBackfillJournal($rebuildQueue, 'rebuildwikidebates');
+	$rebuildQueue->saveDailyCursor(103);
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, false, true, false, null, 103));
+	$prior = $rebuildJournal->activate(103, 110, 3, $signature);
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($prior['run_id'], $lane); }
+	$rebuildJournal->markComplete($prior['run_id']);
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, true, true, 103, 103));
+	mustReject(fn() => $rebuildJournal->activate(1, 110, 3, $signature, true, true, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, false, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, true, false, null, 104));
+	$rebuild = $rebuildJournal->activate(0, 110, 3, $signature, true, true, false, null, 103);
+	$token = $rebuild['run_id'];
+	parallelAssert($rebuild['reconstruction_cursor_before'] === 103 && $rebuild['start_after'] === 0 &&
+		!isset($rebuild['trial']) && $rebuildQueue->dailyCursor() === 103,
+		'Durable full sweep starts independently of the ordinary scan');
+	$rebuildJournal->completed($token, 0, 1, 'complete', ['vector' => 'CREATED']);
+	$rebuildQueue->enqueue(103, 303);
+	$pending = $rebuildQueue->current(103);
+	$rebuildJournal->stopForGraph($token);
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->markPaused($token));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal->markPaused($token);
+	$paused = $rebuildJournal->snapshot();
+	parallelAssert($paused['state'] === 'paused' && ParallelBackfillJournal::blocksDailyScan($paused) &&
+		$paused['lanes'][0]['after'] === 1 && $paused['metrics']['completed'] === 1,
+		'Graph pause retains reconstruction progress and blocks only ordinary historical scan locally');
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, true, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 4, $signature, false, true, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, str_repeat('b', 64), false, true, false, null, 103));
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 104));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal = new ParallelBackfillJournal($rebuildQueue, 'rebuildwikidebates');
+	$resumed = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	parallelAssert($resumed['lanes'] === $paused['lanes'] && $resumed['metrics'] === $paused['metrics'] &&
+		$resumed['high_watermark'] === 110 && $resumed['run_id'] !== $token,
+		'New bounded session keeps old range geometry, counters and high watermark');
+	mustReject(fn() => $rebuildJournal->completed($token, 0, 2, 'complete', []));
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($resumed['run_id'], $lane); }
+	mustReject(fn() => $rebuildJournal->markComplete($resumed['run_id']));
+	$rebuildJournal->stop();
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->markComplete($resumed['run_id']));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal->markComplete($resumed['run_id']);
+	$done = $rebuildJournal->snapshot();
+	parallelAssert($done['state'] === 'complete' && !ParallelBackfillJournal::blocksDailyScan($done) &&
+		$rebuildQueue->dailyCursor() === 103 && $rebuildQueue->current(103) === $pending,
+		'Exhausted full reconstruction preserves ordinary cursor and pending direct edits');
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());
