@@ -48,6 +48,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
 		$this->addOption('new-cycle', 'Start a fresh cycle after completion, trial end or explicit retirement.');
 		$this->addOption('trial', 'Reviewed bounded measurement; after a clean stop retain evidence without advancing the daily cursor.');
+		$this->addOption('full-sweep', 'With --trial: scan from page ID zero without rewinding the ordinary cursor.');
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
@@ -96,6 +97,10 @@ class PrepareParallelCaches extends Maintenance {
 		$queue = new CachePreparationQueue($directory, $wiki);
 		$journal = new ParallelBackfillJournal($queue, $wiki);
 		$trial = $this->hasOption('trial');
+		$fullSweep = $this->hasOption('full-sweep');
+		if ($fullSweep && !$trial) {
+			$this->fatalError('--full-sweep requires an explicit reviewed trial.');
+		}
 		$explicitRegime = $this->hasOption('regime');
 		$regime = (string)$this->getOption('regime', 'maintenance');
 		if ($explicitRegime || $this->hasOption('active-workers')) {
@@ -406,23 +411,26 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$existing = $journal->snapshot();
 			$cursor = $queue->dailyCursor();
-			if (ParallelBackfillJournal::blocksDailyScan($existing) &&
-				$cursor !== $existing['start_after'] &&
-				!(new ParallelBackfillState($existing['lanes']))->finished()) {
-				$this->fatalError('Legacy cursor changed during unfinished parallel run; refusing resume.');
+			if (ParallelBackfillJournal::blocksDailyScan($existing)) {
+				$expectedCursor = $existing['trial_cursor_before'] ?? $existing['start_after'];
+				if ($cursor !== $expectedCursor && (($existing['trial'] ?? false) ||
+					!(new ParallelBackfillState($existing['lanes']))->finished())) {
+					$this->fatalError('Legacy cursor changed during unfinished parallel run; refusing resume.');
+				}
 			}
 			$db = $services->getConnectionProvider()->getPrimaryDatabase();
 			$highest = (int)$db->selectField('page', 'MAX(page_id)', [], __METHOD__);
-			if ($existing === null && $highest <= $cursor) {
+			$scanStart = $fullSweep ? 0 : $cursor;
+			if ($existing === null && $highest <= $scanStart) {
 				$this->report(['type' => 'wikidebates-parallel-backfill',
 					'wiki' => $wiki, 'mode' => 'execute', 'state' => 'nothing-to-scan']);
 				return true;
 			}
 			$run = $journal->activate(
 				ParallelBackfillJournal::blocksDailyScan($existing)
-					? $existing['start_after'] : $cursor,
+					? $existing['start_after'] : $scanStart,
 				$highest, $workers, $this->cacheSignature($config, $devices),
-				$this->hasOption('new-cycle'), $reviewed, $trial
+				$this->hasOption('new-cycle'), $reviewed, $trial, $fullSweep ? $cursor : null
 			);
 			if ($gate !== null) {
 				$gate->publishSupervisor($lease, $run['run_id']);
@@ -655,6 +663,8 @@ class PrepareParallelCaches extends Maintenance {
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
 				'pause_reason' => $snapshot['pause_reason'] ?? null,
 				'trial' => $snapshot['trial'] ?? false,
+				'start_after' => $snapshot['start_after'],
+				'trial_cursor_before' => $snapshot['trial_cursor_before'] ?? null,
 				'trial_end_reason' => $snapshot['trial_end_reason'] ?? null,
 				'duration_seconds' => round(microtime(true) - $started, 3)]);
 			return !$failure && (in_array($snapshot['state'], ['complete', 'trial-ended'], true) ||
@@ -1094,7 +1104,7 @@ class PrepareParallelCaches extends Maintenance {
 
 	private function previewRegime($config, string $wiki): bool {
 		foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
-			'retire-cycle', 'trial', 'new-cycle', 'regime', 'active-workers', 'workers',
+			'retire-cycle', 'trial', 'full-sweep', 'new-cycle', 'regime', 'active-workers', 'workers',
 			'worker-lane', 'worker-queue', 'session', 'graph-epoch', 'minerva-devices',
 			'minerva-delay-ms', 'max-load', 'reserve-mb', 'max-health-ms', 'max-db-ms',
 			'health-title', 'fpm-status-url', 'max-seconds'] as $option) {

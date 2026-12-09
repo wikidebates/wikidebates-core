@@ -144,20 +144,26 @@ final class ParallelBackfillJournal {
 	 */
 	public function activate(
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
-		bool $newCycle = false, bool $startPaused = false, bool $trial = false
+		bool $newCycle = false, bool $startPaused = false, bool $trial = false,
+		?int $trialCursorBefore = null
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
-			$workers < 1 || $workers > 16 || ($trial && !$startPaused)) {
+			$workers < 1 || $workers > 16 || ($trial && !$startPaused) ||
+			($trialCursorBefore !== null && (!$trial || $startAfter !== 0 || $trialCursorBefore < 0))) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial) {
+		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore) {
 			$data = $this->read();
 			if ($trial && $data === null) {
 				throw new \RuntimeException('Trial requires a previous historical checkpoint');
 			}
+			if ($trial && $this->queue->dailyCursor() !== ($trialCursorBefore ?? $startAfter)) {
+				throw new \RuntimeException('Ordinary cursor does not match trial admission');
+			}
 			if (self::blocksDailyScan($data)) {
 				if ($newCycle || ($data['trial'] ?? false) !== $trial || $data['start_after'] !== $startAfter ||
+					($data['trial_cursor_before'] ?? null) !== $trialCursorBefore ||
 					!hash_equals($data['cache_signature'], $cacheSignature) ||
 					count($data['lanes']) !== $workers) {
 					throw new \RuntimeException('Unfinished parallel scan must resume unchanged');
@@ -206,6 +212,7 @@ final class ParallelBackfillJournal {
 					'last_failure' => null
 				];
 				if ($trial) { $data['trial'] = true; }
+				if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
 			}
 			$this->write($data);
 			return $data;
@@ -461,7 +468,7 @@ final class ParallelBackfillJournal {
 				$data = $this->requireRun($runId);
 				if (($data['trial'] ?? false) !== true || $data['state'] !== 'running' ||
 					!$data['stop_requested'] || $data['last_failure'] !== null ||
-					$this->queue->dailyCursor() !== $data['start_after']) {
+					$this->queue->dailyCursor() !== ($data['trial_cursor_before'] ?? $data['start_after'])) {
 					throw new \RuntimeException('Cannot end an active, failed or changed trial');
 				}
 				$data['trial_end_reason'] = (new ParallelBackfillState($data['lanes']))->finished()
@@ -581,7 +588,9 @@ final class ParallelBackfillJournal {
 		$state = new ParallelBackfillState($data['lanes']);
 		$trial = $data['trial'] ?? false;
 		if ((array_key_exists('trial', $data) && $trial !== true) ||
-			($trial && $data['state'] === 'complete')) {
+			($trial && $data['state'] === 'complete') ||
+			(array_key_exists('trial_cursor_before', $data) && (!$trial || $data['start_after'] !== 0 ||
+				!is_int($data['trial_cursor_before']) || $data['trial_cursor_before'] < 0))) {
 			throw new \RuntimeException('Malformed trial checkpoint');
 		}
 		if ($data['state'] === 'trial-ended') {

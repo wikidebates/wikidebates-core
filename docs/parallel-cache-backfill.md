@@ -451,3 +451,18 @@ HTTP/PHP-FPM et le budget commun des deux wikis restent obligatoires pour
 une exécution réelle ; ce rapport ne peut jamais l'autoriser. Le passage
 automatique effectif, la provenance durable des observations, l'intégration
 au collecteur et au dispatcher restent à valider avant activation.
+
+#### Périmètre intégral des essais de reconstruction
+
+`--full-sweep` est une option explicite réservée à `--trial`. Elle crée les
+plages depuis l'identifiant zéro au lieu de prendre pour origine le curseur
+ordinaire, sans modifier ce dernier. Le journal conserve séparément
+`start_after` (origine des plages) et `trial_cursor_before` (curseur ordinaire
+à préserver). Une reprise doit conserver le même périmètre, la même géométrie
+et le même curseur ordinaire ; une divergence interdit la fin normale de
+l'essai. Les anciens journaux sans ce champ conservent leur sémantique.
+Un essai borné peut s'arrêter avant la fin des plages : il ne constitue pas
+une reconstruction intégrale terminée. Aucun changement de la politique
+de reprise ou de retraite explicite d'un essai échoué n'est introduit.
+La reconstruction permanente et le choix automatique des cycles restent
+soumis aux validations du dispatcher et aux mesures en production.

@@ -382,6 +382,33 @@ try {
 	$trialJournal->markTrialEnded($thirdTrial['run_id']);
 	parallelAssert($trialJournal->snapshot()['trial_end_reason'] === 'stop-requested',
 		'Time budget or explicit stop is not full exhaustion');
+	// A reconstruction trial may cover IDs before the ordinary cursor,
+	// without rewinding it or adopting the trial's scanned frontier.
+	$trialQueue->saveDailyCursor(103);
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, true, true, false, 103));
+	mustReject(fn() => $trialJournal->activate(1, 110, 3, $signature, true, true, true, 103));
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, true, true, true, 102));
+	$full = $trialJournal->activate(0, 110, 3, $signature, true, true, true, 103);
+	parallelAssert($full['start_after'] === 0 && $full['trial_cursor_before'] === 103 &&
+		$trialQueue->dailyCursor() === 103, 'Full trial starts at zero while ordinary cursor remains unchanged');
+	$trialJournal->completed($full['run_id'], 0, 1, 'complete', ['vector' => 'CREATED']);
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, false, true, true));
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, false, true, true, 104));
+	$fullResume = $trialJournal->activate(0, 120, 3, $signature, false, true, true, 103);
+	parallelAssert($fullResume['lanes'] === $trialJournal->snapshot()['lanes'] &&
+		$fullResume['lanes'][0]['after'] === 1 && $fullResume['high_watermark'] === 110 &&
+		$fullResume['trial_cursor_before'] === 103 &&
+		$fullResume['run_id'] !== $full['run_id'], 'Full trial resume preserves its own lanes and original cursor');
+	$trialJournal->stop();
+	$trialQueue->saveDailyCursor(104);
+	mustReject(fn() => $trialJournal->markTrialEnded($fullResume['run_id']));
+	$trialQueue->saveDailyCursor(103);
+	$trialJournal->markTrialEnded($fullResume['run_id']);
+	parallelAssert($trialJournal->snapshot()['state'] === 'trial-ended' &&
+		$trialJournal->snapshot()['trial_cursor_before'] === 103 &&
+		$trialQueue->dailyCursor() === 103 && $trialQueue->current(103) === $trialPending,
+		'Collected full trial leaves ordinary cursor and queued edits intact');
+	$trialQueue->saveDailyCursor(100);
 	$failedTrial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
 	$trialJournal->failed($failedTrial['run_id'], 0, 101, 'WRITE_FAILED');
 	mustReject(fn() => $trialJournal->markTrialEnded($failedTrial['run_id']));
