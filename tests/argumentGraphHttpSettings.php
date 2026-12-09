@@ -148,6 +148,29 @@ function wdGraphHttpSettings( $settings ): void {
 				return is_file( $state . '/veto-eligibility' ) ? false : null;
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				// One actual anonymous HTTP render is held at a deterministic
+				// barrier while the independent fixture parent commits an edit.
+				// This hook is loaded only by the guarded disposable lab.
+				$target = $state . '/parallel-render-target';
+				$entered = $state . '/parallel-render-entered';
+				$release = $state . '/parallel-render-release';
+				if (PHP_SAPI === 'cli-server' && is_file($target) &&
+					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($target) &&
+					!is_file($release)) {
+					$marker = @fopen($entered, 'x');
+					if ($marker) {
+						fclose($marker);
+						$deadline = hrtime(true) + 20000000000;
+						do {
+							clearstatcache(true, $release);
+							if (is_file($release)) { break; }
+							usleep(20000);
+						} while (hrtime(true) < $deadline);
+						if (!is_file($release)) {
+							throw new RuntimeException('Disposable parallel render barrier timed out');
+						}
+					}
+				}
 				// Simulate a late, unsupported request dimension appearing after
 				// profile admission. This flag exists only in the fixture.
 				if ( is_file( $state . '/late-profile-hint' ) ) {

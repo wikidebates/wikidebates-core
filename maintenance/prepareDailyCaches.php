@@ -115,9 +115,9 @@ class PrepareDailyCaches extends Maintenance {
 				// Queue-only recovery remains available after a parallel stop.
 				if (!$queueOnly) {
 					$parallel = (new ParallelBackfillJournal($queue, $wiki))->snapshot();
-					if ($parallel !== null && $parallel['state'] !== 'complete') {
+					if (ParallelBackfillJournal::blocksDailyScan($parallel)) {
 						$this->fatalError(
-							'An unfinished parallel backfill exists; resume it or use --queue-only.'
+							'An unfinished parallel backfill exists; resume or explicitly retire it, or use --queue-only.'
 						);
 					}
 				}

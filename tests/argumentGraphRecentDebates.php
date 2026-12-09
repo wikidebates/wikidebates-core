@@ -18,10 +18,11 @@ if ( $httpEnabled && !$reuse ) {
 	throw new RuntimeException( 'HTTP lab requires the reviewed render cache' );
 }
 // Keep the targeted mutation sequence isolated from the existing full
-// regression fixture. Farm HTTP CI automatically executes both, with
+// regression fixture. Farm HTTP CI automatically executes each, with
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
-	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' ) {
+	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
+	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -29,6 +30,13 @@ if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_PROFILE_REUSE' => '1' ] ) );
 	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
 		throw new RuntimeException( 'Isolated reviewed HTML profile regression failed' );
+	}
+	// Keep the real supervisor mutation/restart scenario in the required
+	// Farm HTTP campaign, not only in a one-off test branch.
+	$process = proc_open([PHP_BINARY, __FILE__, $language], [STDIN, STDOUT, STDERR],
+		$pipes, null, array_merge(getenv(), ['WD_TEST_REVIEWED_PARALLEL' => '1']));
+	if (!is_resource($process) || proc_close($process) !== 0) {
+		throw new RuntimeException('Isolated reviewed parallel graph regression failed');
 	}
 }
 function checkTargetedReplayProcess( $process ): void {
@@ -303,16 +311,27 @@ try {
 		'Closed graph is not an empty contribution panel' );
 	$epoch = $publish();
 	$preparationWindow = null;
+	$preparationFence = null;
 	if ( $reuse ) {
 		// Near expiry is a scheduling deferral, not an outage for ordinary readers.
 		check( Journal::checkpoint( $db, $epoch, $contract, time() + 5, time() ), 'Fixture near-expiry seal' );
 		$commit();
 		same( null, GraphPreparationWindow::open(), 'Too little certificate lifetime to start a new page' );
 		same( $epoch, $publish(), 'Ordinary checkpoint renewal keeps the graph generation' );
-		$preparationWindow = GraphPreparationWindow::open();
+		$preparationFence = GraphPreparationWindow::capture();
+		same( [ 'contract' => $contract, 'epoch' => $epoch ], $preparationFence,
+			'Parallel supervisor captures the exact clean contract and generation' );
+		same( null, GraphPreparationWindow::open( [ 'contract' => $contract, 'epoch' => $epoch + 1 ] ),
+			'Worker cannot open a different reserved generation' );
+		same( null, GraphPreparationWindow::open( [ 'contract' => str_repeat( 'f', 64 ), 'epoch' => $epoch ] ),
+			'Worker cannot open a different reserved contract' );
+		$preparationWindow = GraphPreparationWindow::open( $preparationFence );
 		check( $preparationWindow instanceof Closure && $preparationWindow(), 'Real MariaDB clean window opens' );
 		same( $epoch, $publish(), 'Renewal without graph changes keeps the window' );
 		check( $preparationWindow(), 'Live window survives certificate renewal' );
+		same( $preparationFence, GraphPreparationWindow::capture(), 'Renewal keeps the reserved fence' );
+		check( GraphPreparationWindow::open( $preparationFence ) instanceof Closure,
+			'New worker page admits the same renewed generation' );
 	} else {
 		same( null, GraphPreparationWindow::open(), 'Disabled reviewed cache cannot launch background preparation' );
 	}
@@ -507,6 +526,26 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
+			$publish();
+			$httpLab->probeReviewedParallel($b, $neutralName, $alpha, $beta, $publish,
+				static function () use ($beta, $debate, $commit, $db): void {
+					fsSave($beta, $debate());
+					fsFlush();
+					$commit();
+					check(Journal::pending($db) !== [], 'Real in-flight ancestor edit closes the graph');
+					same(null, GraphPreparationWindow::capture(), 'Dirty generation refuses new preparation');
+					$commit();
+				},
+				static function () use ($db, $commit, $publish): int {
+					$result = GraphRepairBatch::runCampaign(100, 10, false, 50, null, true, true, true);
+					same('reconciled-candidates', $result['status'], 'Real graph repair after paused supervisor');
+					same([], Journal::pending($db), 'Real dirty journal drained');
+					$commit();
+					return $publish();
+				});
+			return;
+		}
 		if ( getenv( 'WD_TEST_PROFILE_REUSE' ) === '1' ) {
 			$publish();
 			$httpLab->probeReviewedProfile( $b, $neutralName, $orphan );
@@ -695,6 +734,10 @@ try {
 	$epoch = $publish();
 	if ( $preparationWindow !== null ) {
 		check( !$preparationWindow(), 'Old window cannot revive in a newly certified generation' );
+		same( null, GraphPreparationWindow::open( $preparationFence ),
+			'An old parallel session cannot silently adopt a later clean generation' );
+		check( GraphPreparationWindow::capture() !== $preparationFence,
+			'A new explicit supervisor session may reserve the new generation' );
 		$newWindow = GraphPreparationWindow::open();
 		check( $newWindow instanceof Closure && $newWindow(), 'Freshly certified generation resumes prewarm' );
 	}

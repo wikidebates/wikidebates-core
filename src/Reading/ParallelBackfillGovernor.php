@@ -62,7 +62,8 @@ final class ParallelBackfillGovernor {
 			$this->permitted = 0;
 			$this->healthyTicks = 0;
 		} elseif ($softPressure) {
-			$this->permitted = max(1, intdiv($this->permitted, 2));
+			// A previous hard pause cannot recover while load is still high.
+			$this->permitted = $this->permitted === 0 ? 0 : max(1, intdiv($this->permitted, 2));
 			$this->healthyTicks = 0;
 		} else {
 			$this->healthyTicks++;
