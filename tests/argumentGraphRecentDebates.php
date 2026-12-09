@@ -64,6 +64,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Parser\ParserOutput;
@@ -740,6 +741,10 @@ try {
 		'Move queue records the current canonical revision' );
 	$closed( $read(), 'Real move closes the old graph fence' );
 	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed rename signals wakeup' );
+	$moveRevision = $queuedAfter['revisionId'];
+	$moveReady = static fn (): string => GraphMoveReadiness::observeOnPrimary(
+		$probeDb, $new, $movedId, $moveRevision, $language, $contract );
+	same( 'pending', $moveReady(), 'Committed rename is not ready while its journal is dirty' );
 	$moveApi = $apiHtml( [ 'page' => $renamed ] );
 	check( str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && !$hasTitle( $moveApi, $alpha ),
 		'Renamed argument cannot render stale parents before verified repair' );
@@ -748,7 +753,11 @@ try {
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers old and new names and affected source' );
 	same( [], Journal::pending( $db ), 'Move journal drained without source rewrites' );
 	$commit();
+	same( 'pending', $moveReady(), 'Drained journal is not sufficient until a new checkpoint is published' );
 	$publish();
+	same( 'ready', $moveReady(), 'Actual current parent reader is ready after certification' );
+	same( 'unavailable', GraphMoveReadiness::observeOnPrimary( $probeDb, $old, $movedId, $moveRevision,
+		$language, $contract ), 'Old title cannot be reported as ready for the moved identity' );
 	$result = $read();
 	same( 'candidate', $result['status'], 'Current ranking after real move' );
 	check( !isset( $result['parents'][$key( $a )] ) && isset( $result['parents'][$key( $renamed )] ),
@@ -824,12 +833,16 @@ try {
 	same( $services->getRevisionLookup()->getRevisionByTitle( $newOrphan )->getId(), $after['revisionId'],
 		'Move without redirect queues the current revision' );
 	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Move without redirect signals SQL mutation' );
+	$orphanReady = static fn (): string => GraphMoveReadiness::observeOnPrimary( $probeDb, $newOrphan,
+		$orphanId, $after['revisionId'], $language, $contract );
+	same( 'pending', $orphanReady(), 'Move without redirect still requires a current seal' );
 	$closed( $read(), 'Move without redirect closes the old graph fence' );
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers a move without redirect' );
 	same( [], Journal::pending( $db ), 'Move without redirect journal drained' );
 	$commit();
 	$publish();
+	same( 'ready', $orphanReady(), 'Certified genuine orphan is also ready' );
 	$lateRefresh( $newOrphan, [] );
 	check( !str_contains( $apiHtml( [ 'page' => $renamedOrphan ] ), 'wk-graph-navigation-unavailable' ),
 		'Current parent navigation is available for a renamed genuine orphan' );
@@ -853,6 +866,7 @@ try {
 	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ) );
 	$commit();
 	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ), 'Known global quarantine does not request targeted repair' );
+	same( 'unavailable', $orphanReady(), 'Move readiness does not wait through global quarantine' );
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }
