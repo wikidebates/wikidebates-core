@@ -410,8 +410,8 @@ class PrepareParallelCaches extends Maintenance {
 				if ($snapshot['state'] === 'failed') {
 					$failure = true;
 				}
-				if ($fence !== null && !$snapshot['stop_requested'] &&
-					GraphPreparationWindow::open($fence) === null) {
+				if ($fence !== null && $now - $lastProbe >= 5 && !$snapshot['stop_requested'] &&
+					$snapshot['state'] === 'running' && GraphPreparationWindow::open($fence) === null) {
 					$journal->stopForGraph($runId);
 					$snapshot = $journal->snapshot();
 				}
