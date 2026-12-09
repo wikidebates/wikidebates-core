@@ -920,6 +920,167 @@ PHP;
 		}
 	}
 
+
+	/** Only the disposable loopback wiki; preserve its actual authenticated session. */
+	private function editorialRequest( string $path, array &$cookies, ?array $post = null ): array {
+		$parsed = parse_url( $path );
+		check( is_array( $parsed ) && in_array( $parsed['path'] ?? '', [ '/api.php', '/index.php' ], true ),
+			'Editorial test uses an actual disposable wiki entry point' );
+		$url = $this->origin . $parsed['path'] . ( isset( $parsed['query'] ) ? '?' . $parsed['query'] : '' );
+		$headers = [ 'Accept-Encoding: identity', 'User-Agent: ' . VectorCacheEligibility::REVIEWED_DESKTOP_UA ];
+		if ( $cookies ) {
+			$headers[] = 'Cookie: ' . self::cookieHeader( $cookies );
+		}
+		if ( $post !== null ) {
+			$headers[] = 'Content-Type: application/x-www-form-urlencoded';
+		}
+		$body = file_get_contents( $url, false, stream_context_create( [ 'http' => [
+			'method' => $post === null ? 'GET' : 'POST',
+			'content' => $post === null ? '' : http_build_query( $post ),
+			'header' => $headers, 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+		] ] ) );
+		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
+		$location = '';
+		foreach ( $http_response_header ?? [] as $header ) {
+			if ( stripos( $header, 'Set-Cookie: ' ) === 0 ) {
+				[ $pair ] = explode( ';', substr( $header, 12 ), 2 );
+				[ $name, $value ] = explode( '=', $pair, 2 );
+				if ( $value === '' || preg_match( '/;\s*Max-Age=0(?:;|$)/i', $header ) ) {
+					unset( $cookies[$name] );
+				} else {
+					$cookies[$name] = $value;
+				}
+			} elseif ( stripos( $header, 'Location: ' ) === 0 ) {
+				$location = substr( $header, 10 );
+			}
+		}
+		check( is_string( $body ), 'Disposable editorial HTTP response' );
+		return [ 'status' => $status, 'body' => $body, 'location' => $location ];
+	}
+
+	private static function cookieHeader( array $cookies ): string {
+		return implode( '; ', array_map( static fn ( string $name ): string => $name . '=' . $cookies[$name],
+			array_keys( $cookies ) ) );
+	}
+
+	private static function editorialForm( string $html, string $id ): array {
+		$dom = new DOMDocument();
+		check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ), 'Parse disposable editorial form' );
+		$xpath = new DOMXPath( $dom );
+		$forms = $xpath->query( '//form[@id="' . $id . '"]' );
+		check( $forms->length === 1, 'Expected actual editorial form ' . $id );
+		$form = $forms->item( 0 );
+		$pairs = [];
+		foreach ( $xpath->query( './/input[@name] | .//textarea[@name]', $form ) as $field ) {
+			$type = strtolower( $field->getAttribute( 'type' ) );
+			if ( $field->hasAttribute( 'disabled' ) ||
+				in_array( $type, [ 'submit', 'button', 'reset', 'file', 'image' ], true ) ||
+				( in_array( $type, [ 'checkbox', 'radio' ], true ) && !$field->hasAttribute( 'checked' ) ) ) {
+				continue;
+			}
+			$value = $field->tagName === 'textarea' ? $field->textContent : $field->getAttribute( 'value' );
+			$pairs[] = urlencode( $field->getAttribute( 'name' ) ) . '=' . urlencode( $value );
+		}
+		parse_str( implode( '&', $pairs ), $values );
+		return [ $form->getAttribute( 'action' ), $values ];
+	}
+
+	/** Exercise both actual special-page POSTs, with independent graph maintenance between them. */
+	public function confirmRenameWithWorker( string $from, string $to, string $editor, string $password,
+		int $parentId, callable $repairAfterMove, callable $repairAfterConfirm, array $required ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable editor authenticated' );
+		$move = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $move['status'], [ 302, 303 ], true ) ) {
+			$move = $this->editorialRequest( $move['location'], $cookies );
+		}
+		same( 200, $move['status'], 'Actual native move form' );
+		[ $action, $fields ] = self::editorialForm( $move['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable combined rename';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual native move success page' );
+		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
+		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
+		$repairAfterMove();
+
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-wakeup-active.lock';
+		$guard = fopen( $lockPath, 'c+b' );
+		check( is_resource( $guard ), 'Disposable confirmation observer lock opens' );
+		chmod( $lockPath, 0600 );
+		$process = null;
+		$log = $this->state . '/move-readiness.log';
+		try {
+			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable confirmation observer active' );
+			if ( is_file( $log ) ) { unlink( $log ); }
+			$parsed = parse_url( $action );
+			same( '/index.php', $parsed['path'], 'Confirmation posts to the actual special page' );
+			$client = <<<'PHP'
+$body = file_get_contents( $argv[1], false, stream_context_create( [
+	'http' => [ 'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+		'header' => [ 'Cookie: ' . $argv[2], 'Content-Type: application/x-www-form-urlencoded' ],
+		'content' => $argv[3] ],
+] ) );
+if ( $body === false || !str_contains( $http_response_header[0] ?? '', ' 303 ' ) ) {
+	fwrite( STDERR, 'Disposable confirmation HTTP status: ' . ( $http_response_header[0] ?? 'missing' ) . "\n" );
+	exit( 1 );
+}
+foreach ( $http_response_header as $line ) {
+	if ( stripos( $line, 'Location: ' ) === 0 ) {
+		parse_str( (string)parse_url( substr( $line, 10 ), PHP_URL_QUERY ), $query );
+		exit( str_replace( '_', ' ', $query['title'] ?? '' ) === $argv[4] ? 0 : 1 );
+	}
+}
+exit( 1 );
+PHP;
+			$process = proc_open( [ PHP_BINARY, '-r', $client,
+				$this->origin . '/index.php?' . ( $parsed['query'] ?? '' ),
+				self::cookieHeader( $cookies ), http_build_query( $fields ), $to ],
+				[ STDIN, STDOUT, STDERR ], $pipes );
+			check( is_resource( $process ), 'Independent real confirmation POST launched' );
+			$deadline = hrtime( true ) + 10000000000;
+			$started = false;
+			while ( hrtime( true ) < $deadline ) {
+				clearstatcache( true, $log );
+				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
+				if ( $started || !proc_get_status( $process )['running'] ) { break; }
+				usleep( 10000 );
+			}
+			check( $started && proc_get_status( $process )['running'],
+				'Actual parent confirmation entered the post-commit readiness barrier' );
+			$repairAfterConfirm();
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real parent confirmation redirects to the current argument' );
+			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
+				'Confirmed parent edit has current graph before the redirect' );
+			$first = $this->editorialRequest( '/index.php?' . http_build_query( [ 'title' => $to, 'useskin' => 'vector-2022' ] ), $cookies );
+			same( 200, $first['status'], 'First editor return after confirmation' );
+			$this->content( $first, $required, [ 'wk-graph-navigation-unavailable' ] );
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$this->content( $this->request( $to, $skin ), $required, [ 'wk-graph-navigation-unavailable' ] );
+			}
+		} finally {
+			if ( is_resource( $process ) ) {
+				proc_terminate( $process );
+				proc_close( $process );
+			}
+			fclose( $guard );
+		}
+	}
+
 	public function close(): void {
 		if ( is_resource( $this->process ) ) {
 			proc_terminate( $this->process );
