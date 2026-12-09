@@ -137,10 +137,21 @@ class Hooks {
 		if (!is_string($directory) || $directory === '') { return; }
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		try {
+			$signalGraph = ArgumentGraph\GraphReadReview::enabled();
 			$services->getConnectionProvider()->getPrimaryDatabase()->onTransactionCommitOrIdle(
-				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId): void {
+				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId, $signalGraph): void {
 					try {
 						$queue = new Reading\CachePreparationQueue($directory, $wiki);
+						// The transaction is committed. Signal before the preparation
+						// record lock, independently of any later cache worker activity.
+						if ($signalGraph) {
+							try {
+								$queue->signalGraphMutation();
+							} catch (\Throwable $e) {
+								\MediaWiki\Logger\LoggerFactory::getInstance('WikidebatesGraphMove')->warning(
+									'Committed graph mutation hint failed ({type}).', ['type' => get_class($e)]);
+							}
+						}
 						if ($revisionId !== null) {
 							$queue->enqueue($pageId, $revisionId);
 						} else {

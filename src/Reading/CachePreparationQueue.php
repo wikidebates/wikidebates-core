@@ -48,6 +48,47 @@ final class CachePreparationQueue {
 
 
 	/**
+	 * Publish an empty, private wakeup hint AFTER a real editorial commit.
+	 * The preparation journal can change while caches are drained; these
+	 * worker operations must not spend the graph observer's probe budget.
+	 * The file has no page identity or authority to read/repair the graph.
+	 */
+	public function signalGraphMutation(): void {
+		$this->ensureDirectory();
+		$directory = $this->root . '/locks';
+		$path = $directory . '/graph-mutation-hint';
+		clearstatcache(true, $this->root);
+		clearstatcache(true, $directory);
+		clearstatcache(true, $path);
+		foreach ([$this->root, $directory] as $private) {
+			$info = @lstat($private);
+			if (!$info || ($info['mode'] & 0170777) !== 0040700) {
+				throw new \RuntimeException('Graph mutation hint directory is not private');
+			}
+		}
+		$existing = @lstat($path);
+		if ($existing && (($existing['mode'] & 0170777) !== 0100600 ||
+			$existing['uid'] !== @fileowner($directory) || $existing['nlink'] !== 1 ||
+			$existing['size'] !== 0)) {
+			throw new \RuntimeException('Invalid existing graph mutation hint');
+		}
+		// Atomic replacement, even for multiple commits in the same second.
+		// A temporary file stays in locks/, outside the record enumeration.
+		$temp = @tempnam($directory, '.graph-mutation-');
+		if ($temp === false || dirname($temp) !== $directory) {
+			if (is_string($temp)) { @unlink($temp); }
+			throw new \RuntimeException('Cannot allocate graph mutation hint');
+		}
+		try {
+			if (!@chmod($temp, 0600) || !@rename($temp, $path)) {
+				throw new \RuntimeException('Cannot publish graph mutation hint');
+			}
+		} finally {
+			if (is_file($temp)) { @unlink($temp); }
+		}
+	}
+
+	/**
 	 * Read-only liveness hint for the optional native graph observer.
 	 * The lock is in the existing locks subdirectory, not the queue's
 	 * record directory. It grants no authority to read or repair a graph.

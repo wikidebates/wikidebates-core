@@ -144,6 +144,19 @@ def active_queue_locks(directories, webroot):
 		raise
 
 
+def mutation_stamp(path, webroot):
+	"""Only the private, empty post-commit signal; never cache record churn."""
+	locks = directory_stamp(path / "locks", webroot)
+	try:
+		info = (path / "locks" / "graph-mutation-hint").lstat()
+	except FileNotFoundError:
+		return locks[:2], (0, 0, 0, 0)
+	if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or \
+		info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != 0:
+		raise ValueError("Invalid graph mutation hint")
+	return locks[:2], (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
 		wake=None, clock=time.monotonic, sleep=time.sleep):
 	"""Only directory metadata while idle; SQL confirms a changed hint.
@@ -200,7 +213,7 @@ def read_queue_cursor(path):
 
 
 def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
-		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep):
+		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False):
 	"""Bounded recurring observer; retain unconfirmed changes across windows.
 
 	A successful shell exit is not evidence that the journal is clean.
@@ -210,13 +223,18 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 	"""
 	deadline = clock() + seconds
 	def snapshot():
-		return tuple(directory_stamp(path, webroot) for path in directories)
-	identity = tuple(row[:2] for row in snapshot())
+		dirs = tuple(directory_stamp(path, webroot) for path in directories)
+		identity = tuple(row[:2] for row in dirs)
+		if mutation_only:
+			hints = tuple(mutation_stamp(path, webroot) for path in directories)
+			return identity + tuple(row[0] for row in hints), tuple(row[1] for row in hints)
+		return identity, dirs
+	identity, _ = snapshot()
 	probes = wakes = 0
 	last = "no-dirty-hint"
 	while clock() < deadline:
-		current = snapshot()
-		if tuple(row[:2] for row in current) != identity:
+		current_identity, current = snapshot()
+		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
 		if current == previous:
 			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
@@ -449,10 +467,13 @@ def main():
 			if args.wake:
 				active_fds = active_queue_locks(directories, mw)
 			if args.service:
-				cursor = state / "journal-observer-cursor.json"
+				# Separate cursor: the old directory-metadata observation
+				# must never be treated as a confirmed editorial watermark.
+				cursor = state / "journal-observer-edit-cursor.json"
 				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake, read_queue_cursor(cursor),
-					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible)
+					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible,
+					mutation_only=True)
 			else:
 				status, batches = observe_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake if args.wake else None)
