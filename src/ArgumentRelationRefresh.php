@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -19,12 +20,14 @@ use Wikimedia\Rdbms\IDBAccessObject;
  */
 final class ArgumentRelationRefresh {
 
-	public static function invalidate( Title $title ): void {
+	public static function invalidate( Title $title, bool $touchPage = true ): void {
 		$services = MediaWikiServices::getInstance();
 		$page = $services->getWikiPageFactory()->newFromTitle( $title );
 		// Invalidate even when the previous render and purge share a second.
 		$services->getParserCache()->deleteOptionsKey( $page );
-		$page->doPurge();
+		if ( $touchPage ) {
+			$page->doPurge();
+		}
 		Reading\FragmentService::invalidate( $title );
 	}
 
@@ -49,11 +52,15 @@ final class ArgumentRelationRefresh {
 	public static function afterRename( Title $child, int $childId, array $sources ): void {
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
 		if ( !NativeSemanticApi::available() ) {
-			// The source edits and redirect have their ordinary native updates.
-			// Only the affected child's cached rendering needs an explicit purge.
+			// In reviewed native mode, the move and source edits are already
+			// captured. Cache admission checks the current title, revision,
+			// permissions and graph epoch. Do not touch page_touched here:
+			// a late callback can otherwise dirty an already repaired graph.
+			// Keep the targeted parser/fragment invalidation, and preserve
+			// the ordinary purge for unreviewed installations.
 			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId ): void {
 				if ( self::current( $child, $childId ) ) {
-					self::invalidate( $child );
+					self::invalidate( $child, !GraphReadReview::enabled() );
 				}
 			}, DeferredUpdates::PRESEND, $db );
 			return;
