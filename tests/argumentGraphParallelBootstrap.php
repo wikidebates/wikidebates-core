@@ -26,6 +26,12 @@ if (!preg_match('/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database']) ||
 	throw new RuntimeException('Invalid guarded parallel fixture command');
 }
 foreach (array_slice($argv, 2) as $arg) {
+	// The collected-trial fixture starts a new supervisor cycle. These flags
+	// are accepted only by that guarded disposable maintenance command.
+	if ($argv[1] === 'Wikidebates:prepareParallelCaches' &&
+		in_array($arg, ['--trial', '--new-cycle'], true)) {
+		continue;
+	}
 	if (!in_array($arg, [
 		'--wiki=' . $cfg['database'], '--execute', '--status', '--stop', '--reviewed-graph',
 		'--workers=3', '--minerva-devices=android,iphone', '--minerva-delay-ms=250',
