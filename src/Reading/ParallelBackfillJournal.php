@@ -61,14 +61,14 @@ final class ParallelBackfillJournal {
 	 */
 	public function activate(
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
-		bool $newCycle = false
+		bool $newCycle = false, bool $startPaused = false
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
 			$workers < 1 || $workers > 16) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle) {
+		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused) {
 			$data = $this->read();
 			if ($data !== null && $data['state'] !== 'complete') {
 				if ($newCycle || $data['start_after'] !== $startAfter ||
@@ -81,7 +81,8 @@ final class ParallelBackfillJournal {
 				$data['run_id'] = bin2hex(random_bytes(16));
 				$data['state'] = 'running';
 				$data['stop_requested'] = false;
-				$data['desired_workers'] = min(2, $workers);
+				$data['desired_workers'] = $startPaused ? 0 : min(2, $workers);
+				unset($data['pause_reason']);
 				$data['heartbeat_at'] = time();
 				$data['cooldown_until'] = 0;
 				$data['last_failure'] = null;
@@ -102,7 +103,7 @@ final class ParallelBackfillJournal {
 					'run_id' => bin2hex(random_bytes(16)),
 					'state' => 'running',
 					'heartbeat_at' => time(),
-					'desired_workers' => min(2, $workers),
+					'desired_workers' => $startPaused ? 0 : min(2, $workers),
 					'stop_requested' => false,
 					'cooldown_until' => 0,
 					'lanes' => ParallelBackfillState::create($startAfter, $highWatermark, $workers)->lanes(),
@@ -140,7 +141,7 @@ final class ParallelBackfillJournal {
 				throw new \InvalidArgumentException('Invalid measured preparation throughput');
 			}
 			$data['heartbeat_at'] = time();
-			$data['desired_workers'] = $desiredWorkers;
+			$data['desired_workers'] = $data['stop_requested'] ? 0 : $desiredWorkers;
 			$data['metrics']['rate_current'] = round($currentRate, 3);
 			$data['metrics']['rate_average'] = round($averageRate, 3);
 			$this->write($data);
@@ -173,6 +174,37 @@ final class ParallelBackfillJournal {
 				$data['stop_requested'] = true;
 				$this->write($data);
 			}
+		});
+	}
+
+	/**
+	 * A graph transition interrupts the whole session, never the page's
+	 * retry budget. A stale child cannot stop a later supervisor.
+	 */
+	public function stopForGraph(string $runId): void {
+		$this->locked(true, function () use ($runId) {
+			$data = $this->requireRun($runId);
+			if ($data['state'] !== 'running') { return; }
+			$data['stop_requested'] = true;
+			$data['desired_workers'] = 0;
+			$data['pause_reason'] = 'graph-deferred';
+			$this->write($data);
+		});
+	}
+
+	/** Only the supervisor calls this after collecting all its children. */
+	public function markPaused(string $runId): void {
+		$this->locked(true, function () use ($runId) {
+			$data = $this->requireRun($runId);
+			if ($data['state'] !== 'running' || !$data['stop_requested'] ||
+				(new ParallelBackfillState($data['lanes']))->finished()) {
+				throw new \RuntimeException('Cannot pause an active, failed or completed run');
+			}
+			$data['state'] = 'paused';
+			$data['desired_workers'] = 0;
+			$data['pause_reason'] ??= 'stop-requested';
+			$data['heartbeat_at'] = time();
+			$this->write($data);
 		});
 	}
 
@@ -399,7 +431,7 @@ final class ParallelBackfillJournal {
 			!is_int($data['heartbeat_at'] ?? null) ||
 			!is_string($data['run_id'] ?? null) ||
 			!preg_match('/\A[a-f0-9]{32}\z/D', $data['run_id']) ||
-			!in_array($data['state'] ?? null, ['running', 'failed', 'complete'], true) ||
+			!in_array($data['state'] ?? null, ['running', 'failed', 'complete', 'paused'], true) ||
 			!is_int($data['desired_workers'] ?? null) ||
 			!is_bool($data['stop_requested'] ?? null) ||
 			!is_int($data['cooldown_until'] ?? null) || $data['cooldown_until'] < 0 ||
@@ -411,7 +443,11 @@ final class ParallelBackfillJournal {
 		if ($data['start_after'] !== $data['lanes'][0]['start'] ||
 			$data['high_watermark'] !== $data['lanes'][array_key_last($data['lanes'])]['end'] ||
 			$data['desired_workers'] < 0 || $data['desired_workers'] > count($data['lanes']) ||
-			($data['state'] === 'complete' && !$state->finished())) {
+			($data['state'] === 'complete' && !$state->finished()) ||
+			(isset($data['pause_reason']) && !in_array($data['pause_reason'],
+				['graph-deferred', 'stop-requested'], true)) ||
+			($data['state'] === 'paused' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
+				!isset($data['pause_reason']) || $state->finished()))) {
 			throw new \RuntimeException('Inconsistent parallel backfill bounds');
 		}
 		foreach (['completed', 'skipped', 'queue_acknowledged', 'cache_created', 'cache_reused'] as $key) {
