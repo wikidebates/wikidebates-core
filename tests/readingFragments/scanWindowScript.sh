@@ -51,6 +51,16 @@ case "$2" in
 			load) reason=system-load ;;
 			graph) reason=graph-deferred ;;
 			retry) reason=retry-required ;;
+			failed-report)
+				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"systemic-page-errors","queue_processed":1,"scan_processed":0,"scan_deferred":12,"last_page_id":100,"pages":[{"pageId":101,"phases":{"vector":"CREATED","minerva":"subprocess-exit-1"},"secret":"DO_NOT_LOG_FIXTURE"}]}'
+				exit 1 ;;
+			unsafe-report)
+				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"retry-required","queue_processed":0,"scan_processed":0,"scan_deferred":0,"last_page_id":100,"pages":[{"phases":{"reading":"DO_NOT_LOG_FIXTURE"}}]}'
+				exit 1 ;;
+			failed-raw) echo 'DO_NOT_LOG_FIXTURE' >&2; exit 9 ;;
+			failed-success)
+				printf '%s\n' '{"type":"wikidebates-daily-cache-preparation","wiki":"frwikidebates","mode":"execute","stop_reason":"limit","queue_processed":0,"scan_processed":1,"scan_deferred":0,"last_page_id":100}'
+				exit 1 ;;
 			invalid) echo 'not-json'; exit 0 ;;
 			*) exit 2 ;;
 		esac
@@ -92,7 +102,7 @@ if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/retry.log" 2>&1; then
 	echo 'Daily error incorrectly accepted' >&2
 	exit 1
 fi
-grep -q 'reason=invalid-batch-report' "$temp/retry.log"
+grep -q 'reason=retry-required exit_code=0 phase=unknown failure=unknown' "$temp/retry.log"
 test "$(cat "$temp/count")" -eq 5
 
 export WD_CACHE_WINDOW_TEST_MODE=invalid
@@ -101,6 +111,24 @@ if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/invalid.log" 2>&1; then
 	exit 1
 fi
 grep -q 'reason=invalid-batch-report' "$temp/invalid.log"
+
+for mode in failed-report unsafe-report failed-raw failed-success; do
+	export WD_CACHE_WINDOW_TEST_MODE="$mode"
+	before=$(cat "$temp/count")
+	if sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/$mode.log" 2>&1; then
+		echo 'Failed cache command incorrectly accepted' >&2
+		exit 1
+	fi
+	test "$(cat "$temp/count")" -eq "$((before + 1))"
+	if grep -q 'DO_NOT_LOG_FIXTURE\|CACHE_WINDOW_BATCH' "$temp/$mode.log"; then
+		echo 'Unsafe or misleading failure output' >&2
+		exit 1
+	fi
+done
+grep -q 'reason=systemic-page-errors exit_code=1 phase=minerva failure=subprocess-exit-1' "$temp/failed-report.log"
+grep -q 'reason=retry-required exit_code=1 phase=reading failure=unknown' "$temp/unsafe-report.log"
+grep -q 'reason=cache-command-failed exit_code=9 diagnostic=unavailable' "$temp/failed-raw.log"
+grep -q 'reason=cache-command-failed exit_code=1 diagnostic=unavailable' "$temp/failed-success.log"
 
 export WD_CACHE_WINDOW_TEST_MODE=graph
 before=$(cat "$temp/count")

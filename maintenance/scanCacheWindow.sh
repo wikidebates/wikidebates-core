@@ -73,7 +73,8 @@ for required_wiki in fr en; do
 		"--wiki=$required_wiki" --status 2>&1); then
 		:
 	else
-		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=status-command-failed" >&2
+		code=$?
+		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=status-command-failed exit_code=$code checked_wiki=$required_wiki" >&2
 		exit 1
 	fi
 	if printf '%s\n' "$status" | "$php_binary" -r '
@@ -110,6 +111,7 @@ while :; do
 		echo "CACHE_WINDOW_END wiki=$wiki reason=window-exhausted"
 		exit 0
 	fi
+	command_status=0
 	if output=$("$php_binary" maintenance/run.php Wikidebates:prepareDailyCaches \
 		"--wiki=$wiki" --execute --limit=100 "--queue-limit=$queue_limit" \
 		--batch-size=50 --max-seconds=900 "--max-load=$max_load" \
@@ -117,9 +119,10 @@ while :; do
 		"--delay-ms=$page_delay_ms" --json 2>&1); then
 		:
 	else
-		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=cache-command-failed" >&2
-		exit 1
+		command_status=$?
 	fi
+	# Inspect the structured report even on failure. Never print captured
+	# stdout/stderr, arbitrary status names, titles, IDs or response bodies.
 	if report=$(printf '%s\n' "$output" | "$php_binary" -r '
 		$data = json_decode(trim(stream_get_contents(STDIN)), true);
 		if (!is_array($data) ||
@@ -136,16 +139,51 @@ while :; do
 			}
 		}
 		$reason = $data["stop_reason"];
-		if (!in_array($reason, ["limit", "time-budget", "cycle-complete",
+		if (in_array($reason, ["retry-required", "systemic-page-errors"], true)) {
+			$phase = "unknown";
+			$failure = "unknown";
+			$pages = $data["pages"] ?? null;
+			$last = is_array($pages) && array_is_list($pages) && $pages ? end($pages) : null;
+			$phases = is_array($last) ? ($last["phases"] ?? null) : null;
+			if (is_array($phases) && $phases) {
+				$key = array_key_last($phases);
+				$value = $phases[$key];
+				if (in_array($key, ["vector", "minerva", "reading"], true)) {
+					$phase = $key;
+					// Only explicit internal codes and tightly bounded
+					// process/HTTP status numbers, never arbitrary strings.
+					if (is_string($value) && (preg_match("/\A(?:subprocess-exit-(?:-1|[0-9]{1,3})|HTTP_[1-5][0-9]{2})\z/D", $value) ||
+						in_array($value, ["subprocess-time-limit", "subprocess-output-too-large",
+							"subprocess-unavailable", "invalid-vector-report", "invalid-reading-report",
+							"invalid-minerva-report", "invalid-minerva-json", "invalid-minerva-count",
+							"invalid-reading-count", "reading-not-prepared", "minerva-not-prepared",
+							"NO_HEADER", "UNKNOWN_HEADER", "WRITE_FAILED", "RETRY_PAGE_CHANGED",
+							"RETRY_PUBLIC_IDENTITY_CHANGED", "RETRY_REVIEWED_DISABLED",
+							"RETRY_REVIEWED_ORIGIN", "RETRY_REVIEWED_TRANSPORT", "RETRY_REVIEWED_RESPONSE",
+							"RETRY_MISSING_TOC", "RETRY_LEGACY_SHORTDESC", "RETRY_REVIEWED_LEGACY_OPTIONS",
+							"REJECTED_SHORT_OUTPUT", "deferred-reviewed-html"], true))) {
+						$failure = $value;
+					}
+				}
+			}
+			echo implode(" ", [$reason, $data["queue_processed"], $data["scan_processed"],
+				$data["scan_deferred"], $data["last_page_id"], $phase, $failure]);
+			exit(0);
+		}
+		if ($argv[2] !== "0" || !in_array($reason, ["limit", "time-budget", "cycle-complete",
 			"system-load", "graph-deferred"], true)) {
 			exit(2);
 		}
 		echo implode(" ", [$reason, $data["queue_processed"],
 			$data["scan_processed"], $data["scan_deferred"], $data["last_page_id"]]);
-	' "$wiki""wikidebates"); then
+	' "$wiki""wikidebates" "$command_status"); then
 		:
 	else
-		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=invalid-batch-report" >&2
+		if [ "$command_status" -ne 0 ]; then
+			echo "CACHE_WINDOW_ERROR wiki=$wiki reason=cache-command-failed exit_code=$command_status diagnostic=unavailable" >&2
+		else
+			echo "CACHE_WINDOW_ERROR wiki=$wiki reason=invalid-batch-report" >&2
+		fi
 		exit 1
 	fi
 	set -- $report
@@ -154,6 +192,11 @@ while :; do
 	scan_count=$3
 	deferred_count=$4
 	after=$5
+	case "$reason" in
+		retry-required|systemic-page-errors)
+			echo "CACHE_WINDOW_ERROR wiki=$wiki reason=$reason exit_code=$command_status phase=$6 failure=$7" >&2
+			exit 1 ;;
+	esac
 	echo "CACHE_WINDOW_BATCH wiki=$wiki reason=$reason queue=$queue_count scanned=$scan_count deferred=$deferred_count cursor=$after"
 	case "$reason" in
 		cycle-complete)
