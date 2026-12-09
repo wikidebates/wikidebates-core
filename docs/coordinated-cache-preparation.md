@@ -215,11 +215,11 @@ une fenêtre propre. Même les pages indépendantes du graphe sont reportées
 par ce garde de *préchauffage* conservateur ; leur consultation ordinaire
 et leurs HIT publics restent inchangés.
 
-Le backfill parallèle historique n'est pas activable dans ce mode tant
-qu'il ne sait pas gérer les interruptions de génération et les coûts
-mesurés. Ses commandes de diagnostic et d'arrêt restent utilisables.
-Pour la première réactivation, privilégier les lots directs bornés
-(`prepareDailyCaches --queue-only`), sans relancer un balayage massif.
+Le backfill parallèle historique possède depuis Core #412 un mode
+expérimental explicite `--reviewed-graph` qui gère les interruptions de
+génération. Il ne doit pas être planifié automatiquement sans validation
+des coûts en production. Voir [le protocole de reprise](parallel-cache-backfill.md).
+Pour la première réactivation, privilégier des lots bornés.
 La génération peut changer après une édition ou un renouvellement de
 projections ; les fichiers ne sont pas déclarés valides pour cette
 raison. Aucun cron de production n'est installé par ce changement.
@@ -285,3 +285,35 @@ plus une limite de conservation. Une réutilisation exige toujours un
 certificat courant et la même génération, avec les contrôles de contenu
 et de permissions existants. Le renouvellement des projections et les
 changements de génération restent un chantier distinct (#398).
+
+
+### Coordination des lots historiques avec les livraisons
+
+L'option `WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1` de `scanCacheWindow.sh`
+utilise le helper partagé `maintenance/withFarmDeploymentLock.py` de
+la Ferme pour chaque invocation de maintenance (lectures des checkpoints
+et lots du coordinateur). Le helper doit être présent et le script ne
+doit pas être lancé à l'intérieur d'un autre verrou de déploiement.
+L'option est désactivée par défaut, notamment dans les laboratoires
+MediaWiki autonomes.
+
+Le verrou propre à la fenêtre historique reste acquis jusqu'à sa fin.
+En revanche, le verrou partagé de déploiement est libéré à la fin de
+chaque commande PHP de maintenance, avant l'analyse JSON locale et avant
+le lot suivant. Un déploiement peut ainsi prendre le verrou exclusif entre
+deux lots, sans attendre la totalité de la fenêtre historique.
+
+Une contention signalée par le helper (code 75 et message exact
+`Farm deployment/maintenance lock busy; no command executed.`) devient
+une interruption normale `deployment-lock-busy`. Le script n'avance
+pas le curseur, ne relance pas en boucle et ne modifie aucun journal
+de page. Tout autre échec, même avec le code 75, reste un échec.
+Un helper absent ou un verrou déjà hérité provoque un refus explicite.
+
+Avant activation, adapter uniquement le dispatcher existant : envelopper
+le consommateur direct de la file dans le même helper partagé et activer
+cette option pour la fenêtre historique. Conserver les horaires, les
+verrous locaux et les temporisations jusqu'à validation des mesures de
+charge. Les commandes de diagnostic PHP sans chargement de MediaWiki
+n'ont pas besoin du verrou. Cette livraison n'installe ni cron ni
+dispatcher et n'active pas le remplissage parallèle.
