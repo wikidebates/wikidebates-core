@@ -114,7 +114,8 @@ async function main() {
 						await box.uncheck();
 					}
 					assert.ok( await submit.isDisabled() );
-					assert.equal( await label.textContent(), plural );
+					// The language's plural rule for zero need not match English.
+					assert.ok( [ singular, plural ].includes( await label.textContent() ) );
 					await boxes.first().check();
 					assert.ok( await submit.isEnabled() );
 					assert.equal( await label.textContent(), singular );
