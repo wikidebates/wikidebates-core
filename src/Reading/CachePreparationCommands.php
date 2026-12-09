@@ -92,8 +92,13 @@ final class CachePreparationCommands {
 		return CachePreparationResults::interpret($phase, $pageId, 0, $result['stdout']);
 	}
 
-	/** Fixed peer status probe; only accept the common gate identity. */
+	/** Fixed peer status probe; expose only the gate identity. */
 	public function farmGateIdentity(): ?string {
+		return $this->farmGateStatus()['identity'] ?? null;
+	}
+
+	/** Bounded peer checkpoint admission hint, never a worker credential. */
+	public function farmGateStatus(): ?array {
 		$result = $this->execute([PHP_BINARY, $this->entrypoint,
 			'Wikidebates:prepareParallelCaches', '--wiki=' . $this->wiki, '--status']);
 		if (!$result['ok']) { return null; }
@@ -107,7 +112,12 @@ final class CachePreparationCommands {
 			!preg_match('/\A[a-f0-9]{64}\z/D', $row['farm_gate_identity'])) {
 			return null;
 		}
-		return $row['farm_gate_identity'];
+		$checkpoint = $row['checkpoint'] ?? null;
+		$terminal = is_array($checkpoint) && (
+			in_array($checkpoint['state'] ?? null, ['complete', 'retired'], true) ||
+			(($checkpoint['state'] ?? null) === 'trial-ended' && ($checkpoint['trial'] ?? false) === true)
+		);
+		return ['identity' => $row['farm_gate_identity'], 'terminal' => $terminal];
 	}
 
 	/** Fixed read-only queue summary, not an arbitrary command interface. */

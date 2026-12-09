@@ -55,6 +55,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('new-cycle', 'Start a fresh cycle after completion, trial end or explicit retirement.');
 		$this->addOption('trial', 'Reviewed bounded measurement; after a clean stop retain evidence without advancing the daily cursor.');
 		$this->addOption('full-sweep', 'Scan from zero; explicit reviewed trial or bounded maintenance reconstruction.');
+		$this->addOption('scheduled-reconstruction', 'Explicit bounded reconstruction pilot: choose start or resume from trusted local evidence.');
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
@@ -106,8 +107,15 @@ class PrepareParallelCaches extends Maintenance {
 		$trial = $this->hasOption('trial');
 		$fullSweep = $this->hasOption('full-sweep');
 		$reconstruction = $fullSweep && !$trial;
+		$scheduled = $this->hasOption('scheduled-reconstruction');
 		$explicitRegime = $this->hasOption('regime');
 		$regime = (string)$this->getOption('regime', 'maintenance');
+		if ($scheduled && (!$reconstruction || !$explicitRegime || $regime !== 'maintenance' ||
+			$this->hasOption('new-cycle') || !$this->hasOption('execute') ||
+			!$this->hasOption('reviewed-graph') || getenv('WD_FARM_DEPLOY_LOCK_MODE') !== 'shared' ||
+			!ctype_digit((string)getenv('WD_FARM_DEPLOY_LOCK_FD')))) {
+			$this->fatalError('Scheduled reconstruction requires explicit bounded reviewed maintenance, the shared deployment helper and no --new-cycle.');
+		}
 		// Durable reconstruction is a separate, explicitly requested pilot.
 		// High-permit massive execution still requires the bounded trial
 		// until production benchmarks and dispatcher integration are reviewed.
@@ -306,6 +314,9 @@ class PrepareParallelCaches extends Maintenance {
 		if (!in_array($devices, [['android'], ['iphone'], ['android', 'iphone']], true)) {
 			$this->fatalError('Invalid --minerva-devices.');
 		}
+		if ($scheduled && $devices !== ['android', 'iphone']) {
+			$this->fatalError('Scheduled reconstruction requires both reviewed mobile variants.');
+		}
 		$minervaDelay = $this->number('minerva-delay-ms', 250, 250, 60000);
 		$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
 		if (($regime === 'massive' || $reconstruction) && $gate === null) {
@@ -457,12 +468,46 @@ class PrepareParallelCaches extends Maintenance {
 					'wiki' => $wiki, 'mode' => 'execute', 'state' => 'nothing-to-scan']);
 				return true;
 			}
+			$signature = $this->cacheSignature($config, $devices);
+			$newCycle = $this->hasOption('new-cycle');
+			if ($scheduled) {
+				// Neither external stdout nor an old recommendation grants
+				// execution. Both actual wiki gates are reserved here.
+				$peer = $wiki === 'frwikidebates' ? 'en' : 'fr';
+				$peerStatus = (new CachePreparationCommands(MW_INSTALL_PATH, $peer, 250, 30))->farmGateStatus();
+				$plan = ['action' => 'wait', 'reason' => 'peer-checkpoint-unavailable'];
+				if ($peerStatus !== null && $peerStatus['terminal'] &&
+					hash_equals($gate->identity(), $peerStatus['identity'])) {
+					try {
+						$context = $this->regimeContext($config, $wiki, $fence);
+						$store = new ParallelBackfillRegimeObservations($queue, $wiki);
+						$plan = $store->schedule($existing, $signature, $context,
+							$this->regimeHealth($context), time());
+						if ($context === null || $context !== $this->regimeContext(
+							$config, $wiki, GraphPreparationWindow::capture())) {
+							$plan = ['action' => 'wait', 'reason' => 'context-changed'];
+						}
+						if ($plan['action'] === 'resume' && count($existing['lanes']) !== $workers) {
+							$plan = ['action' => 'wait', 'reason' => 'reconstruction-lanes-changed'];
+						}
+					} catch (\Throwable $error) {
+						$plan = ['action' => 'wait', 'reason' => 'schedule-context-unavailable'];
+					}
+				}
+				if (!in_array($plan['action'], ['start', 'resume'], true)) {
+					$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+						'mode' => 'execute', 'state' => 'schedule-deferred',
+						'schedule' => $plan, 'scheduled_reconstruction' => true]);
+					return true;
+				}
+				$newCycle = $plan['action'] === 'start';
+			}
 			$run = $journal->activate(
 				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $scanStart,
-				$highest, $workers, $this->cacheSignature($config, $devices),
-				$this->hasOption('new-cycle'), $reviewed, $trial, ($fullSweep && $trial) ? $cursor : null,
-				$reconstruction ? $cursor : null
+				$highest, $workers, $signature,
+				$newCycle, $reviewed, $trial, ($fullSweep && $trial) ? $cursor : null,
+				$reconstruction ? $cursor : null, $scheduled
 			);
 			if ($gate !== null) {
 				$gate->publishSupervisor($lease, $run['run_id']);
@@ -716,6 +761,7 @@ class PrepareParallelCaches extends Maintenance {
 				'start_after' => $snapshot['start_after'],
 				'trial_cursor_before' => $snapshot['trial_cursor_before'] ?? null,
 				'reconstruction_cursor_before' => $snapshot['reconstruction_cursor_before'] ?? null,
+				'scheduled_reconstruction' => $snapshot['scheduled_reconstruction'] ?? false,
 				'trial_end_reason' => $snapshot['trial_end_reason'] ?? null,
 				'duration_seconds' => round(microtime(true) - $started, 3)]);
 			return !$failure && (in_array($snapshot['state'], ['complete', 'trial-ended'], true) ||
@@ -1166,7 +1212,7 @@ class PrepareParallelCaches extends Maintenance {
 
 	private function previewRegime($config, string $wiki): bool {
 		foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
-			'retire-cycle', 'trial', 'full-sweep', 'new-cycle', 'regime', 'active-workers', 'workers',
+			'retire-cycle', 'trial', 'full-sweep', 'scheduled-reconstruction', 'new-cycle', 'regime', 'active-workers', 'workers',
 			'worker-lane', 'worker-queue', 'session', 'graph-epoch', 'minerva-devices',
 			'minerva-delay-ms', 'max-load', 'reserve-mb', 'max-health-ms', 'max-db-ms',
 			'health-title', 'fpm-status-url', 'max-seconds'] as $option) {

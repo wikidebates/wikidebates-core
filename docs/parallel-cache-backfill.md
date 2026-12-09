@@ -659,3 +659,19 @@ Le diagnostic `--regime-refresh` publie également `schedule.action`
 localement en recalculant la décision, sans accepter de preuve fournie
 sur stdin ni écrire le journal des travaux. Le diagnostic ne déclenche
 aucune exécution.
+
+
+#### Admission du pilote planifié
+
+L'option `--scheduled-reconstruction` est une autorisation explicite
+d'essayer le pilote à 2–3 permis, sous le helper partagé de déploiement,
+avec toutes les options de reconstruction reviewed habituelles et sans
+`--new-cycle`. Le superviseur détermine lui-même si un nouveau cycle
+ou une reprise est justifié, en relisant les observations privées sous
+les verrous réels, sans collecter de nouveaux échantillons pendant
+l'admission. Il refuse un second cycle si l'autre wiki n'a pas un
+checkpoint terminal et le même verrou commun. Les ressources et le
+contexte reviewed sont vérifiés à nouveau. La reprise conserve les
+plages existantes et exige les mêmes options de géométrie. Un résultat
+`schedule-deferred` ne change aucun checkpoint. Le pilote reste
+explicitement demandé ; aucun cron n'est encore modifié.
