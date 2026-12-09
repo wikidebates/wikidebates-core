@@ -122,7 +122,10 @@ for required_wiki in fr en; do
 			!array_key_exists("checkpoint", $data)) {
 			exit(2);
 		}
-		exit(in_array($data["checkpoint"]["state"] ?? null, ["complete", "retired"], true) ? 0 : 1);
+		$checkpoint = $data["checkpoint"];
+		$terminal = in_array($checkpoint["state"] ?? null, ["complete", "retired"], true) ||
+			(($checkpoint["state"] ?? null) === "trial-ended" && ($checkpoint["trial"] ?? null) === true);
+		exit($terminal ? 0 : 1);
 	' "$required_wiki""wikidebates"; then
 		:
 	else
