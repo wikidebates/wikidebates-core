@@ -118,6 +118,30 @@ function wdGraphHttpSettings( $settings ): void {
 					}
 					file_put_contents( $state . '/move-fixture.log', "move-returned-success\n", FILE_APPEND );
 				}
+				if ( $request->getHeader( 'X-WD-Test-Coverage-Probe' ) === '1' ) {
+					require_once dirname( __DIR__ ) . '/maintenance/ReviewedCacheCoverage.php';
+					ReviewedCacheCoverage::verifyRelease();
+					$inventory = static function () use ( $state ): array {
+						$files = [];
+						foreach ( [ 'html', 'reading' ] as $dir ) {
+							$it = new RecursiveIteratorIterator(
+								new RecursiveDirectoryIterator( $state . '/' . $dir, FilesystemIterator::SKIP_DOTS ),
+								RecursiveIteratorIterator::SELF_FIRST );
+							foreach ( $it as $file ) {
+								$files[$file->getPathname()] = $file->isDir() ? 'directory' :
+									hash_file( 'sha256', $file->getPathname() );
+							}
+						}
+						ksort( $files );
+						return $files;
+					};
+					$before = $inventory();
+					$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
+					if ( $identity === null ) { throw new RuntimeException( 'Missing public audit fixture' ); }
+					$observed = ReviewedCacheCoverage::observe( $title, $identity, true );
+					if ( $inventory() !== $before ) { throw new RuntimeException( 'Coverage probe changed target cache' ); }
+					file_put_contents( $state . '/coverage-probe.json', json_encode( $observed, JSON_THROW_ON_ERROR ) );
+				}
 				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
 				if ( $reading === 'prepare' || $reading === 'read' ) {
 					$context = new \MediaWiki\Context\RequestContext();

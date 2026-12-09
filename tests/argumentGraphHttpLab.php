@@ -198,11 +198,31 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	private function coverageProbe( string $title, array $expected ): void {
+		$path = $this->state . '/coverage-probe.json';
+		if ( is_file( $path ) ) { unlink( $path ); }
+		$this->request( $title, 'vector', [ 'X-WD-Test-Coverage-Probe: 1' ] );
+		check( is_file( $path ), 'Existing-only coverage probe executed' );
+		$report = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
+		foreach ( $expected as $key => $value ) {
+			same( $value, $report[$key] ?? null, 'Coverage probe ' . $key );
+		}
+		echo json_encode( [ 'type' => 'coverage-probe', 'language' => $this->language,
+			'variants' => $report, 'files_unchanged' => true ], JSON_THROW_ON_ERROR ) . "\n";
+	}
+
 	/** Real HTTP candidate: preserve native emission, never store its header. */
 	public function probeChronologyCold( array $pages ): void {
 		$this->setFlag( 'chronology-cold', true );
 		try {
 			$title = $pages[0];
+			// Probe a cold page while a response veto prevents the subsequent
+			// independent GET from warming it. The probe itself may not write.
+			$this->setFlag( 'chronology-extra-cookie', true );
+			try {
+				$this->coverageProbe( $title, [ 'vector' => 'missing', 'minerva_android' => 'missing',
+					'minerva_iphone' => 'missing', 'reading' => 'missing' ] );
+			} finally { $this->setFlag( 'chronology-extra-cookie', false ); }
 			foreach ( [ 'vary-chronology-cookie', 'chronology-extra-cookie', 'chronology-body-marker', 'chronology-external-cluster' ] as $flag ) {
 				$this->setFlag( $flag, true );
 				try {
@@ -252,6 +272,13 @@ final class WDGraphHttpLab {
 					'fixture_title' => $title, 'observations' => $observations ], JSON_THROW_ON_ERROR ) . "\n";
 			}
 			$this->assertReading( $pages[0], 'created', 'vector-file' );
+			$this->coverageProbe( $pages[0], [ 'vector' => 'admitted', 'minerva_android' => 'admitted',
+				'minerva_iphone' => 'missing', 'reading' => 'admitted' ] );
+			$this->setFlag( 'rotate-domain', true );
+			try {
+				$this->coverageProbe( $pages[0], [ 'vector' => 'invalid', 'minerva_android' => 'invalid',
+					'minerva_iphone' => 'missing', 'reading' => 'invalid' ] );
+			} finally { $this->setFlag( 'rotate-domain', false ); }
 			$this->readApi( $pages[0], 'vector', 'fragment-cache', 'chronology-snapshot-derived' );
 			$this->assertCookieBypass( $pages[0] );
 		} finally { $this->setFlag( 'chronology-cold', false ); }
