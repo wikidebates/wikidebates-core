@@ -9,6 +9,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+define( 'WD_TEST_GRAPH_QUEUE', true );
 // The production panel sends useskin=vector even with graph cache reuse disabled.
 define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
 $reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
@@ -34,6 +35,7 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 ] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphJournalProbe.php';
 if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
 use MediaWiki\Api\ApiMain;
@@ -161,6 +163,18 @@ try {
 		$commit();
 	}
 	same( [], Journal::pending( $db ), 'Clean disposable journal' );
+	$probeDb = ArgumentGraphJournalProbe::primary();
+	$probeTimes = [];
+	for ( $i = 0; $i < 25; $i++ ) {
+		$probeStart = hrtime( true );
+		same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Clean journal never signals an early wakeup' );
+		$probeTimes[] = ( hrtime( true ) - $probeStart ) / 1e6;
+	}
+	sort( $probeTimes, SORT_NUMERIC );
+	echo json_encode( [ 'type' => 'wd-graph-journal-probe-lab', 'language' => $language,
+		'cache_reuse' => $reuse, 'samples' => count( $probeTimes ),
+		'median_ms' => round( $probeTimes[12], 3 ), 'max_ms' => round( $probeTimes[24], 3 ),
+	], JSON_THROW_ON_ERROR ) . "\n";
 	$contract = GraphReadReview::configuredContract( $language );
 	check( is_string( $contract ), 'Explicit synthetic reader review configured' );
 	check( GraphNavigationCache::protectsTitle( Title::newFromText( 'Project:Fixture' ) ),
@@ -603,6 +617,7 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed editorial mutation signals wakeup' );
 	if ( $preparationWindow !== null ) {
 		check( !$preparationWindow(), 'Actual native source edit closes the open preparation window' );
 		same( null, GraphPreparationWindow::open(), 'Dirty journal prevents a new background page' );
@@ -638,6 +653,7 @@ try {
 	same( 'reconciled-candidates', $repair['status'], 'Verified incremental relation repair' );
 	same( [], Journal::pending( $db ), 'Exact dirty tokens acknowledged' );
 	$commit();
+	same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Repaired journal stops signalling wakeup without certifying readers' );
 	$closed( $read(), 'Repair alone cannot republish authority' );
 	same( null, GraphPreparationWindow::open(), 'Repaired but unsealed generation cannot begin a prewarm' );
 	$epoch = $publish();
@@ -689,11 +705,22 @@ try {
 	$renamed = 'WD native recent renamed parent';
 	$old = Title::newFromText( $a );
 	$new = Title::newFromText( $renamed );
+	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
+		$temporary, \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() );
+	$movedId = $old->getArticleID();
+	$queuedBefore = $queue->current( $movedId );
+	check( is_array( $queuedBefore ), 'Direct edit already queued before move' );
 	$move = $services->getMovePageFactory()->newMovePage( $old, $new )->move( $human, 'Fixture move', true );
 	check( $move->isOK(), 'Real move with redirect succeeds without SMW' );
 	fsFlush();
 	Title::clearCaches();
+	$queuedAfter = $queue->current( $movedId );
+	check( is_array( $queuedAfter ) && $queuedAfter['generation'] !== $queuedBefore['generation'],
+		'Committed move republishes the existing queue generation even if the revision is unchanged' );
+	same( $services->getRevisionLookup()->getRevisionByTitle( $new )->getId(), $queuedAfter['revisionId'],
+		'Move queue records the current canonical revision' );
 	$closed( $read(), 'Real move closes the old graph fence' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed rename signals wakeup' );
 	$moveApi = $apiHtml( [ 'page' => $renamed ] );
 	check( str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && !$hasTitle( $moveApi, $alpha ),
 		'Renamed argument cannot render stale parents before verified repair' );
@@ -764,11 +791,20 @@ try {
 	$renamedOrphan = 'WD native recent renamed orphan';
 	$oldOrphan = Title::newFromText( $orphan );
 	$newOrphan = Title::newFromText( $renamedOrphan );
+	$orphanId = $oldOrphan->getArticleID();
+	$before = $queue->current( $orphanId );
+	check( is_array( $before ), 'Orphan direct edit already queued' );
 	$move = $services->getMovePageFactory()->newMovePage( $oldOrphan, $newOrphan )
 		->move( $human, 'Fixture move without redirect', false );
 	check( $move->isOK(), 'Real move without redirect succeeds' );
 	fsFlush();
 	Title::clearCaches();
+	$after = $queue->current( $orphanId );
+	check( is_array( $after ) && $after['generation'] !== $before['generation'],
+		'Move without redirect republishes the preparation generation' );
+	same( $services->getRevisionLookup()->getRevisionByTitle( $newOrphan )->getId(), $after['revisionId'],
+		'Move without redirect queues the current revision' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Move without redirect signals SQL mutation' );
 	$closed( $read(), 'Move without redirect closes the old graph fence' );
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers a move without redirect' );
@@ -794,6 +830,10 @@ try {
 	check( $status->isOK(), 'Real restore without SMW' );
 	fsFlush();
 	$closed( $read(), 'Restore cannot reuse old checkpoint' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ) );
+	$commit();
+	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ), 'Known global quarantine does not request targeted repair' );
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }

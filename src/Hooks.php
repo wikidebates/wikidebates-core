@@ -126,6 +126,11 @@ class Hooks {
 		}
 	}
 
+	/** A committed move may keep the same revision; refresh the queue generation. */
+	public static function queueMovedPageAfterCommit(int $pageId): void {
+		self::queuePageAfterCommit($pageId, null);
+	}
+
 	private static function queuePageAfterCommit(int $pageId, ?int $revisionId): void {
 		$services = MediaWikiServices::getInstance();
 		$directory = $services->getMainConfig()->get('WikidebatesCachePreparationDirectory');
@@ -139,8 +144,8 @@ class Hooks {
 						if ($revisionId !== null) {
 							$queue->enqueue($pageId, $revisionId);
 						} else {
-							// Refresh the generation after commit, including a reused
-							// page ID with the same or a lower current revision.
+							// Refresh the generation after a move or restore, including
+							// a page ID with the same or a lower current revision.
 							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
 								$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
 								return $row ? (int)$row->page_latest : null;
