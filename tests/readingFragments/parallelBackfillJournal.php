@@ -195,6 +195,13 @@ try {
 	parallelAssert($stopped['stop_requested'] && $stopped['desired_workers'] === 0 &&
 		$stopped['pause_reason'] === 'graph-deferred', 'A racing health sample cannot grant new permits');
 	mustReject(fn() => $reviewJournal->completed($oldToken, 0, 102, 'graph-deferred', []));
+	$recorded = false;
+	parallelAssert(!$reviewJournal->completed($oldToken, 0, 102, 'complete', ['vector' => 'HTTP_HIT']) &&
+		!$reviewJournal->exhausted($oldToken, 0) &&
+		!$reviewJournal->deferred($oldToken, 0, 102, 'WRITE_FAILED', $reviewQueue,
+			static function () use (&$recorded): void { $recorded = true; }) &&
+		!$recorded && $reviewJournal->snapshot() === $stopped,
+		'A racing completed page or failure cannot advance a lane after the atomic graph pause');
 	$reviewJournal->markPaused($oldToken);
 	$paused = $reviewJournal->snapshot();
 	parallelAssert($paused['state'] === 'paused' && $paused['lanes'][0]['after'] === 101 &&
@@ -299,7 +306,14 @@ try {
 			$deferQueue->current(1) === $legacy, 'Retired records cannot justify advancing the scan');
 	}
 	parallelAssert($deferQueue->enqueue(1, 11), 'Prepare a durable retry queue record');
-	$deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue);
+	mustReject(fn() => $deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue,
+		static function (): void { throw new RuntimeException('Fixture diagnostic write failed'); }));
+	parallelAssert($deferJournal->snapshot()['lanes'][0]['after'] === 0,
+		'Failed diagnostic write cannot advance the scan frontier');
+	$recorded = false;
+	parallelAssert($deferJournal->deferred($deferToken, 0, 1, 'WRITE_FAILED', $deferQueue,
+		static function () use (&$recorded): void { $recorded = true; }) && $recorded,
+		'Real failure diagnostic is retained before publishing deferred frontier');
 	$deferred = $deferJournal->snapshot();
 	parallelAssert($deferred['lanes'][0]['after'] === 1 &&
 		$deferred['metrics']['deferred'] === 1 &&
