@@ -328,6 +328,66 @@ try {
 		$deferQueue->current(1) !== null,
 		'Full scan can complete while a failed page remains retryable');
 
+	// Trials require an existing historical checkpoint. A collected trial
+	// preserves the ordinary cursor even if a later lane made progress.
+	$trialRoot = $root . '/trial';
+	if (!mkdir($trialRoot, 0700)) { throw new RuntimeException('Cannot make trial fixture'); }
+	$trialQueue = new CachePreparationQueue($trialRoot, 'trialwikidebates');
+	$trialJournal = new ParallelBackfillJournal($trialQueue, 'trialwikidebates');
+	$trialQueue->saveDailyCursor(100);
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, false, true, true));
+	$prior = $trialJournal->activate(100, 110, 2, $signature);
+	$trialJournal->exhausted($prior['run_id'], 0);
+	$trialJournal->exhausted($prior['run_id'], 1);
+	$trialJournal->markComplete($prior['run_id']);
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, true, false, true));
+	$trial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialToken = $trial['run_id'];
+	parallelAssert($trial['trial'] && $trial['desired_workers'] === 0 &&
+		ParallelBackfillJournal::blocksDailyScan($trial), 'Trial requires normal supervisor ownership');
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, false, true));
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	$trialJournal->completed($trialToken, 1, 106, 'complete', ['vector' => 'CREATED']);
+	$trialQueue->enqueue(103, 203);
+	$trialPending = $trialQueue->current(103);
+	$trialJournal->stopForGraph($trialToken);
+	$stoppedTrial = $trialJournal->snapshot();
+	$orphan = $trialJournal->tryLockLane(63);
+	parallelAssert(is_resource($orphan), 'Orphan edit lane fixture');
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	fclose($orphan);
+	$trialQueue->saveDailyCursor(101);
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	$trialQueue->saveDailyCursor(100);
+	parallelAssert($trialJournal->snapshot() === $stoppedTrial, 'Rejected trial ends preserve evidence');
+	$trialJournal->markTrialEnded($trialToken);
+	$ended = $trialJournal->snapshot();
+	parallelAssert($ended['state'] === 'trial-ended' && $ended['trial_end_reason'] === 'graph-deferred' &&
+		$ended['lanes'] === $stoppedTrial['lanes'] && $ended['metrics'] === $stoppedTrial['metrics'] &&
+		$ended['desired_workers'] === 0 && !ParallelBackfillJournal::blocksDailyScan($ended) &&
+		$trialQueue->dailyCursor() === 100 && $trialQueue->current(103) === $trialPending,
+		'Collected graph interruption releases ordinary scan without claiming completion or losing queue');
+	mustReject(fn() => $trialJournal->completed($trialToken, 0, 101, 'complete', []));
+	mustReject(fn() => $trialJournal->activate(100, 110, 3, $signature, false, true, true));
+	$secondTrial = $trialJournal->activate(100, 110, 3, $signature, true, true, true);
+	$token = $secondTrial['run_id'];
+	foreach ([0, 1, 2] as $lane) { $trialJournal->exhausted($token, $lane); }
+	mustReject(fn() => $trialJournal->markComplete($token));
+	$trialJournal->stop();
+	$trialJournal->markTrialEnded($token);
+	parallelAssert($trialJournal->snapshot()['trial_end_reason'] === 'range-exhausted' &&
+		$trialQueue->dailyCursor() === 100, 'Exhausted trial still never resets the ordinary cursor');
+	$thirdTrial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialJournal->stop();
+	$trialJournal->markTrialEnded($thirdTrial['run_id']);
+	parallelAssert($trialJournal->snapshot()['trial_end_reason'] === 'stop-requested',
+		'Time budget or explicit stop is not full exhaustion');
+	$failedTrial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialJournal->failed($failedTrial['run_id'], 0, 101, 'WRITE_FAILED');
+	mustReject(fn() => $trialJournal->markTrialEnded($failedTrial['run_id']));
+	parallelAssert(ParallelBackfillJournal::blocksDailyScan($trialJournal->snapshot()),
+		'Failed trial must not clear the safety gate');
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());

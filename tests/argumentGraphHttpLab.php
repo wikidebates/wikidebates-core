@@ -376,12 +376,30 @@ final class WDGraphHttpLab {
 				check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $mobile), 'Resumed Minerva CLI local admission');
 			}
 			same($renderCount, $this->renderCount(), 'All post-resume admission checks avoid new renders');
+			// A second explicitly requested, disposable trial reuses the real
+			// supervisor and leaves the ordinary cursor to the daily command.
+			$queue->saveDailyCursor($id - 1);
+			$children['trial'] = $spawn('trial', [...$options, '--trial', '--new-cycle']);
+			[$trialExit, $trialLog] = $collect($children['trial'], 100);
+			$trial = $journal->snapshot();
+			check($trialExit === 0 && $trial['state'] === 'trial-ended' &&
+				$trial['trial'] === true && $trial['trial_end_reason'] === 'range-exhausted' &&
+				$trial['last_failure'] === null && $queue->dailyCursor() === $id - 1,
+				'Actual collected trial preserves ordinary cursor: ' . substr($trialLog, -3000));
+			$children['ordinary-after-trial'] = $spawn('ordinary-after-trial', [
+				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
+				'--max-seconds=600', '--minerva-delay-ms=250', '--json'
+			]);
+			[$ordinaryExit, $ordinaryLog] = $collect($children['ordinary-after-trial'], 30);
+			check($ordinaryExit === 0 && $queue->dailyCursor() > $id - 1,
+				'Actual ordinary scan resumes after collected trial: ' . substr($ordinaryLog, -3000));
 			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
 				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
 				'renewal_same_generation' => true, 'ordinary_worker_excluded' => true,
 				'paused_without_frontier' => true, 'dirty_restart_refused' => true,
 				'new_generation_resume' => true, 'canonical_http_hits' => 3,
-				'canonical_cli_local_hits' => 3, 'reading_reused' => true
+				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
+				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);

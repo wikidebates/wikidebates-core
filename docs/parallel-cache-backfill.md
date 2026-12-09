@@ -316,3 +316,28 @@ un abandon explicite de la progression ancienne, pas une couverture
 complète. Les liens physiques du stockage privé ont été vérifiés par des fichiers
 jetables, sans toucher les checkpoints réels. Le scénario CLI de retrait
 est testé en laboratoire ; ne pas retirer un cycle réel sans nécessité.
+
+
+### Essai borné distinct du remplissage intégral
+
+Le mode expérimental `--trial` est réservé au superviseur `--execute
+--reviewed-graph`, avec un budget explicite de 600 à 1800 secondes. Il
+requiert un checkpoint historique préexistant ; un nouveau test exige
+`--new-cycle` sur un checkpoint terminal. Les verrous, les seuils de santé,
+les preuves et la priorité des éditions restent identiques. Ne pas ajouter
+ce mode aux crons avant validation de production.
+
+Après arrêt propre et collecte de tous les enfants, le journal passe à
+`trial-ended` (motif `stop-requested`, `graph-deferred` ou `range-exhausted`).
+Il conserve les compteurs et les plages mais ne publie **aucune** progression
+du test dans le curseur quotidien, même si toutes les plages sont épuisées.
+Le balayage normal peut reprendre au curseur initial et vérifier à nouveau
+les fichiers créés. Un échec ou un superviseur disparu reste bloquant, avec
+les mêmes procédures de reprise ou retrait explicite ; ne pas maquiller un
+échec en fin de test. Une reprise d'un test inachevé exige toujours `--trial`
+et les mêmes plages et signature. Archiver les rapports avant un nouvel
+essai ; les pages déjà préparées peuvent influencer la comparaison.
+
+Vérifier également les consommateurs externes de `--status` avant livraison :
+ils doivent distinguer un test terminé du remplissage complet. Aucun
+changement d'ordonnancement privé, de TTL ou de profil HTML n'est fourni.
