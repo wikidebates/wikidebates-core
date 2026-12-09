@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -194,40 +194,62 @@ final class WDGraphHttpLab {
 		}
 	}
 
-	/**
-	 * Observe real native chronology emission on repeated cookie-free GETs.
-	 * No artificial response header, no purge, no changes to application code.
-	 */
+	/** Real HTTP candidate: preserve native emission, never store its header. */
 	public function probeChronologyCold( array $pages ): void {
 		$this->setFlag( 'chronology-cold', true );
 		try {
+			$title = $pages[0];
+			foreach ( [ 'vary-chronology-cookie', 'chronology-extra-cookie', 'chronology-body-marker' ] as $flag ) {
+				$this->setFlag( $flag, true );
+				try {
+					$response = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ] );
+					same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true, 512, JSON_THROW_ON_ERROR ),
+						'No preexisting file for negative case ' . $flag );
+					same( 'BYPASS; reason=header-set-cookie', $response['cache'], 'Reject ' . $flag );
+					check( count( $response['headers']['set-cookie'] ?? [] ) >= 1, 'Native response header remains present' );
+					echo json_encode( [ 'type' => 'chronology-negative', 'language' => $this->language,
+						'flag' => $flag, 'cache' => $response['cache'] ], JSON_THROW_ON_ERROR ) . "\n";
+				} finally { $this->setFlag( $flag, false ); }
+			}
+			$this->setFlag( 'chronology-cold', false );
+			$this->setFlag( 'chronology-fake-cookie', true );
+			try {
+				$response = $this->request( $title, 'vector' );
+				same( 'BYPASS; reason=header-set-cookie', $response['cache'], 'A lookalike is not a native cookie' );
+				check( count( $response['headers']['set-cookie'] ?? [] ) === 1, 'Fake cookie fixture emitted only its own header' );
+			} finally {
+				$this->setFlag( 'chronology-fake-cookie', false );
+				$this->setFlag( 'chronology-cold', true );
+			}
 			foreach ( $pages as $title ) {
 				$observations = [];
-				foreach ( [ 'vector', 'vector', 'vector', 'minerva', 'minerva' ] as $skin ) {
+				foreach ( [ 'vector', 'minerva' ] as $skin ) {
+					$first = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
+					same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true, 512, JSON_THROW_ON_ERROR ),
+						'Cold candidate must not have a preexisting snapshot' );
+					same( 'MISS', $first['cache'], 'Native chronology response publishes safe HTML' );
+					$cookies = $first['headers']['set-cookie'] ?? [];
+					same( 'RETRY_REVIEWED_COOKIE_CHRONOLOGY', VectorCacheEligibility::reviewedResponseFailure(
+						'BYPASS; reason=header-set-cookie', $cookies ), 'Original response retains the native cookie' );
+					$this->transport( $first );
 					$before = $this->renderCount();
-					$response = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
-					$local = json_decode( file_get_contents( $this->state . '/local-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
-					check( is_bool( $local ), 'Existing snapshot admission observed before each GET' );
-					$cookies = $response['headers']['set-cookie'] ?? [];
-					$state = $response['cache'];
-					$reason = VectorCacheEligibility::reviewedResponseFailure( $state, $cookies );
-					if ( $state === 'HIT' || $state === 'MISS' ) {
-						same( [], $cookies, 'No response cookie may be stored or replayed' );
-						$this->transport( $response );
-					}
-					if ( $reason === 'RETRY_REVIEWED_COOKIE_CHRONOLOGY' ) {
-						same( 'BYPASS; reason=header-set-cookie', $state, 'Native chronology response remains refused' );
-					}
-					$observations[] = [
-						'skin' => $skin, 'local_before' => $local,
-						'cache' => in_array( $state, [ 'MISS', 'HIT' ], true ) ? $state : $reason,
-						'cookie_count' => count( $cookies ), 'renders' => $this->renderCount() - $before,
-						'body_sha256' => hash( 'sha256', $response['body'] ),
-					];
+					$second = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ] );
+					same( true, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true, 512, JSON_THROW_ON_ERROR ),
+						'Existing-only local admission of the new snapshot' );
+					same( 'HIT', $second['cache'], 'Next ordinary request reuses the actual snapshot' );
+					same( [], $second['headers']['set-cookie'] ?? [], 'Native client cookie is never replayed' );
+					same( $first['body'], $second['body'], 'Public HTML bytes match' );
+					same( $before, $this->renderCount(), 'Replay skips skin rendering' );
+					$this->transport( $second );
+					$observations[] = [ 'skin' => $skin, 'cold' => $first['cache'], 'warm' => $second['cache'],
+						'cold_cookie_count' => count( $cookies ), 'warm_cookie_count' => 0, 'same_bytes' => true ];
 				}
-				echo json_encode( [ 'type' => 'chronology-cold-probe', 'language' => $this->language,
+				echo json_encode( [ 'type' => 'chronology-snapshot-candidate', 'language' => $this->language,
 					'fixture_title' => $title, 'observations' => $observations ], JSON_THROW_ON_ERROR ) . "\n";
 			}
+			$this->assertReading( $pages[0], 'created', 'vector-file' );
+			$this->readApi( $pages[0], 'vector', 'fragment-cache', 'chronology-snapshot-derived' );
+			$this->assertCookieBypass( $pages[0] );
 		} finally { $this->setFlag( 'chronology-cold', false ); }
 	}
 

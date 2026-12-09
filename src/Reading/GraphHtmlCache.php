@@ -216,6 +216,44 @@ final class GraphHtmlCache {
 		return null;
 	}
 
+	/**
+	 * Native chronology is transport state, not reusable HTML, but only
+	 * discard its exact proven header from the in-memory storage input.
+	 * The actual HTTP response is unchanged. All unknown or additional
+	 * cookies still reach ResponsePolicy and are rejected.
+	 */
+	private static function storageHeaderLines(string $html, array $lines, $context): array {
+		if (!method_exists(\MediaWiki\MediaWikiEntryPoint::class, 'nativeChronologyResponseHeader')) {
+			return $lines;
+		}
+		$out = $context->getOutput();
+		$native = \MediaWiki\MediaWikiEntryPoint::nativeChronologyResponseHeader($out);
+		if ($native === null) { return $lines; }
+		$cookies = array_values(array_filter($lines,
+			static fn(string $line): bool => preg_match('/\ASet-Cookie\s*:/iD', $line) === 1));
+		if ($cookies !== [$native] ||
+			!preg_match('/\AcpPosIndex=[1-9][0-9]{0,18}(?:@|%40)[1-9][0-9]{0,18}(?:#|%23)([a-f0-9]{32});/D',
+				trim(substr($native, strpos($native, ':') + 1)), $match) ||
+			$context->getRequest()->getHeader('Cookie') || $context->getUser()->isRegistered() ||
+			$context->getRequest()->getSession()->isPersistent() ||
+			in_array('cpPosIndex', $out->getCacheVaryCookies(), true)) {
+			return $lines;
+		}
+		$services = MediaWikiServices::getInstance();
+		$lb = $services->getDBLoadBalancer();
+		if ($lb->getServerCount() !== 1 || $lb->hasStreamingReplicaServers() ||
+			$services->getDBLoadBalancerFactory()->hasStreamingReplicaServers()) {
+			return $lines;
+		}
+		// Never retain the per-client marker in the reusable representation.
+		if (stripos($html, $match[1]) !== false) { return $lines; }
+		$filtered = array_values(array_filter($lines, static fn(string $line): bool => $line !== $native));
+		foreach ($filtered as $line) {
+			if (stripos($line, $match[1]) !== false) { return $lines; }
+		}
+		return $filtered;
+	}
+
 	private static function diagnostic($context, string $state): void {
 		if (!headers_sent() && $context->getConfig()->get('MinervaFileCacheDebugHeaders')) {
 			header('X-Wikidebates-Graph-HTML-Cache: ' . $state);
@@ -353,7 +391,8 @@ final class GraphHtmlCache {
 						self::bypass($context, $reason);
 						return $html;
 					}
-					$headers = ResponsePolicy::headersForReviewedStorage($html, headers_list(), $skin, $reason);
+					$headers = ResponsePolicy::headersForReviewedStorage($html,
+						self::storageHeaderLines($html, headers_list(), $context), $skin, $reason);
 					if ($headers === null) {
 						// Only bounded policy identifiers can leave the renderer.
 						$reason = in_array($reason, ['html', 'nonce', 'cache-control', 'vary',

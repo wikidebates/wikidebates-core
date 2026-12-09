@@ -138,6 +138,16 @@ function wdGraphHttpSettings( $settings ): void {
 				if ( is_file( $state . '/veto-output' ) ) {
 					$out->disableClientCache();
 				}
+				if ( is_file( $state . '/chronology-extra-cookie' ) ) {
+					setcookie( 'wd_fixture_other', 'fixture', time() + 10 );
+				}
+				if ( is_file( $state . '/chronology-fake-cookie' ) ) {
+					setcookie( 'cpPosIndex', '1@' . time() . '#' . str_repeat( 'a', 32 ), time() + 10 );
+				}
+				if ( is_file( $state . '/chronology-body-marker' ) ) {
+					$marker = \MediaWiki\MediaWikiServices::getInstance()->getChronologyProtector()->getClientId();
+					$out->addHTML( '<span>' . htmlspecialchars( $marker ) . '</span>' );
+				}
 				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );
 			} ],
 		],
