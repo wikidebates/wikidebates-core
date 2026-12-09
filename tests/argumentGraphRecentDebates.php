@@ -34,6 +34,7 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 ] );
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphJournalProbe.php';
 if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
 use MediaWiki\Api\ApiMain;
@@ -161,6 +162,18 @@ try {
 		$commit();
 	}
 	same( [], Journal::pending( $db ), 'Clean disposable journal' );
+	$probeDb = ArgumentGraphJournalProbe::primary();
+	$probeTimes = [];
+	for ( $i = 0; $i < 25; $i++ ) {
+		$probeStart = hrtime( true );
+		same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Clean journal never signals an early wakeup' );
+		$probeTimes[] = ( hrtime( true ) - $probeStart ) / 1e6;
+	}
+	sort( $probeTimes, SORT_NUMERIC );
+	echo json_encode( [ 'type' => 'wd-graph-journal-probe-lab', 'language' => $language,
+		'cache_reuse' => $reuse, 'samples' => count( $probeTimes ),
+		'median_ms' => round( $probeTimes[12], 3 ), 'max_ms' => round( $probeTimes[24], 3 ),
+	], JSON_THROW_ON_ERROR ) . "\n";
 	$contract = GraphReadReview::configuredContract( $language );
 	check( is_string( $contract ), 'Explicit synthetic reader review configured' );
 	check( GraphNavigationCache::protectsTitle( Title::newFromText( 'Project:Fixture' ) ),
@@ -603,6 +616,7 @@ try {
 	fsSave( $beta, $debate() );
 	fsFlush();
 	$closed( $read(), 'Real committed relation removal closes fence' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed editorial mutation signals wakeup' );
 	if ( $preparationWindow !== null ) {
 		check( !$preparationWindow(), 'Actual native source edit closes the open preparation window' );
 		same( null, GraphPreparationWindow::open(), 'Dirty journal prevents a new background page' );
@@ -638,6 +652,7 @@ try {
 	same( 'reconciled-candidates', $repair['status'], 'Verified incremental relation repair' );
 	same( [], Journal::pending( $db ), 'Exact dirty tokens acknowledged' );
 	$commit();
+	same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Repaired journal stops signalling wakeup without certifying readers' );
 	$closed( $read(), 'Repair alone cannot republish authority' );
 	same( null, GraphPreparationWindow::open(), 'Repaired but unsealed generation cannot begin a prewarm' );
 	$epoch = $publish();
@@ -694,6 +709,7 @@ try {
 	fsFlush();
 	Title::clearCaches();
 	$closed( $read(), 'Real move closes the old graph fence' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed rename signals wakeup' );
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers old and new names and affected source' );
 	same( [], Journal::pending( $db ), 'Move journal drained without source rewrites' );
@@ -727,6 +743,10 @@ try {
 	check( $status->isOK(), 'Real restore without SMW' );
 	fsFlush();
 	$closed( $read(), 'Restore cannot reuse old checkpoint' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ) );
+	$commit();
+	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ), 'Known global quarantine does not request targeted repair' );
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }
