@@ -81,7 +81,11 @@ final class WDGraphHttpLab {
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$start = hrtime( true );
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
-		$body = file_get_contents( $this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query, '', '&', PHP_QUERY_RFC3986 ),
+		// Match Title::getFullURL() for the fixture's ArticlePath, including
+		// literal namespace colons. Distinct encoded URLs are distinct cache variants.
+		$url = $query === [] ? $this->origin . '/index.php?title=' . wfUrlencode( $canonical ) :
+			$this->origin . '/index.php?' . http_build_query( [ 'title' => $canonical ] + $query, '', '&', PHP_QUERY_RFC3986 );
+		$body = file_get_contents( $url,
 			false, stream_context_create( [ 'http' => [
 				'method' => 'GET', 'timeout' => 30, 'ignore_errors' => true, 'follow_location' => 0,
 				'header' => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity', 'Accept-Language: ' . $this->language, ...$extra ],
