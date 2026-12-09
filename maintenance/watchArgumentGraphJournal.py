@@ -118,6 +118,48 @@ def private_lock(path):
 		raise
 
 
+def directory_stamp(path, webroot):
+	"""A private existing queue directory's identity, never its record contents."""
+	path = path.expanduser().absolute()
+	if path.resolve(strict=True) != path or path.is_relative_to(webroot):
+		raise ValueError("Expected a canonical queue outside the web root")
+	info = path.lstat()
+	if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+		raise ValueError("Expected a private queue directory")
+	return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
+		clock=time.monotonic, sleep=time.sleep):
+	"""Only directory metadata while idle; SQL confirms a changed hint.
+
+	The existing queue publishes records by atomic rename. Background queue
+	maintenance can also change the directory, and events can be missed
+	across windows. No hint provides graph authority; cron is unchanged.
+	This experimental mode deliberately never invokes the writing runner.
+	"""
+	deadline = clock() + seconds
+	def snapshot():
+		return tuple(directory_stamp(path, webroot) for path in directories)
+	previous = snapshot()
+	checks = 0
+	while deadline - clock() >= 3:
+		sleep(min(interval_ms / 1000, max(0, deadline - clock() - 3)))
+		current = snapshot()
+		if any(a[:2] != b[:2] for a, b in zip(previous, current)):
+			return "hint-directory-replaced", checks
+		if current == previous:
+			if deadline - clock() <= 3:
+				break
+			continue
+		previous = current
+		checks += 1
+		status = probe(min(6, deadline - clock()), interval_ms, single=True)
+		if status != "idle":
+			return status, checks
+	return "no-dirty-hint", checks
+
+
 def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic, sleep=time.sleep):
 	"""One bounded window and at most one extra pass, even on failure.
 
@@ -154,10 +196,14 @@ def main():
 	parser.add_argument("--review-directory", type=Path, default=Path.home() / "files/wikidebates-graph-reviews")
 	parser.add_argument("--seconds", type=int, default=45)
 	parser.add_argument("--interval-ms", type=int, default=1000)
+	parser.add_argument("--hint-fr", type=Path, help="Existing private FR cache preparation queue (observation only)")
+	parser.add_argument("--hint-en", type=Path, help="Existing private EN cache preparation queue (observation only)")
 	parser.add_argument("--wake", action="store_true", help="Explicitly allow one extra invocation of the existing minute runner")
 	args = parser.parse_args()
 	if not 5 <= args.seconds <= 50 or not 500 <= args.interval_ms <= 2000:
 		parser.error("Expected 5–50 seconds and 500–2000 ms")
+	if (args.hint_fr is None) != (args.hint_en is None) or (args.hint_fr is not None and args.wake):
+		parser.error("Both queue hints are required; this mode is observation only")
 	mw = PRODUCTION.resolve(strict=True)
 	root = (mw / "extensions/Wikidebates/maintenance").resolve(strict=True)
 	probe_root = Path(__file__).resolve().parent
@@ -196,7 +242,7 @@ def main():
 	def runner():
 		return I["cron_runner"](subprocess.check_output(["crontab", "-l"]), state)
 
-	def probe(budget, interval_ms):
+	def probe(budget, interval_ms, single=False):
 		start = time.monotonic()
 		try:
 			fd = F["acquire_lock"](F["LOCK_DIR"], shared=True, wait_seconds=0)
@@ -208,7 +254,7 @@ def main():
 			if busy(state / "launcher.lock"):
 				return "maintenance-busy"
 			config = settings()
-			samples = max(1, min(30, int((budget - 2) * 1000 / interval_ms) + 1))
+			samples = 1 if single else max(1, min(30, int((budget - 2) * 1000 / interval_ms) + 1))
 			commands = {}
 			for lang in LANGUAGES:
 				item = config[lang]
@@ -246,7 +292,13 @@ def main():
 		if args.wake:
 			fd = private_lock(state / "journal-observer.lock")
 		original = runner() if args.wake else None
-		status, batches = observe_window(args.seconds, args.interval_ms, probe, wake if args.wake else None)
+		if args.hint_fr is not None:
+			if args.hint_fr.resolve(strict=True) == args.hint_en.resolve(strict=True):
+				raise ValueError("Expected distinct queue directories")
+			status, batches = observe_queue_hints(args.seconds, args.interval_ms,
+				(args.hint_fr, args.hint_en), mw, probe)
+		else:
+			status, batches = observe_window(args.seconds, args.interval_ms, probe, wake if args.wake else None)
 	except BlockingIOError:
 		status, batches = "observer-busy", 0
 	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
@@ -257,6 +309,7 @@ def main():
 	after = resource.getrusage(resource.RUSAGE_CHILDREN)
 	print(json.dumps({
 		"type": "wd-graph-wakeup-observation", "wake_enabled": args.wake,
+		"observation": "queue-hints" if args.hint_fr is not None else "sql-polling",
 		"status": status, "batches": batches,
 		"elapsed_ms": round((time.monotonic() - start) * 1000, 3),
 		"child_cpu_ms": round((after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000, 3),
