@@ -21,7 +21,8 @@ if ( $httpEnabled && !$reuse ) {
 // regression fixture. Farm HTTP CI automatically executes both, with
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
-	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' ) {
+	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
+	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -518,6 +519,26 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
+			$publish();
+			$httpLab->probeReviewedParallel($b, $neutralName, $alpha, $beta, $publish,
+				static function () use ($beta, $debate, $commit, $db): void {
+					fsSave($beta, $debate());
+					fsFlush();
+					$commit();
+					check(Journal::pending($db) !== [], 'Real in-flight ancestor edit closes the graph');
+					same(null, GraphPreparationWindow::capture(), 'Dirty generation refuses new preparation');
+					$commit();
+				},
+				static function () use ($db, $commit, $publish): int {
+					$result = GraphRepairBatch::runCampaign(100, 10, false, 50, null, true, true, true);
+					same('reconciled-candidates', $result['status'], 'Real graph repair after paused supervisor');
+					same([], Journal::pending($db), 'Real dirty journal drained');
+					$commit();
+					return $publish();
+				});
+			return;
+		}
 		if ( getenv( 'WD_TEST_PROFILE_REUSE' ) === '1' ) {
 			$publish();
 			$httpLab->probeReviewedProfile( $b, $neutralName, $orphan );
