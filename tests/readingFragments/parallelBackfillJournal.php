@@ -501,6 +501,20 @@ try {
 		$latestHistory['cache_signature'] === $signature,
 		'Only actual exhaustion and collected completion publish a new cycle identity');
 
+	$scheduled = $rebuildJournal->activate(0, 120, 3, $signature, true, true, false, null, 103, true);
+	parallelAssert($scheduled['scheduled_reconstruction'] === true, 'Scheduler owns only its own marked cycles');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($scheduled['run_id']);
+	$rebuildJournal->requestManualStop();
+	parallelAssert($rebuildJournal->snapshot()['manual_stop_requested'] === true,
+		'Explicit operator stop prevents future scheduled resumes even when already paused');
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103, true));
+	$manualResume = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	parallelAssert(!isset($manualResume['manual_stop_requested']) && $manualResume['scheduled_reconstruction'] === true,
+		'Only explicit operator resume clears the sticky stop');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($manualResume['run_id']);
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());

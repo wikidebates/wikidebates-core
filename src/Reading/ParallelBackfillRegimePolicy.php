@@ -79,7 +79,7 @@ final class ParallelBackfillRegimePolicy {
 		return self::validContext($context) && $now > 0 && self::observe($row, $context, $now) !== null;
 	}
 
-	private static function validContext(?array $context): bool {
+	public static function validContext(?array $context): bool {
 		return $context !== null && count($context) === 3 &&
 			in_array($context['wiki'] ?? null, self::WIKIS, true) &&
 			is_string($context['signature'] ?? null) &&
@@ -87,7 +87,7 @@ final class ParallelBackfillRegimePolicy {
 			is_int($context['graph_epoch'] ?? null) && $context['graph_epoch'] > 0;
 	}
 
-	private static function healthy(array $health): bool {
+	public static function healthy(array $health): bool {
 		$load = $health['load_1m'] ?? null;
 		return is_int($health['cpu_capacity'] ?? null) && $health['cpu_capacity'] >= 5 &&
 			(is_int($load) || is_float($load)) && is_finite((float)$load) && $load >= 0 && $load <= 4 &&

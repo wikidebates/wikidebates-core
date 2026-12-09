@@ -630,3 +630,22 @@ ou un nouveau cycle non terminé ne remplace pas cette mémoire. Les anciens
 checkpoints de reconstruction terminés restent lisibles. Cette information
 doit permettre à la planification de distinguer un cache à reconstruire
 d'un balayage déjà effectué dont certains fichiers restent inéligibles.
+
+
+#### Planification sans boucle de reconstruction
+
+Le conseil de lancement exige deux observations indépendantes de manque
+important, et non le simple maintien du régime par hystérésis. Après
+une reconstruction intégrale terminée, les observations doivent être
+postérieures à sa fin. Avec la même signature de cache, une nouvelle
+reconstruction exige en outre une preuve intermédiaire de couverture
+restaurée (deux observations à au moins 90 %), puis deux nouvelles
+observations de manque important. Un changement de signature peut
+justifier un nouveau cycle avec des preuves récentes. La preuve de
+rétablissement est propre au cycle terminé et à la version des validateurs.
+
+Les cycles planifiés portent un marqueur distinct. Une reprise automatique
+ne peut adopter un cycle manuel, en échec, retiré, incompatible ou
+explicitement arrêté par l'opérateur. Un battement de coeur récent interdit
+la reprise automatique. Ce code exprime un conseil ; les verrous et les
+autres conditions de lancement restent obligatoires.
