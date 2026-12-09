@@ -58,7 +58,7 @@ def observations(root):
 			summary = json.loads(read_file(summary_path, 65536))
 			if summary.get("mode") != "maintain-reviewed" or summary.get("status") != "complete" or \
 				any(key.startswith("handoff") for key in summary) or set(summary.get("wikis", {})) != set(LANGUAGES):
-				raise ValueError("Not an ordinary completed pass")
+				raise ValueError("Not a completed non-handoff pass")
 			pair = {}
 			for lang in LANGUAGES:
 				if summary["wikis"][lang].get("reviewed_maintenance_checkpoint_status") != "checkpoint-written":
@@ -120,7 +120,7 @@ def main():
 	print(json.dumps({
 		"type": "wd-graph-maintenance-timings", "examined": examined, "excluded": excluded,
 		"wikis": {lang: aggregate(samples[lang]) for lang in LANGUAGES},
-		"limitations": "Completed ordinary paired reports only; excludes queue waiting, bootstrap and unobserved failures",
+		"limitations": "Completed paired reports; invocation origin not attested; excludes queue waiting, bootstrap and unobserved failures",
 	}, separators=(",", ":"), allow_nan=False))
 
 
