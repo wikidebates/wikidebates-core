@@ -24,6 +24,7 @@ require __DIR__ . '/bibliographyStructurePlan.php';
 require __DIR__ . '/bibliographyAuthorEnrichment.php';
 require __DIR__ . '/bibliographySuggestions.php';
 require __DIR__ . '/metadataProjection.php';
+require __DIR__ . '/classificationAuditFields.php';
 require __DIR__ . '/metadataSearchPresentation.php';
 require __DIR__ . '/nativeMinervaMenu.php';
 require __DIR__ . '/wikipediaPreview.php';
