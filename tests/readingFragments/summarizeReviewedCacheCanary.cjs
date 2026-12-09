@@ -31,7 +31,7 @@ function summarizeCanary(beforeText, logText, afterText) {
 	const finals = rows.filter(row => row.mode === 'execute');
 	if (finals.length !== 1 || rows.at(-1) !== finals[0]) { fail('Expected one final supervisor report'); }
 	const end = finals[0], old = before.checkpoint, current = after.checkpoint;
-	if (!current || !['paused', 'complete'].includes(end.state) ||
+	if (!current || !['paused', 'complete', 'trial-ended'].includes(end.state) ||
 		current.state !== end.state || end.last_failure !== null || current.last_failure !== null ||
 		!Number.isFinite(end.duration_seconds) || end.duration_seconds <= 0 ||
 		current.contiguous_after !== end.contiguous_after ||
@@ -40,11 +40,53 @@ function summarizeCanary(beforeText, logText, afterText) {
 		(current.pause_reason ?? null) !== (end.pause_reason ?? null)) {
 		fail('No confirmed successful reviewed trial');
 	}
-	if (old !== null && !['complete', 'retired', 'paused'].includes(old.state)) {
+	// Recognize an explicit collected trial, not a successful historical sweep.
+	const trialEnded = (c) => {
+		if (!c || c.state !== 'trial-ended' || c.trial !== true ||
+			c.stop_requested !== true || c.desired_workers !== 0 ||
+			c.last_failure !== null || !Number.isSafeInteger(c.trial_ended_at) ||
+			c.trial_ended_at < 1 || !Number.isSafeInteger(c.start_after) ||
+			c.start_after < 0 || !Number.isSafeInteger(c.high_watermark) ||
+			!Array.isArray(c.lanes) || ![2, 3].includes(c.lanes.length)) {
+			fail('Malformed collected trial');
+		}
+		let previous = c.start_after;
+		for (const lane of c.lanes) {
+			if (!lane || lane.start !== previous || !Number.isSafeInteger(lane.end) ||
+				lane.end <= lane.start || !Number.isSafeInteger(lane.after) ||
+				lane.after < lane.start || lane.after > lane.end ||
+				typeof lane.done !== 'boolean' || (lane.done && lane.after !== lane.end)) {
+				fail('Malformed collected trial lanes');
+			}
+			previous = lane.end;
+		}
+		const first = c.lanes.find(lane => !lane.done);
+		const frontier = first ? first.after : previous;
+		const reason = first ? (c.pause_reason ?? 'stop-requested') : 'range-exhausted';
+		if (previous !== c.high_watermark || frontier !== c.contiguous_after ||
+			!['range-exhausted', 'graph-deferred', 'stop-requested'].includes(reason) ||
+			c.trial_end_reason !== reason ||
+			(c.pause_reason != null && !['graph-deferred', 'stop-requested'].includes(c.pause_reason))) {
+			fail('Inconsistent collected trial frontier or reason');
+		}
+	};
+	if (current.state === 'trial-ended') {
+		trialEnded(current);
+		if (end.trial !== true || end.stop_requested !== true ||
+			end.trial_end_reason !== current.trial_end_reason || old === null) {
+			fail('Unconfirmed explicit trial termination');
+		}
+	} else if (current.trial != null || end.trial === true ||
+		current.trial_end_reason != null || end.trial_end_reason != null) {
+		fail('Trial cannot be reported as a historical sweep');
+	}
+	if (old?.state === 'trial-ended') { trialEnded(old); }
+	if (old !== null && !['complete', 'retired', 'paused', 'trial-ended'].includes(old.state)) {
 		fail('Initial checkpoint is not a clean stopped state');
 	}
 	const resumed = old?.state === 'paused';
-	if (resumed && (old.created_at !== current.created_at ||
+	if (resumed && ((old.trial ?? false) !== (current.trial ?? false) ||
+		old.created_at !== current.created_at ||
 		old.cache_signature !== current.cache_signature ||
 		old.start_after !== current.start_after ||
 		old.high_watermark !== current.high_watermark ||
@@ -77,8 +119,8 @@ function summarizeCanary(beforeText, logText, afterText) {
 	const samples = rows.filter(row => row.mode === 'resources');
 	if (!samples.length || samples.some(row => !Number.isInteger(row.permits) ||
 		row.permits < 0 || row.permits > current.lanes.length)) { fail('Invalid or missing governor samples'); }
-	const stats = (key) => {
-		const values = samples.map(row => row[key]).filter(n => Number.isFinite(n) && n >= 0)
+	const stats = (key, read = row => row[key]) => {
+		const values = samples.map(read).filter(n => Number.isFinite(n) && n >= 0)
 			.sort((a, b) => a - b);
 		const percentile = (p) => values.length ? values[Math.ceil(values.length * p) - 1] : null;
 		return { observed: values.length, missing: samples.length - values.length,
@@ -87,16 +129,18 @@ function summarizeCanary(beforeText, logText, afterText) {
 	};
 	const rate = n => Number((n * 60 / end.duration_seconds).toFixed(3));
 	return {
-		wiki, resumed, state: end.state, pause_reason: current.pause_reason ?? null,
+		wiki, resumed, state: end.state, trial: current.trial === true,
+		trial_end_reason: current.trial_end_reason ?? null, pause_reason: current.pause_reason ?? null,
 		duration_seconds: end.duration_seconds, configured_workers: current.lanes.length,
 		counters, by_phase: byPhase, historical_completed_per_min: rate(counters.completed),
 		historical_processed_per_min: rate(counters.completed + counters.skipped + counters.deferred),
 		cache_creations_per_min: rate(counters.cache_created),
 		samples: samples.length, zero_permit_samples: samples.filter(row => row.permits === 0).length,
+		historical_permit_capacity: stats('permits', row => Math.max(0, row.permits - 1)),
 		non_200_samples: samples.filter(row => row.health_http !== 200).length,
 		resources: Object.fromEntries(['permits', 'load_1m', 'available_mb', 'health_ms',
 			'database_ms', 'fpm_active', 'fpm_idle', 'fpm_listen_queue'].map(key => [key, stats(key)])),
-		note: 'Aggregate operations, not unique pages or coverage. Samples are not time-weighted; health URL is not representative visitor latency. No automatic activation decision.'
+		note: 'Aggregate operations, not unique pages or coverage. Samples are not time-weighted; health URL is not representative visitor latency. Reviewed supervisor reserves one permit for the edit queue; historical permit capacity is not utilization. These reports do not independently observe the ordinary daily cursor. No automatic activation decision.'
 	};
 }
 
@@ -132,7 +176,36 @@ function selfTest(summarize) {
 	rejects(status(old),json(end),status(after),'missing samples');
 	rejects(status(checkpoint(40,'paused')),log,status(after),'counter regression');
 	rejects(status(old),log+'\n{bad json}',status(after),'corrupt input');
-	return {passed:13};
+	// New trial logs must be independently identifiable as collected trials.
+	const trial = {...checkpoint(30,'trial-ended'), trial:true, stop_requested:true,
+		desired_workers:0, trial_ended_at:601, trial_end_reason:'stop-requested',
+		lanes:[{start:0,end:50,after:30,done:false},{start:50,end:100,after:60,done:false}]};
+	const final = {...end,state:trial.state,trial:true,stop_requested:true,
+		pause_reason:null,trial_end_reason:trial.trial_end_reason};
+	const trialLog = [json(sample),json({...sample,permits:0}),json(final)].join('\n');
+	const prior = checkpoint(500,'complete');
+	const trialResult = summarize(status(prior),trialLog,status(trial));
+	check(trialResult.trial && trialResult.trial_end_reason==='stop-requested' &&
+		trialResult.counters.completed===30 && trialResult.historical_permit_capacity.max===1,
+		'collected trial with one historical permit');
+	check(summarize(status(trial),trialLog,status(trial)).counters.completed===30,'new trial after collected trial');
+	rejects(status(null),trialLog,status(trial),'trial cannot start without predecessor');
+	rejects(status(old),trialLog,status(trial),'ordinary paused sweep cannot become trial');
+	rejects(status(prior),trialLog,status({...trial,trial:false}),'missing trial marker');
+	rejects(status(prior),trialLog,status({...trial,desired_workers:1}),'trial with outstanding permits');
+	rejects(status(prior),trialLog,status({...trial,stop_requested:false}),'trial without stop');
+	rejects(status(prior),trialLog.replace('"trial_end_reason":"stop-requested"','"trial_end_reason":"range-exhausted"'),status(trial),'mismatched final reason');
+	rejects(status(prior),trialLog,status({...trial,lanes:[trial.lanes[0],{...trial.lanes[1],start:51}]}),'noncontiguous lanes');
+	rejects(status(prior),trialLog,status({...trial,trial_end_reason:'range-exhausted'}),'unfinished trial falsely exhausted');
+	rejects(status(prior),log,status({...after,trial:true}),'trial misclassified as paused sweep');
+	const exhausted = {...trial,contiguous_after:100,trial_end_reason:'range-exhausted',
+		lanes:trial.lanes.map(lane=>({...lane,after:lane.end,done:true}))};
+	const exhaustedLog = [json(sample),json({...final,contiguous_after:100,trial_end_reason:'range-exhausted'})].join('\n');
+	check(summarize(status(prior),exhaustedLog,status(exhausted)).trial_end_reason==='range-exhausted','fully exhausted trial remains trial');
+	const graph = {...trial,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'};
+	const graphLog = [json(sample),json({...final,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'})].join('\n');
+	check(summarize(status(prior),graphLog,status(graph)).trial_end_reason==='graph-deferred','graph-interrupted collected trial');
+	return {passed:26};
 }
 
 if (require.main === module) {
