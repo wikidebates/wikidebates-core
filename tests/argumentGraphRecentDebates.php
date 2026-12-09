@@ -37,6 +37,7 @@ require __DIR__ . '/fullstackSupport.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphJournalProbe.php';
 if ( $httpEnabled ) { require __DIR__ . '/argumentGraphHttpLab.php'; }
 
 use MediaWiki\Api\ApiMain;
@@ -692,9 +693,22 @@ try {
 	// guard is real; synthetic reader approval and the already booted CLI
 	// exclude production runtime fingerprints, launcher and scheduling delay.
 	$recoveryGuard = static fn () => $owner->verifyInstalled( $contract );
+	$probeDb = ArgumentGraphJournalProbe::primary();
+	$probeTimes = [];
+	for ( $i = 0; $i < 25; $i++ ) {
+		$probeStart = hrtime( true );
+		same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Clean graph never signals an early wakeup' );
+		$probeTimes[] = ( hrtime( true ) - $probeStart ) / 1e6;
+	}
+	sort( $probeTimes, SORT_NUMERIC );
+	echo json_encode( [ 'type' => 'wd-graph-journal-probe-lab', 'language' => $language,
+		'cache_reuse' => $reuse, 'samples' => count( $probeTimes ),
+		'median_ms' => round( $probeTimes[12], 3 ), 'max_ms' => round( $probeTimes[24], 3 ),
+	], JSON_THROW_ON_ERROR ) . "\n";
 	$runRecovery = static function ( string $case, string $page, ?string $parent, int $mutationFinished ) use (
-		$db, $language, $contract, $commit, $recoveryGuard, $apiHtml, $hasTitle, $reuse, $httpEnabled
+		$db, $language, $contract, $commit, $recoveryGuard, $apiHtml, $hasTitle, $reuse, $httpEnabled, $probeDb
 	): void {
+		same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed mutation signals wakeup: ' . $case );
 		$started = hrtime( true );
 		$repairMs = 0.0;
 		$pass = ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit, $recoveryGuard,
@@ -714,6 +728,7 @@ try {
 		check( $seal['checkpoint_written'] && Journal::matchesFence( $db, $contract, time() ),
 			'Fresh certificate admits the actual reader: ' . $case );
 		$commit();
+		same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Repaired journal stops signalling wakeup: ' . $case );
 		foreach ( [ false, true ] as $registered ) {
 			$html = $apiHtml( [ 'page' => $page ], $registered );
 			check( !str_contains( $html, 'wk-graph-navigation-unavailable' ) &&
@@ -855,6 +870,11 @@ try {
 	check( $status->isOK(), 'Real restore without SMW' );
 	fsFlush();
 	$closed( $read(), 'Restore cannot reuse old checkpoint' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ) );
+	$commit();
+	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ),
+		'Global quarantine does not signal an ordinary targeted wakeup' );
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }
