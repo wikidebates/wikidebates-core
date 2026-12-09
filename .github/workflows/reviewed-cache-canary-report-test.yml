@@ -1,0 +1,31 @@
+{
+	"name": "TEST ONLY - offline reviewed cache canary report",
+	"on": {
+		"push": {
+			"branches": [
+				"test/reviewed-cache-canary-report"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"report": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"name": "Verify Node.js syntax and offline report fixture assertions",
+					"run": "node --version\nnode --check tests/readingFragments/summarizeReviewedCacheCanary.cjs\nnode tests/readingFragments/summarizeReviewedCacheCanary.cjs --self-test"
+				}
+			]
+		}
+	}
+}
