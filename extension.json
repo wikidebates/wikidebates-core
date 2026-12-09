@@ -969,6 +969,9 @@
 			"scripts": [
 				"features/argumentRename.js"
 			],
+			"dependencies": [
+				"mediawiki.jqueryMsg"
+			],
 			"messages": [
 				"wikidebates-rename-title-select-all",
 				"wikidebates-rename-title-deselect-all",
