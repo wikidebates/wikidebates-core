@@ -382,6 +382,26 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** Fixture-only: expire an actual v3 API file, leaving its graph proof intact. */
+	public function expireTargetedDirectReading( string $title ): void {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' );
+		same( 1, count( $paths ), 'One private reviewed direct fragment fixture' );
+		$path = $paths[0];
+		check( is_file( $path ) && !is_link( $path ), 'Disposable direct fragment file' );
+		$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+		$proof = $entry['metadata']['_graph_cache'] ?? null;
+		check( is_array( $proof ) &&
+			$proof['version'] === \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::REVERSE_PROOF_VERSION &&
+			$proof['reason'] === \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::API_REASON &&
+			!isset( $entry['metadata']['_graph_html'] ), 'Direct API has actual v3 provenance' );
+		check( is_int( $entry['expires'] ) && $entry['expires'] > time() && $entry['expires'] < PHP_INT_MAX,
+			'Unlimited configured TTL still preserves a finite parser deadline' );
+		$entry['expires'] = time() - 1;
+		check( file_put_contents( $path, gzencode( json_encode( $entry, JSON_THROW_ON_ERROR ) ) ) !== false,
+			'Expire only the disposable direct payload' );
+	}
+
 	/** Corrupt only the disposable fragment file; never the full HTML source. */
 	public function corruptReading( string $title, string $kind ): void {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );

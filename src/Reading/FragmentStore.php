@@ -95,10 +95,13 @@ class FragmentStore {
 		} finally { fclose($lock); }
 	}
 
-	/** V2 reviewed API and derived HTML respect independent source expiry. */
+	/** All reviewed API proof formats and derived HTML retain source expiry. */
 	private static function sourceBound(array $metadata): bool {
-		return isset($metadata['_graph_html']) ||
-			(is_array($metadata['_graph_cache'] ?? null) && ($metadata['_graph_cache']['version'] ?? null) === 2);
+		// V3 only extends graph-generation admission, not parser lifetime.
+		// Preserve legacy v1/unreviewed TTL semantics; future reviewed proof
+		// versions must not silently lose their independent source deadline.
+		$version = is_array($metadata['_graph_cache'] ?? null) ? ($metadata['_graph_cache']['version'] ?? null) : null;
+		return isset($metadata['_graph_html']) || (is_int($version) && $version >= 2);
 	}
 
 	private function validatedEntry(string $path, string $generation, array $identity): ?array {
@@ -134,7 +137,7 @@ class FragmentStore {
 		string $body, array $metadata, int $expires): bool {
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
-		// Reviewed v2 API parses and derived fragments must not outlive
+		// Reviewed API parses and derived fragments must not outlive
 		// independent parser/source expiry after removing the lease clamp.
 		// Legacy unlimited fragments retain their historical TTL behavior.
 		$deadline = self::sourceBound($metadata) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);

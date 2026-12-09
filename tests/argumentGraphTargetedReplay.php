@@ -124,6 +124,16 @@ if ( $httpLab ) {
 		same( $api['html'], $next['html'], 'Direct API bytes retained' );
 	}
 	same( $files, $httpLab->targetedFragmentFiles( $b ), 'Direct HTTP fragment file unchanged' );
+	$httpLab->expireTargetedDirectReading( $b );
+	$expiredFiles = $httpLab->targetedFragmentFiles( $b );
+	$httpLab->setFlag( 'allow-reading-cookies', true );
+	try {
+		$httpLab->readApi( $b, 'minerva', 'parser', 'targeted-expired-direct-cookie',
+			[ 'Cookie: _ga=fixture' ] );
+		same( $expiredFiles, $httpLab->targetedFragmentFiles( $b ), 'Expired cookie replay cannot fill or extend a direct fragment' );
+	} finally { $httpLab->setFlag( 'allow-reading-cookies', false ); }
+	$httpLab->readApi( $b, 'vector', 'parser', 'targeted-expired-direct' );
+	$httpLab->readApi( $b, 'minerva', 'fragment-cache', 'targeted-expired-direct-rebuilt' );
 	$derived = $httpLab->targetedDerived( $b );
 	$derivedFiles = $httpLab->targetedFragmentFiles( $b );
 	check( $derivedFiles !== [], 'Derived fragment file exists' );
