@@ -303,16 +303,27 @@ try {
 		'Closed graph is not an empty contribution panel' );
 	$epoch = $publish();
 	$preparationWindow = null;
+	$preparationFence = null;
 	if ( $reuse ) {
 		// Near expiry is a scheduling deferral, not an outage for ordinary readers.
 		check( Journal::checkpoint( $db, $epoch, $contract, time() + 5, time() ), 'Fixture near-expiry seal' );
 		$commit();
 		same( null, GraphPreparationWindow::open(), 'Too little certificate lifetime to start a new page' );
 		same( $epoch, $publish(), 'Ordinary checkpoint renewal keeps the graph generation' );
-		$preparationWindow = GraphPreparationWindow::open();
+		$preparationFence = GraphPreparationWindow::capture();
+		same( [ 'contract' => $contract, 'epoch' => $epoch ], $preparationFence,
+			'Parallel supervisor captures the exact clean contract and generation' );
+		same( null, GraphPreparationWindow::open( [ 'contract' => $contract, 'epoch' => $epoch + 1 ] ),
+			'Worker cannot open a different reserved generation' );
+		same( null, GraphPreparationWindow::open( [ 'contract' => str_repeat( 'f', 64 ), 'epoch' => $epoch ] ),
+			'Worker cannot open a different reserved contract' );
+		$preparationWindow = GraphPreparationWindow::open( $preparationFence );
 		check( $preparationWindow instanceof Closure && $preparationWindow(), 'Real MariaDB clean window opens' );
 		same( $epoch, $publish(), 'Renewal without graph changes keeps the window' );
 		check( $preparationWindow(), 'Live window survives certificate renewal' );
+		same( $preparationFence, GraphPreparationWindow::capture(), 'Renewal keeps the reserved fence' );
+		check( GraphPreparationWindow::open( $preparationFence ) instanceof Closure,
+			'New worker page admits the same renewed generation' );
 	} else {
 		same( null, GraphPreparationWindow::open(), 'Disabled reviewed cache cannot launch background preparation' );
 	}
@@ -695,6 +706,10 @@ try {
 	$epoch = $publish();
 	if ( $preparationWindow !== null ) {
 		check( !$preparationWindow(), 'Old window cannot revive in a newly certified generation' );
+		same( null, GraphPreparationWindow::open( $preparationFence ),
+			'An old parallel session cannot silently adopt a later clean generation' );
+		check( GraphPreparationWindow::capture() !== $preparationFence,
+			'A new explicit supervisor session may reserve the new generation' );
 		$newWindow = GraphPreparationWindow::open();
 		check( $newWindow instanceof Closure && $newWindow(), 'Freshly certified generation resumes prewarm' );
 	}
