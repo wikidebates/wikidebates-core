@@ -9,6 +9,7 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
+define( 'WD_TEST_GRAPH_QUEUE', true );
 // The production panel sends useskin=vector even with graph cache reuse disabled.
 define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
 $reuse = getenv( 'WD_TEST_GRAPH_CACHE_REUSE' ) === '1';
@@ -704,10 +705,20 @@ try {
 	$renamed = 'WD native recent renamed parent';
 	$old = Title::newFromText( $a );
 	$new = Title::newFromText( $renamed );
+	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
+		$temporary, \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() );
+	$movedId = $old->getArticleID();
+	$queuedBefore = $queue->current( $movedId );
+	check( is_array( $queuedBefore ), 'Direct edit already queued before move' );
 	$move = $services->getMovePageFactory()->newMovePage( $old, $new )->move( $human, 'Fixture move', true );
 	check( $move->isOK(), 'Real move with redirect succeeds without SMW' );
 	fsFlush();
 	Title::clearCaches();
+	$queuedAfter = $queue->current( $movedId );
+	check( is_array( $queuedAfter ) && $queuedAfter['generation'] !== $queuedBefore['generation'],
+		'Committed move republishes the existing queue generation even if the revision is unchanged' );
+	same( $services->getRevisionLookup()->getRevisionByTitle( $new )->getId(), $queuedAfter['revisionId'],
+		'Move queue records the current canonical revision' );
 	$closed( $read(), 'Real move closes the old graph fence' );
 	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Committed rename signals wakeup' );
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
@@ -729,6 +740,27 @@ try {
 	ksort( $renamedByTitle, SORT_STRING );
 	same( [ $b => $renamed, $renamed => '' ], $renamedByTitle,
 		'Canonical renamed contribution and related argument follow the redirect destination' );
+
+	// A move without redirect must also provide a hint without requiring
+	// an editorial parent rewrite or an ordinary page edit.
+	$orphanOld = Title::newFromText( $orphan );
+	$orphanNew = Title::newFromText( 'WD native recent moved orphan' );
+	$orphanId = $orphanOld->getArticleID();
+	$before = $queue->current( $orphanId );
+	check( is_array( $before ), 'Orphan direct edit already queued' );
+	$move = $services->getMovePageFactory()->newMovePage( $orphanOld, $orphanNew )
+		->move( $human, 'Fixture move without redirect', false );
+	check( $move->isOK(), 'Real move without redirect succeeds' );
+	fsFlush();
+	Title::clearCaches();
+	$after = $queue->current( $orphanId );
+	check( is_array( $after ) && $after['generation'] !== $before['generation'],
+		'Move without redirect republishes the preparation generation' );
+	same( $services->getRevisionLookup()->getRevisionByTitle( $orphanNew )->getId(), $after['revisionId'],
+		'Move without redirect queues the current revision' );
+	same( 'dirty', ArgumentGraphJournalProbe::observe( $probeDb ), 'Move without redirect signals SQL mutation' );
+	$commit();
+	$orphan = $orphanNew->getText();
 
 	// Destructive operations must not turn a closed or quarantined graph
 	// into a successful empty ranking. Do not waive quarantine in tests.
