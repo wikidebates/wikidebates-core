@@ -113,13 +113,15 @@ class PrepareVectorViewCache extends Maintenance {
 				$this->report($id, 'RETRY_REVIEWED_TRANSPORT');
 				return false;
 			}
+			$diagnostic = (string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache');
 			$state = VectorCacheEligibility::reviewedResponseState((int)$request->getStatus(),
-				(string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache'),
+				$diagnostic,
 				(string)$request->getResponseHeader('Cache-Control'),
 				(string)$request->getContent(), $skin,
 				(string)$request->getResponseHeader('X-Minerva-File-Cache') !== '');
 			if (!in_array($state, ['CREATED', 'REUSED'], true)) {
-				$this->report($id, $state);
+				$this->report($id, VectorCacheEligibility::reviewedResponseFailure($diagnostic,
+					$request->getResponseHeaders()['set-cookie'] ?? []));
 				return false;
 			}
 			if (AnonymousCacheSafety::fingerprint($id) !== $identity) {
