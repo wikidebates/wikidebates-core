@@ -6,6 +6,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -59,8 +60,13 @@ final class ArgumentRelationRefresh {
 			// Keep the targeted parser/fragment invalidation, and preserve
 			// the ordinary purge for unreviewed installations.
 			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId ): void {
-				if ( self::current( $child, $childId ) ) {
+				$revision = self::current( $child, $childId );
+				if ( $revision ) {
 					self::invalidate( $child, !GraphReadReview::enabled() );
+					// The move is already committed and its queue hint published.
+					// Complete the ordinary move response with fresh native
+					// parents if the optional reviewed worker is active.
+					GraphMoveReadiness::awaitAfterCommit( $child, $childId, $revision->getId() );
 				}
 			}, DeferredUpdates::PRESEND, $db );
 			return;

@@ -48,6 +48,51 @@ final class CachePreparationQueue {
 
 
 	/**
+	 * Read-only liveness hint for the optional native graph observer.
+	 * The lock is in the existing locks subdirectory, not the queue's
+	 * record directory. It grants no authority to read or repair a graph.
+	 * A missing, idle or unsafe lock means no bounded move-response wait.
+	 */
+	public function graphWakeupObserverActive(): bool {
+		$directory = $this->root . '/locks';
+		$path = $directory . '/graph-wakeup-active.lock';
+		clearstatcache(true, $this->root);
+		clearstatcache(true, $directory);
+		clearstatcache(true, $path);
+		foreach ([$this->root, $directory] as $private) {
+			$info = @lstat($private);
+			if (!$info || ($info['mode'] & 0170777) !== 0040700) {
+				return false;
+			}
+		}
+		$info = @lstat($path);
+		if (!$info || ($info['mode'] & 0170777) !== 0100600 ||
+			$info['nlink'] !== 1 || $info['uid'] !== @fileowner($directory)) {
+			return false;
+		}
+		$handle = @fopen($path, 'rb');
+		if (!$handle) {
+			return false;
+		}
+		try {
+			$opened = fstat($handle);
+			if (!$opened || $opened['dev'] !== $info['dev'] || $opened['ino'] !== $info['ino'] ||
+				$opened['mode'] !== $info['mode'] || $opened['uid'] !== $info['uid'] ||
+				$opened['nlink'] !== 1) {
+				return false;
+			}
+			$wouldBlock = 0;
+			if (@flock($handle, LOCK_SH | LOCK_NB, $wouldBlock)) {
+				flock($handle, LOCK_UN);
+				return false;
+			}
+			return $wouldBlock === 1;
+		} finally {
+			fclose($handle);
+		}
+	}
+
+	/**
 	 * Only one active coordinated worker per wiki. This lock is independent
 	 * of page locks and is never removed while a process may still hold it.
 	 * @return resource|false

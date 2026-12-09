@@ -129,6 +129,21 @@ def directory_stamp(path, webroot):
 	return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def active_queue_locks(directories, webroot):
+	"""Non-authoritative liveness for a bounded web move-response wait."""
+	fds = []
+	try:
+		for path in directories:
+			directory_stamp(path, webroot)
+			directory_stamp(path / "locks", webroot)
+			fds.append(private_lock(path / "locks" / "graph-wakeup-active.lock"))
+		return fds
+	except BaseException:
+		for fd in fds:
+			os.close(fd)
+		raise
+
+
 def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
 		wake=None, clock=time.monotonic, sleep=time.sleep):
 	"""Only directory metadata while idle; SQL confirms a changed hint.
@@ -160,6 +175,88 @@ def observe_queue_hints(seconds, interval_ms, directories, webroot, probe,
 		if status != "idle":
 			return status, checks
 	return "no-dirty-hint", checks
+
+
+def read_queue_cursor(path):
+	"""A private bounded metadata watermark; never proof of a clean graph."""
+	if not present(path):
+		return None
+	fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+	with os.fdopen(fd, "rb") as file:
+		info = os.fstat(file.fileno())
+		if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or \
+			info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 4096:
+			raise ValueError("Invalid queue observation cursor")
+		raw = file.read(4097)
+		if len(raw) > 4096:
+			raise ValueError("Queue observation cursor too large")
+		data = json.loads(raw)
+		stamps = data["stamps"]
+		if data.get("schema") != 1 or not isinstance(stamps, list) or len(stamps) != 2 or any(
+			not isinstance(row, list) or len(row) != 4 or
+			any(type(value) is not int or value < 0 for value in row) for row in stamps):
+			raise ValueError("Invalid queue observation cursor")
+		return tuple(tuple(row) for row in stamps)
+
+
+def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
+		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep):
+	"""Bounded recurring observer; retain unconfirmed changes across windows.
+
+	A successful shell exit is not evidence that the journal is clean.
+	Advance the watermark only for the metadata observed BEFORE an actual
+	idle SQL probe. Later changes, incomplete repairs and lock contention
+	remain due, including across successive minute invocations.
+	"""
+	deadline = clock() + seconds
+	def snapshot():
+		return tuple(directory_stamp(path, webroot) for path in directories)
+	identity = tuple(row[:2] for row in snapshot())
+	probes = wakes = 0
+	last = "no-dirty-hint"
+	while clock() < deadline:
+		current = snapshot()
+		if tuple(row[:2] for row in current) != identity:
+			return "hint-directory-replaced", probes, wakes
+		if current == previous:
+			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+			continue
+		if probes >= 12 or wakes >= 4:
+			return "service-budget", probes, wakes
+		if deadline - clock() < 3:
+			return "hint-deferred", probes, wakes
+		gate = eligible()
+		if gate != "ready":
+			last = gate
+			sleep(min(0.5, max(0, deadline - clock())))
+			continue
+		probes += 1
+		status = probe(min(6, deadline - clock()), interval_ms, single=True)
+		if status == "idle":
+			save_cursor(current)
+			previous = current
+			last = "service-clean" if wakes else "no-dirty-hint"
+			continue
+		if status == "dirty":
+			# The original runner retains all its own authorization and
+			# locking; once started it is never interrupted by our deadline.
+			if deadline - clock() < 3:
+				return "hint-deferred", probes, wakes
+			status = wake()
+			if status.startswith("runner-returned-"):
+				wakes += 1
+			if status == "runner-returned-zero":
+				last = status
+				# A skipped runner can also exit zero. Avoid spinning on
+				# an unchanged dirty observation or transient contention.
+				sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+				continue
+		if status in ("wake-paused", "wake-deferred", "maintenance-busy", "deployment-busy", "deployment-hold"):
+			last = status
+			sleep(min(0.5, max(0, deadline - clock())))
+			continue
+		return status, probes, wakes
+	return last, probes, wakes
 
 
 def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic, sleep=time.sleep):
@@ -222,10 +319,13 @@ def main():
 	parser.add_argument("--interval-ms", type=int, default=1000)
 	parser.add_argument("--hint-fr", type=Path, help="Existing private FR cache preparation queue")
 	parser.add_argument("--hint-en", type=Path, help="Existing private EN cache preparation queue")
-	parser.add_argument("--wake", action="store_true", help="Explicitly allow one extra invocation of the existing minute runner")
+	parser.add_argument("--wake", action="store_true", help="Explicitly allow the existing minute runner to be woken")
+	parser.add_argument("--service", action="store_true", help="Recurring bounded queue-hint window with a private watermark")
 	args = parser.parse_args()
-	if not 5 <= args.seconds <= 50 or not 500 <= args.interval_ms <= 2000:
-		parser.error("Expected 5–50 seconds and 500–2000 ms")
+	if not 5 <= args.seconds <= (60 if args.service else 50) or not 250 <= args.interval_ms <= 2000:
+		parser.error("Expected a bounded observation window and 250–2000 ms")
+	if args.service and not args.wake:
+		parser.error("Service requires explicit wake authorization")
 	if (args.hint_fr is None) != (args.hint_en is None) or (args.wake and args.hint_fr is None):
 		parser.error("Both queue hints are required for wake mode")
 	mw = PRODUCTION.resolve(strict=True)
@@ -300,6 +400,16 @@ def main():
 		finally:
 			os.close(fd)
 
+	def service_eligible():
+		if blocked():
+			return "deployment-hold"
+		if busy(state / "launcher.lock"):
+			return "maintenance-busy"
+		exclusion = state / "journal-wakeup-exclusion.lock"
+		if present(exclusion) and busy(exclusion):
+			return "wake-paused"
+		return "ready"
+
 	def wake():
 		# Only the actual extra pass holds the exclusion guard; idle
 		# observation never prevents a passive cron proof. The original
@@ -316,17 +426,37 @@ def main():
 	# The observer lock is separate from all write and deployment authority.
 	# Its sole purpose is to exclude duplicate optional observers.
 	fd = None
+	active_fds = []
+	wakes = 0
 	start = time.monotonic()
 	before = resource.getrusage(resource.RUSAGE_CHILDREN)
 	try:
 		if args.wake:
-			fd = private_lock(state / "journal-observer.lock")
+			lock_deadline = time.monotonic() + (3 if args.service else 0)
+			while True:
+				try:
+					fd = private_lock(state / "journal-observer.lock")
+					break
+				except BlockingIOError:
+					if time.monotonic() >= lock_deadline:
+						raise
+					time.sleep(0.1)
 		original = runner() if args.wake else None
 		if args.hint_fr is not None:
 			if args.hint_fr.resolve(strict=True) == args.hint_en.resolve(strict=True):
 				raise ValueError("Expected distinct queue directories")
-			status, batches = observe_queue_hints(args.seconds, args.interval_ms,
-				(args.hint_fr, args.hint_en), mw, probe, wake if args.wake else None)
+			directories = (args.hint_fr, args.hint_en)
+			if args.wake:
+				active_fds = active_queue_locks(directories, mw)
+			if args.service:
+				cursor = state / "journal-observer-cursor.json"
+				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
+					directories, mw, probe, wake, read_queue_cursor(cursor),
+					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible)
+			else:
+				status, batches = observe_queue_hints(args.seconds, args.interval_ms,
+					directories, mw, probe, wake if args.wake else None)
+				wakes = int(status.startswith("runner-returned-"))
 		else:
 			status, batches = observe_window(args.seconds, args.interval_ms, probe)
 	except BlockingIOError:
@@ -334,13 +464,15 @@ def main():
 	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
 		status, batches = "unavailable", 0
 	finally:
+		for active_fd in active_fds:
+			os.close(active_fd)
 		if fd is not None:
 			os.close(fd)
 	after = resource.getrusage(resource.RUSAGE_CHILDREN)
 	print(json.dumps({
 		"type": "wd-graph-wakeup-observation", "wake_enabled": args.wake,
 		"observation": "queue-hints" if args.hint_fr is not None else "sql-polling",
-		"status": status, "batches": batches,
+		"status": status, "batches": batches, "wakes": wakes, "service": args.service,
 		"elapsed_ms": round((time.monotonic() - start) * 1000, 3),
 		"child_cpu_ms": round((after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000, 3),
 		"child_max_rss_kib": after.ru_maxrss,
