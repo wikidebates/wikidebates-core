@@ -181,3 +181,38 @@ contents, titles, contracts or private log output):
 python3 extensions/Wikidebates/maintenance/ObserveArgumentGraphRecovery.py \
 	--directory "$HOME/wd-graph-experiment-7e7eba0/state/maintenance-runs"
 ```
+
+## Isolate committed edits from cache preparation activity
+
+The original recurring service observes both cache-preparation record
+directories. Removing prepared records, replacing stale queue entries and
+saving sweep cursors can change those directories without an editorial
+mutation. In a bounded service window this can spend all twelve SQL probes
+before a genuine rename arrives. This is a reproducible scheduling
+limitation, not yet proof that it explains a particular production failure.
+
+The recurring service now observes a separate private, empty
+`locks/graph-mutation-hint` in each existing per-wiki queue. Only the
+post-commit edit, restore and move hooks in reviewed native mode replace
+this marker; ordinary cache acknowledgements, scans, cursors and render
+workers do not. It contains no title, page ID, token or authority. The
+existing queue publication and generation fencing are unchanged. Marker
+failure is logged without preventing normal queue publication.
+
+The watcher validates the same private queue directories, including their
+locks directories, and the marker's regular-file mode, owner, link count
+and empty size. It compares metadata only; the journal still has to report
+dirty before the existing reviewed runner may be invoked. A separate
+`journal-observer-edit-cursor.json` prevents reuse of a watermark from the
+old directory-metadata observer. The first new service window probes once
+even when markers are absent. One-shot queue-directory observation remains
+unchanged. No cron, wake budget, database trigger, review or cache admission
+rule is changed.
+
+Mutations not captured by those hooks, including late dependent touches or
+a marker-publication failure, continue to be handled by the ordinary
+minute runner. The change removes false wake hints from cache filling;
+it does not guarantee immediate graph readiness for every edit.
+Validate actual FR/EN service windows and move/confirmation latency after
+the normal coordinated deployment. No production timings have been
+established for this candidate.

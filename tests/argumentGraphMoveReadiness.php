@@ -52,6 +52,38 @@ try {
 	expect( !file_exists( $wiki ), 'Liveness check is read-only' );
 	$queue->enqueue( 1, 1 );
 	expect( !$queue->graphWakeupObserverActive(), 'No lock means inactive' );
+	$hint = $wiki . '/locks/graph-mutation-hint';
+	expect( !file_exists( $hint ), 'Ordinary queue publication is not an editorial signal' );
+	$queue->signalGraphMutation();
+	clearstatcache( true, $hint );
+	$first = lstat( $hint );
+	expect( ( $first['mode'] & 0170777 ) === 0100600 && $first['size'] === 0 &&
+		$first['nlink'] === 1, 'An editorial signal is an empty private regular file' );
+	$queue->signalGraphMutation();
+	clearstatcache( true, $hint );
+	$second = lstat( $hint );
+	expect( $first['ino'] !== $second['ino'], 'Same-second editorial signals atomically replace the file' );
+	$record = $queue->current( 1 );
+	expect( $queue->acknowledge( 1, 1, $record['generation'] ), 'Fixture cache record acknowledged' );
+	clearstatcache( true, $hint );
+	expect( lstat( $hint )['ino'] === $second['ino'], 'Cache acknowledgement does not change the editorial signal' );
+	chmod( $hint, 0644 );
+	try {
+		$queue->signalGraphMutation();
+		throw new LogicException( 'Unsafe graph mutation hint was accepted' );
+	} catch ( RuntimeException $error ) {
+		expect( $error->getMessage() === 'Invalid existing graph mutation hint', 'Public hint refused' );
+	}
+	unlink( $hint );
+	symlink( $wiki . '/1.json', $hint );
+	try {
+		$queue->signalGraphMutation();
+		throw new LogicException( 'Symlinked graph mutation hint was accepted' );
+	} catch ( RuntimeException $error ) {
+		expect( $error->getMessage() === 'Invalid existing graph mutation hint', 'Symlinked hint refused' );
+	}
+	unlink( $hint );
+
 	$handle = fopen( $lock, 'x+b' );
 	chmod( $lock, 0600 );
 	expect( !$queue->graphWakeupObserverActive(), 'Unlocked file is not liveness' );
@@ -70,7 +102,7 @@ try {
 	if ( is_resource( $handle ) ) {
 		fclose( $handle );
 	}
-	foreach ( [ $lock, $wiki . '/locks/1.lock', $wiki . '/1.json' ] as $path ) {
+	foreach ( [ $lock, $wiki . '/locks/graph-mutation-hint', $wiki . '/locks/1.lock', $wiki . '/1.json' ] as $path ) {
 		if ( is_file( $path ) || is_link( $path ) ) { unlink( $path ); }
 	}
 	if ( is_dir( $wiki . '/locks' ) ) { rmdir( $wiki . '/locks' ); }

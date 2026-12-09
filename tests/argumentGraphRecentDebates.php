@@ -786,6 +786,16 @@ try {
 	$new = Title::newFromText( $renamed );
 	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
 		$temporary, \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() );
+	$signalPath = $temporary . '/' . hash( 'sha256', \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() ) .
+		'/locks/graph-mutation-hint';
+	clearstatcache( true, $signalPath );
+	$signalBefore = lstat( $signalPath );
+	check( is_array( $signalBefore ) && $signalBefore['size'] === 0 &&
+		( $signalBefore['mode'] & 0170777 ) === 0100600, 'Actual direct edit published a private graph mutation hint' );
+	// Keep the old inode open until the move completes. A move can publish
+	// more than one hint, and otherwise the filesystem may reuse an inode.
+	$signalHandle = fopen( $signalPath, 'rb' );
+	check( is_resource( $signalHandle ), 'Hold the old fixture hint inode for exact comparison' );
 	$movedId = $old->getArticleID();
 	$queuedBefore = $queue->current( $movedId );
 	check( is_array( $queuedBefore ), 'Direct edit already queued before move' );
@@ -793,6 +803,11 @@ try {
 	check( $move->isOK(), 'Real move with redirect succeeds without SMW' );
 	fsFlush();
 	Title::clearCaches();
+	clearstatcache( true, $signalPath );
+	$signalAfter = lstat( $signalPath );
+	fclose( $signalHandle );
+	check( is_array( $signalAfter ) && $signalAfter['ino'] !== $signalBefore['ino'],
+		'Committed move published an editorial graph hint' );
 	$queuedAfter = $queue->current( $movedId );
 	check( is_array( $queuedAfter ) && $queuedAfter['generation'] !== $queuedBefore['generation'],
 		'Committed move republishes the existing queue generation even if the revision is unchanged' );
@@ -898,6 +913,62 @@ try {
 				$commit();
 				$publish();
 			}, [ $alpha ], [ $beta ] );
+		$commit();
+		// Confirming an explicit parent label is a second, independent SQL mutation.
+		$confirmedName = 'WD native recent renamed Parent';
+		$map = $config['types'][$roles[0]];
+		$label = $config['childDisplayTitleParam'];
+		$source = $debate( '|' . $map['parameter'] . '={{' . $map['template'] .
+			'|page=' . $finalName . '|' . $label . '=' . $finalName . '}}' );
+		fsSave( $alpha, $source );
+		fsFlush();
+		$commit();
+		$repairForRename = static function () use ( $db, $commit, $publish ): void {
+			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
+			same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker reconciles rename' );
+			same( [], Journal::pending( $db ), 'Combined rename journal drained' );
+			$commit();
+			$publish();
+		};
+		$repairForRename();
+		Title::clearCaches();
+		$parentId = Title::newFromText( $alpha )->getArticleID();
+		$parentBefore = $queue->current( $parentId );
+		check( is_array( $parentBefore ), 'Parent edit hint before confirmation' );
+		$editorName = 'WD graph rename editor';
+		$editor = $services->getUserFactory()->newFromName( $editorName );
+		check( $editor !== null && !$editor->isRegistered(), 'New disposable editor' );
+		$editor->addToDatabase();
+		$password = 'Disposable-graph-combined-rename-2026!';
+		$auth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+		$auth->username = $editorName;
+		$auth->password = $auth->retype = $password;
+		$auth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+		$services->getAuthManager()->changeAuthenticationData( $auth );
+		$commit();
+		$httpLab->confirmRenameWithWorker( $finalName, $confirmedName, $editorName, $password,
+			$parentId, $repairForRename, static function () use ( $queue, $parentId, $parentBefore, $confirmedName,
+				$alpha, $label, $commit, $services, $repairForRename, $probeDb, $movedId, $language, $contract ): void {
+				Title::clearCaches();
+				$record = $queue->current( $parentId );
+				check( is_array( $record ) && $record['revisionId'] > $parentBefore['revisionId'] &&
+					$record['generation'] !== $parentBefore['generation'], 'Real parent save committed and queued before readiness' );
+				$rev = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $alpha ), 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				check( $rev !== null && $rev->getId() === $record['revisionId'], 'Parent queue reflects saved revision' );
+				$content = $rev->getContent( \MediaWiki\Revision\SlotRecord::MAIN );
+				check( $content instanceof \MediaWiki\Content\WikitextContent &&
+					str_contains( $content->getText(), '|page=' . $confirmedName ) &&
+					str_contains( $content->getText(), '|' . $label . '=' . $confirmedName ), 'Target and exact displayed label saved' );
+				$child = Title::newFromText( $confirmedName );
+				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				$commit();
+				check( $revision !== null, 'Current moved revision exists' );
+				same( 'pending', GraphMoveReadiness::observeOnPrimary( $probeDb, $child, $movedId,
+					$revision->getId(), $language, $contract ), 'Parent confirmation really dirtied the graph' );
+				$repairForRename();
+			}, [ $alpha ] );
 		$commit();
 	}
 
