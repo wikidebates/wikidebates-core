@@ -1,0 +1,38 @@
+<?php
+
+/** Run real maintenance entrypoints only against the guarded disposable fixture. */
+$state = getenv( 'WD_GRAPH_HTTP_STATE' );
+if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
+	!is_string( $state ) || !preg_match( '~^/tmp/wikidebates-[a-f0-9]{16}/graph-http$~D', $state ) ||
+	realpath( $state ) !== $state ) {
+	throw new RuntimeException( 'Not a guarded disposable CLI fixture' );
+}
+$cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
+if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
+	filetype( $cfg['socket'] ) !== 'socket' ||
+	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) ||
+	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
+	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
+	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
+	!in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
+	count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) {
+	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
+}
+// No caller-controlled settings, wiki selection, or arbitrary scripts.
+foreach ( array_slice( $argv, 3 ) as $arg ) {
+	if ( !in_array( $arg, [ '--json', '--device=android', '--device=iphone', '--skip-valid' ], true ) ) {
+		throw new RuntimeException( 'Unapproved fixture maintenance option' );
+	}
+}
+define( 'MW_INSTALL_PATH', $cfg['install'] );
+define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
+putenv( 'MW_INSTALL_PATH=' . $cfg['install'] );
+require_once __DIR__ . '/argumentGraphHttpSettings.php';
+// A readable fixture config path prevents the ordinary runner from entering
+// no-LocalSettings mode; the callback above supplies the actual settings.
+$argv[] = '--conf=' . __DIR__ . '/argumentGraphHttpSettings.php';
+$_SERVER['argv'] = $argv;
+$_SERVER['argc'] = count( $argv );
+require $cfg['install'] . '/maintenance/run.php';

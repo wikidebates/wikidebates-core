@@ -118,6 +118,37 @@ final class GraphHtmlCache {
 			'contract' => $contract, 'skin' => $skin];
 	}
 
+	/** Read the same raw request dimensions at admission and publication. */
+	private static function requestVariant($context, string $skin): string {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return json_encode([self::FORMAT, $skin, $request->getRequestURL(),
+			$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
+			$request->getHeader('Host'), $request->getHeader('User-Agent'),
+			$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * A shared key is a stronger promise than an exact key. Recheck the
+	 * effective renderer and request envelope at publication, after hooks
+	 * have run. Never re-key a response whose initial profile changed.
+	 */
+	private static function sameProfile($context, $out, $title, string $skin,
+		string $contract, string $exact, string $profile): bool {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return $context->getOutput() === $out &&
+			$context->getTitle()->equals($title) &&
+			$context->getSkin()->getSkinName() === $skin &&
+			!$context->getUser()->isRegistered() && !$request->getSession()->isPersistent() &&
+			empty($_SERVER['REMOTE_USER']) && empty($_SERVER['PHP_AUTH_USER']) &&
+			!$request->getHeader('Authorization') && !$request->getHeader('Cookie') &&
+			$request->getMethod() === 'GET' &&
+			GraphReadReview::configuredContract($config->get('LanguageCode')) === $contract &&
+			self::requestVariant($context, $skin) === $exact &&
+			GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact) === $profile;
+	}
+
 	/** Exact variant for the canonical, cookie-free HTTP prewarm request. */
 	public static function prewarmVariant(string $url, string $server, string $language,
 		string $skin, string $userAgent): ?string {
@@ -348,11 +379,9 @@ final class GraphHtmlCache {
 			// Keep the full exact variant unless a separate, bounded profile
 			// review explicitly approves these request dimensions.
 			// Gzip is negotiated after replay of the plaintext bytes.
-			$variant = json_encode([self::FORMAT, $skin, $request->getRequestURL(),
-				$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
-				$request->getHeader('Host'), $request->getHeader('User-Agent'),
-				$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
-			$variant = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $variant) ?? $variant;
+			$exact = self::requestVariant($context, $skin);
+			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact);
+			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
@@ -384,7 +413,8 @@ final class GraphHtmlCache {
 			$out->forcePrivateCacheResponse();
 			$capturedFill = $fill;
 			$started = ob_start(static function ($html, $phase) use (
-				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill
+				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill,
+				$profile, $exact, $contract
 			) {
 				try {
 					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
@@ -406,6 +436,11 @@ final class GraphHtmlCache {
 					};
 					if ($reason !== null) {
 						self::bypass($context, $reason);
+						return $html;
+					}
+					if ($profile !== null &&
+						!self::sameProfile($context, $out, $title, $skin, $contract, $exact, $profile)) {
+						self::bypass($context, 'profile-changed');
 						return $html;
 					}
 					$headers = ResponsePolicy::headersForReviewedStorage($html,

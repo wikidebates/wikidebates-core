@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -200,6 +200,32 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** Run the real CLI entrypoint, with the same renderer configuration. */
+	private function profileMaintenance( array $arguments ): string {
+		$log = $this->state . '/maintenance-' . bin2hex( random_bytes( 8 ) ) . '.log';
+		$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphHttpMaintenance.php', ...$arguments ],
+			[ [ 'pipe', 'r' ], [ 'file', $log, 'w' ], [ 'file', $log, 'a' ] ], $pipes, null,
+			array_merge( getenv(), [ 'WD_GRAPH_HTTP_STATE' => $this->state ] ) );
+		check( is_resource( $process ), 'Independent maintenance process started' );
+		fclose( $pipes[0] );
+		$deadline = hrtime( true ) + 45000000000;
+		do {
+			$status = proc_get_status( $process );
+			if ( !$status['running'] ) { break; }
+			usleep( 20000 );
+		} while ( hrtime( true ) < $deadline );
+		if ( $status['running'] ) {
+			proc_terminate( $process, 9 );
+			proc_close( $process );
+			throw new RuntimeException( 'Disposable maintenance process exceeded 45 seconds' );
+		}
+		$exit = $status['exitcode'];
+		proc_close( $process );
+		$text = file_get_contents( $log );
+		check( is_string( $text ) && $exit === 0, 'Actual maintenance exit ' . $exit . ': ' . $text );
+		return $text;
+	}
+
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
 	public function probeReviewedProfile( string $argument, string $outsideMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -279,6 +305,27 @@ final class WDGraphHttpLab {
 					'outside_scope_exact' => true, 'uncached_body_equal' => true ], JSON_THROW_ON_ERROR ) . "\n";
 			}
 
+			// Each real maintenance invocation has its own PHP process, CLI
+			// setup, configuration and services; no mocked request context.
+			$id = \MediaWiki\Title\Title::newFromText( $argument )->getArticleID();
+			check( $id > 0, 'Actual target page exists' );
+			$target = '--page-id=' . $id;
+			$before = $this->renderCount();
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $vector ), 'Vector CLI local shared hit: ' . $vector );
+			foreach ( [ 'android', 'iphone' ] as $device ) {
+				$mobile = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] );
+				check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $mobile ), 'Minerva CLI local shared hit: ' . $mobile );
+			}
+			$this->clearReading( $argument );
+			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
+			check( preg_match( '/"created"\s*:\s*1\b/', $reading ) &&
+				preg_match( '/"vector-file"\s*:\s*1\b/', $reading ), 'Reading CLI uses the shared source: ' . $reading );
+			same( $before, $this->renderCount(), 'All four actual CLI commands need no skin render' );
+			echo 'WD_PROFILE_CLI ' . json_encode( [ 'language' => $language, 'vector_local' => true,
+				'android_local' => true, 'iphone_local' => true, 'reading_created' => true,
+				'additional_skin_renders' => 0 ], JSON_THROW_ON_ERROR ) . "\n";
+
 			$this->clearReading( $argument );
 			$this->assertReading( $argument, 'created', 'vector-file' );
 			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
@@ -303,8 +350,21 @@ final class WDGraphHttpLab {
 			$revised = $review;
 			$revised['review_sha256'] = str_repeat( '6', 64 );
 			$write( $revised );
-			same( 'MISS', $this->request( $argument, 'vector', [], [], $desktop, $language )['cache'],
-				'Changed review has its own file domain' );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				$this->setFlag( 'late-profile-hint', true );
+				try {
+					$r = $this->request( $argument, $skin, [], [], $first, $language );
+					same( 'BYPASS; reason=profile-changed', $r['cache'], 'Late unsupported profile cannot publish' );
+					check( str_contains( $r['body'], 'WD graph readable summary' ), 'Ordinary HTML is still returned' );
+				} finally { $this->setFlag( 'late-profile-hint', false ); }
+				same( 'MISS', $this->request( $argument, $skin, [], [], $first, $language )['cache'],
+					'Rejected late render created no shared entry' );
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $language )['cache'],
+					'Unchanged final profile is reusable' );
+			}
+			echo 'WD_PROFILE_FINAL ' . json_encode( [ 'language' => $language,
+				'late_profile_veto' => true, 'no_publication_on_veto' => true,
+				'stable_profile_hit' => true ], JSON_THROW_ON_ERROR ) . "\n";
 			$write( $review );
 			$this->assertExternalVeto( $argument, 'veto-eligibility', 'extension-veto' );
 			$this->setFlag( 'deny-parent', true );
