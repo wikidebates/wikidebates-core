@@ -229,8 +229,9 @@ mesures sans perturber les sites publics.
 ## Candidat expérimental avec graphe SQL certifié
 
 La préparation parallèle avec lecteur SQL nécessite maintenant l'option
-explicite `--reviewed-graph`. Ce mode reste **à valider en laboratoire
-FR/EN et en production sur un périmètre borné**. Ne pas l'ajouter aux crons
+explicite `--reviewed-graph`. Ce mode a passé les essais indépendants MariaDB et HTTP FR/EN avec
+Minerva amont et le fork privé. Il reste **à valider en production sur un
+périmètre borné**. Ne pas l'ajouter aux crons
 ni l'utiliser sur la production tant que la procédure de reprise et les
 mesures de santé ne sont pas validées.
 
@@ -270,10 +271,18 @@ détient le verrou. Ne pas transformer manuellement un journal inachevé en
 cycle terminé. Un balayage terminé indique un parcours, pas une garantie
 de couverture admissible de toutes les pages après des éditions ultérieures.
 
-Validation restante : essais multi-processus réels avec graphe MariaDB,
-mutation pendant un rendu, rotation de génération et reprise, arrêt à
-la limite de temps, collision avec un worker ordinaire, mesure de charge
-et de latence HTTP sur un environnement jetable avant tout pilote réel.
+Validation du candidat : les campagnes Ferme 48388626002 et Minerva privé
+48389766276 ont confirmé sur les deux langues la modification réelle d'un
+ancêtre pendant un rendu HTTP, le renouvellement du même bail, l'exclusion
+du travailleur ordinaire, la suspension sans avancer le curseur, le refus
+de reprendre sur le graphe sale, la reprise après réparation/certification,
+les HIT HTTP et CLI des trois variantes et la réutilisation Lecture.
+Ce scénario fait partie du laboratoire HTTP ordinaire.
+Le test CLI de retrait a également réussi ; la sonde de stockage 48388548002
+confirme les liens physiques non écrasants FR/EN en production.
+Il reste à observer l'arrêt sur budget temporel en mode certifié, et à mesurer
+le débit et les ressources, notamment la latence publique et la contention
+SQL/PHP, sur des essais bornés avant toute planification permanente.
 Aucune activation, modification de TTL ou installation de cron n'est
 incluse dans ce candidat.
 
@@ -304,5 +313,6 @@ checkpoint n'est pas publié, l'ancien verrou logique bloque le scan
 ordinaire. Répéter une retraite déjà réussie ne recule pas un curseur
 quotidien qui a avancé depuis. La présence d'un état `retired` indique
 un abandon explicite de la progression ancienne, pas une couverture
-complète. Le support des liens physiques du stockage privé et le scénario
-CLI complet doivent être validés avant un usage en production.
+complète. Les liens physiques du stockage privé ont été vérifiés par des fichiers
+jetables, sans toucher les checkpoints réels. Le scénario CLI de retrait
+est testé en laboratoire ; ne pas retirer un cycle réel sans nécessité.
