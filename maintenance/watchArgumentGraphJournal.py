@@ -247,6 +247,9 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 				wakes += 1
 			if status == "runner-returned-zero":
 				last = status
+				# A skipped runner can also exit zero. Avoid spinning on
+				# an unchanged dirty observation or transient contention.
+				sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 				continue
 		if status in ("wake-paused", "wake-deferred", "maintenance-busy", "deployment-busy", "deployment-hold"):
 			last = status
