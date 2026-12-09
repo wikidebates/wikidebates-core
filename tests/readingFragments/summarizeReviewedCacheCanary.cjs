@@ -45,7 +45,8 @@ function summarizeCanary(beforeText, logText, afterText) {
 		if (!c || c.state !== 'trial-ended' || c.trial !== true ||
 			c.stop_requested !== true || c.desired_workers !== 0 ||
 			c.last_failure !== null || !Number.isSafeInteger(c.trial_ended_at) ||
-			c.trial_ended_at < 1 || !Number.isSafeInteger(c.start_after) ||
+			!Number.isSafeInteger(c.created_at) || c.created_at < 1 ||
+			c.trial_ended_at < c.created_at || !Number.isSafeInteger(c.start_after) ||
 			c.start_after < 0 || !Number.isSafeInteger(c.high_watermark) ||
 			!Array.isArray(c.lanes) || ![2, 3].includes(c.lanes.length)) {
 			fail('Malformed collected trial');
@@ -80,7 +81,14 @@ function summarizeCanary(beforeText, logText, afterText) {
 		current.trial_end_reason != null || end.trial_end_reason != null) {
 		fail('Trial cannot be reported as a historical sweep');
 	}
-	if (old?.state === 'trial-ended') { trialEnded(old); }
+	if (old?.state === 'trial-ended') {
+		trialEnded(old);
+		if (!Number.isSafeInteger(current.created_at) ||
+			current.created_at < old.trial_ended_at ||
+			(current.state === 'trial-ended' && current.trial_ended_at <= old.trial_ended_at)) {
+			fail('Replayed or overlapping collected trial');
+		}
+	}
 	if (old !== null && !['complete', 'retired', 'paused', 'trial-ended'].includes(old.state)) {
 		fail('Initial checkpoint is not a clean stopped state');
 	}
@@ -188,7 +196,11 @@ function selfTest(summarize) {
 	check(trialResult.trial && trialResult.trial_end_reason==='stop-requested' &&
 		trialResult.counters.completed===30 && trialResult.historical_permit_capacity.max===1,
 		'collected trial with one historical permit');
-	check(summarize(status(trial),trialLog,status(trial)).counters.completed===30,'new trial after collected trial');
+		const nextTrial = {...trial,created_at:602,trial_ended_at:1202};
+	check(summarize(status(trial),trialLog,status(nextTrial)).counters.completed===30,'new trial after collected trial');
+	rejects(status(trial),trialLog,status(trial),'replayed terminal checkpoint');
+	rejects(status(trial),trialLog,status({...nextTrial,created_at:600}),'overlapping trial');
+	rejects(status(prior),trialLog,status({...trial,created_at:602}),'end before creation');
 	rejects(status(null),trialLog,status(trial),'trial cannot start without predecessor');
 	rejects(status(old),trialLog,status(trial),'ordinary paused sweep cannot become trial');
 	rejects(status(prior),trialLog,status({...trial,trial:false}),'missing trial marker');
@@ -205,7 +217,7 @@ function selfTest(summarize) {
 	const graph = {...trial,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'};
 	const graphLog = [json(sample),json({...final,pause_reason:'graph-deferred',trial_end_reason:'graph-deferred'})].join('\n');
 	check(summarize(status(prior),graphLog,status(graph)).trial_end_reason==='graph-deferred','graph-interrupted collected trial');
-	return {passed:26};
+	return {passed:29};
 }
 
 if (require.main === module) {
