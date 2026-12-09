@@ -1,0 +1,66 @@
+{
+	"name": "TEST ONLY - Targeted native cache witness on disposable MariaDB",
+	"on": {
+		"push": {
+			"branches": [
+				"test/targeted-cache-witness"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"experiment": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 15,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, mysqli, curl",
+						"coverage": "none",
+						"tools": "composer"
+					}
+				},
+				{
+					"name": "MediaWiki 1.43.13",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki",
+						"ref": "1.43.13",
+						"path": ".graph-lab/mediawiki",
+						"persist-credentials": false
+					}
+				},
+				{
+					"name": "Install isolated MediaWiki dependencies",
+					"run": "composer install --working-dir=.graph-lab/mediawiki --no-interaction --prefer-dist --no-progress"
+				},
+				{
+					"name": "Disposable MariaDB 11.8 via private socket",
+					"run": "set -euo pipefail\nLAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-graph-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.8 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\necho \"WD_GRAPH_CI_CONTAINER=$container\" >> \"$GITHUB_ENV\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
+				},
+				{
+					"name": "Test the reverse-edge witness and measure indexed reads",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.graph-lab/mediawiki"
+					},
+					"run": "php -l tests/argumentGraphTargetedCacheWitness.php\nphp tests/argumentGraphTargetedCacheWitness.php"
+				},
+				{
+					"name": "Stop disposable server",
+					"if": "${{ always() }}",
+					"run": "if [ -n \"${WD_GRAPH_CI_CONTAINER:-}\" ]; then docker rm -f \"$WD_GRAPH_CI_CONTAINER\" || true; fi"
+				}
+			]
+		}
+	}
+}
