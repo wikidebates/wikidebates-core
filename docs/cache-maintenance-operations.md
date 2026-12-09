@@ -45,7 +45,11 @@ changer** la borne de 100 pages imposée par la commande PHP.
   `WD_CACHE_WINDOW_QUEUE_LIMIT`, sous les bornes MediaWiki habituelles.
 - Le résultat JSON est validé (type, wiki, état, compteurs). Les sorties
   inconnues, erreurs ou `retry-required` ne sont jamais traitées comme un
-  succès ; la boucle cesse.
+  succès ; la boucle cesse. En cas d'échec, le code de sortie et, lorsque
+  le rapport est valide, l'arrêt `retry-required` / `systemic-page-errors`,
+  la phase et un code technique explicitement autorisé sont conservés.
+  Aucun texte brut du sous-processus n'est journalisé. Un rapport absent
+  ou incohérent reste une erreur, sans reprise automatique.
 - `system-load` met fin au travail jusqu'au prochain créneau, sans
   relance en boucle. Le plafond par défaut est de 6 de charge moyenne
   Linux sur une minute, comme dans le cron existant ; à ajuster uniquement
