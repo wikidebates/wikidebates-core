@@ -84,8 +84,15 @@ function wdGraphHttpSettings( $settings ): void {
 				// Exercise the real MovePage hook in an actual web response.
 				// This route exists only on the guarded loopback disposable
 				// fixture above; no production test action or authorization.
-				if ( $request->getHeader( 'X-WD-Test-Move' ) === 'run' &&
-					$title->isSpecial( 'BlankPage' ) && is_file( $state . '/move-request.json' ) ) {
+				if ( $request->getHeader( 'X-WD-Test-Move' ) === 'run' ) {
+					// The canonical internal special page name is Blankpage
+					// (not its English alias BlankPage). Check it explicitly
+					// so an alias mismatch cannot become a silent no-op.
+					if ( !$request->wasPosted() || !$title->isSpecial( 'Blankpage' ) ||
+						!is_file( $state . '/move-request.json' ) ) {
+						throw new RuntimeException( 'Invalid disposable HTTP move request' );
+					}
+					file_put_contents( $state . '/move-fixture.log', "move-request-received\n", FILE_APPEND );
 					$move = json_decode( file_get_contents( $state . '/move-request.json' ),
 						true, 512, JSON_THROW_ON_ERROR );
 					unlink( $state . '/move-request.json' );
@@ -98,6 +105,7 @@ function wdGraphHttpSettings( $settings ): void {
 							->move( $actor, 'HTTP fixture capitalization move', true )->isOK() ) {
 						throw new RuntimeException( 'Disposable HTTP move failed' );
 					}
+					file_put_contents( $state . '/move-fixture.log', "move-returned-success\n", FILE_APPEND );
 				}
 				$reading = $request->getHeader( 'X-WD-Test-Reading-Probe' );
 				if ( $reading === 'prepare' || $reading === 'read' ) {
