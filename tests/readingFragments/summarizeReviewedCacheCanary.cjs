@@ -36,7 +36,7 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		!Number.isFinite(end.duration_seconds) || end.duration_seconds <= 0 ||
 		current.contiguous_after !== end.contiguous_after ||
 		current.high_watermark !== end.high_watermark ||
-		!Array.isArray(current.lanes) || ![2, 3].includes(current.lanes.length) ||
+		!Array.isArray(current.lanes) || current.lanes.length < 2 || current.lanes.length > 16 ||
 		(current.pause_reason ?? null) !== (end.pause_reason ?? null)) {
 		fail('No confirmed successful reviewed trial');
 	}
@@ -48,7 +48,9 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 			!Number.isSafeInteger(c.created_at) || c.created_at < 1 ||
 			c.trial_ended_at < c.created_at || !Number.isSafeInteger(c.start_after) ||
 			c.start_after < 0 || !Number.isSafeInteger(c.high_watermark) ||
-			!Array.isArray(c.lanes) || ![2, 3].includes(c.lanes.length)) {
+			!Array.isArray(c.lanes) || c.lanes.length < 2 || c.lanes.length > 16 ||
+			(Object.hasOwn(c, 'trial_cursor_before') && (!Number.isSafeInteger(c.trial_cursor_before) ||
+				c.trial_cursor_before < 0 || c.start_after !== 0))) {
 			fail('Malformed collected trial');
 		}
 		let previous = c.start_after;
@@ -71,14 +73,26 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 			fail('Inconsistent collected trial frontier or reason');
 		}
 	};
+	const explicitRegime = end.regime != null || end.active_ceiling != null || end.lane_count != null;
+	const ceiling = explicitRegime ? end.active_ceiling : current.lanes.length;
+	if (explicitRegime ? (!['maintenance', 'massive'].includes(end.regime) ||
+		end.lane_count !== current.lanes.length || !Number.isInteger(ceiling) || ceiling < 2 ||
+		ceiling > current.lanes.length || (end.regime === 'maintenance' && ceiling > 3) ||
+		(end.regime === 'massive' && current.state !== 'trial-ended')) : ![2, 3].includes(ceiling)) {
+		fail('Invalid reviewed regime or active ceiling');
+	}
 	if (current.state === 'trial-ended') {
 		trialEnded(current);
 		if (end.trial !== true || end.stop_requested !== true ||
-			end.trial_end_reason !== current.trial_end_reason || old === null) {
+			end.trial_end_reason !== current.trial_end_reason || old === null ||
+			(end.trial_cursor_before ?? null) !== (current.trial_cursor_before ?? null) ||
+			(end.start_after != null && end.start_after !== current.start_after) ||
+			(Object.hasOwn(current, 'trial_cursor_before') && end.start_after !== 0)) {
 			fail('Unconfirmed explicit trial termination');
 		}
 	} else if (current.trial != null || end.trial === true ||
-		current.trial_end_reason != null || end.trial_end_reason != null) {
+		current.trial_end_reason != null || end.trial_end_reason != null ||
+		current.trial_cursor_before != null || end.trial_cursor_before != null) {
 		fail('Trial cannot be reported as a historical sweep');
 	}
 	if (old?.state === 'trial-ended') {
@@ -126,7 +140,10 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 	}
 	const samples = rows.filter(row => row.mode === 'resources');
 	if (!samples.length || samples.some(row => !Number.isInteger(row.permits) ||
-		row.permits < 0 || row.permits > current.lanes.length)) { fail('Invalid or missing governor samples'); }
+		row.permits < 0 || row.permits > ceiling || (explicitRegime &&
+			(row.regime !== end.regime || row.lane_count !== end.lane_count || row.active_ceiling !== ceiling)))) {
+		fail('Invalid or missing governor samples');
+	}
 	const stats = (key, read = row => row[key]) => {
 		const values = samples.map(read).filter(n => Number.isFinite(n) && n >= 0)
 			.sort((a, b) => a - b);
@@ -154,17 +171,20 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		};
 		const beforeCursor = observedCursor(cursorBeforeText);
 		const afterCursor = observedCursor(cursorAfterText);
-		if (beforeCursor !== current.start_after || afterCursor !== beforeCursor) {
+		const expectedCursor = current.trial_cursor_before ?? current.start_after;
+		if (beforeCursor !== expectedCursor || afterCursor !== beforeCursor) {
 			fail('Ordinary cursor differs from trial start or changed during measurement');
 		}
 		cursorObservation = { status: 'unchanged-at-observation', before: beforeCursor, after: afterCursor,
-			trial_start: current.start_after };
+			trial_start: current.start_after, expected_ordinary_cursor: expectedCursor };
 	}
 	const rate = n => Number((n * 60 / end.duration_seconds).toFixed(3));
 	return {
 		wiki, resumed, state: end.state, trial: current.trial === true,
 		trial_end_reason: current.trial_end_reason ?? null, pause_reason: current.pause_reason ?? null,
 		duration_seconds: end.duration_seconds, configured_workers: current.lanes.length,
+		regime: end.regime ?? 'legacy-reviewed', active_ceiling: ceiling,
+		full_sweep_trial: Object.hasOwn(current, 'trial_cursor_before'),
 		counters, by_phase: byPhase, ordinary_cursor: cursorObservation,
 		historical_completed_per_min: rate(counters.completed),
 		historical_processed_per_min: rate(counters.completed + counters.skipped + counters.deferred),
@@ -260,7 +280,30 @@ function selfTest(summarize) {
 	rejectsCursor(cursor(0),cursor(0,{wiki:'enwikidebates'}),'mixed cursor wiki');
 	rejectsCursor(cursor(0,{queue_processed:1}),cursor(0),'queue activity in preview');
 	rejectsCursor(cursor(0),'{bad json}','invalid cursor input');
-	return {passed:38};
+	const wide = {...trial, trial_cursor_before:103,
+		lanes:Array.from({length:10},(_,i)=>({start:i*10,end:(i+1)*10,after:i*10,done:false})),
+		contiguous_after:0};
+	const wideFields = {regime:'massive',lane_count:10,active_ceiling:9};
+	const wideEnd = {...final,...wideFields,contiguous_after:0,start_after:0,trial_cursor_before:103};
+	const wideSample = {...sample,...wideFields,permits:9};
+	const wideLog = [json(wideSample),json(wideEnd)].join('\n');
+	const wideResult = summarize(status(prior),wideLog,status(wide),cursor(103),cursor(103));
+	check(wideResult.full_sweep_trial && wideResult.active_ceiling===9 &&
+		wideResult.configured_workers===10 && wideResult.historical_permit_capacity.max===8 &&
+		wideResult.ordinary_cursor.expected_ordinary_cursor===103,'full trial and independent active ceiling');
+	rejects(status(prior),[json({...wideSample,permits:10}),json(wideEnd)].join('\n'),status(wide),
+		'permit above active ceiling');
+	rejects(status(prior),[json({...wideSample,regime:'maintenance'}),json(wideEnd)].join('\n'),status(wide),
+		'resource regime mismatch');
+	rejects(status(prior),[json(wideSample),json({...wideEnd,trial_cursor_before:104})].join('\n'),status(wide),
+		'final ordinary cursor mismatch');
+	rejects(status(prior),[json(wideSample),json({...wideEnd,start_after:1})].join('\n'),status(wide),
+		'full trial origin must be zero');
+	rejects(status(prior),wideLog,status({...wide,trial_cursor_before:-1}),'invalid full trial cursor');
+	let wrongCursor=false;
+	try{summarize(status(prior),wideLog,status(wide),cursor(0),cursor(0))}catch{wrongCursor=true}
+	check(wrongCursor,'full trial scan origin is not ordinary cursor');
+	return {passed:45};
 }
 
 if (require.main === module) {
