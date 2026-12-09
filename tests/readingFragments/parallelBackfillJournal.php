@@ -176,6 +176,40 @@ try {
 	$journal->stop();
 	parallelAssert($journal->snapshot()['stop_requested'], 'Stop request persists');
 
+	// Reviewed sessions start without render permits, and a graph pause
+	// retains the exact lane frontier without recording a failure.
+	$reviewRoot = $root . '/reviewed';
+	if (!mkdir($reviewRoot, 0700)) { throw new RuntimeException('Cannot make reviewed fixture'); }
+	$reviewQueue = new CachePreparationQueue($reviewRoot, 'reviewedwikidebates');
+	$reviewJournal = new ParallelBackfillJournal($reviewQueue, 'reviewedwikidebates');
+	$review = $reviewJournal->activate(100, 110, 3, $signature, false, true);
+	$oldToken = $review['run_id'];
+	parallelAssert($review['desired_workers'] === 0, 'No work before verified health sample');
+	$reviewJournal->heartbeat($oldToken, 2);
+	$reviewJournal->completed($oldToken, 0, 101, 'complete', ['vector' => 'LOCAL_HIT']);
+	$reviewQueue->enqueue(102, 202);
+	$pending = $reviewQueue->current(102);
+	$reviewJournal->stopForGraph($oldToken);
+	$reviewJournal->heartbeat($oldToken, 3);
+	$stopped = $reviewJournal->snapshot();
+	parallelAssert($stopped['stop_requested'] && $stopped['desired_workers'] === 0 &&
+		$stopped['pause_reason'] === 'graph-deferred', 'A racing health sample cannot grant new permits');
+	mustReject(fn() => $reviewJournal->completed($oldToken, 0, 102, 'graph-deferred', []));
+	$reviewJournal->markPaused($oldToken);
+	$paused = $reviewJournal->snapshot();
+	parallelAssert($paused['state'] === 'paused' && $paused['lanes'][0]['after'] === 101 &&
+		$paused['metrics']['deferred'] === 0 && $paused['last_failure'] === null &&
+		$reviewQueue->current(102) === $pending, 'Graph pause is not a page failure or acknowledgement');
+	$next = $reviewJournal->activate(100, 120, 3, $signature, false, true);
+	parallelAssert($next['run_id'] !== $oldToken && $next['state'] === 'running' &&
+		$next['desired_workers'] === 0 && !isset($next['pause_reason']) &&
+		$next['lanes'] === $paused['lanes'] && $next['high_watermark'] === 110,
+		'New generation session resumes exact saved lanes and waits for health');
+	mustReject(fn() => $reviewJournal->stopForGraph($oldToken));
+	mustReject(fn() => $reviewJournal->markPaused($next['run_id']));
+	parallelAssert(!$reviewJournal->snapshot()['stop_requested'],
+		'Stale worker cannot stop new supervisor');
+
 	// Separate session so the existing journal recovery assertions remain
 	// unchanged: "deferred" is neither a cache hit nor a discarded page.
 	$deferRoot = $root . '/deferred';
