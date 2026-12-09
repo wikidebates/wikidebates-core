@@ -334,9 +334,9 @@ final class ParallelBackfillJournal {
 	 */
 	public function deferred(
 		string $runId, int $lane, int $pageId, string $reason,
-		CachePreparationQueue $queue
+		CachePreparationQueue $queue, ?callable $recordFailure = null
 	): bool {
-		return $this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue): bool {
+		return $this->locked(true, function () use ($runId, $lane, $pageId, $reason, $queue, $recordFailure): bool {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running') {
 				throw new \RuntimeException('Cannot defer a page in a failed run');
@@ -357,6 +357,11 @@ final class ParallelBackfillJournal {
 					? $reason : 'invalid-outcome',
 				'at' => time()
 			];
+			// Retain the diagnostic before publishing a deferred frontier, but
+			// only after the atomic graph-pause check has admitted the update.
+			if ($recordFailure !== null) {
+				$recordFailure();
+			}
 			$this->write($data);
 			return true;
 		});
@@ -465,7 +470,7 @@ final class ParallelBackfillJournal {
 			foreach ($tokens as $token) {
 				$state = str_contains($token, '=') ? substr($token, strpos($token, '=') + 1) : $token;
 				$key = in_array($state, ['CREATED', 'MISS', 'created'], true) ? 'created' :
-					(in_array($state, ['REUSED', 'HIT', 'LOCAL_HIT', 'already-valid'], true) ?
+					(in_array($state, ['REUSED', 'HIT', 'HTTP_HIT', 'LOCAL_HIT', 'already-valid'], true) ?
 						'reused' : 'skipped');
 				$metrics['by_phase'][$phase][$key]++;
 				if ($key === 'created') { $metrics['cache_created']++; }
