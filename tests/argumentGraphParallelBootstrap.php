@@ -33,10 +33,14 @@ if (count($wikiOptions) !== 1) {
 $peerLanguage = $cfg['language'] === 'fr' ? 'en' : 'fr';
 $peer = ($cfg['dual_wiki'] ?? false) === true && $wikiOptions[0] === '--wiki=' . $peerLanguage;
 if ($peer) {
-	// Peer CLI access is strictly limited to the real fixed status probe.
-	// No renderer or graph command may use the other database.
-	if ($argv[1] !== 'Wikidebates:prepareParallelCaches' ||
-		array_slice($argv, 2) !== ['--wiki=' . $peerLanguage, '--status']) {
+	// Only the fixed status probe and the empty peer queue coordinator.
+	// No renderer, historical sweep or graph command may use the peer.
+	$peerStatus = $argv[1] === 'Wikidebates:prepareParallelCaches' &&
+		array_slice($argv, 2) === ['--wiki=' . $peerLanguage, '--status'];
+	$peerDaily = $argv[1] === 'Wikidebates:prepareDailyCaches' &&
+		array_slice($argv, 2) === ['--execute', '--queue-only', '--limit=1', '--queue-limit=1',
+			'--max-seconds=480', '--minerva-delay-ms=250', '--json', '--wiki=' . $peerLanguage];
+	if (!$peerStatus && !$peerDaily) {
 		throw new RuntimeException('Unapproved named peer fixture command');
 	}
 	$cfg['language'] = $peerLanguage;
@@ -63,7 +67,7 @@ foreach (array_slice($argv, 2) as $arg) {
 		'--delay-ms=250', '--timeout=30', '--retries=0', '--repair-missing-toc',
 		'--repair-legacy-shortdesc', '--force-view', '--existing-only', '--sleep-ms=0',
 		'--progress-every=0', '--max-seconds=70', '--limit=1', '--queue-limit=0',
-		'--max-seconds=480'
+		'--max-seconds=480', '--queue-only', '--queue-limit=1'
 	], true) && !preg_match('/\A--(?:page-id|graph-epoch)=[1-9][0-9]*\z/D', $arg) &&
 		!preg_match('/\A--session=[a-f0-9]{32}\z/D', $arg) &&
 		!preg_match('/\A--worker-lane=[0-2]\z/D', $arg)) {

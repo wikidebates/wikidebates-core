@@ -276,9 +276,9 @@ final class WDGraphHttpLab {
 			'PHP_INI_SCAN_DIR' => (getenv('PHP_INI_SCAN_DIR') ?: '') . ':' . $ini
 		]);
 		$command = [PHP_BINARY, $cfg['install'] . '/maintenance/run.php'];
-		$spawn = static function (string $name, array $args) use ($command, $env, $wiki): array {
+		$spawn = static function (string $name, array $args, ?string $targetWiki = null) use ($command, $env, $wiki): array {
 			$log = $env['WD_GRAPH_HTTP_STATE'] . '/parallel-' . $name . '.log';
-			$p = proc_open([...$command, ...$args, '--wiki=' . $wiki],
+			$p = proc_open([...$command, ...$args, '--wiki=' . ($targetWiki ?? $wiki)],
 				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']],
 				$pipes, null, $env);
 			check(is_resource($p), 'Independent parallel ' . $name . ' process started');
@@ -482,6 +482,127 @@ final class WDGraphHttpLab {
 			[$ordinaryExit, $ordinaryLog] = $collect($children['ordinary-after-trial'], 30);
 			check($ordinaryExit === 0 && $queue->dailyCursor() > $id - 1,
 				'Actual ordinary scan resumes after collected trial: ' . substr($ordinaryLog, -3000));
+			$durableReconstruction = false;
+			if (($cfg['dual_wiki'] ?? false) === true) {
+				// Exercise the real two-wiki admission, with no production
+				// identity exception in the supervisor or farm gate.
+				$ordinaryCursor = $queue->dailyCursor();
+				check($ordinaryCursor > 0, 'Nonzero cursor before durable reconstruction');
+				$rebuild = [...$options, '--regime=maintenance', '--active-workers=2', '--full-sweep'];
+				$oldCheckpoint = $journal->snapshot();
+				$mismatch = $this->state . '/peer-gate-mismatch';
+				touch($mismatch);
+				try {
+					$children['rebuild-mismatch'] = $spawn('rebuild-mismatch', [...$rebuild, '--new-cycle']);
+					[$badExit, $badLog] = $collect($children['rebuild-mismatch'], 25);
+					check($badExit !== 0 && str_contains($badLog,
+						'Both wikis must report the same private farm preparation workspace.'),
+						'Real peer gate mismatch refuses admission: ' . substr($badLog, -3000));
+					same($oldCheckpoint, $journal->snapshot(), 'Mismatch cannot change historical checkpoint');
+					same($ordinaryCursor, $queue->dailyCursor(), 'Mismatch cannot change ordinary cursor');
+				} finally {
+					unlink($mismatch);
+				}
+
+				// Force one real cold render in the disposable cache domain.
+				// Hold it at the existing barrier, then collect all children.
+				$this->setFlag('rotate-domain', true);
+				if (is_file($entered)) { unlink($entered); }
+				if (is_file($release)) { unlink($release); }
+				same($newEpoch, $renew(), 'Clean generation before durable reconstruction');
+				$children['rebuild'] = $spawn('rebuild', [...$rebuild, '--new-cycle']);
+				$deadline = hrtime(true) + 90000000000;
+				do {
+					clearstatcache(true, $entered);
+					if (is_file($entered) || !proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check(is_file($entered), 'Durable reconstruction reached real HTTP barrier: ' .
+					substr((string)file_get_contents($children['rebuild'][1]), -4000));
+				$active = $journal->snapshot();
+				check($active['state'] === 'running' && $active['start_after'] === 0 &&
+					$active['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$active['run_id'] !== $oldCheckpoint['run_id'] &&
+					!isset($active['trial']), 'Real full reconstruction owns independent historical range');
+
+				// The empty disposable peer may still execute its ordinary
+				// queue-only coordinator while the primary owns its gate.
+				$peer = $this->language === 'fr' ? 'en' : 'fr';
+				$peerQueue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
+					dirname($this->state), $peer . 'wikidebates');
+				check($peerQueue->pending(1) === [], 'Named peer fixture has no editorial work');
+				$children['rebuild-peer'] = $spawn('rebuild-peer', [
+					'Wikidebates:prepareDailyCaches', '--execute', '--queue-only', '--limit=1',
+					'--queue-limit=1', '--max-seconds=480', '--minerva-delay-ms=250', '--json'
+				], $peer);
+				[$peerExit, $peerLog] = $collect($children['rebuild-peer'], 10);
+				check($peerExit === 0, 'Real peer direct coordinator can coexist: ' . substr($peerLog, -3000));
+				$peerReport = json_decode(trim($peerLog), true, 32, JSON_THROW_ON_ERROR);
+				check(($peerReport['wiki'] ?? null) === $peer . 'wikidebates' &&
+					($peerReport['mode'] ?? null) === 'execute' &&
+					($peerReport['queue_processed'] ?? null) === 0 &&
+					($peerReport['scan_processed'] ?? null) === 0,
+					'Peer coordinator actually ran against its own empty disposable database');
+
+				$journal->stop();
+				touch($release);
+				[$rebuildExit, $rebuildLog] = $collect($children['rebuild'], 100);
+				$rebuildPaused = $journal->snapshot();
+				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&
+					$rebuildPaused['run_id'] === $active['run_id'] &&
+					$rebuildPaused['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildPaused['last_failure'] === null &&
+					$rebuildPaused['stop_requested'] === true && $rebuildPaused['desired_workers'] === 0 &&
+					$rebuildPaused['metrics']['completed'] + $rebuildPaused['metrics']['skipped'] > 0 &&
+					$queue->dailyCursor() === $ordinaryCursor,
+					'Real reconstruction clean stop keeps durable progress: ' . substr($rebuildLog, -4000));
+
+				// The primary historical coordinator must not advance until
+				// the reconstruction is finished, even after worker collection.
+				$children['rebuild-daily-blocked'] = $spawn('rebuild-daily-blocked', [
+					'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
+					'--max-seconds=480', '--minerva-delay-ms=250', '--json'
+				]);
+				[$blockedExit, $blockedLog] = $collect($children['rebuild-daily-blocked'], 15);
+				check($blockedExit !== 0 && str_contains($blockedLog, 'An unfinished parallel backfill exists'),
+					'Own historical scan remains blocked after collected pause');
+				same($rebuildPaused, $journal->snapshot(), 'Rejected ordinary scan does not change reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Rejected ordinary scan leaves cursor intact');
+
+				// Resume the same fixed ranges with a different permit ceiling,
+				// without --new-cycle. Every scanned page is accounted for once.
+				same($newEpoch, $renew(), 'Clean generation before durable resume');
+				$resumeOptions = array_map(static fn(string $arg): string =>
+					$arg === '--active-workers=2' ? '--active-workers=3' : $arg, $rebuild);
+				$children['rebuild-resume'] = $spawn('rebuild-resume', $resumeOptions);
+				[$rebuildResumeExit, $rebuildResumeLog] = $collect($children['rebuild-resume'], 180);
+				$rebuildDone = $journal->snapshot();
+				check($rebuildResumeExit === 0 && $rebuildDone['state'] === 'complete' &&
+					$rebuildDone['run_id'] !== $rebuildPaused['run_id'] &&
+					$rebuildDone['high_watermark'] === $rebuildPaused['high_watermark'] &&
+					$rebuildDone['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildDone['last_failure'] === null &&
+					$queue->dailyCursor() === $ordinaryCursor,
+					'Actual resumed reconstruction exhausts its original ranges without cursor reset: ' .
+					substr($rebuildResumeLog, -4000));
+				foreach ($rebuildPaused['lanes'] as $lane => $oldLane) {
+					$finishedLane = $rebuildDone['lanes'][$lane];
+					check($finishedLane['start'] === $oldLane['start'] &&
+						$finishedLane['end'] === $oldLane['end'] && $finishedLane['done'],
+						'Exact durable range geometry preserved through real resume');
+				}
+				$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+				$expectedPages = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('page')
+					->where(['page_is_redirect' => 0, $db->expr('page_id', '>', 0),
+						$db->expr('page_id', '<=', $rebuildDone['high_watermark'])])
+					->caller(__METHOD__)->fetchField();
+				$scanned = static fn(array $checkpoint): int => $checkpoint['metrics']['completed'] +
+					$checkpoint['metrics']['skipped'] + $checkpoint['metrics']['deferred'];
+				check($scanned($rebuildDone) === $expectedPages &&
+					$scanned($rebuildDone) >= $scanned($rebuildPaused) && $expectedPages > 0,
+					'Durable resumed sweep accounts once for every actual nonredirect page ID');
+				$durableReconstruction = true;
+			}
 			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
 				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
 				'renewal_same_generation' => true, 'ordinary_worker_excluded' => true,
@@ -490,7 +611,8 @@ final class WDGraphHttpLab {
 				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
 				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
 				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true,
-				'passive_paired_coverage' => true
+				'passive_paired_coverage' => true,
+				'durable_reconstruction_resumed' => $durableReconstruction
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);

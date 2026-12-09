@@ -605,6 +605,17 @@ La campagne HTTP CI peut créer les deux bases nommées uniquement dans
 le conteneur MariaDB jetable sans réseau, sans aucune base utilisateur
 préexistante. Les processus descendants vérifient le marqueur privé du
 laboratoire, le socket et leur liste de commandes. Le second wiki ne
-permet ici que le diagnostic de statut fixe utilisé pour vérifier le
-verrou commun. Les tests locaux ordinaires conservent leurs bases à
+permet ici que le diagnostic de statut fixe et le coordinateur direct
+sur sa file vide, pour vérifier la coexistence réelle sous le verrou commun. Les tests locaux ordinaires conservent leurs bases à
 identifiant aléatoire. Aucun changement de contrat de production.
+
+
+La campagne impose un refus avec deux répertoires de verrou différents,
+puis lance une reconstruction non expérimentale explicite à deux permis.
+Un rendu HTTP réel est suspendu à la barrière du laboratoire, le
+coordinateur direct du second wiki doit s'exécuter, puis le superviseur
+est arrêté et collecté. La reprise à trois permis, sans nouvelle
+géométrie de plages, doit couvrir exactement les IDs non redirigés du
+jeu de données. Le curseur ordinaire reste intact, y compris au terme
+du cycle. Le témoin `durable_reconstruction_resumed` identifie ce test ;
+il ne constitue pas un benchmark de production.

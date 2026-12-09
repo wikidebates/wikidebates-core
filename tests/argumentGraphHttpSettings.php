@@ -197,8 +197,8 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 	] );
 	if (($cfg['fixture_peer'] ?? false) === true) {
-		// The guarded bootstrap permits peer status only; still keep all
-		// peer caches physically separate from the primary HTTP fixture.
+		// The guarded bootstrap permits peer status and empty queue-only
+		// work only; keep all peer caches separate from the HTTP fixture.
 		$settings->overrideConfigValues([
 			'CacheDirectory' => dirname($state) . '/peer-cache',
 			'FileCacheDirectory' => dirname($state) . '/peer-legacy',
