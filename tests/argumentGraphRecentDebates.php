@@ -749,6 +749,10 @@ try {
 	$signalBefore = lstat( $signalPath );
 	check( is_array( $signalBefore ) && $signalBefore['size'] === 0 &&
 		( $signalBefore['mode'] & 0170777 ) === 0100600, 'Actual direct edit published a private graph mutation hint' );
+	// Keep the old inode open until the move completes. A move can publish
+	// more than one hint, and otherwise the filesystem may reuse an inode.
+	$signalHandle = fopen( $signalPath, 'rb' );
+	check( is_resource( $signalHandle ), 'Hold the old fixture hint inode for exact comparison' );
 	$movedId = $old->getArticleID();
 	$queuedBefore = $queue->current( $movedId );
 	check( is_array( $queuedBefore ), 'Direct edit already queued before move' );
@@ -758,8 +762,9 @@ try {
 	Title::clearCaches();
 	clearstatcache( true, $signalPath );
 	$signalAfter = lstat( $signalPath );
-	check( is_array( $signalAfter ) && ( $signalAfter['ino'] !== $signalBefore['ino'] ||
-		$signalAfter['ctime'] !== $signalBefore['ctime'] ), 'Committed move published an editorial graph hint' );
+	fclose( $signalHandle );
+	check( is_array( $signalAfter ) && $signalAfter['ino'] !== $signalBefore['ino'],
+		'Committed move published an editorial graph hint' );
 	$queuedAfter = $queue->current( $movedId );
 	check( is_array( $queuedAfter ) && $queuedAfter['generation'] !== $queuedBefore['generation'],
 		'Committed move republishes the existing queue generation even if the revision is unchanged' );
