@@ -25,21 +25,24 @@ final class ReviewedCacheCoverage {
 
 	public static function verifyRelease(bool $parser = false): void {
 		$blobs = [
-			HtmlStore::class => '6f76bfd2e2c408d972c51dda45c96e356efe5dd8',
-			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
-			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '961c64029de79e9fedcca8b31ced0614467d24b0',
-			FragmentService::class => '681662eaa626a0ffb4b3ce3a378b3b9aea7d3db4',
-			FragmentStore::class => '4cf60465b0c1d980e2c83c4eb0c57d312f756f31',
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
 		];
 		if ($parser) {
 			$blobs += [
 				\MediaWiki\Parser\ParserCache::class => '71fe4da361a9809bc4d8484205e2cb6e2b6a7528',
 				\MediaWiki\Parser\ParserOptions::class => '55a11da62519b42a87de51f2a25e8ef8ff7ce33b',
 				\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache::class => 'e63e53a39877b64d6c6399d999d4ed23f25d6992',
+			];
+		} else {
+			$blobs += [
+				HtmlStore::class => '6f76bfd2e2c408d972c51dda45c96e356efe5dd8',
+				FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
+				Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
+				GraphHtmlCache::class => '961c64029de79e9fedcca8b31ced0614467d24b0',
+				FragmentService::class => '681662eaa626a0ffb4b3ce3a378b3b9aea7d3db4',
+				FragmentStore::class => '4cf60465b0c1d980e2c83c4eb0c57d312f756f31',
+				VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
 			];
 		}
 		foreach ($blobs as $class => $hash) {
