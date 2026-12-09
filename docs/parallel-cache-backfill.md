@@ -675,3 +675,14 @@ contexte reviewed sont vérifiés à nouveau. La reprise conserve les
 plages existantes et exige les mêmes options de géométrie. Un résultat
 `schedule-deferred` ne change aucun checkpoint. Le pilote reste
 explicitement demandé ; aucun cron n'est encore modifié.
+
+
+La campagne HTTP nommée vérifie également le refus du pilote sans
+helper partagé, le refus de `--new-cycle` imposé par l'appelant, le
+refus d'un pair non terminé et l'absence de nouveau checkpoint lorsque
+le pair est terminal mais que les preuves locales sont insuffisantes.
+Elle invoque la véritable fonction `run_locked` du helper Farm sur
+un répertoire jetable uniquement. Aucun seuil de production n'est
+abaissé dans ce test. Les décisions positives et le réarmement sont
+couverts par les tests de politique et de persistance ; un lancement
+automatique positif reste à vérifier avec des mesures réelles.

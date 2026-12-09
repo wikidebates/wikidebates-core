@@ -275,10 +275,26 @@ final class WDGraphHttpLab {
 			'WD_TEST_REVIEWED_PARALLEL' => '1',
 			'PHP_INI_SCAN_DIR' => (getenv('PHP_INI_SCAN_DIR') ?: '') . ':' . $ini
 		]);
+		unset($env['WD_FARM_DEPLOY_LOCK_MODE'], $env['WD_FARM_DEPLOY_LOCK_FD']);
 		$command = [PHP_BINARY, $cfg['install'] . '/maintenance/run.php'];
-		$spawn = static function (string $name, array $args, ?string $targetWiki = null) use ($command, $env, $wiki): array {
+		$deploymentDirectory = $this->state . '/scheduled-deployment-lock';
+		$spawn = static function (string $name, array $args, ?string $targetWiki = null,
+			bool $shared = false) use ($command, $env, $wiki, $cfg, $deploymentDirectory): array {
 			$log = $env['WD_GRAPH_HTTP_STATE'] . '/parallel-' . $name . '.log';
-			$p = proc_open([...$command, ...$args, '--wiki=' . ($targetWiki ?? $wiki)],
+			$argv = [...$command, ...$args, '--wiki=' . ($targetWiki ?? $wiki)];
+			if ($shared) {
+				check(($cfg['dual_wiki'] ?? false) === true &&
+					is_dir($deploymentDirectory) && !is_link($deploymentDirectory),
+					'Shared deployment helper is restricted to the private named fixture');
+				$helper = $cfg['install'] . '/maintenance/withFarmDeploymentLock.py';
+				check(is_file($helper), 'Use the actual pinned Farm deployment helper');
+				// Exercise the real helper and its inherited descriptor, but
+				// use only the disposable directory, not the production CLI.
+				$argv = ['/usr/bin/python3', '-B', '-c',
+					'import runpy,sys; from pathlib import Path; module=runpy.run_path(sys.argv[1]); sys.exit(module["run_locked"](Path(sys.argv[2]),sys.argv[3:],True,0))',
+					$helper, $deploymentDirectory, ...$argv];
+			}
+			$p = proc_open($argv,
 				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']],
 				$pipes, null, $env);
 			check(is_resource($p), 'Independent parallel ' . $name . ' process started');
@@ -483,6 +499,7 @@ final class WDGraphHttpLab {
 			check($ordinaryExit === 0 && $queue->dailyCursor() > $id - 1,
 				'Actual ordinary scan resumes after collected trial: ' . substr($ordinaryLog, -3000));
 			$durableReconstruction = false;
+			$scheduledAdmission = false;
 			if (($cfg['dual_wiki'] ?? false) === true) {
 				// Exercise the real two-wiki admission, with no production
 				// identity exception in the supervisor or farm gate.
@@ -602,6 +619,53 @@ final class WDGraphHttpLab {
 					$scanned($rebuildDone) >= $scanned($rebuildPaused) && $expectedPages > 0,
 					'Durable resumed sweep accounts once for every actual nonredirect page ID');
 				$durableReconstruction = true;
+
+				// The production threshold intentionally exceeds this small
+				// corpus. Test actual admission refusals rather than inventing
+				// a positive coverage sample or weakening the CPU gate.
+				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
+				$scheduled = [...$rebuild, '--scheduled-reconstruction'];
+				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
+				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);
+				[$exit, $log] = $collect($children['schedule-unlocked'], 15);
+				check($exit !== 0 && str_contains($log, 'the shared deployment helper and no --new-cycle'),
+					'Scheduled supervisor refuses execution outside the helper: ' . substr($log, -3000));
+				$children['schedule-forced'] = $spawn('schedule-forced',
+					[...$scheduled, '--new-cycle'], null, true);
+				[$exit, $log] = $collect($children['schedule-forced'], 15);
+				check($exit !== 0 && str_contains($log, 'the shared deployment helper and no --new-cycle'),
+					'Scheduled supervisor refuses caller-selected new cycle: ' . substr($log, -3000));
+				$children['schedule-peer'] = $spawn('schedule-peer', $scheduled, null, true);
+				[$exit, $log] = $collect($children['schedule-peer'], 60);
+				$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+				check($exit === 0 && ($report['wiki'] ?? null) === $wiki &&
+					($report['state'] ?? null) === 'schedule-deferred' &&
+					($report['schedule']['reason'] ?? null) === 'peer-checkpoint-unavailable',
+					'Actual scheduled supervisor refuses incomplete peer: ' . substr($log, -3000));
+				same($rebuildDone, $journal->snapshot(), 'Refused schedule preserves completed reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Refused schedule preserves ordinary cursor');
+
+				// A terminal historical marker on the isolated empty peer
+				// allows the real admission code to reach its evidence check.
+				$peerJournal = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal(
+					$peerQueue, $peer . 'wikidebates');
+				check($peerJournal->snapshot() === null, 'Peer starts without historical marker');
+				$fixturePeer = $peerJournal->activate(0, 2, 2, str_repeat('f', 64));
+				foreach ([0, 1] as $lane) { $peerJournal->exhausted($fixturePeer['run_id'], $lane); }
+				$peerJournal->markComplete($fixturePeer['run_id']);
+				$peerDone = $peerJournal->snapshot();
+				$children['schedule-no-evidence'] = $spawn('schedule-no-evidence', $scheduled, null, true);
+				[$exit, $log] = $collect($children['schedule-no-evidence'], 60);
+				$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+				check($exit === 0 && ($report['state'] ?? null) === 'schedule-deferred' &&
+					in_array($report['schedule']['reason'] ?? null,
+						['reviewed-context-unavailable', 'resource-pressure-or-unavailable',
+							'two-observations-required', 'context-changed'], true),
+					'Actual schedule without qualifying observations cannot create a checkpoint: ' . substr($log, -3000));
+				same($peerDone, $peerJournal->snapshot(), 'Peer historical marker unchanged by schedule');
+				same($rebuildDone, $journal->snapshot(), 'Missing evidence preserves completed reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Missing evidence preserves ordinary cursor');
+				$scheduledAdmission = true;
 			}
 			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
 				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
@@ -612,7 +676,8 @@ final class WDGraphHttpLab {
 				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
 				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true,
 				'passive_paired_coverage' => true,
-				'durable_reconstruction_resumed' => $durableReconstruction
+				'durable_reconstruction_resumed' => $durableReconstruction,
+				'scheduled_admission_refuses_without_evidence' => $scheduledAdmission
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);

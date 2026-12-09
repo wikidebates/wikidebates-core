@@ -54,7 +54,7 @@ foreach (array_slice($argv, 2) as $arg) {
 	// The collected-trial fixture starts a new supervisor cycle. These flags
 	// are accepted only by that guarded disposable maintenance command.
 	if ($argv[1] === 'Wikidebates:prepareParallelCaches' &&
-		in_array($arg, ['--trial', '--new-cycle', '--full-sweep', '--regime=maintenance',
+		in_array($arg, ['--trial', '--new-cycle', '--full-sweep', '--scheduled-reconstruction', '--regime=maintenance',
 			'--active-workers=2', '--active-workers=3'], true)) {
 		continue;
 	}
