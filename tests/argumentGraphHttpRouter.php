@@ -20,6 +20,9 @@ if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
 if ( !in_array( $path, [ '/index.php', '/api.php' ], true ) ) { http_response_code( 404 ); return; }
 define( 'MW_INSTALL_PATH', $cfg['install'] );
 define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
+if ( getenv( 'WD_TEST_VARIANT_PROFILE' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphHtmlVariantPrototype.php';
+}
 $_SERVER['SCRIPT_NAME'] = $path;
 $_SERVER['PHP_SELF'] = $path;
 if ( $path === '/api.php' ) {

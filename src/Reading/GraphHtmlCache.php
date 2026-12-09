@@ -341,6 +341,10 @@ final class GraphHtmlCache {
 				$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
 				$request->getHeader('Host'), $request->getHeader('User-Agent'),
 				$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+			// Disposable HTTP experiment only. Never merge this test hook.
+			if (class_exists('WDGraphHtmlVariantPrototype', false)) {
+				$variant = \WDGraphHtmlVariantPrototype::variant($context, $title, $skin, $variant);
+			}
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);

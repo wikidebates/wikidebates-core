@@ -62,7 +62,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'variant-profile' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -338,6 +338,83 @@ final class WDGraphHttpLab {
 				] + $compare( $baseline, $control ), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE ) . "\n";
 			}
 		}
+	}
+
+	/** Actual cross-browser replay; never runs outside the guarded lab. */
+	public function probeProfileReuse( string $argument, string $outsideMain ): void {
+		check( getenv( 'WD_TEST_VARIANT_PROFILE' ) === '1', 'Profile experiment only' );
+		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$language = $this->language;
+		$regional = $language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+		$cases = [ [ 'vector', $desktop, $firefox ], [ 'minerva', $android, $iphone ] ];
+		// Prime exact files first. The new key must not read an old exact file.
+		foreach ( $cases as [ $skin, $first, $second ] ) {
+			$old = $this->request( $argument, $skin, [], [], $first, $language );
+			same( 'MISS', $old['cache'], 'Old exact file created' );
+			same( 'HIT', $this->request( $argument, $skin, [], [], $first, $language )['cache'], 'Old exact file exists' );
+		}
+		$this->setFlag( 'variant-profile', true );
+		try {
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				$before = $this->renderCount();
+				$cold = $this->request( $argument, $skin, [], [], $first, $language );
+				same( 'MISS', $cold['cache'], 'New key cannot replay old exact file' );
+				same( $before + 1, $this->renderCount(), 'New profile renders independently' );
+				$hits = 0;
+				foreach ( [ [ $second, $language ], [ $first, $regional ], [ $second, $regional ] ] as [ $agent, $accept ] ) {
+					$r = $this->request( $argument, $skin, [], [], $agent, $accept );
+					same( 'HIT', $r['cache'], 'Compatible request reuses profile file' );
+					same( $cold['body'], $r['body'], 'Cross-browser replay exact bytes' );
+					same( $before + 1, $this->renderCount(), 'Cross-browser replay skips skin render' );
+					same( [], $r['headers']['set-cookie'] ?? [], 'Profile replay never emits cookie' );
+					$this->transport( $r );
+					$hits++;
+				}
+				// Unknown browser or language remains in the exact-key domain.
+				foreach ( [ [ $second . ' WDUnreviewed/1.0', $language ], [ $second, 'de-DE,de;q=0.9' ] ] as [ $agent, $accept ] ) {
+					$r = $this->request( $argument, $skin, [], [], $agent, $accept );
+					same( 'MISS', $r['cache'], 'Unreviewed input cannot read profile file' );
+					same( 'HIT', $this->request( $argument, $skin, [], [], $agent, $accept )['cache'], 'Exact fallback remains reusable' );
+				}
+				$r = $this->request( $argument, $skin, [ 'Cache-Control: no-cache' ], [], $second, $regional );
+				same( 'BYPASS; reason=request-headers', $r['cache'], 'Explicit bypass remains authoritative' );
+				$r = $this->request( $argument, $skin, [ 'Cookie: wd_test_preference=private' ], [], $second, $regional );
+				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Cookie veto retains precedence' );
+				// The actual independent render should match the shared HTML
+				// after excluding only the three established timing/ID fields.
+				$normalize = static fn ( string $html ): string => preg_replace( [
+					'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/',
+					'/"wgBackendResponseTime"\s*:\s*[0-9]+(?=[,}])/',
+					'/<!-- MobileFormatter took [0-9]+(?:\.[0-9]+)? seconds -->/',
+				], [ '"wgRequestId":"FIXTURE_REQUEST_ID"', '"wgBackendResponseTime":0',
+					'<!-- MobileFormatter took 0 seconds -->' ], $html );
+				$uncached = $this->request( $argument, $skin, [ 'Cache-Control: no-cache' ], [], $second, $regional );
+				same( $normalize( $cold['body'] ), $normalize( $uncached['body'] ), 'Independent uncached content matches profile' );
+				// Outside main namespace do not share even the studied agents.
+				same( 'MISS', $this->request( $outsideMain, $skin, [], [], $first, $language )['cache'], 'Outside-scope exact baseline' );
+				same( 'MISS', $this->request( $outsideMain, $skin, [], [], $second, $language )['cache'], 'Outside scope cannot share' );
+				echo 'WD_PROFILE_PROTOTYPE ' . json_encode( [ 'language' => $language, 'skin' => $skin,
+					'cross_variant_hits' => $hits, 'old_exact_isolated' => true, 'unknown_exact_fallback' => true,
+					'outside_scope_exact' => true, 'uncached_body_equal' => true ], JSON_THROW_ON_ERROR ) . "\n";
+			}
+			$this->assertExternalVeto( $argument, 'veto-eligibility', 'extension-veto' );
+			$this->setFlag( 'deny-parent', true );
+			try {
+				foreach ( $cases as [ $skin, $first, $second ] ) {
+					$r = $this->request( $argument, $skin, [], [], $second, $regional );
+					check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Denied graph ancestor vetoes shared profile' );
+				}
+			} finally { $this->setFlag( 'deny-parent', false ); }
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'], 'Valid permission readmits shared profile' );
+			}
+			echo 'WD_PROFILE_PROTECTION ' . json_encode( [ 'language' => $language,
+				'external_veto' => true, 'ancestor_permission_veto' => true, 'restored_permission_hit' => true ],
+				JSON_THROW_ON_ERROR ) . "\n";
+		} finally { $this->setFlag( 'variant-profile', false ); }
 	}
 
 	/** Real HTTP candidate: preserve native emission, never store its header. */
