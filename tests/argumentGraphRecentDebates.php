@@ -743,6 +743,12 @@ try {
 	$new = Title::newFromText( $renamed );
 	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
 		$temporary, \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() );
+	$signalPath = $temporary . '/' . hash( 'sha256', \MediaWiki\WikiMap\WikiMap::getCurrentWikiId() ) .
+		'/locks/graph-mutation-hint';
+	clearstatcache( true, $signalPath );
+	$signalBefore = lstat( $signalPath );
+	check( is_array( $signalBefore ) && $signalBefore['size'] === 0 &&
+		( $signalBefore['mode'] & 0170777 ) === 0100600, 'Actual direct edit published a private graph mutation hint' );
 	$movedId = $old->getArticleID();
 	$queuedBefore = $queue->current( $movedId );
 	check( is_array( $queuedBefore ), 'Direct edit already queued before move' );
@@ -750,6 +756,10 @@ try {
 	check( $move->isOK(), 'Real move with redirect succeeds without SMW' );
 	fsFlush();
 	Title::clearCaches();
+	clearstatcache( true, $signalPath );
+	$signalAfter = lstat( $signalPath );
+	check( is_array( $signalAfter ) && ( $signalAfter['ino'] !== $signalBefore['ino'] ||
+		$signalAfter['ctime'] !== $signalBefore['ctime'] ), 'Committed move published an editorial graph hint' );
 	$queuedAfter = $queue->current( $movedId );
 	check( is_array( $queuedAfter ) && $queuedAfter['generation'] !== $queuedBefore['generation'],
 		'Committed move republishes the existing queue generation even if the revision is unchanged' );
