@@ -485,6 +485,84 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/**
+	 * Use an independent real HTTP MovePage response and a disposable
+	 * worker controlled by the parent test. No production runner is used.
+	 */
+	public function moveWithWorker( string $from, string $to, int $actor, callable $repair,
+		array $required, array $absent = [] ): void {
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) .
+			'/locks/graph-wakeup-active.lock';
+		$guard = fopen( $lockPath, 'c+b' );
+		check( is_resource( $guard ), 'Disposable observer lock opens' );
+		chmod( $lockPath, 0600 );
+		$process = null;
+		$log = $this->state . '/move-readiness.log';
+		$fixtureLog = $this->state . '/move-fixture.log';
+		$request = $this->state . '/move-request.json';
+		try {
+			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable observer is active' );
+			foreach ( [ $log, $fixtureLog ] as $previousLog ) {
+				if ( is_file( $previousLog ) ) { unlink( $previousLog ); }
+			}
+			file_put_contents( $request, json_encode( [
+				'from' => $from, 'to' => $to, 'actor' => $actor,
+			], JSON_THROW_ON_ERROR ) );
+			$client = <<<'PHP'
+$body = file_get_contents( $argv[1], false, stream_context_create( [
+	'http' => [ 'method' => 'POST', 'timeout' => 15,
+		'ignore_errors' => true, 'follow_location' => 0,
+		'header' => [ 'X-WD-Test-Move: run', 'Content-Type: application/x-www-form-urlencoded' ],
+		'content' => 'fixture=1' ],
+] ) );
+if ( $body === false || !str_contains( $http_response_header[0] ?? '', ' 200 ' ) ) {
+	fwrite( STDERR, 'Disposable move HTTP status: ' . ( $http_response_header[0] ?? 'missing' ) . "\n" );
+	exit( 1 );
+}
+PHP;
+			$blank = \MediaWiki\SpecialPage\SpecialPage::getTitleFor( 'Blankpage' )->getPrefixedDBkey();
+			$process = proc_open( [ PHP_BINARY, '-r', $client,
+				$this->origin . '/index.php?' . http_build_query( [ 'title' => $blank ], '', '&', PHP_QUERY_RFC3986 ) ],
+				[ STDIN, STDOUT, STDERR ], $pipes );
+			check( is_resource( $process ), 'Independent HTTP move request launched' );
+			$deadline = hrtime( true ) + 10000000000;
+			$started = false;
+			while ( hrtime( true ) < $deadline ) {
+				clearstatcache( true, $log );
+				$started = is_file( $log ) &&
+					str_contains( file_get_contents( $log ), 'Move readiness wait started' );
+				if ( $started || !proc_get_status( $process )['running'] ) { break; }
+				usleep( 10000 );
+			}
+			clearstatcache( true, $fixtureLog );
+			check( is_file( $fixtureLog ) &&
+				str_contains( file_get_contents( $fixtureLog ), 'move-returned-success' ),
+				'The real HTTP fixture received the POST and performed a successful MovePage operation' );
+			check( $started && proc_get_status( $process )['running'],
+				'The committed native move response entered the readiness barrier' );
+			$repair();
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real HTTP move completes successfully' );
+			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
+				'The move response verified current parents before completion' );
+			// This is the first article request after the successful move
+			// response. No retry, manual refresh or maintenance here.
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$this->content( $this->request( $to, $skin ), $required,
+					[ ...$absent, 'wk-graph-navigation-unavailable' ] );
+			}
+		} finally {
+			if ( is_resource( $process ) ) {
+				proc_terminate( $process );
+				proc_close( $process );
+			}
+			if ( is_file( $request ) ) { unlink( $request ); }
+			fclose( $guard );
+		}
+	}
+
 	public function close(): void {
 		if ( is_resource( $this->process ) ) {
 			proc_terminate( $this->process );
@@ -498,7 +576,7 @@ final class WDGraphHttpLab {
 				'samples' => $this->readingMeasurements,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
-		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log' ] as $name ) {
+		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log', 'move-readiness.log', 'move-fixture.log' ] as $name ) {
 			$log = $this->state . '/' . $name;
 			if ( is_file( $log ) ) {
 				$lines = file( $log, FILE_IGNORE_NEW_LINES );

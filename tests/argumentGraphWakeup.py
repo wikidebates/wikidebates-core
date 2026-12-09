@@ -161,6 +161,125 @@ class WakeupTest(unittest.TestCase):
 				self.assertEqual(result[0], {"idle": "no-dirty-hint",
 					"dirty": "runner-returned-zero"}.get(status, status))
 
+	def test_service_watermark_survives_windows_and_lock_contention(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+			stamp = lambda: tuple(M["directory_stamp"](path, root / "web") for path in directories)
+			previous = stamp()
+			clock = Clock()
+			saved = []
+			calls = []
+			(directories[0] / "1.json").touch()
+
+			def probe(*args, **kwargs):
+				calls.append("probe")
+				return "dirty"
+
+			def wake():
+				calls.append("wake")
+				return "runner-returned-zero"
+
+			# A passive cron proof prevents all optional SQL work. The
+			# watermark must still describe the earlier clean observation.
+			result = M["serve_queue_hints"](5, 250, directories, root / "web", probe, wake,
+				previous, saved.append, lambda: "wake-paused", clock.clock, clock.sleep)
+			self.assertEqual(result[0], "hint-deferred")
+			self.assertEqual(calls, [])
+			self.assertEqual(saved, [])
+
+			# The next window sees the original change even if there is no
+			# new file event. A shell success requires a second SQL probe.
+			clock = Clock()
+			statuses = iter(("dirty", "idle"))
+
+			def confirmed(*args, **kwargs):
+				calls.append("probe")
+				return next(statuses)
+
+			result = M["serve_queue_hints"](5, 250, directories, root / "web", confirmed, wake,
+				previous, saved.append, lambda: "ready", clock.clock, clock.sleep)
+			self.assertEqual(result, ("service-clean", 2, 1))
+			self.assertEqual(calls, ["probe", "wake", "probe"])
+			self.assertEqual(saved, [stamp()])
+
+			# With the confirmed watermark, the idle window uses no SQL.
+			clock = Clock()
+			calls.clear()
+			result = M["serve_queue_hints"](5, 250, directories, root / "web", probe, wake,
+				saved[0], saved.append, lambda: "ready", clock.clock, clock.sleep)
+			self.assertEqual(result, ("no-dirty-hint", 0, 0))
+			self.assertEqual(calls, [])
+
+	def test_service_change_during_probe_and_persistent_dirty_budget(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+			stamp = lambda: tuple(M["directory_stamp"](path, root / "web") for path in directories)
+			before = stamp()
+			clock = Clock()
+			saved = []
+			calls = []
+
+			def probe(*args, **kwargs):
+				calls.append("probe")
+				if len(calls) == 1:
+					(directories[1] / "during-probe.json").touch()
+				return "idle"
+
+			result = M["serve_queue_hints"](5, 250, directories, root / "web", probe,
+				lambda: self.fail("Idle probe cannot wake"), None, saved.append,
+				lambda: "ready", clock.clock, clock.sleep)
+			self.assertEqual(result, ("no-dirty-hint", 2, 0))
+			self.assertEqual(saved, [before, stamp()])
+
+			# A successful runner without actual clean SQL is not proof.
+			clock = Clock()
+			saved.clear()
+			result = M["serve_queue_hints"](5, 250, directories, root / "web",
+				lambda *args, **kwargs: "dirty", lambda: "runner-returned-zero",
+				None, saved.append, lambda: "ready", clock.clock, clock.sleep)
+			self.assertEqual(result, ("service-budget", 4, 4))
+			self.assertEqual(saved, [])
+
+	def test_private_service_cursor_and_liveness(self):
+		import os
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			cursor = root / "cursor.json"
+			self.assertIsNone(M["read_queue_cursor"](cursor))
+			stamps = tuple(M["directory_stamp"](path, root / "web") for path in directories)
+			cursor.write_text(json.dumps({"schema": 1, "stamps": stamps}), encoding="utf-8")
+			cursor.chmod(0o600)
+			self.assertEqual(M["read_queue_cursor"](cursor), stamps)
+			fds = M["active_queue_locks"](directories, root / "web")
+			try:
+				for path in directories:
+					self.assertTrue(M["busy"](path / "locks/graph-wakeup-active.lock"))
+				# Liveness is in locks/, so it cannot produce a record hint.
+				self.assertEqual(tuple(M["directory_stamp"](path, root / "web")
+					for path in directories), stamps)
+			finally:
+				for fd in fds:
+					os.close(fd)
+			for path in directories:
+				self.assertFalse(M["busy"](path / "locks/graph-wakeup-active.lock"))
+			cursor.chmod(0o644)
+			with self.assertRaises(ValueError):
+				M["read_queue_cursor"](cursor)
+			cursor.unlink()
+			cursor.symlink_to(root / "absent")
+			with self.assertRaises(OSError):
+				M["read_queue_cursor"](cursor)
+
 	def test_guarded_wakeup_defers_to_passive_proof(self):
 		import os
 		with tempfile.TemporaryDirectory() as directory:
