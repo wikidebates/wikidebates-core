@@ -681,7 +681,8 @@ class PrepareParallelCaches extends Maintenance {
 							}
 						);
 						if ($result['state'] === 'interrupted') { return true; }
-						if ($result['state'] === 'graph-deferred') {
+						if ($result['state'] === 'graph-deferred' ||
+							($fence !== null && GraphPreparationWindow::open($fence) === null)) {
 							$journal->stopForGraph($session);
 							return true;
 						}
@@ -835,9 +836,15 @@ class PrepareParallelCaches extends Maintenance {
 								$journal->failed($session, $lane, $id, 'missing-retry-revision');
 								return false;
 							}
+							if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+								$journal->stopForGraph($session);
+								return true;
+							}
 							$queue->enqueue($id, $revision);
+							if (!$journal->deferred($session, $lane, $id, $reason, $queue)) {
+								return true;
+							}
 							$failures->record($id, $revision, $reason);
-							$journal->deferred($session, $lane, $id, $reason, $queue);
 						} finally {
 							fclose($build);
 						}
@@ -852,8 +859,14 @@ class PrepareParallelCaches extends Maintenance {
 						}
 						continue;
 					}
-					$journal->completed($session, $lane, $id,
-						$result['state'], $result['phases']);
+					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+						$journal->stopForGraph($session);
+						return true;
+					}
+					if (!$journal->completed($session, $lane, $id,
+						$result['state'], $result['phases'])) {
+						return true;
+					}
 					$failures->resolved($id);
 					$consecutiveErrors = 0;
 					if ($result['state'] === 'skipped-cache-policy') {
@@ -871,7 +884,13 @@ class PrepareParallelCaches extends Maintenance {
 					}
 				}
 				if ($found === 0) {
-					$journal->exhausted($session, $lane);
+					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+						$journal->stopForGraph($session);
+						return true;
+					}
+					if (!$journal->exhausted($session, $lane)) {
+						return true;
+					}
 					$this->report(['mode' => 'lane-complete', 'lane' => $lane,
 						'processed' => $processed, 'after' => $end]);
 					return true;
