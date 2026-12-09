@@ -277,3 +277,11 @@ fréquent sans mesurer son coût. Elle conserve les fragments anciens et API
 sans date limite, les verrous et les fichiers encore valides. Avec un TTL
 positif, le nettoyage normal respecte également le délai plus court des
 fragments dérivés. Aucun changement de configuration n'est effectué.
+
+Après découplage du bail SQL (preuves de rendu v2), la date d'expiration
+indépendante du ParserOutput ou du fichier source continue à borner le
+HTML dérivé ; la date du certificat de graphe lors de sa création n'est
+plus une limite de conservation. Une réutilisation exige toujours un
+certificat courant et la même génération, avec les contrôles de contenu
+et de permissions existants. Le renouvellement des projections et les
+changements de génération restent un chantier distinct (#398).

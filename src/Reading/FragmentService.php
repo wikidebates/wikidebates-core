@@ -151,9 +151,16 @@ class FragmentService {
 		if ($eligible && !$cookieFree) {
 			try {
 				$approved = $config->get(ReadingCookiePolicy::CONFIG);
+				$singlePrimaryChronology = false;
+				if (is_string($cookieHeader) && str_contains($cookieHeader, 'cpPosIndex=')) {
+					$lb = $services->getDBLoadBalancer();
+					$singlePrimaryChronology = $lb->getServerCount() === 1 && !$lb->hasStreamingReplicaServers() &&
+						!$services->getDBLoadBalancerFactory()->hasStreamingReplicaServers();
+				}
 				$cookieReplay = $reviewed && $graphContract !== null && !$capturing &&
 					$allowParserFallback && !ReadingHooks::$warming && is_array($approved) && $approved !== [] &&
-					ReadingCookiePolicy::allows($cookieHeader, $approved, $context->getOutput()->getCacheVaryCookies()) &&
+					ReadingCookiePolicy::allows($cookieHeader, $approved, $context->getOutput()->getCacheVaryCookies(),
+						$singlePrimaryChronology) &&
 					!$request->getSession()->isPersistent() && !$context->getUser()->isRegistered();
 			} catch (\Throwable $e) { self::log($e); }
 			$eligible = $cookieReplay;

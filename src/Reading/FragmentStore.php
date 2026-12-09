@@ -95,6 +95,12 @@ class FragmentStore {
 		} finally { fclose($lock); }
 	}
 
+	/** V2 reviewed API and derived HTML respect independent source expiry. */
+	private static function sourceBound(array $metadata): bool {
+		return isset($metadata['_graph_html']) ||
+			(is_array($metadata['_graph_cache'] ?? null) && ($metadata['_graph_cache']['version'] ?? null) === 2);
+	}
+
 	private function validatedEntry(string $path, string $generation, array $identity): ?array {
 		$entry = $this->decode($path);
 		if (!$entry || ($entry['generation'] ?? null) !== $generation ||
@@ -104,7 +110,7 @@ class FragmentStore {
 			!is_string($entry['body'] ?? null) || !is_array($entry['metadata'] ?? null)) {
 			$entry = null;
 		}
-		if (isset($entry['metadata']['_graph_html']) && $entry['expires'] <= time()) {
+		if ($entry && self::sourceBound($entry['metadata']) && $entry['expires'] <= time()) {
 			$entry = null;
 		}
 		return $entry;
@@ -128,9 +134,10 @@ class FragmentStore {
 		string $body, array $metadata, int $expires): bool {
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
-		// Full-page-derived fragments cannot outlive their source snapshot.
-		// Legacy and direct API parse entries retain the historical TTL policy.
-		$deadline = isset($metadata['_graph_html']) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);
+		// Reviewed v2 API parses and derived fragments must not outlive
+		// independent parser/source expiry after removing the lease clamp.
+		// Legacy unlimited fragments retain their historical TTL behavior.
+		$deadline = self::sourceBound($metadata) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);
 		$entry = ['generation' => $generation, 'identity' => $identity, 'created' => $created,
 			'expires' => $deadline, 'body' => $body, 'metadata' => $metadata];
 		// Serialization, compression and the private temporary write must not
@@ -147,7 +154,7 @@ class FragmentStore {
 			if (!$temp || dirname($temp) !== $dir || @file_put_contents($temp, $payload) !== strlen($payload)) { return false; }
 			if (!@chmod($temp, 0600)) { return false; }
 			// Only a pruning hint. Reads always validate the payload and identity.
-			if (($this->ttl > 0 || isset($metadata['_graph_html'])) && $entry['expires'] !== PHP_INT_MAX) {
+			if (($this->ttl > 0 || self::sourceBound($metadata)) && $entry['expires'] !== PHP_INT_MAX) {
 				@touch($temp, $entry['expires']);
 			}
 			$lock = $this->lock($dir, 'page.lock', LOCK_EX);
@@ -216,13 +223,16 @@ class FragmentStore {
 					}
 					$entry = $this->decode($path);
 					$derived = isset($entry['metadata']['_graph_html']);
-					if ($this->ttl === 0 && !$derived) {
-						// No expiry for a legacy or direct-API fragment.
-						// Do not classify unreadable old data as derived.
+					$sourceBound = is_array($entry['metadata'] ?? null) && self::sourceBound($entry['metadata']);
+					if ($this->ttl === 0 && !$sourceBound) {
+						// Do not classify legacy or unreadable data as source-bound.
 						continue;
 					}
 					$expires = is_int($entry['expires'] ?? null) && is_int($entry['created'] ?? null)
 						? $this->expiresAt($entry['created']) : 0;
+					if ($sourceBound) {
+						$expires = is_int($entry['expires'] ?? null) ? min($expires, $entry['expires']) : 0;
+					}
 					if ($derived) {
 						$sourceExpiry = $entry['metadata']['_graph_html']['expires'] ?? null;
 						$expires = is_int($sourceExpiry) && is_int($entry['expires'] ?? null)

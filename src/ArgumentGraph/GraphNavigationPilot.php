@@ -160,8 +160,9 @@ final class GraphNavigationPilot {
 		// reached page's permission. Do not share SQL-rendered parser
 		// output with LinksUpdate or other request types until that broader
 		// cache/SMW coexistence contract has been reviewed.
-		GraphNavigationCache::record( $output, $result['cache_stamp'] );
-		if ( $reviewed && GraphRenderCache::enabled() ) {
+		$reviewedReuse = $reviewed && GraphRenderCache::enabled();
+		GraphNavigationCache::record( $output, $result['cache_stamp'], !$reviewedReuse );
+		if ( $reviewedReuse ) {
 			GraphRenderCache::record( $parser, $contract, $result['repair_epoch'],
 				$result['cache_stamp']['valid_until'], $result['cache_witness'] );
 		} else {

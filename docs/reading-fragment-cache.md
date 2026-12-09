@@ -252,3 +252,28 @@ fournisseurs de session, les cookies de variation et les hooks de
 configuration indépendamment, puis effectuer le déploiement revu
 FR/EN et les canaries. Les tests loopback n'utilisent que des valeurs
 fictives et ne démontrent pas le fonctionnement d'un proxy tiers.
+
+## Certificats SQL renouvelés et cookie de chronologie (candidat #398)
+
+Les nouvelles preuves de rendu version 2 séparent la date de validité de
+l'observation SQL initiale de l'expiration du HTML. Le cache ne bénéficie
+jamais d'une autorisation héritée : chaque lecture dépendante du graphe
+revérifie le certificat SQL **actuel**, la même génération, le journal vide,
+les identités, les permissions et la fraîcheur des nœuds. Une révocation
+explicite avance la génération ; une ancienne preuve v1 n'est pas réadmise.
+Les expirations propres au parseur et à la source HTML demeurent applicables,
+y compris pour un fragment API certifié v2 avec TTL Lecture nul. Pas de
+nouveau plafond de cinq minutes. Aucun cache HTTP partagé n'est ouvert.
+
+Avec la liste externe opt-in existante, `cpPosIndex` peut être admis pour
+la seule relecture d'un fragment existant si le wiki a exactement un
+serveur SQL et si les load balancers observés ne comportent aucune réplique
+streaming. Le format natif du cookie est contrôlé, les noms inconnus et
+les collisions avec les cookies de variation restent exclus. Ce cookie
+n'est pas ajouté à la liste externe et ne doit pas être effacé ou ignoré
+par MediaWiki. Aucune publication n'est autorisée par cette exception.
+
+Cette étape ne résout pas la rotation de génération lors des réparations
+ou des renouvellements de projections : #398 suit séparément la preuve
+nécessaire pour éviter des invalidations globales injustifiées. Ne pas
+redémarrer de remplissage massif sur la seule base de ce changement.
