@@ -37,7 +37,7 @@ def parse_hint(raw, language):
 		return "unavailable"
 
 
-def read_pair(commands, deadline, spawn=subprocess.Popen, clock=time.monotonic, sleep=time.sleep):
+def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.monotonic, sleep=time.sleep):
 	"""Stop the other READ-ONLY probe promptly on a dirty or failed result."""
 	children = {}
 	files = {}
@@ -46,7 +46,7 @@ def read_pair(commands, deadline, spawn=subprocess.Popen, clock=time.monotonic, 
 			command, env = commands[lang]
 			files[lang] = tempfile.TemporaryFile()
 			children[lang] = spawn(command, env=env, stdin=subprocess.DEVNULL,
-				stdout=files[lang], stderr=subprocess.DEVNULL)
+				stdout=files[lang], stderr=subprocess.DEVNULL, pass_fds=(lock_fd,))
 		results = {}
 		while clock() < deadline:
 			for lang, process in children.items():
@@ -136,6 +136,9 @@ def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic,
 			if wake is not None and deadline - clock() >= 3:
 				return wake(), batches
 			return "dirty", batches
+		if status == "maintenance-busy":
+			sleep(min(1, max(0, deadline - clock())))
+			continue
 		if status != "idle":
 			return status, batches
 		sleep(min(0.25, max(0, deadline - clock())))
@@ -155,7 +158,8 @@ def main():
 		parser.error("Expected 5–50 seconds and 500–2000 ms")
 	mw = PRODUCTION.resolve(strict=True)
 	root = (mw / "extensions/Wikidebates/maintenance").resolve(strict=True)
-	if Path(__file__).resolve().parent != root and args.wake:
+	probe_root = Path(__file__).resolve().parent
+	if probe_root != root and args.wake:
 		parser.error("Wake mode requires the actual installed observer")
 	# Resolve the same private campaign and lock helpers as the ordinary
 	# launcher. They remain the sole authority for the subsequent repair.
@@ -209,7 +213,7 @@ def main():
 				env = os.environ.copy()
 				env.update(MW_INSTALL_PATH=str(mw), WD_GRAPH_BASE_SETTINGS=item["base"],
 					WD_GRAPH_SERVER=item["server"] or "")
-				command = [php, str(root / "ProbeArgumentGraphJournal.php"),
+				command = [php, str(probe_root / "ProbeArgumentGraphJournal.php"),
 					"--conf", str(root / "ArgumentGraphSettings.php"),
 					"--samples", str(samples), "--interval-ms", str(interval_ms)]
 				if item["wiki"]:
@@ -217,7 +221,7 @@ def main():
 				if item["server"]:
 					command.extend(["--server", item["server"]])
 				commands[lang] = command, env
-			return read_pair(commands, start + budget)
+			return read_pair(commands, start + budget, fd)
 		finally:
 			os.close(fd)
 
