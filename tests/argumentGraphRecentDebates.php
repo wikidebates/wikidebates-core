@@ -509,7 +509,7 @@ try {
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
 		if ( getenv( 'WD_TEST_PROFILE_REUSE' ) === '1' ) {
 			$publish();
-			$httpLab->probeReviewedProfile( $b, $neutralName );
+			$httpLab->probeReviewedProfile( $b, $neutralName, $orphan );
 			return;
 		}
 		if ( getenv( 'WD_TEST_CHRONOLOGY_COLD' ) === '1' ) {

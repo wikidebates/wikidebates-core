@@ -14,6 +14,13 @@ A version 1 descriptor contains exactly:
 - environment_sha256: GraphHtmlProfile::environmentDigest of both the actual
   web and maintenance environment (64 lowercase hex)
 - review_sha256: independent approval/evidence digest (64 lowercase hex)
+- scope: either a nonempty list of at most 256 distinct page-identity SHA-256
+  digests (the initial bounded pilot), or the explicit string `main` for an
+  independently approved whole main-namespace envelope. No implicit default.
+  Compute a pilot digest with GraphHtmlProfile::pageDigest using the public
+  PRIMARY identity (title, page ID, current revision ID, page_touched). A
+  different title, revision or touch requires renewed evidence. This scope
+  does not replace existing graph/visibility proof checks.
 - cohorts: one or both of desktop and handset. Each is a nonempty list of
   at most 256 exact [User-Agent, Accept-Language] string pairs. Desktop must
   include the canonical Vector preparation pair. Handset must include both
@@ -59,3 +66,10 @@ settings-file identity, without disabling this native invalidation rule. The
 actual maintenance entrypoints are exercised on both cold and warm profiles;
 Android then iPhone should require only one mobile render on an approved
 handset cohort.
+
+A Reading fragment extracted from shared HTML retains the source skin and
+SHA-256 of the typed profile key. Every read and publication rechecks that
+key against the current profile approval and page identity. Disabling,
+rotating or restricting the approval makes these derived fragments misses;
+canonical exact-source and API-derived fragments keep their independent
+admission. No source-file read or blanket purge is required for revocation.

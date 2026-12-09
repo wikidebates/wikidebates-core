@@ -227,7 +227,7 @@ final class WDGraphHttpLab {
 	}
 
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
-	public function probeReviewedProfile( string $argument, string $outsideMain ): void {
+	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
 		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
@@ -252,7 +252,7 @@ final class WDGraphHttpLab {
 		$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract( $cfg['review'], $language );
 		check( is_string( $contract ), 'Current reader contract' );
 		$review = [ 'version' => 1, 'language' => $language, 'graph_contract' => $contract,
-			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '7', 64 ),
+			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '7', 64 ), 'scope' => 'main',
 			'cohorts' => [
 				'desktop' => [ [ $desktop, $language ], [ $desktop, $regional ], [ $firefox, $language ], [ $firefox, $regional ] ],
 				'handset' => [ [ $android, $language ], [ $android, $regional ], [ $iphone, $language ], [ $iphone, $regional ] ],
@@ -332,6 +332,28 @@ final class WDGraphHttpLab {
 			same( hash( 'sha256', $shared['vector'] ), $probe['profile_source_sha256'],
 				'Reading uses the shared Vector file, not an old exact file' );
 
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			// A profile-derived fragment is not an independent authorization.
+			// Changing just the profile (not the graph contract) must refuse it.
+			$revoked = $review;
+			$revoked['review_sha256'] = str_repeat( '4', 64 );
+			$write( $revoked );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
+			same( hash( 'sha256', $old['vector'] ), $probe['profile_source_sha256'],
+				'Revoked fragment rebuilt from independently admitted exact source' );
+			$write( $review );
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			$this->clearReading( $argument );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			unlink( $path );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			$this->assertReading( $argument, 'already-valid', 'fragment-cache' );
+			$write( $review );
+			echo 'WD_PROFILE_READING_REVOCATION ' . json_encode( [ 'language' => $language,
+				'rotated_profile_refused' => true, 'disabled_profile_refused' => true,
+				'old_exact_fragment_reusable' => true ], JSON_THROW_ON_ERROR ) . "\n";
+
 			foreach ( [ 'graph_contract', 'environment_sha256', 'language' ] as $field ) {
 				$bad = $review;
 				$bad[$field] = $field === 'language' ? ( $language === 'fr' ? 'en' : 'fr' ) : str_repeat( '8', 64 );
@@ -397,6 +419,51 @@ final class WDGraphHttpLab {
 				'vector_created' => true, 'android_created' => true, 'iphone_local' => true,
 				'reading_created' => true, 'visitor_hits' => 2, 'total_skin_renders' => 2 ],
 				JSON_THROW_ON_ERROR ) . "\n";
+
+			// Start a bounded rollout with a new explicitly scoped approval.
+			$pageTitle = \MediaWiki\Title\Title::newFromText( $argument );
+			$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $pageTitle );
+			check( is_array( $identity ), 'Current public pilot page identity' );
+			$pageDigest = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+				$pageTitle, $identity['pageId'], $identity['revisionId'], $identity['touched'] );
+			check( is_string( $pageDigest ), 'Pilot identity digest' );
+			$pilot = $review;
+			$pilot['scope'] = [ $pageDigest ];
+			$write( $pilot );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				same( 'MISS', $this->request( $argument, $skin, [], [], $first, $language )['cache'], 'Approved pilot publishes' );
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'], 'Approved pilot shares' );
+				same( 'MISS', $this->request( $otherMain, $skin, [], [], $first, $language )['cache'], 'Unapproved main page exact' );
+				same( 'MISS', $this->request( $otherMain, $skin, [], [], $second, $language )['cache'], 'Unapproved main page cannot share' );
+			}
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $vector ), 'Scoped pilot CLI finds shared entry' );
+			$this->clearReading( $argument );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			foreach ( [ [], [ $pageDigest, $pageDigest ], [ 'not-a-digest' ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					$pageTitle, $identity['pageId'], $identity['revisionId'] + 1, $identity['touched'] ) ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					$pageTitle, $identity['pageId'], $identity['revisionId'], '20000101000000' ) ],
+				[ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+					\MediaWiki\Title\Title::newFromText( $otherMain ), $identity['pageId'], $identity['revisionId'], $identity['touched'] ) ]
+			] as $wrongScope ) {
+				$bad = $pilot;
+				$bad['scope'] = $wrongScope;
+				$write( $bad );
+				same( $old['vector'], $this->request( $argument, 'vector', [], [], $desktop, $language )['body'],
+					'Malformed or different page identity cannot replay pilot HTML' );
+			}
+			$bad = $pilot;
+			unset( $bad['scope'] );
+			$write( $bad );
+			$this->assertReading( $argument, 'created', 'vector-file' );
+			same( $old['vector'], $this->request( $argument, 'vector', [], [], $desktop, $language )['body'],
+				'Missing explicit scope cannot admit profile' );
+			echo 'WD_PROFILE_PILOT ' . json_encode( [ 'language' => $language,
+				'approved_identity_hit' => true, 'other_main_exact' => true, 'cli_local_hit' => true,
+				'mismatched_identity_exact' => true, 'malformed_scope_exact' => true,
+				'revoked_reading_refused' => true ], JSON_THROW_ON_ERROR ) . "\n";
 
 			$write( $review );
 			$this->assertExternalVeto( $argument, 'veto-eligibility', 'extension-veto' );

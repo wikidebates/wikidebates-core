@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\Config\Config;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Extension\MinervaFileCache\Prewarm;
 use MediaWiki\MediaWikiServices;
@@ -20,6 +21,7 @@ final class GraphHtmlProfile {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlProfileReview';
 	private const DOMAIN = 'wikidebates-reviewed-html-profile-v1';
 	private const MAX_PAIRS = 256;
+	private const MAX_PILOT_PAGES = 256;
 
 	/**
 	 * Bounded renderer settings and registered component inventory.
@@ -56,15 +58,40 @@ final class GraphHtmlProfile {
 		}
 	}
 
+	/**
+	 * Pilot scope binds the exact title and page identity, not merely an ID.
+	 * A move, edit or touch requires new evidence before profile reuse.
+	 * Ordinary graph and public-visibility proof admission remains mandatory.
+	 */
+	public static function pageDigest(Title $title, int $id, int $revision, string $touched): ?string {
+		if ($title->getNamespace() !== NS_MAIN || $id < 1 || $revision < 1 ||
+			!preg_match('/\A[0-9]{14}\z/D', $touched)) {
+			return null;
+		}
+		return hash('sha256', json_encode([self::DOMAIN . '-page', $title->getDBkey(),
+			$id, $revision, $touched], JSON_THROW_ON_ERROR));
+	}
+
+	private static function validScope(mixed $scope): bool {
+		if ($scope === 'main') { return true; }
+		if (!is_array($scope) || !array_is_list($scope) || !$scope || count($scope) > self::MAX_PILOT_PAGES) {
+			return false;
+		}
+		foreach ($scope as $digest) {
+			if (!is_string($digest) || !preg_match('/\A[a-f0-9]{64}\z/D', $digest)) { return false; }
+		}
+		return count(array_unique($scope)) === count($scope);
+	}
+
 	/** Validate the entire independently approved, finite request envelope. */
 	private static function review(Config $config, string $contract): ?array {
 		$review = $config->get(self::CONFIG);
-		$keys = ['version', 'language', 'graph_contract', 'environment_sha256', 'review_sha256', 'cohorts'];
+		$keys = ['version', 'language', 'graph_contract', 'environment_sha256', 'review_sha256', 'cohorts', 'scope'];
 		if (!is_array($review) || count($review) !== count($keys) ||
 			array_diff_key(array_fill_keys($keys, true), $review) || $review['version'] !== 1 ||
 			!in_array($review['language'], ['fr', 'en'], true) ||
 			$review['language'] !== $config->get('LanguageCode') ||
-			$review['graph_contract'] !== $contract) {
+			$review['graph_contract'] !== $contract || !self::validScope($review['scope'])) {
 			return null;
 		}
 		foreach (['graph_contract', 'environment_sha256', 'review_sha256'] as $key) {
@@ -111,9 +138,13 @@ final class GraphHtmlProfile {
 	 * Only canonical main-namespace FR/EN pages without language conversion.
 	 */
 	private static function candidate(Config $config, Title $title, string $skin,
-		string $contract, string $exact): ?array {
+		string $contract, string $exact, array $identity): ?array {
 		$review = self::review($config, $contract);
 		if ($review === null || $title->getNamespace() !== NS_MAIN) { return null; }
+		if ($review['scope'] !== 'main' && !in_array(self::pageDigest($title,
+			(int)$identity['pageid'], (int)$identity['revision'], (string)$identity['touched']), $review['scope'], true)) {
+			return null;
+		}
 		$language = $review['language'];
 		if ($title->getPageLanguage()->getCode() !== $language ||
 			MediaWikiServices::getInstance()->getLanguageConverterFactory()
@@ -145,10 +176,10 @@ final class GraphHtmlProfile {
 
 	/** Only after ordinary web eligibility and reader-contract checks. */
 	public static function forRequest(IContextSource $context, Title $title, string $skin,
-		string $contract, string $exact): ?string {
+		string $contract, string $exact, array $identity): ?string {
 		try {
 			$config = $context->getConfig();
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact);
+			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			if ($candidate === null || $context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
 				return null;
 			}
@@ -185,14 +216,47 @@ final class GraphHtmlProfile {
 	}
 
 	/**
+	 * A derived Reading fragment must not outlive the specific shared HTML
+	 * approval that authorized its source. No source-file lookup, request
+	 * spoofing or new render: reconstruct the canonical typed key only.
+	 */
+	public static function admitsReadingSource(Title $title, array $identity, mixed $profile): bool {
+		try {
+			if (!is_array($profile) || count($profile) !== 2 ||
+				!is_string($profile['skin'] ?? null) ||
+				!is_string($profile['variant_sha256'] ?? null) ||
+				!preg_match('/\A[a-f0-9]{64}\z/D', $profile['variant_sha256'])) {
+				return false;
+			}
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$skin = $profile['skin'];
+			$language = $config->get('LanguageCode');
+			$contract = GraphReadReview::configuredContract($language);
+			if (!$config->get('UseFileCache') || $contract === null ||
+				($identity['graphContract'] ?? null) !== $contract ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled')) ||
+				($skin !== 'minerva' && $skin !== $config->get('DefaultSkin'))) {
+				return false;
+			}
+			$ua = $skin === 'minerva' ? Prewarm::userAgent('android') : VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+			$exact = GraphHtmlCache::prewarmVariant($title->getFullURL(), (string)$config->get('Server'),
+				$language, $skin, $ua);
+			$variant = $exact === null ? null : self::forPrewarm($config, $title, $skin, $contract, $exact, $identity);
+			return $variant !== null && hash_equals($profile['variant_sha256'], hash('sha256', $variant));
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/**
 	 * Background lookup only, for the explicit canonical stable anonymous
 	 * cohort. Do not construct a fake web request. Only an actually published
 	 * file can satisfy the caller's independent identity/proof checks.
 	 */
 	public static function forPrewarm(Config $config, Title $title, string $skin,
-		string $contract, string $exact): ?string {
+		string $contract, string $exact, array $identity): ?string {
 		try {
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact);
+			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			return $candidate['variant'] ?? null;
 		} catch (\Throwable $error) {
 			return null;
