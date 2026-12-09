@@ -19,6 +19,8 @@ use Wikimedia\Rdbms\ILoadBalancer;
 final class GraphRenderCache {
 	public const CONFIG = 'WikidebatesNativeGraphCacheReuse';
 	public const DATA_KEY = 'wikidebates-graph-render-cache-v1';
+	// Keep the extension-data key to recognize and reject old serialized proofs.
+	public const PROOF_VERSION = 2;
 	public const API_REASON = 'wikidebates-current-api-parse';
 	private const MAX_NODES = 2000;
 
@@ -87,10 +89,12 @@ final class GraphRenderCache {
 		}
 		$output = $parser->getOutput();
 		$previous = $output->getExtensionData( self::DATA_KEY );
-		$stamp = $subject + [ 'contract' => $contract, 'epoch' => $epoch, 'valid_until' => $until,
+		$stamp = $subject + [ 'version' => self::PROOF_VERSION, 'contract' => $contract,
+			'epoch' => $epoch, 'valid_until' => $until,
 			'nodes' => array_values( $nodes ), 'recent_sample' => $recentSample ];
 		if ( $previous !== null ) {
-			if ( !is_array( $previous ) || array_diff_assoc( $subject, array_intersect_key( $previous, $subject ) ) ||
+			if ( !is_array( $previous ) || ( $previous['version'] ?? null ) !== self::PROOF_VERSION ||
+				array_diff_assoc( $subject, array_intersect_key( $previous, $subject ) ) ||
 				( $previous['contract'] ?? null ) !== $contract || ( $previous['epoch'] ?? null ) !== $epoch ||
 				!is_int( $previous['valid_until'] ?? null ) || $previous['valid_until'] <= time() ||
 				( $old = self::nodes( $previous['nodes'] ?? null ) ) === null ) {
@@ -119,7 +123,9 @@ final class GraphRenderCache {
 			$stamp['valid_until'] = min( $until, $previous['valid_until'] );
 		}
 		$output->setExtensionData( self::DATA_KEY, $stamp );
-		$output->updateCacheExpiry( max( 0, $stamp['valid_until'] - time() ) );
+		// valid_until describes the original live observation, not the age
+		// of the bytes. Replay requires a CURRENT certificate of the SAME
+		// generation. Preserve independent ParserOutput expiry limits.
 		return true;
 	}
 
@@ -144,7 +150,8 @@ final class GraphRenderCache {
 			return;
 		}
 		$output->setExtensionData( self::DATA_KEY, $subject + [
-			'contract' => $contract, 'epoch' => null, 'valid_until' => null, 'nodes' => [], 'recent_sample' => null,
+			'version' => self::PROOF_VERSION, 'contract' => $contract, 'epoch' => null,
+			'valid_until' => null, 'nodes' => [], 'recent_sample' => null,
 		] );
 	}
 
@@ -156,7 +163,8 @@ final class GraphRenderCache {
 	 */
 	public static function admits( mixed $stamp, Title $title, int $id, int $revision,
 		string $touched, string $reason ): bool {
-		if ( !self::enabled() || !is_array( $stamp ) || count( $stamp ) !== 9 ||
+		if ( !self::enabled() || !is_array( $stamp ) || count( $stamp ) !== 10 ||
+			( $stamp['version'] ?? null ) !== self::PROOF_VERSION ||
 			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
 			!preg_match( '/^[0-9]{14}$/D', $touched ) ||
 			!in_array( $reason, [ 'page-view', self::API_REASON ], true ) ||
@@ -180,7 +188,7 @@ final class GraphRenderCache {
 		if ( ( $recentSample !== null && ( !is_string( $recentSample ) ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $recentSample ) ) ) ||
 			( $epoch === null ? ( $until !== null || $nodes !== [] || $recentSample !== null ) :
-				( !is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until <= time() ) ) ) {
+				( !is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until < 1 ) ) ) {
 			return false;
 		}
 		try {
@@ -259,10 +267,17 @@ final class GraphRenderCache {
 				array_pop( $conditions );
 				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
 			}
-			$matched = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
-				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-				->where( $conditions )->caller( __METHOD__ )->fetchField();
-			return (int)$matched === $id && !$db->trxLevel() && ( $epoch === null || $until > time() );
+			$query = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
+				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' );
+			if ( $epoch !== null ) {
+				// Read the live deadline in the same final statement. The old
+				// witness deadline can no longer protect a slow final query.
+				$query->join( GraphChangeJournal::TABLE, 'c', "c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" )
+					->select( [ 'p.page_id', 'c.wagc_valid_until' ] );
+			}
+			$matched = $query->where( $conditions )->caller( __METHOD__ )->fetchRow();
+			return $matched && (int)$matched->page_id === $id && !$db->trxLevel() &&
+				( $epoch === null || (int)$matched->wagc_valid_until > time() );
 		} catch ( \Throwable $error ) {
 			return false;
 		}
