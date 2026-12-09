@@ -7,12 +7,13 @@ const fs = require('node:fs');
 const { summarizeLongTasks, summarizeLoaderBundles } = require('./pagePerformanceProbeMetrics.cjs');
 const { measureInteraction } = require('./pagePerformanceProbeInteractions.cjs');
 const { observeLoaderCache, captureLoaderStore } = require( './pagePerformanceLoaderCache.cjs' );
+const { observeReadingRequests } = require( './pagePerformanceInteractionPhases.cjs' );
 
 function parseOptions(args) {
 	const input = Object.create(null);
 	for (const item of args) {
-		const match = /^--(url|skin|out|rounds|argument|cache|interaction|loader-cache)=(.+)$/.exec(item);
-		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument, --cache, --interaction, --loader-cache options.');
+		const match = /^--(url|skin|out|rounds|argument|cache|interaction|loader-cache|interaction-phases)=(.+)$/.exec(item);
+		if (!match || Object.hasOwn(input, match[1])) throw new Error('Use unique --url, --skin, --out, --rounds, --argument, --cache, --interaction, --loader-cache, --interaction-phases options.');
 		input[match[1]] = match[2];
 	}
 	const url = new URL(input.url);
@@ -33,7 +34,12 @@ function parseOptions(args) {
 	if ( interaction === 'menu' && skin !== 'minerva' ) throw new Error('Menu interaction requires Minerva.');
 	const loaderCache = input['loader-cache'] || 'no';
 	if ( !['yes', 'no'].includes( loaderCache ) ) throw new Error('--loader-cache must be yes or no.');
-	return {url:url.href,skin,rounds,argument:interaction==='argument',interaction,cache,loaderCache:loaderCache==='yes',out:input.out||null};
+	const interactionPhases = input['interaction-phases'] || 'no';
+	if ( !['yes', 'no'].includes( interactionPhases ) ) throw new Error('--interaction-phases must be yes or no.');
+	if ( interactionPhases === 'yes' && ( !['argument', 'menu'].includes( interaction ) || loaderCache === 'yes' ) ) {
+		throw new Error('Interaction phase diagnostics require argument or menu without loader-cache diagnostics.');
+	}
+	return {url:url.href,skin,rounds,argument:interaction==='argument',interaction,cache,loaderCache:loaderCache==='yes',interactionPhases:interactionPhases==='yes',out:input.out||null};
 }
 
 // Core Web Vitals lab approximations: do not report these as field data.
@@ -163,6 +169,8 @@ async function sample(browser, options, context, round) {
 		}catch(_){}
 	});
 	const loaderObserver = options.loaderCache ? await observeLoaderCache( context, page, origin ) : null;
+	const phaseSnapshot = options.interactionPhases ? observeReadingRequests( page,
+		request => requestKind( request.url(), request.method(), request.postData(), origin ) ) : null;
 	try {
 		const response=await page.goto(options.url,{waitUntil:'load',timeout:30000});
 		if(!response||!response.ok()||new URL(page.url()).origin!==new URL(options.url).origin)throw new Error('Unverified navigation.');
@@ -210,12 +218,12 @@ async function sample(browser, options, context, round) {
 			if(value!==null)headers[name]=value;
 		}
 		const mode = options.interaction || ( options.argument ? 'argument' : 'none' );
-		const interaction = await measureInteraction( page, mode, () => ( { ...requestSnapshot( counts ), requests: readRequests } ) );
+		const interaction = await measureInteraction( page, mode, () => ( { ...requestSnapshot( counts ), requests: readRequests } ), !!phaseSnapshot );
 		const firstArgument = mode === 'argument' ? interaction.metrics || null : null;
 		let interactionExperience = null;
 		if ( interaction.metrics ) {
 			// Allow the next paint and Event Timing observer delivery.
-			await page.waitForTimeout( 500 );
+			await page.waitForTimeout( phaseSnapshot ? 1200 : 500 );
 			const observed = await page.evaluate( () => ( {
 				...window.__wdProbe, interactionCount: performance.interactionCount ?? null
 			} ) );
@@ -231,7 +239,8 @@ async function sample(browser, options, context, round) {
 			await page.waitForTimeout( 2500 );
 			measurements.resourceLoaderModuleStore.beforeClose = await page.evaluate( captureLoaderStore );
 		}
-		return {round,browserCache:round===1||options.cache==='fresh'?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience,interaction};
+		const interactionPhases = phaseSnapshot ? { interactionPhases: await phaseSnapshot() } : {};
+		return {...interactionPhases,round,browserCache:round===1||options.cache==='fresh'?'fresh context':'same context',skin,headers,measurements,firstArgument,interactionExperience,interaction};
 	} finally {
 		if ( loaderObserver ) await loaderObserver.close();
 		await page.close();

@@ -10,6 +10,8 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 	assert.equal(options.cache,'sequence');
 	assert.equal(options.interaction,'none');
 	assert.equal(options.loaderCache,false);
+	assert.equal(options.interactionPhases,false);
+	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes']).interactionPhases,true);
 	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--loader-cache=yes']).loaderCache,true);
 	assert.equal(parseOptions(['--url=https://wiki.test/wiki/Debate','--skin=minerva','--interaction=menu','--cache=fresh']).cache,'fresh');
 	for(const args of [
@@ -21,6 +23,9 @@ test('performance probe accepts bounded canonical anonymous navigation only',()=
 		['--url=https://wiki.test/wiki/Debate','--skin=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--cache=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--loader-cache=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=unknown'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes','--interaction=none'],
+		['--url=https://wiki.test/wiki/Debate','--interaction-phases=yes','--loader-cache=yes'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=menu'],
 		['--url=https://wiki.test/wiki/Debate','--interaction=unknown'],
 		['--url=https://wiki.test/wiki/Debate','--argument=yes','--interaction=none']
@@ -210,4 +215,79 @@ test( 'store diagnosis distinguishes memory membership from persisted reusable m
 	assert.equal( inspect( JSON.stringify( { ...record, vary: 'other' } ) ).storageStatus, 'incompatible' );
 	assert.equal( inspect( JSON.stringify( { ...record, asOf: record.asOf - 300 } ) ).storageStatus, 'expired' );
 	assert.equal( inspect( '{' ).modules.jquery.persistedCurrentVersion, null );
+} );
+
+const { readingTiming, readingSourceFromBody, readingRequestPolicy, summarizeReadingCookies } = require( '../../maintenance/pagePerformanceInteractionPhases.cjs' );
+
+test( 'reading request policy reports booleans only and preserves unknown evidence', () => {
+	const url = 'https://wiki.test/w/api.php?action=wikidebatesreading&page=private-title&requestid=private-id';
+	assert.deepEqual( readingRequestPolicy( 'GET', url, { 'x-requested-with': 'XMLHttpRequest' } ), {
+		cookiePresent: false, authorizationPresent: false, rangePresent: false,
+		cacheControlVeto: false, unexpectedQuery: false
+	} );
+	const result = readingRequestPolicy( 'GET', url + '&private-key=private-value', {
+		cookie: 'private-cookie', authorization: 'private-auth', range: 'bytes=0-9',
+		'cache-control': 'max-age=0, NO-CACHE'
+	} );
+	assert.deepEqual( result, {
+		cookiePresent: true, authorizationPresent: true, rangePresent: true,
+		cacheControlVeto: true, unexpectedQuery: true
+	} );
+	assert.doesNotMatch( JSON.stringify( result ), /private-|XMLHttpRequest|https:|bytes=|NO-CACHE/ );
+	assert.equal( readingRequestPolicy( 'GET', url, { 'cache-control': 'max-age=0' } ).cacheControlVeto, false );
+	assert.equal( readingRequestPolicy( 'GET', url, { 'cache-control': 'no-store' } ).cacheControlVeto, true );
+	assert.equal( readingRequestPolicy( 'POST', url, {} ).unexpectedQuery, null );
+	assert.deepEqual( readingRequestPolicy( 'GET', 'invalid', null ), {
+		cookiePresent: null, authorizationPresent: null, rangePresent: null,
+		cacheControlVeto: null, unexpectedQuery: null
+	} );
+} );
+
+test( 'reading provenance is limited to known response sources and bounded valid JSON', () => {
+	const body = source => Buffer.from( JSON.stringify( {
+		wikidebatesreading: { source, html: 'private fixture html', title: 'private fixture title' }
+	} ) );
+	for ( const source of [ 'fragment-cache', 'parser', 'vector-file', 'minerva-file' ] ) {
+		assert.equal( readingSourceFromBody( body( source ) ), source );
+	}
+	assert.equal( readingSourceFromBody( body( 'private source' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.from( '{' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.from( '{"wikidebatesreading":{"source":"parser"}}' ) ), null );
+	assert.equal( readingSourceFromBody( Buffer.alloc( 4 * 1024 * 1024 + 1 ) ), null );
+} );
+test( 'interaction network timeline uses browser time origin, preserves incomplete and post-ready observations', () => {
+	const clock = { origin: 1700000000000, now: 1000 };
+	const click = { eventStart: 100, readyFrame: 250 };
+	const row = { status: 200, finished: true, failed: false };
+	const timing = { startTime: clock.origin + 120, requestStart: 5, responseStart: 75, responseEnd: 100 };
+	assert.deepEqual( readingTiming( row, timing, clock, click, false ),
+		{ ...row, redirected: false, window: 'click-to-ready', start: 120, requestStart: 125,
+			responseStart: 195, responseEnd: 220 } );
+	assert.equal( readingTiming( row, { ...timing, startTime: clock.origin + 300 }, clock, click, false ).window, 'after-ready' );
+	assert.equal( readingTiming( row, { ...timing, startTime: clock.origin + 40 }, clock, click, false ).window, 'before-click' );
+	assert.equal( readingTiming( row, timing, clock, { eventStart: 100, readyFrame: null }, false ).window, 'after-click-unresolved' );
+	assert.equal( readingTiming( row, timing, clock, click, true ).window, 'unclassified' );
+	assert.equal( readingTiming( row, { ...timing, startTime: -1 }, clock, click, false ).start, null );
+	assert.equal( readingTiming( { ...row, finished: false }, timing, clock, click, false ).responseEnd, null );
+	assert.equal( readingTiming( row, { ...timing, responseStart: -1 }, clock, click, false ).responseStart, null );
+} );
+
+test( 'reading cookie inventory reduces names and values to fixed diagnostic categories', () => {
+	const summary = summarizeReadingCookies(
+		'privateprefix_session=private-session; privateprefixUserID=private-id; ' +
+		'privateprefixmwclientpreferences=private-preference; privateprefixmwuser-sessionId=private-anon; ' +
+		'mf_useformat=private-format; forceHTTPS=private-https; private-other=secret; malformed',
+		'privateprefix'
+	);
+	assert.deepEqual( summary, {
+		prefixKnown: true,
+		counts: { session: 1, identity: 1, clientPreferences: 1, anonymousClientId: 1,
+			mobilePreferences: 1, forceHttps: 1, possibleMediaWiki: 0, other: 1, malformed: 1 }
+	} );
+	assert.doesNotMatch( JSON.stringify( summary ), /private|secret/ );
+	assert.equal( summarizeReadingCookies( 'wiki_session=secret', null ).counts.possibleMediaWiki, 1 );
+	assert.equal( summarizeReadingCookies( 'wiki_session=secret', 'other' ).counts.other, 1 );
+	assert.equal( summarizeReadingCookies( 'mwclientpreferences=x', '' ).counts.clientPreferences, 1 );
+	assert.equal( summarizeReadingCookies( '', null ).counts.other, 0 );
+	assert.equal( summarizeReadingCookies( 'x'.repeat( 32769 ), 'wiki' ), null );
 } );

@@ -132,16 +132,32 @@ class FragmentService {
 		// Same-origin mw.Api AJAX requests may include X-Requested-With; that header
 		// does not indicate personalization. Keep the cookie/session/rights guards.
 		$reviewed = GraphRenderCache::enabled();
+		$cookieHeader = $request->getHeader('Cookie');
+		$cookieFree = $cookieHeader === false || $cookieHeader === null || $cookieHeader === '';
 		$graphContract = $reviewed ? GraphReadReview::configuredContract($services->getContentLanguage()->getCode()) : null;
 		$eligible = (!GraphNavigationCache::protectsTitle($title) || ($reviewed && $graphContract !== null && !$capturing)) &&
 			$config->get('WikidebatesReadingFragments') && $request->getMethod() === 'GET' && !$context->getUser()->isRegistered() &&
-			!$request->getSession()->isPersistent() && !$request->getHeader('Cookie') &&
+			!$request->getSession()->isPersistent() &&
 			!$request->getHeader('Authorization') && !$request->getHeader('Range') && empty($_SERVER['REMOTE_USER']) &&
 			empty($_SERVER['PHP_AUTH_USER']) &&
 			!$services->getTalkPageNotificationManager()->userHasNewMessages($context->getUser());
 		$eligible = $eligible && !array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin',
 			'uselang', 'format', 'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin']) &&
 			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
+		// An explicitly reviewed external cookie may permit only replay of an
+		// already certified fragment. Neither a cold parse nor HTML extraction,
+		// generation creation or publication can occur through this branch.
+		$cookieReplay = false;
+		if ($eligible && !$cookieFree) {
+			try {
+				$approved = $config->get(ReadingCookiePolicy::CONFIG);
+				$cookieReplay = $reviewed && $graphContract !== null && !$capturing &&
+					$allowParserFallback && !ReadingHooks::$warming && is_array($approved) && $approved !== [] &&
+					ReadingCookiePolicy::allows($cookieHeader, $approved, $context->getOutput()->getCacheVaryCookies()) &&
+					!$request->getSession()->isPersistent() && !$context->getUser()->isRegistered();
+			} catch (\Throwable $e) { self::log($e); }
+			$eligible = $cookieReplay;
+		}
 		// A stored fragment or full-HTML fallback is a shared anonymous
 		// response. A RevDel can hide it without advancing page_latest/touched,
 		// so PRIMARY visibility must be checked even for an otherwise valid HIT.
@@ -162,6 +178,17 @@ class FragmentService {
 		$host = $request->getHeader('Host') ?: (($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : ''));
 		$variant = json_encode([$context->getLanguage()->getCode(),
 			$config->get('Server'), $request->getProtocol(), strtolower($host), $request->getHeader('X-Subdomain') ?: '']);
+		if ($eligible && $cookieReplay) {
+			try {
+				$entry = self::openStore(false)?->readExisting($title->getPrefixedDBkey(), $variant, $identity);
+				if (self::graphEntryAdmitted($entry, true, $title, $identity)) {
+					return self::cachedResult($entry);
+				}
+			} catch (\Throwable $e) { self::log($e); }
+			// Keep the original request and skin on a miss. In particular do
+			// not collect a new shared proof from a cookie-bearing request.
+			$eligible = false;
+		}
 		$store = null; $snapshot = null; $fill = false;
 		if ($eligible) {
 			try {

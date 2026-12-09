@@ -218,3 +218,37 @@ comparent leur contenu et contrôlent droits, sessions, invalidations et navigat
 Voir la [mesure locale comparative](reading-file-source-benchmark.md) pour les
 latences, CPU, mémoire et limites. Le gain de 79 % de l’ancienne étude Minerva
 ne s’applique pas à cette stratégie.
+
+## Expérience d'admission des cookies externes (désactivée par défaut)
+
+Le relevé public #620 (douze lectures), puis #623 (six lectures), constate
+systématiquement des cookies et une réponse `parser`. L'inventaire isolé
+du navigateur anonyme dans le dépôt privé a identifié une protection
+Cloudflare et deux cookies de mesure d'audience. Ce dernier relevé du
+stockage navigateur ne constitue pas encore une preuve de l'en-tête PHP
+effectif ni de l'indépendance de tous les hooks du site.
+
+Le paramètre expérimental `$wgWikidebatesReadingReviewedCookieNames` est une liste
+vide par défaut. Seuls des noms exacts de ces familles externes, approuvés
+individuellement, peuvent être configurés ; aucune étoile, aucun préfixe
+générique ni apprentissage automatique. Toute occurrence inattendue,
+ambiguë ou dupliquée, ainsi que tout nom utilisé par MediaWiki ou une
+extension pour faire varier son cache, interdit la réutilisation.
+
+Cette voie ne retire ni ne modifie les cookies, ne remplace ni ne contourne
+Cloudflare, n'autorise aucun accès et n'active aucun cache HTTP partagé.
+Elle ne lit qu'un extrait public préexistant, avec l'identité, les
+permissions, la visibilité PRIMARY et les preuves du graphe habituelles.
+Elle n'initialise aucun dossier, verrou ou génération et n'exécute jamais
+une publication. En cas d'absence, de révocation ou de preuve invalide,
+le rendu habituel dans le contexte et l'habillage d'origine reste utilisé.
+La préparation, la capture et la publication conservent leur veto de
+tout cookie ; les caches HTML complets restent inchangés.
+
+Le paramètre entre dans l'empreinte de configuration revue du graphe.
+Ne pas l'activer en production sur la seule foi de tests synthétiques :
+il faut inventorier les en-têtes effectivement reçus, vérifier les
+fournisseurs de session, les cookies de variation et les hooks de
+configuration indépendamment, puis effectuer le déploiement revu
+FR/EN et les canaries. Les tests loopback n'utilisent que des valeurs
+fictives et ne démontrent pas le fonctionnement d'un proxy tiers.
