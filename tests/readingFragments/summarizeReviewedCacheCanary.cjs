@@ -138,6 +138,47 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 			fail('Phase counters inconsistent with total');
 		}
 	}
+	// Only the collected supervisor can reconcile private per-page events.
+	// Older runs and interrupted measurements must never look like zero work.
+	let pageMeasurements = {status:'not-observed'};
+	if (end.page_measurements != null) {
+		const m = end.page_measurements;
+		if (current.state !== 'trial-ended' || !m || typeof m !== 'object' ||
+			m.scope !== 'supervisor-session') { fail('Invalid distinct-page measurement scope'); }
+		if (m.status === 'unavailable') {
+			const reasons = ['oversized-worker-output','incomplete-page-event','measurement-budget-exceeded',
+				'invalid-page-event','invalid-queue-event','unknown-worker','invalid-lane-event',
+				'uncollected-worker-output','journal-event-mismatch','journal-lane-mismatch'];
+			if (!reasons.includes(m.reason) || Object.keys(m).length !== 3) {
+				fail('Malformed unavailable page measurement');
+			}
+			pageMeasurements = {status:m.status,scope:m.scope,reason:m.reason};
+		} else if (m.status === 'reconciled') {
+			const keys = ['completed','skipped','deferred','queue_acknowledged'];
+			if (!m.operations || Object.keys(m.operations).length !== keys.length ||
+				keys.some(k => count(m.operations[k]) !== counters[k])) {
+				fail('Page observations do not reconcile with checkpoint delta');
+			}
+			const events = count(m.events), processed = count(m.unique_processed_pages),
+				prepared = count(m.unique_prepared_pages), historical = count(m.unique_historical_pages),
+				direct = count(m.unique_direct_queue_pages), both = count(m.unique_both_sources);
+			const historicalOperations = counters.completed + counters.skipped + counters.deferred;
+			const directOperations = events - historicalOperations;
+			if (events > 200000 || historical !== historicalOperations ||
+				directOperations < 0 || directOperations > counters.queue_acknowledged ||
+				counters.queue_acknowledged - directOperations > counters.completed ||
+				direct > directOperations || (directOperations > 0) !== (direct > 0) ||
+				both > Math.min(historical,direct) || processed !== historical + direct - both ||
+				prepared < Math.max(counters.completed,direct) ||
+				prepared > Math.min(processed,counters.completed + direct) ||
+				prepared < counters.completed + direct - both) {
+				fail('Inconsistent distinct-page measurement');
+			}
+			pageMeasurements = {status:m.status,scope:m.scope,events,operations:Object.fromEntries(keys.map(k=>[k,m.operations[k]])),
+				unique_processed_pages:processed,unique_prepared_pages:prepared,
+				unique_historical_pages:historical,unique_direct_queue_pages:direct,unique_both_sources:both};
+		} else { fail('Unknown page measurement status'); }
+	}
 	const samples = rows.filter(row => row.mode === 'resources');
 	if (!samples.length || samples.some(row => !Number.isInteger(row.permits) ||
 		row.permits < 0 || row.permits > ceiling || (explicitRegime &&
@@ -186,6 +227,8 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		regime: end.regime ?? 'legacy-reviewed', active_ceiling: ceiling,
 		full_sweep_trial: Object.hasOwn(current, 'trial_cursor_before'),
 		counters, by_phase: byPhase, ordinary_cursor: cursorObservation,
+		page_measurements: pageMeasurements,
+		unique_prepared_per_min: pageMeasurements.status === 'reconciled' ? rate(pageMeasurements.unique_prepared_pages) : null,
 		historical_completed_per_min: rate(counters.completed),
 		historical_processed_per_min: rate(counters.completed + counters.skipped + counters.deferred),
 		cache_creations_per_min: rate(counters.cache_created),
@@ -194,7 +237,7 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		non_200_samples: samples.filter(row => row.health_http !== 200).length,
 		resources: Object.fromEntries(['permits', 'load_1m', 'available_mb', 'health_ms',
 			'database_ms', 'fpm_active', 'fpm_idle', 'fpm_listen_queue'].map(key => [key, stats(key)])),
-		note: 'Aggregate operations, not unique pages or coverage. Samples are not time-weighted; health URL is not representative visitor latency. Reviewed supervisor reserves one permit for the edit queue; historical permit capacity is not utilization. Optional independent daily previews attest only observed cursor equality; exclude concurrent historical scans and verify cron resumption separately. No automatic activation decision.'
+		note: 'Operation counters are distinct from reconciled per-session page counts; neither proves cache coverage. Do not sum unique pages across resumed sessions. Samples are not time-weighted; health URL is not representative visitor latency. Reviewed supervisor reserves one permit for the edit queue; historical permit capacity is not utilization. Optional independent daily previews attest only observed cursor equality; exclude concurrent historical scans and verify cron resumption separately. No automatic activation decision.'
 	};
 }
 
@@ -303,7 +346,36 @@ function selfTest(summarize) {
 	let wrongCursor=false;
 	try{summarize(status(prior),wideLog,status(wide),cursor(0),cursor(0))}catch{wrongCursor=true}
 	check(wrongCursor,'full trial scan origin is not ordinary cursor');
-	return {passed:45};
+	const measurement = {status:'reconciled',scope:'supervisor-session',events:70,
+		operations:{completed:30,skipped:30,deferred:0,queue_acknowledged:30},
+		unique_processed_pages:64,unique_prepared_pages:34,unique_historical_pages:60,
+		unique_direct_queue_pages:7,unique_both_sources:3};
+	const measuredLog = m => [json(wideSample),json({...wideEnd,page_measurements:m})].join('\n');
+	const measured = summarize(status(prior),measuredLog(measurement),status(wide));
+	check(measured.page_measurements.unique_prepared_pages===34 && measured.unique_prepared_per_min===3.4,
+		'Unique prepared rate deduplicates historical and queue events');
+	check(wideResult.page_measurements.status==='not-observed' && wideResult.unique_prepared_per_min===null,
+		'Legacy trial has no distinct page evidence');
+	const unavailable = {status:'unavailable',scope:'supervisor-session',reason:'journal-event-mismatch'};
+	const incomplete = summarize(status(prior),measuredLog(unavailable),status(wide));
+	check(incomplete.page_measurements.status==='unavailable' && incomplete.unique_prepared_per_min===null,
+		'Missing events never become measured zero');
+	for (const [patch,label] of [
+		[{scope:'whole-cycle'},'wrong observation scope'],
+		[{events:59},'events below historical operations'],
+		[{events:200001},'unbounded events'],
+		[{operations:{...measurement.operations,completed:31}},'unreconciled operation count'],
+		[{unique_historical_pages:59},'historical duplicates'],
+		[{unique_both_sources:8},'impossible intersection'],
+		[{unique_processed_pages:65},'incorrect union'],
+		[{unique_prepared_pages:33},'prepared below possible union'],
+		[{unique_prepared_pages:38},'prepared above possible union'],
+		[{unique_direct_queue_pages:11},'direct unique exceeds direct operations'],
+		[{status:'unknown'},'unknown evidence status']
+	]) { rejects(status(prior),measuredLog({...measurement,...patch}),status(wide),label); }
+	rejects(status(prior),measuredLog({...unavailable,unique_prepared_pages:0}),status(wide),
+		'unavailable evidence must not carry counts');
+	return {passed:60};
 }
 
 if (require.main === module) {
