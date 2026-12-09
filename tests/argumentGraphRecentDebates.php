@@ -20,7 +20,8 @@ if ( $httpEnabled && !$reuse ) {
 // Keep the targeted mutation sequence isolated from the existing full
 // regression fixture. Farm HTTP CI automatically executes both, with
 // separate disposable databases and no changes to production commands.
-if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' ) {
+if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
+	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -501,6 +502,11 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if ( getenv( 'WD_TEST_CHRONOLOGY_COLD' ) === '1' ) {
+			$publish();
+			$httpLab->probeChronologyCold( [ $b, $neutralName ] );
+			return;
+		}
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
 		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );

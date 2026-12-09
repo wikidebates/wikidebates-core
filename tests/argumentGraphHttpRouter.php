@@ -52,7 +52,18 @@ function wdGraphHttpSettings( $settings ): void {
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
-		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
+		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
+			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),
+		// Request-local non-SQL stash only for this single-primary diagnostic.
+		// It exercises native cookie emission, not cross-request replication consistency.
+		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,
+		// A configured but unused external cluster must close the exception.
+		'ExternalServers' => is_file( $state . '/chronology-external-cluster' ) ? [
+			'wd_fixture_external' => [ [
+				'host' => 'localhost:' . $cfg['socket'], 'dbname' => $cfg['database'],
+				'user' => 'root', 'password' => '', 'type' => 'mysql', 'load' => 0,
+			] ],
+		] : [],
 		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 		'CacheEpoch' => '20200101000000', 'JobRunRate' => 0,
@@ -161,6 +172,16 @@ function wdGraphHttpSettings( $settings ): void {
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
 				if ( is_file( $state . '/veto-output' ) ) {
 					$out->disableClientCache();
+				}
+				if ( is_file( $state . '/chronology-extra-cookie' ) ) {
+					setcookie( 'wd_fixture_other', 'fixture', time() + 10 );
+				}
+				if ( is_file( $state . '/chronology-fake-cookie' ) ) {
+					setcookie( 'cpPosIndex', '1@' . time() . '#' . str_repeat( 'a', 32 ), time() + 10 );
+				}
+				if ( is_file( $state . '/chronology-body-marker' ) ) {
+					$marker = \MediaWiki\MediaWikiServices::getInstance()->getChronologyProtector()->getClientId();
+					$out->addHTML( '<span>' . htmlspecialchars( $marker ) . '</span>' );
 				}
 				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );
 			} ],
