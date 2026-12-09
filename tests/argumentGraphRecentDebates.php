@@ -815,6 +815,33 @@ try {
 		'Late refresh cannot make the repaired parent disappear' );
 	$commit();
 
+	if ( $httpLab ) {
+		// Match a real capitalization-only rename (within the title).
+		// This time the MovePage hook executes in the HTTP process, not
+		// in this CLI fixture. Its first article response must be ready.
+		$finalName = 'WD native recent Renamed parent';
+		$before = $queue->current( $movedId );
+		$commit();
+		$httpLab->moveWithWorker( $renamed, $finalName, $human->getId(),
+			static function () use ( $queue, $movedId, $before, $finalName, $probeDb,
+				$language, $contract, $db, $commit, $publish ): void {
+				Title::clearCaches();
+				$record = $queue->current( $movedId );
+				check( is_array( $record ) && $record['generation'] !== $before['generation'],
+					'HTTP move committed and published its queue hint before waiting' );
+				$title = Title::newFromText( $finalName );
+				same( 'pending', GraphMoveReadiness::observeOnPrimary( $probeDb, $title, $movedId,
+					$record['revisionId'], $language, $contract ), 'HTTP move is genuinely pending' );
+				$commit();
+				$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
+				same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker repairs actual HTTP move' );
+				same( [], Journal::pending( $db ), 'HTTP move journal drained' );
+				$commit();
+				$publish();
+			}, [ $alpha ], [ $beta ] );
+		$commit();
+	}
+
 	// Real move without redirect, followed by the same delayed cache refresh.
 	$renamedOrphan = 'WD native recent renamed orphan';
 	$oldOrphan = Title::newFromText( $orphan );
