@@ -500,6 +500,11 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if ( getenv( 'WD_TEST_CHRONOLOGY_COLD' ) === '1' ) {
+			$publish();
+			$httpLab->probeChronologyCold( [ $b, $neutralName ] );
+			return;
+		}
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
 		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );

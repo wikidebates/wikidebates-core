@@ -317,3 +317,20 @@ cookie, corps de réponse ou diagnostic libre n'est journalisé. Ces codes
 ne permettent ni la mise en cache d'une réponse refusée, ni la suppression
 d'un cookie, ni une nouvelle tentative HTTP immédiate. La reprise reste
 celle de la file de préparation existante.
+
+### Chronologie native et stockage HTML certifié
+
+La lecture d'un cache existant reste soumise à toutes les protections habituelles.
+Lors d'un rendu anonyme sans cookie de requête, le seul en-tête Set-Cookie
+émis par la chronologie native de MediaWiki peut être exclu de la copie privée
+à stocker si sa provenance native exacte est attestée par la Ferme, si la
+factory SQL standard n'a qu'un serveur principal et aucun cluster externe,
+et si aucun cookie supplémentaire, session persistante, collision avec les
+cookies de variation ou marqueur client dans la représentation n'est constaté.
+La réponse HTTP d'origine conserve intégralement son cookie; la copie stockée
+et les réponses rejouées ne contiennent jamais cet en-tête. Les refus
+ordinaires et les protections du graphe, du parseur et des permissions ne
+changent pas. Sans le support natif de la Ferme, le refus existant est conservé.
+Le test HTTP isolé WD_TEST_CHRONOLOGY_COLD utilise un MicroStash local au
+processus uniquement pour reproduire l'émission native; ne pas adopter cette
+configuration en production.
