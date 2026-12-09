@@ -365,6 +365,39 @@ final class WDGraphHttpLab {
 			echo 'WD_PROFILE_FINAL ' . json_encode( [ 'language' => $language,
 				'late_profile_veto' => true, 'no_publication_on_veto' => true,
 				'stable_profile_hit' => true ], JSON_THROW_ON_ERROR ) . "\n";
+			// A completely new profile domain, created by real maintenance
+			// commands rather than pre-seeded browser requests. In particular
+			// Android must create the only mobile file and iPhone must reuse
+			// it locally without performing a second HTTP request.
+			$coldReview = $review;
+			$coldReview['review_sha256'] = str_repeat( '5', 64 );
+			$write( $coldReview );
+			$before = $this->renderCount();
+			$vector = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"CREATED"/', $vector ), 'Vector CLI cold publication: ' . $vector );
+			$androidResult = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=android', '--skip-valid' ] );
+			check( preg_match( '/"MISS"\s*:\s*1\b/', $androidResult ), 'Android CLI cold publication: ' . $androidResult );
+			same( $before + 2, $this->renderCount(), 'Exactly one Vector and one mobile render' );
+			$iphoneResult = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=iphone', '--skip-valid' ] );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $iphoneResult ), 'iPhone CLI reuses Android publication locally: ' . $iphoneResult );
+			$again = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $again ), 'Vector CLI reuses its own publication locally: ' . $again );
+			$this->clearReading( $argument );
+			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
+			$readingReport = json_decode( trim( $reading ), true, 32, JSON_THROW_ON_ERROR );
+			same( 1, $readingReport['inspected'] ?? null, 'Reading CLI selects exactly the requested argument' );
+			same( 1, $readingReport['statuses']['created'] ?? null, 'Reading CLI creates the new fragment' );
+			same( 1, $readingReport['sources']['vector-file'] ?? null, 'Reading CLI uses reviewed HTML' );
+			foreach ( $cases as [ $skin, $first, $second ] ) {
+				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'],
+					'Approved visitor reuses the CLI-created shared file' );
+			}
+			same( $before + 2, $this->renderCount(), 'No further render for Reading, second device, or visitors' );
+			echo 'WD_PROFILE_CLI_COLD ' . json_encode( [ 'language' => $language,
+				'vector_created' => true, 'android_created' => true, 'iphone_local' => true,
+				'reading_created' => true, 'visitor_hits' => 2, 'total_skin_renders' => 2 ],
+				JSON_THROW_ON_ERROR ) . "\n";
+
 			$write( $review );
 			$this->assertExternalVeto( $argument, 'veto-eligibility', 'extension-veto' );
 			$this->setFlag( 'deny-parent', true );

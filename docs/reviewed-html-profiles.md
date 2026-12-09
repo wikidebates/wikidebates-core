@@ -46,3 +46,16 @@ Disable the setting to return immediately to exact keys. Do not purge old
 files or relax graph/cache checks. Review rotation creates a new key domain;
 ordinary pruning handles old entries. The coordinated release/graph review
 process still applies even when this option is disabled.
+
+At final HTML publication, re-evaluate the approved profile, the original
+request dimensions, selected renderer and anonymous context. A changed profile
+is refused with profile-changed and the normal response is returned without
+storing it. Do not re-key a response late in rendering.
+
+The Web and CLI must use the same effective CacheEpoch as well as the same
+profile review. MediaWiki 1.43 can derive CacheEpoch from the settings file's
+mtime. The disposable HTTP and CLI test harnesses deliberately share the same
+settings-file identity, without disabling this native invalidation rule. The
+actual maintenance entrypoints are exercised on both cold and warm profiles;
+Android then iPhone should require only one mobile render on an approved
+handset cohort.
