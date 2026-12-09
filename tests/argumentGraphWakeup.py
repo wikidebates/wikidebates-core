@@ -71,6 +71,66 @@ class WakeupTest(unittest.TestCase):
 		self.assertEqual(wakes, 0)
 		self.assertEqual(self.run_window(["idle", "dirty"], seconds=15)[1], 0)
 
+	def test_queue_hints_do_not_boot_php_while_idle(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+			clock = Clock()
+			calls = []
+
+			def probe(*args, **kwargs):
+				calls.append((args, kwargs))
+				return "dirty"
+
+			result = M["observe_queue_hints"](10, 1000, directories, root / "web",
+				probe, clock=clock.clock, sleep=clock.sleep)
+			self.assertEqual(result, ("no-dirty-hint", 0))
+			self.assertEqual(calls, [])
+
+			clock = Clock()
+
+			def edit(seconds):
+				clock.sleep(seconds)
+				if clock.now == 1:
+					(directories[0] / ".queue-new").write_text("private", encoding="utf-8")
+					(directories[0] / ".queue-new").replace(directories[0] / "1.json")
+
+			result = M["observe_queue_hints"](10, 1000, directories, root / "web",
+				probe, clock=clock.clock, sleep=edit)
+			self.assertEqual(result, ("dirty", 1))
+			self.assertEqual(len(calls), 1)
+			self.assertEqual(calls[0][1], {"single": True})
+
+	def test_queue_directory_replacement_or_public_permissions_refused(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+			clock = Clock()
+
+			def replace(seconds):
+				clock.sleep(seconds)
+				directories[0].rename(root / "old-fr")
+				directories[0].mkdir(mode=0o700)
+
+			def probe(*args, **kwargs):
+				self.fail("Replacement must not initiate SQL probing")
+
+			result = M["observe_queue_hints"](10, 1000, directories, root / "web",
+				probe, clock=clock.clock, sleep=replace)
+			self.assertEqual(result, ("hint-directory-replaced", 0))
+			directories[0].chmod(0o755)
+			with self.assertRaises(ValueError):
+				M["directory_stamp"](directories[0], root / "web")
+			with self.assertRaises(ValueError):
+				M["directory_stamp"](directories[1], root)
+			(root / "alias").symlink_to(directories[1], target_is_directory=True)
+			with self.assertRaises(ValueError):
+				M["directory_stamp"](root / "alias", root / "web")
+
 	def test_lock_is_not_authority(self):
 		with tempfile.TemporaryDirectory() as directory:
 			path = Path(directory) / "observer.lock"
