@@ -23,7 +23,7 @@ final class ReviewedCacheCoverage {
 		return (new ReflectionMethod($class, $method))->invoke($object, ...$args);
 	}
 
-	public static function verifyRelease(): void {
+	public static function verifyRelease(bool $parser = false): void {
 		$blobs = [
 			HtmlStore::class => '6f76bfd2e2c408d972c51dda45c96e356efe5dd8',
 			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
@@ -35,6 +35,13 @@ final class ReviewedCacheCoverage {
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
 		];
+		if ($parser) {
+			$blobs += [
+				\MediaWiki\Parser\ParserCache::class => '71fe4da361a9809bc4d8484205e2cb6e2b6a7528',
+				\MediaWiki\Parser\ParserOptions::class => '55a11da62519b42a87de51f2a25e8ef8ff7ce33b',
+				\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache::class => 'e63e53a39877b64d6c6399d999d4ed23f25d6992',
+			];
+		}
 		foreach ($blobs as $class => $hash) {
 			$file = (new ReflectionClass($class))->getFileName();
 			$bytes = is_string($file) ? file_get_contents($file) : false;
@@ -42,6 +49,28 @@ final class ReviewedCacheCoverage {
 				throw new RuntimeException('Unsupported installed validator: ' . $class);
 			}
 		}
+	}
+
+	/**
+	 * Canonical anonymous page-view lookup only, with the installed native
+	 * expiration/revision/RejectParserCacheValue checks. No parser invocation
+	 * or ParserCache::save. Normal cache-read metrics/backend effects apply;
+	 * keep this separate from production traffic measurement.
+	 */
+	public static function observeParser(Title $title, array $identity): string {
+		$services = MediaWikiServices::getInstance();
+		$page = $services->getPageStore()->getPageByName($title->getNamespace(), $title->getDBkey(),
+			\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST);
+		if (!$page || !$page->exists() || $page->isRedirect() ||
+			(int)$page->getId() !== $identity['pageId'] ||
+			(int)$page->getLatest() !== $identity['revisionId'] ||
+			(string)$page->getTouched() !== $identity['touched']) {
+			return 'changed';
+		}
+		$options = \MediaWiki\Parser\ParserOptions::newFromAnon();
+		$options->setRenderReason('page-view');
+		$output = $services->getParserCache()->get($page, $options);
+		return $output === false ? 'not-admitted' : 'admitted';
 	}
 
 	/** The caller releases this lock before any SQL proof validation. */

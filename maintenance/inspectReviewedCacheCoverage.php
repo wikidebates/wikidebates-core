@@ -16,6 +16,7 @@ final class InspectReviewedCacheCoverage extends Maintenance {
 		parent::__construct();
 		$this->addDescription('Inspect existing reviewed cache files without creating or warming them.');
 		$this->requireExtension('Wikidebates');
+		$this->addOption('parser-only', 'Only look up existing canonical anonymous ParserOutput; normal read metrics apply.');
 		$this->addOption('sample-per-group', 'Maximum 1..200 pages per stratum (default 50)', false, true);
 		$this->addOption('seed', 'Deterministic sample seed (default coverage-v1)', false, true);
 		$this->addOption('max-seconds', 'Soft deadline at page boundaries (default 45)', false, true);
@@ -29,7 +30,8 @@ final class InspectReviewedCacheCoverage extends Maintenance {
 			$budget > 300 || !preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/D', $seed)) {
 			$this->fatalError('Invalid sample size, deadline or seed');
 		}
-		ReviewedCacheCoverage::verifyRelease();
+		$parserOnly = $this->hasOption('parser-only');
+		ReviewedCacheCoverage::verifyRelease($parserOnly);
 		$started = microtime(true);
 		$services = MediaWikiServices::getInstance();
 		$services->getReadOnlyMode()->setReason('Reviewed cache coverage inspection');
@@ -80,8 +82,9 @@ final class InspectReviewedCacheCoverage extends Maintenance {
 				$report[$group]['excluded_or_changed']++;
 				continue;
 			}
-			$result = ReviewedCacheCoverage::observe($title, $page, $group === 'arguments');
-			if (AnonymousCacheSafety::forTitle($title) !== $page) {
+			$result = $parserOnly ? ['parser' => ReviewedCacheCoverage::observeParser($title, $page)] :
+				ReviewedCacheCoverage::observe($title, $page, $group === 'arguments');
+			if (($result['parser'] ?? null) === 'changed' || AnonymousCacheSafety::forTitle($title) !== $page) {
 				$report[$group]['excluded_or_changed']++;
 				continue;
 			}
@@ -91,10 +94,12 @@ final class InspectReviewedCacheCoverage extends Maintenance {
 					($report[$group]['variants'][$variant][$state] ?? 0) + 1;
 			}
 		}
-		$this->output(json_encode(['type' => 'reviewed-cache-coverage-v1', 'wiki' => WikiMap::getCurrentWikiId(),
+		$this->output(json_encode(['type' => $parserOnly ? 'reviewed-parser-coverage-v1' : 'reviewed-cache-coverage-v1', 'wiki' => WikiMap::getCurrentWikiId(),
 			'seed' => $seed, 'complete' => $complete, 'groups' => $report,
 			'duration_seconds' => round(microtime(true) - $started, 3),
-			'note' => 'Main namespace nonredirect stratified sample; local canonical variant admission, not visitor hit rate. No target cache publication or journal acknowledgement. Non-atomic observation.'],
+			'note' => $parserOnly ?
+				'Canonical anonymous page-view ParserCache get only; no rendering or save. Ordinary cache lookup metrics and backend effects apply. Not visitor hit rate. Non-atomic observation.' :
+				'Main namespace nonredirect stratified sample; local canonical variant admission, not visitor hit rate. No target cache publication or journal acknowledgement. Non-atomic observation.'],
 			JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
 	}
 }

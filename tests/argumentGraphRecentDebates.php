@@ -429,6 +429,15 @@ try {
 		$cache->save( $native, $cachedPage( $b ), $viewOptions() );
 		$commit();
 		check( $hit( $b ) instanceof ParserOutput, 'Real ParserCache hit for native argument' );
+		require_once dirname( __DIR__ ) . '/maintenance/ReviewedCacheCoverage.php';
+		ReviewedCacheCoverage::verifyRelease( true );
+		$parserAudit = static function ( string $name ): string {
+			$title = Title::newFromText( $name );
+			$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
+			check( is_array( $identity ), 'Public parser audit fixture identity' );
+			return ReviewedCacheCoverage::observeParser( $title, $identity );
+		};
+		same( 'admitted', $parserAudit( $b ), 'Existing-only parser audit accepts real stored page-view output' );
 		$commit();
 		foreach ( [ $portalName => $portalSource, $neutralName => 'Ordinary content independent of the graph' ] as $name => $source ) {
 			$title = Title::newFromText( $name );
@@ -480,6 +489,8 @@ try {
 			check( is_string( $fetchContributions->invoke( null, $alpha, 100 ) ),
 				'Hidden ancestor refuses contribution membership even without a new journal token' );
 			check( !$hit( $b ) && !$hit( $portalName ), 'Permission revocation vetoes all graph-dependent cached output' );
+			same( 'not-admitted', $parserAudit( $b ), 'Parser audit retains graph permission veto' );
+			same( 'admitted', $parserAudit( $neutralName ), 'Parser audit preserves independent page admission' );
 			check( $hit( $neutralName ) instanceof ParserOutput, 'Independent cache unaffected by unrelated permission change' );
 			$commit();
 			same( 'parser', $fragment()['source'], 'Permission revocation vetoes previous reading fragment' );
@@ -489,6 +500,7 @@ try {
 			$commit();
 		} finally { $deny = null; }
 		check( $hit( $b ) instanceof ParserOutput, 'Restored public permission readmits original valid cache' );
+		same( 'admitted', $parserAudit( $b ), 'Original cache remains admissible after audit and restored permission' );
 		$commit();
 	}
 
