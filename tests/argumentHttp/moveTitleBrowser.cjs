@@ -43,6 +43,20 @@ async function main() {
 				const text = lang === 'fr' ? '{{Argument|résumé=Browser rename fixture}}' : '{{Argument|summary=Browser rename fixture}}';
 				const created = await api( {}, { action: 'edit', title: old, text, token, createonly: '1' } );
 				assert.equal( created.edit.result, 'Success' );
+
+				// Include real editable parents so the post-move OOUI controls
+				// load their actual ResourceLoader message parser.
+				const count = mobile ? 1 : 2;
+				for ( let i = 0; i < count; i++ ) {
+					const parentText = lang === 'fr' ?
+						'{{Débat|arguments-pour={{Argument pour|page=' + old + '|titre-affiché=' + old + '}}}}' :
+						'{{Debate|pro-arguments={{Pro argument|page=' + old + '|displayed-title=' + old + '}}}}';
+					const parent = await api( {}, {
+						action: 'edit', title: 'WD browser rename parent ' + skin + ' ' + i,
+						text: parentText, token, createonly: '1'
+					} );
+					assert.equal( parent.edit.result, 'Success' );
+				}
 				const page = await context.newPage();
 				const errors = [];
 				page.on( 'pageerror', error => errors.push( String( error ) ) );
@@ -87,6 +101,27 @@ async function main() {
 					const redirect = pages.find( entry => entry.title === old );
 					assert.equal( moved && moved.pageid, created.edit.pageid, 'Real move retains page identity' );
 					assert.equal( redirect && redirect.redirect, true, 'Old title is a redirect' );
+
+					await page.waitForFunction( () => mw.loader.getState( 'ext.wikidebates.argumentRename' ) === 'ready' );
+					const boxes = page.locator( '#wk-rename-form input[name="parents[]"]' );
+					const submit = page.locator( '#wk-rename-submit button' );
+					const label = submit.locator( '.oo-ui-labelElement-label' );
+					const singular = lang === 'fr' ? 'Mettre à jour la page' : 'Update the page';
+					const plural = lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages';
+					assert.equal( await boxes.count(), count );
+					assert.equal( await label.textContent(), count === 1 ? singular : plural );
+					for ( const box of await boxes.all() ) {
+						await box.uncheck();
+					}
+					assert.ok( await submit.isDisabled() );
+					assert.equal( await label.textContent(), plural );
+					await boxes.first().check();
+					assert.ok( await submit.isEnabled() );
+					assert.equal( await label.textContent(), singular );
+					if ( count > 1 ) {
+						await boxes.last().check();
+						assert.equal( await label.textContent(), plural );
+					}
 					console.log( 'OK: native browser rename with exact visible POST (' + lang + ', ' + skin + ')' );
 				} catch ( error ) {
 					console.error( 'Browser diagnostics:', await page.title(), errors, ( await page.locator( 'body' ).innerText() ).slice( 0, 2000 ) );
