@@ -1151,11 +1151,7 @@ class PrepareParallelCaches extends Maintenance {
 			return $this->refreshRegime($config, $wiki);
 		}
 		$fence = GraphPreparationWindow::capture();
-		$context = $fence === null ? null : [
-			'wiki' => $wiki,
-			'signature' => $this->cacheSignature($config, ['android', 'iphone']),
-			'graph_epoch' => $fence['epoch']
-		];
+		$context = $this->regimeContext($config, $wiki, $fence);
 		if ($this->hasOption('regime-observation')) {
 			return $this->observeRegime($config, $wiki, $context, $fence);
 		}
@@ -1202,6 +1198,35 @@ class PrepareParallelCaches extends Maintenance {
 		return true;
 	}
 
+	/** Bind durable advice to the reviewed validator and collector release,
+	 * not only to cache keys or extension-declared version strings. */
+	private function regimeSignature($config): string {
+		foreach (['UseFileCache', 'MinervaFileCacheEnabled', 'MinervaFileCacheDebugHeaders',
+			'WikidebatesReadingFragments', 'WikidebatesReadingPrewarm'] as $name) {
+			if (!$config->get($name)) { throw new \RuntimeException('Reviewed cache service disabled'); }
+		}
+		ReviewedCacheCoverage::verifyRelease();
+		$hashes = [];
+		foreach ([ReviewedCacheCoverage::class, ParallelBackfillRegimePolicy::class,
+			ParallelBackfillRegimeObservations::class] as $class) {
+			$file = (new \ReflectionClass($class))->getFileName();
+			$hash = is_string($file) ? @hash_file('sha256', $file) : false;
+			if (!is_string($hash)) { throw new \RuntimeException('Unusable regime observation release'); }
+			$hashes[] = $hash;
+		}
+		return hash('sha256', json_encode([$this->cacheSignature($config, ['android', 'iphone']), $hashes],
+			JSON_THROW_ON_ERROR));
+	}
+
+	private function regimeContext($config, string $wiki, ?array $fence): ?array {
+		try {
+			if ($fence === null) { return null; }
+			$signature = $this->regimeSignature($config);
+			return $fence === GraphPreparationWindow::capture() ?
+				['wiki' => $wiki, 'signature' => $signature, 'graph_epoch' => $fence['epoch']] : null;
+		} catch (\Throwable $error) { return null; }
+	}
+
 	private function regimeHealth(?array $context): array {
 		$load = sys_getloadavg();
 		return [
@@ -1225,15 +1250,7 @@ class PrepareParallelCaches extends Maintenance {
 			$directory = $config->get('WikidebatesCachePreparationDirectory');
 			if (!is_string($directory)) { throw new \RuntimeException('Private preparation directory required'); }
 			$store = new ParallelBackfillRegimeObservations(new CachePreparationQueue($directory, $wiki), $wiki);
-			$context = function () use ($config, $wiki): ?array {
-				try {
-					$fence = GraphPreparationWindow::capture();
-					if ($fence === null) { return null; }
-					$signature = $this->cacheSignature($config, ['android', 'iphone']);
-					return $fence === GraphPreparationWindow::capture() ?
-						['wiki' => $wiki, 'signature' => $signature, 'graph_epoch' => $fence['epoch']] : null;
-				} catch (\Throwable $error) { return null; }
-			};
+			$context = fn(): ?array => $this->regimeContext($config, $wiki, GraphPreparationWindow::capture());
 			$result = $store->refresh($context,
 				function (array $current) use ($config, $context): ?array {
 					$fence = GraphPreparationWindow::capture();
@@ -1275,7 +1292,7 @@ class PrepareParallelCaches extends Maintenance {
 					$reason = 'context-changed-or-incomplete-sample';
 					if ($sample['complete'] === true && $finished - $started <= 300 &&
 						$fence === GraphPreparationWindow::capture() &&
-						hash_equals($context['signature'], $this->cacheSignature($config, ['android', 'iphone'])) &&
+						hash_equals($context['signature'], $this->regimeSignature($config)) &&
 						$fence === GraphPreparationWindow::capture()) {
 						$observation = ['context' => $context, 'started_at' => $started,
 							'finished_at' => $finished, 'seed' => $sample['seed'],

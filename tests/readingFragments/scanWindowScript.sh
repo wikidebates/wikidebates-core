@@ -34,6 +34,18 @@ fi
 case "$2" in
 	Wikidebates:prepareParallelCaches)
 		case " $* " in
+			*" --regime-refresh "*)
+				case " $* " in
+					*" --reviewed-graph "*) ;;
+					*) exit 2 ;;
+				esac
+				case "${WD_CACHE_WINDOW_TEST_REGIME:-valid}" in
+					valid) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":true,"execution_authorized":false,"regime":"massive","collection":"observed","retained":2}' ;;
+					invalid) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":false,"execution_authorized":true,"regime":"massive","collection":"DO_NOT_LOG_FIXTURE","retained":2}' ;;
+					failed) echo 'DO_NOT_LOG_FIXTURE' >&2; exit 1 ;;
+					*) exit 2 ;;
+				esac
+				exit 0 ;;
 			*" --status "*) ;;
 			*) echo 'Unexpected parallel command' >&2; exit 2 ;;
 		esac
@@ -224,7 +236,9 @@ assert sys.argv[1:5] == ["--shared", "--wait", "0", "--"]
 assert sys.argv[6] == "maintenance/run.php"
 kind = {"Wikidebates:prepareParallelCaches": "status",
 	"Wikidebates:prepareDailyCaches": "batch"}[sys.argv[7]]
-assert ("--status" if kind == "status" else "--execute") in sys.argv[8:]
+if kind == "status" and "--regime-refresh" in sys.argv[8:]:
+	kind = "regime"
+assert {"status": "--status", "batch": "--execute", "regime": "--regime-refresh"}[kind] in sys.argv[8:]
 with open(os.environ["WD_CACHE_WINDOW_TEST_LOCK_LOG"], "a") as log:
 	log.write(kind + "\n")
 mode = os.environ["WD_CACHE_WINDOW_TEST_LOCK_MODE"]
@@ -266,6 +280,138 @@ if sh "$scan" fr > "$temp/other-75.log" 2>&1; then
 fi
 grep -q 'reason=cache-command-failed exit_code=75 diagnostic=unavailable' "$temp/other-75.log"
 if grep -q 'DO_NOT_LOG_FIXTURE\|reason=deployment-lock-busy' "$temp/other-75.log"; then
+	exit 1
+fi
+
+# Opt-in advice must never become a parallel execution command, even
+# when the recommendation says massive or an invalid report says authorized.
+export WD_CACHE_WINDOW_TEST_LOCK_MODE=success
+for mode in valid invalid failed; do
+	echo 0 > "$temp/count"
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1 WD_CACHE_WINDOW_TEST_REGIME="$mode" \
+		sh "$scan" fr > "$temp/regime-$mode.log" 2>&1
+	test "$(cat "$temp/count")" -eq 3
+	test "$(grep -c '^regime
+	echo 'Nested deployment lock incorrectly accepted' >&2
+	exit 1
+fi
+rm "$fixture/maintenance/withFarmDeploymentLock.py"
+if sh "$scan" fr > "$temp/missing-helper.log" 2>&1; then
+	echo 'Missing deployment helper incorrectly accepted' >&2
+	exit 1
+fi
+if WD_CACHE_WINDOW_DEPLOYMENT_LOCK=unknown sh "$scan" fr > "$temp/invalid-lock-mode.log" 2>&1; then
+	echo 'Invalid deployment lock mode accepted' >&2
+	exit 1
+fi
+echo '{"result":"PASS","check":"per-maintenance deployment lock, clean contention pause, unrelated errors fail closed"}'
+
+
+# Optional cross-repository integration with the exact existing Farm helper.
+# Its real acquire_lock/run_locked functions run in an isolated temporary
+# directory; the production account restriction and production path are
+# neither changed nor invoked by the lab.
+if [ -n "${WD_CACHE_WINDOW_TEST_REAL_HELPER:-}" ]; then
+	test -f "$WD_CACHE_WINDOW_TEST_REAL_HELPER"
+	real_dir="$temp/real-deployment-lock"
+	mkdir -m 700 "$real_dir"
+	export WD_CACHE_WINDOW_TEST_REAL_DIR="$real_dir"
+	export WD_CACHE_WINDOW_TEST_REAL_LOCK="$real_dir/.farm-git-deploy.lock"
+	cat > "$fixture/maintenance/withFarmDeploymentLock.py" <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+assert sys.argv[1:5] == ["--shared", "--wait", "0", "--"]
+source = runpy.run_path(os.environ["WD_CACHE_WINDOW_TEST_REAL_HELPER"])
+directory = Path(os.environ["WD_CACHE_WINDOW_TEST_REAL_DIR"])
+try:
+	sys.exit(source["run_locked"](directory, sys.argv[5:], shared=True, wait_seconds=0))
+except BlockingIOError:
+	print("Farm deployment/maintenance lock busy; no command executed.", file=sys.stderr)
+	sys.exit(75)
+PY
+	echo 0 > "$temp/count"
+	sh "$scan" fr > "$temp/real-lock-success.log"
+	grep -q 'CACHE_WINDOW_END wiki=fr reason=cycle-complete' "$temp/real-lock-success.log"
+	test "$(cat "$temp/count")" -eq 3
+	# Hold an independent real exclusive flock across the whole attempt.
+	# No MediaWiki status command may run, and the cursor is untouched.
+	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" sh "$scan" fr > "$temp/real-lock-busy.log"
+	grep -q 'CACHE_WINDOW_SKIP wiki=fr reason=deployment-lock-busy' "$temp/real-lock-busy.log"
+	test "$(cat "$temp/count")" -eq 3
+	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" true
+	test "$(stat -c '%a' "$WD_CACHE_WINDOW_TEST_REAL_LOCK")" = 600
+	unset WD_CACHE_WINDOW_TEST_REAL_LOCK
+	echo '{"result":"PASS","check":"actual Farm shared lock excludes deployment during maintenance and releases between batches"}'
+fi
+ "$WD_CACHE_WINDOW_TEST_LOCK_LOG")" -ge 1
+	test "$(grep -c '^batch
+	echo 'Nested deployment lock incorrectly accepted' >&2
+	exit 1
+fi
+rm "$fixture/maintenance/withFarmDeploymentLock.py"
+if sh "$scan" fr > "$temp/missing-helper.log" 2>&1; then
+	echo 'Missing deployment helper incorrectly accepted' >&2
+	exit 1
+fi
+if WD_CACHE_WINDOW_DEPLOYMENT_LOCK=unknown sh "$scan" fr > "$temp/invalid-lock-mode.log" 2>&1; then
+	echo 'Invalid deployment lock mode accepted' >&2
+	exit 1
+fi
+echo '{"result":"PASS","check":"per-maintenance deployment lock, clean contention pause, unrelated errors fail closed"}'
+
+
+# Optional cross-repository integration with the exact existing Farm helper.
+# Its real acquire_lock/run_locked functions run in an isolated temporary
+# directory; the production account restriction and production path are
+# neither changed nor invoked by the lab.
+if [ -n "${WD_CACHE_WINDOW_TEST_REAL_HELPER:-}" ]; then
+	test -f "$WD_CACHE_WINDOW_TEST_REAL_HELPER"
+	real_dir="$temp/real-deployment-lock"
+	mkdir -m 700 "$real_dir"
+	export WD_CACHE_WINDOW_TEST_REAL_DIR="$real_dir"
+	export WD_CACHE_WINDOW_TEST_REAL_LOCK="$real_dir/.farm-git-deploy.lock"
+	cat > "$fixture/maintenance/withFarmDeploymentLock.py" <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+assert sys.argv[1:5] == ["--shared", "--wait", "0", "--"]
+source = runpy.run_path(os.environ["WD_CACHE_WINDOW_TEST_REAL_HELPER"])
+directory = Path(os.environ["WD_CACHE_WINDOW_TEST_REAL_DIR"])
+try:
+	sys.exit(source["run_locked"](directory, sys.argv[5:], shared=True, wait_seconds=0))
+except BlockingIOError:
+	print("Farm deployment/maintenance lock busy; no command executed.", file=sys.stderr)
+	sys.exit(75)
+PY
+	echo 0 > "$temp/count"
+	sh "$scan" fr > "$temp/real-lock-success.log"
+	grep -q 'CACHE_WINDOW_END wiki=fr reason=cycle-complete' "$temp/real-lock-success.log"
+	test "$(cat "$temp/count")" -eq 3
+	# Hold an independent real exclusive flock across the whole attempt.
+	# No MediaWiki status command may run, and the cursor is untouched.
+	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" sh "$scan" fr > "$temp/real-lock-busy.log"
+	grep -q 'CACHE_WINDOW_SKIP wiki=fr reason=deployment-lock-busy' "$temp/real-lock-busy.log"
+	test "$(cat "$temp/count")" -eq 3
+	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" true
+	test "$(stat -c '%a' "$WD_CACHE_WINDOW_TEST_REAL_LOCK")" = 600
+	unset WD_CACHE_WINDOW_TEST_REAL_LOCK
+	echo '{"result":"PASS","check":"actual Farm shared lock excludes deployment during maintenance and releases between batches"}'
+fi
+ "$WD_CACHE_WINDOW_TEST_LOCK_LOG")" -eq 3
+	if grep -q DO_NOT_LOG_FIXTURE "$temp/regime-$mode.log"; then exit 1; fi
+done
+grep -q 'recommendation=massive collection=observed retained=2 preview_only=1' "$temp/regime-valid.log"
+grep -q 'recommendation=maintenance collection=unavailable preview_only=1' "$temp/regime-invalid.log"
+grep -q 'recommendation=maintenance collection=unavailable preview_only=1' "$temp/regime-failed.log"
+if WD_CACHE_WINDOW_DEPLOYMENT_LOCK=0 WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1 \
+	sh "$scan" fr > "$temp/regime-no-lock.log" 2>&1; then
+	echo 'Unprotected observations accepted' >&2
 	exit 1
 fi
 

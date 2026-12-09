@@ -23,6 +23,11 @@ minerva_delay_ms=${WD_CACHE_WINDOW_MINERVA_DELAY_MS:-1500}
 page_delay_ms=${WD_CACHE_WINDOW_PAGE_DELAY_MS:-1000}
 queue_limit=${WD_CACHE_WINDOW_QUEUE_LIMIT:-30}
 deployment_lock=${WD_CACHE_WINDOW_DEPLOYMENT_LOCK:-0}
+regime_observations=${WD_CACHE_WINDOW_REGIME_OBSERVATIONS:-0}
+case "$regime_observations:$deployment_lock" in
+	0:0|0:1|1:1) ;;
+	*) echo "Regime observations require the shared deployment lock and an explicit 0 or 1" >&2; exit 2 ;;
+esac
 case "$deployment_lock" in
 	0|1) ;;
 	*) echo "Invalid deployment lock option" >&2; exit 2 ;;
@@ -148,6 +153,41 @@ while :; do
 	if [ $((deadline - now)) -lt 900 ]; then
 		echo "CACHE_WINDOW_END wiki=$wiki reason=window-exhausted"
 		exit 0
+	fi
+	# Explicit diagnostic pilot only. Never spend the last batch's budget
+	# on an audit, and never allow advice to select an execution command.
+	if [ "$regime_observations" = 1 ] && [ $((deadline - now)) -ge 1200 ]; then
+		regime_code=0
+		regime_output=$(maintenance_php maintenance/run.php Wikidebates:prepareParallelCaches \
+			"--wiki=$wiki" --reviewed-graph --regime-refresh 2>&1) || regime_code=$?
+		if deployment_busy "$regime_code" "$regime_output"; then
+			echo "CACHE_WINDOW_END wiki=$wiki reason=deployment-lock-busy"
+			exit 0
+		fi
+		if [ "$regime_code" -eq 0 ] && regime_summary=$(printf '%s\n' "$regime_output" | "$php_binary" -r '
+			$data = json_decode(trim(stream_get_contents(STDIN)), true);
+			if (!is_array($data) || ($data["type"] ?? null) !== "wikidebates-cache-regime-refresh-v1" ||
+				($data["wiki"] ?? null) !== $argv[1] ||
+				($data["preview_only"] ?? null) !== true || ($data["execution_authorized"] ?? null) !== false ||
+				!in_array($data["regime"] ?? null, ["maintenance", "massive"], true) ||
+				!is_int($data["retained"] ?? null) || $data["retained"] < 0 || $data["retained"] > 2 ||
+				!in_array($data["collection"] ?? null, ["busy", "unavailable", "context-unavailable", "context-changed",
+					"observation-unavailable", "not-due", "observed"], true) ||
+				($data["regime"] === "massive" && $data["retained"] !== 2)) {
+				exit(2);
+			}
+			echo implode(" ", [$data["regime"], $data["collection"], $data["retained"]]);
+		' "$wiki""wikidebates"); then
+			set -- $regime_summary
+			echo "CACHE_WINDOW_REGIME wiki=$wiki recommendation=$1 collection=$2 retained=$3 preview_only=1"
+		else
+			echo "CACHE_WINDOW_REGIME wiki=$wiki recommendation=maintenance collection=unavailable preview_only=1"
+		fi
+		now=$(date +%s)
+		if [ $((deadline - now)) -lt 900 ]; then
+			echo "CACHE_WINDOW_END wiki=$wiki reason=window-exhausted"
+			exit 0
+		fi
 	fi
 	command_status=0
 	if output=$(maintenance_php maintenance/run.php Wikidebates:prepareDailyCaches \

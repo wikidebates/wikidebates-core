@@ -543,3 +543,18 @@ le contexte sont vérifiés à nouveau avant toute recommandation.
 L'état ne contient aucune autorisation d'exécution. Ce mode reste
 explicitement demandé ; aucun cron, benchmark ou régime massif automatique
 n'est activé par ce candidat.
+
+
+La signature des observations inclut également les sources du collecteur,
+de la politique et de son état persistant, avec revalidation des empreintes
+des validateurs et des services de cache activés. Un déploiement modifiant
+ces sources ne peut donc pas réutiliser une ancienne paire.
+
+Le balayage existant dispose d'un pilote de collecte explicite :
+`WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1` avec
+`WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1`. Avant un lot, s'il reste au moins
+1200 secondes dans la fenêtre, il peut actualiser le conseil sous le verrou
+partagé par commande. Le résultat est réduit à des champs autorisés ; une
+observation indisponible ne bloque pas l'entretien ordinaire. Le conseil
+n'est jamais utilisé pour lancer un superviseur parallèle par ce script.
+Le défaut reste 0 ; aucune modification de crontab n'est prévue ici.
