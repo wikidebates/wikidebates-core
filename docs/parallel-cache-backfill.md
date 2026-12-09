@@ -341,3 +341,29 @@ essai ; les pages déjà préparées peuvent influencer la comparaison.
 Vérifier également les consommateurs externes de `--status` avant livraison :
 ils doivent distinguer un test terminé du remplissage complet. Aucun
 changement d'ordonnancement privé, de TTL ou de profil HTML n'est fourni.
+
+### Deux régimes, plafond actif indépendant des plages (candidat expérimental)
+
+Le nombre `--workers` fixe les plages du journal. Un superviseur SQL certifié
+peut désormais préciser `--regime=maintenance --active-workers=2` (ou 3)
+avec un nombre de plages plus élevé, sans repartitionner les checkpoints.
+Sans ces options explicites, les limites du pilote restent inchangées.
+
+La reconstruction massive reste réservée à `--regime=massive --trial` et
+exige des valeurs explicites pour `--workers`, `--active-workers`,
+`--max-load` et le budget de l'essai. Le superviseur borne la capacité CPU
+par l'affinité et les quotas cgroup v2 observables, conserve deux CPU logiques
+de marge, limite les permis aux plages existantes (16 au maximum), et garde
+les mêmes seuils RAM, HTTP, SQL et le permis réservé aux modifications.
+Une observation CPU indisponible ou incohérente interdit le régime massif.
+Les processus de plages inactives peuvent toutefois rester en mémoire ;
+les permis ne sont pas une réservation CPU ni une isolation des visiteurs.
+
+Les plafonds 2, 3, 4, 6, 8, 10 doivent être étudiés successivement sur le
+serveur à 12 CPU logiques, avec arrêt dès dégradation ou refus HTTP. Ne pas
+lancer deux superviseurs massifs simultanément. L'intégration au dispatcher,
+le budget commun FR/EN, le contrôle des processus orphelins inter-wikis,
+la pression PHP-FPM et le choix automatique du régime par couverture restent
+des conditions préalables à l'activation permanente. Cette branche ne doit
+pas être déployée ni fusionnée avant ces validations et la résolution du
+blocage du dispatcher privé. Aucun TTL ni cache n'est supprimé.

@@ -75,6 +75,114 @@ final class ParallelBackfillGovernor {
 		return $this->permitted;
 	}
 
+	/**
+	 * Reviewed operating envelopes. A massive run remains an explicit trial
+	 * until its resource budget and farm-wide scheduling have been validated.
+	 * The CPU headroom is a ceiling, not a promise of CPU isolation.
+	 */
+	public static function validateReviewedLimits(
+		string $regime, bool $trial, int $lanes, int $active,
+		float $load, int $memory, int $httpMs, int $sqlMs, ?int $cpuCapacity
+	): void {
+		if ($lanes < 2 || $lanes > 16 || $active < 2 || $active > $lanes ||
+			!is_finite($load) || $load <= 0 || $memory < 2048 ||
+			$httpMs < 200 || $httpMs > 2500 || $sqlMs < 50 || $sqlMs > 500) {
+			throw new \InvalidArgumentException('Invalid reviewed lane, permit or resource limits.');
+		}
+		if ($regime === 'maintenance') {
+			if ($active > 3 || $load > 4) {
+				throw new \InvalidArgumentException('Reviewed maintenance requires 2-3 permits and load <= 4.');
+			}
+			return;
+		}
+		if ($regime !== 'massive' || !$trial || $cpuCapacity === null || $cpuCapacity < 4 ||
+			$active > min(16, $cpuCapacity - 2) ||
+			$load > min((float)($cpuCapacity - 2), (float)max(4, $active))) {
+			throw new \InvalidArgumentException('Massive trial requires a verified CPU budget, two CPUs of headroom and an explicit conservative load ceiling.');
+		}
+	}
+
+	/** Count the kernel's allowed logical CPU list; reject malformed ranges. */
+	public static function affinityCapacity(string $status): ?int {
+		if (!preg_match('/^Cpus_allowed_list:\s*([0-9,-]+)\s*$/m', $status, $match)) {
+			return null;
+		}
+		$count = 0;
+		$previous = -1;
+		foreach (explode(',', $match[1]) as $range) {
+			if (!preg_match('/\A([0-9]{1,6})(?:-([0-9]{1,6}))?\z/D', $range, $parts)) {
+				return null;
+			}
+			$first = (int)$parts[1];
+			$last = isset($parts[2]) ? (int)$parts[2] : $first;
+			if ($first <= $previous || $last < $first) {
+				return null;
+			}
+			$count += $last - $first + 1;
+			$previous = $last;
+		}
+		return $count > 0 ? $count : null;
+	}
+
+	/**
+	 * The effective whole-CPU budget is the smallest affinity or ancestor
+	 * cgroup-v2 quota. No quota observation, malformed input or sub-CPU
+	 * allocation is not evidence that a massive run can safely start.
+	 *
+	 * @param string[] $quotaRecords cpu.max contents from observed ancestors
+	 */
+	public static function effectiveCpuCapacity(int $affinity, array $quotaRecords): ?int {
+		if ($affinity < 1 || !$quotaRecords) {
+			return null;
+		}
+		$capacity = $affinity;
+		foreach ($quotaRecords as $record) {
+			if (!is_string($record) || !preg_match('/\A(max|[1-9][0-9]{0,11})[ \t]+([1-9][0-9]{0,11})\z/D',
+				trim($record), $parts)) {
+				return null;
+			}
+			if ($parts[1] !== 'max') {
+				$capacity = min($capacity, intdiv((int)$parts[1], (int)$parts[2]));
+			}
+		}
+		return $capacity > 0 ? $capacity : null;
+	}
+
+	/** Read only Linux affinity and cgroup-v2 CPU limits; never log paths. */
+	public static function observedLinuxCpuCapacity(): ?int {
+		$status = @file_get_contents('/proc/self/status');
+		$cgroup = @file_get_contents('/proc/self/cgroup');
+		$root = realpath('/sys/fs/cgroup');
+		if (!is_string($status) || !is_string($cgroup) || $root !== '/sys/fs/cgroup' ||
+			!preg_match('~^0::(/[^\r\n]*)$~m', $cgroup, $match) ||
+			($affinity = self::affinityCapacity($status)) === null) {
+			return null;
+		}
+		$group = realpath($root . rtrim($match[1], '/'));
+		if ($group === false || !is_dir($group) ||
+			($group !== $root && !str_starts_with($group, $root . '/'))) {
+			return null;
+		}
+		$quotas = [];
+		while (true) {
+			$file = $group . '/cpu.max';
+			if (is_file($file)) {
+				$value = @file_get_contents($file, false, null, 0, 256);
+				if (!is_string($value)) {
+					return null;
+				}
+				$quotas[] = $value;
+			} elseif ($group !== $root) {
+				return null;
+			}
+			if ($group === $root) {
+				break;
+			}
+			$group = dirname($group);
+		}
+		return self::effectiveCpuCapacity($affinity, $quotas);
+	}
+
 	public function permitted(): int {
 		return $this->permitted;
 	}

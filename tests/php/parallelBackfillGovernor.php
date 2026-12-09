@@ -81,4 +81,66 @@ $databaseController->sample(2.0, 12000, 200, 100, null, false, null, true);
 if ($databaseController->permitted() !== 0) {
 	throw new RuntimeException('Unavailable primary SQL latency must fail closed');
 }
-echo "OK: automatic concurrency reduction, pause and gradual recovery\n";
+// Fixed historical ranges can outlive a change of active worker ceiling.
+$validate = static function (string $regime, bool $trial, int $lanes, int $active, float $load,
+	?int $cpus = null, int $ram = 2048, int $http = 2500, int $sql = 500): bool {
+	try {
+		ParallelBackfillGovernor::validateReviewedLimits($regime, $trial, $lanes, $active,
+			$load, $ram, $http, $sql, $cpus);
+		return true;
+	} catch (InvalidArgumentException $error) {
+		return false;
+	}
+};
+if (!$validate('maintenance', false, 12, 2, 4) ||
+	!$validate('maintenance', true, 12, 3, 4) ||
+	$validate('maintenance', false, 12, 4, 4) ||
+	$validate('maintenance', false, 12, 3, 4.1) ||
+	!$validate('massive', true, 12, 10, 10, 12) ||
+	!$validate('massive', true, 12, 6, 6, 12) ||
+	$validate('massive', false, 12, 10, 10, 12) ||
+	$validate('massive', true, 12, 11, 10, 12) ||
+	$validate('massive', true, 8, 10, 8, 12) ||
+	$validate('massive', true, 12, 10, 10, null) ||
+	$validate('massive', true, 12, 10, 10, 8) ||
+	$validate('massive', true, 12, 6, 7, 12) ||
+	$validate('massive', true, 12, 10, 10, 12, 2047) ||
+	$validate('massive', true, 12, 10, 10, 12, 2048, 2501) ||
+	$validate('massive', true, 12, 10, 10, 12, 2048, 2500, 501) ||
+	$validate('unknown', true, 12, 2, 4, 12)) {
+	throw new RuntimeException('Reviewed maintenance/massive envelope is not safely bounded');
+}
+if (ParallelBackfillGovernor::affinityCapacity("Name:\tphp\nCpus_allowed_list:\t0-3,8-15\n") !== 12 ||
+	ParallelBackfillGovernor::affinityCapacity("Cpus_allowed_list:\t0-3,3-5\n") !== null ||
+	ParallelBackfillGovernor::affinityCapacity("Cpus_allowed_list:\t7-3\n") !== null ||
+	ParallelBackfillGovernor::affinityCapacity("Name:\tphp\n") !== null ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, ["max 100000\n", "max 100000"]) !== 12 ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, ["1000000 100000", "650000 100000"]) !== 6 ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, ["50000 100000"]) !== null ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, []) !== null ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, ["max 0"]) !== null ||
+	ParallelBackfillGovernor::effectiveCpuCapacity(12, ["invalid"]) !== null) {
+	throw new RuntimeException('Linux CPU capacity must honor affinity and every observed quota');
+}
+$massive = new ParallelBackfillGovernor(10, 10.0, 2048, 2500, 500);
+for ($tick = 0; $tick < 24; $tick++) {
+	$massive->sample(3.0, 50000, 200, 100, null, false, 10, true);
+}
+if ($massive->permitted() !== 10) {
+	throw new RuntimeException('Healthy massive run must reach its approved ceiling');
+}
+$massive->sample(10.1, 50000, 200, 100, null, false, 10, true);
+if ($massive->permitted() !== 5) {
+	throw new RuntimeException('Massive soft pressure must halve permits');
+}
+$massive->sample(3.0, 50000, 200, 100, null, false, 501, true);
+if ($massive->permitted() !== 0) {
+	throw new RuntimeException('Massive SQL overload must pause preparations');
+}
+for ($tick = 0; $tick < 3; $tick++) {
+	$massive->sample(3.0, 50000, 200, 100, null, false, 10, true);
+}
+if ($massive->permitted() !== 1) {
+	throw new RuntimeException('Massive recovery must start with the direct-edit permit');
+}
+echo "OK: automatic concurrency reduction, pause, gradual recovery and reviewed CPU envelopes\n";

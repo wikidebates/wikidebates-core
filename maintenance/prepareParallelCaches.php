@@ -47,7 +47,9 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
-		$this->addOption('workers', 'Number of parallel scan lanes (1-8; default 4).', false, true);
+		$this->addOption('workers', 'Fixed historical scan lanes (1-8 normally; 2-16 with explicit reviewed regime).', false, true);
+		$this->addOption('regime', 'Reviewed supervisor regime: maintenance or massive (bounded trial only).', false, true);
+		$this->addOption('active-workers', 'Explicit ceiling of concurrent preparations, including the direct-edit permit.', false, true);
 		$this->addOption('minerva-devices', 'android, iphone, or android,iphone.', false, true);
 		$this->addOption('minerva-delay-ms', 'Pause between mobile variants (250-60000; default 250).', false, true);
 		$this->addOption('max-load', 'Maximum tolerable 1-minute load (default 10).', false, true);
@@ -86,6 +88,24 @@ class PrepareParallelCaches extends Maintenance {
 		$queue = new CachePreparationQueue($directory, $wiki);
 		$journal = new ParallelBackfillJournal($queue, $wiki);
 		$trial = $this->hasOption('trial');
+		$explicitRegime = $this->hasOption('regime');
+		$regime = (string)$this->getOption('regime', 'maintenance');
+		if ($explicitRegime || $this->hasOption('active-workers')) {
+			if (!$explicitRegime || !$this->hasOption('active-workers') || !$this->hasOption('workers') ||
+				!$this->hasOption('execute') || !$this->hasOption('reviewed-graph') ||
+				!in_array($regime, ['maintenance', 'massive'], true)) {
+				$this->fatalError('An explicit reviewed regime requires execution, workers and active-workers.');
+			}
+			foreach (['status', 'stop', 'report-errors', 'mail-errors', 'test-mail', 'retire-cycle',
+				'worker-lane', 'worker-queue', 'session', 'graph-epoch'] as $option) {
+				if ($this->hasOption($option)) {
+					$this->fatalError('Regime options belong to the supervisor only.');
+				}
+			}
+			if ($regime === 'massive' && (!$trial || !$this->hasOption('max-load'))) {
+				$this->fatalError('Massive preparation is restricted to explicit bounded trials with a load ceiling.');
+			}
+		}
 		if ($trial) {
 			if (!$this->hasOption('execute') || !$this->hasOption('reviewed-graph')) {
 				$this->fatalError('--trial requires explicit reviewed graph execution.');
@@ -278,7 +298,8 @@ class PrepareParallelCaches extends Maintenance {
 		if ($session !== '' || $this->hasOption('graph-epoch')) {
 			$this->fatalError('Session and graph epoch are only valid for internal workers.');
 		}
-		$workers = $this->number('workers', 4, 1, 8);
+		$workers = $this->number('workers', 4, 1, $explicitRegime ? 16 : 8);
+		$activeWorkers = $explicitRegime ? $this->number('active-workers', 0, 2, $workers) : $workers;
 		$loadRaw = (string)$this->getOption('max-load', '10');
 		if (!preg_match('/\A(?:[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?\z/D', $loadRaw) ||
 			(float)$loadRaw > 256) {
@@ -291,11 +312,16 @@ class PrepareParallelCaches extends Maintenance {
 		if ($trial && $maxSeconds > 1800) {
 			$this->fatalError('Trial requires an explicit 600-1800 second budget.');
 		}
-		// Reviewed pilot reserves one permit for the direct-edit queue.
-		// Keep the total number of concurrently preparing children bounded.
-		if ($reviewed && ($workers < 2 || $workers > 3 || (float)$loadRaw > 4 ||
-			$reserveMb < 2048 || $healthMs > 2500 || $dbMsLimit > 500)) {
-			$this->fatalError('Reviewed pilot requires 2-3 permits, load <= 4, RAM >= 2048 MB and conservative health limits.');
+		// Lane geometry is durable; the active ceiling is an execution parameter.
+		// Neither regime may weaken the reviewed graph or health protections.
+		if ($reviewed) {
+			$capacity = $regime === 'massive' ? ParallelBackfillGovernor::observedLinuxCpuCapacity() : null;
+			try {
+				ParallelBackfillGovernor::validateReviewedLimits($regime, $trial, $workers, $activeWorkers,
+					(float)$loadRaw, $reserveMb, $healthMs, $dbMsLimit, $capacity);
+			} catch (\InvalidArgumentException $error) {
+				$this->fatalError($error->getMessage());
+			}
 		}
 		$fpmUrl = (string)$this->getOption('fpm-status-url', '');
 		if ($fpmUrl !== '') {
@@ -373,9 +399,10 @@ class PrepareParallelCaches extends Maintenance {
 				$highest, $workers, $this->cacheSignature($config, $devices),
 				$this->hasOption('new-cycle'), $reviewed, $trial
 			);
-			return $this->supervise($queue, $journal, $wiki, $run, $workers,
+			return $this->supervise($queue, $journal, $wiki, $run, $activeWorkers,
 				$devices, $minervaDelay, (float)$loadRaw, $reserveMb,
-				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit, $fence);
+				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit, $fence,
+				$reviewed ? $regime : 'legacy');
 		} finally {
 			fclose($lock);
 		}
@@ -387,9 +414,9 @@ class PrepareParallelCaches extends Maintenance {
 	 */
 	private function supervise(
 		CachePreparationQueue $queue, ParallelBackfillJournal $journal, string $wiki,
-		array $run, int $workers, array $devices, int $minervaDelay,
+		array $run, int $activeWorkers, array $devices, int $minervaDelay,
 		float $maxLoad, int $reserveMb, int $healthMs, int $maxSeconds,
-		string $healthUrl, string $fpmUrl, int $dbMsLimit, ?array $fence
+		string $healthUrl, string $fpmUrl, int $dbMsLimit, ?array $fence, string $regime
 	): bool {
 		$started = microtime(true);
 		$runId = $run['run_id'];
@@ -401,7 +428,7 @@ class PrepareParallelCaches extends Maintenance {
 		$children = [];
 		$commands = [];
 		$restartCounts = [];
-		$governor = new ParallelBackfillGovernor($workers, $maxLoad, $reserveMb, $healthMs, $dbMsLimit);
+		$governor = new ParallelBackfillGovernor($activeWorkers, $maxLoad, $reserveMb, $healthMs, $dbMsLimit);
 		$lastProbe = 0.0;
 		$previousProgressAt = $started;
 		$previousCompleted = $run['metrics']['completed'] + $run['metrics']['skipped'];
@@ -484,6 +511,8 @@ class PrepareParallelCaches extends Maintenance {
 					}
 					$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 						'mode' => 'resources', 'permits' => $permits,
+						'regime' => $regime, 'lane_count' => count($run['lanes']),
+						'active_ceiling' => $activeWorkers,
 						'load_1m' => is_array($load) ? round((float)$load[0], 2) : null,
 						'available_mb' => $available, 'health_http' => $httpStatus,
 						'health_ms' => $latency,
@@ -589,6 +618,8 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 				'mode' => 'execute', 'state' => $snapshot['state'],
+				'regime' => $regime, 'lane_count' => count($run['lanes']),
+				'active_ceiling' => $activeWorkers,
 				'stop_requested' => $snapshot['stop_requested'],
 				'contiguous_after' => $state->contiguousAfter(),
 				'high_watermark' => $snapshot['high_watermark'],
