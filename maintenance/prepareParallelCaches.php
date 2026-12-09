@@ -14,6 +14,7 @@ use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillHealth;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFpmStatus;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillState;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillWorkerExit;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRetryPolicy;
@@ -275,6 +276,10 @@ class PrepareParallelCaches extends Maintenance {
 			$this->fatalError('Invalid --minerva-devices.');
 		}
 		$minervaDelay = $this->number('minerva-delay-ms', 250, 250, 60000);
+		$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
+		if ($regime === 'massive' && $gate === null) {
+			$this->fatalError('Massive preparation requires the reviewed common FR/EN farm gate.');
+		}
 		$session = (string)$this->getOption('session', '');
 		if ($this->hasOption('worker-lane') || $this->hasOption('worker-queue')) {
 			if ($this->hasOption('new-cycle') || !preg_match('/\A[a-f0-9]{32}\z/D', $session)) {
@@ -292,8 +297,16 @@ class PrepareParallelCaches extends Maintenance {
 			} elseif ($this->hasOption('graph-epoch')) {
 				$this->fatalError('Graph epoch is only valid for a reviewed worker.');
 			}
-			return $this->runWorker($queue, $journal, $wiki, $session, $lane,
-				$devices, $minervaDelay, $fence);
+			$guard = $gate?->tryWorker($session);
+			if ($gate !== null && $guard === false) {
+				$this->fatalError('Parallel child cannot join the active farm supervisor.');
+			}
+			try {
+				return $this->runWorker($queue, $journal, $wiki, $session, $lane,
+					$devices, $minervaDelay, $fence);
+			} finally {
+				if (is_resource($guard)) { fclose($guard); }
+			}
 		}
 		if ($session !== '' || $this->hasOption('graph-epoch')) {
 			$this->fatalError('Session and graph epoch are only valid for internal workers.');
@@ -366,11 +379,16 @@ class PrepareParallelCaches extends Maintenance {
 			isset($healthParts['user']) || isset($healthParts['pass'])) {
 			$this->fatalError('Health URL escaped the configured public wiki origin.');
 		}
-		$lock = $queue->tryLockWorker();
-		if (!$lock) {
-			$this->fatalError('A normal or parallel cache preparation worker is already active.');
+		$lease = $gate?->trySupervisor();
+		if ($gate !== null && $lease === null) {
+			$this->fatalError('Farm preparation gate busy; no parallel checkpoint changed.');
 		}
+		$lock = null;
 		try {
+			$lock = $queue->tryLockWorker();
+			if (!$lock) {
+				$this->fatalError('A normal or parallel cache preparation worker is already active.');
+			}
 			if ($reviewed) {
 				$fence = GraphPreparationWindow::capture();
 				if ($fence === null) {
@@ -399,12 +417,16 @@ class PrepareParallelCaches extends Maintenance {
 				$highest, $workers, $this->cacheSignature($config, $devices),
 				$this->hasOption('new-cycle'), $reviewed, $trial
 			);
+			if ($gate !== null) {
+				$gate->publishSupervisor($lease, $run['run_id']);
+			}
 			return $this->supervise($queue, $journal, $wiki, $run, $activeWorkers,
 				$devices, $minervaDelay, (float)$loadRaw, $reserveMb,
 				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit, $fence,
 				$reviewed ? $regime : 'legacy');
 		} finally {
-			fclose($lock);
+			if (is_resource($lock)) { fclose($lock); }
+			if ($lease !== null) { ParallelBackfillFarmGate::release($lease); }
 		}
 	}
 
@@ -1076,6 +1098,9 @@ class PrepareParallelCaches extends Maintenance {
 			'DefaultSkin', 'LanguageCode', 'Server'
 		];
 		$values = [];
+		if ($config->get(ParallelBackfillFarmGate::CONFIG) !== false) {
+			$values['farmGate'] = $config->get(ParallelBackfillFarmGate::CONFIG);
+		}
 		foreach ($keys as $key) {
 			$values[$key] = $config->get($key);
 		}

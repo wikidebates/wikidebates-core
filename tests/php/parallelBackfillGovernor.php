@@ -96,17 +96,18 @@ if (!$validate('maintenance', false, 12, 2, 4) ||
 	!$validate('maintenance', true, 12, 3, 4) ||
 	$validate('maintenance', false, 12, 4, 4) ||
 	$validate('maintenance', false, 12, 3, 4.1) ||
-	!$validate('massive', true, 12, 10, 10, 12) ||
+	!$validate('massive', true, 12, 9, 9, 12) ||
+	$validate('massive', true, 12, 10, 9, 12) ||
 	!$validate('massive', true, 12, 6, 6, 12) ||
-	$validate('massive', false, 12, 10, 10, 12) ||
+	$validate('massive', false, 12, 9, 9, 12) ||
 	$validate('massive', true, 12, 11, 10, 12) ||
 	$validate('massive', true, 8, 10, 8, 12) ||
-	$validate('massive', true, 12, 10, 10, null) ||
-	$validate('massive', true, 12, 10, 10, 8) ||
+	$validate('massive', true, 12, 9, 9, null) ||
+	$validate('massive', true, 12, 9, 9, 8) ||
 	$validate('massive', true, 12, 6, 7, 12) ||
-	$validate('massive', true, 12, 10, 10, 12, 2047) ||
-	$validate('massive', true, 12, 10, 10, 12, 2048, 2501) ||
-	$validate('massive', true, 12, 10, 10, 12, 2048, 2500, 501) ||
+	$validate('massive', true, 12, 9, 9, 12, 2047) ||
+	$validate('massive', true, 12, 9, 9, 12, 2048, 2501) ||
+	$validate('massive', true, 12, 9, 9, 12, 2048, 2500, 501) ||
 	$validate('unknown', true, 12, 2, 4, 12)) {
 	throw new RuntimeException('Reviewed maintenance/massive envelope is not safely bounded');
 }

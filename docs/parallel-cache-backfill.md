@@ -367,3 +367,32 @@ la pression PHP-FPM et le choix automatique du régime par couverture restent
 des conditions préalables à l'activation permanente. Cette branche ne doit
 pas être déployée ni fusionnée avant ces validations et la résolution du
 blocage du dispatcher privé. Aucun TTL ni cache n'est supprimé.
+
+#### Budget commun FR/EN (candidat, non activé)
+
+Configurer le même répertoire privé existant (0700), hors racine web, via
+`WikidebatesCachePreparationFarmDirectory` sur les deux wikis, après preuve
+que les deux chemins désignent le même inode et que les anciens processus
+ont été collectés. La valeur par défaut `false` conserve le comportement
+antérieur, mais interdit le régime massif.
+
+Un seul superviseur parallèle peut détenir le verrou commun. Au démarrage,
+il vérifie que les gardes FR et EN sont libres avant de créer ou reprendre
+un journal. Après publication de sa session, il libère la garde de l'autre
+wiki, qui peut servir ses modifications par le coordinateur quotidien.
+Les enfants conservent leur garde locale partagée jusqu'à leur sortie ;
+les coordinateurs quotidiens prennent cette garde en exclusif. Une ancienne
+session ne peut rejoindre un nouveau superviseur. Une disparition du parent
+ne libère pas les gardes détenues par les enfants. Un démarrage concurrent
+ou une garde occupée refuse la préparation sans avancer le curseur.
+
+Sur 12 CPU logiques, la première politique réserve deux CPU aux autres
+services et un permis au coordinateur ordinaire de l'autre wiki : plafond
+local 9, dont 1 pour les modifications et 8 historiques ; plafond commun
+10, sans affectation exclusive de CPU. Le plafond de 10 décrit désormais
+le budget de la ferme, pas celui d'un seul superviseur. Les outils de rendu
+manuels hors coordinateurs ne participent pas à cette garantie et doivent
+être exclus pendant les essais. L'activation sur un seul wiki ne prouve
+pas l'exclusion inter-wikis : la vérification coordonnée du réglage est
+obligatoire avant toute mise en service. Les crons et le dispatcher privé
+restent inchangés.

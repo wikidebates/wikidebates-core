@@ -9,6 +9,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheDeferral;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
 use MediaWiki\WikiMap\WikiMap;
 
@@ -88,6 +89,7 @@ class PrepareDailyCaches extends Maintenance {
 		}
 
 		$lock = null;
+		$farmGuard = null;
 		$started = microtime(true);
 		$overloaded = static function () use ($maxLoad): bool {
 			if ($maxLoad === 0.0) { return false; }
@@ -106,6 +108,11 @@ class PrepareDailyCaches extends Maintenance {
 		];
 		try {
 			if ($execute) {
+				$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
+				$farmGuard = $gate?->tryDaily();
+				if ($farmGuard === false) {
+					$this->fatalError('Farm preparation gate busy; no daily cursor changed.');
+				}
 				$lock = $queue->tryLockWorker();
 				if (!$lock) {
 					$this->fatalError('Another preparation worker owns the wiki lock.');
@@ -319,6 +326,7 @@ class PrepareDailyCaches extends Maintenance {
 			$report['last_page_id'] = $cursor;
 		} finally {
 			if (is_resource($lock)) { fclose($lock); }
+			if (is_resource($farmGuard)) { fclose($farmGuard); }
 		}
 		$report['duration_seconds'] = round(microtime(true) - $started, 3);
 		if ($execute && !$queueOnly) {

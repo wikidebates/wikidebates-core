@@ -95,10 +95,12 @@ final class ParallelBackfillGovernor {
 			}
 			return;
 		}
-		if ($regime !== 'massive' || !$trial || $cpuCapacity === null || $cpuCapacity < 4 ||
-			$active > min(16, $cpuCapacity - 2) ||
+		// Reserve two logical CPUs for other services and one preparation
+		// permit for the other wiki's ordinary coordinator.
+		if ($regime !== 'massive' || !$trial || $cpuCapacity === null || $cpuCapacity < 5 ||
+			$active > min(16, $cpuCapacity - 3) ||
 			$load > min((float)($cpuCapacity - 2), (float)max(4, $active))) {
-			throw new \InvalidArgumentException('Massive trial requires a verified CPU budget, two CPUs of headroom and an explicit conservative load ceiling.');
+			throw new \InvalidArgumentException('Massive trial requires two CPUs of headroom, one peer-wiki permit and an explicit conservative load ceiling.');
 		}
 	}
 

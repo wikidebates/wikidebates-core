@@ -25,6 +25,7 @@ on:
       - 'maintenance/prepareDailyCaches.php'
       - 'tests/php/parallelBackfillState.php'
       - 'tests/php/parallelBackfillGovernor.php'
+      - 'tests/php/parallelBackfillFarmGate.php'
       - 'tests/php/parallelBackfillRetryPolicy.php'
       - 'tests/php/parallelBackfillIdentityChange.php'
       - 'tests/php/parallelBackfillWorkerExit.php'
@@ -51,6 +52,8 @@ jobs:
         run: |
           php -l src/Reading/ParallelBackfillState.php
           php -l src/Reading/ParallelBackfillGovernor.php
+          php -l src/Reading/ParallelBackfillFarmGate.php
+          php -l tests/php/parallelBackfillFarmGate.php
           php -l src/Reading/ParallelBackfillRetryPolicy.php
           php -l tests/php/parallelBackfillRetryPolicy.php
           php -l tests/php/parallelBackfillIdentityChange.php
@@ -84,6 +87,7 @@ jobs:
         run: |
           php tests/php/parallelBackfillState.php
           php tests/php/parallelBackfillGovernor.php
+          php tests/php/parallelBackfillFarmGate.php
           php tests/php/parallelBackfillRetryPolicy.php
           php tests/php/parallelBackfillIdentityChange.php
           php tests/php/parallelBackfillWorkerExit.php
