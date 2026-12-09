@@ -126,6 +126,7 @@ def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic,
 	"""
 	deadline = clock() + seconds
 	batches = 0
+	observed = False
 	while deadline - clock() >= 3:
 		# Short shared-lock windows leave exclusive deploys a chance to enter.
 		budget = min(12, deadline - clock())
@@ -141,8 +142,9 @@ def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic,
 			continue
 		if status != "idle":
 			return status, batches
+		observed = True
 		sleep(min(0.25, max(0, deadline - clock())))
-	return "idle", batches
+	return ("idle" if observed else "maintenance-busy"), batches
 
 
 def main():
