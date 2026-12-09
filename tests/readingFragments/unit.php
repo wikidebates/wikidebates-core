@@ -186,6 +186,34 @@ try {
 	file_put_contents($directPath, gzencode(json_encode($directEntry, JSON_THROW_ON_ERROR)));
 	check($unlimited->readExisting('ReviewedApi', 'common', $identity) === null, 'Expired reviewed API cannot replay');
 	check($unlimited->prune(true) === 1 && !is_file($directPath) && is_file($oldPath), 'Cleanup preserves legacy unlimited fragments');
+	// Future reviewed proof versions must also obey parser expiry. Exercise
+	// both reader paths, publication, pruning and finite TTL's lower bound.
+	foreach ([0, 3600, 60] as $ttl) {
+		foreach ([2, 3, 4] as $version) {
+			$wiki = 'reviewed-api-' . $ttl . '-' . $version;
+			$reviewed = new Store($dir, $wiki, $ttl, 4096);
+			$shot = $reviewed->read('A', 'common', $identity);
+			$expiry = time() + 300;
+			check($reviewed->publish('A', 'common', $identity, $shot['generation'],
+				'API', ['_graph_cache' => ['version' => $version]], $expiry),
+				'Reviewed proof can publish with configured TTL');
+			$entry = $reviewed->readExisting('A', 'common', $identity);
+			$expected = $ttl === 0 ? $expiry : min($expiry, $entry['created'] + $ttl);
+			check($entry['expires'] === $expected, 'Reviewed API preserves the earlier source/TTL deadline');
+			$path = glob($dir . '/' . hash('sha256', $wiki) . '/*/*/*.cache')[0];
+			clearstatcache(true, $path);
+			check(filemtime($path) === $expected, 'Pruning hint preserves the same reviewed deadline');
+			$entry['expires'] = time() - 1;
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() - 1);
+			check($reviewed->readExisting('A', 'common', $identity) === null,
+				'Expired reviewed proof misses the existing-only cookie reader');
+			check($reviewed->read('A', 'common', $identity)['entry'] === null,
+				'Expired reviewed proof also misses the ordinary reader');
+			check($reviewed->prune(true) === 1 && !is_file($path),
+				'Reviewed pruning removes expired proof independent of configured TTL');
+		}
+	}
 	$limitedDerived = new Store($dir, 'limited-derived', 3600, 4096);
 	$shot = $limitedDerived->read('A', 'common', $identity);
 	check($limitedDerived->publish('A', 'common', $identity, $shot['generation'],
