@@ -51,6 +51,15 @@ try {
 	$fr = new ParallelBackfillFarmGate($root, 'frwikidebates');
 	$en = new ParallelBackfillFarmGate($root, 'enwikidebates');
 	$session = str_repeat('a', 32);
+	$check($fr->identity() === $en->identity(), 'Both wikis must observe the same workspace identity');
+	$otherRoot = $root . '/different';
+	mkdir($otherRoot, 0700);
+	try {
+		$other = new ParallelBackfillFarmGate($otherRoot, 'enwikidebates');
+		$check($fr->identity() !== $other->identity(), 'Separate workspaces must not be mistaken for a shared gate');
+	} finally {
+		rmdir($otherRoot);
+	}
 	$check(ParallelBackfillFarmGate::fromConfig(false, 'fixture') === null,
 		'Disabled gate must preserve existing fixture behavior');
 	$check($fr->tryWorker($session) === false, 'Stale or absent owner is not a live supervisor');

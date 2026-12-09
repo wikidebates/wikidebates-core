@@ -54,6 +54,26 @@ case "$2" in
 			*" --wiki=en "*) wiki=en ;;
 			*) echo 'Unexpected wiki' >&2; exit 2 ;;
 		esac
+		# Exercise the new cross-wiki admission without changing the existing
+		# legacy fixtures, which deliberately have no common gate identity.
+		if [ -n "${WD_CACHE_WINDOW_TEST_RECONSTRUCTION:-}" ]; then
+			gate=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+			case "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION:$wiki" in
+				mismatch:en) gate=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
+				disabled:fr) gate= ;;
+			esac
+			if [ "$wiki" = en ] || [ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = own ]; then
+				rebuild_state=paused
+				case "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" in
+					running) rebuild_state=running ;;
+					failed) rebuild_state=failed ;;
+				esac
+				printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","farm_gate_identity":"%s","checkpoint":{"state":"%s","start_after":0,"reconstruction_cursor_before":37}}\n' "$wiki" "$gate" "$rebuild_state"
+			else
+				printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","farm_gate_identity":"%s","checkpoint":{"state":"complete"}}\n' "$wiki" "$gate"
+			fi
+			exit 0
+		fi
 		state=complete
 		if [ "$wiki" = en ] && [ "${WD_CACHE_WINDOW_TEST_EN:-}" = incomplete ]; then
 			state=running
@@ -218,7 +238,20 @@ grep -q 'reason=cycle-complete' "$temp/trial-ended.log"
 test "$(cat "$temp/count")" -eq 3
 unset WD_CACHE_WINDOW_TEST_EN
 
-echo '{"result":"PASS","check":"bounded scan, initial gate, collected trial gate, resource stop, malformed reports, fail-safe lock"}'
+for mode in paused running; do
+	echo 0 > "$temp/count"
+	WD_CACHE_WINDOW_TEST_RECONSTRUCTION="$mode" sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/rebuild-$mode.log"
+	test "$(cat "$temp/count")" -eq 3
+	grep -q 'reason=cycle-complete' "$temp/rebuild-$mode.log"
+done
+for mode in mismatch disabled failed own; do
+	echo 0 > "$temp/count"
+	WD_CACHE_WINDOW_TEST_RECONSTRUCTION="$mode" sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/rebuild-$mode.log"
+	test "$(cat "$temp/count")" -eq 0
+	grep -Eq 'reason=(peer-farm-gate-mismatch|initial-backfill-incomplete)' "$temp/rebuild-$mode.log"
+done
+
+echo '{"result":"PASS","check":"bounded scan, initial gate, collected trial gate, peer reconstruction gate, resource stop, malformed reports, fail-safe lock"}'
 
 # Test the opt-in deployment wrapper in a disposable Farm layout. The
 # simulated helper records only command classes, and never invokes SSH.

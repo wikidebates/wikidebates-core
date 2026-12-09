@@ -103,7 +103,12 @@ deployment_busy() {
 		[ "$2" = "Farm deployment/maintenance lock busy; no command executed." ]
 }
 
-# Do not let a finished FR sweep race an unfinished EN initial backfill.
+# Legacy initial fills and failures retain the cross-wiki blocking rule.
+# Only a new explicit durable reconstruction may coexist with the other
+# wiki's ordinary coordinator, and only with a common gate on both sides.
+own_gate=none
+peer_gate=none
+peer_reconstruction=0
 for required_wiki in fr en; do
 	if status=$(maintenance_php maintenance/run.php Wikidebates:prepareParallelCaches \
 		"--wiki=$required_wiki" --status 2>&1); then
@@ -117,7 +122,7 @@ for required_wiki in fr en; do
 		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=status-command-failed exit_code=$code checked_wiki=$required_wiki" >&2
 		exit 1
 	fi
-	if printf '%s\n' "$status" | "$php_binary" -r '
+	if gate_summary=$(printf '%s\n' "$status" | "$php_binary" -r '
 		$raw = trim(stream_get_contents(STDIN));
 		$data = json_decode($raw, true);
 		if (!is_array($data) ||
@@ -130,9 +135,25 @@ for required_wiki in fr en; do
 		$checkpoint = $data["checkpoint"];
 		$terminal = in_array($checkpoint["state"] ?? null, ["complete", "retired"], true) ||
 			(($checkpoint["state"] ?? null) === "trial-ended" && ($checkpoint["trial"] ?? null) === true);
-		exit($terminal ? 0 : 1);
-	' "$required_wiki""wikidebates"; then
-		:
+		$gate = $data["farm_gate_identity"] ?? null;
+		$gate = is_string($gate) && preg_match("/\A[a-f0-9]{64}\z/D", $gate) ? $gate : "none";
+		$peer = $argv[1] !== $argv[2] &&
+			in_array($checkpoint["state"] ?? null, ["running", "paused"], true) &&
+			($checkpoint["trial"] ?? false) === false &&
+			($checkpoint["start_after"] ?? null) === 0 &&
+			is_int($checkpoint["reconstruction_cursor_before"] ?? null) &&
+			$checkpoint["reconstruction_cursor_before"] >= 0 &&
+			$gate !== "none";
+		if (!$terminal && !$peer) { exit(1); }
+		echo ($terminal ? "terminal" : "peer-reconstruction") . " " . $gate;
+	' "$required_wiki""wikidebates" "$wiki""wikidebates"); then
+		set -- $gate_summary
+		if [ "$required_wiki" = "$wiki" ]; then
+			own_gate=$2
+		else
+			peer_gate=$2
+			if [ "$1" = peer-reconstruction ]; then peer_reconstruction=1; fi
+		fi
 	else
 		code=$?
 		if [ "$code" -eq 1 ]; then
@@ -143,6 +164,11 @@ for required_wiki in fr en; do
 		exit 1
 	fi
 done
+if [ "$peer_reconstruction" -eq 1 ] &&
+	{ [ "$own_gate" = none ] || [ "$own_gate" != "$peer_gate" ]; }; then
+	echo "CACHE_WINDOW_SKIP wiki=$wiki reason=peer-farm-gate-mismatch"
+	exit 0
+fi
 
 started=$(date +%s)
 deadline=$((started + window_seconds))

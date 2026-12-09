@@ -581,3 +581,19 @@ directe et des cycles ultérieurs.
 Ce pilote ne doit pas être activé tant que le dispatcher et les validations
 coordonnées ne sont pas compatibles. Le régime massif à plus de trois
 permis reste réservé aux essais, en attendant les benchmarks de production.
+
+
+#### Coexistence des deux wikis
+
+Le statut exporte `farm_gate_identity` (empreinte de l'identité
+du répertoire commun, sans chemin privé). Avant une reconstruction ou un
+essai massif, le superviseur exige que le statut de l'autre wiki confirme
+la même identité. Une configuration locale seule ne suffit pas.
+
+Le balayage ordinaire de l'autre wiki peut continuer pendant une
+reconstruction explicite à l'état running ou paused, uniquement lorsque
+son propre checkpoint est terminal et que les deux identités correspondent.
+Les anciens remplissages, échecs et configurations inconnues conservent
+le blocage historique. La file directe conserve ses verrous existants.
+Ce changement ne modifie pas le dispatcher privé et ne suffit pas à autoriser
+le déploiement.

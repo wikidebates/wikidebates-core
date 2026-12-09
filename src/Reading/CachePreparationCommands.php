@@ -92,6 +92,24 @@ final class CachePreparationCommands {
 		return CachePreparationResults::interpret($phase, $pageId, 0, $result['stdout']);
 	}
 
+	/** Fixed peer status probe; only accept the common gate identity. */
+	public function farmGateIdentity(): ?string {
+		$result = $this->execute([PHP_BINARY, $this->entrypoint,
+			'Wikidebates:prepareParallelCaches', '--wiki=' . $this->wiki, '--status']);
+		if (!$result['ok']) { return null; }
+		$row = json_decode($result['stdout'], true);
+		$wiki = match ($this->wiki) {
+			'fr' => 'frwikidebates', 'en' => 'enwikidebates', default => $this->wiki
+		};
+		if (!is_array($row) || ($row['type'] ?? null) !== 'wikidebates-parallel-backfill' ||
+			($row['wiki'] ?? null) !== $wiki || ($row['mode'] ?? null) !== 'status' ||
+			!is_string($row['farm_gate_identity'] ?? null) ||
+			!preg_match('/\A[a-f0-9]{64}\z/D', $row['farm_gate_identity'])) {
+			return null;
+		}
+		return $row['farm_gate_identity'];
+	}
+
 	/** Fixed read-only queue summary, not an arbitrary command interface. */
 	public function queueSummary(): ?int {
 		$result = $this->execute([PHP_BINARY, $this->entrypoint,

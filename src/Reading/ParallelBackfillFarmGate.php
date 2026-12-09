@@ -38,6 +38,17 @@ final class ParallelBackfillFarmGate {
 		$this->directory = $real;
 	}
 
+	/** Read-only identity of the common private workspace, never its path. */
+	public function identity(): string {
+		clearstatcache(true, $this->directory);
+		$info = @lstat($this->directory);
+		if (!$info || ($info['mode'] & 0170777) !== 0040700 ||
+			realpath($this->directory) !== $this->directory || !is_writable($this->directory)) {
+			throw new \RuntimeException('Farm preparation workspace changed.');
+		}
+		return hash('sha256', $info['dev'] . ':' . $info['ino']);
+	}
+
 	/** @return resource */
 	private function open(string $name, bool $inheritGuard = false) {
 		$path = $this->directory . '/cache-farm-' . $name . '.lock';

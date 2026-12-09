@@ -266,8 +266,15 @@ class PrepareParallelCaches extends Maintenance {
 					(new ParallelBackfillState($snapshot['lanes']))->contiguousAfter();
 				unset($snapshot['run_id']);
 			}
+			$gateIdentity = null;
+			try {
+				$gateIdentity = ParallelBackfillFarmGate::fromConfig(
+					$config->get(ParallelBackfillFarmGate::CONFIG), $wiki)?->identity();
+			} catch (\Throwable $error) {
+				// An invalid or disabled configuration cannot authorize peer work.
+			}
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
-				'mode' => 'status', 'checkpoint' => $snapshot]);
+				'mode' => 'status', 'checkpoint' => $snapshot, 'farm_gate_identity' => $gateIdentity]);
 			return true;
 		}
 		if ($this->hasOption('stop')) {
@@ -401,6 +408,16 @@ class PrepareParallelCaches extends Maintenance {
 			($healthParts['port'] ?? null) !== ($parts['port'] ?? null) ||
 			isset($healthParts['user']) || isset($healthParts['pass'])) {
 			$this->fatalError('Health URL escaped the configured public wiki origin.');
+		}
+		if ($regime === 'massive' || $reconstruction) {
+			// A locally configured gate is not proof the peer uses the same
+			// lock inodes. Check the actual peer configuration before taking
+			// ownership or changing the historical checkpoint.
+			$peer = $wiki === 'frwikidebates' ? 'en' : 'fr';
+			$peerGate = (new CachePreparationCommands(MW_INSTALL_PATH, $peer, 250, 30))->farmGateIdentity();
+			if ($peerGate === null || !hash_equals($gate->identity(), $peerGate)) {
+				$this->fatalError('Both wikis must report the same private farm preparation workspace.');
+			}
 		}
 		$lease = $gate?->trySupervisor();
 		if ($gate !== null && $lease === null) {
