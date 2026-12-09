@@ -386,6 +386,64 @@ final class WDGraphHttpLab {
 				$trial['trial'] === true && $trial['trial_end_reason'] === 'range-exhausted' &&
 				$trial['last_failure'] === null && $queue->dailyCursor() === $id - 1,
 				'Actual collected trial preserves ordinary cursor: ' . substr($trialLog, -3000));
+			// Validate real stdout collection, not just the pure telemetry fixture.
+			$assertMeasurements = static function (string $log, array $checkpoint): void {
+				$reports = [];
+				foreach (explode("\n", $log) as $line) {
+					if (!str_starts_with($line, '{"type":"wikidebates-parallel-backfill",')) { continue; }
+					$row = json_decode($line, true);
+					if (is_array($row) && ($row['mode'] ?? null) === 'execute') { $reports[] = $row; }
+				}
+				check(count($reports) === 1, 'Expected exactly one collected supervisor report');
+				$m = $reports[0]['page_measurements'] ?? null;
+				check(is_array($m) && $m['status'] === 'reconciled' &&
+					$m['scope'] === 'supervisor-session', 'Real per-page observations reconcile: ' .
+					substr($log, -3000));
+				foreach (['completed', 'skipped', 'deferred', 'queue_acknowledged'] as $key) {
+					same($checkpoint['metrics'][$key], $m['operations'][$key], 'Real observation counter ' . $key);
+				}
+				$historical = $checkpoint['metrics']['completed'] + $checkpoint['metrics']['skipped'] +
+					$checkpoint['metrics']['deferred'];
+				check($historical > 0 && $m['unique_historical_pages'] === $historical &&
+					$m['unique_prepared_pages'] > 0 &&
+					$m['unique_processed_pages'] === $historical + $m['unique_direct_queue_pages'] -
+						$m['unique_both_sources'],
+					'Actual historical and direct-edit pages are measured separately and deduplicated');
+			};
+			$assertMeasurements($trialLog, $trial);
+
+			// Keep the ordinary cursor nonzero while exercising the full ID
+			// range. Stop after real progress rather than require an entire
+			// extra rendering campaign from every CI run.
+			same($newEpoch, $renew(), 'Renew clean generation before full-range trial');
+			$children['full-trial'] = $spawn('full-trial',
+				[...$options, '--trial', '--full-sweep', '--new-cycle']);
+			$deadline = hrtime(true) + 60000000000;
+			do {
+				$progress = $journal->snapshot();
+				if ($progress['run_id'] !== $trial['run_id'] && $progress['state'] === 'running' &&
+					$progress['lanes'][0]['after'] > 0 && $progress['metrics']['completed'] > 0) {
+					$journal->stop();
+					break;
+				}
+				if (!proc_get_status($children['full-trial'][0])['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			// A terminal stop is idempotent and cannot rewind the cursor.
+			$progress = $journal->snapshot();
+			if ($progress['run_id'] !== $trial['run_id'] && $progress['state'] === 'running') {
+				$journal->stop();
+			}
+			[$fullExit, $fullLog] = $collect($children['full-trial'], 100);
+			$full = $journal->snapshot();
+			check($fullExit === 0 && $full['state'] === 'trial-ended' &&
+				$full['run_id'] !== $trial['run_id'] && $full['trial'] === true &&
+				$full['start_after'] === 0 && $full['trial_cursor_before'] === $id - 1 &&
+				$full['lanes'][0]['after'] > 0 && $full['metrics']['completed'] > 0 &&
+				in_array($full['trial_end_reason'], ['range-exhausted', 'stop-requested'], true) &&
+				$full['last_failure'] === null && $queue->dailyCursor() === $id - 1,
+				'Actual full-range trial starts at zero and preserves ordinary cursor: ' . substr($fullLog, -3000));
+			$assertMeasurements($fullLog, $full);
 			$children['ordinary-after-trial'] = $spawn('ordinary-after-trial', [
 				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
 				'--max-seconds=600', '--minerva-delay-ms=250', '--json'
@@ -399,7 +457,8 @@ final class WDGraphHttpLab {
 				'paused_without_frontier' => true, 'dirty_restart_refused' => true,
 				'new_generation_resume' => true, 'canonical_http_hits' => 3,
 				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
-				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true
+				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
+				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);

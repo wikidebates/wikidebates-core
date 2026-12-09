@@ -488,3 +488,10 @@ comme zéro page. Les comptes distincts sont limités à la session observée,
 non cumulables entre reprises sans déduplication et ne démontrent ni la
 couverture ni l'admissibilité persistante des caches. Les compteurs de
 créations et de réutilisations par phase restent distincts.
+
+Le laboratoire HTTP MariaDB FR/EN conserve l'essai collecté ordinaire et
+ajoute un essai depuis zéro avec arrêt après progression, puis contrôle
+la reprise réelle du curseur ordinaire. Les témoins
+`full_sweep_preserved_cursor` et `distinct_page_measurements` doivent
+être présents dans les validations publiques et privées du candidat exact.
+Ces tests ne requièrent pas une reconstruction complète de la production.
