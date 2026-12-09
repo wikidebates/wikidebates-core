@@ -246,6 +246,65 @@ class WakeupTest(unittest.TestCase):
 			self.assertEqual(result, ("service-budget", 4, 4))
 			self.assertEqual(saved, [])
 
+	def test_editorial_hints_ignore_cache_preparation_churn(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			web = root / "web"
+			stamps = lambda: tuple(M["mutation_stamp"](path, web)[1] for path in directories)
+			previous = stamps()
+			self.assertEqual(previous, ((0, 0, 0, 0), (0, 0, 0, 0)))
+			clock = Clock()
+			saved = []
+			calls = []
+			churn = 0
+
+			def edit(seconds):
+				nonlocal churn
+				clock.sleep(seconds)
+				# Over twelve separate cache acknowledgements / cursor writes
+				# would consume the ordinary directory-metadata probe budget.
+				churn += 1
+				(directories[1] / "daily-cursor.json").write_text(str(churn))
+				(directories[1] / f"{churn}.json").touch()
+				(directories[1] / f"{churn}.json").unlink()
+				if clock.now == 6:
+					hint = directories[0] / "locks" / "graph-mutation-hint"
+					hint.touch(mode=0o600)
+
+			statuses = iter(("dirty", "idle"))
+
+			def probe(*args, **kwargs):
+				calls.append(clock.now)
+				self.assertGreaterEqual(clock.now, 6, "Cache churn may not start SQL probes")
+				return next(statuses)
+
+			result = M["serve_queue_hints"](12, 250, directories, web, probe,
+				lambda: "runner-returned-zero", previous, saved.append, lambda: "ready",
+				clock.clock, edit, mutation_only=True)
+			self.assertEqual(result, ("service-clean", 2, 1))
+			self.assertEqual(len(calls), 2)
+			self.assertGreater(churn, 12)
+			self.assertEqual(saved, [stamps()])
+
+			# The marker is metadata only; reject public, nonempty or
+			# symlinked hints rather than reading or trusting their bytes.
+			hint = directories[0] / "locks" / "graph-mutation-hint"
+			hint.chmod(0o644)
+			with self.assertRaises(ValueError):
+				M["mutation_stamp"](directories[0], web)
+			hint.chmod(0o600)
+			hint.write_text("invalid")
+			with self.assertRaises(ValueError):
+				M["mutation_stamp"](directories[0], web)
+			hint.unlink()
+			hint.symlink_to(root / "absent")
+			with self.assertRaises(ValueError):
+				M["mutation_stamp"](directories[0], web)
+
 	def test_private_service_cursor_and_liveness(self):
 		import os
 		with tempfile.TemporaryDirectory() as directory:
