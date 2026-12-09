@@ -22,6 +22,11 @@ max_load=${WD_CACHE_WINDOW_MAX_LOAD:-6}
 minerva_delay_ms=${WD_CACHE_WINDOW_MINERVA_DELAY_MS:-1500}
 page_delay_ms=${WD_CACHE_WINDOW_PAGE_DELAY_MS:-1000}
 queue_limit=${WD_CACHE_WINDOW_QUEUE_LIMIT:-30}
+deployment_lock=${WD_CACHE_WINDOW_DEPLOYMENT_LOCK:-0}
+case "$deployment_lock" in
+	0|1) ;;
+	*) echo "Invalid deployment lock option" >&2; exit 2 ;;
+esac
 
 # Keep the production cron's conservative load/pacing bounds by default.
 # Overrides must remain inside the MediaWiki command's accepted ranges.
@@ -68,13 +73,42 @@ fi
 root=$(CDPATH= cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$root"
 
+# The scheduled historical window must not hold the deployment lock
+# for its entire lifetime. Opt in to one shared lock per maintenance
+# subprocess; release it before the next batch or JSON inspection.
+if [ "$deployment_lock" = 1 ]; then
+	deployment_helper="$root/maintenance/withFarmDeploymentLock.py"
+	if [ ! -f "$deployment_helper" ] || [ -L "$deployment_helper" ] ||
+		[ ! -x /usr/bin/python3 ] ||
+		[ -n "${WD_FARM_DEPLOY_LOCK_FD:-}" ] ||
+		[ -n "${WD_FARM_DEPLOY_LOCK_MODE:-}" ]; then
+		echo "Shared deployment lock unavailable or already inherited" >&2
+		exit 2
+	fi
+fi
+maintenance_php() {
+	if [ "$deployment_lock" = 1 ]; then
+		/usr/bin/python3 -B "$deployment_helper" --shared --wait 0 -- "$php_binary" "$@"
+	else
+		"$php_binary" "$@"
+	fi
+}
+deployment_busy() {
+	[ "$deployment_lock" = 1 ] && [ "$1" -eq 75 ] &&
+		[ "$2" = "Farm deployment/maintenance lock busy; no command executed." ]
+}
+
 # Do not let a finished FR sweep race an unfinished EN initial backfill.
 for required_wiki in fr en; do
-	if status=$("$php_binary" maintenance/run.php Wikidebates:prepareParallelCaches \
+	if status=$(maintenance_php maintenance/run.php Wikidebates:prepareParallelCaches \
 		"--wiki=$required_wiki" --status 2>&1); then
 		:
 	else
 		code=$?
+		if deployment_busy "$code" "$status"; then
+			echo "CACHE_WINDOW_SKIP wiki=$wiki reason=deployment-lock-busy"
+			exit 0
+		fi
 		echo "CACHE_WINDOW_ERROR wiki=$wiki reason=status-command-failed exit_code=$code checked_wiki=$required_wiki" >&2
 		exit 1
 	fi
@@ -113,7 +147,7 @@ while :; do
 		exit 0
 	fi
 	command_status=0
-	if output=$("$php_binary" maintenance/run.php Wikidebates:prepareDailyCaches \
+	if output=$(maintenance_php maintenance/run.php Wikidebates:prepareDailyCaches \
 		"--wiki=$wiki" --execute --limit=100 "--queue-limit=$queue_limit" \
 		--batch-size=50 --max-seconds=900 "--max-load=$max_load" \
 		--minerva-devices=android,iphone "--minerva-delay-ms=$minerva_delay_ms" \
@@ -121,6 +155,10 @@ while :; do
 		:
 	else
 		command_status=$?
+	fi
+	if deployment_busy "$command_status" "$output"; then
+		echo "CACHE_WINDOW_END wiki=$wiki reason=deployment-lock-busy"
+		exit 0
 	fi
 	# Inspect the structured report even on failure. Never print captured
 	# stdout/stderr, arbitrary status names, titles, IDs or response bodies.

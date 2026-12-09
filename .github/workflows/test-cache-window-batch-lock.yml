@@ -1,0 +1,39 @@
+{
+	"name": "TEST ONLY - cache window per-batch shared deployment lock",
+	"on": {
+		"push": {
+			"branches": [
+				"test/cache-window-batch-deployment-lock-20261209"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"test": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"persist-credentials": false,
+						"submodules": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Test bounded cache window and lock contention",
+					"run": "sh -n maintenance/scanCacheWindow.sh\nsh -n tests/readingFragments/scanWindowScript.sh\nsh tests/readingFragments/scanWindowScript.sh"
+				}
+			]
+		}
+	}
+}
