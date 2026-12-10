@@ -711,3 +711,10 @@ pas le curseur. L'option JSON du superviseur planifié ne publie que le
 rapport final ; les journaux d'incidents durables restent actifs.
 Les traces arbitraires des enfants ne sont pas diffusées dans le cron.
 Le pilote ne permet pas encore le régime massif de production.
+
+
+La contention normale sur le verrou commun ou le worker local renvoie
+un rapport JSON de report sans erreur et sans mutation du checkpoint.
+La campagne HTTP vérifie ce comportement avec un véritable verrou du
+wiki pair, et le test shell utilise aussi le helper Farm réel sur un
+répertoire temporaire pour le chemin de reprise planifiée.

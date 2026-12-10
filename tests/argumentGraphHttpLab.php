@@ -624,7 +624,7 @@ final class WDGraphHttpLab {
 				// corpus. Test actual admission refusals rather than inventing
 				// a positive coverage sample or weakening the CPU gate.
 				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
-				$scheduled = [...$rebuild, '--scheduled-reconstruction'];
+				$scheduled = [...$rebuild, '--scheduled-reconstruction', '--json'];
 				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
 				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);
 				[$exit, $log] = $collect($children['schedule-unlocked'], 15);
@@ -654,6 +654,26 @@ final class WDGraphHttpLab {
 				foreach ([0, 1] as $lane) { $peerJournal->exhausted($fixturePeer['run_id'], $lane); }
 				$peerJournal->markComplete($fixturePeer['run_id']);
 				$peerDone = $peerJournal->snapshot();
+				// Real lock contention is a clean deferral, not an invitation
+				// to fall back to history or an error that retries immediately.
+				$peerGate = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate(
+					dirname($this->state) . '/farm-gate', $peer . 'wikidebates');
+				$busyGuard = $peerGate->tryDaily();
+				check(is_resource($busyGuard), 'Actual peer coordinator guard acquired');
+				try {
+					$children['schedule-farm-busy'] = $spawn('schedule-farm-busy', $scheduled, null, true);
+					[$exit, $log] = $collect($children['schedule-farm-busy'], 60);
+					$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+					check($exit === 0 && ($report['scheduled_reconstruction'] ?? null) === true &&
+						($report['state'] ?? null) === 'schedule-deferred' &&
+						($report['schedule'] ?? null) === ['action' => 'wait', 'reason' => 'farm-gate-busy'],
+						'Actual scheduled supervisor defers on real peer guard: ' . substr($log, -3000));
+					same($rebuildDone, $journal->snapshot(), 'Contention leaves primary checkpoint intact');
+					same($ordinaryCursor, $queue->dailyCursor(), 'Contention leaves primary cursor intact');
+					same($peerDone, $peerJournal->snapshot(), 'Contention leaves peer checkpoint intact');
+				} finally {
+					fclose($busyGuard);
+				}
 				$children['schedule-no-evidence'] = $spawn('schedule-no-evidence', $scheduled, null, true);
 				[$exit, $log] = $collect($children['schedule-no-evidence'], 60);
 				$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);

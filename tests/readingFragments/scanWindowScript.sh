@@ -417,7 +417,7 @@ for mode in disabled mismatch; do
 done
 echo 0 > "$temp/count"
 : > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
-WD_CACHE_WINDOW_TEST_RECONSTRUCTION=terminal WD_CACHE_WINDOW_SECONDS=900 \
+WD_CACHE_WINDOW_TEST_RECONSTRUCTION=terminal WD_CACHE_WINDOW_SECONDS=1100 \
 	sh "$scan" fr > "$temp/scheduled-short.log"
 if grep -q '^scheduled$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
 # A paused scheduled cycle is resumable without a fresh cold-wiki sample,
@@ -432,7 +432,7 @@ for mode in paused maintenance wait; do
 	if grep -Eq '^(regime|batch)$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
 done
 : > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
-WD_CACHE_WINDOW_SECONDS=900 sh "$scan" fr > "$temp/resume-short.log"
+WD_CACHE_WINDOW_SECONDS=1100 sh "$scan" fr > "$temp/resume-short.log"
 grep -q 'reason=scheduled-resume-deferred' "$temp/resume-short.log"
 if grep -Eq '^(scheduled|batch)$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
 for mode in manual-stop both; do
@@ -495,11 +495,20 @@ PY
 	sh "$scan" fr > "$temp/real-lock-success.log"
 	grep -q 'CACHE_WINDOW_END wiki=fr reason=cycle-complete' "$temp/real-lock-success.log"
 	test "$(cat "$temp/count")" -eq 3
+	# Exercise the scheduling path through the same actual shared helper.
+	# Every PHP child, including the scheduled supervisor, must inherit it.
+	echo 0 > "$temp/count"
+	WD_CACHE_WINDOW_SCHEDULED_RECONSTRUCTION=1 WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1 \
+		WD_CACHE_WINDOW_TEST_RECONSTRUCTION=scheduled-own WD_CACHE_WINDOW_TEST_SCHEDULE=paused \
+		sh "$scan" fr > "$temp/real-lock-scheduled.log"
+	grep -q 'reason=scheduled-paused' "$temp/real-lock-scheduled.log"
+	test "$(cat "$temp/count")" -eq 0
+	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" true
 	# Hold an independent real exclusive flock across the whole attempt.
 	# No MediaWiki status command may run, and the cursor is untouched.
 	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" sh "$scan" fr > "$temp/real-lock-busy.log"
 	grep -q 'CACHE_WINDOW_SKIP wiki=fr reason=deployment-lock-busy' "$temp/real-lock-busy.log"
-	test "$(cat "$temp/count")" -eq 3
+	test "$(cat "$temp/count")" -eq 0
 	flock -n "$WD_CACHE_WINDOW_TEST_REAL_LOCK" true
 	test "$(stat -c '%a' "$WD_CACHE_WINDOW_TEST_REAL_LOCK")" = 600
 	unset WD_CACHE_WINDOW_TEST_REAL_LOCK
