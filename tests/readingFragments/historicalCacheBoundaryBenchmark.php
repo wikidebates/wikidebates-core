@@ -8,18 +8,24 @@ use MediaWiki\Title\Title;
 /**
  * Test-only A/B study of one historical cache-preparation boundary.
  * Reuse the exact current visibility guard, not a second implementation.
- * Do not change the live coordinator or use this as a permission shortcut.
+ * Compare the original separate reads with the proposed combined reader.
  */
 return static function (string $pageName): array {
 	$root = getenv('WD_MINERVA_STUDY_ROOT');
-	if (!$root || !is_file($root . '/.wikidebates-minerva-lab') ||
-		!is_file($root . '/state/minerva_file_cache_test.sqlite')) {
-		throw new RuntimeException('Disposable cache lab required');
-	}
 	$services = MediaWikiServices::getInstance();
 	$db = $services->getConnectionProvider()->getPrimaryDatabase();
-	if ($db->getType() !== 'sqlite') {
-		throw new RuntimeException('Expected disposable SQLite database');
+	$config = $services->getMainConfig();
+	$sqlite = $root && is_file($root . '/.wikidebates-minerva-lab') &&
+		is_file($root . '/state/minerva_file_cache_test.sqlite') && $db->getType() === 'sqlite';
+	$socket = getenv('WD_TEST_MARIADB_SOCKET');
+	$maria = defined('WD_TEST_HISTORICAL_CACHE_BOUNDARY') && WD_TEST_HISTORICAL_CACHE_BOUNDARY === true &&
+		getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' && $socket &&
+		str_starts_with(basename(dirname($socket)), 'wikidebates-lab-') &&
+		filetype($socket) === 'socket' && $db->getType() === 'mysql' &&
+		$config->get('DBserver') === 'localhost:' . $socket &&
+		preg_match('/\Awd_isolated_[a-f0-9]{16}\z/D', $config->get('DBname')) === 1;
+	if (!$sqlite && !$maria) {
+		throw new RuntimeException('Disposable cache lab required');
 	}
 	$title = Title::newFromText($pageName);
 	$identity = $title ? AnonymousCacheSafety::forTitle($title) : null;
@@ -38,19 +44,8 @@ return static function (string $pageName): array {
 		return $current && (int)$current->page_latest === $revision &&
 			AnonymousCacheSafety::fingerprint($page) === $expected;
 	};
-	// A laboratory-only prototype: the joined visibility SELECT already
-	// includes page_latest. Bind the expected revision in that same SELECT.
-	// Use the original private guard helpers verbatim, not a mock or copy.
-	$combined = Closure::bind(
-		static function (int $page, int $revision, string $expected) use ($db, $services): bool {
-			$row = self::selectCurrentPage($db, ['page_id' => $page, 'page_latest' => $revision]);
-			return self::isPublic($row, $services) && self::pageFingerprint($row) === $expected;
-		},
-		null, AnonymousCacheSafety::class
-	);
-	if (!$combined) {
-		throw new RuntimeException('Could not bind disposable prototype');
-	}
+	// Exercise the exact proposed historical production guard.
+	$combined = AnonymousCacheSafety::matchesFingerprint(...);
 	$checks = 0;
 	$compare = static function (int $page, int $revision, string $expected, bool $allowed)
 		use ($separate, $combined, &$checks): void {

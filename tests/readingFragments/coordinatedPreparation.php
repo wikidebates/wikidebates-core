@@ -238,6 +238,41 @@ try {
 	$check($scanRate['state'] === 'retry' && $scanCalls === ['vector', 'minerva'],
 		'Rate limiting stops a historic sweep before fragment preparation');
 
+	// The production historical callers now supply a single fresh
+	// combined reader. Assert every boundary (including final) and
+	// that neither legacy read is silently repeated between them.
+	foreach (range(0, 7) as $failBoundary) {
+		$guardReads = 0;
+		$baselineReads = 0;
+		$phases = [];
+		$joined = $coordinator->processUnqueued(99, 100,
+			static function (): never { throw new RuntimeException('Unexpected separate revision read'); },
+			static function (string $phase) use (&$phases): array {
+				$phases[] = $phase;
+				return ['ok' => true, 'status' => 'REUSED'];
+			},
+			static function (int $id) use (&$baselineReads): ?string {
+				$baselineReads++;
+				return $id === 99 ? 'public-identity' : null;
+			},
+			static function (int $id, int $rev, string $token) use (&$guardReads, $failBoundary): bool {
+				$guardReads++;
+				return $id === 99 && $rev === 100 && $token === 'public-identity' &&
+					$guardReads !== $failBoundary;
+			});
+		$expectedPhases = $failBoundary === 0 ? 3 : intdiv($failBoundary, 2);
+		$check($baselineReads === 1 && $guardReads === ($failBoundary ?: 7) &&
+			count($phases) === $expectedPhases &&
+			$joined['state'] === ($failBoundary === 0 ? 'complete' : 'retry-page-changed'),
+			'Combined PRIMARY guard retains every historical boundary and fails closed at ' . $failBoundary);
+	}
+	$guardCalls = [];
+	$guardReads = 0;
+	$joinedGraph = $guarded->processUnqueued(12, 100, $latest, $changeDuringPhase, $identity,
+		static function () use (&$guardReads): bool { $guardReads++; return true; });
+	$check($joinedGraph['state'] === 'graph-deferred' && $guardReads === 1 && $guardCalls === ['vector'],
+		'Combined identity reader never substitutes for the graph fence');
+
 	$queue->enqueue(12, 200);
 	$failure = $coordinator->process($queue->current(12),
 		static fn(int $id): ?int => 200,

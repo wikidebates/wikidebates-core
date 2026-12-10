@@ -778,7 +778,8 @@ class PrepareParallelCaches extends Maintenance {
 									return ['state' => 'retry', 'phases' => []];
 								}
 								$result = $coordinator->processUnqueued(
-									$id, $revision, $latest, $prepare, $identity
+									$id, $revision, $latest, $prepare, $identity,
+									AnonymousCacheSafety::matchesFingerprint(...)
 								);
 								if ($result['state'] === 'complete' && $queue->current($id) !== null) {
 									$result['state'] = 'queue-changed-after-preparation';
