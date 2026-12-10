@@ -35,7 +35,7 @@ final class ReviewedCacheCoverage {
 			FragmentService::class => '5bb908d408a2a1e1408e10524529f9ef930c0399',
 			FragmentStore::class => '4cf60465b0c1d980e2c83c4eb0c57d312f756f31',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
-			AnonymousCacheSafety::class => 'a4e199179a0099abf326dbf80104c9ba6c6bdf54',
+			AnonymousCacheSafety::class => '29d68db61f04a2c0f99d12c01a69a96556bc0782',
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		];

@@ -550,6 +550,51 @@ try {
 		$minerva(['BYPASS' => 1, 'bypassReasons' => ['header-authorization' => 1]])) ===
 		['ok' => false, 'status' => 'BYPASS-header-authorization'],
 		'Unknown response headers remain retryable, never broaden header exceptions');
+	// Keep all eight public identity boundaries and every graph check;
+	// the successful three-phase scan uses eight joined snapshots rather
+	// than eight identity plus seven separate revision reads.
+	$reads = 0;
+	$oldReads = 0;
+	$oldRevision = static function () use (&$oldReads): int { $oldReads++; return 100; };
+	$oldIdentity = static function () use (&$oldReads): string { $oldReads++; return 'public'; };
+	$snapshot = static function (int $id) use (&$reads): array {
+		$reads++;
+		return ['pageId' => $id, 'revisionId' => 100, 'fingerprint' => 'public'];
+	};
+	$combinedPrepare = static fn(string $phase, int $id): array => ['ok' => true, 'status' => 'REUSED'];
+	$combined = $coordinator->processUnqueued(11, 100, $oldRevision, $combinedPrepare, $oldIdentity, $snapshot);
+	$check($combined['state'] === 'complete' && $reads === 8 && $oldReads === 0,
+		'Combined snapshots replace seven duplicate revision reads without removing any boundary');
+	foreach (['revision', 'identity', 'permission', 'wrong-page'] as $race) {
+		$reads = 0;
+		$phases = [];
+		$changing = static function (int $id) use (&$reads, $race): ?array {
+			$reads++;
+			if ($reads >= 3 && $race === 'permission') { return null; }
+			return [
+				'pageId' => $reads >= 3 && $race === 'wrong-page' ? $id + 1 : $id,
+				'revisionId' => $reads >= 3 && $race === 'revision' ? 101 : 100,
+				'fingerprint' => $reads >= 3 && $race === 'identity' ? 'changed' : 'public'
+			];
+		};
+		$result = $coordinator->processUnqueued(11, 100, $oldRevision,
+			static function (string $phase) use (&$phases): array {
+				$phases[] = $phase;
+				return ['ok' => true, 'status' => 'REUSED'];
+			}, $oldIdentity, $changing);
+		$check($result['state'] === ($race === 'wrong-page' ? 'retry' : 'retry-page-changed') &&
+			$phases === ['vector'] && $reads === 3 && $oldReads === 0,
+			'Combined snapshot fails closed after phase on ' . $race);
+	}
+	$combined = $coordinator->processUnqueued(11, 100, $oldRevision, $combinedPrepare, $oldIdentity,
+		static fn(int $id): ?array => null);
+	$check($combined['state'] === 'skipped-nonpublic' && $combined['phases'] === [],
+		'Initially unavailable public identity remains a nonpublic skip');
+	$combined = $coordinator->processUnqueued(11, 100, $oldRevision, $combinedPrepare, $oldIdentity,
+		static fn(int $id): array => ['pageId' => $id]);
+	$check($combined['state'] === 'retry' && $combined['phases'] === [],
+		'Malformed combined snapshot is retryable, never a successful skip');
+
 	$scanCookieCalls = [];
 	$scanCookie = $coordinator->processUnqueued(11, 100,
 		static fn(int $id): ?int => 100,

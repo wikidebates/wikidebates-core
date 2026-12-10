@@ -253,11 +253,12 @@ final class CachePreparationCoordinator {
 	 * @param callable(int):?int $latestRevision
 	 * @param callable(string,int):array{ok:bool,status:string} $prepare
 	 * @param callable(int):?string $publicIdentity
+	 * @param callable(int):?array $observePublicPage Optional fresh combined PRIMARY identity/revision.
 	 * @return array<string,mixed>
 	 */
 	public function processUnqueued(
 		int $pageId, int $revision, callable $latestRevision, callable $prepare,
-		callable $publicIdentity
+		callable $publicIdentity, ?callable $observePublicPage = null
 	): array {
 		if ($pageId < 1 || $revision < 1) {
 			throw new \InvalidArgumentException('Invalid page or revision for cache sweep');
@@ -265,7 +266,22 @@ final class CachePreparationCoordinator {
 		$report = ['pageId' => $pageId, 'revisionId' => $revision,
 			'state' => 'pending', 'phases' => []];
 		try {
-			$baselineIdentity = $publicIdentity($pageId);
+			// The combined callback must run at every existing identity
+			// boundary. It reads revision and visibility together, not a
+			// cached observation or a substitute for the live graph fence.
+			$readPublic = $observePublicPage === null ? null :
+				static function () use ($observePublicPage, $pageId): ?array {
+					$snapshot = $observePublicPage($pageId);
+					if ($snapshot === null) { return null; }
+					if (!is_array($snapshot) || ($snapshot['pageId'] ?? null) !== $pageId ||
+						!is_int($snapshot['revisionId'] ?? null) || $snapshot['revisionId'] < 1 ||
+						!is_string($snapshot['fingerprint'] ?? null) || $snapshot['fingerprint'] === '') {
+						throw new \RuntimeException('Malformed public page observation');
+					}
+					return $snapshot;
+				};
+			$baselineIdentity = $readPublic === null ? $publicIdentity($pageId) :
+				($readPublic()['fingerprint'] ?? null);
 			if ($baselineIdentity === null) {
 				// Permanently ineligible pages must not trap a resumable cursor.
 				$report['state'] = 'skipped-nonpublic';
@@ -274,6 +290,14 @@ final class CachePreparationCoordinator {
 			if (!is_string($baselineIdentity) || $baselineIdentity === '') {
 				throw new \RuntimeException('Unexpected public page identity');
 			}
+			$unchanged = $readPublic === null ?
+				static fn(): bool => $latestRevision($pageId) === $revision &&
+					$publicIdentity($pageId) === $baselineIdentity :
+				static function () use ($readPublic, $revision, $baselineIdentity): bool {
+					$snapshot = $readPublic();
+					return $snapshot !== null && $snapshot['revisionId'] === $revision &&
+						$snapshot['fingerprint'] === $baselineIdentity;
+				};
 			$window = $this->openWindow();
 			if ($window === null) {
 				$report['state'] = 'graph-deferred';
@@ -284,8 +308,7 @@ final class CachePreparationCoordinator {
 					$report['state'] = 'graph-deferred';
 					return $report;
 				}
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$unchanged()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
@@ -311,16 +334,14 @@ final class CachePreparationCoordinator {
 					$report['state'] = 'retry';
 					return $report;
 				}
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$unchanged()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
 			}
 			// The Reading no-op must pass the same final identity checks as
 			// the real renderer before a normal no-cache skip is checkpointed.
-			if ($latestRevision($pageId) !== $revision ||
-				$publicIdentity($pageId) !== $baselineIdentity) {
+			if (!$unchanged()) {
 				$report['state'] = 'retry-page-changed';
 				return $report;
 			}
