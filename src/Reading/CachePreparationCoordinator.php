@@ -276,7 +276,7 @@ final class CachePreparationCoordinator {
 					if (!is_array($snapshot) || ($snapshot['pageId'] ?? null) !== $pageId ||
 						!is_int($snapshot['revisionId'] ?? null) || $snapshot['revisionId'] < 1 ||
 						!is_string($snapshot['fingerprint'] ?? null) || $snapshot['fingerprint'] === '') {
-						throw new \\RuntimeException('Malformed public page observation');
+						throw new \RuntimeException('Malformed public page observation');
 					}
 					return $snapshot;
 				};
