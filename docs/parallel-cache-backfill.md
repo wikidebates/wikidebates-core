@@ -744,3 +744,35 @@ pas pondérées par le temps et ne prouvent ni le nombre de rendus
 effectivement simultanés ni l'utilisation CPU. Un essai avec perte
 d'enveloppe ne constitue pas un benchmark concluant, même si sa collecte
 est terminée. Aucun seuil d'admission n'est abaissé.
+
+
+#### Analyse reproductible des essais
+
+Le rapporteur hors ligne `tests/readingFragments/summarizeReviewedCacheCanary.cjs`,
+initialement préparé sur la branche de test séparée, est intégré au
+candidat et à son CI. Il ne lance aucune maintenance et ne modifie aucun
+fichier de cache. Il lit le statut avant, le journal d'une seule session
+collectée, le statut après, et facultativement les deux prévisualisations
+du curseur ordinaire. Pour analyser un essai massif :
+
+```sh
+node tests/readingFragments/summarizeReviewedCacheCanary.cjs \
+	BEFORE.json RUN.log AFTER.json CURSOR_BEFORE.json CURSOR_AFTER.json
+```
+
+Le rapport confronte les compteurs d'opérations, les pages distinctes
+réconciliées, les échantillons de ressources et le bilan final des permis.
+Les anciens journaux sans observation CPU restent analysables mais sont
+signalés comme non observés sur ce point. Un rapport moderne incomplet ou
+contradictoire est refusé. Une capacité CPU perdue est explicitement
+visible dans le rapport, même après un arrêt collecté réussi.
+
+Pour comparer les essais, garder le même déploiement, les mêmes variantes,
+les mêmes règles d'admission et des plages comparables ; relever la
+couverture et les files des deux wikis avant et après. Ne pas purger les
+caches pour fabriquer une charge et ne pas assimiler des réutilisations
+à des créations. Les résultats d'un wiki chaud et d'un wiki froid ne
+sont pas directement comparables. La progression vers le palier suivant
+reste une décision explicite fondée également sur la latence visiteur,
+la pression FPM/SQL et la préservation des modifications directes.
+Aucun rapport ne vaut autorisation de déploiement.
