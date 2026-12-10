@@ -564,6 +564,10 @@ class PrepareParallelCaches extends Maintenance {
 		$previousCompleted = $run['metrics']['completed'] + $run['metrics']['skipped'];
 		$initialCompleted = $previousCompleted;
 		$longPressureSince = null;
+		$cpuEnvelopeLost = false;
+		$trialResourceSamples = 0;
+		$trialPermitSamples = array_fill(0, $activeWorkers + 1, 0);
+		$trialCpuMinimum = null;
 		$failure = false;
 		$graphArgs = $fence === null ? [] : ['--reviewed-graph', '--graph-epoch=' . $fence['epoch']];
 		try {
@@ -613,10 +617,16 @@ class PrepareParallelCaches extends Maintenance {
 					[$httpStatus, $latency] = $this->probePublic($healthUrl);
 					$fpm = $fpmUrl !== '' ? $this->probeFpm($fpmUrl) : null;
 					$databaseMs = $this->probeDatabaseLatency();
+					// Observe again after the health probes: the operating
+					// envelope may have changed since admission or the last tick.
+					$cpuCapacity = $regime === 'massive' ?
+						ParallelBackfillGovernor::observedLinuxCpuCapacity() : null;
+					$cpuEnvelopeHealthy = $regime !== 'massive' ||
+						ParallelBackfillGovernor::massiveCpuEnvelopeValid($activeWorkers, $maxLoad, $cpuCapacity);
 					$healthPermits = $governor->sample(
 						is_array($load) && isset($load[0]) ? (float)$load[0] : null,
 						$available, $httpStatus, $latency, $fpm, $fpmUrl !== '',
-						$databaseMs, true
+						$databaseMs, true, $cpuEnvelopeHealthy
 					);
 					$inCooldown = time() < $snapshot['cooldown_until'];
 					$permits = $inCooldown ? 0 : $healthPermits;
@@ -628,11 +638,27 @@ class PrepareParallelCaches extends Maintenance {
 						max(0.001, $now - $started);
 					$previousProgressAt = $now;
 					$previousCompleted = $totalCompleted;
-					if ($fence !== null && GraphPreparationWindow::open($fence) === null) {
+					if (!$cpuEnvelopeHealthy) {
+						// No restart or automatic promotion when the agreed
+						// CPU envelope is lost. Collect this bounded trial
+						// without advancing the ordinary historical cursor.
+						$cpuEnvelopeLost = true;
+						$journal->stop();
+						$permits = 0;
+					} elseif ($fence !== null && GraphPreparationWindow::open($fence) === null) {
 						$journal->stopForGraph($runId);
 						$permits = 0;
 					} else {
 						$journal->heartbeat($runId, $permits, $currentRate, $averageRate);
+					}
+					// Sample counts describe granted permits, not actual
+					// concurrent CPU use or render duration.
+					if ($measurements !== null) {
+						$trialResourceSamples++;
+						$trialPermitSamples[$permits]++;
+						if ($cpuCapacity !== null) {
+							$trialCpuMinimum = min($trialCpuMinimum ?? $cpuCapacity, $cpuCapacity);
+						}
 					}
 					if ($healthPermits === 0) {
 						$longPressureSince ??= $now;
@@ -643,6 +669,8 @@ class PrepareParallelCaches extends Maintenance {
 						'mode' => 'resources', 'permits' => $permits,
 						'regime' => $regime, 'lane_count' => count($run['lanes']),
 						'active_ceiling' => $activeWorkers,
+						'cpu_capacity' => $cpuCapacity,
+						'cpu_envelope_healthy' => $cpuEnvelopeHealthy,
 						'load_1m' => is_array($load) ? round((float)$load[0], 2) : null,
 						'available_mb' => $available, 'health_http' => $httpStatus,
 						'health_ms' => $latency,
@@ -771,6 +799,15 @@ class PrepareParallelCaches extends Maintenance {
 				'high_watermark' => $snapshot['high_watermark'],
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
 				'page_measurements' => $measurements?->summarize($run['metrics'], $snapshot['metrics'], $snapshot['lanes']),
+				'trial_resource_measurements' => $measurements === null ? null : [
+					'samples' => $trialResourceSamples,
+					'permit_sample_counts' => $trialPermitSamples,
+					'peak_sampled_permits' => $trialResourceSamples > 0 ?
+						max(array_keys(array_filter($trialPermitSamples))) : null,
+					'minimum_observed_cpu_capacity' => $trialCpuMinimum,
+					'cpu_envelope_lost' => $cpuEnvelopeLost,
+					'counts_are_not_time_weighted' => true
+				],
 				'pause_reason' => $snapshot['pause_reason'] ?? null,
 				'trial' => $snapshot['trial'] ?? false,
 				'start_after' => $snapshot['start_after'],

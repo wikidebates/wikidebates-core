@@ -144,4 +144,35 @@ for ($tick = 0; $tick < 3; $tick++) {
 if ($massive->permitted() !== 1) {
 	throw new RuntimeException('Massive recovery must start with the direct-edit permit');
 }
+// Runtime uses the same ceiling as admission: nine local permits,
+// including direct edits, leave one peer permit and two spare CPUs.
+foreach ([[9, 9.0, 12, true], [9, 9.0, 11, false],
+	[9, 9.0, null, false], [10, 9.0, 12, false],
+	[6, 6.0, 9, true], [6, 7.0, 12, false],
+	[1, 1.0, 12, false], [17, 16.0, 32, false],
+	[9, NAN, 12, false], [9, 0.0, 12, false]] as [$active, $load, $capacity, $expected]) {
+	if (ParallelBackfillGovernor::massiveCpuEnvelopeValid($active, $load, $capacity) !== $expected) {
+		throw new RuntimeException('Runtime CPU envelope differs from reviewed admission');
+	}
+}
+$runtime = new ParallelBackfillGovernor(9, 9.0, 2048, 2500, 500);
+for ($tick = 0; $tick < 21; $tick++) {
+	$runtime->sample(3.0, 50000, 200, 100, null, false, 10, true,
+		ParallelBackfillGovernor::massiveCpuEnvelopeValid(9, 9.0, 12));
+}
+if ($runtime->permitted() !== 9) {
+	throw new RuntimeException('Approved nine-local-permit ceiling not reached');
+}
+$runtime->sample(1.0, 50000, 200, 10, null, false, 1, true,
+	ParallelBackfillGovernor::massiveCpuEnvelopeValid(9, 9.0, 11));
+if ($runtime->permitted() !== 0) {
+	throw new RuntimeException('Reduced CPU quota must stop new work even with otherwise healthy probes');
+}
+for ($tick = 0; $tick < 12; $tick++) {
+	$runtime->sample(1.0, 50000, 200, 10, null, false, 1, true,
+		ParallelBackfillGovernor::massiveCpuEnvelopeValid(9, 9.0, null));
+}
+if ($runtime->permitted() !== 0) {
+	throw new RuntimeException('Unobservable CPU quota cannot grant work');
+}
 echo "OK: automatic concurrency reduction, pause, gradual recovery and reviewed CPU envelopes\n";

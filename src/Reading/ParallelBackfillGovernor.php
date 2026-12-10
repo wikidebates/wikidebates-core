@@ -37,7 +37,8 @@ final class ParallelBackfillGovernor {
 	public function sample(
 		?float $load, ?int $availableMb, ?int $responseCode, ?int $responseMs,
 		?array $fpm = null, bool $fpmRequired = false,
-		?int $databaseMs = null, bool $databaseRequired = false
+		?int $databaseMs = null, bool $databaseRequired = false,
+		bool $cpuEnvelopeHealthy = true
 	): int {
 		$unavailable = $load === null || $availableMb === null ||
 			$responseCode === null || $responseMs === null;
@@ -54,7 +55,7 @@ final class ParallelBackfillGovernor {
 			$fpm['listen_queue'] > 0);
 		$databaseUnhealthy = $databaseRequired &&
 			($databaseMs === null || $databaseMs > $this->maximumDatabaseMs);
-		$hardPressure = $unavailable || $publicProblem || $fpmUnhealthy ||
+		$hardPressure = !$cpuEnvelopeHealthy || $unavailable || $publicProblem || $fpmUnhealthy ||
 			$databaseUnhealthy || $availableMb < $this->minimumAvailableMb ||
 			$load > $this->maximumLoad * 1.2;
 		$softPressure = $load > $this->maximumLoad;
@@ -97,11 +98,21 @@ final class ParallelBackfillGovernor {
 		}
 		// Reserve two logical CPUs for other services and one preparation
 		// permit for the other wiki's ordinary coordinator.
-		if ($regime !== 'massive' || !$trial || $cpuCapacity === null || $cpuCapacity < 5 ||
-			$active > min(16, $cpuCapacity - 3) ||
-			$load > min((float)($cpuCapacity - 2), (float)max(4, $active))) {
+		if ($regime !== 'massive' || !$trial || !self::massiveCpuEnvelopeValid($active, $load, $cpuCapacity)) {
 			throw new \InvalidArgumentException('Massive trial requires two CPUs of headroom, one peer-wiki permit and an explicit conservative load ceiling.');
 		}
+	}
+
+	/**
+	 * Use the same CPU envelope at admission and every runtime resource
+	 * sample. A quota or affinity change cannot silently enlarge the
+	 * approved load or concurrency relative to the available CPUs.
+	 */
+	public static function massiveCpuEnvelopeValid(int $active, float $load, ?int $cpuCapacity): bool {
+		return $active >= 2 && $active <= 16 && is_finite($load) && $load > 0 &&
+			$cpuCapacity !== null && $cpuCapacity >= 5 &&
+			$active <= $cpuCapacity - 3 &&
+			$load <= min((float)($cpuCapacity - 2), (float)max(4, $active));
 	}
 
 	/** Count the kernel's allowed logical CPU list; reject malformed ranges. */

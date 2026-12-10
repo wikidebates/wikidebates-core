@@ -359,8 +359,10 @@ Une observation CPU indisponible ou incohérente interdit le régime massif.
 Les processus de plages inactives peuvent toutefois rester en mémoire ;
 les permis ne sont pas une réservation CPU ni une isolation des visiteurs.
 
-Les plafonds 2, 3, 4, 6, 8, 10 doivent être étudiés successivement sur le
-serveur à 12 CPU logiques, avec arrêt dès dégradation ou refus HTTP. Ne pas
+Les plafonds locaux 2, 3, 4, 6, 8, 9 doivent être étudiés successivement
+sur le serveur à 12 CPU logiques, avec arrêt dès dégradation ou refus HTTP.
+Le dernier plafond représente 10 préparations pour la ferme lorsque le
+coordinateur de l'autre wiki travaille également. Ne pas
 lancer deux superviseurs massifs simultanément. L'intégration au dispatcher,
 le budget commun FR/EN, le contrôle des processus orphelins inter-wikis,
 la pression PHP-FPM et le choix automatique du régime par couverture restent
@@ -718,3 +720,27 @@ un rapport JSON de report sans erreur et sans mutation du checkpoint.
 La campagne HTTP vérifie ce comportement avec un véritable verrou du
 wiki pair, et le test shell utilise aussi le helper Farm réel sur un
 répertoire temporaire pour le chemin de reprise planifiée.
+
+
+#### Contrôle CPU pendant les essais massifs
+
+Le plafond local et le seuil de charge restent liés à la capacité CPU
+observée, non au nombre déclaré de processeurs de la machine.
+À chaque contrôle des ressources du superviseur massif, l'affinité et
+les quotas cgroup v2 sont relus. Une capacité devenue insuffisante ou
+inobservable donne immédiatement zéro nouveau permis et demande l'arrêt
+collecté de l'essai. Les opérations déjà en cours conservent leurs
+protections et sont drainées ; aucune interruption forcée n'est ajoutée.
+Le journal de l'essai reste distinct du curseur ordinaire. Les essais
+massifs restent explicitement demandés et ne peuvent pas être lancés
+par le pilote planifié.
+
+Le rapport final d'un essai inclut désormais
+`trial_resource_measurements` : nombre de mesures, distribution des
+permis échantillonnés (indice = nombre de permis), maximum échantillonné,
+capacité CPU minimale effectivement observée (null en l'absence de
+mesure), indicateur de perte de l'enveloppe CPU. Ces mesures ne sont
+pas pondérées par le temps et ne prouvent ni le nombre de rendus
+effectivement simultanés ni l'utilisation CPU. Un essai avec perte
+d'enveloppe ne constitue pas un benchmark concluant, même si sa collecte
+est terminée. Aucun seuil d'admission n'est abaissé.
