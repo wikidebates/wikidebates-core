@@ -317,3 +317,15 @@ verrous locaux et les temporisations jusqu'à validation des mesures de
 charge. Les commandes de diagnostic PHP sans chargement de MediaWiki
 n'ont pas besoin du verrou. Cette livraison n'installe ni cron ni
 dispatcher et n'active pas le remplissage parallèle.
+
+### Temporisation conditionnelle des profils mobiles
+
+Le coordinateur conserve les deux validations ciblées. Si Ferme expose
+`TargetedHttpPacing::VERSION === 1`, après un premier GET il transmet
+`--pace-before-http` à la variante suivante, avec le même `--delay-ms`.
+La commande contrôle d'abord l'admission locale exacte. Un `LOCAL_HIT`
+Android/iPhone partagé n'attend pas ; un GET nécessaire conserve le délai
+complet et une relecture PRIMARY du titre et de la révision après attente.
+Sans cette capacité, le délai reste dans le coordinateur comme avant.
+Aucun délai inter-pages, seuil de charge, profil, preuve ou TTL n'est changé.
+Les mesures synthétiques de routage ne sont pas un benchmark de production.
