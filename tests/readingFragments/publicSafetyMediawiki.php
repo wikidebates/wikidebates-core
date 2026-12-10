@@ -56,10 +56,13 @@ $check(ReadingHooks::onIsFileCacheable($article) === null &&
 $check(AnonymousCacheSafety::forTitle($title) === [
 	'fingerprint' => $original, 'pageId' => $pageId, 'revisionId' => $revisionId, 'touched' => $originalTouch
 ], 'Title and ID fingerprint consumers retain the exact same public snapshot');
+$check(AnonymousCacheSafety::forPageId($pageId) === AnonymousCacheSafety::forTitle($title),
+	'Joined ID snapshot returns the exact current public revision and fingerprint');
 $check(!AnonymousCacheSafety::matchesView($title, $revisionId + 1, $originalTouch),
 	'Native file cache rejects a stale revision even at the same title');
 
-$check(AnonymousCacheSafety::fingerprint($pageId + 100000000) === null,
+$check(AnonymousCacheSafety::fingerprint($pageId + 100000000) === null &&
+	AnonymousCacheSafety::forPageId($pageId + 100000000) === null,
 	'Deleted or absent pages never pass the public cache guard');
 
 try {
@@ -70,7 +73,8 @@ try {
 			->caller(__METHOD__)->execute();
 		$check((int)$page->getLatest() === $revisionId,
 			'RevisionDelete does not increment page_latest');
-		$check(AnonymousCacheSafety::fingerprint($pageId) === null,
+		$check(AnonymousCacheSafety::fingerprint($pageId) === null &&
+			AnonymousCacheSafety::forPageId($pageId) === null,
 			'Hidden text, user metadata or suppressed revision cannot be anonymously prewarmed');
 		$check(ReadingHooks::onIsFileCacheable($article) === false &&
 			AnonymousCacheSafety::forTitle($title) === null,
@@ -96,7 +100,8 @@ $denyRead = $services->getHookContainer()->scopedRegister('getUserPermissionsErr
 		}
 		return true;
 	});
-$check(AnonymousCacheSafety::fingerprint($pageId) === null && $hookCalls > 0,
+$check(AnonymousCacheSafety::fingerprint($pageId) === null &&
+	AnonymousCacheSafety::forPageId($pageId) === null && $hookCalls > 0,
 	'Read permission restriction without a new page revision blocks all anonymous preparation');
 $check(ReadingHooks::onIsFileCacheable($article) === false,
 	'Read permission revocation vetoes a previously cached native HTML file');
@@ -150,6 +155,8 @@ try {
 		->where(['page_id' => $pageId])->caller(__METHOD__)->execute();
 	$check($page->getLatest() === $revisionId && 
 		AnonymousCacheSafety::fingerprint($pageId) !== $original &&
+		AnonymousCacheSafety::forPageId($pageId)['revisionId'] === $revisionId &&
+		AnonymousCacheSafety::forPageId($pageId)['fingerprint'] !== $original &&
 		!AnonymousCacheSafety::matchesView($title, $revisionId, $oldTouch) &&
 		AnonymousCacheSafety::matchesView($title, $revisionId, $newTouch),
 		'page_touched-only invalidation changes the public identity without a new revision');

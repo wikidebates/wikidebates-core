@@ -21,13 +21,22 @@ final class AnonymousCacheSafety {
 	 * @return string|null Hash of an existing publicly readable PRIMARY page.
 	 */
 	public static function fingerprint(int $pageId): ?string {
+		return self::forPageId($pageId)['fingerprint'] ?? null;
+	}
+
+	/**
+	 * A fresh joined PRIMARY snapshot, including the revision already read
+	 * by the visibility guard. Never reuse this across preparation phases.
+	 * @return array{fingerprint:string,pageId:int,revisionId:int,touched:string}|null
+	 */
+	public static function forPageId(int $pageId): ?array {
 		if ($pageId < 1) {
 			throw new \InvalidArgumentException('Expected positive page ID');
 		}
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
 		$page = self::selectCurrentPage($db, ['page_id' => $pageId]);
-		return self::isPublic($page, $services) ? self::pageFingerprint($page) : null;
+		return self::isPublic($page, $services) ? self::identity($page) : null;
 	}
 
 	/**
