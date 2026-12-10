@@ -41,7 +41,27 @@ case "$2" in
 				esac
 				case "${WD_CACHE_WINDOW_TEST_REGIME:-valid}" in
 					valid) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":true,"execution_authorized":false,"regime":"massive","collection":"observed","retained":2}' ;;
+					start) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":true,"execution_authorized":false,"regime":"massive","collection":"observed","retained":2,"schedule":{"action":"start"}}' ;;
+					unsafe-start) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":true,"execution_authorized":false,"regime":"maintenance","collection":"observed","retained":1,"schedule":{"action":"start"}}' ;;
 					invalid) printf '%s\n' '{"type":"wikidebates-cache-regime-refresh-v1","wiki":"frwikidebates","preview_only":false,"execution_authorized":true,"regime":"massive","collection":"DO_NOT_LOG_FIXTURE","retained":2}' ;;
+					failed) echo 'DO_NOT_LOG_FIXTURE' >&2; exit 1 ;;
+					*) exit 2 ;;
+				esac
+				exit 0 ;;
+			*" --scheduled-reconstruction "*)
+				for expected in --wiki=fr --execute --reviewed-graph --full-sweep --regime=maintenance \
+					--workers=3 --active-workers=3 --max-seconds=900 --max-load=4 --reserve-mb=2048 \
+					--max-health-ms=2500 --max-db-ms=500 --minerva-devices=android,iphone \
+					--minerva-delay-ms=1500 --json; do
+					case " $* " in *" $expected "*) ;; *) exit 2 ;; esac
+				done
+				case " $* " in *" --new-cycle "*|*" --trial "*) exit 2 ;; esac
+				case "${WD_CACHE_WINDOW_TEST_SCHEDULE:-complete}" in
+					complete|paused)
+						printf '{"type":"wikidebates-parallel-backfill","wiki":"frwikidebates","mode":"execute","scheduled_reconstruction":true,"state":"%s","regime":"maintenance","trial":false,"start_after":0,"lane_count":3,"active_ceiling":3,"stop_requested":true,"last_failure":null,"reconstruction_cursor_before":37,"metrics":{"completed":10,"skipped":2,"deferred":1},"secret":"DO_NOT_LOG_FIXTURE"}\n' "$WD_CACHE_WINDOW_TEST_SCHEDULE" ;;
+					maintenance|wait)
+						printf '{"type":"wikidebates-parallel-backfill","wiki":"frwikidebates","mode":"execute","scheduled_reconstruction":true,"state":"schedule-deferred","schedule":{"action":"%s","reason":"DO_NOT_LOG_FIXTURE"}}\n' "$WD_CACHE_WINDOW_TEST_SCHEDULE" ;;
+					invalid) echo 'DO_NOT_LOG_FIXTURE'; exit 0 ;;
 					failed) echo 'DO_NOT_LOG_FIXTURE' >&2; exit 1 ;;
 					*) exit 2 ;;
 				esac
@@ -62,13 +82,25 @@ case "$2" in
 				mismatch:en) gate=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
 				disabled:fr) gate= ;;
 			esac
-			if [ "$wiki" = en ] || [ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = own ]; then
+			if { [ "$wiki" = en ] && [ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" != terminal ] &&
+				[ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" != scheduled-own ] &&
+				[ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" != manual-stop ]; } ||
+				{ [ "$wiki" = fr ] && { [ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = scheduled-own ] ||
+					[ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = manual-stop ] ||
+					[ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = both ]; }; } ||
+				[ "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" = own ]; then
 				rebuild_state=paused
 				case "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION" in
 					running) rebuild_state=running ;;
 					failed) rebuild_state=failed ;;
 				esac
-				printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","farm_gate_identity":"%s","checkpoint":{"state":"%s","start_after":0,"reconstruction_cursor_before":37}}\n' "$wiki" "$gate" "$rebuild_state"
+				scheduled=false
+				manual_stop=false
+				case "$WD_CACHE_WINDOW_TEST_RECONSTRUCTION:$wiki" in
+					scheduled-own:fr|both:fr) scheduled=true ;;
+					manual-stop:fr) scheduled=true; manual_stop=true ;;
+				esac
+				printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","farm_gate_identity":"%s","checkpoint":{"state":"%s","start_after":0,"reconstruction_cursor_before":37,"scheduled_reconstruction":%s,"manual_stop_requested":%s}}\n' "$wiki" "$gate" "$rebuild_state" "$scheduled" "$manual_stop"
 			else
 				printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","farm_gate_identity":"%s","checkpoint":{"state":"complete"}}\n' "$wiki" "$gate"
 			fi
@@ -271,12 +303,18 @@ kind = {"Wikidebates:prepareParallelCaches": "status",
 	"Wikidebates:prepareDailyCaches": "batch"}[sys.argv[7]]
 if kind == "status" and "--regime-refresh" in sys.argv[8:]:
 	kind = "regime"
-assert {"status": "--status", "batch": "--execute", "regime": "--regime-refresh"}[kind] in sys.argv[8:]
+if kind == "status" and "--scheduled-reconstruction" in sys.argv[8:]:
+	kind = "scheduled"
+assert {"status": "--status", "batch": "--execute", "regime": "--regime-refresh",
+	"scheduled": "--scheduled-reconstruction"}[kind] in sys.argv[8:]
 with open(os.environ["WD_CACHE_WINDOW_TEST_LOCK_LOG"], "a") as log:
 	log.write(kind + "\n")
 mode = os.environ["WD_CACHE_WINDOW_TEST_LOCK_MODE"]
 if mode == "status-busy" or (mode == "next-batch-busy" and kind == "batch" and
 	int(Path(os.environ["WD_CACHE_WINDOW_TEST_COUNT"]).read_text()) >= 1):
+	print("Farm deployment/maintenance lock busy; no command executed.", file=sys.stderr)
+	sys.exit(75)
+if mode == "scheduled-busy" and kind == "scheduled":
 	print("Farm deployment/maintenance lock busy; no command executed.", file=sys.stderr)
 	sys.exit(75)
 if mode == "other-75" and kind == "batch":
@@ -337,6 +375,80 @@ if WD_CACHE_WINDOW_DEPLOYMENT_LOCK=0 WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1 \
 	echo 'Unprotected observations accepted' >&2
 	exit 1
 fi
+
+# Explicit scheduling pilot. Even an apparently positive diagnostic is
+# only a hint to invoke the fixed bounded admission command.
+export WD_CACHE_WINDOW_SCHEDULED_RECONSTRUCTION=1
+export WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1
+export WD_CACHE_WINDOW_TEST_RECONSTRUCTION=terminal
+export WD_CACHE_WINDOW_TEST_REGIME=start
+for mode in complete paused maintenance wait invalid failed; do
+	echo 0 > "$temp/count"
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	code=0
+	WD_CACHE_WINDOW_TEST_SCHEDULE="$mode" sh "$scan" fr > "$temp/scheduled-$mode.log" 2>&1 || code=$?
+	test "$(grep -c '^scheduled$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG")" -eq 1
+	if grep -q DO_NOT_LOG_FIXTURE "$temp/scheduled-$mode.log"; then exit 1; fi
+	case "$mode" in
+		maintenance) test "$code" -eq 0; test "$(cat "$temp/count")" -eq 3 ;;
+		invalid|failed) test "$code" -ne 0; test "$(cat "$temp/count")" -eq 0 ;;
+		*) test "$code" -eq 0; test "$(cat "$temp/count")" -eq 0 ;;
+	esac
+done
+grep -q 'reason=scheduled-complete' "$temp/scheduled-complete.log"
+grep -q 'reason=scheduled-paused' "$temp/scheduled-paused.log"
+grep -q 'reason=scheduled-deferred' "$temp/scheduled-wait.log"
+grep -q 'reason=invalid-scheduled-report' "$temp/scheduled-invalid.log"
+grep -q 'reason=scheduled-command-failed' "$temp/scheduled-failed.log"
+for mode in unsafe-start invalid failed valid; do
+	echo 0 > "$temp/count"
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	WD_CACHE_WINDOW_TEST_REGIME="$mode" sh "$scan" fr > "$temp/scheduled-hint-$mode.log" 2>&1
+	test "$(cat "$temp/count")" -eq 3
+	if grep -q '^scheduled$\|DO_NOT_LOG_FIXTURE' "$WD_CACHE_WINDOW_TEST_LOCK_LOG" "$temp/scheduled-hint-$mode.log"; then exit 1; fi
+done
+# No scheduling without a matching gate, enough budget, or explicit opt-in.
+for mode in disabled mismatch; do
+	echo 0 > "$temp/count"
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	WD_CACHE_WINDOW_TEST_RECONSTRUCTION="$mode" sh "$scan" fr > "$temp/scheduled-gate-$mode.log"
+	test "$(cat "$temp/count")" -eq 0
+	if grep -q '^scheduled$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+done
+echo 0 > "$temp/count"
+: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+WD_CACHE_WINDOW_TEST_RECONSTRUCTION=terminal WD_CACHE_WINDOW_SECONDS=900 \
+	sh "$scan" fr > "$temp/scheduled-short.log"
+if grep -q '^scheduled$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+# A paused scheduled cycle is resumable without a fresh cold-wiki sample,
+# but can never fall back to its ordinary historical scan.
+export WD_CACHE_WINDOW_TEST_RECONSTRUCTION=scheduled-own
+for mode in paused maintenance wait; do
+	echo 0 > "$temp/count"
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	WD_CACHE_WINDOW_TEST_SCHEDULE="$mode" sh "$scan" fr > "$temp/resume-$mode.log"
+	test "$(cat "$temp/count")" -eq 0
+	test "$(grep -c '^scheduled$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG")" -eq 1
+	if grep -Eq '^(regime|batch)$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+done
+: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+WD_CACHE_WINDOW_SECONDS=900 sh "$scan" fr > "$temp/resume-short.log"
+grep -q 'reason=scheduled-resume-deferred' "$temp/resume-short.log"
+if grep -Eq '^(scheduled|batch)$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+for mode in manual-stop both; do
+	: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+	WD_CACHE_WINDOW_TEST_RECONSTRUCTION="$mode" sh "$scan" fr > "$temp/resume-$mode.log"
+	if grep -Eq '^(scheduled|batch)$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+done
+: > "$WD_CACHE_WINDOW_TEST_LOCK_LOG"
+WD_CACHE_WINDOW_TEST_LOCK_MODE=scheduled-busy sh "$scan" fr > "$temp/scheduled-busy.log"
+grep -q 'reason=deployment-lock-busy' "$temp/scheduled-busy.log"
+if grep -q '^batch$' "$WD_CACHE_WINDOW_TEST_LOCK_LOG"; then exit 1; fi
+if WD_CACHE_WINDOW_REGIME_OBSERVATIONS=0 sh "$scan" fr > "$temp/schedule-no-observations.log" 2>&1; then exit 1; fi
+if WD_CACHE_WINDOW_DEPLOYMENT_LOCK=0 sh "$scan" fr > "$temp/schedule-no-helper.log" 2>&1; then exit 1; fi
+unset WD_CACHE_WINDOW_SCHEDULED_RECONSTRUCTION WD_CACHE_WINDOW_REGIME_OBSERVATIONS \
+	WD_CACHE_WINDOW_TEST_RECONSTRUCTION WD_CACHE_WINDOW_TEST_REGIME
+echo '{"result":"PASS","check":"opt-in bounded scheduled start/resume, safe fallback, failure and stop guards"}'
 
 if WD_FARM_DEPLOY_LOCK_MODE=exclusive sh "$scan" fr > "$temp/inherited.log" 2>&1; then
 	echo 'Nested deployment lock incorrectly accepted' >&2

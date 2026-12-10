@@ -686,3 +686,28 @@ un répertoire jetable uniquement. Aucun seuil de production n'est
 abaissé dans ce test. Les décisions positives et le réarmement sont
 couverts par les tests de politique et de persistance ; un lancement
 automatique positif reste à vérifier avec des mesures réelles.
+
+
+#### Raccordement opt-in à la fenêtre historique
+
+Le script `scanCacheWindow.sh` accepte désormais
+`WD_CACHE_WINDOW_SCHEDULED_RECONSTRUCTION=1`, uniquement avec
+`WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1` et
+`WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1`. Le défaut reste désactivé.
+Il n'ajoute aucun cron. Le pilote utilise trois plages et au plus
+trois permis, une session de 900 secondes maximum avant demande
+d'arrêt, et exige au moins 1200 secondes de fenêtre restante
+(marge de collecte, pas une échéance de terminaison forcée).
+Une seule tentative planifiée est permise par fenêtre.
+
+Un conseil de démarrage n'est jamais une autorisation : le superviseur
+relit les preuves et les deux checkpoints sous les verrous existants.
+Un cycle planifié inachevé peut reprendre sans nouvelle observation de
+cache froid ; il ne peut jamais retomber sur son propre balayage
+ordinaire. Seul un nouveau cycle refusé avec décision maintenance
+peut laisser la fenêtre continuer normalement. La contention, le
+manque de temps, un arrêt opérateur ou un rapport invalide n'avancent
+pas le curseur. L'option JSON du superviseur planifié ne publie que le
+rapport final ; les journaux d'incidents durables restent actifs.
+Les traces arbitraires des enfants ne sont pas diffusées dans le cron.
+Le pilote ne permet pas encore le régime massif de production.

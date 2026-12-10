@@ -85,8 +85,20 @@ class PrepareParallelCaches extends Maintenance {
 		return (int)$raw;
 	}
 
+	private function scheduledQuiet(): bool {
+		return $this->hasOption('scheduled-reconstruction') && $this->hasOption('json');
+	}
+
 	private function report(array $data): void {
+		if ($this->scheduledQuiet() && ($data['mode'] ?? null) !== 'execute') { return; }
 		$this->output(json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+	}
+
+	private function deferScheduled(string $wiki, string $reason): bool {
+		$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+			'mode' => 'execute', 'state' => 'schedule-deferred', 'scheduled_reconstruction' => true,
+			'schedule' => ['action' => 'wait', 'reason' => $reason]]);
+		return true;
 	}
 
 	public function execute() {
@@ -433,17 +445,20 @@ class PrepareParallelCaches extends Maintenance {
 		}
 		$lease = $gate?->trySupervisor();
 		if ($gate !== null && $lease === null) {
+			if ($scheduled) { return $this->deferScheduled($wiki, 'farm-gate-busy'); }
 			$this->fatalError('Farm preparation gate busy; no parallel checkpoint changed.');
 		}
 		$lock = null;
 		try {
 			$lock = $queue->tryLockWorker();
 			if (!$lock) {
+				if ($scheduled) { return $this->deferScheduled($wiki, 'wiki-worker-busy'); }
 				$this->fatalError('A normal or parallel cache preparation worker is already active.');
 			}
 			if ($reviewed) {
 				$fence = GraphPreparationWindow::capture();
 				if ($fence === null) {
+					if ($scheduled) { return $this->deferScheduled($wiki, 'reviewed-context-unavailable'); }
 					$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 						'mode' => 'execute', 'state' => 'graph-deferred']);
 					return true;
@@ -658,7 +673,7 @@ class PrepareParallelCaches extends Maintenance {
 							if ($channel === 1 && $measurements !== null) {
 								$chunk = $measurements->consume($key, $chunk);
 							}
-							if ($chunk !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $chunk); }
+							if ($chunk !== '' && !$this->scheduledQuiet()) { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $chunk); }
 						}
 					}
 					$status = proc_get_status($child['process']);
@@ -669,11 +684,11 @@ class PrepareParallelCaches extends Maintenance {
 							if ($channel === 1 && $measurements !== null) {
 								$remaining = $measurements->consume($key, $remaining);
 							}
-							if ($remaining !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $remaining); }
+							if ($remaining !== '' && !$this->scheduledQuiet()) { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $remaining); }
 						}
 						if ($channel === 1 && $measurements !== null) {
 							$tail = $measurements->workerExited($key);
-							if ($tail !== '') { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $tail); }
+							if ($tail !== '' && !$this->scheduledQuiet()) { fwrite(STDERR, '[' . $wiki . '/' . $key . '] ' . $tail); }
 						}
 						fclose($child['pipes'][$channel]);
 					}
