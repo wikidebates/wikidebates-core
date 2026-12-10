@@ -766,6 +766,13 @@ Les anciens journaux sans observation CPU restent analysables mais sont
 signalés comme non observés sur ce point. Un rapport moderne incomplet ou
 contradictoire est refusé. Une capacité CPU perdue est explicitement
 visible dans le rapport, même après un arrêt collecté réussi.
+Les essais récents associent chaque échantillon de ressources et le
+rapport final à une empreinte SHA-256 de la session privée du journal.
+Le rapporteur vérifie cette empreinte contre le statut après l’essai et
+la séquence des échantillons, sans exporter l’empreinte ni l’identifiant
+privé du worker. Un ancien journal sans cette liaison reste lisible mais
+ne constitue pas une attestation de session. Les échantillons mélangés,
+dupliqués ou réordonnés sont refusés.
 
 Pour comparer les essais, garder le même déploiement, les mêmes variantes,
 les mêmes règles d'admission et des plages comparables ; relever la

@@ -285,6 +285,9 @@ class PrepareParallelCaches extends Maintenance {
 				$snapshot['metrics']['deferred'] ??= 0;
 				$snapshot['contiguous_after'] =
 					(new ParallelBackfillState($snapshot['lanes']))->contiguousAfter();
+				if (($snapshot['trial'] ?? false) === true) {
+					$snapshot['trial_session_fingerprint'] = hash('sha256', 'wikidebates-trial-session:' . $snapshot['run_id']);
+				}
 				unset($snapshot['run_id']);
 			}
 			$gateIdentity = null;
@@ -550,6 +553,7 @@ class PrepareParallelCaches extends Maintenance {
 		$started = microtime(true);
 		$runId = $run['run_id'];
 		$measurements = ($run['trial'] ?? false) ? new ParallelBackfillTrialMeasurements($run['lanes']) : null;
+		$trialFingerprint = $measurements === null ? null : hash('sha256', 'wikidebates-trial-session:' . $runId);
 		$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
 		$entrypoint = realpath($root . '/maintenance/run.php');
 		if ($entrypoint === false) {
@@ -667,6 +671,10 @@ class PrepareParallelCaches extends Maintenance {
 					}
 					$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 						'mode' => 'resources', 'permits' => $permits,
+						...($trialFingerprint === null ? [] : [
+							'trial_session_fingerprint' => $trialFingerprint,
+							'trial_sample_index' => $trialResourceSamples
+						]),
 						'regime' => $regime, 'lane_count' => count($run['lanes']),
 						'active_ceiling' => $activeWorkers,
 						'cpu_capacity' => $cpuCapacity,
@@ -792,6 +800,7 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 				'mode' => 'execute', 'state' => $snapshot['state'],
+				...($trialFingerprint === null ? [] : ['trial_session_fingerprint' => $trialFingerprint]),
 				'regime' => $regime, 'lane_count' => count($run['lanes']),
 				'active_ceiling' => $activeWorkers,
 				'stop_requested' => $snapshot['stop_requested'],

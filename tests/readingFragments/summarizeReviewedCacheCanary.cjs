@@ -180,6 +180,25 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		} else { fail('Unknown page measurement status'); }
 	}
 	const samples = rows.filter(row => row.mode === 'resources');
+	// A histogram alone cannot distinguish samples from different trials.
+	// Use a non-secret fingerprint of the private journal session and a
+	// strictly ordered sample sequence. Legacy logs remain identifiable.
+	const sessionField = 'trial_session_fingerprint';
+	const indexField = 'trial_sample_index';
+	const fingerprintValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+	const sessionObserved = Object.hasOwn(current, sessionField) || rows.some(row =>
+		Object.hasOwn(row, sessionField) || Object.hasOwn(row, indexField));
+	let trialSession = {status: 'not-observed'};
+	if (sessionObserved) {
+		const fingerprint = current[sessionField];
+		if (current.state !== 'trial-ended' || !fingerprintValid(fingerprint) ||
+			end[sessionField] !== fingerprint || Object.hasOwn(end, indexField) ||
+			old?.[sessionField] === fingerprint || !samples.length ||
+			samples.some((row, i) => row[sessionField] !== fingerprint || row[indexField] !== i + 1)) {
+			fail('Trial session or resource sample sequence mismatch');
+		}
+		trialSession = {status: 'matched', samples: samples.length};
+	}
 	if (!samples.length || samples.some(row => !Number.isInteger(row.permits) ||
 		row.permits < 0 || row.permits > ceiling || (explicitRegime &&
 			(row.regime !== end.regime || row.lane_count !== end.lane_count || row.active_ceiling !== ceiling)))) {
@@ -277,6 +296,7 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		counters, by_phase: byPhase, ordinary_cursor: cursorObservation,
 		page_measurements: pageMeasurements,
 		trial_resource_measurements: trialResources,
+		trial_session: trialSession,
 		unique_prepared_per_min: pageMeasurements.status === 'reconciled' ? rate(pageMeasurements.unique_prepared_pages) : null,
 		historical_completed_per_min: rate(counters.completed),
 		historical_processed_per_min: rate(counters.completed + counters.skipped + counters.deferred),
@@ -464,6 +484,24 @@ function selfTest(summarize) {
 	check(summarize(status(prior),resourceLog([liveSample,unknown],
 		{...lostSummary,minimum_observed_cpu_capacity:12}),status(wide))
 		.trial_resource_measurements.cpu_envelope_lost,'Missing CPU sample is not interpreted as zero capacity');
+	// The same counters and permit histogram can recur in different sessions.
+	const fp = 'a'.repeat(64), otherFp = 'b'.repeat(64);
+	const bound = {...wide,trial_session_fingerprint:fp};
+	const boundRecords = liveRecords.map((record,i)=>({...record,trial_session_fingerprint:fp,trial_sample_index:i+1}));
+	const boundEnd = {...wideEnd,trial_session_fingerprint:fp,trial_resource_measurements:healthySummary};
+	const boundLog = (records=boundRecords, finalRecord=boundEnd) => [...records.map(json),json(finalRecord)].join('\n');
+	const boundResult = summarize(status(prior),boundLog(),status(bound));
+	check(boundResult.trial_session.status==='matched' && boundResult.trial_session.samples===2 &&
+		!JSON.stringify(boundResult).includes(fp),'Session and ordered resource samples match; fingerprint not exported');
+	check(verified.trial_session.status==='not-observed','Legacy samples have no session attestation');
+	rejects(status(prior),boundLog(),status({...bound,trial_session_fingerprint:otherFp}),'Log from different checkpoint');
+	rejects(status(prior),boundLog([{...boundRecords[0],trial_session_fingerprint:otherFp},boundRecords[1]]),status(bound),'Mixed-session resources');
+	rejects(status(prior),boundLog(boundRecords.slice().reverse()),status(bound),'Reordered resource samples');
+	rejects(status(prior),boundLog([boundRecords[0],{...boundRecords[1],trial_sample_index:1}]),status(bound),'Duplicate sample index');
+	rejects(status(prior),boundLog(boundRecords,{...boundEnd,trial_session_fingerprint:otherFp}),status(bound),'Wrong final session');
+	rejects(status(prior),resourceLog(liveRecords,healthySummary),status(bound),'Modern checkpoint cannot attest old log');
+	rejects(status(prior),boundLog(),status(wide),'Missing checkpoint fingerprint');
+	rejects(status({...prior,trial_session_fingerprint:fp}),boundLog(),status(bound),'Reused session fingerprint');
 	return {passed};
 }
 
