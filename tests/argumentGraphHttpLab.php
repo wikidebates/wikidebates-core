@@ -434,14 +434,30 @@ final class WDGraphHttpLab {
 				$trial['last_failure'] === null && $queue->dailyCursor() === $id - 1,
 				'Actual collected trial preserves ordinary cursor: ' . substr($trialLog, -3000));
 			// Validate real stdout collection, not just the pure telemetry fixture.
-			$assertMeasurements = static function (string $log, array $checkpoint): void {
+			$assertMeasurements = static function (string $log, array $checkpoint, string $label) use ($spawn, $collect): void {
 				$reports = [];
+				$samples = [];
 				foreach (explode("\n", $log) as $line) {
 					if (!str_starts_with($line, '{"type":"wikidebates-parallel-backfill",')) { continue; }
 					$row = json_decode($line, true);
 					if (is_array($row) && ($row['mode'] ?? null) === 'execute') { $reports[] = $row; }
+					if (is_array($row) && ($row['mode'] ?? null) === 'resources') { $samples[] = $row; }
 				}
 				check(count($reports) === 1, 'Expected exactly one collected supervisor report');
+				$fingerprint = hash('sha256', 'wikidebates-trial-session:' . $checkpoint['run_id']);
+				same($fingerprint, $reports[0]['trial_session_fingerprint'] ?? null, 'Collected report binds to journal session');
+				check(count($samples) > 0, 'Actual trial has resource samples');
+				same(count($samples), $reports[0]['trial_resource_measurements']['samples'] ?? null, 'Actual sample count matches final');
+				foreach ($samples as $index => $sample) {
+					same($fingerprint, $sample['trial_session_fingerprint'] ?? null, 'Resource sample binds to journal session');
+					same($index + 1, $sample['trial_sample_index'] ?? null, 'Actual sample sequence');
+				}
+				$statusChild = $spawn($label . '-status', ['Wikidebates:prepareParallelCaches', '--status']);
+				[$statusExit, $statusLog] = $collect($statusChild, 12);
+				$status = json_decode(trim($statusLog), true);
+				check($statusExit === 0 && is_array($status) && ($status['mode'] ?? null) === 'status' &&
+					($status['checkpoint']['trial_session_fingerprint'] ?? null) === $fingerprint &&
+					!array_key_exists('run_id', $status['checkpoint']), 'Independent status binds the trial without exposing private run ID');
 				$m = $reports[0]['page_measurements'] ?? null;
 				check(is_array($m) && $m['status'] === 'reconciled' &&
 					$m['scope'] === 'supervisor-session', 'Real per-page observations reconcile: ' .
@@ -457,7 +473,7 @@ final class WDGraphHttpLab {
 						$m['unique_both_sources'],
 					'Actual historical and direct-edit pages are measured separately and deduplicated');
 			};
-			$assertMeasurements($trialLog, $trial);
+			$assertMeasurements($trialLog, $trial, 'trial');
 
 			// Keep the ordinary cursor nonzero while exercising the full ID
 			// range. Stop after real progress rather than require an entire
@@ -490,7 +506,7 @@ final class WDGraphHttpLab {
 				in_array($full['trial_end_reason'], ['range-exhausted', 'stop-requested'], true) &&
 				$full['last_failure'] === null && $queue->dailyCursor() === $id - 1,
 				'Actual full-range trial starts at zero and preserves ordinary cursor: ' . substr($fullLog, -3000));
-			$assertMeasurements($fullLog, $full);
+			$assertMeasurements($fullLog, $full, 'full-trial');
 			$children['ordinary-after-trial'] = $spawn('ordinary-after-trial', [
 				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
 				'--max-seconds=600', '--minerva-delay-ms=250', '--json'
