@@ -30,22 +30,34 @@ class FragmentService {
 		$derived = $entry['metadata']['_graph_html'] ?? null;
 		if ($derived !== null) {
 			return $reviewed && $stamp === null && is_int($entry['expires'] ?? null) && $entry['expires'] > time() &&
-				self::htmlProofAdmits($derived, $entry['body'], $title, $identity);
+				self::htmlProofAdmits($derived, $entry['body'], $title, $identity, true) &&
+				$entry['expires'] > time();
 		}
-		return $reviewed ? GraphRenderCache::admits($stamp, $title, (int)$identity['pageid'],
-			(int)$identity['revision'], (string)$identity['touched'], GraphRenderCache::API_REASON) : $stamp === null;
+		return $reviewed ? is_int($entry['expires'] ?? null) && $entry['expires'] > time() &&
+			self::fileStampAdmitted($stamp, $title, $identity, GraphRenderCache::API_REASON, true) &&
+			$entry['expires'] > time() : $stamp === null;
+	}
+
+	/** The optional retention rule is only for an existing validated file. */
+	private static function fileStampAdmitted(mixed $stamp, Title $title, array $identity,
+		string $reason, bool $retain): bool {
+		return GraphRenderCache::admits($stamp, $title, (int)$identity['pageid'],
+			(int)$identity['revision'], (string)$identity['touched'], $reason) ||
+			($retain && GraphFileRetention::admits($stamp, $title, (int)$identity['pageid'],
+				(int)$identity['revision'], (string)$identity['touched'], $reason));
 	}
 
 	/** A fragment derived from a page view never claims API parse provenance. */
-	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity): bool {
+	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity,
+		bool $retain = false): bool {
 		return MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) === true &&
 			is_array($proof) && count($proof) === (array_key_exists('profile', $proof) ? 5 : 4) &&
 			(!array_key_exists('profile', $proof) || GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile'])) &&
 			is_int($proof['expires'] ?? null) && $proof['expires'] > time() &&
 			is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
 			is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
-			GraphRenderCache::admits($proof['stamp'] ?? null, $title, (int)$identity['pageid'],
-				(int)$identity['revision'], (string)$identity['touched'], 'page-view');
+			self::fileStampAdmitted($proof['stamp'] ?? null, $title, $identity, 'page-view', $retain) &&
+			$proof['expires'] > time();
 	}
 
 	/** PageForms owns #pfinfo and its renderer; keep old installs optional. */

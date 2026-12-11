@@ -101,12 +101,15 @@ final class GraphHtmlCache {
 		return $proof['stamp'];
 	}
 
-	private static function admits(?array $entry, $title, array $identity): bool {
+	private static function admits(?array $entry, $title, array $identity, bool $retain = true): bool {
 		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
 			return false;
 		}
-		return GraphRenderCache::admits(self::stampForEntry($entry), $title, $identity['pageid'],
-			$identity['revision'], $identity['touched'], 'page-view');
+		$stamp = self::stampForEntry($entry);
+		return (GraphRenderCache::admits($stamp, $title, $identity['pageid'],
+			$identity['revision'], $identity['touched'], 'page-view') ||
+			($retain && GraphFileRetention::admits($stamp, $title, $identity['pageid'],
+				$identity['revision'], $identity['touched'], 'page-view'))) && $entry['expires'] > time();
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
@@ -201,7 +204,10 @@ final class GraphHtmlCache {
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
 				$entry = $store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'];
-				if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+				// A retained file may satisfy its own prewarm, but a new
+				// Reading fragment still needs a strictly current source.
+				if (($entry['variant'] ?? null) === $lookup &&
+					self::admits($entry, $title, $identity, !$allowExactSource)) {
 					return $entry;
 				}
 			}

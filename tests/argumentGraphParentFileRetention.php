@@ -1,0 +1,127 @@
+<?php
+
+/** Opt-in isolated test; default strict graph replay tests remain unchanged. */
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\Reading\GraphFileRetention;
+use MediaWiki\Title\Title;
+
+if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) !== '1' ||
+	getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' ||
+	getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
+	!getenv( 'WD_TEST_MARIADB_SOCKET' ) || !$httpEnabled ) {
+	throw new RuntimeException( 'Explicit disposable retained-file HTTP fixture required' );
+}
+$retain = static fn ( array $stamp ): bool => GraphFileRetention::admits(
+	$stamp, $childTitle, $id, $rev, $touched, 'page-view' );
+check( !$retain( $proof ), 'Retention is not an alternate same-generation admission' );
+$before = $httpLab->parentRetentionSnapshot( $b, true );
+$directFiles = $httpLab->targetedFragmentFiles( $b );
+$oldParent = $cachedPage( $beta );
+$oldParentId = (int)$oldParent->getId();
+$oldParentRev = (int)$oldParent->getLatest();
+
+fsSave( $beta, $debate() );
+fsFlush();
+$commit();
+check( !$hit( $b ) && !$retain( $proof ), 'Dirty graph closes strict and retention admission' );
+$commit();
+$epoch = $repair();
+same( $rev, (int)$cachedPage( $b )->getLatest(), 'Parent edit does not revise child' );
+same( $touched, (string)$cachedPage( $b )->getTouched(), 'Parent edit does not touch child' );
+check( !$hit( $b ) && !$admit( $proof ) && $retain( $proof ), 'Only retained-file policy allows original witness' );
+$commit();
+$registered = $render( $childSource, 'page-view', true );
+check( $shows( $registered, $alpha ) && !$shows( $registered, $beta ), 'Registered parser sees corrected parents' );
+$commit();
+same( $before, $httpLab->parentRetentionSnapshot( $b ), 'All three original HTML files are physically unchanged' );
+same( $api['html'], $httpLab->readApi( $b, 'minerva', 'fragment-cache', 'parent-retained-direct' )['html'],
+	'Existing HTTP direct fragment retained' );
+same( $directFiles, $httpLab->targetedFragmentFiles( $b ), 'Direct HTTP fragment bytes, inode and mtime unchanged' );
+same( $cli['html'], $fragment()['html'], 'Original direct CLI fragment remains readable' );
+same( 'fragment-cache', $fragment()['source'], 'Actual direct CLI file hit' );
+$httpLab->parentRetentionFreshView( $b, [ $alpha ], [ $beta ] );
+$commit();
+
+$denied = Title::newFromText( $beta )->getDBkey();
+$deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+	static function ( $title, $user, $action, &$result ) use ( $denied ): bool {
+		if ( $action === 'read' && !$user->isRegistered() && $title->getDBkey() === $denied ) {
+			$result = 'badaccess-group0';
+			return false;
+		}
+		return true;
+	} );
+try {
+	check( !$retain( $proof ), 'Even former parent permission vetoes retained witness' );
+} finally { $deny = null; }
+$commit();
+$db->update( 'revision', [ 'rev_deleted' => 1 ], [ 'rev_id' => $oldParentRev, 'rev_page' => $oldParentId ], __METHOD__ );
+$commit();
+if ( Journal::pending( $db ) !== [] ) { $epoch = $repair(); }
+$commit();
+check( !$retain( $proof ), 'Original historical source visibility veto survives new public revision' );
+$commit();
+$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $oldParentRev, 'rev_page' => $oldParentId ], __METHOD__ );
+$commit();
+if ( Journal::pending( $db ) !== [] ) { $epoch = $repair(); }
+$commit();
+check( $retain( $proof ), 'Restoring public source recovers original eligibility' );
+$bad = $proof;
+$bad['contract'] = str_repeat( '0', 64 );
+check( !$retain( $bad ) && !$retain( $portalProof ) && !$retain( $legacy ), 'No cross-contract, recent or v2 fallback' );
+$bad = $proof;
+$bad['nodes'] = array_values( array_filter( $bad['nodes'], static fn ( $node ) => $node['id'] !== $id ) );
+check( !$retain( $bad ), 'Missing subject refuses retention' );
+$bad = $proof;
+$bad['nodes'][] = $bad['nodes'][0];
+check( !$retain( $bad ), 'Duplicate node refuses retention' );
+$db->update( Journal::TABLE, [ 'wagc_valid_until' => time() - 1 ],
+	[ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ], __METHOD__ );
+$commit();
+check( !$retain( $proof ), 'Expired current certificate refuses retention' );
+$publish();
+$commit();
+same( $before, $httpLab->parentRetentionSnapshot( $b ), 'Restored public safety retains original HTML' );
+$httpLab->parentRetentionNoNewDerived( $b );
+$httpLab->readApi( $b, 'vector', 'parser', 'parent-retained-fresh-fragment' );
+$commit();
+
+// A real subject edit must regenerate all files, after which an already
+// derived fragment can retain its original source deadline across an edit
+// of another parent. The earlier stale file never certifies a new fragment.
+fsSave( $b, $argument( '|summary=WD graph readable summary changed' ) );
+fsFlush();
+$commit();
+$epoch = $repair();
+check( !$retain( $proof ), 'Own page edit rejects the original retained witness' );
+$commit();
+$httpLab->warm( $b, [ $alpha, 'WD graph readable summary changed' ], [ $beta ] );
+$nextHtml = $httpLab->parentRetentionSnapshot( $b, true );
+check( $before !== $nextHtml, 'Own page revision produces different files' );
+$derived = $httpLab->targetedDerived( $b );
+$derivedFiles = $httpLab->targetedFragmentFiles( $b );
+check( $derivedFiles !== [], 'New strict HTML-derived fragment exists' );
+$commit();
+fsSave( $alpha, $debate() );
+fsFlush();
+$commit();
+$epoch = $repair();
+same( $nextHtml, $httpLab->parentRetentionSnapshot( $b ), 'Second parent edit retains all new subject files' );
+same( $derived['html'], $httpLab->readApi( $b, 'vector', 'fragment-cache', 'parent-retained-derived' )['html'],
+	'Existing derived fragment is retained after a parent edit' );
+same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Derived source deadline and file bytes unchanged' );
+$httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $beta ] );
+$commit();
+
+echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
+	'language' => $language, 'parent_only_edits' => 2,
+	'three_exact_http_and_cli_variants_retained' => true,
+	'original_file_hash_inode_mtime_preserved' => true,
+	'http_direct_and_derived_fragments_retained' => true,
+	'cli_direct_retained' => true, 'registered_parser_fresh' => true,
+	'ordinary_bypass_fresh' => true, 'strict_parser_unchanged' => true,
+	'new_derived_from_stale_refused' => true, 'own_edit_rebuilds' => true,
+	'historical_visibility_permission_contract_expiry_veto' => true,
+	'production_authority' => false,
+], JSON_THROW_ON_ERROR ) . "\n";

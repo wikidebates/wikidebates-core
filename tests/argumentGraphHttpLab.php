@@ -975,6 +975,60 @@ final class WDGraphHttpLab {
 	}
 
 	/** Only for the disposable targeted-replay experiment. */
+	/** Three real HTTP variants and targeted CLI reads; no skin render on hits. */
+	public function parentRetentionSnapshot( string $title, bool $warmIphone = false ): array {
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		if ( $warmIphone ) {
+			same( 'MISS', $this->request( $title, 'minerva', [], [], $iphone )['cache'], 'Cold iPhone exact file' );
+		}
+		$before = $this->renderCount();
+		$cases = [
+			'vector' => [ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+			'android' => [ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+			'iphone' => [ 'minerva', $iphone ],
+		];
+		$result = [];
+		foreach ( $cases as $name => [ $skin, $ua ] ) {
+			$r = $this->request( $title, $skin, [], [], $ua );
+			same( 'HIT', $r['cache'], 'Actual retained HTML hit: ' . $name );
+			$this->transport( $r );
+			$result[$name] = hash( 'sha256', $r['body'] );
+		}
+		$id = \MediaWiki\Title\Title::newFromText( $title )->getArticleID();
+		$target = '--page-id=' . $id;
+		$r = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+		check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $r ), 'Actual retained Vector CLI local hit' );
+		foreach ( [ 'android', 'iphone' ] as $device ) {
+			$r = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $r ), 'Actual retained mobile CLI hit ' . $device );
+		}
+		same( $before, $this->renderCount(), 'Three HTTP and CLI hits require no new skin render' );
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$files = [];
+		foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*' ) as $path ) {
+			if ( !str_ends_with( $path, '.reviewed.cache' ) && basename( $path ) !== 'generation' ) { continue; }
+			clearstatcache( true, $path );
+			$files[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+		}
+		check( count( array_filter( array_keys( $files ), static fn ( $path ) =>
+			str_ends_with( $path, '.reviewed.cache' ) ) ) === 3, 'Exactly three reviewed HTML files' );
+		ksort( $files );
+		$result['files'] = $files;
+		return $result;
+	}
+
+	public function parentRetentionNoNewDerived( string $title ): void {
+		$this->clearReading( $title );
+		$this->assertReading( $title, 'deferred-reviewed-html', null );
+	}
+
+	public function parentRetentionFreshView( string $title, array $required, array $absent ): void {
+		$r = $this->request( $title, 'vector', [ 'Cache-Control: no-cache' ] );
+		same( 'BYPASS; reason=request-headers', $r['cache'], 'Ordinary view bypasses anonymous files' );
+		$this->content( $r, $required, $absent );
+	}
+
+
 	public function targetedHtmlSnapshot( string $title ): array {
 		$before = $this->renderCount();
 		$snapshot = [];

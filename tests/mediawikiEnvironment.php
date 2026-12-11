@@ -110,7 +110,8 @@ function wikidebatesTestConfig($settings): void {
 		'WikidebatesReadingFragments' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE'),
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE') ? $temporary : false,
 		...(defined('WD_TEST_GRAPH_RENDER_CACHE') ? [
-			'WikidebatesNativeGraphCacheReuse' => true
+			'WikidebatesNativeGraphCacheReuse' => true,
+			'WikidebatesNativeGraphParentFileRetention' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1'
 		] : []),
 		...(defined('WD_TEST_GRAPH_PREWARM_WINDOW') ? [
 			'WikidebatesNativeGraphHtmlCacheReuse' => true
