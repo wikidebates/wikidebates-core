@@ -231,6 +231,23 @@ foreach ( $derivedFiles as $path => $originalFacts ) {
 $httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $newAlphaName, $beta ] );
 $commit();
 
+// A new root is added to the existing parent after a scoped shared
+// publication. Test the combination, not two independent features.
+$httpLab->parentRetentionSharedProfile( $b, static function () use (
+	$beta, $debate, $field, $roles, $a, $b, $cachedPage, $commit, $repair, $httpLab
+): void {
+	$subject = $cachedPage( $b );
+	fsSave( $beta, $debate( $field( $roles[1], $a ) ) );
+	fsFlush();
+	$commit();
+	$repair();
+	same( (int)$subject->getLatest(), (int)$cachedPage( $b )->getLatest(), 'New root does not revise the subject' );
+	same( (string)$subject->getTouched(), (string)$cachedPage( $b )->getTouched(), 'New root does not touch the subject' );
+	$commit();
+	$httpLab->parentRetentionFreshView( $b, [ $beta, 'WD graph readable summary changed' ], [] );
+} );
+$commit();
+
 echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'language' => $language, 'parent_only_edits' => 2,
 	'parent_rename_retained' => true,
