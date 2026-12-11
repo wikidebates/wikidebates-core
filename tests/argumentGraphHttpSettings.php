@@ -9,7 +9,9 @@ function wdGraphHttpSettings( $settings ): void {
 		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
-		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
+		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
+			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
+		'CacheDirectory' => $state . '/cache',
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),
@@ -37,6 +39,7 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphCacheReuse' => true,
+		'WikidebatesNativeGraphParentFileRetention' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
@@ -134,7 +137,10 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 			'getUserPermissionsErrors' => [ static function ( $title, $user, $action, &$result ) use ( $state, $cfg ) {
 				if ( $action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_MAIN &&
-					$title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) {
+					( ( $title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) ||
+						( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' &&
+							is_file( $state . '/deny-retention-title' ) &&
+							$title->getDBkey() === file_get_contents( $state . '/deny-retention-title' ) ) ) ) {
 					$result = 'badaccess-group0';
 					return false;
 				}
