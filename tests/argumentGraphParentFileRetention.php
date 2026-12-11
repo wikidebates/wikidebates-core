@@ -238,9 +238,9 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 ): void {
 	$subject = $cachedPage( $b );
 	$commit();
-	// This is a new editorial revision, not an exact manual revert. The
-	// disposable transaction must not introduce a new native revert tag.
-	fsSave( $beta, $debate( $field( $roles[1], $a ) ) . "\n<!-- new parent relation fixture -->" );
+	// Use the other native debate role: a genuine new relation, not an
+	// identical manual revert or an unsupported outer literal comment.
+	fsSave( $beta, $debate( $field( $roles[0], $a ) ) );
 	fsFlush();
 	$commit();
 	$repair();
