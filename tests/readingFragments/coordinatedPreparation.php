@@ -625,6 +625,15 @@ switch ($argv[1] ?? '') {
 			'inspected' => 1, 'statuses' => ['already-valid' => 1]]), "\n";
 		break;
 	case 'MinervaFileCache:prewarm':
+		if ($pageId === 96 || $pageId === 95) {
+			$iphone = in_array('--device=iphone', $argv, true);
+			$paced = in_array('--pace-before-http', $argv, true);
+			if ($paced !== ($iphone && $pageId === 96)) { exit(7); }
+			$state = $iphone || $pageId === 95 ? 'LOCAL_HIT' : 'MISS';
+			echo 'Completed 1 pages; ', json_encode([$state => 1, 'bypassReasons' => []]), "\n";
+			break;
+		}
+		if (in_array('--pace-before-http', $argv, true)) { exit(7); }
 		echo 'Completed 1 pages; ', json_encode(['HIT' => 1, 'bypassReasons' => []]), "\n";
 		break;
 	default:
@@ -649,6 +658,25 @@ PHP;
 		'Two distinct mobile variants are coordinated within a single Minerva phase');
 	$check(microtime(true) - $dualStarted >= 0.2,
 		'Coordinated variants with actual HTTP output are spaced before the second GET');
+	// Keep the real old-Farm fallback above. Advertise the new versioned
+	// class only after testing that path, without requiring the Farm update.
+	if (!defined(\MediaWiki\Extension\MinervaFileCache\TargetedHttpPacing::class . '::VERSION')) {
+		class TestTargetedHttpPacingCapability { public const VERSION = 1; }
+		class_alias(TestTargetedHttpPacingCapability::class,
+			\MediaWiki\Extension\MinervaFileCache\TargetedHttpPacing::class);
+	}
+	$modern = new CachePreparationCommands($root, 'fr', 1500, 10, ['android', 'iphone']);
+	$started = hrtime(true);
+	$check($modern->prepare('minerva', 96) ===
+		['ok' => true, 'status' => 'android=MISS;iphone=LOCAL_HIT'],
+		'After a first-device HTTP request, only the second child receives deferred pacing');
+	$localPairMs = (hrtime(true) - $started) / 1000000;
+	$check($modern->prepare('minerva', 95) ===
+		['ok' => true, 'status' => 'android=LOCAL_HIT;iphone=LOCAL_HIT'],
+		'Two local hits request no pacing at all');
+	echo json_encode(['type' => 'mobile_pacing_routing_fixture',
+		'configured_delay_ms' => 1500, 'mock_miss_then_local_ms' => round($localPairMs, 2)],
+		JSON_THROW_ON_ERROR) . "\n";
 	try {
 		new CachePreparationCommands($root, 'fr', 250, 10, ['android', 'android']);
 		throw new RuntimeException('Duplicate mobile variant accepted');

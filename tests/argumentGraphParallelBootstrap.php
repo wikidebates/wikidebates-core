@@ -26,6 +26,13 @@ if (!preg_match('/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database']) ||
 	throw new RuntimeException('Invalid guarded parallel fixture command');
 }
 foreach (array_slice($argv, 2) as $arg) {
+	// Only the actual targeted mobile child may request deferred pacing.
+	// Keep the isolated fixture's exact existing command and argument guards.
+	if ($arg === '--pace-before-http' && ($argv[1] ?? '') === 'MinervaFileCache:prewarm' &&
+		in_array('--skip-valid', $argv, true) && in_array('--retries=0', $argv, true) &&
+		in_array('--delay-ms=250', $argv, true)) {
+		continue;
+	}
 	if (!in_array($arg, [
 		'--wiki=' . $cfg['database'], '--execute', '--status', '--stop', '--reviewed-graph',
 		'--workers=3', '--minerva-devices=android,iphone', '--minerva-delay-ms=250',
