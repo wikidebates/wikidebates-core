@@ -25,10 +25,18 @@ on:
       - 'maintenance/prepareDailyCaches.php'
       - 'tests/php/parallelBackfillState.php'
       - 'tests/php/parallelBackfillGovernor.php'
+      - 'tests/php/parallelBackfillRegimePolicy.php'
+      - 'tests/php/parallelBackfillReconstructionPolicy.php'
+      - 'tests/php/parallelBackfillRegimeObservations.php'
+      - 'src/Reading/ReviewedCacheCoverage.php'
+      - 'tests/php/reviewedCacheCoverage.php'
+      - 'tests/php/parallelBackfillTrialMeasurements.php'
+      - 'tests/php/parallelBackfillFarmGate.php'
       - 'tests/php/parallelBackfillRetryPolicy.php'
       - 'tests/php/parallelBackfillIdentityChange.php'
       - 'tests/php/parallelBackfillWorkerExit.php'
       - 'tests/readingFragments/parallelBackfillFullstack.php'
+      - 'tests/readingFragments/summarizeReviewedCacheCanary.cjs'
       - 'tests/readingFragments/bootstrap.php'
       - 'tests/readingFragments/parallelBackfillJournal.php'
       - '.github/workflows/parallel-backfill.yml'
@@ -51,6 +59,18 @@ jobs:
         run: |
           php -l src/Reading/ParallelBackfillState.php
           php -l src/Reading/ParallelBackfillGovernor.php
+          php -l src/Reading/ParallelBackfillRegimePolicy.php
+          php -l tests/php/parallelBackfillRegimePolicy.php
+          php -l src/Reading/ParallelBackfillReconstructionPolicy.php
+          php -l tests/php/parallelBackfillReconstructionPolicy.php
+          php -l src/Reading/ParallelBackfillRegimeObservations.php
+          php -l tests/php/parallelBackfillRegimeObservations.php
+          php -l src/Reading/ReviewedCacheCoverage.php
+          php -l tests/php/reviewedCacheCoverage.php
+          php -l src/Reading/ParallelBackfillTrialMeasurements.php
+          php -l tests/php/parallelBackfillTrialMeasurements.php
+          php -l src/Reading/ParallelBackfillFarmGate.php
+          php -l tests/php/parallelBackfillFarmGate.php
           php -l src/Reading/ParallelBackfillRetryPolicy.php
           php -l tests/php/parallelBackfillRetryPolicy.php
           php -l tests/php/parallelBackfillIdentityChange.php
@@ -84,6 +104,12 @@ jobs:
         run: |
           php tests/php/parallelBackfillState.php
           php tests/php/parallelBackfillGovernor.php
+          php tests/php/parallelBackfillRegimePolicy.php
+          php tests/php/parallelBackfillReconstructionPolicy.php
+          php tests/php/parallelBackfillRegimeObservations.php
+          php tests/php/reviewedCacheCoverage.php
+          php tests/php/parallelBackfillTrialMeasurements.php
+          php tests/php/parallelBackfillFarmGate.php
           php tests/php/parallelBackfillRetryPolicy.php
           php tests/php/parallelBackfillIdentityChange.php
           php tests/php/parallelBackfillWorkerExit.php
@@ -93,6 +119,10 @@ jobs:
           php tests/php/dailyCacheDeferral.php
           php tests/php/dailyCacheScanIncident.php
           sh tests/readingFragments/scanWindowScript.sh
+      - name: Reconcile collected canary logs offline
+        run: |
+          node --check tests/readingFragments/summarizeReviewedCacheCanary.cjs
+          node tests/readingFragments/summarizeReviewedCacheCanary.cjs --self-test
       - name: Test the actual Farm shared deployment lock per batch
         run: |
           FARM="$RUNNER_TEMP/cache-window-farm-lock"

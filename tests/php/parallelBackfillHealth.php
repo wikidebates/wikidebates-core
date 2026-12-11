@@ -66,6 +66,12 @@ $missing = ParallelBackfillHealth::missingNextWiki($done, $now);
 $assert($missing['type'] === 'next-backfill-missing' &&
 	$missing['reason'] === 'checkpoint-not-created',
 	'Missing EN after an hour of completed FR is a supervisor incident');
+$trialEnded = $done;
+$trialEnded['state'] = 'trial-ended';
+$trialEnded['trial'] = true;
+$assert(ParallelBackfillHealth::incident($trialEnded, $now) === null &&
+	ParallelBackfillHealth::missingNextWiki($trialEnded, $now) === null,
+	'A collected trial neither represents a missing handoff nor an abandoned supervisor');
 $done['heartbeat_at'] = $now - 120;
 $assert(ParallelBackfillHealth::missingNextWiki($done, $now) === null,
 	'Normal handoff from FR to EN is not an alert');

@@ -8,21 +8,26 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 	throw new RuntimeException( 'Not a guarded disposable CLI fixture' );
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
-if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+$coverage = $argv === [ $argv[0], 'coverage' ];
+require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
+if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
 	filetype( $cfg['socket'] ) !== 'socket' ||
 	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	!in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
-	count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) {
+		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
 foreach ( array_slice( $argv, 3 ) as $arg ) {
-	if ( !in_array( $arg, [ '--json', '--device=android', '--device=iphone', '--skip-valid' ], true ) ) {
+	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
+		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
+	if ( !$mobilePacingOption &&
+		!in_array( $arg, [ '--json', '--device=android', '--device=iphone', '--skip-valid' ], true ) ) {
 		throw new RuntimeException( 'Unapproved fixture maintenance option' );
 	}
 }
@@ -32,6 +37,11 @@ putenv( 'MW_INSTALL_PATH=' . $cfg['install'] );
 require_once __DIR__ . '/argumentGraphHttpSettings.php';
 // A readable fixture config path prevents the ordinary runner from entering
 // no-LocalSettings mode; the callback above supplies the actual settings.
+if ( $coverage ) {
+	// Fixed test entrypoint, never a caller-controlled path or script.
+	define( 'WD_TEST_HTTP_COVERAGE_ENTRYPOINT', true );
+	$argv[1] = __DIR__ . '/argumentGraphHttpCoverage.php';
+}
 $argv[] = '--conf=' . __DIR__ . '/argumentGraphHttpSettings.php';
 $_SERVER['argv'] = $argv;
 $_SERVER['argc'] = count( $argv );

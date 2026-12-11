@@ -328,6 +328,193 @@ try {
 		$deferQueue->current(1) !== null,
 		'Full scan can complete while a failed page remains retryable');
 
+	// Trials require an existing historical checkpoint. A collected trial
+	// preserves the ordinary cursor even if a later lane made progress.
+	$trialRoot = $root . '/trial';
+	if (!mkdir($trialRoot, 0700)) { throw new RuntimeException('Cannot make trial fixture'); }
+	$trialQueue = new CachePreparationQueue($trialRoot, 'trialwikidebates');
+	$trialJournal = new ParallelBackfillJournal($trialQueue, 'trialwikidebates');
+	$trialQueue->saveDailyCursor(100);
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, false, true, true));
+	$prior = $trialJournal->activate(100, 110, 2, $signature);
+	$trialJournal->exhausted($prior['run_id'], 0);
+	$trialJournal->exhausted($prior['run_id'], 1);
+	$trialJournal->markComplete($prior['run_id']);
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, true, false, true));
+	$trial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialToken = $trial['run_id'];
+	parallelAssert($trial['trial'] && $trial['desired_workers'] === 0 &&
+		ParallelBackfillJournal::blocksDailyScan($trial), 'Trial requires normal supervisor ownership');
+	mustReject(fn() => $trialJournal->activate(100, 110, 2, $signature, false, true));
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	$trialJournal->completed($trialToken, 1, 106, 'complete', ['vector' => 'CREATED']);
+	$trialQueue->enqueue(103, 203);
+	$trialPending = $trialQueue->current(103);
+	$trialJournal->stopForGraph($trialToken);
+	$stoppedTrial = $trialJournal->snapshot();
+	$orphan = $trialJournal->tryLockLane(63);
+	parallelAssert(is_resource($orphan), 'Orphan edit lane fixture');
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	fclose($orphan);
+	$trialQueue->saveDailyCursor(101);
+	mustReject(fn() => $trialJournal->markTrialEnded($trialToken));
+	$trialQueue->saveDailyCursor(100);
+	parallelAssert($trialJournal->snapshot() === $stoppedTrial, 'Rejected trial ends preserve evidence');
+	$trialJournal->markTrialEnded($trialToken);
+	$ended = $trialJournal->snapshot();
+	parallelAssert($ended['state'] === 'trial-ended' && $ended['trial_end_reason'] === 'graph-deferred' &&
+		$ended['lanes'] === $stoppedTrial['lanes'] && $ended['metrics'] === $stoppedTrial['metrics'] &&
+		$ended['desired_workers'] === 0 && !ParallelBackfillJournal::blocksDailyScan($ended) &&
+		$trialQueue->dailyCursor() === 100 && $trialQueue->current(103) === $trialPending,
+		'Collected graph interruption releases ordinary scan without claiming completion or losing queue');
+	mustReject(fn() => $trialJournal->completed($trialToken, 0, 101, 'complete', []));
+	mustReject(fn() => $trialJournal->activate(100, 110, 3, $signature, false, true, true));
+	$secondTrial = $trialJournal->activate(100, 110, 3, $signature, true, true, true);
+	$token = $secondTrial['run_id'];
+	foreach ([0, 1, 2] as $lane) { $trialJournal->exhausted($token, $lane); }
+	mustReject(fn() => $trialJournal->markComplete($token));
+	$trialJournal->stop();
+	$trialJournal->markTrialEnded($token);
+	parallelAssert($trialJournal->snapshot()['trial_end_reason'] === 'range-exhausted' &&
+		$trialQueue->dailyCursor() === 100, 'Exhausted trial still never resets the ordinary cursor');
+	$thirdTrial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialJournal->stop();
+	$trialJournal->markTrialEnded($thirdTrial['run_id']);
+	parallelAssert($trialJournal->snapshot()['trial_end_reason'] === 'stop-requested',
+		'Time budget or explicit stop is not full exhaustion');
+	// A reconstruction trial may cover IDs before the ordinary cursor,
+	// without rewinding it or adopting the trial's scanned frontier.
+	$trialQueue->saveDailyCursor(103);
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, true, true, false, 103));
+	mustReject(fn() => $trialJournal->activate(1, 110, 3, $signature, true, true, true, 103));
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, true, true, true, 102));
+	$full = $trialJournal->activate(0, 110, 3, $signature, true, true, true, 103);
+	parallelAssert($full['start_after'] === 0 && $full['trial_cursor_before'] === 103 &&
+		$trialQueue->dailyCursor() === 103, 'Full trial starts at zero while ordinary cursor remains unchanged');
+	$trialJournal->completed($full['run_id'], 0, 1, 'complete', ['vector' => 'CREATED']);
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, false, true, true));
+	mustReject(fn() => $trialJournal->activate(0, 110, 3, $signature, false, true, true, 104));
+	$fullResume = $trialJournal->activate(0, 120, 3, $signature, false, true, true, 103);
+	parallelAssert($fullResume['lanes'] === $trialJournal->snapshot()['lanes'] &&
+		$fullResume['lanes'][0]['after'] === 1 && $fullResume['high_watermark'] === 110 &&
+		$fullResume['trial_cursor_before'] === 103 &&
+		$fullResume['run_id'] !== $full['run_id'], 'Full trial resume preserves its own lanes and original cursor');
+	$trialJournal->stop();
+	$trialQueue->saveDailyCursor(104);
+	mustReject(fn() => $trialJournal->markTrialEnded($fullResume['run_id']));
+	$trialQueue->saveDailyCursor(103);
+	$trialJournal->markTrialEnded($fullResume['run_id']);
+	parallelAssert($trialJournal->snapshot()['state'] === 'trial-ended' &&
+		$trialJournal->snapshot()['trial_cursor_before'] === 103 &&
+		$trialQueue->dailyCursor() === 103 && $trialQueue->current(103) === $trialPending,
+		'Collected full trial leaves ordinary cursor and queued edits intact');
+	$trialQueue->saveDailyCursor(100);
+	$failedTrial = $trialJournal->activate(100, 110, 2, $signature, true, true, true);
+	$trialJournal->failed($failedTrial['run_id'], 0, 101, 'WRITE_FAILED');
+	mustReject(fn() => $trialJournal->markTrialEnded($failedTrial['run_id']));
+	parallelAssert(ParallelBackfillJournal::blocksDailyScan($trialJournal->snapshot()),
+		'Failed trial must not clear the safety gate');
+
+	// Durable reconstruction is not a collected trial. A clean stop
+	// preserves the ranges and the independently held ordinary cursor.
+	$rebuildQueue = new CachePreparationQueue($root, 'rebuildwikidebates');
+	$rebuildJournal = new ParallelBackfillJournal($rebuildQueue, 'rebuildwikidebates');
+	$rebuildQueue->saveDailyCursor(103);
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, false, true, false, null, 103));
+	$prior = $rebuildJournal->activate(103, 110, 3, $signature);
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($prior['run_id'], $lane); }
+	$rebuildJournal->markComplete($prior['run_id']);
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, true, true, 103, 103));
+	mustReject(fn() => $rebuildJournal->activate(1, 110, 3, $signature, true, true, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, false, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 110, 3, $signature, true, true, false, null, 104));
+	$rebuild = $rebuildJournal->activate(0, 110, 3, $signature, true, true, false, null, 103);
+	$token = $rebuild['run_id'];
+	parallelAssert($rebuild['reconstruction_cursor_before'] === 103 && $rebuild['start_after'] === 0 &&
+		!isset($rebuild['trial']) && $rebuildQueue->dailyCursor() === 103,
+		'Durable full sweep starts independently of the ordinary scan');
+	$rebuildJournal->completed($token, 0, 1, 'complete', ['vector' => 'CREATED']);
+	$rebuildQueue->enqueue(103, 303);
+	$pending = $rebuildQueue->current(103);
+	$rebuildJournal->stopForGraph($token);
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->markPaused($token));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal->markPaused($token);
+	$paused = $rebuildJournal->snapshot();
+	parallelAssert($paused['state'] === 'paused' && ParallelBackfillJournal::blocksDailyScan($paused) &&
+		$paused['lanes'][0]['after'] === 1 && $paused['metrics']['completed'] === 1,
+		'Graph pause retains reconstruction progress and blocks only ordinary historical scan locally');
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, true, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 4, $signature, false, true, false, null, 103));
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, str_repeat('b', 64), false, true, false, null, 103));
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 104));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal = new ParallelBackfillJournal($rebuildQueue, 'rebuildwikidebates');
+	$resumed = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	parallelAssert($resumed['lanes'] === $paused['lanes'] && $resumed['metrics'] === $paused['metrics'] &&
+		$resumed['high_watermark'] === 110 && $resumed['run_id'] !== $token,
+		'New bounded session keeps old range geometry, counters and high watermark');
+	mustReject(fn() => $rebuildJournal->completed($token, 0, 2, 'complete', []));
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($resumed['run_id'], $lane); }
+	mustReject(fn() => $rebuildJournal->markComplete($resumed['run_id']));
+	$rebuildJournal->stop();
+	$rebuildQueue->saveDailyCursor(104);
+	mustReject(fn() => $rebuildJournal->markComplete($resumed['run_id']));
+	$rebuildQueue->saveDailyCursor(103);
+	$rebuildJournal->markComplete($resumed['run_id']);
+	$done = $rebuildJournal->snapshot();
+	parallelAssert($done['state'] === 'complete' && !ParallelBackfillJournal::blocksDailyScan($done) &&
+		$rebuildQueue->dailyCursor() === 103 && $rebuildQueue->current(103) === $pending,
+		'Exhausted full reconstruction preserves ordinary cursor and pending direct edits');
+
+	$history = ParallelBackfillJournal::reconstructionHistory($done);
+	parallelAssert(ParallelBackfillJournal::validReconstructionHistory($history) &&
+		$history['cache_signature'] === $signature &&
+		$history['completed_at'] === $done['heartbeat_at'] &&
+		$history['cycle'] !== $done['run_id'] && $done['desired_workers'] === 0,
+		'Completed reconstruction has a durable non-session completion identity');
+	$oldFormat = $done;
+	unset($oldFormat['last_reconstruction']);
+	parallelAssert(ParallelBackfillJournal::reconstructionHistory($oldFormat) === $history,
+		'Older completed reconstruction can supply its original identity');
+	$afterRebuild = $rebuildJournal->activate(103, 110, 2, $signature, true, true, true);
+	parallelAssert($afterRebuild['last_reconstruction'] === $history,
+		'New measurement trial cannot erase previous completed reconstruction history');
+	$rebuildJournal->stop();
+	$rebuildJournal->markTrialEnded($afterRebuild['run_id']);
+	$next = $rebuildJournal->activate(0, 120, 3, $signature, true, true, false, null, 103);
+	parallelAssert($next['last_reconstruction'] === $history,
+		'New incomplete reconstruction does not replace last completed one');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($next['run_id']);
+	parallelAssert($rebuildJournal->snapshot()['last_reconstruction'] === $history,
+		'Pause does not claim another completed reconstruction');
+	$next = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	foreach ([0, 1, 2] as $lane) { $rebuildJournal->exhausted($next['run_id'], $lane); }
+	$rebuildJournal->stop();
+	$rebuildJournal->markComplete($next['run_id']);
+	$latestHistory = ParallelBackfillJournal::reconstructionHistory($rebuildJournal->snapshot());
+	parallelAssert($latestHistory['cycle'] !== $history['cycle'] &&
+		$latestHistory['cache_signature'] === $signature,
+		'Only actual exhaustion and collected completion publish a new cycle identity');
+
+	$scheduled = $rebuildJournal->activate(0, 120, 3, $signature, true, true, false, null, 103, true);
+	parallelAssert($scheduled['scheduled_reconstruction'] === true, 'Scheduler owns only its own marked cycles');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($scheduled['run_id']);
+	$rebuildJournal->requestManualStop();
+	parallelAssert($rebuildJournal->snapshot()['manual_stop_requested'] === true,
+		'Explicit operator stop prevents future scheduled resumes even when already paused');
+	mustReject(fn() => $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103, true));
+	$manualResume = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103);
+	parallelAssert(!isset($manualResume['manual_stop_requested']) && $manualResume['scheduled_reconstruction'] === true,
+		'Only explicit operator resume clears the sticky stop');
+	$rebuildJournal->stop();
+	$rebuildJournal->markPaused($manualResume['run_id']);
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());

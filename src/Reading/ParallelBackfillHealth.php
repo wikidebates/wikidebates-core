@@ -51,7 +51,8 @@ final class ParallelBackfillHealth {
 		if ($staleAfterSeconds < 60 || $staleAfterSeconds > 86400) {
 			throw new \InvalidArgumentException('Invalid supervisor heartbeat threshold');
 		}
-		if ($checkpoint === null || in_array($checkpoint['state'] ?? null, ['complete', 'paused', 'retired'], true)) {
+		if ($checkpoint === null || in_array($checkpoint['state'] ?? null, ['complete', 'paused', 'retired'], true) ||
+			(($checkpoint['state'] ?? null) === 'trial-ended' && ($checkpoint['trial'] ?? null) === true)) {
 			return null;
 		}
 		$runId = $checkpoint['run_id'] ?? null;

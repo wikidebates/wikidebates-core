@@ -21,18 +21,46 @@ if ($testSocket !== null) {
 	checkIsolatedSocket($testSocket);
 	$testDatabase = 'wd_isolated_' . bin2hex(random_bytes(8));
 	$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
-	$connection->query('CREATE DATABASE `' . $testDatabase . '` CHARACTER SET binary');
-	$connection->select_db($testDatabase);
-	register_shutdown_function(static function() use ($testSocket, $testDatabase): void {
-		$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
-		$connection->query('DROP DATABASE `' . $testDatabase . '`');
-	});
-	$connection->multi_query(file_get_contents($install . '/maintenance/tables-generated.sql'));
-	do {
-		$result = $connection->store_result();
-		if ($result) { $result->free(); }
-	} while ($connection->more_results() && $connection->next_result());
+	$databases = [$testDatabase];
+	if (defined('WD_TEST_DUAL_WIKI_HTTP')) {
+		require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
+		$language = getenv('WD_TEST_LANGUAGE');
+		if (!wdGraphHttpCiSocket($testSocket) || !in_array($language, ['fr', 'en'], true) ||
+			(int)$connection->query('SELECT @@skip_networking')->fetch_row()[0] !== 1 ||
+			$connection->query('SELECT @@socket')->fetch_row()[0] !== '/run/mysqld/mariadb.sock') {
+			throw new RuntimeException('Named fixture needs the isolated CI MariaDB container');
+		}
+		$existing = array_column($connection->query('SHOW DATABASES')->fetch_all(), 0);
+		if (array_diff($existing, ['information_schema', 'mysql', 'performance_schema', 'sys'])) {
+			throw new RuntimeException('Named fixture refuses any pre-existing user database');
+		}
+		$testDatabase = $language . 'wikidebates';
+		$databases = [$testDatabase, ($language === 'fr' ? 'en' : 'fr') . 'wikidebates'];
+	}
+	foreach ($databases as $database) {
+		// Never use IF NOT EXISTS. Cleanup is registered only for a database
+		// this invocation actually created on the guarded disposable socket.
+		$connection->query('CREATE DATABASE `' . $database . '` CHARACTER SET binary');
+		register_shutdown_function(static function() use ($testSocket, $database): void {
+			$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$connection->query('DROP DATABASE `' . $database . '`');
+		});
+		$connection->select_db($database);
+		$connection->multi_query(file_get_contents($install . '/maintenance/tables-generated.sql'));
+		do {
+			$result = $connection->store_result();
+			if ($result) { $result->free(); }
+		} while ($connection->more_results() && $connection->next_result());
+	}
 	$connection->close();
+	if (defined('WD_TEST_DUAL_WIKI_HTTP')) {
+		$marker = $temporary . '/dual-wiki-fixture.json';
+		$bytes = json_encode(['socket' => $testSocket, 'primary' => $testDatabase,
+			'peer' => $databases[1]], JSON_THROW_ON_ERROR);
+		if (file_put_contents($marker, $bytes) !== strlen($bytes) || !chmod($marker, 0600)) {
+			throw new RuntimeException('Cannot publish private named fixture marker');
+		}
+	}
 } elseif (defined('WD_TEST_LUA_ARCHIVE_FIXTURE')) {
 	// A private SQLite snapshot created by the archive migration regression.
 	$fixture = WD_TEST_LUA_ARCHIVE_FIXTURE;
