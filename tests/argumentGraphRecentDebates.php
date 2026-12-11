@@ -1024,6 +1024,14 @@ try {
 	$commit();
 	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ), 'Known global quarantine does not request targeted repair' );
 	same( 'unavailable', $orphanReady(), 'Move readiness does not wait through global quarantine' );
+} catch ( \Throwable $failure ) {
+	// Preserve the original disposable failure if cleanup subsequently
+	// detects an aborted transaction.
+	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
+		fwrite( STDERR, 'WD_PARENT_FIXTURE_FAILURE ' . get_class( $failure ) . ': ' . $failure->getMessage() . "\n" );
+		fwrite( STDERR, $failure->getTraceAsString() . "\n" );
+	}
+	throw $failure;
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }

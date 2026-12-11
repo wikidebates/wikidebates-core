@@ -237,6 +237,7 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 	$beta, $debate, $field, $roles, $a, $b, $cachedPage, $commit, $repair, $httpLab
 ): void {
 	$subject = $cachedPage( $b );
+	$commit();
 	fsSave( $beta, $debate( $field( $roles[1], $a ) ) );
 	fsFlush();
 	$commit();

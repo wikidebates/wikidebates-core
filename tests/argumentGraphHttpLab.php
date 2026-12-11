@@ -1188,6 +1188,9 @@ final class WDGraphHttpLab {
 		$page = \MediaWiki\Title\Title::newFromText( $title );
 		$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $page );
 		check( is_array( $identity ) && is_string( $contract ), 'Current exact public pilot identity and contract' );
+		// Release the coordinator's read transaction before independent
+		// HTTP/CLI publication and the subsequent editorial transaction.
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		$pilot = [
 			'version' => 1, 'language' => $this->language, 'graph_contract' => $contract,
 			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '9', 64 ),
@@ -1245,7 +1248,9 @@ final class WDGraphHttpLab {
 			};
 			$files = $snapshot();
 			same( 2, count( $files ), 'Exactly one Vector and one mobile shared file' );
+			echo "WD_PARENT_SHARED_STAGE=published\n";
 			$editParent();
+			echo "WD_PARENT_SHARED_STAGE=parent-edited\n";
 			$renderBeforeReplay = $this->renderCount();
 			foreach ( $cases as [ $skin, $ua ] ) {
 				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
