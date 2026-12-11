@@ -975,6 +975,347 @@ final class WDGraphHttpLab {
 	}
 
 	/** Only for the disposable targeted-replay experiment. */
+	/** Three real HTTP variants and targeted CLI reads; no skin render on hits. */
+	public function parentRetentionSnapshot( string $title, bool $warmIphone = false ): array {
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		if ( $warmIphone ) {
+			same( 'MISS', $this->request( $title, 'minerva', [], [], $iphone )['cache'], 'Cold iPhone exact file' );
+		}
+		$before = $this->renderCount();
+		$cases = [
+			'vector' => [ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+			'android' => [ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+			'iphone' => [ 'minerva', $iphone ],
+		];
+		$result = [];
+		foreach ( $cases as $name => [ $skin, $ua ] ) {
+			$r = $this->request( $title, $skin, [], [], $ua );
+			same( 'HIT', $r['cache'], 'Actual retained HTML hit: ' . $name );
+			$this->transport( $r );
+			$result[$name] = hash( 'sha256', $r['body'] );
+		}
+		$id = \MediaWiki\Title\Title::newFromText( $title )->getArticleID();
+		$target = '--page-id=' . $id;
+		$r = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+		check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $r ), 'Actual retained Vector CLI local hit' );
+		foreach ( [ 'android', 'iphone' ] as $device ) {
+			$r = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $r ), 'Actual retained mobile CLI hit ' . $device );
+		}
+		same( $before, $this->renderCount(), 'Three HTTP and CLI hits require no new skin render' );
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$files = [];
+		foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*' ) as $path ) {
+			if ( !str_ends_with( $path, '.reviewed.cache' ) && basename( $path ) !== 'generation' ) { continue; }
+			clearstatcache( true, $path );
+			$files[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+		}
+		check( count( array_filter( array_keys( $files ), static fn ( $path ) =>
+			str_ends_with( $path, '.reviewed.cache' ) ) ) === 3, 'Exactly three reviewed HTML files' );
+		ksort( $files );
+		$result['files'] = $files;
+		return $result;
+	}
+
+	/** Only disposable fixture files: restore the original inode after each refusal. */
+	public function parentRetentionTamper( string $title, int $formerParent, bool $derived = false ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = [];
+		if ( !$derived ) {
+			foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+				$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+				check( ( $entry['retention']['version'] ?? null ) === 1, 'Every reviewed HTML fixture is sealed' );
+				if ( $entry['identity']['skin'] === 'vector' ) { $paths['html'] = $path; }
+			}
+			check( isset( $paths['html'] ), 'Vector fixture exists' );
+		}
+		foreach ( glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' ) as $path ) {
+			$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			if ( isset( $entry['metadata'][$derived ? '_graph_html' : '_graph_cache'] ) ) {
+				$paths['reading'] = $path;
+			}
+		}
+		check( isset( $paths['reading'] ), 'Expected direct or derived fixture exists' );
+		$count = 0;
+		foreach ( $paths as $kind => $path ) {
+			$original = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			check( ( $original['retention']['version'] ?? null ) === 1 &&
+				preg_match( '/\A[a-f0-9]{64}\z/D', $original['retention']['mac'] ?? '' ),
+				'Original real publication is sealed' );
+			foreach ( [ 'omitted-parent', 'revision', 'reverse-digest', 'deadline', 'body-rehashed',
+				'invalid-mac', 'legacy-unsealed' ] as $mutation ) {
+				$entry = $original;
+				if ( $kind === 'html' ) {
+					$stamp =& $entry['reviewed_proof']['stamp'];
+				} elseif ( $derived ) {
+					$stamp =& $entry['metadata']['_graph_html']['stamp'];
+				} else {
+					$stamp =& $entry['metadata']['_graph_cache'];
+				}
+				$parents = array_column( $stamp['nodes'], 'id' );
+				check( in_array( $formerParent, $parents, true ), 'Former parent in actual sealed source list' );
+				switch ( $mutation ) {
+					case 'omitted-parent':
+						$stamp['nodes'] = array_values( array_filter( $stamp['nodes'],
+							static fn( $node ) => $node['id'] !== $formerParent ) );
+						break;
+					case 'revision':
+						foreach ( $stamp['nodes'] as &$node ) {
+							if ( $node['id'] === $formerParent ) { $node['revision']++; }
+						}
+						unset( $node );
+						break;
+					case 'reverse-digest':
+						$stamp['reverse_sha256'] = str_repeat( '0', 64 );
+						break;
+					case 'deadline':
+						$entry['expires']++;
+						break;
+					case 'body-rehashed':
+						$entry['body'] .= 'WD_TAMPERED_RETENTION_SENTINEL';
+						if ( $kind === 'html' ) {
+							$entry['reviewed_proof']['body_sha256'] = hash( 'sha256', $entry['body'] );
+						} elseif ( $derived ) {
+							$entry['metadata']['_graph_html']['fragment_sha256'] = hash( 'sha256', $entry['body'] );
+						}
+						break;
+					case 'invalid-mac':
+						$entry['retention']['mac'] = str_repeat( '0', 64 );
+						break;
+					case 'legacy-unsealed':
+						unset( $entry['retention'] );
+						break;
+				}
+				unset( $stamp );
+				$backup = $path . '.fixture-original';
+				check( !file_exists( $backup ) && rename( $path, $backup ), 'Protect original disposable inode' );
+				try {
+					$payload = gzencode( json_encode( $entry, JSON_THROW_ON_ERROR |
+						JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 3 );
+					check( file_put_contents( $path, $payload ) === strlen( $payload ) && chmod( $path, 0600 ),
+						'Install only disposable tampered snapshot' );
+					if ( $kind === 'html' ) {
+						$r = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ] );
+						check( $r['cache'] !== 'HIT' && !str_contains( $r['body'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real HTTP refuses ' . $mutation );
+						same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+							'Real local admission refuses ' . $mutation );
+					} else {
+						$r = $this->readApi( $title, 'vector', 'parser', 'retention-tampered-' . $mutation );
+						check( !str_contains( $r['html'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real Reading never returns tampered bytes' );
+					}
+					$count++;
+				} finally {
+					if ( is_file( $path ) ) { unlink( $path ); }
+					check( rename( $backup, $path ), 'Restore original disposable file without changing inode' );
+				}
+			}
+		}
+		return $count;
+	}
+
+
+	/** Exercise actual file refusal without regenerating the fixture's old files. */
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$before = [];
+		$locks = [];
+		try {
+			foreach ( [ 'html', 'reading' ] as $kind ) {
+				$dirs = glob( $this->state . '/' . $kind . '/*/' . substr( $key, 0, 2 ) . '/' . $key );
+				same( 1, count( $dirs ), 'Exactly one disposable store directory' );
+				$dir = $dirs[0];
+				foreach ( glob( $dir . '/*.cache' ) as $path ) {
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+					check( ( $entry['retention']['version'] ?? null ) === 1, 'Real old sealed file remains physically present' );
+					$before[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+				}
+				$lock = fopen( $dir . '/fill.lock', 'c' );
+				check( is_resource( $lock ) && flock( $lock, LOCK_EX | LOCK_NB ), 'Hold existing disposable fill lock' );
+				$locks[] = $lock;
+			}
+			same( 4, count( $before ), 'Three original HTML files and one original fragment' );
+			$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+			foreach ( [
+				[ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+				[ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+				[ 'minerva', $iphone ],
+			] as [ $skin, $ua ] ) {
+				$probe = $this->state . '/local-probe.json';
+				if ( is_file( $probe ) ) { unlink( $probe ); }
+				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
+				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Real HTML refuses original file: ' . $label );
+				same( false, json_decode( file_get_contents( $probe ), true, 512, JSON_THROW_ON_ERROR ),
+					'Actual local prewarm refuses original file: ' . $label );
+				$this->content( $r, [ 'WD graph readable summary' ], [ $denied ] );
+			}
+			$r = $this->readApi( $title, 'vector', 'parser', $label );
+			check( !$this->has( $r['html'], $denied ), 'Actual API does not replay former parent: ' . $label );
+			foreach ( $before as $path => $facts ) {
+				clearstatcache( true, $path );
+				same( $facts, [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ],
+					'Refusal did not overwrite original fixture file' );
+			}
+			return 4;
+		} finally {
+			foreach ( $locks as $lock ) { fclose( $lock ); }
+		}
+	}
+
+	public function parentRetentionDeniedTitle( ?string $title ): void {
+		$path = $this->state . '/deny-retention-title';
+		if ( $title === null ) {
+			if ( is_file( $path ) ) { unlink( $path ); }
+		} else {
+			check( file_put_contents( $path, \MediaWiki\Title\Title::newFromText( $title )->getDBkey() ) !== false,
+				'Disposable HTTP permission fixture set' );
+		}
+	}
+
+
+	/** Combine the bounded profile pilot and retained-file policies in one real fixture. */
+	public function parentRetentionSharedProfile( string $title, callable $editParent ): void {
+		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$cases = [ [ 'vector', $desktop ], [ 'minerva', $android ], [ 'minerva', $iphone ] ];
+		$this->request( $title, 'vector', [ 'X-WD-Test-Profile-Environment: yes' ], [], $desktop );
+		$digest = json_decode( file_get_contents( $this->state . '/profile-environment.json' ), true, 16, JSON_THROW_ON_ERROR );
+		check( is_string( $digest ) && preg_match( '/\A[a-f0-9]{64}\z/D', $digest ), 'Actual retained profile environment' );
+		$cfg = json_decode( file_get_contents( $this->state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
+		$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract( $cfg['review'], $this->language );
+		$page = \MediaWiki\Title\Title::newFromText( $title );
+		$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $page );
+		check( is_array( $identity ) && is_string( $contract ), 'Current exact public pilot identity and contract' );
+		// Release the coordinator's read transaction before independent
+		// HTTP/CLI publication and the subsequent editorial transaction.
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$pilot = [
+			'version' => 1, 'language' => $this->language, 'graph_contract' => $contract,
+			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '9', 64 ),
+			'scope' => [ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+				$page, $identity['pageId'], $identity['revisionId'], $identity['touched'] ) ],
+			'cohorts' => [
+				'desktop' => [ [ $desktop, $this->language ] ],
+				'handset' => [ [ $android, $this->language ], [ $iphone, $this->language ] ],
+			],
+		];
+		$profilePath = $this->state . '/profile-review.json';
+		check( !file_exists( $profilePath ), 'Start without another profile fixture' );
+		$write = static function ( array $review ) use ( $profilePath ): void {
+			check( file_put_contents( $profilePath, json_encode( $review, JSON_THROW_ON_ERROR ) ) !== false,
+				'Write only disposable review' );
+		};
+		$write( $pilot );
+		try {
+			$before = $this->renderCount();
+			$target = '--page-id=' . $identity['pageId'];
+			check( preg_match( '/"state"\s*:\s*"CREATED"/',
+				$this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] ) ), 'Scoped Vector publication' );
+			check( preg_match( '/"MISS"\s*:\s*1\b/',
+				$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=android', '--skip-valid' ] ) ), 'Scoped Android publication' );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/',
+				$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=iphone', '--skip-valid' ] ) ), 'iPhone shares Android file' );
+			same( $before + 2, $this->renderCount(), 'Only two renders for the three canonical variants' );
+			$shared = [];
+			foreach ( $cases as [ $skin, $ua ] ) {
+				$r = $this->request( $title, $skin, [], [], $ua );
+				same( 'HIT', $r['cache'], 'Original scoped profile hit' );
+				if ( isset( $shared[$skin] ) ) {
+					same( $shared[$skin], $r['body'], 'Android and iPhone share exact bytes' );
+				}
+				$shared[$skin] = $r['body'];
+			}
+			$this->clearReading( $title );
+			$derived = $this->assertReading( $title, 'created', 'vector-file' );
+			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
+			same( hash( 'sha256', $shared['vector'] ), $probe['profile_source_sha256'], 'Derived fragment has actual scoped shared source' );
+			$readingFiles = $this->targetedFragmentFiles( $title );
+			$key = hash( 'sha256', $page->getPrefixedDBkey() );
+			$snapshot = function () use ( $key, $shared ): array {
+				$result = [];
+				foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 64, JSON_THROW_ON_ERROR );
+					$variant = json_decode( $entry['variant'], true, 16, JSON_THROW_ON_ERROR );
+					if ( !is_array( $variant[7] ?? null ) ) { continue; }
+					check( ( $entry['retention']['version'] ?? null ) === 1, 'Shared file is sealed' );
+					clearstatcache( true, $path );
+					$result[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+				}
+				ksort( $result );
+				return $result;
+			};
+			$files = $snapshot();
+			same( 2, count( $files ), 'Exactly one Vector and one mobile shared file' );
+			echo "WD_PARENT_SHARED_STAGE=published\n";
+			$editParent();
+			echo "WD_PARENT_SHARED_STAGE=parent-edited\n";
+			$renderBeforeReplay = $this->renderCount();
+			foreach ( $cases as [ $skin, $ua ] ) {
+				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
+				same( 'HIT', $r['cache'], 'Retained scoped profile survives parent edit' );
+				same( $shared[$skin], $r['body'], 'Retained scoped profile exact bytes' );
+				same( true, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+					'Same local admission after parent edit' );
+			}
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/',
+				$this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] ) ), 'Retained shared Vector CLI' );
+			foreach ( [ 'android', 'iphone' ] as $device ) {
+				check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/',
+					$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] ) ),
+					'Retained shared mobile CLI ' . $device );
+			}
+			same( $derived['html'], $this->readApi( $title, 'minerva', 'fragment-cache', 'retained-scoped-profile' )['html'],
+				'Existing shared-derived fragment retained' );
+			same( $renderBeforeReplay, $this->renderCount(), 'No new render on retained shared hits' );
+			same( $files, $snapshot(), 'Original two shared files unchanged' );
+			same( $readingFiles, $this->targetedFragmentFiles( $title ), 'Shared-derived fragment unchanged' );
+
+			// Remove authorization without changing the saved file. The old
+			// exact files have stale relations too, so no strict source can
+			// publish a new Reading fragment until a fresh ordinary view.
+			$rotated = $pilot;
+			$rotated['review_sha256'] = str_repeat( 'a', 64 );
+			$write( $rotated );
+			$this->assertReading( $title, 'deferred-reviewed-html', null );
+			// assertReading's ordinary Minerva view can create the new
+			// profile; the original shared keys must remain unreachable.
+			$desktopProbe = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ], [], $desktop );
+			same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+				'Rotated profile cannot use original shared file locally' );
+			same( 'MISS', $desktopProbe['cache'], 'Rotated desktop profile uses a new file' );
+			$write( $pilot );
+			same( $derived['html'], $this->readApi( $title, 'vector', 'fragment-cache', 'restored-scoped-profile' )['html'],
+				'Restored review admits original fragment, no renewal' );
+			same( $readingFiles, $this->targetedFragmentFiles( $title ), 'Revocation probe did not replace retained fragment' );
+			$oldFiles = array_intersect_key( $snapshot(), $files );
+			same( $files, $oldFiles, 'Profile rotation never rewrites original files' );
+			echo 'WD_PARENT_SHARED_PROFILE ' . json_encode( [
+				'language' => $this->language, 'scoped' => true, 'initial_skin_renders' => 2,
+				'retained_http_hits' => 3, 'retained_cli_hits' => 3, 'additional_replay_renders' => 0,
+				'derived_retained' => true, 'rotated_profile_refused' => true,
+				'original_profile_restored' => true, 'original_files_unchanged' => true,
+				'production_authority' => false,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		} finally {
+			if ( is_file( $profilePath ) ) { unlink( $profilePath ); }
+		}
+	}
+
+
+	public function parentRetentionNoNewDerived( string $title ): void {
+		$this->clearReading( $title );
+		$this->assertReading( $title, 'deferred-reviewed-html', null );
+	}
+
+	public function parentRetentionFreshView( string $title, array $required, array $absent ): void {
+		$r = $this->request( $title, 'vector', [ 'Cache-Control: no-cache' ] );
+		same( 'BYPASS; reason=request-headers', $r['cache'], 'Ordinary view bypasses anonymous files' );
+		$this->content( $r, $required, $absent );
+	}
+
+
 	public function targetedHtmlSnapshot( string $title ): array {
 		$before = $this->renderCount();
 		$snapshot = [];

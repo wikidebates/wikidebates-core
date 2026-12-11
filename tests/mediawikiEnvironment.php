@@ -73,7 +73,8 @@ function wikidebatesTestConfig($settings): void {
 		'DBpassword' => '',
 		'DBname' => $testDatabase,
 		'SQLiteDataDir' => $temporary,
-		'SecretKey' => 'isolated-wikidebates-tests',
+		'SecretKey' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' ?
+			'disposable-parent-file-retention-main-fixture-key-only' : 'isolated-wikidebates-tests',
 		'CacheDirectory' => $temporary,
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,
@@ -110,7 +111,8 @@ function wikidebatesTestConfig($settings): void {
 		'WikidebatesReadingFragments' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE'),
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE') ? $temporary : false,
 		...(defined('WD_TEST_GRAPH_RENDER_CACHE') ? [
-			'WikidebatesNativeGraphCacheReuse' => true
+			'WikidebatesNativeGraphCacheReuse' => true,
+			'WikidebatesNativeGraphParentFileRetention' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1'
 		] : []),
 		...(defined('WD_TEST_GRAPH_PREWARM_WINDOW') ? [
 			'WikidebatesNativeGraphHtmlCacheReuse' => true
