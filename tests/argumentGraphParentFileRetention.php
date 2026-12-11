@@ -119,7 +119,21 @@ same( $derived['html'], $httpLab->readApi( $b, 'vector', 'fragment-cache', 'pare
 same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Derived source deadline and file bytes unchanged' );
 $tamperCases += $httpLab->parentRetentionTamper( $b, (int)$cachedPage( $alpha )->getId(), true );
 same( 21, $tamperCases, 'Actual tamper refusals including derived Reading' );
-same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Original derived file restored unchanged' );
+// Deliberate misses during the tamper tests republish scratch fragments
+// and may advance the store's known marker. The restored original payload,
+// generation, locks and deadline must still be identical.
+$afterTamper = $httpLab->targetedFragmentFiles( $b );
+same( array_keys( $derivedFiles ), array_keys( $afterTamper ), 'No extra fragment files after tamper tests' );
+foreach ( $derivedFiles as $path => $originalFacts ) {
+	$actualFacts = $afterTamper[$path];
+	if ( basename( $path ) === 'known' ) {
+		same( array_slice( $originalFacts, 0, 2 ), array_slice( $actualFacts, 0, 2 ),
+			'Known marker retains content and inode' );
+		check( $actualFacts[2] >= $originalFacts[2], 'Known marker may advance after a deliberate regeneration' );
+	} else {
+		same( $originalFacts, $actualFacts, 'Original fragment payload, generation and locks restored unchanged' );
+	}
+}
 $httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $beta ] );
 $commit();
 
