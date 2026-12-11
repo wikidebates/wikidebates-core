@@ -1116,6 +1116,64 @@ final class WDGraphHttpLab {
 	}
 
 
+	/** Exercise actual file refusal without regenerating the fixture's old files. */
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$before = [];
+		$locks = [];
+		try {
+			foreach ( [ 'html', 'reading' ] as $kind ) {
+				$dirs = glob( $this->state . '/' . $kind . '/*/' . substr( $key, 0, 2 ) . '/' . $key );
+				same( 1, count( $dirs ), 'Exactly one disposable store directory' );
+				$dir = $dirs[0];
+				foreach ( glob( $dir . '/*.cache' ) as $path ) {
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+					check( ( $entry['retention']['version'] ?? null ) === 1, 'Real old sealed file remains physically present' );
+					$before[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+				}
+				$lock = fopen( $dir . '/fill.lock', 'c' );
+				check( is_resource( $lock ) && flock( $lock, LOCK_EX | LOCK_NB ), 'Hold existing disposable fill lock' );
+				$locks[] = $lock;
+			}
+			same( 4, count( $before ), 'Three original HTML files and one original fragment' );
+			$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+			foreach ( [
+				[ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+				[ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+				[ 'minerva', $iphone ],
+			] as [ $skin, $ua ] ) {
+				$probe = $this->state . '/local-probe.json';
+				if ( is_file( $probe ) ) { unlink( $probe ); }
+				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
+				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Real HTML refuses original file: ' . $label );
+				same( false, json_decode( file_get_contents( $probe ), true, 512, JSON_THROW_ON_ERROR ),
+					'Actual local prewarm refuses original file: ' . $label );
+				$this->content( $r, [ 'WD graph readable summary' ], [ $denied ] );
+			}
+			$r = $this->readApi( $title, 'vector', 'parser', $label );
+			check( !$this->has( $r['html'], $denied ), 'Actual API does not replay former parent: ' . $label );
+			foreach ( $before as $path => $facts ) {
+				clearstatcache( true, $path );
+				same( $facts, [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ],
+					'Refusal did not overwrite original fixture file' );
+			}
+			return 4;
+		} finally {
+			foreach ( $locks as $lock ) { fclose( $lock ); }
+		}
+	}
+
+	public function parentRetentionDeniedTitle( ?string $title ): void {
+		$path = $this->state . '/deny-retention-title';
+		if ( $title === null ) {
+			if ( is_file( $path ) ) { unlink( $path ); }
+		} else {
+			check( file_put_contents( $path, \MediaWiki\Title\Title::newFromText( $title )->getDBkey() ) !== false,
+				'Disposable HTTP permission fixture set' );
+		}
+	}
+
+
 	public function parentRetentionNoNewDerived( string $title ): void {
 		$this->clearReading( $title );
 		$this->assertReading( $title, 'deferred-reviewed-html', null );

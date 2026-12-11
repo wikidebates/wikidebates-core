@@ -20,6 +20,28 @@ $retain = static fn ( array $stamp ): bool => $predicate->invoke(
 check( $retain( $proof ), 'The direct file policy also admits the original clean generation' );
 $before = $httpLab->parentRetentionSnapshot( $b, true );
 $directFiles = $httpLab->targetedFragmentFiles( $b );
+// Same process, same proof, real PRIMARY connection. Compare only the
+// validation predicates, not total HTTP latency or file/HMAC I/O.
+$paired = [ 'strict' => [], 'file' => [] ];
+for ( $i = 0; $i < 40; $i++ ) {
+	$order = $i % 2 ? [ 'file' => $retain, 'strict' => $admit ] : [ 'strict' => $admit, 'file' => $retain ];
+	foreach ( $order as $name => $validator ) {
+		$start = hrtime( true );
+		check( $validator( $proof ), 'Both validators admit the same fresh proof' );
+		$paired[$name][] = ( hrtime( true ) - $start ) / 1000;
+	}
+}
+$stats = static function ( array $times ): array {
+	sort( $times, SORT_NUMERIC );
+	return [ 'n' => count( $times ), 'median_us' => round( ( $times[19] + $times[20] ) / 2, 2 ),
+		'p95_us' => round( $times[37], 2 ) ];
+};
+echo 'WD_PARENT_FILE_VALIDATION_COST ' . json_encode( [
+	'language' => $language, 'nodes' => count( $proof['nodes'] ),
+	'strict' => $stats( $paired['strict'] ), 'file' => $stats( $paired['file'] ),
+	'predicate_only' => true, 'production_authority' => false,
+], JSON_THROW_ON_ERROR ) . "\n";
+$commit();
 $oldParent = $cachedPage( $beta );
 $oldParentId = (int)$oldParent->getId();
 $oldParentRev = (int)$oldParent->getLatest();
@@ -59,17 +81,55 @@ try {
 	check( !$retain( $proof ), 'Even former parent permission vetoes retained witness' );
 } finally { $deny = null; }
 $commit();
-$db->update( 'revision', [ 'rev_deleted' => 1 ], [ 'rev_id' => $oldParentRev, 'rev_page' => $oldParentId ], __METHOD__ );
+$httpLab->parentRetentionDeniedTitle( $beta );
+try {
+	$securityRefusals = $httpLab->parentRetentionSecurityRefusal( $b, $beta, 'former-parent-denied' );
+} finally {
+	$httpLab->parentRetentionDeniedTitle( null );
+}
 $commit();
+
+// Use the real native RevDel list, logging, CAS update and postcommit
+// visibility hook rather than substituting a direct SQL update.
+$visibilityEvents = [];
+$observeVisibility = $services->getHookContainer()->scopedRegister( 'ArticleRevisionVisibilitySet',
+	static function ( $title, $ids, $changes ) use ( &$visibilityEvents, $oldParentRev ): void {
+		if ( in_array( $oldParentRev, $ids, true ) ) {
+			$visibilityEvents[] = $changes[$oldParentRev];
+		}
+	} );
+$setVisibility = static function ( int $value ) use (
+	$context, $human, $beta, $oldParentRev, $oldParentId, $services, $db, $commit
+): void {
+	$title = Title::newFromText( $beta );
+	$context->setUser( $human );
+	$list = \RevisionDeleter::createList( 'revision', $context, $title, [ $oldParentRev ] );
+	$status = $list->setVisibility( [
+		'value' => [ \MediaWiki\Revision\RevisionRecord::DELETED_TEXT => $value ],
+		'comment' => 'Disposable former-parent visibility regression',
+	] );
+	check( $status->isOK() && $status->successCount === 1, 'Native historical RevDel succeeds' );
+	fsFlush();
+	$commit();
+	same( $value, (int)$db->newSelectQueryBuilder()->select( 'rev_deleted' )->from( 'revision' )
+		->where( [ 'rev_id' => $oldParentRev, 'rev_page' => $oldParentId ] )->caller( __METHOD__ )->fetchField(),
+		'Actual historical visibility persisted' );
+	$commit();
+};
+$setVisibility( 1 );
 if ( Journal::pending( $db ) !== [] ) { $epoch = $repair(); }
 $commit();
 check( !$retain( $proof ), 'Original historical source visibility veto survives new public revision' );
 $commit();
-$db->update( 'revision', [ 'rev_deleted' => 0 ], [ 'rev_id' => $oldParentRev, 'rev_page' => $oldParentId ], __METHOD__ );
-$commit();
+$securityRefusals += $httpLab->parentRetentionSecurityRefusal( $b, $beta, 'former-parent-historical-revdel' );
+$setVisibility( 0 );
+$observeVisibility = null;
+same( [ [ 'oldBits' => 0, 'newBits' => 1 ], [ 'oldBits' => 1, 'newBits' => 0 ] ],
+	$visibilityEvents, 'Real native postcommit visibility hooks observed' );
 if ( Journal::pending( $db ) !== [] ) { $epoch = $repair(); }
 $commit();
 check( $retain( $proof ), 'Restoring public source recovers original eligibility' );
+same( 8, $securityRefusals, 'Actual three HTML and one API refusals for each safety case' );
 $bad = $proof;
 $bad['contract'] = str_repeat( '0', 64 );
 check( !$retain( $bad ) && !$retain( $portalProof ) && !$retain( $legacy ), 'No cross-contract, recent or v2 fallback' );
@@ -184,6 +244,8 @@ echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'new_derived_from_stale_refused' => true, 'own_edit_rebuilds' => true,
 	'historical_visibility_permission_contract_expiry_veto' => true,
 	'publication_seal_tamper_refusals' => $tamperCases,
+	'actual_permission_and_native_revdel_refusals' => $securityRefusals,
+	'native_visibility_hook_events' => count( $visibilityEvents ),
 	'unsealed_legacy_stale_refused' => true,
 	'production_authority' => false,
 ], JSON_THROW_ON_ERROR ) . "\n";

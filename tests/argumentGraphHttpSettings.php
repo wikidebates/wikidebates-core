@@ -134,7 +134,10 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 			'getUserPermissionsErrors' => [ static function ( $title, $user, $action, &$result ) use ( $state, $cfg ) {
 				if ( $action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_MAIN &&
-					$title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) {
+					( ( $title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) ||
+						( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' &&
+							is_file( $state . '/deny-retention-title' ) &&
+							$title->getDBkey() === file_get_contents( $state . '/deny-retention-title' ) ) ) ) {
 					$result = 'badaccess-group0';
 					return false;
 				}
