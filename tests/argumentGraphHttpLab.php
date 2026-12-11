@@ -1017,6 +1017,105 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** Only disposable fixture files: restore the original inode after each refusal. */
+	public function parentRetentionTamper( string $title, int $formerParent, bool $derived = false ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = [];
+		if ( !$derived ) {
+			foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+				$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+				check( ( $entry['retention']['version'] ?? null ) === 1, 'Every reviewed HTML fixture is sealed' );
+				if ( $entry['identity']['skin'] === 'vector' ) { $paths['html'] = $path; }
+			}
+			check( isset( $paths['html'] ), 'Vector fixture exists' );
+		}
+		foreach ( glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' ) as $path ) {
+			$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			if ( isset( $entry['metadata'][$derived ? '_graph_html' : '_graph_cache'] ) ) {
+				$paths['reading'] = $path;
+			}
+		}
+		check( isset( $paths['reading'] ), 'Expected direct or derived fixture exists' );
+		$count = 0;
+		foreach ( $paths as $kind => $path ) {
+			$original = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			check( ( $original['retention']['version'] ?? null ) === 1 &&
+				preg_match( '/\A[a-f0-9]{64}\z/D', $original['retention']['mac'] ?? '' ),
+				'Original real publication is sealed' );
+			foreach ( [ 'omitted-parent', 'revision', 'reverse-digest', 'deadline', 'body-rehashed',
+				'invalid-mac', 'legacy-unsealed' ] as $mutation ) {
+				$entry = $original;
+				if ( $kind === 'html' ) {
+					$stamp =& $entry['reviewed_proof']['stamp'];
+				} elseif ( $derived ) {
+					$stamp =& $entry['metadata']['_graph_html']['stamp'];
+				} else {
+					$stamp =& $entry['metadata']['_graph_cache'];
+				}
+				$parents = array_column( $stamp['nodes'], 'id' );
+				check( in_array( $formerParent, $parents, true ), 'Former parent in actual sealed source list' );
+				switch ( $mutation ) {
+					case 'omitted-parent':
+						$stamp['nodes'] = array_values( array_filter( $stamp['nodes'],
+							static fn( $node ) => $node['id'] !== $formerParent ) );
+						break;
+					case 'revision':
+						foreach ( $stamp['nodes'] as &$node ) {
+							if ( $node['id'] === $formerParent ) { $node['revision']++; }
+						}
+						unset( $node );
+						break;
+					case 'reverse-digest':
+						$stamp['reverse_sha256'] = str_repeat( '0', 64 );
+						break;
+					case 'deadline':
+						$entry['expires']++;
+						break;
+					case 'body-rehashed':
+						$entry['body'] .= 'WD_TAMPERED_RETENTION_SENTINEL';
+						if ( $kind === 'html' ) {
+							$entry['reviewed_proof']['body_sha256'] = hash( 'sha256', $entry['body'] );
+						} elseif ( $derived ) {
+							$entry['metadata']['_graph_html']['fragment_sha256'] = hash( 'sha256', $entry['body'] );
+						}
+						break;
+					case 'invalid-mac':
+						$entry['retention']['mac'] = str_repeat( '0', 64 );
+						break;
+					case 'legacy-unsealed':
+						unset( $entry['retention'] );
+						break;
+				}
+				unset( $stamp );
+				$backup = $path . '.fixture-original';
+				check( !file_exists( $backup ) && rename( $path, $backup ), 'Protect original disposable inode' );
+				try {
+					$payload = gzencode( json_encode( $entry, JSON_THROW_ON_ERROR |
+						JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 3 );
+					check( file_put_contents( $path, $payload ) === strlen( $payload ) && chmod( $path, 0600 ),
+						'Install only disposable tampered snapshot' );
+					if ( $kind === 'html' ) {
+						$r = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ] );
+						check( $r['cache'] !== 'HIT' && !str_contains( $r['body'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real HTTP refuses ' . $mutation );
+						same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+							'Real local admission refuses ' . $mutation );
+					} else {
+						$r = $this->readApi( $title, 'vector', 'parser', 'retention-tampered-' . $mutation );
+						check( !str_contains( $r['html'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real Reading never returns tampered bytes' );
+					}
+					$count++;
+				} finally {
+					if ( is_file( $path ) ) { unlink( $path ); }
+					check( rename( $backup, $path ), 'Restore original disposable file without changing inode' );
+				}
+			}
+		}
+		return $count;
+	}
+
+
 	public function parentRetentionNoNewDerived( string $title ): void {
 		$this->clearReading( $title );
 		$this->assertReading( $title, 'deferred-reviewed-html', null );

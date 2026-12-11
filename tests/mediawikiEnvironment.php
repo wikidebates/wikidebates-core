@@ -73,7 +73,8 @@ function wikidebatesTestConfig($settings): void {
 		'DBpassword' => '',
 		'DBname' => $testDatabase,
 		'SQLiteDataDir' => $temporary,
-		'SecretKey' => 'isolated-wikidebates-tests',
+		'SecretKey' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' ?
+			'disposable-parent-file-retention-main-fixture-key-only' : 'isolated-wikidebates-tests',
 		'CacheDirectory' => $temporary,
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,

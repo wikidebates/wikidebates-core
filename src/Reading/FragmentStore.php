@@ -134,7 +134,7 @@ class FragmentStore {
 	}
 
 	public function publish(string $page, string $variant, array $identity, string $generation,
-		string $body, array $metadata, int $expires): bool {
+		string $body, array $metadata, int $expires, ?callable $sealRetention = null): bool {
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
 		// Reviewed API parses and derived fragments must not outlive
@@ -143,6 +143,14 @@ class FragmentStore {
 		$deadline = self::sourceBound($metadata) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);
 		$entry = ['generation' => $generation, 'identity' => $identity, 'created' => $created,
 			'expires' => $deadline, 'body' => $body, 'metadata' => $metadata];
+		if ($sealRetention !== null) {
+			// Bind the actual clamped entry, not a pre-clamp source deadline.
+			$seal = $sealRetention($entry);
+			if ($seal !== null) {
+				if (!is_array($seal) || !self::sourceBound($metadata)) { return false; }
+				$entry['retention'] = $seal;
+			}
+		}
 		// Serialization, compression and the private temporary write must not
 		// block readers. Recheck generation and expiry under the publication lock.
 		$json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

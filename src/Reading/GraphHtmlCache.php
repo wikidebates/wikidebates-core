@@ -105,11 +105,9 @@ final class GraphHtmlCache {
 		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
 			return false;
 		}
-		$stamp = self::stampForEntry($entry);
-		return (GraphRenderCache::admits($stamp, $title, $identity['pageid'],
-			$identity['revision'], $identity['touched'], 'page-view') ||
-			($retain && GraphFileRetention::admits($stamp, $title, $identity['pageid'],
-				$identity['revision'], $identity['touched'], 'page-view'))) && $entry['expires'] > time();
+		return is_string($entry['variant'] ?? null) &&
+			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
+				'page-view', 'html', $entry['variant'], $retain);
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
@@ -475,8 +473,16 @@ final class GraphHtmlCache {
 						self::bypass($context, 'graph-proof');
 						return $html;
 					}
-					if ($store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
-						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp))) {
+					$args = [$key, $variant, $identity, $snapshot['generation'], $html, $headers,
+						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp)];
+					// Older Farm stores remain compatible and publish strict-only
+					// entries. Seal only here, after the strict render proof.
+					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
+						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
+						$args[] = static fn(array $entry): ?array =>
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant);
+					}
+					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');
 					} else {
 						self::bypass($context, 'not-stored');

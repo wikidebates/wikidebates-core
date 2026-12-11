@@ -9,7 +9,9 @@ function wdGraphHttpSettings( $settings ): void {
 		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
-		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
+		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
+			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
+		'CacheDirectory' => $state . '/cache',
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),

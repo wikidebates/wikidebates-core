@@ -12,8 +12,11 @@ if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) !== '1' ||
 	!getenv( 'WD_TEST_MARIADB_SOCKET' ) || !$httpEnabled ) {
 	throw new RuntimeException( 'Explicit disposable retained-file HTTP fixture required' );
 }
-$retain = static fn ( array $stamp ): bool => GraphFileRetention::admits(
-	$stamp, $childTitle, $id, $rev, $touched, 'page-view' );
+// Exercise the SQL predicate separately; only fileAdmitted() may call it
+// in serving code, after verifying the original publication MAC.
+$predicate = new ReflectionMethod( GraphFileRetention::class, 'admitsStamp' );
+$retain = static fn ( array $stamp ): bool => $predicate->invoke(
+	null, $stamp, $childTitle, $id, $rev, $touched, 'page-view' );
 check( !$retain( $proof ), 'Retention is not an alternate same-generation admission' );
 $before = $httpLab->parentRetentionSnapshot( $b, true );
 $directFiles = $httpLab->targetedFragmentFiles( $b );
@@ -83,6 +86,9 @@ check( !$retain( $proof ), 'Expired current certificate refuses retention' );
 $publish();
 $commit();
 same( $before, $httpLab->parentRetentionSnapshot( $b ), 'Restored public safety retains original HTML' );
+$tamperCases = $httpLab->parentRetentionTamper( $b, $oldParentId );
+same( 14, $tamperCases, 'Seven actual HTML/local and seven direct Reading refusals' );
+same( $before, $httpLab->parentRetentionSnapshot( $b ), 'Untampered files still hit after refusal tests' );
 $httpLab->parentRetentionNoNewDerived( $b );
 $httpLab->readApi( $b, 'vector', 'parser', 'parent-retained-fresh-fragment' );
 $commit();
@@ -111,6 +117,9 @@ same( $nextHtml, $httpLab->parentRetentionSnapshot( $b ), 'Second parent edit re
 same( $derived['html'], $httpLab->readApi( $b, 'vector', 'fragment-cache', 'parent-retained-derived' )['html'],
 	'Existing derived fragment is retained after a parent edit' );
 same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Derived source deadline and file bytes unchanged' );
+$tamperCases += $httpLab->parentRetentionTamper( $b, (int)$cachedPage( $alpha )->getId(), true );
+same( 21, $tamperCases, 'Actual tamper refusals including derived Reading' );
+same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Original derived file restored unchanged' );
 $httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $beta ] );
 $commit();
 
@@ -123,5 +132,7 @@ echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'ordinary_bypass_fresh' => true, 'strict_parser_unchanged' => true,
 	'new_derived_from_stale_refused' => true, 'own_edit_rebuilds' => true,
 	'historical_visibility_permission_contract_expiry_veto' => true,
+	'publication_seal_tamper_refusals' => $tamperCases,
+	'unsealed_legacy_stale_refused' => true,
 	'production_authority' => false,
 ], JSON_THROW_ON_ERROR ) . "\n";

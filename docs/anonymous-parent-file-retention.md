@@ -31,3 +31,23 @@ existing real MariaDB/HTTP fixture. The default strict suite remains
 unchanged. Review the additional read cost and actual hit coverage before
 enabling the setting. The isolated test's direct SQL historical RevDel
 mutation is not a substitute for testing the full visibility-hook path.
+
+## Original publication integrity
+
+Retention requires a version-1 HMAC over the atomic published entry, including
+the original complete witness, body hash, headers/metadata, source/profile,
+identity, generation, final clamped deadline, wiki, page and request variant.
+Use a domain-separated key from the existing MediaWiki SecretKey (at least
+32 bytes); do not log it or expose the seal. The store callback runs only
+after the normal strict publication check, never on a replay. The Farm
+Store must advertise RETENTION_SEAL_VERSION=1 for HTML publication.
+Older stores and old unsealed entries stay strict-only; a present invalid
+seal is refused, including during strict replay. Rotating SecretKey
+intentionally refuses old sealed entries. This protects the persisted
+snapshot against incomplete or changed witness/payload data, not a
+compromised trusted PHP process with access to the key. It does not expand
+the completeness of the original graph witness or relax dependency purges.
+The real isolated HTTP/CLI fixture alters copies of actual sealed files
+without access to the signing key, including removed former-parent nodes,
+revision/digest/deadline/body changes, invalid MAC and unsealed stale files.
+The original file is restored by rename after each negative test.
