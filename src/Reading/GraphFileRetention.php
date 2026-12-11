@@ -20,10 +20,11 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * render, renews a lifetime, changes a file, or authorizes ParserCache.
  *
  * A complete closed reverse witness can describe older public relationships.
- * Retain those bytes only when all originally witnessed source revisions
- * remain public, the subject itself is unchanged, and the same reviewed
- * contract has a live clean newer generation. Other dependency invalidation
- * and publication checks are deliberately unchanged.
+ * Retain those bytes when the subject is unchanged and the original source
+ * revisions remain public. Do not compare the parents' latest revisions,
+ * names or current adjacency with the saved editorial witness. The current
+ * reviewed contract and live fence remain security/revocation requirements.
+ * Other dependency invalidation and strict publication stay unchanged.
  */
 final class GraphFileRetention {
 	public const CONFIG = 'WikidebatesNativeGraphParentFileRetention';
@@ -121,9 +122,15 @@ final class GraphFileRetention {
 			$id = (int)$identity['pageid'];
 			$revision = (int)$identity['revision'];
 			$touched = (string)$identity['touched'];
-			return ( GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ||
-				( $sealed && $retain && self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason ) ) ) &&
-				$entry['expires'] > time();
+			// A sealed, opted-in file is a separate cache policy, not a
+			// failed ParserCache validation followed by a second validation.
+			// Never fall back after a retained-file safety refusal.
+			$direct = $sealed && $retain &&
+				MediaWikiServices::getInstance()->getMainConfig()->get( self::CONFIG ) === true;
+			$admitted = $direct ?
+				self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason ) :
+				GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason );
+			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
 		}
@@ -169,28 +176,29 @@ final class GraphFileRetention {
 				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
 				return false;
 			}
-			$epoch = self::liveEpoch( $db, $contract );
-			if ( $epoch <= $stamp['epoch'] ) {
-				return false;
-			}
-			$before = self::observe( $db, $nodes, $id, $revision, $touched, $contract, $epoch );
+			$before = self::observe( $db, $nodes, $id, $revision, $touched, $contract, $stamp['epoch'] );
 			if ( $before === null ) {
 				return false;
 			}
 			$anonymous = $services->getUserFactory()->newAnonymous();
 			$permissions = $services->getPermissionManager();
-			foreach ( $before as [ $name ] ) {
-				$source = Title::makeTitleSafe( NS_MAIN, $name );
-				if ( !$source || $source->getDBkey() !== $name ||
-					!$permissions->userCan( 'read', $anonymous, $source ) ) {
-					return false;
+			foreach ( $before['rows'] as $nodeId => [ $name ] ) {
+				// Stable page IDs survive ordinary parent renames. Check
+				// permission at both original and current public titles.
+				foreach ( array_unique( [ $name, $nodes[$nodeId]['title'] ] ) as $sourceName ) {
+					$source = Title::makeTitleSafe( NS_MAIN, $sourceName );
+					if ( !$source || $source->getDBkey() !== $sourceName ||
+						!$permissions->userCan( 'read', $anonymous, $source ) ) {
+						return false;
+					}
 				}
 			}
-			// Recheck both historical and current rows after permission hooks;
-			// a newly suppressed old revision must not survive the replay.
-			return GraphReadReview::configuredContract( $language ) === $contract &&
-				self::observe( $db, $nodes, $id, $revision, $touched, $contract, $epoch ) === $before &&
-				self::liveEpoch( $db, $contract ) === $epoch &&
+			// Detect races during this read, not ordinary editorial changes
+			// since publication. Lease extension is not a change.
+			$after = self::observe( $db, $nodes, $id, $revision, $touched, $contract, $stamp['epoch'] );
+			return $after !== null && $after['rows'] === $before['rows'] &&
+				$after['epoch'] === $before['epoch'] && $after['until'] > time() &&
+				GraphReadReview::configuredContract( $language ) === $contract &&
 				!$db->trxLevel() && !$db->getFlag( IDatabase::DBO_TRX );
 		} catch ( \Throwable $error ) {
 			return false;
@@ -217,23 +225,21 @@ final class GraphFileRetention {
 		return $result;
 	}
 
-	private static function liveEpoch( IDatabase $db, string $contract ): int {
-		return (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
-			->from( GraphChangeJournal::TABLE )->where( [
-				'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
-				GraphChangeJournal::fencePredicate( $db, $contract, time() ),
-			] )->caller( __METHOD__ )->fetchField();
-	}
-
+	/** Read source visibility and live approval in the same statement. */
 	private static function observe( IDatabase $db, array $nodes, int $id, int $revision,
-		string $touched, string $contract, int $epoch ): ?array {
+		string $touched, string $contract, int $minimumEpoch ): ?array {
 		$seen = [];
+		$epoch = null;
+		$until = PHP_INT_MAX;
 		foreach ( array_chunk( $nodes, 250, true ) as $chunk ) {
 			$rows = $db->newSelectQueryBuilder()->select( [
 				'p.page_id', 'p.page_title', 'p.page_latest', 'p.page_touched', 'r_old.rev_id',
+				'c.wagc_generation', 'c.wagc_valid_until',
 			] )->from( 'page', 'p' )
 				->join( 'revision', 'r_live', 'r_live.rev_id=p.page_latest AND r_live.rev_page=p.page_id' )
 				->join( 'revision', 'r_old', 'r_old.rev_page=p.page_id' )
+				->join( GraphChangeJournal::TABLE, 'c',
+					"c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" )
 				->where( [
 					'p.page_id' => array_keys( $chunk ), 'p.page_namespace' => NS_MAIN,
 					'p.page_is_redirect' => 0, 'p.page_content_model' => 'wikitext',
@@ -244,16 +250,23 @@ final class GraphFileRetention {
 			foreach ( $rows as $row ) {
 				$nodeId = (int)$row->page_id;
 				$node = $chunk[$nodeId] ?? null;
-				if ( !$node || isset( $seen[$nodeId] ) || $node['title'] !== $row->page_title ||
+				$currentEpoch = (int)$row->wagc_generation;
+				$currentUntil = (int)$row->wagc_valid_until;
+				if ( !$node || isset( $seen[$nodeId] ) ||
 					$node['revision'] !== (int)$row->rev_id ||
-					( $nodeId === $id && ( (int)$row->page_latest !== $revision ||
-						(string)$row->page_touched !== $touched ) ) ) {
+					$currentEpoch < $minimumEpoch || ( $epoch !== null && $epoch !== $currentEpoch ) ||
+					$currentUntil <= time() ||
+					( $nodeId === $id && ( $node['title'] !== $row->page_title ||
+						(int)$row->page_latest !== $revision || (string)$row->page_touched !== $touched ) ) ) {
 					return null;
 				}
+				$epoch = $currentEpoch;
+				$until = min( $until, $currentUntil );
 				$seen[$nodeId] = [ $row->page_title, (int)$row->page_latest, (string)$row->page_touched ];
 			}
 		}
 		ksort( $seen, SORT_NUMERIC );
-		return count( $seen ) === count( $nodes ) ? $seen : null;
+		return count( $seen ) === count( $nodes ) && $epoch !== null && $until > time() ?
+			[ 'rows' => $seen, 'epoch' => $epoch, 'until' => $until ] : null;
 	}
 }

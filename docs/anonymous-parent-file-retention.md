@@ -7,21 +7,33 @@ HTML cache settings and an independent runtime/serving review before use.
 The new rule is restricted to existing files with a complete reverse
 navigation witness (v3, no recent/mixed sample) and the exact existing
 store identity, generation, expiry, contract, profile and transport checks.
-Normal strict admission is tried first. A newer clean generation may allow
-a retained file even when an originally witnessed parent has an ordinary
-new public revision or a changed relationship. The subject's own current
-revision, title and touched identity must still match. Every original node
-must still exist at the same title, have public current AND original
-revision rows and pass anonymous read permission checks. Two bounded
-primary observations around permissions and a final live fence are required.
+For an authenticated, opted-in existing file, use the direct retention
+policy immediately. Legacy files, disabled retention and strict source
+readers keep their strict policy. Parent revisions, titles and reverse
+adjacency need not match the old editorial snapshot. The subject's own
+current revision, title and touched identity must still match. Each
+original stable page ID must still exist in the public main namespace,
+with public current AND exact original revision rows. Check both original
+and current titles' anonymous permissions, including after a rename.
+Two bounded PRIMARY observations incorporate the current live contract/fence
+in the same SQL statements, around permission checks. No independent epoch
+queries or graph projection/adjacency reads for a sealed file hit. The
+between-observation comparison detects concurrent changes, not edits since
+publication. An ordinary clean renewal does not invalidate files.
 
-No ParserCache admission or render proof changes. No change to generic
-purges, revision visibility hooks, move/restore or publication locks.
+No ParserCache admission or render proof changes. The specific verified
+native parent-link refresh invalidates ParserCache options only when the
+opt-in policy is active; it does not touch/purge the child or its fragments.
+Generic purges, revision visibility hooks, subject move/restore and
+publication locks are unchanged.
 No new fragment can derive from a file admitted only by retention.
 Existing direct and derived fragments can replay without extending their
-source expiry. This first increment deliberately does not relax page_touched,
-renamed or deleted parent identities, unknown proofs, mixed/recent portals
-or a dirty/expired/revoked current graph. Those cases retain normal refusal.
+source expiry. This increment deliberately retains exact subject page_touched
+and generation, and refuses deleted or out-of-namespace sources, unknown
+proofs, mixed/recent portals or a dirty/expired/revoked current graph.
+The current live fence remains the existing administrative revocation
+boundary, not a requirement for the saved parent relations to be current.
+Do not globally bypass ordinary dependency invalidation.
 It does not recover old-contract production files or change the coverage
 policy, scheduler, CPU limits, or profile approval.
 

@@ -17,7 +17,7 @@ if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) !== '1' ||
 $predicate = new ReflectionMethod( GraphFileRetention::class, 'admitsStamp' );
 $retain = static fn ( array $stamp ): bool => $predicate->invoke(
 	null, $stamp, $childTitle, $id, $rev, $touched, 'page-view' );
-check( !$retain( $proof ), 'Retention is not an alternate same-generation admission' );
+check( $retain( $proof ), 'The direct file policy also admits the original clean generation' );
 $before = $httpLab->parentRetentionSnapshot( $b, true );
 $directFiles = $httpLab->targetedFragmentFiles( $b );
 $oldParent = $cachedPage( $beta );
@@ -109,7 +109,41 @@ $derived = $httpLab->targetedDerived( $b );
 $derivedFiles = $httpLab->targetedFragmentFiles( $b );
 check( $derivedFiles !== [], 'New strict HTML-derived fragment exists' );
 $commit();
-fsSave( $alpha, $debate() );
+
+// Actual ordinary parent rename, not a change to the cached child.
+$oldAlpha = Title::newFromText( $alpha );
+$alphaId = (int)$oldAlpha->getArticleID();
+$newAlphaName = 'WD graph retained renamed parent';
+$newAlpha = Title::newFromText( $newAlphaName );
+$subjectBeforeMove = $cachedPage( $b );
+$move = $services->getMovePageFactory()->newMovePage( $oldAlpha, $newAlpha )
+	->move( $human, 'Disposable parent retention rename', true );
+check( $move->isOK(), 'Real parent move succeeds' );
+fsFlush();
+Title::clearCaches();
+$commit();
+$epoch = $repair();
+same( $alphaId, (int)$cachedPage( $newAlphaName )->getId(), 'Moved parent keeps its stable ID' );
+same( (int)$subjectBeforeMove->getLatest(), (int)$cachedPage( $b )->getLatest(),
+	'Renaming the parent does not revise the child' );
+$commit();
+same( $nextHtml, $httpLab->parentRetentionSnapshot( $b ), 'Parent rename retains exact HTML and local hits' );
+same( $derived['html'], $httpLab->readApi( $b, 'vector', 'fragment-cache', 'parent-renamed-derived' )['html'],
+	'Parent rename retains original derived Reading' );
+same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Parent rename leaves fragment files unchanged' );
+$httpLab->parentRetentionFreshView( $b, [ $newAlphaName, 'WD graph readable summary changed' ], [ $alpha, $beta ] );
+$commit();
+
+$childNow = $cachedPage( $b );
+\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::invalidateParentNavigation( $childTitle );
+$commit();
+check( !$hit( $b ), 'Navigation-only invalidation deletes ParserCache options' );
+same( (string)$childNow->getTouched(), (string)$cachedPage( $b )->getTouched(),
+	'Navigation-only invalidation does not touch the child' );
+$commit();
+same( $nextHtml, $httpLab->parentRetentionSnapshot( $b ), 'Navigation-only invalidation preserves HTML' );
+same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Navigation-only invalidation preserves Reading' );
+fsSave( $newAlphaName, $debate() );
 fsFlush();
 $commit();
 $epoch = $repair();
@@ -117,7 +151,7 @@ same( $nextHtml, $httpLab->parentRetentionSnapshot( $b ), 'Second parent edit re
 same( $derived['html'], $httpLab->readApi( $b, 'vector', 'fragment-cache', 'parent-retained-derived' )['html'],
 	'Existing derived fragment is retained after a parent edit' );
 same( $derivedFiles, $httpLab->targetedFragmentFiles( $b ), 'Derived source deadline and file bytes unchanged' );
-$tamperCases += $httpLab->parentRetentionTamper( $b, (int)$cachedPage( $alpha )->getId(), true );
+$tamperCases += $httpLab->parentRetentionTamper( $b, $alphaId, true );
 same( 21, $tamperCases, 'Actual tamper refusals including derived Reading' );
 // Deliberate misses during the tamper tests republish scratch fragments
 // and may advance the store's known marker. The restored original payload,
@@ -134,11 +168,14 @@ foreach ( $derivedFiles as $path => $originalFacts ) {
 		same( $originalFacts, $actualFacts, 'Original fragment payload, generation and locks restored unchanged' );
 	}
 }
-$httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $beta ] );
+$httpLab->parentRetentionFreshView( $b, [ 'WD graph readable summary changed' ], [ $alpha, $newAlphaName, $beta ] );
 $commit();
 
 echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'language' => $language, 'parent_only_edits' => 2,
+	'parent_rename_retained' => true,
+	'navigation_only_invalidation_retained' => true,
+	'direct_sealed_file_policy' => true,
 	'three_exact_http_and_cli_variants_retained' => true,
 	'original_file_hash_inode_mtime_preserved' => true,
 	'http_direct_and_derived_fragments_retained' => true,

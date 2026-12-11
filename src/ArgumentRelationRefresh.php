@@ -6,6 +6,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
@@ -30,6 +31,20 @@ final class ArgumentRelationRefresh {
 			$page->doPurge();
 		}
 		Reading\FragmentService::invalidate( $title );
+	}
+
+	/** Only for a verified native parent-link refresh, not an ordinary purge. */
+	public static function invalidateParentNavigation( Title $title ): void {
+		$services = MediaWikiServices::getInstance();
+		if ( !GraphRenderCache::enabled() ||
+			$services->getMainConfig()->get( Reading\GraphFileRetention::CONFIG ) !== true ||
+			$services->getMainConfig()->get( Reading\GraphHtmlCache::CONFIG ) !== true ) {
+			self::invalidate( $title );
+			return;
+		}
+		$services->getParserCache()->deleteOptionsKey(
+			$services->getWikiPageFactory()->newFromTitle( $title )
+		);
 	}
 
 	private static function current( Title $title, int $id, ?int $revisionId = null ): ?RevisionRecord {
