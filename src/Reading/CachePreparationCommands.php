@@ -2,6 +2,8 @@
 
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
+use MediaWiki\Extension\MinervaFileCache\TargetedHttpPacing;
+
 /**
  * Sequential, bounded subprocesses for a single page. No shell is involved.
  * Each command still performs its own authorization and cacheability checks.
@@ -38,15 +40,18 @@ final class CachePreparationCommands {
 			$statuses = [];
 			$previousMadeHttpRequest = false;
 			foreach ($this->minervaDevices as $device) {
-				// The targeted Minerva CLI no longer waits after its lone GET.
-				// When preparing two variants, pace only between actual HTTP
-				// requests. LOCAL_HIT uses disk and needs no network throttle.
-				if ($previousMadeHttpRequest) {
+				// With the matching Farm capability, let the child check the
+				// second variant locally before deciding whether to wait.
+				// Older Farm installations retain the full parent-side delay.
+				$deferPacing = $previousMadeHttpRequest &&
+					defined(TargetedHttpPacing::class . '::VERSION') && TargetedHttpPacing::VERSION === 1;
+				if ($previousMadeHttpRequest && !$deferPacing) {
 					usleep($this->minervaDelayMs * 1000);
 				}
 				$args = [
 					'MinervaFileCache:prewarm', '--page-id=' . $pageId,
 					'--device=' . $device, '--skip-valid',
+					...($deferPacing ? ['--pace-before-http'] : []),
 					'--delay-ms=' . $this->minervaDelayMs, '--timeout=30', '--retries=0'
 				];
 				$command = [PHP_BINARY, $this->entrypoint, ...$args, '--wiki=' . $this->wiki];

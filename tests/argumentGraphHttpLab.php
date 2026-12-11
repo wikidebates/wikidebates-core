@@ -930,6 +930,54 @@ final class WDGraphHttpLab {
 				'reading_created' => true, 'visitor_hits' => 2, 'total_skin_renders' => 2 ],
 				JSON_THROW_ON_ERROR ) . "\n";
 
+			// Compare the previous parent-side delay with deferred child-side
+			// pacing using real independent CLI processes and a fresh shared
+			// handset domain per variant. A/B order alternates by language.
+			// Older Farm pins have no such option; their existing tests above
+			// still run. The exact combined CI requires this witness.
+			$pacingSource = $cfg['install'] . '/extensions/MinervaFileCache/src/TargetedHttpPacing.php';
+			if ( is_file( $pacingSource ) ) {
+				$delayMs = 1500;
+				$measurements = [];
+				$order = $language === 'fr' ? ['parent-delay', 'deferred-delay'] : ['deferred-delay', 'parent-delay'];
+				foreach ( $order as $variant ) {
+					$pairReview = $review;
+					$pairReview['review_sha256'] = hash( 'sha256', 'disposable-paced-pair:' . $variant );
+					$write( $pairReview );
+					$renderBefore = $this->renderCount();
+					$started = hrtime( true );
+					$first = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target,
+						'--device=android', '--skip-valid', '--delay-ms=1500' ] );
+					check( preg_match( '/"MISS"\s*:\s*1\b/', $first ), 'Fresh paced fixture Android creates HTML' );
+					$firstMs = ( hrtime( true ) - $started ) / 1000000;
+					$next = hrtime( true );
+					if ( $variant === 'parent-delay' ) {
+						usleep( $delayMs * 1000 );
+					}
+					$second = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target,
+						'--device=iphone', '--skip-valid', '--delay-ms=1500',
+						...( $variant === 'deferred-delay' ? ['--pace-before-http'] : [] ) ] );
+					check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $second ), 'Paced fixture iPhone reuses actual shared HTML locally' );
+					$secondMs = ( hrtime( true ) - $next ) / 1000000;
+					same( $renderBefore + 1, $this->renderCount(), 'Exactly one skin render for both mobile profiles' );
+					same( 'HIT', $this->request( $argument, 'minerva', [], [], $iphone, $regional )['cache'],
+						'Visitor reuses the actual paced CLI publication' );
+					same( $renderBefore + 1, $this->renderCount(), 'Visitor requires no further render' );
+					$measurements[$variant] = [
+						'android_ms' => round( $firstMs, 2 ),
+						'iphone_including_delay_ms' => round( $secondMs, 2 ),
+						'pair_ms' => round( $firstMs + $secondMs, 2 ),
+						'android' => 'MISS', 'iphone' => 'LOCAL_HIT', 'skin_renders' => 1,
+					];
+				}
+				check( $measurements['parent-delay']['iphone_including_delay_ms'] >= $delayMs,
+					'Control includes the entire previous parent delay' );
+				echo 'WD_MOBILE_PACING_AB ' . json_encode( [
+					'language' => $language, 'delay_ms' => $delayMs, 'order' => $order,
+					'measurements' => $measurements, 'scope' => 'disposable-real-cli-shared-profile',
+				], JSON_THROW_ON_ERROR ) . "\n";
+			}
+
 			// Start a bounded rollout with a new explicitly scoped approval.
 			$pageTitle = \MediaWiki\Title\Title::newFromText( $argument );
 			$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $pageTitle );

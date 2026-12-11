@@ -24,7 +24,10 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
 foreach ( array_slice( $argv, 3 ) as $arg ) {
-	if ( !in_array( $arg, [ '--json', '--device=android', '--device=iphone', '--skip-valid' ], true ) ) {
+	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
+		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
+	if ( !$mobilePacingOption &&
+		!in_array( $arg, [ '--json', '--device=android', '--device=iphone', '--skip-valid' ], true ) ) {
 		throw new RuntimeException( 'Unapproved fixture maintenance option' );
 	}
 }
