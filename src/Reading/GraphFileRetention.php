@@ -151,6 +151,34 @@ final class GraphFileRetention {
 		}
 	}
 
+	/**
+	 * Protect a same-subject, still-approved original against a replacement
+	 * caused only by a failed live admission. This is NOT a read authorization.
+	 * The store has already validated generation, variant and original expiry.
+	 * No graph/source query here: temporary unavailability and permission
+	 * refusals must not destroy the authenticated original bytes.
+	 */
+	public static function preservesOriginal(?array $entry, Title $title, array $identity,
+		string $kind, string $variant): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			if ( $entry === null || $config->get( self::CONFIG ) !== true ||
+				FileReplayPolicy::epoch( $review ) === null ||
+				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
+				!is_array( $entry['identity'] ?? null ) ||
+				!FileReplayPolicy::permitsIdentityChange( $review, $entry['identity'], $identity, $kind,
+					( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ||
+				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) {
+				return false;
+			}
+			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
+				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) );
+		} catch ( \Throwable $error ) {
+			return false;
+		}
+	}
+
 	/** A complete original graph-independent proof, never an empty graph-dependent witness. */
 	private static function neutralStamp( mixed $stamp ): bool {
 		return is_array( $stamp ) && count( $stamp ) === 10 &&

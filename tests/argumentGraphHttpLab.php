@@ -1821,7 +1821,7 @@ final class WDGraphHttpLab {
 		try {
 			$event('purge');
 			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
-				'historical-template-hidden', 3), 'Three HTML and Reading refuse hidden original template');
+				'historical-template-hidden', 3, false), 'Three HTML and Reading refuse hidden original template without fixture fill locks');
 		} finally {
 			$event('template-restore', $templateId);
 		}
@@ -1829,6 +1829,7 @@ final class WDGraphHttpLab {
 		same($directBefore, $snapshot(), 'Public restoration readmits original payloads without rewriting');
 		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'restored-template')['html'],
 			'Public restoration readmits original Reading');
+		echo "WD_RETAINED_REFUSAL_WITHOUT_FILL_LOCK=PASS\n";
 		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
 		// Security events on the subject remain hard invalidations even when
 		// the latest revision is unchanged and indirect retention is enabled.
@@ -2031,7 +2032,7 @@ final class WDGraphHttpLab {
 
 
 	/** Exercise actual file refusal without regenerating the fixture's old files. */
-	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label, int $sealVersion = 1 ): int {
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label, int $sealVersion = 1, bool $holdFill = true ): int {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
 		$before = [];
 		$locks = [];
@@ -2047,7 +2048,8 @@ final class WDGraphHttpLab {
 				}
 				$lock = fopen( $dir . '/fill.lock', 'c' );
 				check( is_resource( $lock ) && flock( $lock, LOCK_EX | LOCK_NB ), 'Hold existing disposable fill lock' );
-				$locks[] = $lock;
+				if ( $holdFill ) { $locks[] = $lock; }
+				else { fclose( $lock ); }
 			}
 			same( 4, count( $before ), 'Three original HTML files and one original fragment' );
 			$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
@@ -2060,6 +2062,9 @@ final class WDGraphHttpLab {
 				if ( is_file( $probe ) ) { unlink( $probe ); }
 				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
 				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Real HTML refuses original file: ' . $label );
+				if ( !$holdFill ) {
+					same( 'BYPASS; reason=retained-file', $r['cache'], 'Refusal preserves original without a held fixture lock' );
+				}
 				same( false, json_decode( file_get_contents( $probe ), true, 512, JSON_THROW_ON_ERROR ),
 					'Actual local prewarm refuses original file: ' . $label );
 				$this->content( $r, [ 'WD graph readable summary' ], [ $denied ] );

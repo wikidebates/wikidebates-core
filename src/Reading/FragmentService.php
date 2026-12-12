@@ -228,7 +228,8 @@ class FragmentService {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 					return self::cachedResult($entry);
 				}
-				$fill = $store->startFill($title->getPrefixedDBkey());
+				$preserve = $reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant);
+				$fill = !$preserve ? $store->startFill($title->getPrefixedDBkey()) : false;
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
@@ -239,10 +240,16 @@ class FragmentService {
 						fclose($fill);
 						return self::cachedResult($entry);
 					}
-				} elseif (ReadingHooks::$warming) {
+					if ($reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant)) {
+						fclose($fill);
+						$fill = false;
+						$preserve = true;
+					}
+				} elseif (!$preserve && ReadingHooks::$warming) {
 					if ($preparation !== null) { $preparation = ['status' => 'busy', 'source' => null]; }
 					return ['source' => 'busy'];
 				}
+				if ($preserve && !$allowParserFallback) { return $defer(); }
 			} catch (\Throwable $e) {
 				if (is_resource($fill)) { fclose($fill); }
 				$fill = false;

@@ -431,11 +431,20 @@ final class GraphHtmlCache {
 				echo $entry['body'];
 				return true;
 			}
+			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+				// A temporary refusal is a fresh ordinary view, not a fill.
+				return self::bypass($context, 'retained-file');
+			}
 			if (!$snapshot['fresh']) {
 				$fill = $store->startFill($key);
 				if (!$fill) { return self::bypass($context, 'busy'); }
 				// Do not consume a later generation with an earlier render.
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
+				// Another filler may have published while we acquired its lock.
+				$entry = self::existingReplayCandidate($store, $key, $variant, $snapshot['entry']);
+				if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+					return self::bypass($context, 'retained-file');
+				}
 			}
 			$state = (object)['identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
