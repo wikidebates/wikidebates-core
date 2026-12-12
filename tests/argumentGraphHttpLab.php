@@ -1563,8 +1563,11 @@ final class WDGraphHttpLab {
 				'Write only the disposable independent profile review');
 		};
 		$observeProfile = function () use ($sharedTitle): string {
+			$probe = $this->state . '/profile-environment.json';
+			if (is_file($probe)) { unlink($probe); }
 			$this->request($sharedTitle, 'vector', ['Cache-Control: no-cache', 'X-WD-Test-Profile-Environment: yes']);
-			$digest = json_decode(file_get_contents($this->state . '/profile-environment.json'), true, 16, JSON_THROW_ON_ERROR);
+			check(is_file($probe), 'Independent current environment observation completed');
+			$digest = json_decode(file_get_contents($probe), true, 16, JSON_THROW_ON_ERROR);
 			check(is_string($digest) && preg_match('/\A[a-f0-9]{64}\z/D', $digest), 'Actual profile environment digest');
 			return $digest;
 		};
@@ -1706,6 +1709,15 @@ final class WDGraphHttpLab {
 				check(is_string($secondContract) && $secondContract !== $nextContract, 'Second distinct reader contract');
 				$publish($secondContract);
 				$write($cfg);
+				// The stable key is not a substitute for the current review.
+				// Before its renewal, the previous contract must be refused.
+				$lock = fopen(dirname(array_key_first($sharedFiles)) . '/fill.lock', 'c');
+				check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable shared HTML fill lock');
+				try {
+					$this->assertLocal($sharedTitle, false);
+					$this->assertBypass($sharedTitle);
+					$this->readApi($sharedTitle, 'vector', 'parser', 'shared-profile-stale-review');
+				} finally { fclose($lock); }
 				$profile['graph_contract'] = $secondContract;
 				$profile['environment_sha256'] = $observeProfile();
 				$profile['review_sha256'] = hash('sha256', 'second-profile-review');
