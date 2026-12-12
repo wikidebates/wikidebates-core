@@ -63,8 +63,8 @@ $cases = [
 	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active' ],
 	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active' ],
 	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active' ],
-	[ $newOrphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent' ],
-	[ $newOrphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled' ],
+	[ $orphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent' ],
+	[ $orphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled' ],
 ];
 foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode ] ) {
 	$httpLab->setFlag( 'editorial-links-retention', $retention );
