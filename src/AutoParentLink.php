@@ -8,6 +8,7 @@ use MediaWiki\Content\TextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -427,6 +428,12 @@ class AutoParentLink {
 					}
 				} finally {
 					ArgumentRelationRefresh::invalidateParentNavigation( $child );
+				}
+				if ( !$semantic ) {
+					// The parent edit is committed. As for a rename, allow the
+					// existing reviewed worker to publish before the editor follows
+					// the response. Never repair or certify in the web request.
+					GraphMoveReadiness::awaitAfterCommit( $child, $revision->getPageId(), $childRevisionId );
 				}
 				// SQL readers derive inherited relations from current edges.
 				// Never queue descendant semantic writes when SMW is absent.
