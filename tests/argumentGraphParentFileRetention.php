@@ -67,6 +67,71 @@ same( $cli['html'], $fragment()['html'], 'Original direct CLI fragment remains r
 same( 'fragment-cache', $fragment()['source'], 'Actual direct CLI file hit' );
 $httpLab->parentRetentionFreshView( $b, [ $alpha ], [ $beta ] );
 $commit();
+// Use a separate real template so the existing reviewed literal model
+// inventory and subsequent graph/editorial fixture remain unchanged.
+$witnessName = 'Template:WD retained source witness';
+$witnessTitle = Title::newFromText($witnessName);
+fsSave($witnessName, 'WD original public template bytes');
+fsFlush();
+$commit();
+$sourceOutput = $render('{{' . $witnessName . '}}');
+$commit();
+$sourceWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($sourceOutput);
+check(is_array($sourceWitness) && count($sourceWitness) === 1,
+	'Real ParserOutput records the original transclusion');
+$originalTemplateRevision = $sourceWitness[0]['revision'];
+same($witnessTitle->getDBkey(), $sourceWitness[0]['title'], 'Native template name');
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Original template is public');
+$commit();
+fsSave($witnessName, 'WD updated public template bytes');
+fsFlush();
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Ordinary template edit preserves the public historical revision');
+$commit();
+$deniedTemplate = $witnessTitle->getDBkey();
+$denyTemplate = $services->getHookContainer()->scopedRegister('getUserPermissionsErrors',
+	static function ($title, $user, $action, &$result) use ($deniedTemplate): bool {
+		if ($action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_TEMPLATE &&
+			$title->getDBkey() === $deniedTemplate) {
+			$result = 'badaccess-group0';
+			return false;
+		}
+		return true;
+	});
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+		'Current permissions veto a previously public transclusion');
+} finally { $denyTemplate = null; }
+$commit();
+$setTemplateVisibility = static function (int $value) use (
+	$context, $human, $witnessName, $originalTemplateRevision, $commit
+): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($witnessName), [$originalTemplateRevision]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => $value],
+		'comment' => 'Disposable retained transclusion regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical template RevDel');
+	fsFlush();
+	$commit();
+};
+$setTemplateVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+		'Hidden historical template revision is refused even when latest remains public');
+} finally { $setTemplateVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Restored historical visibility is public again');
+$mediaOutput = clone $sourceOutput;
+$mediaOutput->addImage('WD_fixture.png');
+same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($mediaOutput),
+	'Unsupported media dependency must not pretend to be a complete witness');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
 $httpLab->parentRetentionAcrossRelease( $b, $beta );
 $commit();
 
