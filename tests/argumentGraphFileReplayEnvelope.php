@@ -1,0 +1,113 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Reading\FilePublicationSeal as Seal;
+use MediaWiki\Extension\Wikidebates\Reading\FileReplayIdentity as Identity;
+
+require_once __DIR__ . '/../src/Reading/FilePublicationSeal.php';
+require_once __DIR__ . '/../src/Reading/FileReplayIdentity.php';
+
+function check(bool $ok, string $message): void {
+	if (!$ok) {
+		throw new RuntimeException($message);
+	}
+}
+
+$secret = str_repeat('test-fixture-only-', 3);
+$wiki = 'frwikidebates';
+$page = 'Argument_de_test';
+$variant = 'exact-variant';
+$oldContract = str_repeat('a', 64);
+$newContract = str_repeat('b', 64);
+$original = [
+	'format' => 'WikidebatesReviewedGraphHTML-1',
+	'pageid' => 12, 'revision' => 34, 'touched' => '20261212090000',
+	'epoch' => 'old-file-epoch', 'coreEpoch' => '20261212000000',
+	'contract' => $oldContract, 'skin' => 'vector-2022',
+];
+$current = array_replace($original, [
+	'touched' => '20261212120000', 'epoch' => 'new-file-epoch',
+	'coreEpoch' => '20261212100000', 'contract' => $newContract,
+]);
+$readingOriginal = [
+	'pageid' => 12, 'revision' => 34, 'touched' => $original['touched'],
+	'epoch' => 'old-reading-epoch', 'coreEpoch' => $original['coreEpoch'],
+	'format' => 5, 'sourceEpoch' => $original['epoch'], 'graphContract' => $oldContract,
+];
+$readingCurrent = array_replace($readingOriginal, [
+	'touched' => $current['touched'], 'epoch' => 'new-reading-epoch',
+	'coreEpoch' => $current['coreEpoch'], 'sourceEpoch' => $current['epoch'],
+	'graphContract' => $newContract,
+]);
+
+foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $readingCurrent]] as $kind => [$before, $after]) {
+	check(Identity::sameSubject($before, $after, $kind), 'Only deployment/touch fields changed');
+	check(Identity::sameSubject($before, $before, $kind), 'Exact subject');
+	foreach (['pageid' => 13, 'revision' => 35, 'format' => 'unsupported', 'revision' => '34'] as $field => $value) {
+		check(!Identity::sameSubject($before, array_replace($after, [$field => $value]), $kind),
+			'Different or unsupported subject: ' . $field);
+	}
+	check(!Identity::sameSubject($before, array_replace($after, ['revision' => 0]), $kind), 'Invalid revision');
+	check(!Identity::sameSubject($before, array_replace($after, ['touched' => 'bad']), $kind), 'Invalid touched');
+	check(!Identity::sameSubject($before, $after + ['unknown' => true], $kind), 'Unknown identity schema');
+	$missing = $after;
+	unset($missing['revision']);
+	check(!Identity::sameSubject($before, $missing, $kind), 'Incomplete identity');
+	$badContract = $kind === 'html' ? 'contract' : 'graphContract';
+	check(!Identity::sameSubject($before, array_replace($after, [$badContract => 'bad']), $kind), 'Malformed contract');
+
+	$entry = [
+		'generation' => str_repeat('c', 32), 'identity' => $before,
+		'created' => 100, 'expires' => 200, 'body' => '<p>Original / contenu public</p>',
+	];
+	$stamp = ['version' => 3, 'contract' => $oldContract, 'nodes' => [['id' => 12, 'revision' => 34]]];
+	if ($kind === 'html') {
+		$entry['variant'] = $variant;
+		$entry['headers'] = ['Content-Type' => ['text/html']];
+		$entry['reviewed_proof'] = ['stamp' => $stamp, 'body_sha256' => hash('sha256', $entry['body'])];
+	} else {
+		$entry['metadata'] = ['_graph_cache' => $stamp];
+	}
+	// Independent legacy v1 formula, frozen before this refactor.
+	$legacy = $entry;
+	$legacy['body'] = hash('sha256', $legacy['body']);
+	$domain = 'Wikidebates-parent-file-retention-v1';
+	$legacyMac = hash_hmac('sha256',
+		json_encode([$domain, $wiki, $kind, $page, $variant, $legacy],
+			JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+		hash_hmac('sha256', $domain, $secret, true));
+	$entry['retention'] = ['version' => 1, 'mac' => $legacyMac];
+	check(Seal::verifies($entry, $kind, $wiki, $page, $variant, $secret), 'Existing v1 MAC remains verifiable');
+	$unsigned = $entry;
+	unset($unsigned['retention']);
+	check(Seal::create($unsigned, $kind, $wiki, $page, $variant, $secret) === $entry['retention'], 'Byte-compatible v1 publication');
+	check(Seal::create($entry, $kind, $wiki, $page, $variant, $secret) === null, 'Never re-sign an existing sealed entry');
+	check(!Seal::verifies($unsigned, $kind, $wiki, $page, $variant, $secret), 'Unsealed candidate rejected');
+
+	// Comparing a newer subject identity must not change the original proof.
+	$frozen = serialize($entry);
+	check(Identity::sameSubject($entry['identity'], $after, $kind), 'Original candidate, new runtime');
+	check(serialize($entry) === $frozen, 'Comparison never changes stored data');
+	check(!Seal::verifies(array_replace($entry, ['identity' => $after]), $kind, $wiki, $page, $variant, $secret), 'No identity relabeling');
+	foreach ([
+		'body' => 'Changed', 'created' => 101, 'expires' => 201,
+		'generation' => str_repeat('d', 32), 'retention' => ['version' => 2, 'mac' => $legacyMac],
+	] as $field => $value) {
+		check(!Seal::verifies(array_replace($entry, [$field => $value]), $kind, $wiki, $page, $variant, $secret), 'Tampering: ' . $field);
+	}
+	$mutated = $entry;
+	if ($kind === 'html') {
+		$mutated['reviewed_proof']['stamp']['nodes'] = [];
+	} else {
+		$mutated['metadata']['_graph_cache']['nodes'] = [];
+	}
+	check(!Seal::verifies($mutated, $kind, $wiki, $page, $variant, $secret), 'Removing original source witness');
+	check(!Seal::verifies($entry, $kind, 'enwikidebates', $page, $variant, $secret), 'Wrong wiki');
+	check(!Seal::verifies($entry, $kind, $wiki, 'Other_page', $variant, $secret), 'Wrong page');
+	check(!Seal::verifies($entry, $kind, $wiki, $page, 'other-variant', $secret), 'Wrong variant');
+	check(!Seal::verifies($entry, $kind, $wiki, $page, $variant, str_repeat('other-key', 5)), 'Revoked key');
+	check(!Seal::verifies($entry, $kind, $wiki, $page, $variant, 'short'), 'Invalid key');
+}
+check(!Identity::sameSubject($original, array_replace($current, ['skin' => 'minerva']), 'html'), 'Wrong skin');
+check(!Identity::sameSubject($original, $readingOriginal, 'html'), 'Different cache formats');
+check(!Identity::sameSubject($original, $current, 'unknown'), 'Unknown kind');
+echo "FILE_REPLAY_ENVELOPE=PASS\n";

@@ -29,8 +29,6 @@ use Wikimedia\Rdbms\ILoadBalancer;
 final class GraphFileRetention {
 	public const CONFIG = 'WikidebatesNativeGraphParentFileRetention';
 	private const MAX_NODES = 2000;
-	private const SEAL_VERSION = 1;
-	private const SEAL_DOMAIN = 'Wikidebates-parent-file-retention-v1';
 
 	/**
 	 * Called only by strict publication, after the store has computed its
@@ -48,8 +46,8 @@ final class GraphFileRetention {
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
-			$mac = self::mac( $entry, $kind, $page, $variant );
-			return $mac === null ? null : [ 'version' => self::SEAL_VERSION, 'mac' => $mac ];
+			return FilePublicationSeal::create( $entry, $kind, WikiMap::getCurrentWikiId(), $page, $variant,
+				$config->get( 'SecretKey' ) );
 		} catch ( \Throwable $error ) {
 			return null;
 		}
@@ -68,32 +66,6 @@ final class GraphFileRetention {
 		return null;
 	}
 
-	private static function mac( array $entry, string $kind, string $page, string $variant ): ?string {
-		$secret = MediaWikiServices::getInstance()->getMainConfig()->get( 'SecretKey' );
-		if ( !is_string( $secret ) || strlen( $secret ) < 32 ||
-			!in_array( $kind, [ 'html', 'reading' ], true ) || $page === '' || $variant === '' ||
-			!is_string( $entry['body'] ?? null ) || !is_int( $entry['created'] ?? null ) ||
-			!is_int( $entry['expires'] ?? null ) || $entry['created'] < 1 ||
-			$entry['expires'] <= $entry['created'] || !is_array( $entry['identity'] ?? null ) ||
-			!is_string( $entry['generation'] ?? null ) ||
-			!preg_match( '/\A[a-f0-9]{32}\z/D', $entry['generation'] ) ||
-			( $kind === 'html' && ( $entry['variant'] ?? null ) !== $variant ) ) {
-			return null;
-		}
-		// Domain-separate the existing installation key. No key material,
-		// proof or payload is written to a log or returned to the visitor.
-		$key = hash_hmac( 'sha256', self::SEAL_DOMAIN, $secret, true );
-		unset( $entry['retention'] );
-		// Cover exact bytes without serializing large HTML a second time.
-		// All remaining fields, including every original node, source/profile
-		// proof, headers, identity and final deadline, are bound.
-		$entry['body'] = hash( 'sha256', $entry['body'] );
-		$payload = json_encode( [ self::SEAL_DOMAIN, WikiMap::getCurrentWikiId(),
-			$kind, $page, $variant, $entry ],
-			JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		return hash_hmac( 'sha256', $payload, $key );
-	}
-
 	/**
 	 * The store has already validated identity, generation, TTL and variant.
 	 * Legacy unsealed files can only use the original strict admission.
@@ -107,17 +79,10 @@ final class GraphFileRetention {
 				return false;
 			}
 			$sealed = array_key_exists( 'retention', $entry );
-			if ( $sealed ) {
-				$seal = $entry['retention'];
-				if ( !is_array( $seal ) || count( $seal ) !== 2 ||
-					( $seal['version'] ?? null ) !== self::SEAL_VERSION ||
-					!is_string( $seal['mac'] ?? null ) || !preg_match( '/\A[a-f0-9]{64}\z/D', $seal['mac'] ) ) {
-					return false;
-				}
-				$mac = self::mac( $entry, $kind, $title->getPrefixedDBkey(), $variant );
-				if ( $mac === null || !hash_equals( $mac, $seal['mac'] ) ) {
-					return false;
-				}
+			if ( $sealed && !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
+				$title->getPrefixedDBkey(), $variant,
+				MediaWikiServices::getInstance()->getMainConfig()->get( 'SecretKey' ) ) ) {
+				return false;
 			}
 			$id = (int)$identity['pageid'];
 			$revision = (int)$identity['revision'];

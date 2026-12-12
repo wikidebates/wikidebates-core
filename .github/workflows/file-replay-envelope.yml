@@ -1,0 +1,48 @@
+{
+	"name": "Immutable file publication envelope",
+	"on": {
+		"push": {
+			"paths": [
+				"src/Reading/FilePublicationSeal.php",
+				"src/Reading/FileReplayIdentity.php",
+				"src/Reading/GraphFileRetention.php",
+				"tests/argumentGraphFileReplayEnvelope.php",
+				".github/workflows/file-replay-envelope.yml"
+			]
+		},
+		"pull_request": {
+			"paths": [
+				"src/Reading/FilePublicationSeal.php",
+				"src/Reading/FileReplayIdentity.php",
+				"src/Reading/GraphFileRetention.php",
+				"tests/argumentGraphFileReplayEnvelope.php",
+				".github/workflows/file-replay-envelope.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"envelope": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 10,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Lint and verify original v1 bytes and candidate subject",
+					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php"
+				}
+			]
+		}
+	}
+}
