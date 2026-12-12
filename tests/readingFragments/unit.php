@@ -292,6 +292,58 @@ try {
 		}
 	}
 	echo "READING_IMMUTABLE_DEADLINE=PASS\n";
+
+	// Neutral Reading is a different proof shape, not a way to promote
+	// arbitrary V2 graph data or a mismatched render reason to durable files.
+	// The store is tested only as a candidate filter; the integration lab
+	// must still prove real publication, MAC, subject and visibility checks.
+	$neutralStamp = ['namespace' => 0, 'title' => 'A', 'revision' => 34,
+		'reason' => 'wikidebates-current-api-parse', 'version' => 2,
+		'contract' => $durableIdentity['graphContract'], 'epoch' => null,
+		'valid_until' => null, 'nodes' => [], 'recent_sample' => null];
+	foreach ([false, true] as $derived) {
+		$wiki = 'neutral-reading-filter-' . (int)$derived;
+		$store = new Store($dir, $wiki, 300, 8192);
+		$stamp = array_replace($neutralStamp, ['reason' => $derived ? 'page-view' : 'wikidebates-current-api-parse']);
+		$deadline = time() + 200;
+		$metadata = static fn(array $proof): array => $derived
+			? ['_graph_html' => ['stamp' => $proof, 'expires' => $deadline]]
+			: ['_graph_cache' => $proof];
+		$publish = static function (array $metadata, int $version) use (
+			$store, $wiki, $secret, $security, $deadline, $durableIdentity
+		): void {
+			$shot = $store->read('A', 'common', $durableIdentity);
+			$seal = static fn(array $entry): ?array => FilePublicationSeal::create(
+				$entry, 'reading', $wiki, 'A', 'common', $secret, $security, $version === 3 ? [] : null);
+			check($store->publish('A', 'common', $durableIdentity, $shot['generation'],
+				'NEUTRAL', $metadata, $deadline, $seal), 'Disposable candidate-filter publication');
+		};
+		$publish($metadata($stamp), 3);
+		$entry = $store->readSealedCandidate('A', 'common');
+		check($entry !== null && FilePublicationSeal::verifies($entry, 'reading', $wiki, 'A', 'common', $secret),
+			'Authentic V3 neutral candidate, exact direct/derived reason');
+		$store->invalidateIndirect('A');
+		check($store->readSealedCandidate('A', 'common') === null &&
+			$store->readSealedCandidate('A', 'common', true) === $entry,
+			'Only explicitly enabled source-bearing neutral candidate crosses indirect fence');
+		$publish($metadata($stamp), 2);
+		check($store->readSealedCandidate('A', 'common') === null, 'V2 seal cannot introduce neutral replay');
+		foreach ([
+			'epoch' => 1, 'valid_until' => 1, 'recent_sample' => str_repeat('f', 64),
+			'nodes' => [['id' => 12, 'revision' => 34, 'title' => 'A']],
+			'reason' => $derived ? 'wikidebates-current-api-parse' : 'page-view',
+		] as $field => $value) {
+			$publish($metadata(array_replace($stamp, [$field => $value])), 3);
+			check($store->readSealedCandidate('A', 'common') === null, 'Refuse non-neutral proof: ' . $field);
+		}
+		$missing = $stamp;
+		unset($missing['recent_sample']);
+		$publish($metadata($missing), 3);
+		check($store->readSealedCandidate('A', 'common') === null, 'Refuse incomplete neutral proof');
+		$publish(['_graph_cache' => $neutralStamp, '_graph_html' => ['stamp' => $stamp]], 3);
+		check($store->readSealedCandidate('A', 'common') === null, 'Refuse ambiguous direct/derived proof');
+	}
+	echo "READING_NEUTRAL_CANDIDATE_FILTER=PASS\n";
 	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
