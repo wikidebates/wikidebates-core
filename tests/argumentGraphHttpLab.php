@@ -71,7 +71,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -2016,9 +2016,10 @@ PHP;
 	 */
 	public function argumentLinkWithWorker( array &$cookies, string $parent, int $parentId, string $role,
 		string $child, ?string $selection, array $config, callable $repair, array $ancestors,
-		array $descendantParents = [], string $postSkin = 'vector-2022' ): void {
+		array $descendantParents = [], string $postSkin = 'vector-2022', string $observerMode = 'active' ): void {
 		$entry = '/index.php?' . http_build_query( [
-			'title' => 'Special:AddArgument', 'parent' => $parentId, 'relation' => $role,
+			'title' => \MediaWiki\SpecialPage\SpecialPage::getTitleFor( 'AddArgument' )->getPrefixedText(),
+			'parent' => $parentId, 'relation' => $role,
 			'q' => $child, 'useskin' => $postSkin,
 		] );
 		if ( $selection === null ) {
@@ -2061,11 +2062,37 @@ PHP;
 		$process = null;
 		$log = $this->state . '/move-readiness.log';
 		try {
-			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable link observer is active' );
+			check( in_array( $observerMode, [ 'active', 'absent', 'stalled' ], true ), 'Known disposable observer mode' );
+			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable link observer lock is uncontended' );
+			if ( $observerMode === 'absent' ) {
+				flock( $guard, LOCK_UN );
+			}
 			if ( is_file( $log ) ) { unlink( $log ); }
-			$parsed = parse_url( $path );
-			same( '/index.php', $parsed['path'], 'Link POST uses actual disposable special page' );
-			$client = <<<'PHP'
+			if ( $observerMode !== 'active' ) {
+				// No worker is allowed to repair until after this real successful
+				// POST and the first view. A stalled observer keeps its liveness
+				// lock but does no maintenance, exercising the bounded timeout.
+				$saved = $this->editorialRequest( $path, $cookies, $fields );
+				check( in_array( $saved['status'], [ 302, 303 ], true ), 'Successful link survives unavailable observer' );
+				parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
+				same( $destination, str_replace( '_', ' ', $query['title'] ?? '' ), 'Fallback preserves the real redirect' );
+				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
+				if ( $observerMode === 'absent' ) {
+					check( !str_contains( $trace, 'Move readiness wait started' ), 'Absent observer does not wait' );
+				} else {
+					check( str_contains( $trace, 'Move readiness deferred after' ) &&
+						!str_contains( $trace, 'Move readiness ready after' ), 'Stalled observer times out without false readiness' );
+				}
+				$closed = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $child, 'useskin' => $postSkin,
+				] ), $cookies );
+				same( 200, $closed['status'], 'Saved argument remains readable while graph is closed' );
+				$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [] );
+				$repair();
+			} else {
+				$parsed = parse_url( $path );
+				same( '/index.php', $parsed['path'], 'Link POST uses actual disposable special page' );
+				$client = <<<'PHP'
 $body = file_get_contents( $argv[1], false, stream_context_create( [
 	'http' => [ 'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
 		'header' => [ 'Cookie: ' . $argv[2], 'Content-Type: application/x-www-form-urlencoded' ],
@@ -2084,27 +2111,28 @@ foreach ( $http_response_header as $line ) {
 }
 exit( 1 );
 PHP;
-			$process = proc_open( [ PHP_BINARY, '-r', $client,
-				$this->origin . '/index.php?' . ( $parsed['query'] ?? '' ),
-				self::cookieHeader( $cookies ), http_build_query( $fields ), $destination ],
-				[ STDIN, STDOUT, STDERR ], $pipes );
-			check( is_resource( $process ), 'Independent real argument-link POST launched' );
-			$deadline = hrtime( true ) + 10000000000;
-			$started = false;
-			while ( hrtime( true ) < $deadline ) {
-				clearstatcache( true, $log );
-				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-				if ( $started || !proc_get_status( $process )['running'] ) { break; }
-				usleep( 10000 );
+				$process = proc_open( [ PHP_BINARY, '-r', $client,
+					$this->origin . '/index.php?' . ( $parsed['query'] ?? '' ),
+					self::cookieHeader( $cookies ), http_build_query( $fields ), $destination ],
+					[ STDIN, STDOUT, STDERR ], $pipes );
+				check( is_resource( $process ), 'Independent real argument-link POST launched' );
+				$deadline = hrtime( true ) + 10000000000;
+				$started = false;
+				while ( hrtime( true ) < $deadline ) {
+					clearstatcache( true, $log );
+					$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
+					if ( $started || !proc_get_status( $process )['running'] ) { break; }
+					usleep( 10000 );
+				}
+				check( $started && proc_get_status( $process )['running'],
+					'Successful source link entered the post-commit readiness barrier' );
+				$repair();
+				$exit = proc_close( $process );
+				$process = null;
+				same( 0, $exit, 'Real argument link redirects to its intended article' );
+				check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
+					'Current parents verified before the link response completes' );
 			}
-			check( $started && proc_get_status( $process )['running'],
-				'Successful source link entered the post-commit readiness barrier' );
-			$repair();
-			$exit = proc_close( $process );
-			$process = null;
-			same( 0, $exit, 'Real argument link redirects to its intended article' );
-			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-				'Current parents verified before the link response completes' );
 			// A contributor must see current navigation on the first article
 			// visit, not an anonymous file that is allowed to be older.
 			$first = $this->editorialRequest( '/index.php?' . http_build_query( [
@@ -2134,9 +2162,10 @@ PHP;
 				same( 200, $view['status'], 'Registered parent view: ' . $parent );
 				$this->content( $view, [ $child ], [ 'wk-graph-navigation-unavailable' ] );
 			}
-			echo 'WD_ARGUMENT_LINK_HTTP ' . json_encode( [
+			echo ( $observerMode === 'active' ? 'WD_ARGUMENT_LINK_HTTP ' : 'WD_ARGUMENT_LINK_FALLBACK ' ) . json_encode( [
 				'language' => $this->language, 'mode' => $selection === null ? 'creation' : 'reuse',
 				'role' => $role, 'post_skin' => $postSkin, 'registered_views' => 2 * ( 2 + count( $descendantParents ) ),
+				'retention' => is_file( $this->state . '/editorial-links-retention' ), 'observer' => $observerMode,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
 			if ( is_resource( $process ) ) {

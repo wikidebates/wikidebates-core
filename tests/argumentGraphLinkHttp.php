@@ -54,16 +54,20 @@ $linkSnapshot = static function ( string $name ) use ( $services, $probeDb, $com
 // Reuse an existing argument that already belongs to Alpha and has a
 // descendant; then create under a debate and an argument; finally attach
 // the existing descendant to another argument. Verify both root and direct
-// parent relationships. These cases are separate real HTTP operations.
+// parent relationships. Then exercise the absent and stalled observer
+// on separate successful writes. These are all real HTTP operations.
 $createdDebateChild = 'WD native link new debate child';
 $createdArgumentChild = 'WD native link new objection';
 $cases = [
-	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022' ],
-	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva' ],
-	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022' ],
-	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva' ],
+	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022', true, 'active' ],
+	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active' ],
+	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active' ],
+	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active' ],
+	[ $newOrphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent' ],
+	[ $newOrphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled' ],
 ];
-foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin ] ) {
+foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode ] ) {
+	$httpLab->setFlag( 'editorial-links-retention', $retention );
 	$beforeParent = $linkSnapshot( $parentName );
 	$beforeChild = $linkSnapshot( $childName );
 	check( $beforeParent !== null && ( $beforeChild !== null ) === $existing, 'Expected source identities before real link' );
@@ -96,7 +100,7 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 			$child['revision'], $language, $contract ), 'Independent worker restores the current graph' );
 	};
 	$httpLab->argumentLinkWithWorker( $linkCookies, $parentName, $beforeParent['id'], $role, $childName,
-		$selection, $config, $inspect, $ancestors, $descendants, $skin );
+		$selection, $config, $inspect, $ancestors, $descendants, $skin, $observerMode );
 	$afterParent = $linkSnapshot( $parentName );
 	$afterChild = $linkSnapshot( $childName );
 	check( $afterParent !== null && $afterChild !== null, 'Link remains saved after first views' );
@@ -107,5 +111,6 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 	check( LinkJournal::matchesFence( $db, $contract, time() ), 'Live graph stays valid after first registered views' );
 	$commit();
 }
+$httpLab->setFlag( 'editorial-links-retention', false );
 $httpLab->setFlag( 'editorial-links', false );
-echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language 4\n";
+echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language 6\n";

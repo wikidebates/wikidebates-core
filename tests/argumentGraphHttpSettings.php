@@ -39,7 +39,8 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphCacheReuse' => true,
-		'WikidebatesNativeGraphParentFileRetention' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
+		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
+			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
