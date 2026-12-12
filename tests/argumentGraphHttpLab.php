@@ -1775,6 +1775,57 @@ final class WDGraphHttpLab {
 					same($neutralReading[$name], $files, 'Original neutral Reading file facts unchanged');
 					$this->assertReading($name, 'already-valid', 'fragment-cache');
 				}
+				// Separate the explicit render epoch from operational config
+				// edits and original anonymous-file security approval.
+				if (getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') === '1') {
+					$probe = function (string $mode): array {
+						return json_decode($this->profileMaintenance(['parser-config-probe', '--mode=' . $mode]),
+							true, 32, JSON_THROW_ON_ERROR);
+					};
+					$configTest = $cfg;
+					$configTest['fixture_parser_config_test'] = true;
+					$write($configTest);
+					try {
+						$oldParser = $probe('warm');
+						check($oldParser['snapshot']['marker_present'] === true, 'Actual original SITENAME in ParserOutput');
+						$configTest['fixture_show_exception_details'] = false;
+						$write($configTest);
+						same($oldParser, $probe('observe'), 'Diagnostic-only config leaves ParserCache unchanged');
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Diagnostic-only config leaves original HTML unchanged');
+						// A real render-setting change, explicitly reviewed in this
+						// fixture. The native epoch is an invalidation boundary,
+						// not a new identity for already published file bytes.
+						$configTest['fixture_render_sitename'] = 'WDConfigRenderV2';
+						$configTest['fixture_replay_cache_epoch'] = $oldParser['snapshot']['cache_time'];
+						$write($configTest);
+						$miss = $probe('observe');
+						same($oldParser['revision'], $miss['revision'], 'Config change does not revise page');
+						same(null, $miss['snapshot'], 'Native ParserCache refuses old output at explicit render boundary');
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Original three HTML files survive real render setting and epoch change');
+						same($neutralDirect['html'], $this->readApi($neutralTitle, 'minerva', 'fragment-cache',
+							'config-render-change')['html'], 'Original Reading survives same setting change');
+						same($neutralReading[$neutralTitle], array_filter($this->targetedFragmentFiles($neutralTitle),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY),
+							'Original Reading bytes/inode/mtime preserved');
+						// Native CacheTime refuses equality with the new epoch.
+						$deadline = time() + 3;
+						while (gmdate('YmdHis') <= $miss['cache_epoch'] && time() < $deadline) { usleep(100000); }
+						$newParser = $probe('warm');
+						check($newParser['snapshot']['marker_present'] === true &&
+							$newParser['snapshot']['text_sha256'] !== $oldParser['snapshot']['text_sha256'],
+							'Actual regenerated ParserOutput includes the new render setting');
+						$this->parentRetentionFreshView($neutralTitle, ['WD config marker: WDConfigRenderV2.'], []);
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Fresh view does not replace original anonymous HTML');
+						echo "WD_PARSER_RENDER_CONFIG_SEPARATION=PASS\n";
+					} finally {
+						$write($cfg + ['fixture_parser_config_test' => true]);
+						$probe('warm');
+						$write($cfg);
+					}
+				}
 				$assertPortals = function () use ($portalBefore, $portalBodies, $portalReading): void {
 					foreach ($portalBefore as $name => $snapshot) {
 						same($snapshot, $this->parentRetentionSnapshot($name), 'Original portal HTML survives actual checkout');

@@ -5,7 +5,7 @@ function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
-		'Sitename' => $cfg['sitename'], 'LanguageCode' => $cfg['language'],
+		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
 		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
 		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
@@ -28,10 +28,12 @@ function wdGraphHttpSettings( $settings ): void {
 		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 		'CacheEpoch' => $cfg['fixture_replay_cache_epoch'] ?? '20200101000000', 'JobRunRate' => 0,
+		// Opt-in config fixture uses an explicit epoch, never the wrapper mtime.
+		...(isset($cfg['fixture_parser_config_test']) ? ['InvalidateCacheOnLocalSettingsChange' => false] : []),
 		// MW intentionally marks responses as substitutes if database messages
 		// are disabled. The baseline must exercise normal cacheable rendering.
 		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
-		'ShowExceptionDetails' => true,
+		'ShowExceptionDetails' => $cfg['fixture_show_exception_details'] ?? true,
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
 			'exception' => $state . '/exception-debug.log',
