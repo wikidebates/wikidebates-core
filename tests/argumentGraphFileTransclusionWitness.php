@@ -49,6 +49,7 @@ class_alias(WitnessTestGraphCache::class, 'MediaWiki\Extension\Wikidebates\Argum
 check(Witness::capture(new WitnessTestOutput()) === [], 'Normal output can supply an empty source list');
 check(Witness::capture(new WitnessTestOutput(['ext.categoryTree'])) === null, 'CategoryTree module refuses new durable witness');
 check(Witness::capture(new WitnessTestOutput([], ['ext.categoryTree.styles'])) === null, 'CategoryTree styles refuse witness');
+check(Witness::capture(new WitnessTestOutput(['ext.Interlanguage'])) === null, 'Foreign Interlanguage output refuses local-only witness');
 check(Witness::capture(new WitnessTestOutput(['other.module'])) === [], 'Unrelated module does not trigger this targeted veto');
 check(Witness::capture(new WitnessTestOutput([], [], ['media'])) === null, 'Media remains unsupported');
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";

@@ -38,7 +38,7 @@ final class ReviewedCacheCoverage {
 			GraphFileRetention::class => 'c79672ba135bf8261befb659418d07b888638e8f',
 			FragmentService::class => '4d074673edd67e121ce8b35e9ac84be9e5715fd2',
 			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
-			FileTransclusionWitness::class => '27d0f577dfb64ef8557d2f7de5310d5b3d21e712',
+			FileTransclusionWitness::class => 'fc5b9af76f45beadf8eb562df3000122e365c365',
 			FileReplayPolicy::class => 'cf88c24601adc4115b04a01213cc94213bacafd6',
 			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
 			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',

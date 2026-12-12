@@ -2065,6 +2065,27 @@ final class WDGraphHttpLab {
 				$derivedCount++;
 			}
 			same(1, $derivedCount, 'One scoped derived Reading file');
+			$derived = $this->targetedFragmentFiles($title);
+			// A real effective CacheEpoch change exercises candidate lookup
+			// outside the original strict identity. This is not a new
+			// source approval, a page edit or a parser freshness test.
+			$rotated = $cfg;
+			$rotated['fixture_replay_cache_epoch'] = ($cfg['fixture_replay_cache_epoch'] ?? '20200101000000') ===
+				'20230101000000' ? '20240101000000' : '20230101000000';
+			check(file_put_contents($path, json_encode($rotated, JSON_THROW_ON_ERROR)) !== false, 'Scoped CacheEpoch rotation');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Scoped original HTML survives changed CacheEpoch');
+			$this->readApi($title, 'minerva', 'fragment-cache', 'pilot-after-epoch');
+			same($derived, $this->targetedFragmentFiles($title), 'Scoped original Reading survives changed CacheEpoch');
+			$beforeCoverage = $this->renderCount();
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Passive diagnostic admits scoped retained argument');
+			same($beforeCoverage, $this->renderCount(), 'Scoped coverage does not render');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Scoped coverage preserves HTML');
+			same($derived, $this->targetedFragmentFiles($title), 'Scoped coverage preserves Reading');
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Restore exact original epoch');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Original epoch restored without republishing');
+			echo "WD_FILE_SCOPED_EPOCH_COVERAGE=PASS\n";
 			$this->warm($outside, ['WD ordinary retained neutral text']);
 			$outsideFiles = $this->parentRetentionSnapshot($outside, true);
 			foreach ($outsideFiles['files'] as $file => $facts) {

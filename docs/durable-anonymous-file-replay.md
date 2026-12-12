@@ -111,3 +111,23 @@ actual selected pages and all incorporated sources before issuing a bounded
 descriptor. Do not change the already installed private loader, approve V1
 migration, enable indirect retention or broaden shared profiles as part of
 this pilot.
+
+
+### Additional first-pilot evidence
+
+The passive matched preselection on installed production (13 December)
+observed ext.Interlanguage on admitted English ParserOutputs despite zero
+native langlinks on the sampled subjects. The exact deployed Interlanguage
+dependent extension adds this marker when incorporating foreign database/API
+links. Refuse a new local-only source witness if this marker is present;
+ordinary strict caching is unaffected. This does not cover the separate
+central LanguageLinks hook or other output-stage sources. Do not approve
+a page based only on native link-table counts or a provisional scope digest.
+
+The scoped HTTP fixture owns a new disposable nonpilot control, not the
+earlier independent neutral lifecycle witness. Exercise real CacheEpoch
+identity rotation without changing the approved subject, compare original
+HTML/Reading snapshots, run the exact passive coverage diagnostic, then
+restore the original epoch and verify scope withdrawal. This is an actual
+runtime configuration identity change, not a second software checkout or
+a proof of native ParserCache freshness.

@@ -59,9 +59,13 @@ final class FileTransclusionWitness {
 			// CategoryTree can embed SQL-derived titles/categories outside
 			// the historical revision manifest. The exact MW 1.43 extension
 			// registers both modules whenever its parser tag/function runs.
-			// This is an additional veto, not an exhaustive source inventory.
+			// Interlanguage's dependent hooks also register a module when
+			// they incorporate foreign DB/API links not represented by the
+			// local revision manifest. Never infer absence from langlinks.
+			// These vetoes are not an exhaustive source inventory.
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
 				in_array('ext.categoryTree', $output->getModules(), true) ||
+				in_array('ext.Interlanguage', $output->getModules(), true) ||
 				in_array('ext.categoryTree.styles', $output->getModuleStyles(), true)) {
 				return null;
 			}
