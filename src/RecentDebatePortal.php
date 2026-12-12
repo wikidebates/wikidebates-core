@@ -425,13 +425,17 @@ final class RecentDebatePortal {
 			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
 			throw new \RuntimeException( 'Fresh ranking materialization required' );
 		}
-		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db );
+		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db, true );
+		$observed = array_column( $result['cache_witness'], null, 'title' );
 		$rows = [];
 		foreach ( $keys as $key ) {
-			if ( !isset( $public[$key] ) ) {
-				throw new \RuntimeException( 'Incomplete reviewed graph ranking' );
+			$row = $public[$key] ?? null;
+			$node = $observed[$key] ?? null;
+			if ( $row === null || $node === null || $row['id'] !== $node['id'] ||
+				$row['revision'] !== $node['revision'] || $row['title']->getDBkey() !== $node['title'] ) {
+				throw new \RuntimeException( 'Incomplete or superseded reviewed graph ranking' );
 			}
-			$rows[] = $public[$key];
+			$rows[] = $row;
 		}
 		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
 			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
