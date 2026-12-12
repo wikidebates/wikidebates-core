@@ -42,7 +42,8 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('mail-errors', 'With --report-errors: send a rate-limited aggregated email.');
 		$this->addOption('test-mail', 'With --report-errors --mail-errors: send one explicit delivery-test email.');
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
-		$this->addOption('new-cycle', 'Start a fresh cycle after completion or explicit retirement.');
+		$this->addOption('new-cycle', 'Start a fresh cycle after completion, trial end or explicit retirement.');
+		$this->addOption('trial', 'Reviewed bounded measurement; after a clean stop retain evidence without advancing the daily cursor.');
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
@@ -84,6 +85,18 @@ class PrepareParallelCaches extends Maintenance {
 		$wiki = WikiMap::getCurrentWikiId();
 		$queue = new CachePreparationQueue($directory, $wiki);
 		$journal = new ParallelBackfillJournal($queue, $wiki);
+		$trial = $this->hasOption('trial');
+		if ($trial) {
+			if (!$this->hasOption('execute') || !$this->hasOption('reviewed-graph')) {
+				$this->fatalError('--trial requires explicit reviewed graph execution.');
+			}
+			foreach (['status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
+				'retire-cycle', 'worker-lane', 'worker-queue', 'session', 'graph-epoch'] as $option) {
+				if ($this->hasOption($option)) {
+					$this->fatalError('--trial is a separate supervisor mode.');
+				}
+			}
+		}
 
 		if ($this->hasOption('retire-cycle')) {
 			foreach (['execute', 'status', 'stop', 'report-errors', 'mail-errors', 'test-mail',
@@ -275,6 +288,9 @@ class PrepareParallelCaches extends Maintenance {
 		$healthMs = $this->number('max-health-ms', 2500, 200, 20000);
 		$dbMsLimit = $this->number('max-db-ms', 500, 50, 5000);
 		$maxSeconds = $this->number('max-seconds', 28800, 600, 86400);
+		if ($trial && $maxSeconds > 1800) {
+			$this->fatalError('Trial requires an explicit 600-1800 second budget.');
+		}
 		// Reviewed pilot reserves one permit for the direct-edit queue.
 		// Keep the total number of concurrently preparing children bounded.
 		if ($reviewed && ($workers < 2 || $workers > 3 || (float)$loadRaw > 4 ||
@@ -355,7 +371,7 @@ class PrepareParallelCaches extends Maintenance {
 				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $cursor,
 				$highest, $workers, $this->cacheSignature($config, $devices),
-				$this->hasOption('new-cycle'), $reviewed
+				$this->hasOption('new-cycle'), $reviewed, $trial
 			);
 			return $this->supervise($queue, $journal, $wiki, $run, $workers,
 				$devices, $minervaDelay, (float)$loadRaw, $reserveMb,
@@ -556,7 +572,12 @@ class PrepareParallelCaches extends Maintenance {
 			}
 			$snapshot = $journal->snapshot();
 			$state = new ParallelBackfillState($snapshot['lanes']);
-			if (!$failure && $state->finished() && $snapshot['state'] === 'running') {
+			if (!$failure && ($snapshot['trial'] ?? false) && $snapshot['state'] === 'running' &&
+				($state->finished() || $snapshot['stop_requested'])) {
+				if (!$snapshot['stop_requested']) { $journal->stop(); }
+				$journal->markTrialEnded($runId);
+				$snapshot = $journal->snapshot();
+			} elseif (!$failure && $state->finished() && $snapshot['state'] === 'running') {
 				// No unfinished page can be hidden behind an optimistic cursor.
 				$queue->saveDailyCursor(0);
 				$journal->markComplete($runId);
@@ -573,8 +594,10 @@ class PrepareParallelCaches extends Maintenance {
 				'high_watermark' => $snapshot['high_watermark'],
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
 				'pause_reason' => $snapshot['pause_reason'] ?? null,
+				'trial' => $snapshot['trial'] ?? false,
+				'trial_end_reason' => $snapshot['trial_end_reason'] ?? null,
 				'duration_seconds' => round(microtime(true) - $started, 3)]);
-			return !$failure && ($snapshot['state'] === 'complete' ||
+			return !$failure && (in_array($snapshot['state'], ['complete', 'trial-ended'], true) ||
 				($fence !== null && $snapshot['state'] === 'paused'));
 		} finally {
 			if ($children !== []) {

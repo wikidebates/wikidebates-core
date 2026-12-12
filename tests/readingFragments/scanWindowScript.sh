@@ -47,8 +47,14 @@ case "$2" in
 			state=running
 		elif [ "$wiki" = en ] && [ "${WD_CACHE_WINDOW_TEST_EN:-}" = retired ]; then
 			state=retired
+		elif [ "$wiki" = en ] && [ "${WD_CACHE_WINDOW_TEST_EN:-}" = trial-ended ]; then
+			state=trial-ended
 		fi
-		printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","checkpoint":{"state":"%s"}}\n' "$wiki" "$state"
+		if [ "$state" = trial-ended ]; then
+			printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","checkpoint":{"state":"trial-ended","trial":true}}\n' "$wiki"
+		else
+			printf '{"type":"wikidebates-parallel-backfill","wiki":"%swikidebates","mode":"status","checkpoint":{"state":"%s"}}\n' "$wiki" "$state"
+		fi
 		;;
 	Wikidebates:prepareDailyCaches)
 		for expected in "--wiki=fr" "--execute" "--limit=100" "--max-seconds=900" \
@@ -192,7 +198,15 @@ if sh "$repo/maintenance/scanCacheWindow.sh" en > "$temp/symlink.log" 2>&1; then
 	exit 1
 fi
 
-echo '{"result":"PASS","check":"bounded scan, initial gate, resource stop, malformed reports, fail-safe lock"}'
+export WD_CACHE_WINDOW_TEST_EN=trial-ended
+export WD_CACHE_WINDOW_TEST_MODE=success
+echo 0 > "$temp/count"
+sh "$repo/maintenance/scanCacheWindow.sh" fr > "$temp/trial-ended.log"
+grep -q 'reason=cycle-complete' "$temp/trial-ended.log"
+test "$(cat "$temp/count")" -eq 3
+unset WD_CACHE_WINDOW_TEST_EN
+
+echo '{"result":"PASS","check":"bounded scan, initial gate, collected trial gate, resource stop, malformed reports, fail-safe lock"}'
 
 # Test the opt-in deployment wrapper in a disposable Farm layout. The
 # simulated helper records only command classes, and never invokes SSH.
