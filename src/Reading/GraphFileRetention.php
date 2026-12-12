@@ -168,12 +168,12 @@ final class GraphFileRetention {
 				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $entry['identity'] ?? null ) ||
 				!FileReplayPolicy::permitsIdentityChange( $review, $entry['identity'], $identity, $kind,
-					( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ||
-				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) {
+					( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
 				return false;
 			}
 			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
-				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) );
+				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) &&
+				FileReplayPolicy::acceptsSeal( $review, $entry, $kind );
 		} catch ( \Throwable $error ) {
 			return false;
 		}
