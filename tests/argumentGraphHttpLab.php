@@ -1913,7 +1913,9 @@ final class WDGraphHttpLab {
 			same(4, count($movePaths), 'Four rebuilt source-bearing files after restoration');
 			$beforeMoveGenerations = $generations($movePaths);
 			$moved = $event('subject-move');
-			same($moved['before']['revision'], $moved['after']['revision'], 'Native move keeps latest revision');
+			same($id, $moved['pageid'], 'Native move keeps stable page identity');
+			check($moved['move_null_revision'] === true && $moved['before']['revision'] !== $moved['after']['revision'],
+				'Native move creates a technical null revision without changing wikicode');
 			$removed($movePaths, 'Move');
 			$hardChanged($beforeMoveGenerations, $generations($movePaths), 'Move');
 			foreach ($unrelated as $file => $facts) {

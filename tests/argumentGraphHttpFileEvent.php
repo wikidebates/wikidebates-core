@@ -183,8 +183,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			$status = $services->getUndeletePageFactory()->newUndeletePage($page, $actor)
 				->undeleteUnsafe('Disposable retained subject restoration');
 		} else {
+			$source = $page->getContent()?->serialize();
 			if (!$row || (int)$row->page_id !== $id || (int)$row->page_is_redirect !== 0 ||
-				$before < 1 || !str_contains($page->getContent()->serialize(), 'WD graph readable summary after own save')) {
+				$before < 1 || !is_string($source) || !str_contains($source, 'WD graph readable summary after own save')) {
 				throw new RuntimeException('Unexpected live lifecycle subject');
 			}
 			$factory->commitPrimaryChanges(__METHOD__);
@@ -213,13 +214,27 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				throw new RuntimeException('Native delete did not archive the exact subject');
 			}
 		} elseif (!$after || (int)$after->page_id !== $id || (int)$after->page_is_redirect !== 0 ||
-			($event === 'subject-move' ? ($old || (int)$after->page_latest !== $before) :
+			($event === 'subject-move' ? (bool)$old :
 				($new || !in_array((int)$after->page_latest, $revisions, true)))) {
-			throw new RuntimeException('Native move/restore did not preserve the expected identity');
+			throw new RuntimeException('Native lifecycle identity mismatch: ' . $event . ' ' .
+				json_encode(['before' => $before, 'old' => $old, 'new' => $new], JSON_THROW_ON_ERROR));
+		}
+		$moveNullRevision = false;
+		if ($event === 'subject-move') {
+			// MediaWiki 1.43 MovePage creates a real null revision. Do not
+			// mistake that technical history entry for an edit of wikicode.
+			$moved = $services->getRevisionLookup()->getRevisionById((int)$after->page_latest);
+			$moveNullRevision = $moved !== null && $moved->getId() !== $before &&
+				$moved->getPageId() === $id && $moved->getParentId() === $before &&
+				$moved->getContent(SlotRecord::MAIN)?->serialize() === $source;
+			if (!$moveNullRevision) {
+				throw new RuntimeException('Native move did not create the expected same-content null revision');
+			}
 		}
 		$factory->commitPrimaryChanges(__METHOD__);
 		$this->output(json_encode(['event' => $event, 'before' => ['revision' => $before],
-			'after' => ['revision' => $after ? (int)$after->page_latest : 0], 'pageid' => $id],
+			'after' => ['revision' => $after ? (int)$after->page_latest : 0], 'pageid' => $id,
+			'move_null_revision' => $moveNullRevision],
 			JSON_THROW_ON_ERROR) . "\n");
 		return true;
 	}
