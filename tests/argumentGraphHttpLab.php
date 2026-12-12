@@ -1476,6 +1476,17 @@ final class WDGraphHttpLab {
 			same( $fragment['html'], $this->readApi( $title, 'vector', 'fragment-cache', 'after-release' )['html'],
 				'Original Reading survives contract and epochs' );
 			same( $reading, $this->targetedFragmentFiles( $title ), 'Original Reading file unchanged' );
+			$renderBeforeCoverage = $this->renderCount();
+			$coverage = json_decode( $this->profileMaintenance( [ 'coverage' ] ), true, 32, JSON_THROW_ON_ERROR );
+			check( $coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Passive coverage recognizes the original admitted predecessor files' );
+			foreach ( $coverage['groups'] as $group ) {
+				same( $group['selected'], $group['checked'] + $group['excluded_or_changed'], 'Coverage accounts for selected pages' );
+				same( $group['checked'], array_sum( $group['joint'] ), 'Coverage accounts for observed pages' );
+			}
+			same( $renderBeforeCoverage, $this->renderCount(), 'Coverage never renders' );
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Coverage preserves HTML' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Coverage preserves Reading' );
 			$revoked = $cfg;
 			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
 			$write( $revoked );
@@ -1489,6 +1500,7 @@ final class WDGraphHttpLab {
 			echo 'WD_FILE_CROSS_CONTRACT_REPLAY ' . json_encode( [
 				'language' => $this->language, 'original_files' => 4, 'http_cli_hits' => 6,
 				'reading_hit' => true, 'unchanged_files' => true, 'security_revocation' => true,
+				'passive_coverage_admits' => true,
 				'production_authority' => false, 'actual_software_checkout' => false,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {

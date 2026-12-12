@@ -111,28 +111,33 @@ class FragmentStore {
 			$generation = @file_get_contents($dir . '/generation');
 			if (!is_string($generation) || !preg_match('/\A[a-f0-9]{32}\z/D', $generation)) { return null; }
 			$entry = $this->decode($dir . '/' . hash('sha256', $variant) . '.cache');
-			$identity = $entry['identity'] ?? null;
-			$seal = $entry['retention'] ?? null;
-			$metadata = $entry['metadata'] ?? null;
-			if (!is_array($identity) || ($identity['format'] ?? null) !== 5 ||
-				!is_string($identity['graphContract'] ?? null) ||
-				!is_array($seal) || !is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
-				!(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
-					($seal['version'] ?? null) === 2 && count($seal) === 3 &&
-					is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch'])) ||
-				!is_array($metadata)) {
-				return null;
-			}
-			$direct = $metadata['_graph_cache'] ?? null;
-			$derived = $metadata['_graph_html'] ?? null;
-			$stamp = $derived === null ? $direct : ($direct === null ? ($derived['stamp'] ?? null) : null);
-			if (!is_array($stamp) || ($stamp['version'] ?? null) !== 3 ||
-				!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
-				!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created'])) {
-				return null;
-			}
-			return $this->validatedDecodedEntry($entry, $generation, $identity);
+			return $this->validatedSealedCandidate($entry, $generation);
 		} finally { fclose($lock); }
+	}
+
+	/** Shared with the pinned, non-blocking passive coverage reader. */
+	private function validatedSealedCandidate(?array $entry, string $generation): ?array {
+		$identity = $entry['identity'] ?? null;
+		$seal = $entry['retention'] ?? null;
+		$metadata = $entry['metadata'] ?? null;
+		if (!is_array($identity) || ($identity['format'] ?? null) !== 5 ||
+			!is_string($identity['graphContract'] ?? null) ||
+			!is_array($seal) || !is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
+			!(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
+				($seal['version'] ?? null) === 2 && count($seal) === 3 &&
+				is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch'])) ||
+			!is_array($metadata)) {
+			return null;
+		}
+		$direct = $metadata['_graph_cache'] ?? null;
+		$derived = $metadata['_graph_html'] ?? null;
+		$stamp = $derived === null ? $direct : ($direct === null ? ($derived['stamp'] ?? null) : null);
+		if (!is_array($stamp) || ($stamp['version'] ?? null) !== 3 ||
+			!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
+			!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created'])) {
+			return null;
+		}
+		return $this->validatedDecodedEntry($entry, $generation, $identity);
 	}
 
 	/** All reviewed API proof formats and derived HTML retain source expiry. */
