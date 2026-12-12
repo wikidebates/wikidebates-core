@@ -42,7 +42,7 @@ $readingCurrent = array_replace($readingOriginal, [
 foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $readingCurrent]] as $kind => [$before, $after]) {
 	check(Identity::sameSubject($before, $after, $kind), 'Only deployment/touch fields changed');
 	check(Identity::sameSubject($before, $before, $kind), 'Exact subject');
-	foreach (['pageid' => 13, 'revision' => 35, 'format' => 'unsupported', 'revision' => '34'] as $field => $value) {
+	foreach ([['pageid', 13], ['revision', 35], ['format', 'unsupported'], ['revision', '34']] as [$field, $value]) {
 		check(!Identity::sameSubject($before, array_replace($after, [$field => $value]), $kind),
 			'Different or unsupported subject: ' . $field);
 	}
