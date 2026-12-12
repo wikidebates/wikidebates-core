@@ -109,7 +109,7 @@
 			"timeout-minutes": 15,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -130,7 +130,7 @@
 				},
 				{
 					"name": "MediaWiki 1.43.12",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.12",
@@ -139,7 +139,7 @@
 				},
 				{
 					"name": "Pinned farm Vector for graph fragment cache",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-vector",
 						"ref": "b3abe7e8786656bfb1b90ee2040465fbc7912996",
