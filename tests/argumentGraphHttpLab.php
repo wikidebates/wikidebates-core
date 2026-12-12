@@ -71,7 +71,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -1971,6 +1971,173 @@ PHP;
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
 				$this->content( $this->request( $to, $skin ), $required, [ 'wk-graph-navigation-unavailable' ] );
 			}
+		} finally {
+			if ( is_resource( $process ) ) {
+				proc_terminate( $process );
+				proc_close( $process );
+			}
+			fclose( $guard );
+		}
+	}
+
+	/** Real authenticated session and actual PageForms schema on the disposable wiki. */
+	public function prepareArgumentLinkEditor( string $editor, string $password, array $config ): array {
+		$this->setFlag( 'editorial-links', true );
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable link editor authenticated' );
+		$meta = $this->editorialRequest( '/api.php?action=query&meta=siteinfo%7Ctokens&siprop=namespaces&format=json&formatversion=2', $cookies );
+		$data = json_decode( $meta['body'], true, 512, JSON_THROW_ON_ERROR )['query'];
+		$formNamespace = $data['namespaces'][106]['name'] ?? '';
+		check( $formNamespace !== '', 'Production PageForms fork exposes the localized form namespace' );
+		$form = \MediaWiki\Extension\DebatePHP\MessageCatalog::siteNames( $this->language )['wk-reading-form-name'];
+		$summary = $this->language === 'fr' ? 'résumé' : 'summary';
+		$source = '{{{for template|' . $config['argumentTemplate'] . "}}}\n{{{field|" .
+			$config['initializationParam'] . "|hidden}}}\n{{{field|" . $summary . "|input type=textarea}}}\n" .
+			"{{{end template}}}\n{{{standard input|save}}}";
+		$save = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $formNamespace . ':' . $form,
+			'text' => $source, 'createonly' => 1, 'assert' => 'user', 'token' => $data['tokens']['csrftoken'],
+		] );
+		same( 'Success', json_decode( $save['body'], true, 512, JSON_THROW_ON_ERROR )['edit']['result'],
+			'Actual disposable PageForms creation form is saved' );
+		return $cookies;
+	}
+
+	/**
+	 * Exercise the same native AddArgument and PageForms POSTs as the editor.
+	 * The independent lab process can repair only after both source revisions
+	 * are committed and the existing response readiness observation starts.
+	 */
+	public function argumentLinkWithWorker( array &$cookies, string $parent, int $parentId, string $role,
+		string $child, ?string $selection, array $config, callable $repair, array $ancestors,
+		array $descendantParents = [], string $postSkin = 'vector-2022' ): void {
+		$entry = '/index.php?' . http_build_query( [
+			'title' => 'Special:AddArgument', 'parent' => $parentId, 'relation' => $role,
+			'q' => $child, 'useskin' => $postSkin,
+		] );
+		if ( $selection === null ) {
+			// The duplicate search and FormEdit handoff are real. Use the
+			// reviewed marker as the normal contributor's Continue button does.
+			$handoff = $this->editorialRequest( $entry . '&intent=create&reviewed=' . urlencode( $child ), $cookies );
+			check( in_array( $handoff['status'], [ 302, 303 ], true ), 'Native AddArgument hands off to PageForms' );
+			$path = $handoff['location'] . '&useskin=' . urlencode( $postSkin );
+			$form = $this->editorialRequest( $path, $cookies );
+			same( 200, $form['status'], 'Actual PageForms creation form' );
+			[ , $fields ] = self::editorialForm( $form['body'], 'pfForm' );
+			same( $role . '@' . $parentId, $fields['Argument'][$config['initializationParam']] ?? null,
+				'Actual hidden initialization binds the exact parent and role' );
+			$fields['Argument'][$this->language === 'fr' ? 'résumé' : 'summary'] = 'WD authenticated link fixture';
+			$fields['wpSave'] = '1';
+			$destination = $child;
+		} else {
+			$form = $this->editorialRequest( $entry, $cookies );
+			same( 200, $form['status'], 'Actual existing argument selection form' );
+			$dom = new DOMDocument();
+			check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $form['body'], LIBXML_NONET ), 'Parse candidate form' );
+			$xpath = new DOMXPath( $dom );
+			same( 1, $xpath->query( '//button[@form="wk-addargument-attach" and @value="' . $selection . '"]' )->length,
+				'Actual candidate has the exact existing child revision' );
+			[ $path, $fields ] = self::editorialForm( $form['body'], 'wk-addargument-attach' );
+			$fields['child'] = $selection;
+			$destination = $parent;
+			$bad = $fields;
+			$bad['wpEditToken'] = 'invalid';
+			$denied = $this->editorialRequest( $path, $cookies, $bad );
+			same( 200, $denied['status'], 'Invalid attachment CSRF token is refused' );
+			check( str_contains( $denied['body'], 'wk-addargument__notice--error' ), 'Bad-token notice is displayed' );
+		}
+
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-wakeup-active.lock';
+		$guard = fopen( $lockPath, 'c+b' );
+		check( is_resource( $guard ), 'Disposable link observer lock opens' );
+		chmod( $lockPath, 0600 );
+		$process = null;
+		$log = $this->state . '/move-readiness.log';
+		try {
+			check( flock( $guard, LOCK_EX | LOCK_NB ), 'Disposable link observer is active' );
+			if ( is_file( $log ) ) { unlink( $log ); }
+			$parsed = parse_url( $path );
+			same( '/index.php', $parsed['path'], 'Link POST uses actual disposable special page' );
+			$client = <<<'PHP'
+$body = file_get_contents( $argv[1], false, stream_context_create( [
+	'http' => [ 'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+		'header' => [ 'Cookie: ' . $argv[2], 'Content-Type: application/x-www-form-urlencoded' ],
+		'content' => $argv[3] ],
+] ) );
+$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
+if ( $body === false || !in_array( $status, [ 302, 303 ], true ) ) {
+	fwrite( STDERR, 'Disposable link HTTP status: ' . $status . "\n" );
+	exit( 1 );
+}
+foreach ( $http_response_header as $line ) {
+	if ( stripos( $line, 'Location: ' ) === 0 ) {
+		parse_str( (string)parse_url( substr( $line, 10 ), PHP_URL_QUERY ), $query );
+		exit( str_replace( '_', ' ', $query['title'] ?? '' ) === $argv[4] ? 0 : 1 );
+	}
+}
+exit( 1 );
+PHP;
+			$process = proc_open( [ PHP_BINARY, '-r', $client,
+				$this->origin . '/index.php?' . ( $parsed['query'] ?? '' ),
+				self::cookieHeader( $cookies ), http_build_query( $fields ), $destination ],
+				[ STDIN, STDOUT, STDERR ], $pipes );
+			check( is_resource( $process ), 'Independent real argument-link POST launched' );
+			$deadline = hrtime( true ) + 10000000000;
+			$started = false;
+			while ( hrtime( true ) < $deadline ) {
+				clearstatcache( true, $log );
+				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
+				if ( $started || !proc_get_status( $process )['running'] ) { break; }
+				usleep( 10000 );
+			}
+			check( $started && proc_get_status( $process )['running'],
+				'Successful source link entered the post-commit readiness barrier' );
+			$repair();
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real argument link redirects to its intended article' );
+			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
+				'Current parents verified before the link response completes' );
+			// A contributor must see current navigation on the first article
+			// visit, not an anonymous file that is allowed to be older.
+			$first = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $destination, 'useskin' => $postSkin,
+			] ), $cookies );
+			same( 200, $first['status'], 'First redirected editor article' );
+			$this->content( $first, [ $child ], [ 'wk-graph-navigation-unavailable' ] );
+			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+				$views = [ $child => [ $parent, ...$ancestors ] ] + $descendantParents;
+				foreach ( $views as $name => $parents ) {
+					$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+						'title' => $name, 'useskin' => $skin,
+					] ), $cookies );
+					same( 200, $view['status'], 'Registered current view: ' . $name );
+					$this->content( $view, [ 'skin-' . $skin ], [ 'wk-graph-navigation-unavailable' ] );
+					$dom = new DOMDocument();
+					check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $view['body'], LIBXML_NONET ), 'Parse registered parent banners' );
+					$xpath = new DOMXPath( $dom );
+					foreach ( array_unique( $parents ) as $expected ) {
+						check( $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $expected . '"]' )->length > 0,
+							'Current parent banner includes ' . $expected . ' on ' . $name . ' / ' . $skin );
+					}
+				}
+				$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $parent, 'useskin' => $skin,
+				] ), $cookies );
+				same( 200, $view['status'], 'Registered parent view: ' . $parent );
+				$this->content( $view, [ $child ], [ 'wk-graph-navigation-unavailable' ] );
+			}
+			echo 'WD_ARGUMENT_LINK_HTTP ' . json_encode( [
+				'language' => $this->language, 'mode' => $selection === null ? 'creation' : 'reuse',
+				'role' => $role, 'post_skin' => $postSkin, 'registered_views' => 2 * ( 2 + count( $descendantParents ) ),
+			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
 			if ( is_resource( $process ) ) {
 				proc_terminate( $process );

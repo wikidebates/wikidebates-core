@@ -1047,6 +1047,10 @@ try {
 	$commit();
 	$orphan = $renamedOrphan;
 
+	if ( $httpLab ) {
+		require __DIR__ . '/argumentGraphLinkHttp.php';
+	}
+
 	// Destructive operations must not turn a closed or quarantined graph
 	// into a successful empty ranking. Do not waive quarantine in tests.
 	$page = $services->getWikiPageFactory()->newFromTitle( Title::newFromText( $orphan ) );

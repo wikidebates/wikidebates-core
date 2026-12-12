@@ -219,5 +219,10 @@ function wdGraphHttpSettings( $settings ): void {
 	wfLoadSkin( 'MinervaNeue' );
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadExtension( 'MinervaFileCache' );
+	// Only the dedicated final editorial scenario loads the production
+	// PageForms fork. All earlier graph/cache scenarios keep their setup.
+	if ( is_file( $state . '/editorial-links' ) ) {
+		wfLoadExtension( 'PageFormsWikidebates' );
+	}
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__ ) . '/extension.json' );
 }
