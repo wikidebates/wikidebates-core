@@ -73,6 +73,19 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 			fail('Inconsistent collected trial frontier or reason');
 		}
 	};
+	const scopeOf = c => {
+		if (!Object.hasOwn(c, 'historical_scope')) { return 'all'; }
+		if (c.historical_scope !== 'main-v1' ||
+			(!Object.hasOwn(c, 'trial_cursor_before') && !Object.hasOwn(c, 'reconstruction_cursor_before'))) {
+			fail('Malformed historical scan scope');
+		}
+		return 'main-v1';
+	};
+	const historicalScope = scopeOf(current);
+	if ((end.historical_scope ?? 'all') !== historicalScope) {
+		fail('Historical scope differs from checkpoint');
+	}
+	if (old !== null) { scopeOf(old); }
 	const explicitRegime = end.regime != null || end.active_ceiling != null || end.lane_count != null;
 	const ceiling = explicitRegime ? end.active_ceiling : current.lanes.length;
 	if (explicitRegime ? (!['maintenance', 'massive'].includes(end.regime) ||
@@ -109,7 +122,7 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 	const resumed = old?.state === 'paused';
 	if (resumed && ((old.trial ?? false) !== (current.trial ?? false) ||
 		old.created_at !== current.created_at ||
-		old.cache_signature !== current.cache_signature ||
+		old.cache_signature !== current.cache_signature || scopeOf(old) !== historicalScope ||
 		old.start_after !== current.start_after ||
 		old.high_watermark !== current.high_watermark ||
 		old.lanes?.length !== current.lanes.length ||
@@ -292,7 +305,7 @@ function summarizeCanary(beforeText, logText, afterText, cursorBeforeText, curso
 		trial_end_reason: current.trial_end_reason ?? null, pause_reason: current.pause_reason ?? null,
 		duration_seconds: end.duration_seconds, configured_workers: current.lanes.length,
 		regime: end.regime ?? 'legacy-reviewed', active_ceiling: ceiling,
-		full_sweep_trial: Object.hasOwn(current, 'trial_cursor_before'),
+		full_sweep_trial: Object.hasOwn(current, 'trial_cursor_before'), historical_scope: historicalScope,
 		counters, by_phase: byPhase, ordinary_cursor: cursorObservation,
 		page_measurements: pageMeasurements,
 		trial_resource_measurements: trialResources,
@@ -416,6 +429,14 @@ function selfTest(summarize) {
 	let wrongCursor=false;
 	try{summarize(status(prior),wideLog,status(wide),cursor(0),cursor(0))}catch{wrongCursor=true}
 	check(wrongCursor,'full trial scan origin is not ordinary cursor');
+	const scopedWide = {...wide,historical_scope:'main-v1'};
+	const scopedEnd = {...wideEnd,historical_scope:'main-v1'};
+	const scopedLog = [json(wideSample),json(scopedEnd)].join('\n');
+	check(summarize(status(prior),scopedLog,status(scopedWide)).historical_scope==='main-v1',
+		'Report the exact scoped historical population');
+	rejects(status(prior),wideLog,status(scopedWide),'Missing main scope in supervisor final');
+	rejects(status(prior),scopedLog,status(wide),'Scope cannot be invented by supervisor final');
+	rejects(status(prior),scopedLog,status({...scopedWide,historical_scope:'unknown'}),'Unknown scope');
 	const measurement = {status:'reconciled',scope:'supervisor-session',events:70,
 		operations:{completed:30,skipped:30,deferred:0,queue_acknowledged:30},
 		unique_processed_pages:64,unique_prepared_pages:34,unique_historical_pages:60,

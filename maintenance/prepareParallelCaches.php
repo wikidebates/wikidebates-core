@@ -54,7 +54,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('stop', 'Request graceful stop at the next page boundary.');
 		$this->addOption('new-cycle', 'Start a fresh cycle after completion, trial end or explicit retirement.');
 		$this->addOption('trial', 'Reviewed bounded measurement; after a clean stop retain evidence without advancing the daily cursor.');
-		$this->addOption('full-sweep', 'Scan from zero; explicit reviewed trial or bounded maintenance reconstruction.');
+		$this->addOption('full-sweep', 'Scan main-namespace pages from zero; reviewed trial or bounded reconstruction.');
 		$this->addOption('scheduled-reconstruction', 'Explicit bounded reconstruction pilot: choose start or resume from trusted local evidence.');
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
@@ -479,14 +479,19 @@ class PrepareParallelCaches extends Maintenance {
 				}
 			}
 			$db = $services->getConnectionProvider()->getPrimaryDatabase();
-			$highest = (int)$db->selectField('page', 'MAX(page_id)', [], __METHOD__);
+			// Match the reviewed coverage population. Only independent full sweeps
+			// narrow their historical range; ordinary scans and the edit queue do not.
+			$historicalScope = $fullSweep ? ParallelBackfillJournal::MAIN_SCOPE :
+				ParallelBackfillJournal::ALL_SCOPE;
+			$highest = (int)$db->selectField('page', 'MAX(page_id)',
+				$fullSweep ? ParallelBackfillJournal::historicalConditions($historicalScope) : [], __METHOD__);
 			$scanStart = $fullSweep ? 0 : $cursor;
 			if ($existing === null && $highest <= $scanStart) {
 				$this->report(['type' => 'wikidebates-parallel-backfill',
 					'wiki' => $wiki, 'mode' => 'execute', 'state' => 'nothing-to-scan']);
 				return true;
 			}
-			$signature = $this->cacheSignature($config, $devices);
+			$signature = $this->cacheSignature($config, $devices, $historicalScope);
 			$newCycle = $this->hasOption('new-cycle');
 			if ($scheduled) {
 				// Neither external stdout nor an old recommendation grants
@@ -525,7 +530,7 @@ class PrepareParallelCaches extends Maintenance {
 					? $existing['start_after'] : $scanStart,
 				$highest, $workers, $signature,
 				$newCycle, $reviewed, $trial, ($fullSweep && $trial) ? $cursor : null,
-				$reconstruction ? $cursor : null, $scheduled
+				$reconstruction ? $cursor : null, $scheduled, $historicalScope
 			);
 			if ($gate !== null) {
 				$gate->publishSupervisor($lease, $run['run_id']);
@@ -804,6 +809,7 @@ class PrepareParallelCaches extends Maintenance {
 				'regime' => $regime, 'lane_count' => count($run['lanes']),
 				'active_ceiling' => $activeWorkers,
 				'stop_requested' => $snapshot['stop_requested'],
+				'historical_scope' => ParallelBackfillJournal::historicalScope($snapshot),
 				'contiguous_after' => $state->contiguousAfter(),
 				'high_watermark' => $snapshot['high_watermark'],
 				'metrics' => $snapshot['metrics'], 'last_failure' => $snapshot['last_failure'],
@@ -896,7 +902,8 @@ class PrepareParallelCaches extends Maintenance {
 			while (true) {
 				$snapshot = $journal->snapshot();
 				if ($snapshot === null || $snapshot['run_id'] !== $session ||
-					!hash_equals($snapshot['cache_signature'], $this->cacheSignature($config, $devices)) ||
+					!hash_equals($snapshot['cache_signature'], $this->cacheSignature($config, $devices,
+						ParallelBackfillJournal::historicalScope($snapshot))) ||
 					$lane !== null && !isset($snapshot['lanes'][$lane])) {
 					return false;
 				}
@@ -985,10 +992,11 @@ class PrepareParallelCaches extends Maintenance {
 				if ($laneState['done']) { return true; }
 				$after = $laneState['after'];
 				$end = $laneState['end'];
+				$historicalScope = ParallelBackfillJournal::historicalScope($snapshot);
 				$rows = $db->newSelectQueryBuilder()
 					->select(['page_id', 'page_latest'])
 					->from('page')
-					->where(['page_is_redirect' => 0,
+					->where([...ParallelBackfillJournal::historicalConditions($historicalScope),
 						$db->expr('page_id', '>', $after),
 						$db->expr('page_id', '<=', $end)])
 					->orderBy('page_id')
@@ -1009,8 +1017,20 @@ class PrepareParallelCaches extends Maintenance {
 					$result = $this->processWithRetry(
 						$queue, $journal, $session, $id, $lane, $fence,
 						static function () use (
-							$queue, $coordinator, $latest, $prepare, $identity, $id, $db
+							$queue, $coordinator, $latest, $prepare, $identity, $id, $db, $historicalScope
 						): array {
+							// A move after the batch query is not permission to render
+							// the former main page in a different namespace. Defer at the
+							// graph boundary rather than acknowledge or count it as a hit.
+							$current = null;
+							if ($historicalScope === ParallelBackfillJournal::MAIN_SCOPE) {
+								$current = $db->selectRow('page',
+									['page_latest', 'page_is_redirect', 'page_namespace'],
+									['page_id' => $id], __METHOD__);
+								if ($current && (int)$current->page_namespace !== NS_MAIN) {
+									return ['state' => 'graph-deferred', 'phases' => []];
+								}
+							}
 							$queued = $queue->current($id);
 							if ($queued !== null) {
 								$result = $coordinator->process($queued, $latest, $prepare, $identity);
@@ -1026,7 +1046,7 @@ class PrepareParallelCaches extends Maintenance {
 								// The batch's original page_latest may be stale after
 								// a concurrent edit or purge. Re-read PRIMARY on EVERY
 								// retry instead of repeating with the old revision.
-								$current = $db->selectRow('page',
+								$current ??= $db->selectRow('page',
 									['page_latest', 'page_is_redirect'],
 									['page_id' => $id], __METHOD__);
 								if (!$current || (int)$current->page_is_redirect !== 0) {
@@ -1355,7 +1375,7 @@ class PrepareParallelCaches extends Maintenance {
 			if (!is_string($hash)) { throw new \RuntimeException('Unusable regime observation release'); }
 			$hashes[] = $hash;
 		}
-		return hash('sha256', json_encode([$this->cacheSignature($config, ['android', 'iphone']), $hashes],
+		return hash('sha256', json_encode([$this->cacheSignature($config, ['android', 'iphone'], ParallelBackfillJournal::MAIN_SCOPE), $hashes],
 			JSON_THROW_ON_ERROR));
 	}
 
@@ -1403,7 +1423,7 @@ class PrepareParallelCaches extends Maintenance {
 					return $this->collectRegimeObservation($config, $current, $fence)['observation'];
 				}, fn(?array $current): array => $this->regimeHealth($current), static fn(): int => time(),
 				fn(): array => ['checkpoint' => $journal->snapshot(),
-					'cache_signature' => $this->cacheSignature($config, ['android', 'iphone'])]);
+					'cache_signature' => $this->cacheSignature($config, ['android', 'iphone'], ParallelBackfillJournal::MAIN_SCOPE)]);
 			$this->report($report + $result);
 		} catch (\Throwable $error) {
 			$this->report($report + ['regime' => 'maintenance', 'reason' => 'observation-state-unavailable',
@@ -1461,7 +1481,8 @@ class PrepareParallelCaches extends Maintenance {
 	 * Resume may not skip an earlier range when the cache identity/config
 	 * changed and all files in that range need regeneration.
 	 */
-	private function cacheSignature($config, array $devices): string {
+	private function cacheSignature($config, array $devices,
+		string $historicalScope = ParallelBackfillJournal::ALL_SCOPE): string {
 		$keys = [
 			'CacheEpoch', 'MinervaFileCacheEpoch', 'WikidebatesReadingCacheEpoch',
 			'FileCacheDirectory', 'MinervaFileCacheDirectory',
@@ -1484,6 +1505,16 @@ class PrepareParallelCaches extends Maintenance {
 			if ($values['reviewedContract'] === null || $values['profileEnvironment'] === null) {
 				throw new \RuntimeException('Unusable reviewed cache signature');
 			}
+		}
+		// Keep the legacy all-namespace signature byte-for-byte compatible.
+		// A scoped frontier and the coverage advice must not be resumed under
+		// the old signature, or mistaken for a completed all-namespace cycle.
+		if ($historicalScope !== ParallelBackfillJournal::ALL_SCOPE) {
+			if ($historicalScope !== ParallelBackfillJournal::MAIN_SCOPE ||
+				!$this->hasOption('reviewed-graph')) {
+				throw new \RuntimeException('Unusable reviewed historical scan scope');
+			}
+			$values['historicalScope'] = $historicalScope;
 		}
 		return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR));
 	}
