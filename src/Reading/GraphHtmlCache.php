@@ -76,6 +76,10 @@ final class GraphHtmlCache {
 			$state->blocked = $reason;
 			return;
 		}
+		if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+			$sources = FileTransclusionWitness::capture($output);
+			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
+		}
 		$state->seen = true;
 		$state->stamp = $proof;
 		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
@@ -274,7 +278,9 @@ final class GraphHtmlCache {
 				}
 				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
-					'_expires' => $entry['expires'], '_graph_html' => $proof];
+					'_expires' => $entry['expires'], '_graph_html' => $proof,
+					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
+						$entry['retention']['transclusions'] : null];
 			}
 		} catch (\Throwable $error) {
 			FragmentService::log($error);
@@ -432,7 +438,8 @@ final class GraphHtmlCache {
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 			}
 			$state = (object)['identity' => $identity, 'seen' => false, 'stamp' => null,
-				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false];
+				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
+				'transclusions' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -491,7 +498,7 @@ final class GraphHtmlCache {
 					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
 						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
 						$args[] = static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant);
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant, $state->transclusions);
 					}
 					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');

@@ -112,12 +112,12 @@ final class FileTransclusionWitness {
 			$byRevision = array_column($chunk, null, 'revision');
 			$rows = $db->newSelectQueryBuilder()->select([
 				'p.page_id', 'p.page_namespace', 'p.page_title', 'p.page_latest',
-				'p.page_touched', 'old.rev_id',
+				'p.page_touched', 'r_old.rev_id',
 			])->from('page', 'p')
-				->join('revision', 'old', 'old.rev_page=p.page_id')
-				->join('revision', 'live', 'live.rev_id=p.page_latest AND live.rev_page=p.page_id')
-				->where(['old.rev_id' => array_keys($byRevision),
-					'old.rev_deleted' => 0, 'live.rev_deleted' => 0])
+				->join('revision', 'r_old', 'r_old.rev_page=p.page_id')
+				->join('revision', 'r_live', 'r_live.rev_id=p.page_latest AND r_live.rev_page=p.page_id')
+				->where(['r_old.rev_id' => array_keys($byRevision),
+					'r_old.rev_deleted' => 0, 'r_live.rev_deleted' => 0])
 				->caller(__METHOD__)->fetchResultSet();
 			foreach ($rows as $row) {
 				$rev = (int)$row->rev_id;

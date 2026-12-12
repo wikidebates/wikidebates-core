@@ -270,6 +270,10 @@ class FragmentService {
 			if (!$result && !$allowParserFallback) { return $defer(); }
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed);
+			// Only the actual ParserOutput or strictly admitted original HTML
+			// may supply the historical witness. Never expose it via the API.
+			$transclusions = $result['_file_transclusions'] ?? null;
+			unset($result['_file_transclusions']);
 			if (isset($result['html']) && is_string($result['html'])) {
 				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
 			}
@@ -293,7 +297,7 @@ class FragmentService {
 						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 						['_static_tooltips' => 1], $result['_expires'],
 						$reviewed ? static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant) : null);
+							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant, $transclusions) : null);
 				} catch (\Throwable $e) { self::log($e); }
 			}
 			if ($preparation !== null) {
@@ -317,18 +321,23 @@ class FragmentService {
 		$expires = 0;
 		$outputPage = null;
 		$graphProof = null;
+		$graphTransclusions = null;
 		$graphSeen = false;
 		$graphAmbiguous = false;
 		$expectedRevision = Title::newFromText($page)->getLatestRevID();
 		$scope = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserOutputPostCacheTransform',
 			static function ($output, &$text, &$options) use (&$expires, $expectedRevision,
-				$collectGraphProof, &$graphProof, &$graphSeen, &$graphAmbiguous) {
+				$collectGraphProof, &$graphProof, &$graphTransclusions, &$graphSeen, &$graphAmbiguous) {
 				if ($output->getCacheRevisionId() !== $expectedRevision) { return; }
 				$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
 				if (!$output->isCacheable()) { $expires = 0; }
 				if ($collectGraphProof) {
 					$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
 					$graphAmbiguous = $graphAmbiguous || ($graphSeen && $stamp !== $graphProof);
+					if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+						$sources = FileTransclusionWitness::capture($output);
+						$graphTransclusions = !$graphSeen || $graphTransclusions === $sources ? $sources : null;
+					}
 					$graphProof = $stamp;
 					$graphSeen = true;
 				}
@@ -374,6 +383,7 @@ class FragmentService {
 			'revid' => (int)($data['revid'] ?? 0), 'source' => 'parser', '_expires' => $expires];
 		if ($collectGraphProof && $graphSeen && !$graphAmbiguous) {
 			$result['_graph_cache'] = $graphProof;
+			$result['_file_transclusions'] = $graphTransclusions;
 		}
 		return $result;
 	}
