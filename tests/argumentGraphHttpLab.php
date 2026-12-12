@@ -1739,7 +1739,11 @@ final class WDGraphHttpLab {
 				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 			same($name, $result['event'], 'Actual native event result');
 			$repaired = false;
-			if (in_array($name, ['template-edit', 'template-hide', 'template-restore', 'subject-hide', 'subject-restore'], true)) {
+			if (in_array($name, ['subject-delete', 'subject-move'], true)) {
+				// Check deletion/move before any repair or further rendering.
+				return $result;
+			}
+			if (in_array($name, ['template-edit', 'template-hide', 'template-restore', 'subject-hide', 'subject-restore', 'subject-undelete'], true)) {
 				$repair = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
 					'--event=repair', '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 				same('repair', $repair['event'], 'Independent verified native repair');
@@ -1851,6 +1855,73 @@ final class WDGraphHttpLab {
 		check($restoredSnapshot !== $directBefore && $payloads($restoredHtml['files']) !== $directBefore['html']['files'],
 			'Security invalidation rebuilds files rather than readmitting old subject payloads');
 		echo "WD_RETAINED_SUBJECT_REVDEL=PASS\n";
+
+		// Native deletion, restoration and movement are security boundaries
+		// even though a restored/moved page may keep its original revision ID.
+		// Compare effective retention generations, not just write fences:
+		// an ordinary indirect purge can advance the latter without eviction.
+		if (getenv('WD_TEST_NATIVE_SUBJECT_LIFECYCLE') === '1') {
+			$paths = array_keys($restoredSnapshot['html']['files'] + $restoredSnapshot['reading']);
+			same(4, count($paths), 'Exactly four original source-bearing subject payloads');
+			$generations = static function (array $paths): array {
+				$result = [];
+				foreach (array_unique(array_map('dirname', $paths)) as $dir) {
+					$current = file_get_contents($dir . '/generation');
+					check(is_string($current) && preg_match('/\A[a-f0-9]{32}\z/D', $current), 'Real current write fence');
+					$record = @file_get_contents($dir . '/retained-generation');
+					$result[$dir] = is_string($record) &&
+						preg_match('/\A([a-f0-9]{32}):([a-f0-9]{32})\z/D', $record, $parts) &&
+						$parts[1] === $current ? $parts[2] : $current;
+				}
+				ksort($result);
+				return $result;
+			};
+			$removed = static function (array $paths, string $operation): void {
+				foreach ($paths as $file) {
+					clearstatcache(true, $file);
+					check(!is_file($file), $operation . ' removes the original payload');
+				}
+			};
+			$hardChanged = static function (array $before, array $after, string $operation): void {
+				same(array_keys($before), array_keys($after), 'Same cache directories');
+				foreach ($before as $dir => $generation) {
+					check($generation !== $after[$dir], $operation . ' changes the effective retention generation');
+				}
+			};
+			$neutralKey = hash('sha256', 'WD_retained_neutral_content');
+			$unrelated = [];
+			foreach (glob($this->state . '/html/*/' . substr($neutralKey, 0, 2) . '/' . $neutralKey . '/*.reviewed.cache') as $file) {
+				$unrelated[$file] = [hash_file('sha256', $file), fileinode($file), filemtime($file)];
+			}
+			same(3, count($unrelated), 'Independent earlier real HTML files exist');
+			$beforeDelete = $generations($paths);
+			$deleted = $event('subject-delete');
+			same(0, $deleted['after']['revision'], 'Actual native subject deletion');
+			$removed($paths, 'Delete');
+			$afterDelete = $generations($paths);
+			$hardChanged($beforeDelete, $afterDelete, 'Delete');
+			$restored = $event('subject-undelete');
+			same($deleted['before']['revision'], $restored['after']['revision'], 'Actual restoration keeps latest revision');
+			$removed($paths, 'Restore');
+			$hardChanged($afterDelete, $generations($paths), 'Restore');
+			$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
+			$this->parentRetentionSnapshot($title, true);
+			$this->readApi($title, 'vector', 'parser', 'subject-undelete-rebuild');
+			$beforeMove = $snapshot();
+			$movePaths = array_keys($beforeMove['html']['files'] + $beforeMove['reading']);
+			same(4, count($movePaths), 'Four rebuilt source-bearing files after restoration');
+			$beforeMoveGenerations = $generations($movePaths);
+			$moved = $event('subject-move');
+			same($moved['before']['revision'], $moved['after']['revision'], 'Native move keeps latest revision');
+			$removed($movePaths, 'Move');
+			$hardChanged($beforeMoveGenerations, $generations($movePaths), 'Move');
+			foreach ($unrelated as $file => $facts) {
+				clearstatcache(true, $file);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+					'Unrelated original payload remains physically unchanged');
+			}
+			echo "WD_RETAINED_SUBJECT_LIFECYCLE=PASS\n";
+		}
 		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
 			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
 			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,

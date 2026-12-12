@@ -40,6 +40,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$title = Title::newFromID($id);
 		$actor = $services->getUserFactory()->newFromId((int)$this->getOption('actor-id'));
 		$event = $this->getOption('event');
+		if (in_array($event, ['subject-delete', 'subject-undelete', 'subject-move'], true)) {
+			return $this->subjectLifecycle($services, $actor, $id, $event);
+		}
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
 		if (!$title || !$actor->getId() || ($templateEvent
@@ -139,6 +142,84 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
 		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical],
+			JSON_THROW_ON_ERROR) . "\n");
+		return true;
+	}
+	/** Only the exact disposable subject, with fixed destination and archive identity. */
+	private function subjectLifecycle($services, $actor, int $id, string $event): bool {
+		$title = Title::makeTitle(NS_MAIN, 'WD_native_recent_B_child');
+		$target = Title::makeTitle(NS_MAIN, 'WD_graph_retained_subject_moved');
+		$db = GraphStore::database();
+		$factory = $services->getDBLoadBalancerFactory();
+		$find = static fn(Title $name) => $db->newSelectQueryBuilder()
+			->select(['page_id', 'page_latest', 'page_is_redirect'])
+			->from('page')->where(['page_namespace' => NS_MAIN, 'page_title' => $name->getDBkey()])
+			->caller(__METHOD__)->fetchRow();
+		$archive = static fn() => $db->newSelectQueryBuilder()
+			->select(['ar_page_id', 'ar_rev_id'])->from('archive')
+			->where(['ar_namespace' => NS_MAIN, 'ar_title' => $title->getDBkey()])
+			->caller(__METHOD__)->fetchResultSet();
+		$row = $find($title);
+		if (!$actor->getId() || $id < 1 || $find($target)) {
+			throw new RuntimeException('Unexpected lifecycle fixture actor or destination');
+		}
+		$before = $row ? (int)$row->page_latest : 0;
+		$page = $services->getWikiPageFactory()->newFromTitle($title);
+		if ($event === 'subject-undelete') {
+			if ($row || Title::newFromID($id)) {
+				throw new RuntimeException('Disposable subject must be absent before restoration');
+			}
+			$revisions = [];
+			foreach ($archive() as $archived) {
+				if ((int)$archived->ar_page_id !== $id) {
+					throw new RuntimeException('Unexpected archived page identity');
+				}
+				$revisions[] = (int)$archived->ar_rev_id;
+			}
+			if ($revisions === []) {
+				throw new RuntimeException('Missing exact archived subject');
+			}
+			$factory->commitPrimaryChanges(__METHOD__);
+			$status = $services->getUndeletePageFactory()->newUndeletePage($page, $actor)
+				->undeleteUnsafe('Disposable retained subject restoration');
+		} else {
+			if (!$row || (int)$row->page_id !== $id || (int)$row->page_is_redirect !== 0 ||
+				$before < 1 || !str_contains($page->getContent()->serialize(), 'WD graph readable summary after own save')) {
+				throw new RuntimeException('Unexpected live lifecycle subject');
+			}
+			$factory->commitPrimaryChanges(__METHOD__);
+			$status = $event === 'subject-delete'
+				? $services->getDeletePageFactory()->newDeletePage($page, $actor)
+					->forceImmediate(true)->deleteUnsafe('Disposable retained subject deletion')
+				: $services->getMovePageFactory()->newMovePage($title, $target)
+					->move($actor, 'Disposable retained subject move', false);
+		}
+		if (!$status->isOK()) {
+			throw new RuntimeException('Native subject lifecycle failed: ' . $event);
+		}
+		$factory->commitPrimaryChanges(__METHOD__);
+		DeferredUpdates::doUpdates();
+		$factory->commitPrimaryChanges(__METHOD__);
+		Title::clearCaches();
+		$old = $find($title);
+		$new = $find($target);
+		$after = $event === 'subject-move' ? $new : $old;
+		if ($event === 'subject-delete') {
+			$found = false;
+			foreach ($archive() as $archived) {
+				$found = $found || ((int)$archived->ar_page_id === $id && (int)$archived->ar_rev_id === $before);
+			}
+			if ($old || $new || !$found) {
+				throw new RuntimeException('Native delete did not archive the exact subject');
+			}
+		} elseif (!$after || (int)$after->page_id !== $id || (int)$after->page_is_redirect !== 0 ||
+			($event === 'subject-move' ? ($old || (int)$after->page_latest !== $before) :
+				($new || !in_array((int)$after->page_latest, $revisions, true)))) {
+			throw new RuntimeException('Native move/restore did not preserve the expected identity');
+		}
+		$factory->commitPrimaryChanges(__METHOD__);
+		$this->output(json_encode(['event' => $event, 'before' => ['revision' => $before],
+			'after' => ['revision' => $after ? (int)$after->page_latest : 0], 'pageid' => $id],
 			JSON_THROW_ON_ERROR) . "\n");
 		return true;
 	}
