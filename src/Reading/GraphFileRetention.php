@@ -121,9 +121,10 @@ final class GraphFileRetention {
 				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) ) {
 				return false;
 			}
-			if ( $sealed && ( $entry['retention']['version'] ?? null ) === 3 &&
-				!FileTransclusionWitness::stillPublic( $entry['retention']['transclusions'] ?? null ) ) {
-				return false;
+			$sources = null;
+			if ( $sealed && ( $entry['retention']['version'] ?? null ) === 3 ) {
+				$sources = $entry['retention']['transclusions'] ?? null;
+				if ( !FileTransclusionWitness::valid( $sources ) ) { return false; }
 			}
 			$publicationContract = null;
 			if ( $original !== $identity ) {
@@ -154,10 +155,12 @@ final class GraphFileRetention {
 			$recent = ( $entry['retention']['version'] ?? null ) === 3 &&
 				self::recentStamp( $stamp, $reason, $entry['retention']['transclusions'] ?? null ) &&
 				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
-			$admitted = !$direct ? GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) :
+			$admitted = !$direct ?
+				( ( $sources === null || FileTransclusionWitness::stillPublic( $sources ) ) &&
+					GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ) :
 				( $neutral || $recent ? self::admitsSourceSubject( $stamp, $title, $id, $revision, $touched,
-					$reason, $publicationContract, $recent ? $stamp['epoch'] : null ) :
-					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) );
+					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources ) :
+					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract, $sources ) );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
@@ -233,12 +236,12 @@ final class GraphFileRetention {
 		return true;
 	}
 
-	/** Only called after authenticating the V3 seal and checking its live sources.
+	/** Only called after authenticating the original V3 seal.
 	 * Neutral outputs do not need a graph fence. Recent outputs need a
 	 * current clean certified fence, but not a recomputation of the ranking.
 	 */
 	private static function admitsSourceSubject( array $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch ): bool {
+		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources ): bool {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
@@ -252,44 +255,14 @@ final class GraphFileRetention {
 			( $stamp['revision'] ?? null ) !== $revision ) {
 			return false;
 		}
-		$db = $services->getDBLoadBalancer()->getConnection(
-			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
-			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
-			return false;
-		}
-		// Check only the current subject and, for recent files, the live
-		// fence. The authenticated historical manifest was checked above.
-		$conditions = [
-			'p.page_id' => $id, 'p.page_namespace' => $title->getNamespace(),
-			'p.page_title' => $title->getDBkey(), 'p.page_latest' => $revision,
-			'p.page_touched' => $touched, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
-		];
-		$matches = static function () use ( $db, $conditions, $id, $contract, $minimumEpoch ): ?int {
-			$query = $db->newSelectQueryBuilder()->select( 'p.page_id' )
-				->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-				->where( $conditions );
-			if ( $minimumEpoch !== null ) {
-				$query->join( GraphChangeJournal::TABLE, 'c', "c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" )
-					->select( [ 'p.page_id', 'c.wagc_generation', 'c.wagc_valid_until' ] )
-					->andWhere( GraphChangeJournal::fencePredicate( $db, $contract, time() ) );
-			}
-			$row = $query->caller( __METHOD__ )->fetchRow();
-			if ( !$row || (int)$row->page_id !== $id ) { return null; }
-			if ( $minimumEpoch === null ) { return 0; }
-			$epoch = (int)$row->wagc_generation;
-			return $epoch >= $minimumEpoch && (int)$row->wagc_valid_until > time() ? $epoch : null;
-		};
-		$before = $matches();
-		return $before !== null && $services->getPermissionManager()->userCan(
-			'read', $services->getUserFactory()->newAnonymous(), $title ) && $matches() === $before &&
-			GraphReadReview::configuredContract( $language ) === $contract &&
-			!$db->trxLevel() && !$db->getFlag( IDatabase::DBO_TRX );
+		return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
+			$contract, $minimumEpoch ) &&
+			GraphReadReview::configuredContract( $language ) === $contract;
 	}
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract = null ): bool {
+		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null ): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -320,6 +293,11 @@ final class GraphFileRetention {
 			$contract = GraphReadReview::configuredContract( $language );
 			if ( $contract === null || ( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ) {
 				return false;
+			}
+			if ( $sources !== null ) {
+				return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
+					$contract, $stamp['epoch'], $nodes ) &&
+					GraphReadReview::configuredContract( $language ) === $contract;
 			}
 			$db = $services->getDBLoadBalancer()->getConnection(
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );

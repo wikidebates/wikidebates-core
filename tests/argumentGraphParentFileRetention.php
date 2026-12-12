@@ -132,6 +132,36 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
+// Compare the real legacy reverse predicate plus the independent
+// historical source check with the same input to the unified predicate.
+// Test-only reflection: production always authenticates the original seal.
+$separate = static fn (): bool =>
+	\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness) && $retain($proof);
+$combined = static fn (): bool => $predicate->invoke(null, $proof, $childTitle,
+	$id, $rev, $touched, 'page-view', null, $sourceWitness);
+$pairedSources = ['separate' => [], 'combined' => []];
+for ($i = 0; $i < 40; $i++) {
+	$order = $i % 2 ? ['combined' => $combined, 'separate' => $separate] :
+		['separate' => $separate, 'combined' => $combined];
+	foreach ($order as $name => $validator) {
+		$start = hrtime(true);
+		check($validator(), 'Same actual historical template and reverse witness admitted');
+		$pairedSources[$name][] = (hrtime(true) - $start) / 1000;
+	}
+}
+echo 'WD_UNIFIED_FILE_VALIDATION_COST ' . json_encode([
+	'language' => $language, 'nodes' => count($proof['nodes']), 'sources' => count($sourceWitness),
+	'separate' => $stats($pairedSources['separate']), 'combined' => $stats($pairedSources['combined']),
+	'predicate_only' => true, 'explicit_selects' => ['separate' => 4, 'combined' => 2],
+	'production_authority' => false,
+], JSON_THROW_ON_ERROR) . "\n";
+$commit();
+$badSource = $sourceWitness;
+$badSource[0]['pageid'] = $id;
+check(!$predicate->invoke(null, $proof, $childTitle, $id, $rev, $touched, 'page-view', null, $badSource),
+	'Combined predicate rejects an incorrect source page identity');
+$commit();
+echo "WD_UNIFIED_FILE_VALIDATION=PASS\n";
 // Created portals are graph-independent but NOT source-independent:
 // the original author's identity/date come from the first revision.
 $creationOutput = $render('{{#recentdebates:created|publish=no}}');
