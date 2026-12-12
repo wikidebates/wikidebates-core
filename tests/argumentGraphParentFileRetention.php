@@ -317,6 +317,10 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 	$httpLab->parentRetentionFreshView( $b, [ $beta, 'WD graph readable summary changed' ], [] );
 } );
 $commit();
+if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
+	$httpLab->parentRetentionSourcePublication($b);
+	$commit();
+}
 
 echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'language' => $language, 'parent_only_edits' => 2,

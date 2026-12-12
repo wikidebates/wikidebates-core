@@ -1613,6 +1613,61 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** New real files carry their own immutable source witness, not a migrated V1 list. */
+	public function parentRetentionSourcePublication(string $title): void {
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-new-source-seal'),
+			'legacy_sources' => []];
+		// Old files are disposable fixtures only. Do not copy or re-sign them.
+		$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+		foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache') as $file) {
+			check(is_file($file) && !is_link($file) && unlink($file), 'Remove only disposable old HTML fixture');
+		}
+		$this->clearReading($title);
+		try {
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Fixture source policy');
+			$this->warm($title, ['WD graph readable summary changed']);
+			$snapshot = $this->parentRetentionSnapshot($title, true);
+			$direct = $this->readApi($title, 'vector', 'parser', 'new-source-direct');
+			same($direct['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'new-source-direct-hit')['html'],
+				'New source-bearing direct Reading hit');
+			$reading = $this->targetedFragmentFiles($title);
+			$originalSources = null;
+			$count = 0;
+			foreach ([$snapshot['files'], $reading] as $files) {
+				foreach ($files as $file => $facts) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual new V3 publication');
+					$sources = $entry['retention']['transclusions'];
+					check(is_array($sources) && $sources !== [], 'Real nonempty transclusion witness');
+					$originalSources ??= $sources;
+					same($originalSources, $sources, 'Same historical sources across actual file variants');
+					$count++;
+				}
+			}
+			same(4, $count, 'Three HTML and one direct Reading V3 publication');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'New V3 HTML replays unchanged');
+			same($reading, $this->targetedFragmentFiles($title), 'New V3 Reading replays unchanged');
+			$this->clearReading($title);
+			$this->assertReading($title, 'created', 'vector-file');
+			$derivedCount = 0;
+			foreach ($this->targetedFragmentFiles($title) as $file => $facts) {
+				if (!str_ends_with($file, '.cache')) { continue; }
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'Actual new V3 derived publication');
+				same($originalSources, $entry['retention']['transclusions'], 'Derived witness inherited from strict original HTML');
+				$derivedCount++;
+			}
+			same(1, $derivedCount, 'One derived fragment');
+			echo "WD_FILE_SOURCE_PUBLICATION=PASS\n";
+		} finally {
+			file_put_contents($path, $raw);
+		}
+	}
+
 	/** Only disposable fixture files: restore the original inode after each refusal. */
 	public function parentRetentionTamper( string $title, int $formerParent, bool $derived = false ): int {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
