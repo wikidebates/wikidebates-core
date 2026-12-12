@@ -44,7 +44,6 @@ final class GraphFileRetention {
 			$stamp = self::entryStamp( $entry, $kind );
 			if ( $config->get( self::CONFIG ) !== true ||
 				$config->get( GraphHtmlCache::CONFIG ) !== true || !GraphRenderCache::enabled() ||
-				( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION ||
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
@@ -62,6 +61,12 @@ final class GraphFileRetention {
 				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) ||
 					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) !== 3 ) ) ) {
 				$sources = null;
+			}
+			// The older seal versions remain restricted to closed reverse proofs.
+			// Neutral HTML can be retained only with a new original source witness.
+			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION &&
+				!( $kind === 'html' && $sources !== null && self::neutralStamp( $stamp ) ) ) {
+				return null;
 			}
 			if ( $sources !== null && !FileTransclusionWitness::stillPublic( $sources ) ) {
 				return null;
@@ -135,13 +140,64 @@ final class GraphFileRetention {
 			// Never fall back after a retained-file safety refusal.
 			$direct = $sealed && $retain &&
 				MediaWikiServices::getInstance()->getMainConfig()->get( self::CONFIG ) === true;
-			$admitted = $direct ?
-				self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) :
-				GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason );
+			$neutral = $kind === 'html' && ( $entry['retention']['version'] ?? null ) === 3 &&
+				self::neutralStamp( $stamp );
+			$admitted = !$direct ? GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) :
+				( $neutral ? self::admitsNeutralStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) :
+					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
 		}
+	}
+
+	/** A complete original graph-independent proof, never an empty graph-dependent witness. */
+	private static function neutralStamp( mixed $stamp ): bool {
+		return is_array( $stamp ) && count( $stamp ) === 10 &&
+			( $stamp['version'] ?? null ) === GraphRenderCache::PROOF_VERSION &&
+			array_key_exists( 'epoch', $stamp ) && $stamp['epoch'] === null &&
+			array_key_exists( 'valid_until', $stamp ) && $stamp['valid_until'] === null &&
+			array_key_exists( 'recent_sample', $stamp ) && $stamp['recent_sample'] === null &&
+			( $stamp['nodes'] ?? null ) === [] &&
+			( $stamp['reason'] ?? null ) === 'page-view';
+	}
+
+	/** Only called after authenticating the new V3 source-bearing HTML seal. */
+	private static function admitsNeutralStamp( array $stamp, Title $title, int $id, int $revision,
+		string $touched, string $reason, ?string $publicationContract ): bool {
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( !GraphRenderCache::enabled() || $contract === null ||
+			( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ||
+			$reason !== 'page-view' || !self::neutralStamp( $stamp ) ||
+			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
+			!preg_match( '/\A[0-9]{14}\z/D', $touched ) ||
+			( $stamp['namespace'] ?? null ) !== $title->getNamespace() ||
+			( $stamp['title'] ?? null ) !== $title->getDBkey() ||
+			( $stamp['revision'] ?? null ) !== $revision ) {
+			return false;
+		}
+		$db = $services->getDBLoadBalancer()->getConnection(
+			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			return false;
+		}
+		// No graph fence or adjacency check: the original reviewed render
+		// incorporated no graph data. Native transclusions are checked above.
+		$conditions = [
+			'p.page_id' => $id, 'p.page_namespace' => $title->getNamespace(),
+			'p.page_title' => $title->getDBkey(), 'p.page_latest' => $revision,
+			'p.page_touched' => $touched, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
+		];
+		$matches = static fn (): bool => (int)$db->newSelectQueryBuilder()->select( 'p.page_id' )
+			->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
+			->where( $conditions )->caller( __METHOD__ )->fetchField() === $id;
+		return $matches() && $services->getPermissionManager()->userCan(
+			'read', $services->getUserFactory()->newAnonymous(), $title ) && $matches() &&
+			GraphReadReview::configuredContract( $language ) === $contract &&
+			!$db->trxLevel() && !$db->getFlag( IDatabase::DBO_TRX );
 	}
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */

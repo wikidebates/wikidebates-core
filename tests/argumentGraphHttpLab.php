@@ -1508,7 +1508,7 @@ final class WDGraphHttpLab {
 	}
 
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
-	public function parentRetentionAcrossRelease( string $title, string $formerParent ): void {
+	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle ): void {
 		$before = $this->parentRetentionSnapshot( $title );
 		$reading = $this->targetedFragmentFiles( $title );
 		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
@@ -1576,6 +1576,23 @@ final class WDGraphHttpLab {
 			same( $renderBeforeCoverage, $this->renderCount(), 'Coverage never renders' );
 			same( $before, $this->parentRetentionSnapshot( $title ), 'Coverage preserves HTML' );
 			same( $reading, $this->targetedFragmentFiles( $title ), 'Coverage preserves Reading' );
+			// Publish a genuinely graph-independent page under the first
+			// new security review, then keep those original files across the
+			// second real runtime/contract change. No synthetic stamp/seal.
+			$this->warm($neutralTitle, ['WD ordinary retained neutral text']);
+			$neutralBefore = $this->parentRetentionSnapshot($neutralTitle, true);
+			$neutralFiles = array_filter($neutralBefore['files'],
+				static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+			same(3, count($neutralFiles), 'Three real neutral HTML files');
+			foreach (array_keys($neutralFiles) as $file) {
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'New neutral source-bearing seal');
+				$stamp = $entry['reviewed_proof']['stamp'];
+				same(2, $stamp['version'], 'Original neutral parser proof is V2');
+				same(null, $stamp['epoch'], 'No graph dependency in original neutral file');
+				same([], $stamp['nodes'], 'No graph nodes in original neutral file');
+				same(null, $stamp['recent_sample'], 'Not a recent ranking proof');
+			}
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'first', 'second');
 				$cfg['fixture_replay_cache_epoch'] = '20220101000000';
@@ -1592,13 +1609,35 @@ final class WDGraphHttpLab {
 				$this->parentRetentionFreshView($title, ['WD_REPLAY_RENDER_V2'], [$formerParent]);
 				same($before, $this->parentRetentionSnapshot($title), 'Fresh new renderer does not overwrite retained files');
 				same($reading, $this->targetedFragmentFiles($title), 'Fresh render leaves original Reading unchanged');
+				same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+					'Original neutral HTML and CLI hits survive the actual second software release');
 			}
 			$revoked = $cfg;
 			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
 			$write( $revoked );
+			// Hold only the neutral fixture's existing fill lock: a refusal
+			// must not overwrite the original bytes during this observation.
+			$neutralDir = dirname(array_key_first($neutralFiles));
+			$neutralLock = fopen($neutralDir . '/fill.lock', 'c');
+			check(is_resource($neutralLock) && flock($neutralLock, LOCK_EX | LOCK_NB), 'Hold disposable neutral fill lock');
+			try {
+				$this->assertLocal($neutralTitle, false);
+				$this->assertBypass($neutralTitle);
+				foreach ($neutralFiles as $file => $facts) {
+					clearstatcache(true, $file);
+					same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+						'Revoked neutral file remains unchanged');
+				}
+			} finally { fclose($neutralLock); }
 			same( 4, $this->parentRetentionSecurityRefusal( $title, $formerParent, 'replay-security-revoked' ),
 				'Explicit epoch rotation revokes all predecessor files' );
 			$write( $cfg );
+			same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle), 'Restored approval admits original neutral HTML');
+			echo 'WD_NEUTRAL_FILE_REPLAY ' . json_encode([
+				'language' => $this->language, 'original_files' => 3, 'actual_software_checkout' => $fixture !== null,
+				'http_cli_hits' => true, 'unchanged_files' => true, 'security_revocation' => true,
+				'production_authority' => false,
+			], JSON_THROW_ON_ERROR) . "\n";
 			same( $before, $this->parentRetentionSnapshot( $title ), 'Restored fixture approval permits original HTML' );
 			same( $fragment['html'], $this->readApi( $title, 'minerva', 'fragment-cache', 'restored-replay-approval' )['html'],
 				'Restored fixture approval permits original Reading' );

@@ -132,7 +132,15 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
-$httpLab->parentRetentionAcrossRelease( $b, $beta );
+// A separate ordinary main-namespace page has no reverse/ranking witness.
+// Create it after the fixed initial graph inventory has been checked.
+$neutralFileName = 'WD retained neutral content';
+fsSave($neutralFileName, 'WD ordinary retained neutral text');
+fsFlush();
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName );
 $commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();
