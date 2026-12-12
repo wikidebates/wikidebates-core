@@ -318,7 +318,13 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 } );
 $commit();
 if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
-	$httpLab->parentRetentionSourcePublication($b);
+	$httpLab->parentRetentionSourcePublication($b, (int)$human->getId(),
+		static function () use ($db, $commit, $repair): void {
+			$commit();
+			if (Journal::pending($db) !== []) { $repair(); }
+			$commit();
+			Title::clearCaches();
+		});
 	$commit();
 }
 

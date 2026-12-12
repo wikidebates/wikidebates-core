@@ -39,6 +39,7 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
+		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',

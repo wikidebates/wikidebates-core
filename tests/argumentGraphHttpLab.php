@@ -51,7 +51,14 @@ final class WDGraphHttpLab {
 			'meta_namespace_talk' => $config->get( 'MetaNamespaceTalk' ),
 			'origin' => $this->origin,
 		], JSON_THROW_ON_ERROR ) );
-		$this->process = proc_open( [ PHP_BINARY, '-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
+		$this->startServer();
+	}
+
+	/** Reopen the same origin and caches, as with a real PHP worker reload. */
+	private function startServer(): void {
+		$address = substr($this->origin, strlen('http://'));
+		$this->process = proc_open( [ PHP_BINARY, '-d', 'opcache.enable_cli=0',
+			'-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
 			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ],
 			[ [ 'pipe', 'r' ], [ 'file', $this->state . '/server.log', 'a' ],
 				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null,
@@ -1494,8 +1501,10 @@ final class WDGraphHttpLab {
 	private function fileReplayFastForward(array $fixture, string $from, string $to): void {
 		$root = $fixture['root'];
 		same($fixture[$from], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Exact previous fixture commit');
+		$this->stopServer();
 		$this->fileReplayGit($root, ['merge', '--ff-only', $fixture[$to]]);
 		same($fixture[$to], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Real fast-forward to exact successor');
+		$this->startServer();
 	}
 
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
@@ -1603,6 +1612,7 @@ final class WDGraphHttpLab {
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
 			if ($fixture !== null) {
+				$this->stopServer();
 				$this->fileReplayGit($fixture['root'], ['checkout', '--detach', $fixture['base']]);
 				same('', $this->fileReplayGit($fixture['root'], ['status', '--porcelain', '--untracked-files=no']),
 					'Restored original Core checkout');
@@ -1610,16 +1620,21 @@ final class WDGraphHttpLab {
 			file_put_contents( $path, $raw );
 			$this->setFlag( 'rotate-domain', false );
 			$publish( $originalContract );
+			if ($fixture !== null) { $this->startServer(); }
 		}
 	}
 
 	/** New real files carry their own immutable source witness, not a migrated V1 list. */
-	public function parentRetentionSourcePublication(string $title): void {
+	public function parentRetentionSourcePublication(string $title, int $actorId, callable $afterEvent): void {
 		$path = $this->state . '/config.json';
 		$raw = file_get_contents($path);
 		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
 		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-new-source-seal'),
 			'legacy_sources' => []];
+		$indirect = getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1';
+		if ($indirect) {
+			$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		}
 		// Old files are disposable fixtures only. Do not copy or re-sign them.
 		$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
 		foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache') as $file) {
@@ -1663,9 +1678,70 @@ final class WDGraphHttpLab {
 			}
 			same(1, $derivedCount, 'One derived fragment');
 			echo "WD_FILE_SOURCE_PUBLICATION=PASS\n";
+			if ($indirect) {
+				$this->parentRetentionNativeEvents($title, $actorId, $afterEvent);
+			}
 		} finally {
 			file_put_contents($path, $raw);
 		}
+	}
+
+	/** Real MediaWiki events, same files, with no synthetic deletion or edit. */
+	private function parentRetentionNativeEvents(string $title, int $actorId, callable $afterEvent): void {
+		$id = (int)\MediaWiki\Title\Title::newFromText($title)->getArticleID();
+		$event = function (string $name) use ($id, $actorId, $afterEvent): array {
+			$result = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
+			same($name, $result['event'], 'Actual native event result');
+			$afterEvent();
+			return $result;
+		};
+		$payloads = static fn(array $files): array => array_filter($files,
+			static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+		$snapshot = function () use ($title, $payloads): array {
+			$html = $this->parentRetentionSnapshot($title);
+			$html['files'] = $payloads($html['files']);
+			return ['html' => $html, 'reading' => $payloads($this->targetedFragmentFiles($title))];
+		};
+		$before = $snapshot();
+		$fragment = $this->readApi($title, 'minerva', 'fragment-cache', 'before-native-purge');
+		$purge = $event('purge');
+		same($purge['before']['revision'], $purge['after']['revision'], 'Real purge does not save wikicode');
+		check($purge['after']['touched'] > $purge['before']['touched'], 'Real native touch changed');
+		same($before, $snapshot(), 'Native purge retains all original payloads and HTTP/CLI hits');
+		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-purge')['html'],
+			'Native purge retains original derived Reading');
+		$nullSave = $event('null-save');
+		same($nullSave['before']['revision'], $nullSave['after']['revision'], 'Native null save does not revise page');
+		same($before, $snapshot(), 'Null save retains all original payloads');
+		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-null-save')['html'],
+			'Null save retains original Reading');
+		$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+		check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+			'Passive coverage includes retained native-purge files');
+		same($before, $snapshot(), 'Coverage never modifies retained payloads');
+		$save = $event('save');
+		check($save['before']['revision'] !== $save['after']['revision'], 'Actual saved wikicode revises subject');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Actual own save removes old payload');
+		}
+		$this->warm($title, ['WD graph readable summary after own save']);
+		$newHtml = $this->parentRetentionSnapshot($title, true);
+		check($payloads($newHtml['files']) !== $before['html']['files'], 'New revision rebuilds actual HTML');
+		$newFragment = $this->readApi($title, 'vector', 'parser', 'new-own-revision-direct');
+		check(str_contains($newFragment['html'], 'WD graph readable summary after own save'), 'New actual Reading revision');
+		$directBefore = $snapshot();
+		$event('purge');
+		same($directBefore, $snapshot(), 'New direct Reading and HTML survive another native purge');
+		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'new-direct-after-purge')['html'],
+			'Original new direct fragment retained');
+		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
+			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
+			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
+			'original_hash_inode_mtime_preserved' => true, 'passive_coverage_admits' => true,
+			'production_authority' => false,
+		], JSON_THROW_ON_ERROR) . "\n";
 	}
 
 	/** Only disposable fixture files: restore the original inode after each refusal. */
@@ -2447,12 +2523,16 @@ PHP;
 		}
 	}
 
-	public function close(): void {
-		if ( is_resource( $this->process ) ) {
-			proc_terminate( $this->process );
-			proc_close( $this->process );
+	private function stopServer(): void {
+		if (is_resource($this->process)) {
+			proc_terminate($this->process);
+			proc_close($this->process);
 			$this->process = null;
 		}
+	}
+
+	public function close(): void {
+		$this->stopServer();
 		echo json_encode( [ 'reviewed_html_http' => $this->measurements ], JSON_THROW_ON_ERROR ) . "\n";
 		if ( $this->readingMeasurements !== [] ) {
 			echo 'WD_REVIEWED_READING_API ' . json_encode( [

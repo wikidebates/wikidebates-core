@@ -9,6 +9,13 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
 $coverage = $argv === [ $argv[0], 'coverage' ];
+$fileEvent = ($argv[1] ?? null) === 'native-file-event';
+if ($fileEvent && (getenv('WD_TEST_INDIRECT_FILE_RETENTION') !== '1' ||
+	count($argv) !== 5 || !preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]) ||
+	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save'], true) ||
+	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[4]))) {
+	throw new RuntimeException('Invalid native file event fixture');
+}
 require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
 if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
@@ -17,13 +24,13 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	( !$coverage && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && !$fileEvent && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
 		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
-foreach ( array_slice( $argv, 3 ) as $arg ) {
+foreach ( $fileEvent ? [] : array_slice( $argv, 3 ) as $arg ) {
 	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
 		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
 	if ( !$mobilePacingOption &&
@@ -41,6 +48,9 @@ if ( $coverage ) {
 	// Fixed test entrypoint, never a caller-controlled path or script.
 	define( 'WD_TEST_HTTP_COVERAGE_ENTRYPOINT', true );
 	$argv[1] = __DIR__ . '/argumentGraphHttpCoverage.php';
+} elseif ($fileEvent) {
+	define('WD_TEST_HTTP_FILE_EVENT_ENTRYPOINT', true);
+	$argv[1] = __DIR__ . '/argumentGraphHttpFileEvent.php';
 }
 $argv[] = '--conf=' . __DIR__ . '/argumentGraphHttpSettings.php';
 $_SERVER['argv'] = $argv;
