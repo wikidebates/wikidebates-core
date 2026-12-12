@@ -71,7 +71,8 @@ if ( $httpEnabled ) {
 }
 $repair = static function () use ( $db, $commit, $publish ): int {
 	$result = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
-	same( 'reconciled-candidates', $result['status'], 'Actual native incremental repair' );
+	same( 'reconciled-candidates', $result['status'], 'Actual native incremental repair: ' .
+		json_encode( $result, JSON_THROW_ON_ERROR ) );
 	same( [], Journal::pending( $db ), 'Exact journal drained' );
 	$commit();
 	return $publish();

@@ -24,13 +24,13 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * revisions remain public. Do not compare the parents' latest revisions,
  * names or current adjacency with the saved editorial witness. The current
  * reviewed contract and live fence remain security/revocation requirements.
+ * Opt-in cross-release replay additionally requires an independent original
+ * publication security epoch (or explicit V1 source migration approval).
  * Other dependency invalidation and strict publication stay unchanged.
  */
 final class GraphFileRetention {
 	public const CONFIG = 'WikidebatesNativeGraphParentFileRetention';
 	private const MAX_NODES = 2000;
-	private const SEAL_VERSION = 1;
-	private const SEAL_DOMAIN = 'Wikidebates-parent-file-retention-v1';
 
 	/**
 	 * Called only by strict publication, after the store has computed its
@@ -38,18 +38,49 @@ final class GraphFileRetention {
 	 * An installation without an adequate key stays strict-only.
 	 */
 	public static function publicationSeal( array $entry, string $kind, string $page,
-		string $variant ): ?array {
+		string $variant, ?array $sources = null ): ?array {
 		try {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
 			$stamp = self::entryStamp( $entry, $kind );
 			if ( $config->get( self::CONFIG ) !== true ||
 				$config->get( GraphHtmlCache::CONFIG ) !== true || !GraphRenderCache::enabled() ||
-				( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION ||
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
-			$mac = self::mac( $entry, $kind, $page, $variant );
-			return $mac === null ? null : [ 'version' => self::SEAL_VERSION, 'mac' => $mac ];
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			$securityEpoch = FileReplayPolicy::epoch( $review );
+			if ( $review !== false && $securityEpoch === null ) { return null; }
+			if ( $securityEpoch !== null && $kind === 'html' &&
+				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) ||
+					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) !== 2 ) ) {
+				return null;
+			}
+			// New source-bearing seals are separate from v1/v2. Never infer
+			// historical template revisions from a current parser or SQL graph.
+			if ( $securityEpoch === null || ( $kind === 'html' &&
+				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) ||
+					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) !== 3 ) ) ) {
+				$sources = null;
+			}
+			// A new independently approved publication must not downgrade
+			// incomplete original sources to a cross-release V2 seal.
+			// Previously published V1/V2 envelopes keep their reviewed reader.
+			if ( $securityEpoch !== null && $sources === null ) { return null; }
+			// The older seal versions remain restricted to closed reverse proofs.
+			// Neutral HTML and Reading require a new original source witness.
+			$neutralReason = $stamp['reason'] ?? null;
+			$neutral = $sources !== null && self::neutralStamp( $stamp, $neutralReason ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $neutralReason === 'page-view' ) );
+			$recent = $sources !== null && self::recentStamp( $stamp, $neutralReason, $sources ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $neutralReason === 'page-view' ) );
+			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION && !$neutral && !$recent ) {
+				return null;
+			}
+			if ( $sources !== null && !FileTransclusionWitness::stillPublic( $sources ) ) {
+				return null;
+			}
+			return FilePublicationSeal::create( $entry, $kind, WikiMap::getCurrentWikiId(), $page, $variant,
+				$config->get( 'SecretKey' ), $securityEpoch, $sources );
 		} catch ( \Throwable $error ) {
 			return null;
 		}
@@ -68,32 +99,6 @@ final class GraphFileRetention {
 		return null;
 	}
 
-	private static function mac( array $entry, string $kind, string $page, string $variant ): ?string {
-		$secret = MediaWikiServices::getInstance()->getMainConfig()->get( 'SecretKey' );
-		if ( !is_string( $secret ) || strlen( $secret ) < 32 ||
-			!in_array( $kind, [ 'html', 'reading' ], true ) || $page === '' || $variant === '' ||
-			!is_string( $entry['body'] ?? null ) || !is_int( $entry['created'] ?? null ) ||
-			!is_int( $entry['expires'] ?? null ) || $entry['created'] < 1 ||
-			$entry['expires'] <= $entry['created'] || !is_array( $entry['identity'] ?? null ) ||
-			!is_string( $entry['generation'] ?? null ) ||
-			!preg_match( '/\A[a-f0-9]{32}\z/D', $entry['generation'] ) ||
-			( $kind === 'html' && ( $entry['variant'] ?? null ) !== $variant ) ) {
-			return null;
-		}
-		// Domain-separate the existing installation key. No key material,
-		// proof or payload is written to a log or returned to the visitor.
-		$key = hash_hmac( 'sha256', self::SEAL_DOMAIN, $secret, true );
-		unset( $entry['retention'] );
-		// Cover exact bytes without serializing large HTML a second time.
-		// All remaining fields, including every original node, source/profile
-		// proof, headers, identity and final deadline, are bound.
-		$entry['body'] = hash( 'sha256', $entry['body'] );
-		$payload = json_encode( [ self::SEAL_DOMAIN, WikiMap::getCurrentWikiId(),
-			$kind, $page, $variant, $entry ],
-			JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		return hash_hmac( 'sha256', $payload, $key );
-	}
-
 	/**
 	 * The store has already validated identity, generation, TTL and variant.
 	 * Legacy unsealed files can only use the original strict admission.
@@ -102,20 +107,37 @@ final class GraphFileRetention {
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
 		string $reason, string $kind, string $variant, bool $retain = true ): bool {
 		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
-				( $entry['identity'] ?? null ) !== $identity || self::entryStamp( $entry, $kind ) !== $stamp ) {
+				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
 				return false;
 			}
 			$sealed = array_key_exists( 'retention', $entry );
-			if ( $sealed ) {
-				$seal = $entry['retention'];
-				if ( !is_array( $seal ) || count( $seal ) !== 2 ||
-					( $seal['version'] ?? null ) !== self::SEAL_VERSION ||
-					!is_string( $seal['mac'] ?? null ) || !preg_match( '/\A[a-f0-9]{64}\z/D', $seal['mac'] ) ) {
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			if ( $sealed && ( !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
+				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) ||
+				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) ) {
+				return false;
+			}
+			$sources = null;
+			if ( $sealed && ( $entry['retention']['version'] ?? null ) === 3 ) {
+				$sources = $entry['retention']['transclusions'] ?? null;
+				if ( !FileTransclusionWitness::valid( $sources ) ) { return false; }
+			}
+			$publicationContract = null;
+			if ( $original !== $identity ) {
+				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
+					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
+						( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
-				$mac = self::mac( $entry, $kind, $title->getPrefixedDBkey(), $variant );
-				if ( $mac === null || !hash_equals( $mac, $seal['mac'] ) ) {
+				$field = $kind === 'html' ? 'contract' : 'graphContract';
+				$publicationContract = $original[$field];
+				$current = GraphReadReview::configuredContract( $services->getContentLanguage()->getCode() );
+				if ( $current === null || $identity[$field] !== $current ||
+					( $stamp['contract'] ?? null ) !== $publicationContract ) {
 					return false;
 				}
 			}
@@ -127,18 +149,120 @@ final class GraphFileRetention {
 			// Never fall back after a retained-file safety refusal.
 			$direct = $sealed && $retain &&
 				MediaWikiServices::getInstance()->getMainConfig()->get( self::CONFIG ) === true;
-			$admitted = $direct ?
-				self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason ) :
-				GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason );
+			$neutral = ( $entry['retention']['version'] ?? null ) === 3 &&
+				self::neutralStamp( $stamp, $reason ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
+			$recent = ( $entry['retention']['version'] ?? null ) === 3 &&
+				self::recentStamp( $stamp, $reason, $entry['retention']['transclusions'] ?? null ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
+			$admitted = !$direct ?
+				( ( $sources === null || FileTransclusionWitness::stillPublic( $sources ) ) &&
+					GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ) :
+				( $neutral || $recent ? self::admitsSourceSubject( $stamp, $title, $id, $revision, $touched,
+					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources ) :
+					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract, $sources ) );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
 		}
 	}
 
+	/**
+	 * Protect a same-subject, still-approved original against a replacement
+	 * caused only by a failed live admission. This is NOT a read authorization.
+	 * The store has already validated generation, variant and original expiry.
+	 * No graph/source query here: temporary unavailability and permission
+	 * refusals must not destroy the authenticated original bytes.
+	 */
+	public static function preservesOriginal(?array $entry, Title $title, array $identity,
+		string $kind, string $variant): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			if ( $entry === null || $config->get( self::CONFIG ) !== true ||
+				FileReplayPolicy::epoch( $review ) === null ||
+				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
+				!is_array( $entry['identity'] ?? null ) ||
+				!FileReplayPolicy::permitsIdentityChange( $review, $entry['identity'], $identity, $kind,
+					( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
+				return false;
+			}
+			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
+				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) &&
+				FileReplayPolicy::acceptsSeal( $review, $entry, $kind );
+		} catch ( \Throwable $error ) {
+			return false;
+		}
+	}
+
+	/** A complete original graph-independent proof, never an empty graph-dependent witness. */
+	private static function neutralStamp( mixed $stamp, mixed $reason ): bool {
+		return is_array( $stamp ) && count( $stamp ) === 10 &&
+			( $stamp['version'] ?? null ) === GraphRenderCache::PROOF_VERSION &&
+			array_key_exists( 'epoch', $stamp ) && $stamp['epoch'] === null &&
+			array_key_exists( 'valid_until', $stamp ) && $stamp['valid_until'] === null &&
+			array_key_exists( 'recent_sample', $stamp ) && $stamp['recent_sample'] === null &&
+			( $stamp['nodes'] ?? null ) === [] &&
+			in_array( $reason, [ 'page-view', GraphRenderCache::API_REASON ], true ) &&
+			( $stamp['reason'] ?? null ) === $reason;
+	}
+
+	/** A recent proof is eligible only with its original complete signed sources.
+	 * Do not turn arbitrary graph-dependent V2 or an incomplete mixed proof
+	 * into a durable file. Every graph node must be present in the manifest.
+	 */
+	private static function recentStamp( mixed $stamp, mixed $reason, mixed $sources ): bool {
+		if ( !is_array( $stamp ) || count( $stamp ) !== 10 ||
+			( $stamp['version'] ?? null ) !== GraphRenderCache::PROOF_VERSION ||
+			!in_array( $reason, [ 'page-view', GraphRenderCache::API_REASON ], true ) ||
+			( $stamp['reason'] ?? null ) !== $reason ||
+			!is_int( $stamp['epoch'] ?? null ) || $stamp['epoch'] < 1 ||
+			!is_int( $stamp['valid_until'] ?? null ) || $stamp['valid_until'] < 1 ||
+			!is_string( $stamp['recent_sample'] ?? null ) ||
+			!preg_match( '/\A[a-f0-9]{64}\z/D', $stamp['recent_sample'] ) ||
+			!FileTransclusionWitness::valid( $sources ) ) {
+			return false;
+		}
+		$nodes = ($stamp['nodes'] ?? null) === [] ? [] : self::nodes( $stamp['nodes'] ?? null );
+		if ( $nodes === null ) { return false; }
+		$original = array_column( $sources, null, 'revision' );
+		foreach ( $nodes as $node ) {
+			$source = $original[$node['revision']] ?? null;
+			if ( $source === null || $source['pageid'] !== $node['id'] ||
+				$source['namespace'] !== NS_MAIN || $source['title'] !== $node['title'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Only called after authenticating the original V3 seal.
+	 * Neutral outputs do not need a graph fence. Recent outputs need a
+	 * current clean certified fence, but not a recomputation of the ranking.
+	 */
+	private static function admitsSourceSubject( array $stamp, Title $title, int $id, int $revision,
+		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources ): bool {
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( !GraphRenderCache::enabled() || $contract === null ||
+			( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ||
+			( $minimumEpoch === null && !self::neutralStamp( $stamp, $reason ) ) ||
+			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
+			!preg_match( '/\A[0-9]{14}\z/D', $touched ) ||
+			( $stamp['namespace'] ?? null ) !== $title->getNamespace() ||
+			( $stamp['title'] ?? null ) !== $title->getDBkey() ||
+			( $stamp['revision'] ?? null ) !== $revision ) {
+			return false;
+		}
+		return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
+			$contract, $minimumEpoch ) &&
+			GraphReadReview::configuredContract( $language ) === $contract;
+	}
+
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason ): bool {
+		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null ): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -167,8 +291,13 @@ final class GraphFileRetention {
 			}
 			$language = $services->getContentLanguage()->getCode();
 			$contract = GraphReadReview::configuredContract( $language );
-			if ( $contract === null || ( $stamp['contract'] ?? null ) !== $contract ) {
+			if ( $contract === null || ( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ) {
 				return false;
+			}
+			if ( $sources !== null ) {
+				return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
+					$contract, $stamp['epoch'], $nodes ) &&
+					GraphReadReview::configuredContract( $language ) === $contract;
 			}
 			$db = $services->getDBLoadBalancer()->getConnection(
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );

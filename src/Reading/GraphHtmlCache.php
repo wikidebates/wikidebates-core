@@ -76,6 +76,10 @@ final class GraphHtmlCache {
 			$state->blocked = $reason;
 			return;
 		}
+		if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+			$sources = FileTransclusionWitness::capture($output);
+			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
+		}
 		$state->seen = true;
 		$state->stamp = $proof;
 		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
@@ -108,6 +112,16 @@ final class GraphHtmlCache {
 		return is_string($entry['variant'] ?? null) &&
 			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
 				'page-view', 'html', $entry['variant'], $retain);
+	}
+
+	/** Only actual replay callers, never a strict derivation/publication source. */
+	private static function existingReplayCandidate(Store $store, string $page, string $variant, ?array $entry,
+		bool $retain = true): ?array {
+		if ($entry !== null || !$retain || !method_exists($store, 'readSealedCandidate')) { return $entry; }
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		return $config->get(GraphFileRetention::CONFIG) === true &&
+			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
@@ -201,7 +215,8 @@ final class GraphHtmlCache {
 			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
-				$entry = $store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'];
+				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $lookup,
+					$store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'], !$allowExactSource);
 				// A retained file may satisfy its own prewarm, but a new
 				// Reading fragment still needs a strictly current source.
 				if (($entry['variant'] ?? null) === $lookup &&
@@ -263,7 +278,9 @@ final class GraphHtmlCache {
 				}
 				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
-					'_expires' => $entry['expires'], '_graph_html' => $proof];
+					'_expires' => $entry['expires'], '_graph_html' => $proof,
+					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
+						$entry['retention']['transclusions'] : null];
 			}
 		} catch (\Throwable $error) {
 			FragmentService::log($error);
@@ -399,8 +416,8 @@ final class GraphHtmlCache {
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
-			if (($snapshot['entry']['variant'] ?? null) === $variant && self::admits($snapshot['entry'], $title, $identity)) {
-				$entry = $snapshot['entry'];
+			$entry = self::existingReplayCandidate($store, $key, $variant, $snapshot['entry']);
+			if (($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)) {
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
 					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
@@ -414,14 +431,24 @@ final class GraphHtmlCache {
 				echo $entry['body'];
 				return true;
 			}
+			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+				// A temporary refusal is a fresh ordinary view, not a fill.
+				return self::bypass($context, 'retained-file');
+			}
 			if (!$snapshot['fresh']) {
 				$fill = $store->startFill($key);
 				if (!$fill) { return self::bypass($context, 'busy'); }
 				// Do not consume a later generation with an earlier render.
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
+				// Another filler may have published while we acquired its lock.
+				$entry = self::existingReplayCandidate($store, $key, $variant, $snapshot['entry']);
+				if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+					return self::bypass($context, 'retained-file');
+				}
 			}
 			$state = (object)['identity' => $identity, 'seen' => false, 'stamp' => null,
-				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false];
+				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
+				'transclusions' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -480,7 +507,7 @@ final class GraphHtmlCache {
 					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
 						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
 						$args[] = static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant);
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant, $state->transclusions);
 					}
 					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');

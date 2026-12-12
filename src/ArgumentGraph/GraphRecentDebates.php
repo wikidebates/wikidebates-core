@@ -62,8 +62,10 @@ final class GraphRecentDebates {
 		}
 	}
 
-	/** Sources are current page identities, not the older human revisions
-	 * used solely to determine ordering. */
+	/** Current graph identity and, when supplied by the actual SQL scan,
+	 * the historical human revision used to determine ordering. Synthetic
+	 * callers lacking the latter remain valid diagnostic graph observations,
+	 * but cannot claim a complete original file-source witness. */
 	public static function observeOnPrimary( DBConnRef $db, MediaWikiServices $services, array $sources,
 		string $language, string $contract, int $epoch, ?int $pathRoot = null,
 		int $maxRows = 100000, int $maxWork = 1000000 ): array {
@@ -185,11 +187,39 @@ final class GraphRecentDebates {
 				'status' => 'candidate', 'authoritative' => false, 'parents' => $parents,
 				'repair_epoch' => $epoch, 'valid_until' => $until,
 				'cache_witness' => $witness, 'cache_sample' => self::sampleDigest( $sources ),
+				'file_sources' => self::fileSources( $sources, $witness ),
 				'source_count' => count( $sources ), 'node_count' => count( $walk['nodes'] ),
 				'rows_read' => $walk['rows_read'], 'work' => $walk['work'],
 			] + ( $pathRoot === null ? [] : [ 'related_arguments' => $related ] );
 		} catch ( DBError $error ) {
 			return self::unavailable( 'database-unavailable' );
 		}
+	}
+
+	/** Construct the original manifest without another SQL read.
+	 * Include the whole ordered sample and ancestor set, not just displayed roots.
+	 */
+	private static function fileSources( array $sources, array $witness ): ?array {
+		$result = [];
+		$add = static function ( int $page, string $title, int $revision ) use ( &$result ): bool {
+			if ( $page < 1 || $title === '' || $revision < 1 ) { return false; }
+			$row = [ 'pageid' => $page, 'revision' => $revision,
+				'namespace' => NS_MAIN, 'title' => $title ];
+			if ( isset( $result[$revision] ) && $result[$revision] !== $row ) { return false; }
+			$result[$revision] = $row;
+			return count( $result ) <= 2000;
+		};
+		foreach ( $sources as $source ) {
+			$human = $source['human_revision'] ?? null;
+			if ( !is_int( $human ) || !$add( $source['id'], $source['title'], $human ) ||
+				!$add( $source['id'], $source['title'], $source['revision'] ) ) {
+				return null;
+			}
+		}
+		foreach ( $witness as $node ) {
+			if ( !$add( $node['id'], $node['title'], $node['revision'] ) ) { return null; }
+		}
+		ksort( $result, SORT_NUMERIC );
+		return array_values( $result );
 	}
 }

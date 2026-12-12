@@ -20,6 +20,7 @@ use MobileFrontend\Devices\DeviceDetectorService;
 final class GraphHtmlProfile {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlProfileReview';
 	private const DOMAIN = 'wikidebates-reviewed-html-profile-v1';
+	private const DURABLE_DOMAIN = 'wikidebates-reviewed-html-profile-v2';
 	private const MAX_PAIRS = 256;
 	private const MAX_PILOT_PAGES = 256;
 
@@ -72,6 +73,16 @@ final class GraphHtmlProfile {
 			$id, $revision, $touched], JSON_THROW_ON_ERROR));
 	}
 
+	/**
+	 * Version 2 scope explicitly approves the exact subject revision across
+	 * indirect touches. It does not certify fresh parser or graph output.
+	 */
+	public static function durablePageDigest(Title $title, int $id, int $revision): ?string {
+		if ($title->getNamespace() !== NS_MAIN || $id < 1 || $revision < 1) { return null; }
+		return hash('sha256', json_encode([self::DURABLE_DOMAIN . '-page', $title->getDBkey(),
+			$id, $revision], JSON_THROW_ON_ERROR));
+	}
+
 	private static function validScope(mixed $scope): bool {
 		if ($scope === 'main') { return true; }
 		if (!is_array($scope) || !array_is_list($scope) || !$scope || count($scope) > self::MAX_PILOT_PAGES) {
@@ -87,8 +98,19 @@ final class GraphHtmlProfile {
 	private static function review(Config $config, string $contract): ?array {
 		$review = $config->get(self::CONFIG);
 		$keys = ['version', 'language', 'graph_contract', 'environment_sha256', 'review_sha256', 'cohorts', 'scope'];
-		if (!is_array($review) || count($review) !== count($keys) ||
-			array_diff_key(array_fill_keys($keys, true), $review) || $review['version'] !== 1 ||
+		if (!is_array($review) || !in_array($review['version'] ?? null, [1, 2], true)) { return null; }
+		if ($review['version'] === 2) {
+			$keys = [...$keys, 'profile_epoch', 'file_security_epoch'];
+			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			if ($epoch === null || ($review['file_security_epoch'] ?? null) !== $epoch ||
+				$config->get(GraphFileRetention::CONFIG) !== true ||
+				!is_string($review['profile_epoch'] ?? null) ||
+				!preg_match('/\A[a-f0-9]{64}\z/D', $review['profile_epoch'])) {
+				return null;
+			}
+		}
+		if (count($review) !== count($keys) ||
+			array_diff_key(array_fill_keys($keys, true), $review) ||
 			!in_array($review['language'], ['fr', 'en'], true) ||
 			$review['language'] !== $config->get('LanguageCode') ||
 			$review['graph_contract'] !== $contract || !self::validScope($review['scope'])) {
@@ -141,9 +163,11 @@ final class GraphHtmlProfile {
 		string $contract, string $exact, array $identity): ?array {
 		$review = self::review($config, $contract);
 		if ($review === null || $title->getNamespace() !== NS_MAIN) { return null; }
-		if ($review['scope'] !== 'main' && !in_array(self::pageDigest($title,
-			(int)$identity['pageid'], (int)$identity['revision'], (string)$identity['touched']), $review['scope'], true)) {
-			return null;
+		if ($review['scope'] !== 'main') {
+			$digest = $review['version'] === 2
+				? self::durablePageDigest($title, (int)$identity['pageid'], (int)$identity['revision'])
+				: self::pageDigest($title, (int)$identity['pageid'], (int)$identity['revision'], (string)$identity['touched']);
+			if (!in_array($digest, $review['scope'], true)) { return null; }
 		}
 		$language = $review['language'];
 		if ($title->getPageLanguage()->getCode() !== $language ||
@@ -167,9 +191,17 @@ final class GraphHtmlProfile {
 		$canonicalParts = json_decode($canonical, true, 16, JSON_THROW_ON_ERROR);
 		$canonicalParts[8] = $parts[8];
 		if ($canonicalParts !== $parts) { return null; }
-		// Typed fields keep this domain disjoint from all old exact strings.
-		// A revised approval gets its own files even under the same graph seal.
-		$parts[7] = [self::DOMAIN, hash('sha256', json_encode($review, JSON_THROW_ON_ERROR)), $cohort];
+		// Both versions require the current independent renderer review.
+		// V1 keeps its exact approval key. V2 explicitly preserves the
+		// equivalence domain across approved software/evidence changes.
+		// Changing the security/profile epoch or exact cohort members
+		// changes the key, even if the current graph contract is unchanged.
+		$domain = $review['version'] === 2 ? self::DURABLE_DOMAIN : self::DOMAIN;
+		$keyReview = $review['version'] === 2
+			? [$domain, $language, $review['file_security_epoch'], $review['profile_epoch'],
+				$cohort, $review['cohorts'][$cohort]]
+			: $review;
+		$parts[7] = [$domain, hash('sha256', json_encode($keyReview, JSON_THROW_ON_ERROR)), $cohort];
 		$parts[8] = ['effective-language', $language];
 		return ['variant' => json_encode($parts, JSON_THROW_ON_ERROR), 'cohort' => $cohort];
 	}

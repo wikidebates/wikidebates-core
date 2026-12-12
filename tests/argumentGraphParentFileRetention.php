@@ -67,6 +67,239 @@ same( $cli['html'], $fragment()['html'], 'Original direct CLI fragment remains r
 same( 'fragment-cache', $fragment()['source'], 'Actual direct CLI file hit' );
 $httpLab->parentRetentionFreshView( $b, [ $alpha ], [ $beta ] );
 $commit();
+// Use a separate real template so the existing reviewed literal model
+// inventory and subsequent graph/editorial fixture remain unchanged.
+$witnessName = 'Template:WD retained source witness';
+$witnessTitle = Title::newFromText($witnessName);
+fsSave($witnessName, 'WD original public template bytes');
+fsFlush();
+$commit();
+$sourceOutput = $render('{{' . $witnessName . '}}');
+$commit();
+$sourceWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($sourceOutput);
+check(is_array($sourceWitness) && count($sourceWitness) === 1,
+	'Real ParserOutput records the original transclusion');
+$originalTemplateRevision = $sourceWitness[0]['revision'];
+same($witnessTitle->getDBkey(), $sourceWitness[0]['title'], 'Native template name');
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Original template is public');
+$commit();
+fsSave($witnessName, 'WD updated public template bytes');
+fsFlush();
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Ordinary template edit preserves the public historical revision');
+$commit();
+$deniedTemplate = $witnessTitle->getDBkey();
+$denyTemplate = $services->getHookContainer()->scopedRegister('getUserPermissionsErrors',
+	static function ($title, $user, $action, &$result) use ($deniedTemplate): bool {
+		if ($action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_TEMPLATE &&
+			$title->getDBkey() === $deniedTemplate) {
+			$result = 'badaccess-group0';
+			return false;
+		}
+		return true;
+	});
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+		'Current permissions veto a previously public transclusion');
+} finally { $denyTemplate = null; }
+$commit();
+$setTemplateVisibility = static function (int $value) use (
+	$context, $human, $witnessName, $originalTemplateRevision, $commit
+): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($witnessName), [$originalTemplateRevision]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => $value],
+		'comment' => 'Disposable retained transclusion regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical template RevDel');
+	fsFlush();
+	$commit();
+};
+$setTemplateVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+		'Hidden historical template revision is refused even when latest remains public');
+} finally { $setTemplateVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness),
+	'Restored historical visibility is public again');
+$mediaOutput = clone $sourceOutput;
+$mediaOutput->addImage('WD_fixture.png');
+same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($mediaOutput),
+	'Unsupported media dependency must not pretend to be a complete witness');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
+// Compare the real legacy reverse predicate plus the independent
+// historical source check with the same input to the unified predicate.
+// Test-only reflection: production always authenticates the original seal.
+$separate = static fn (): bool =>
+	\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($sourceWitness) && $retain($proof);
+$combined = static fn (): bool => $predicate->invoke(null, $proof, $childTitle,
+	$id, $rev, $touched, 'page-view', null, $sourceWitness);
+$pairedSources = ['separate' => [], 'combined' => []];
+for ($i = 0; $i < 40; $i++) {
+	$order = $i % 2 ? ['combined' => $combined, 'separate' => $separate] :
+		['separate' => $separate, 'combined' => $combined];
+	foreach ($order as $name => $validator) {
+		$start = hrtime(true);
+		check($validator(), 'Same actual historical template and reverse witness admitted');
+		$pairedSources[$name][] = (hrtime(true) - $start) / 1000;
+	}
+}
+echo 'WD_UNIFIED_FILE_VALIDATION_COST ' . json_encode([
+	'language' => $language, 'nodes' => count($proof['nodes']), 'sources' => count($sourceWitness),
+	'separate' => $stats($pairedSources['separate']), 'combined' => $stats($pairedSources['combined']),
+	'predicate_only' => true, 'explicit_selects' => ['separate' => 4, 'combined' => 2],
+	'production_authority' => false,
+], JSON_THROW_ON_ERROR) . "\n";
+$commit();
+$badSource = $sourceWitness;
+$badSource[0]['pageid'] = $id;
+check(!$predicate->invoke(null, $proof, $childTitle, $id, $rev, $touched, 'page-view', null, $badSource),
+	'Combined predicate rejects an incorrect source page identity');
+$commit();
+echo "WD_UNIFIED_FILE_VALIDATION=PASS\n";
+// Created portals are graph-independent but NOT source-independent:
+// the original author's identity/date come from the first revision.
+$creationOutput = $render('{{#recentdebates:created|publish=no}}');
+$commit();
+$creationWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($creationOutput);
+check(is_array($creationWitness) && $creationWitness !== [], 'Created portal records actual historical and current sources');
+$betaLatest = (int)$cachedPage($beta)->getLatest();
+check($betaLatest !== $oldParentRev, 'Created portal fixture includes an edited debate');
+$betaSources = array_values(array_filter($creationWitness,
+	static fn(array $source): bool => $source['pageid'] === $oldParentId));
+same([$oldParentRev, $betaLatest], array_column($betaSources, 'revision'),
+	'Created portal witnesses both the original author and the latest public identity');
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+	'Original creation sources are public');
+$commit();
+$creatorVisibility = static function (int $value) use ($context, $human, $beta, $oldParentRev, $commit): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($beta), [$oldParentRev]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_USER => $value],
+		'comment' => 'Disposable retained creation author regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical creation author RevDel');
+	fsFlush();
+	$commit();
+};
+$creatorVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+		'Original author suppression vetoes a historical creation list');
+} finally { $creatorVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+	'Restored historical author visibility permits the original witness');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$rankingOutput = $render('{{#recentdebates:active|publish=no}}');
+$rankingWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($rankingOutput);
+check(is_array($rankingWitness) && $rankingWitness !== [], 'Actual ranking records historical and graph sources');
+$commit();
+$humanSources = iterator_to_array(
+	\MediaWiki\Extension\Wikidebates\RecentDebatePortal::scanHumanSourceRows($services,
+		\MediaWiki\Extension\Wikidebates\RecentDebatePortal::names($language)), false);
+$parentId = (int)$cachedPage($a)->getId();
+$parentHuman = array_values(array_filter($humanSources,
+	static fn(array $source): bool => $source['id'] === $parentId));
+same(1, count($parentHuman), 'One actual human source for bot-edited argument');
+$humanRevision = $parentHuman[0]['human_revision'];
+$latestRevision = $parentHuman[0]['revision'];
+check($humanRevision !== $latestRevision, 'Actual human source predates the latest bot revision');
+$rankingParentSources = array_column(array_filter($rankingWitness,
+	static fn(array $source): bool => $source['pageid'] === $parentId), 'revision');
+check(in_array($humanRevision, $rankingParentSources, true) &&
+	in_array($latestRevision, $rankingParentSources, true), 'Ranking witnesses both historical human and current graph revisions');
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+	'Original ranking sources are public');
+$commit();
+$humanVisibility = static function (int $value) use ($context, $human, $a, $humanRevision, $commit): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($a), [$humanRevision]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_USER => $value],
+		'comment' => 'Disposable retained ranking historical author regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical human revision RevDel');
+	fsFlush();
+	$commit();
+};
+$humanVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+		'Original human ranking source suppression refuses the original manifest');
+	same($latestRevision, (int)$cachedPage($a)->getLatest(), 'Historical suppression leaves current revision unchanged');
+} finally { $humanVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+	'Restored historical human ranking source permits original manifest');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+echo "WD_RANKING_HISTORICAL_SOURCE_WITNESS=PASS\n";
+$combinedOutput = clone $creationOutput;
+\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, null);
+\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, $creationWitness);
+same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($combinedOutput),
+	'An unsupported dynamic dependency cannot be erased by a later supported reader');
+$commit();
+echo "WD_CREATED_PORTAL_SOURCE_WITNESS=PASS\n";
+// A separate ordinary main-namespace page has no reverse/ranking witness.
+// Create it after the fixed initial graph inventory has been checked.
+$neutralFileName = 'WD retained neutral content';
+$neutralDerivedName = 'WD retained neutral derived';
+$neutralText = "== Summary ==\nWD ordinary retained neutral text. WD graph readable summary (neutral fixture).\n" .
+	"WD config marker: {{SITENAME}}.\n== Parent debates ==\nNo graph dependencies.";
+fsSave($neutralFileName, $neutralText);
+fsSave($neutralDerivedName, $neutralText);
+fsFlush();
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$createdFileName = 'WD retained creation portal';
+$rankingFileName = 'WD retained ranking portal';
+$sharedFileName = 'WD retained shared profile';
+fsSave($sharedFileName, $neutralText);
+$portalText = "== Summary ==\nWD graph readable summary (portal fixture).\n";
+fsSave($createdFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n== Parent debates ==\nPortal.");
+fsSave($rankingFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n" .
+	'{{#recentdebates:modified|publish=no}}' . "\n" . '{{#recentdebates:active|publish=no}}' .
+	"\n== Parent debates ==\nPortal.");
+fsFlush();
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName,
+	$createdFileName, $rankingFileName, $a, $sharedFileName, [
+		$createdFileName => [$oldParentId, $oldParentRev, $creatorVisibility],
+		$rankingFileName => [$parentId, $humanRevision, $humanVisibility],
+	], static function () use ($db, $repair, $commit): void {
+		if (Journal::pending($db) !== []) { $repair(); }
+		same([], Journal::pending($db), 'Source visibility or edit repaired before file admission');
+		$commit();
+	}, static function () use ($services, $context, $human, $a, $b, $argument, $field, $cachedPage, $commit): void {
+		$context->setUser($human);
+		$before = (int)$cachedPage($a)->getLatest();
+		$revision = $services->getRevisionLookup()->getRevisionById($before);
+		$content = $revision?->getContent(\MediaWiki\Revision\SlotRecord::MAIN);
+		check($content instanceof \MediaWiki\Content\WikitextContent, 'Actual ranking source wikitext');
+		same($argument($field('Justification', $b) . '|summary=Robot edit'), $content->getText(),
+			'Exact original literal argument source');
+		$commit();
+		// Modify a genuine field inside the supported literal model. An
+		// outer HTML comment is not a valid native graph source shape.
+		fsSave($a, $argument($field('Justification', $b) . '|summary=WD dynamic source revision change'));
+		fsFlush();
+		$commit();
+		check((int)$cachedPage($a)->getLatest() !== $before, 'Actual new public ranking source revision');
+		$commit();
+	} );
+$commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();
 $deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
@@ -250,6 +483,22 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 	$httpLab->parentRetentionFreshView( $b, [ $beta, 'WD graph readable summary changed' ], [] );
 } );
 $commit();
+if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
+	$httpLab->parentRetentionSourcePublication($b, (int)$human->getId(),
+		static function (bool $repaired = false) use ($db, $commit, $repair, $publish): void {
+			$commit();
+			if ($repaired) {
+				same([], Journal::pending($db), 'Independent worker drained the actual journal');
+				$commit();
+				$publish();
+			} elseif (Journal::pending($db) !== []) {
+				$repair();
+			}
+			$commit();
+			Title::clearCaches();
+		});
+	$commit();
+}
 
 echo 'WD_PARENT_FILE_RETENTION ' . json_encode( [
 	'language' => $language, 'parent_only_edits' => 2,

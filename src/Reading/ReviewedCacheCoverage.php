@@ -27,19 +27,21 @@ final class ReviewedCacheCoverage {
 		$blobs = [
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			// Temporary compatibility bridge for the exact reviewed Farm #719.
-			// The old Core still uses only its strict original identity and V1
-			// admission. No new retained candidate API is enabled here.
+			// Only the two exact released/reviewed companion pairs. The
+			// intermediate lab Store versions are not deployment candidates.
 			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
-			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
-				'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
+			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => 'dfeb65cedb27d73a2480ea0060955de16ac0ebd6',
-			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
-			GraphFileRetention::class => 'b058d176d362b5af1816ce11f02037c1f4758f5d',
-			FragmentService::class => '7f18fbb754213d3363aa615d2716c2fe497b9cc0',
-			FragmentStore::class => '706b49e846e6a9ea78ebae797772abcf81e350e1',
+			GraphHtmlCache::class => '24d23be433d06cdd4e5713eef407abc95e0f8c73',
+			GraphHtmlProfile::class => 'a40a3115ef95013644d29ed1a116baa7fc529e7c',
+			GraphFileRetention::class => '0e74dde66075d7886ed62c6108b5fd7f5fc907b0',
+			FragmentService::class => '3b6c562a7369715ac601c9fb4bb5767e11c1e54d',
+			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
+			FileTransclusionWitness::class => '24a844ca2a79ed8fd6a80cd942ad4b11478f75dc',
+			FileReplayPolicy::class => '860cc924389c1fc7acbe4bbfa4eae0b0007ff43f',
+			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
+			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
 			AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
@@ -58,7 +60,6 @@ final class ReviewedCacheCoverage {
 			}
 			$observed[$class] = $actual;
 		}
-		// Admit only the two exact Store/Hooks pairs, never a mixture.
 		$pair = [$observed[HtmlStore::class], $observed[FileHooks::class]];
 		if (!in_array($pair, [
 			[$blobs[HtmlStore::class][0], $blobs[FileHooks::class][0]],
@@ -87,17 +88,27 @@ final class ReviewedCacheCoverage {
 			if (!is_string($generation) || !preg_match('/\A[a-f0-9]{32}\z/D', $generation)) {
 				return ['invalid', null];
 			}
+			// Decode once under the same existing lock. Exact and sealed
+			// candidate checks are the real Store validators, not copies.
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$replay = $config->get(GraphFileRetention::CONFIG) === true &&
+				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null;
+			$retained = FileReplayPolicy::indirectEnabled()
+				? self::invoke($class, 'retainedGeneration', $store, $dir, $generation) : null;
+			$entry = self::invoke($class, 'decode', $store, $path);
 			if ($store instanceof HtmlStore) {
-				$entry = self::invoke($class, 'decode', $store, $path);
-				if (!self::invoke($class, 'validEntry', $store, $entry, $generation, $identity) ||
-					($entry['variant'] ?? null) !== $variant) {
-					return ['invalid', null];
+				if (self::invoke($class, 'validEntry', $store, $entry, $generation, $identity) &&
+					($entry['variant'] ?? null) === $variant) {
+					return ['candidate', $entry];
 				}
+				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store,
+					$entry, $generation, $variant, $retained) : null;
 			} else {
-				$entry = self::invoke($class, 'validatedEntry', $store, $path, $generation, $identity);
-				if ($entry === null) { return ['invalid', null]; }
+				$strict = self::invoke($class, 'validatedDecodedEntry', $store, $entry, $generation, $identity);
+				if ($strict !== null) { return ['candidate', $strict]; }
+				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store, $entry, $generation, $retained) : null;
 			}
-			return ['candidate', $entry];
+			return $entry !== null ? ['candidate', $entry] : ['invalid', null];
 		} finally { fclose($lock); }
 	}
 
@@ -188,6 +199,10 @@ final class ReviewedCacheCoverage {
 			throw new \InvalidArgumentException('Invalid bounded coverage sample');
 		}
 		self::verifyRelease();
+		if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null &&
+			!method_exists(HtmlStore::class, 'validatedSealedCandidate')) {
+			throw new \RuntimeException('Cross-release coverage requires the reviewed companion HTML Store');
+		}
 		$size = 200;
 		$started = microtime(true);
 		$services = MediaWikiServices::getInstance();

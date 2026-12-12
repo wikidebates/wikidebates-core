@@ -43,6 +43,7 @@
 		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
 		],
@@ -63,9 +64,16 @@
 		"WikiSEOPageMetadataMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageMetadataMode",
 		"WikiSEOPageRevisionMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageRevisionMode",
 		"WikiSEOPreAddMetadata": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPreAddMetadata",
-		"AfterImportPage": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
-		"ArticleMergeComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete",
+		"AfterImportPage": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage"
+		],
+		"ArticleMergeComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleMergeComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete"
+		],
 		"PageUndeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageUndeleteComplete"
@@ -85,7 +93,11 @@
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
 		],
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
-		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
+		"PageDeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageDeleteComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete"
+		],
+		"PageMoveComplete": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageMoveComplete",
 		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
 		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
 		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
@@ -1274,6 +1286,14 @@
 		"WikidebatesNativeGraphParentFileRetention": {
 			"value": false,
 			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
+		},
+		"WikidebatesNativeGraphIndirectFileRetention": {
+			"value": false,
+			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."
+		},
+		"WikidebatesNativeGraphFileReplayReview": {
+			"value": false,
+			"description": "Independent anonymous file replay security epoch and explicit legacy source approvals. Disabled by default. Ordinary software releases preserve the epoch; security revocation rotates it and withdraws predecessor approvals. Not a graph or parser certification."
 		},
 		"WikidebatesNativeGraphHtmlProfileReview": {
 			"value": false,

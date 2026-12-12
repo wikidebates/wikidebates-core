@@ -23,7 +23,7 @@ final class PortalPages {
 
 	/** Read exact local, public, nonredirect pages, optionally in a direct category. */
 	public static function read( MediaWikiServices $services, array $keys, ?string $category = null, bool $byId = false,
-		?IDatabase $db = null ): array {
+		?IDatabase $db = null, bool $withRevision = false ): array {
 		if ( !$keys ) {
 			return [];
 		}
@@ -50,8 +50,11 @@ final class PortalPages {
 			foreach ( $query->fetchResultSet() as $row ) {
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
-					$pages[$byId ? (int)$row->page_id : $row->page_title] =
-						[ 'title' => $title, 'id' => (int)$row->page_id ];
+					$page = [ 'title' => $title, 'id' => (int)$row->page_id ];
+					if ( $withRevision ) {
+						$page['revision'] = (int)$row->page_latest;
+					}
+					$pages[$byId ? (int)$row->page_id : $row->page_title] = $page;
 				}
 			}
 		}

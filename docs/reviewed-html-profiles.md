@@ -73,3 +73,31 @@ key against the current profile approval and page identity. Disabling,
 rotating or restricting the approval makes these derived fragments misses;
 canonical exact-source and API-derived fragments keep their independent
 admission. No source-file read or blanket purge is required for revocation.
+
+## Version 2: independently approved durable profile identity
+
+Version 1 keeps its exact review and touched-bound scope unchanged. Version 2
+requires the same current renderer/graph review and exact cohort validation,
+plus two explicit 64-hex fields: `file_security_epoch` (equal to the current
+independently approved file replay epoch) and `profile_epoch` (the independent
+security/equivalence approval for the stable request cohorts). File retention
+must be enabled. The distinct typed V2 key binds language, these two epochs,
+cohort name and its exact ordered member pairs, but not the changing runtime
+contract, environment or evidence digest. A new review must independently
+approve retaining the earlier cohort's original output; updating the evidence
+does not automatically establish compatibility. Rotate the profile epoch on
+withdrawal or incompatible equivalence/security changes, or disable the
+review. Changing a cohort's members changes its key. The current review must
+still authorize the exact subject and environment on every lookup and final
+publication. For a bounded V2 scope, use `durablePageDigest` (title, page ID,
+revision), explicitly approving the same revision across indirect touches.
+Do not use it as a fresh-render proof; normal parser/publication/visibility
+and generation checks remain mandatory. No migration of V1 profile keys,
+re-signing, variant re-keying, or automatic production approval. A V2 key
+alone does not authorize stale output: the original authenticated file seal
+and independent replay policy remain necessary. Derived Reading reconstructs
+the same currently authorized stable key, preserving original provenance.
+The disposable checkout fixture publishes two original V3 profile HTML files
+and one shared-derived fragment, refreshes the current review across a real
+second PHP checkout, then checks three HTTP/CLI hits, identical bytes/inode/
+mtime and explicit profile epoch revocation/restoration. No production authorization.

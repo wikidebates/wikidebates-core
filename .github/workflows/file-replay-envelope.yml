@@ -1,0 +1,58 @@
+{
+	"name": "Immutable file publication envelope",
+	"on": {
+		"push": {
+			"paths": [
+				"src/Reading/FilePublicationSeal.php",
+				"src/Reading/FileReplayIdentity.php",
+				"src/Reading/GraphFileRetention.php",
+				"tests/argumentGraphFileReplayEnvelope.php",
+				".github/workflows/file-replay-envelope.yml",
+				"src/Reading/FragmentStore.php",
+				"tests/argumentGraphFragmentReplayCandidate.php",
+				"src/Reading/FileReplayPolicy.php",
+				"src/Reading/FileTransclusionWitness.php",
+				"tests/argumentGraphFileTransclusionWitness.php"
+			]
+		},
+		"pull_request": {
+			"paths": [
+				"src/Reading/FilePublicationSeal.php",
+				"src/Reading/FileReplayIdentity.php",
+				"src/Reading/GraphFileRetention.php",
+				"tests/argumentGraphFileReplayEnvelope.php",
+				".github/workflows/file-replay-envelope.yml",
+				"src/Reading/FragmentStore.php",
+				"tests/argumentGraphFragmentReplayCandidate.php",
+				"src/Reading/FileReplayPolicy.php",
+				"src/Reading/FileTransclusionWitness.php",
+				"tests/argumentGraphFileTransclusionWitness.php"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"envelope": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 10,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Lint and verify original v1 bytes and candidate subject",
+					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php\nphp -l src/Reading/FileTransclusionWitness.php\nphp tests/argumentGraphFileTransclusionWitness.php"
+				}
+			]
+		}
+	}
+}

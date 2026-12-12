@@ -51,7 +51,14 @@ final class WDGraphHttpLab {
 			'meta_namespace_talk' => $config->get( 'MetaNamespaceTalk' ),
 			'origin' => $this->origin,
 		], JSON_THROW_ON_ERROR ) );
-		$this->process = proc_open( [ PHP_BINARY, '-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
+		$this->startServer();
+	}
+
+	/** Reopen the same origin and caches, as with a real PHP worker reload. */
+	private function startServer(): void {
+		$address = substr($this->origin, strlen('http://'));
+		$this->process = proc_open( [ PHP_BINARY, '-d', 'opcache.enable_cli=0',
+			'-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
 			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ],
 			[ [ 'pipe', 'r' ], [ 'file', $this->state . '/server.log', 'a' ],
 				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null,
@@ -1381,7 +1388,7 @@ final class WDGraphHttpLab {
 
 	/** Only for the disposable targeted-replay experiment. */
 	/** Three real HTTP variants and targeted CLI reads; no skin render on hits. */
-	public function parentRetentionSnapshot( string $title, bool $warmIphone = false ): array {
+	public function parentRetentionSnapshot( string $title, bool $warmIphone = false, int $expectedFiles = 3 ): array {
 		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
 		if ( $warmIphone ) {
 			same( 'MISS', $this->request( $title, 'minerva', [], [], $iphone )['cache'], 'Cold iPhone exact file' );
@@ -1416,10 +1423,848 @@ final class WDGraphHttpLab {
 			$files[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
 		}
 		check( count( array_filter( array_keys( $files ), static fn ( $path ) =>
-			str_ends_with( $path, '.reviewed.cache' ) ) ) === 3, 'Exactly three reviewed HTML files' );
+			str_ends_with( $path, '.reviewed.cache' ) ) ) === $expectedFiles, 'Exact number of reviewed HTML files' );
 		ksort( $files );
 		$result['files'] = $files;
 		return $result;
+	}
+
+	/** Only an exact, clean, disposable CI checkout can run the local release fixture. */
+	private function fileReplayGit(string $root, array $args): string {
+		$process = proc_open(['git', '-C', $root, ...$args],
+			[['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+		check(is_resource($process), 'Start disposable Git command');
+		fclose($pipes[0]);
+		$out = stream_get_contents($pipes[1]);
+		$error = stream_get_contents($pipes[2]);
+		fclose($pipes[1]);
+		fclose($pipes[2]);
+		same(0, proc_close($process), 'Disposable Git command: ' . implode(' ', $args) . ': ' . $error);
+		return trim($out);
+	}
+
+	/**
+	 * Construct two local successor commits, then restore the starting
+	 * checkout. The HTTP server and CLI children will actually load each
+	 * successor after a fast-forward. No network, updater or production.
+	 */
+	private function fileReplayReleaseFixture(array $cfg): array {
+		$workspace = realpath((string)getenv('GITHUB_WORKSPACE'));
+		$root = realpath(dirname(__DIR__));
+		check(getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' &&
+			is_string($workspace) && is_string($root) &&
+			$root === realpath($workspace . '/extensions/Wikidebates') &&
+			$root === realpath($cfg['install'] . '/extensions/Wikidebates') &&
+			!is_file($workspace . '/LocalSettings.php'),
+			'Actual release experiment is restricted to the disposable CI clone');
+		same($root, $this->fileReplayGit($root, ['rev-parse', '--show-toplevel']), 'Exact Core clone');
+		same('', $this->fileReplayGit($root, ['status', '--porcelain', '--untracked-files=no']), 'Clean tracked files');
+		$base = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+		check(preg_match('/\A[a-f0-9]{40}\z/D', $base) === 1, 'Starting Core commit');
+		$maintenance = 'maintenance/prepareParallelCaches.php';
+		$renderer = 'debatephp/src/ArgumentRenderer.php';
+		$files = [$maintenance, $renderer];
+		$commit = static function (string $file, string $message) use ($root): array {
+			return ['-c', 'user.name=Disposable replay fixture', '-c', 'user.email=fixture@example.invalid',
+				'-c', 'commit.gpgsign=false', 'commit', '--only', '-m', $message, '--', $file];
+		};
+		try {
+			$code = file_get_contents($root . '/' . $maintenance);
+			check(is_string($code) && str_starts_with($code, '<?php') && !str_ends_with(trim($code), '?>'),
+				'Supported maintenance PHP fixture');
+			check(file_put_contents($root . '/' . $maintenance, $code . "\n// Disposable file-replay maintenance release.\n") !== false,
+				'Change real maintenance PHP source');
+			$this->fileReplayGit($root, $commit($maintenance, 'Fixture maintenance release'));
+			$first = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+			same($maintenance, $this->fileReplayGit($root, ['diff', '--name-only', $base, $first]), 'Maintenance-only first release');
+			$code = file_get_contents($root . '/' . $renderer);
+			$needle = "\t\treturn implode('', " . '$pieces' . ");";
+			$replacement = "\t\t" . '$pieces[]' . " = '<div class=\"wd-replay-fixture\">WD_REPLAY_RENDER_V2</div>';\n" . $needle;
+			check(is_string($code) && substr_count($code, $needle) === 1, 'Exact renderer fixture boundary');
+			check(file_put_contents($root . '/' . $renderer, str_replace($needle, $replacement, $code)) !== false,
+				'Change actual argument renderer output');
+			$this->fileReplayGit($root, $commit($renderer, 'Fixture renderer release'));
+			$second = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+			same($renderer, $this->fileReplayGit($root, ['diff', '--name-only', $first, $second]), 'Renderer-only second release');
+			return ['root' => $root, 'base' => $base, 'first' => $first, 'second' => $second];
+		} finally {
+			// Only the two fixture paths may have been changed. Keep all
+			// other tracked and untracked files intact.
+			$this->fileReplayGit($root, ['restore', '--source=HEAD', '--', ...$files]);
+			$this->fileReplayGit($root, ['checkout', '--detach', $base]);
+			same('', $this->fileReplayGit($root, ['status', '--porcelain', '--untracked-files=no']), 'Restored fixture checkout');
+		}
+	}
+
+	private function fileReplayFastForward(array $fixture, string $from, string $to): void {
+		$root = $fixture['root'];
+		same($fixture[$from], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Exact previous fixture commit');
+		$this->stopServer();
+		$this->fileReplayGit($root, ['merge', '--ff-only', $fixture[$to]]);
+		same($fixture[$to], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Real fast-forward to exact successor');
+		$this->startServer();
+	}
+
+	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
+	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle,
+		string $neutralDerivedTitle, string $createdTitle, string $rankingTitle, string $rankingSource,
+		string $sharedTitle, array $portalHistoricalSources, callable $refreshSources, callable $editRankingSource ): void {
+		$before = $this->parentRetentionSnapshot( $title );
+		$reading = $this->targetedFragmentFiles( $title );
+		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents( $path );
+		$cfg = json_decode( $raw, true, 32, JSON_THROW_ON_ERROR );
+		$originalContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+			$cfg['review'], $this->language );
+		check( is_string( $originalContract ), 'Original disposable contract' );
+		$securityEpoch = hash( 'sha256', 'disposable-file-security-epoch' );
+		$legacy = [];
+		$count = 0;
+		foreach ( [ 'html' => $before['files'], 'reading' => $reading ] as $kind => $files ) {
+			foreach ( $files as $file => $facts ) {
+				if ( !str_ends_with( $file, '.cache' ) ) { continue; }
+				$entry = json_decode( gzdecode( file_get_contents( $file ) ), true, 512, JSON_THROW_ON_ERROR );
+				same( 1, $entry['retention']['version'], 'Actual original V1 publication' );
+				$source = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::legacySource(
+					$entry['identity'], $kind );
+				check( is_string( $source ), 'Exact fixture predecessor identity' );
+				$legacy[$source] = $securityEpoch;
+				$count++;
+			}
+		}
+		same( 4, $count, 'Three HTML and one direct Reading predecessor' );
+		$cfg['fixture_file_replay'] = [ 'security_epoch' => $securityEpoch, 'legacy_sources' => $legacy ];
+		$cfg['fixture_replay_cache_epoch'] = '20210101000000';
+		$cfg['review']['reader_review_sha256'] = hash( 'sha256', 'disposable-successor-reader-review' );
+		$nextContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+			$cfg['review'], $this->language );
+		check( is_string( $nextContract ) && $nextContract !== $originalContract, 'Distinct live successor contract' );
+		$db = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore::database();
+		$factory = \MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory();
+		$publish = static function ( string $contract ) use ( $db, $factory ): void {
+			$epoch = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::epoch( $db );
+			$factory->commitPrimaryChanges( __METHOD__ );
+			check( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::checkpoint(
+				$db, $epoch, $contract, time() + 300, time() ), 'Disposable checkpoint only' );
+			$factory->commitPrimaryChanges( __METHOD__ );
+		};
+		$write = static function ( array $values ) use ( $path ): void {
+			check( file_put_contents( $path, json_encode( $values, JSON_THROW_ON_ERROR ) ) !== false,
+				'Disposable config updated' );
+		};
+		$fixture = getenv('WD_TEST_FILE_REPLAY_CHECKOUT') === '1' ? $this->fileReplayReleaseFixture($cfg) : null;
+		$profilePath = $this->state . '/profile-review.json';
+		check(!file_exists($profilePath), 'No prior disposable profile review');
+		$writeProfile = static function (array $review) use ($profilePath): void {
+			check(file_put_contents($profilePath, json_encode($review, JSON_THROW_ON_ERROR)) !== false,
+				'Write only the disposable independent profile review');
+		};
+		$observeProfile = function () use ($sharedTitle): string {
+			$probe = $this->state . '/profile-environment.json';
+			if (is_file($probe)) { unlink($probe); }
+			$this->request($sharedTitle, 'vector', ['Cache-Control: no-cache', 'X-WD-Test-Profile-Environment: yes']);
+			check(is_file($probe), 'Independent current environment observation completed');
+			$digest = json_decode(file_get_contents($probe), true, 16, JSON_THROW_ON_ERROR);
+			check(is_string($digest) && preg_match('/\A[a-f0-9]{64}\z/D', $digest), 'Actual profile environment digest');
+			return $digest;
+		};
+		$completed = false;
+		try {
+			if ($fixture !== null) {
+				$this->fileReplayFastForward($fixture, 'base', 'first');
+			}
+			$publish( $nextContract );
+			$this->setFlag( 'rotate-domain', true );
+			$write( $cfg );
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Original HTML bytes/inode/mtime survive contract and epochs' );
+			same( $fragment['html'], $this->readApi( $title, 'vector', 'fragment-cache', 'after-release' )['html'],
+				'Original Reading survives contract and epochs' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Original Reading file unchanged' );
+			$renderBeforeCoverage = $this->renderCount();
+			$coverage = json_decode( $this->profileMaintenance( [ 'coverage' ] ), true, 32, JSON_THROW_ON_ERROR );
+			check( $coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Passive coverage recognizes the original admitted predecessor files' );
+			foreach ( $coverage['groups'] as $group ) {
+				same( $group['selected'], $group['checked'] + $group['excluded_or_changed'], 'Coverage accounts for selected pages' );
+				same( $group['checked'], array_sum( $group['joint'] ), 'Coverage accounts for observed pages' );
+			}
+			same( $renderBeforeCoverage, $this->renderCount(), 'Coverage never renders' );
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Coverage preserves HTML' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Coverage preserves Reading' );
+			if ($fixture !== null) {
+				// Publish a genuinely graph-independent page under the first
+				// new security review, then keep those original files across the
+				// second real runtime/contract change. No synthetic stamp/seal.
+				$this->warm($neutralTitle, ['WD ordinary retained neutral text']);
+				$neutralBefore = $this->parentRetentionSnapshot($neutralTitle, true);
+				$neutralFiles = array_filter($neutralBefore['files'],
+					static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+				same(3, count($neutralFiles), 'Three real neutral HTML files');
+				foreach (array_keys($neutralFiles) as $file) {
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'New neutral source-bearing seal');
+					$stamp = $entry['reviewed_proof']['stamp'];
+					same(2, $stamp['version'], 'Original neutral parser proof is V2');
+					same(null, $stamp['epoch'], 'No graph dependency in original neutral file');
+					same([], $stamp['nodes'], 'No graph nodes in original neutral file');
+					same(null, $stamp['recent_sample'], 'Not a recent ranking proof');
+				}
+				// Separate real direct and derived Reading publications. Do
+				// not mutate an existing payload to create a different proof.
+				$neutralDirect = $this->readApi($neutralTitle, 'vector', 'parser', 'neutral-direct-cold');
+				$this->warm($neutralDerivedTitle, ['WD ordinary retained neutral text']);
+				$neutralDerived = $this->assertReading($neutralDerivedTitle, 'created', 'vector-file');
+				$neutralReading = [];
+				foreach ([$neutralTitle => 'wikidebates-current-api-parse', $neutralDerivedTitle => 'page-view'] as $name => $reason) {
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(1, count($files), 'Exactly one original neutral fragment for ' . $reason);
+					$entry = json_decode(gzdecode(file_get_contents(array_key_first($files))), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual new neutral Reading seal');
+					$stamp = $entry['metadata']['_graph_cache'] ?? $entry['metadata']['_graph_html']['stamp'];
+					same(2, $stamp['version'], 'Original neutral Reading proof is V2');
+					same($reason, $stamp['reason'], 'Preserve exact direct/derived proof reason');
+					same(null, $stamp['epoch'], 'No graph dependency in Reading');
+					same([], $stamp['nodes'], 'No graph nodes in Reading');
+					same(null, $stamp['recent_sample'], 'No recent sample in Reading');
+					$neutralReading[$name] = $files;
+				}
+				// Real complete portal pages, including a mixed creation and
+				// recent ranking output. Publish under the original review.
+				$portalBefore = $portalReading = $portalBodies = [];
+				foreach ([$createdTitle, $rankingTitle] as $name) {
+					$this->warm($name, ['WD graph readable summary']);
+					$portalBefore[$name] = $this->parentRetentionSnapshot($name, true);
+					$fragmentResult = $name === $rankingTitle
+						? $this->readApi($name, 'vector', 'parser', 'ranking-direct-cold')
+						: $this->assertReading($name, 'created', 'vector-file');
+					$portalBodies[$name] = $fragmentResult['html'];
+					$portalReading[$name] = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(1, count($portalReading[$name]), 'One original portal Reading file');
+					foreach ([$portalBefore[$name]['files'], $portalReading[$name]] as $files) {
+						foreach (array_keys($files) as $file) {
+							if (!str_ends_with($file, '.cache')) { continue; }
+							$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+							same(3, $entry['retention']['version'], 'Portal has original source-bearing seal');
+							check($entry['retention']['transclusions'] !== [], 'Portal has actual dynamic sources');
+							$stamp = $entry['reviewed_proof']['stamp'] ?? $entry['metadata']['_graph_cache'] ??
+								$entry['metadata']['_graph_html']['stamp'];
+							same(2, $stamp['version'], 'Original portal proof is V2');
+							if ($name === $rankingTitle) {
+								check(is_string($stamp['recent_sample']) && $stamp['epoch'] > 0,
+									'Original mixed portal has a real recent sample and epoch');
+							} else {
+								same(null, $stamp['epoch'], 'Creation-only portal is graph-neutral');
+							}
+						}
+					}
+				}
+				// A bounded new V2 profile; one Vector and one mobile file
+				// for three actual requests, plus a shared-derived fragment.
+				$sharedPage = \MediaWiki\Title\Title::newFromText($sharedTitle);
+				$sharedIdentity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle($sharedPage);
+				check(is_array($sharedIdentity), 'Public original profile subject');
+				$factory->commitPrimaryChanges(__METHOD__);
+				$profile = [
+					'version' => 2, 'language' => $this->language, 'graph_contract' => $nextContract,
+					'environment_sha256' => $observeProfile(), 'review_sha256' => hash('sha256', 'first-profile-review'),
+					'file_security_epoch' => $securityEpoch, 'profile_epoch' => hash('sha256', 'stable-profile-equivalence'),
+					'scope' => [\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::durablePageDigest(
+						$sharedPage, $sharedIdentity['pageId'], $sharedIdentity['revisionId'])],
+					'cohorts' => [
+						'desktop' => [[VectorCacheEligibility::REVIEWED_DESKTOP_UA, $this->language]],
+						// Use the canonical UA fixtures already exercised by parentRetentionSnapshot.
+						// The parent coordinator does not load MinervaFileCache's CLI classes.
+						'handset' => [
+							['Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36', $this->language],
+							['Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1', $this->language],
+						],
+					],
+				];
+				$writeProfile($profile);
+				$this->warm($sharedTitle, ['WD graph readable summary']);
+				$sharedBefore = $this->parentRetentionSnapshot($sharedTitle, false, 2);
+				same($sharedBefore['android'], $sharedBefore['iphone'], 'Actual V2 handset profiles share identical bytes');
+				$sharedFiles = array_filter($sharedBefore['files'],
+					static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+				foreach (array_keys($sharedFiles) as $file) {
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual shared HTML is source-sealed');
+					$variant = json_decode($entry['variant'], true, 32, JSON_THROW_ON_ERROR);
+					same('wikidebates-reviewed-html-profile-v2', $variant[7][0], 'New typed profile domain');
+				}
+				$sharedFragment = $this->assertReading($sharedTitle, 'created', 'vector-file');
+				$sharedReading = array_filter($this->targetedFragmentFiles($sharedTitle),
+					static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+				same(1, count($sharedReading), 'One actual shared-derived Reading file');
+				$entry = json_decode(gzdecode(file_get_contents(array_key_first($sharedReading))), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'Actual shared-derived Reading is source-sealed');
+				check(isset($entry['metadata']['_graph_html']['profile']), 'Original shared profile provenance');
+			}
+			if ($fixture !== null) {
+				$this->fileReplayFastForward($fixture, 'first', 'second');
+				$cfg['fixture_replay_cache_epoch'] = '20220101000000';
+				$cfg['review']['reader_review_sha256'] = hash('sha256', 'disposable-second-reader-review');
+				$secondContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+					$cfg['review'], $this->language);
+				check(is_string($secondContract) && $secondContract !== $nextContract, 'Second distinct reader contract');
+				$publish($secondContract);
+				$write($cfg);
+				// The stable key is not a substitute for the current review.
+				// Before its renewal, the previous contract must be refused.
+				$lock = fopen(dirname(array_key_first($sharedFiles)) . '/fill.lock', 'c');
+				check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable shared HTML fill lock');
+				try {
+					$this->assertLocal($sharedTitle, false);
+					$this->assertBypass($sharedTitle);
+					$this->readApi($sharedTitle, 'vector', 'parser', 'shared-profile-stale-review');
+				} finally { fclose($lock); }
+				$profile['graph_contract'] = $secondContract;
+				$profile['environment_sha256'] = $observeProfile();
+				$profile['review_sha256'] = hash('sha256', 'second-profile-review');
+				$writeProfile($profile);
+				$assertShared = function () use ($sharedTitle, $sharedBefore, $sharedFragment, $sharedReading): void {
+					same($sharedBefore, $this->parentRetentionSnapshot($sharedTitle, false, 2),
+						'Two original shared files and all three HTTP/CLI variants survive review and checkout');
+					same($sharedFragment['html'], $this->readApi($sharedTitle, 'minerva', 'fragment-cache', 'shared-profile-release')['html'],
+						'Original shared-derived fragment survives review and checkout');
+					$files = array_filter($this->targetedFragmentFiles($sharedTitle),
+						static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($sharedReading, $files, 'Original shared-derived payload unchanged');
+					$this->assertReading($sharedTitle, 'already-valid', 'fragment-cache');
+				};
+				$assertShared();
+				// Explicit profile revocation, independent of graph/security
+				// approval. Hold only the HTML fixture fill lock so probing a
+				// different key does not create unrelated scratch payloads.
+				$lock = fopen(dirname(array_key_first($sharedFiles)) . '/fill.lock', 'c');
+				check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable shared HTML fill lock');
+				try {
+					$rotatedProfile = $profile;
+					$rotatedProfile['profile_epoch'] = hash('sha256', 'revoked-profile-equivalence');
+					$writeProfile($rotatedProfile);
+					$this->assertLocal($sharedTitle, false);
+					$this->assertBypass($sharedTitle);
+					$this->readApi($sharedTitle, 'vector', 'parser', 'shared-profile-revoked');
+				} finally {
+					fclose($lock);
+					$writeProfile($profile);
+				}
+				$assertShared();
+				echo "WD_DURABLE_SHARED_PROFILE_REPLAY=PASS\n";
+				// The separate scoped profile must not affect later fixtures.
+				unlink($profilePath);
+				same($before, $this->parentRetentionSnapshot($title), 'Original HTML survives second real PHP release');
+				same($fragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'second-php-release')['html'],
+					'Original Reading survives second real PHP release');
+				same($reading, $this->targetedFragmentFiles($title), 'Original Reading file unchanged after second release');
+				$this->parentRetentionFreshView($title, ['WD_REPLAY_RENDER_V2'], [$formerParent]);
+				same($before, $this->parentRetentionSnapshot($title), 'Fresh new renderer does not overwrite retained files');
+				same($reading, $this->targetedFragmentFiles($title), 'Fresh render leaves original Reading unchanged');
+				same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+					'Original neutral HTML and CLI hits survive the actual second software release');
+				foreach ([$neutralTitle => $neutralDirect['html'], $neutralDerivedTitle => $neutralDerived['html']] as $name => $html) {
+					same($html, $this->readApi($name, 'minerva', 'fragment-cache', 'neutral-reading-after-release')['html'],
+						'Original neutral Reading survives actual second software release');
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($neutralReading[$name], $files, 'Original neutral Reading file facts unchanged');
+					$this->assertReading($name, 'already-valid', 'fragment-cache');
+				}
+				// Separate the explicit render epoch from operational config
+				// edits and original anonymous-file security approval.
+				if (getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') === '1') {
+					$probe = function (string $mode): array {
+						return json_decode($this->profileMaintenance(['parser-config-probe', '--mode=' . $mode]),
+							true, 32, JSON_THROW_ON_ERROR);
+					};
+					$configTest = $cfg;
+					$configTest['fixture_parser_config_test'] = true;
+					$write($configTest);
+					try {
+						$oldParser = $probe('warm');
+						check($oldParser['snapshot']['marker_present'] === true, 'Actual original SITENAME in ParserOutput');
+						$configTest['fixture_show_exception_details'] = false;
+						$write($configTest);
+						same($oldParser, $probe('observe'), 'Diagnostic-only config leaves ParserCache unchanged');
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Diagnostic-only config leaves original HTML unchanged');
+						// A real render-setting change, explicitly reviewed in this
+						// fixture. The native epoch is an invalidation boundary,
+						// not a new identity for already published file bytes.
+						$configTest['fixture_render_sitename'] = 'WDConfigRenderV2';
+						$configTest['fixture_replay_cache_epoch'] = $oldParser['snapshot']['cache_time'];
+						$write($configTest);
+						$miss = $probe('observe');
+						same($oldParser['revision'], $miss['revision'], 'Config change does not revise page');
+						same(null, $miss['snapshot'], 'Native ParserCache refuses old output at explicit render boundary');
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Original three HTML files survive real render setting and epoch change');
+						same($neutralDirect['html'], $this->readApi($neutralTitle, 'minerva', 'fragment-cache',
+							'config-render-change')['html'], 'Original Reading survives same setting change');
+						same($neutralReading[$neutralTitle], array_filter($this->targetedFragmentFiles($neutralTitle),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY),
+							'Original Reading bytes/inode/mtime preserved');
+						// Native CacheTime refuses equality with the new epoch.
+						$deadline = time() + 3;
+						while (gmdate('YmdHis') <= $miss['cache_epoch'] && time() < $deadline) { usleep(100000); }
+						$newParser = $probe('warm');
+						check($newParser['snapshot']['marker_present'] === true &&
+							$newParser['snapshot']['text_sha256'] !== $oldParser['snapshot']['text_sha256'],
+							'Actual regenerated ParserOutput includes the new render setting');
+						$this->parentRetentionFreshView($neutralTitle, ['WD config marker: WDConfigRenderV2.'], []);
+						same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
+							'Fresh view does not replace original anonymous HTML');
+						echo "WD_PARSER_RENDER_CONFIG_SEPARATION=PASS\n";
+					} finally {
+						$write($cfg + ['fixture_parser_config_test' => true]);
+						$probe('warm');
+						$write($cfg);
+					}
+				}
+				$assertPortals = function () use ($portalBefore, $portalBodies, $portalReading): void {
+					foreach ($portalBefore as $name => $snapshot) {
+						same($snapshot, $this->parentRetentionSnapshot($name), 'Original portal HTML survives actual checkout');
+						same($portalBodies[$name], $this->readApi($name, 'minerva', 'fragment-cache', 'portal-after-release')['html'],
+							'Original portal Reading survives actual checkout');
+						$files = array_filter($this->targetedFragmentFiles($name),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+						same($portalReading[$name], $files, 'Original portal fragment unchanged');
+						$this->assertReading($name, 'already-valid', 'fragment-cache');
+					}
+				};
+				$assertPortals();
+				// A historical author can disappear without changing the latest
+				// revision. Prove refusal by actual file readers, not only the
+				// manifest predicate, with a freshly certified graph.
+				foreach ($portalHistoricalSources as $name => [$sourceId, $sourceRev, $visibility]) {
+					$payloads = array_filter($portalBefore[$name]['files'] + $portalReading[$name],
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(4, count($payloads), 'Three real HTML and one Reading portal payload');
+					foreach (array_keys($payloads) as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						$witnessed = array_filter($entry['retention']['transclusions'],
+							static fn(array $source): bool => $source['pageid'] === $sourceId &&
+								$source['revision'] === $sourceRev);
+						same(1, count($witnessed), 'Exact historical author revision incorporated in every original file');
+					}
+					$visibility(1);
+					try {
+						$refreshSources();
+						$publish($secondContract);
+						foreach ([
+							['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+							['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+							['minerva', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1'],
+						] as [$skin, $ua]) {
+							$probe = $this->state . '/local-probe.json';
+							if (is_file($probe)) { unlink($probe); }
+							$r = $this->request($name, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
+							same('BYPASS; reason=retained-file', $r['cache'],
+								'Historical author RevDel refuses original HTML without holding a fill lock');
+							check(is_file($probe), 'Actual local prewarm probe ran');
+							same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+								'Historical author RevDel refuses actual local prewarm');
+						}
+						$this->readApi($name, 'vector', 'parser', 'portal-historical-author-hidden');
+						foreach ($payloads as $file => $facts) {
+							clearstatcache(true, $file);
+							same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+								'Historical author refusal preserves original bytes without a fill lock');
+						}
+					} finally {
+						$visibility(0);
+						$refreshSources();
+						$publish($secondContract);
+					}
+					$assertPortals();
+				}
+				echo "WD_DYNAMIC_PORTAL_HISTORICAL_VISIBILITY=PASS\n";
+				// A genuine ordinary source edit is different from RevDel:
+				// the historical public revision remains eligible.
+				$editRankingSource();
+				$refreshSources();
+				$publish($secondContract);
+				$assertPortals();
+				echo "WD_DYNAMIC_PORTAL_HISTORICAL_REPLAY=PASS\n";
+				// Real permission refusal on an original ranking source.
+				// Do not hold a fixture fill lock: the original must survive.
+				$this->parentRetentionDeniedTitle($rankingSource);
+				try {
+					$this->assertLocal($rankingTitle, false);
+					$this->assertBypass($rankingTitle);
+					$this->readApi($rankingTitle, 'vector', 'parser', 'ranking-source-denied');
+				} finally { $this->parentRetentionDeniedTitle(null); }
+				$assertPortals();
+				// A live clean certificate remains mandatory for rankings.
+				$db->update(\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::TABLE,
+					['wagc_valid_until' => time() - 1],
+					['wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0], __METHOD__);
+				$factory->commitPrimaryChanges(__METHOD__);
+				try {
+					$this->assertLocal($rankingTitle, false);
+					$this->assertBypass($rankingTitle);
+					$this->readApi($rankingTitle, 'vector', 'parser', 'ranking-fence-expired');
+					$this->assertLocal($createdTitle, true);
+				} finally { $publish($secondContract); }
+				$assertPortals();
+				echo "WD_DYNAMIC_PORTAL_FILE_REPLAY=PASS\n";
+			}
+			$revoked = $cfg;
+			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
+			$write( $revoked );
+			if ($fixture !== null) {
+				// Hold only the neutral fixture's existing fill lock: a refusal
+				// must not overwrite the original bytes during this observation.
+				$neutralDir = dirname(array_key_first($neutralFiles));
+				$neutralLock = fopen($neutralDir . '/fill.lock', 'c');
+				check(is_resource($neutralLock) && flock($neutralLock, LOCK_EX | LOCK_NB), 'Hold disposable neutral fill lock');
+				try {
+					$this->assertLocal($neutralTitle, false);
+					$this->assertBypass($neutralTitle);
+					foreach ($neutralFiles as $file => $facts) {
+						clearstatcache(true, $file);
+						same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+							'Revoked neutral file remains unchanged');
+					}
+				} finally { fclose($neutralLock); }
+			}
+			if ($fixture !== null) {
+				foreach ($neutralReading as $name => $files) {
+					$dir = dirname(array_key_first($files));
+					$lock = fopen($dir . '/fill.lock', 'c');
+					check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable Reading fill lock during explicit revocation');
+					try {
+						$this->readApi($name, 'vector', 'parser', 'neutral-reading-revoked');
+						$actual = array_filter($this->targetedFragmentFiles($name),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+						same($files, $actual, 'Revocation refuses but does not mutate locked neutral fragment');
+					} finally { fclose($lock); }
+				}
+			}
+			same( 4, $this->parentRetentionSecurityRefusal( $title, $formerParent, 'replay-security-revoked' ),
+				'Explicit epoch rotation revokes all predecessor files' );
+			$write( $cfg );
+			if ($fixture !== null) {
+				same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle), 'Restored approval admits original neutral HTML');
+				foreach ([$neutralTitle => $neutralDirect['html'], $neutralDerivedTitle => $neutralDerived['html']] as $name => $html) {
+					// Security revocation was observed with the existing fill
+					// lock, so the subsequent approval can read original bytes.
+					same($html, $this->readApi($name, 'vector', 'fragment-cache', 'neutral-reading-restored')['html'],
+						'Restored approval admits original neutral Reading');
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($neutralReading[$name], $files, 'Original neutral Reading retained after security round trip');
+				}
+				echo "WD_NEUTRAL_READING_REPLAY=PASS\n";
+				echo 'WD_NEUTRAL_FILE_REPLAY ' . json_encode([
+					'language' => $this->language, 'original_files' => 3, 'actual_software_checkout' => $fixture !== null,
+					'http_cli_hits' => true, 'unchanged_files' => true, 'security_revocation' => true,
+					'production_authority' => false,
+				], JSON_THROW_ON_ERROR) . "\n";
+			}
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Restored fixture approval permits original HTML' );
+			same( $fragment['html'], $this->readApi( $title, 'minerva', 'fragment-cache', 'restored-replay-approval' )['html'],
+				'Restored fixture approval permits original Reading' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Replay does not replace original Reading' );
+			echo 'WD_FILE_CROSS_CONTRACT_REPLAY ' . json_encode( [
+				'language' => $this->language, 'original_files' => 4, 'http_cli_hits' => 6,
+				'reading_hit' => true, 'unchanged_files' => true, 'security_revocation' => true,
+				'passive_coverage_admits' => true,
+				'production_authority' => false, 'actual_software_checkout' => $fixture !== null,
+				'actual_fast_forwards' => $fixture === null ? 0 : 2,
+			], JSON_THROW_ON_ERROR ) . "\n";
+			$completed = true;
+		} catch (\Throwable $failure) {
+			// Log the initiating failure, not a later cleanup exception.
+			fwrite(STDERR, 'WD_RELEASE_REPLAY_FAILURE ' . get_class($failure) . ': ' . $failure->getMessage() . "\n");
+			throw $failure;
+		} finally {
+			if (is_file($profilePath)) { unlink($profilePath); }
+			if ($fixture !== null) {
+				$this->stopServer();
+				$this->fileReplayGit($fixture['root'], ['checkout', '--detach', $fixture['base']]);
+				same('', $this->fileReplayGit($fixture['root'], ['status', '--porcelain', '--untracked-files=no']),
+					'Restored original Core checkout');
+			}
+			file_put_contents( $path, $raw );
+			$this->setFlag( 'rotate-domain', false );
+			// Never recertify a failed or dirty disposable experiment in
+			// cleanup. The failed fixture is torn down by its caller.
+			if ($completed) {
+				$publish( $originalContract );
+				if ($fixture !== null) { $this->startServer(); }
+			}
+		}
+	}
+
+	/** New real files carry their own immutable source witness, not a migrated V1 list. */
+	public function parentRetentionSourcePublication(string $title, int $actorId, callable $afterEvent): void {
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-new-source-seal'),
+			'legacy_sources' => []];
+		$indirect = getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1';
+		if ($indirect) {
+			$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		}
+		// Old files are disposable fixtures only. Do not copy or re-sign them.
+		$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+		foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache') as $file) {
+			check(is_file($file) && !is_link($file) && unlink($file), 'Remove only disposable old HTML fixture');
+		}
+		$this->clearReading($title);
+		try {
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Fixture source policy');
+			$this->warm($title, ['WD graph readable summary changed']);
+			$snapshot = $this->parentRetentionSnapshot($title, true);
+			$direct = $this->readApi($title, 'vector', 'parser', 'new-source-direct');
+			same($direct['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'new-source-direct-hit')['html'],
+				'New source-bearing direct Reading hit');
+			$reading = $this->targetedFragmentFiles($title);
+			$originalSources = null;
+			$count = 0;
+			foreach ([$snapshot['files'], $reading] as $files) {
+				foreach ($files as $file => $facts) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual new V3 publication');
+					$sources = $entry['retention']['transclusions'];
+					check(is_array($sources) && $sources !== [], 'Real nonempty transclusion witness');
+					$originalSources ??= $sources;
+					same($originalSources, $sources, 'Same historical sources across actual file variants');
+					$count++;
+				}
+			}
+			same(4, $count, 'Three HTML and one direct Reading V3 publication');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'New V3 HTML replays unchanged');
+			same($reading, $this->targetedFragmentFiles($title), 'New V3 Reading replays unchanged');
+			$this->clearReading($title);
+			$this->assertReading($title, 'created', 'vector-file');
+			$derivedCount = 0;
+			foreach ($this->targetedFragmentFiles($title) as $file => $facts) {
+				if (!str_ends_with($file, '.cache')) { continue; }
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'Actual new V3 derived publication');
+				same($originalSources, $entry['retention']['transclusions'], 'Derived witness inherited from strict original HTML');
+				$derivedCount++;
+			}
+			same(1, $derivedCount, 'One derived fragment');
+			echo "WD_FILE_SOURCE_PUBLICATION=PASS\n";
+			if ($indirect) {
+				$this->parentRetentionNativeEvents($title, $actorId, $afterEvent);
+			}
+		} finally {
+			file_put_contents($path, $raw);
+		}
+	}
+
+	/** Real MediaWiki events, same files, with no synthetic deletion or edit. */
+	private function parentRetentionNativeEvents(string $title, int $actorId, callable $afterEvent): void {
+		$id = (int)\MediaWiki\Title\Title::newFromText($title)->getArticleID();
+		$event = function (string $name, ?int $target = null) use ($id, $actorId, $afterEvent): array {
+			$result = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . ($target ?? $id),
+				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
+			same($name, $result['event'], 'Actual native event result');
+			$repaired = false;
+			if (in_array($name, ['subject-delete', 'subject-move'], true)) {
+				// Check deletion/move before any repair or further rendering.
+				return $result;
+			}
+			if (in_array($name, ['template-edit', 'template-hide', 'template-restore', 'subject-hide', 'subject-restore', 'subject-undelete'], true)) {
+				$repair = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+					'--event=repair', '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
+				same('repair', $repair['event'], 'Independent verified native repair');
+				check(in_array($repair['status'], ['empty', 'reconciled-candidates'], true),
+					'Fresh worker completes verified repair');
+				$repaired = $repair['status'] === 'reconciled-candidates';
+			}
+			$afterEvent($repaired);
+			return $result;
+		};
+		$payloads = static fn(array $files): array => array_filter($files,
+			static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+		$snapshot = function () use ($title, $payloads): array {
+			$html = $this->parentRetentionSnapshot($title);
+			$html['files'] = $payloads($html['files']);
+			return ['html' => $html, 'reading' => $payloads($this->targetedFragmentFiles($title))];
+		};
+		$before = $snapshot();
+		$fragment = $this->readApi($title, 'minerva', 'fragment-cache', 'before-native-purge');
+		$purge = $event('purge');
+		same($purge['before']['revision'], $purge['after']['revision'], 'Real purge does not save wikicode');
+		check($purge['after']['touched'] > $purge['before']['touched'], 'Real native touch changed');
+		same($before, $snapshot(), 'Native purge retains all original payloads and HTTP/CLI hits');
+		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-purge')['html'],
+			'Native purge retains original derived Reading');
+		$nullSave = $event('null-save');
+		same($nullSave['before']['revision'], $nullSave['after']['revision'], 'Native null save does not revise page');
+		same($before, $snapshot(), 'Null save retains all original payloads');
+		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-null-save')['html'],
+			'Null save retains original Reading');
+		$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+		check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+			'Passive coverage includes retained native-purge files');
+		same($before, $snapshot(), 'Coverage never modifies retained payloads');
+		$save = $event('save');
+		check($save['before']['revision'] !== $save['after']['revision'], 'Actual saved wikicode revises subject');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Actual own save removes old payload');
+		}
+		$this->warm($title, ['WD graph readable summary after own save', 'WD updated public template bytes']);
+		$newHtml = $this->parentRetentionSnapshot($title, true);
+		check($payloads($newHtml['files']) !== $before['html']['files'], 'New revision rebuilds actual HTML');
+		$newFragment = $this->readApi($title, 'vector', 'parser', 'new-own-revision-direct');
+		check(str_contains($newFragment['html'], 'WD graph readable summary after own save'), 'New actual Reading revision');
+		$directBefore = $snapshot();
+		$event('purge');
+		same($directBefore, $snapshot(), 'New direct Reading and HTML survive another native purge');
+		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'new-direct-after-purge')['html'],
+			'Original new direct fragment retained');
+		// The separate fixture template is genuinely transcluded in the
+		// subject's saved summary. Test its original revision in served files.
+		$template = \MediaWiki\Title\Title::newFromText('Template:WD retained source witness');
+		$templateId = (int)$template->getArticleID();
+		check($templateId > 0 && $this->has($newFragment['html'], 'WD updated public template bytes'),
+			'Original native transclusion is visible in the cached fragment');
+		$sourceRevision = null;
+		foreach (array_keys($directBefore['html']['files'] + $directBefore['reading']) as $path) {
+			$entry = json_decode(gzdecode(file_get_contents($path)), true, 512, JSON_THROW_ON_ERROR);
+			$source = array_values(array_filter($entry['retention']['transclusions'],
+				static fn(array $source): bool => $source['pageid'] === $templateId));
+			same(1, count($source), 'Actual original native template recorded in every file');
+			$sourceRevision ??= $source[0]['revision'];
+			same($sourceRevision, $source[0]['revision'], 'Every actual file incorporates the same historical revision');
+		}
+		$edit = $event('template-edit', $templateId);
+		same($sourceRevision, $edit['before']['revision'], 'Real template edit replaces exactly the incorporated revision');
+		$event('purge');
+		same($directBefore, $snapshot(), 'Template edit and native dependent purge retain original payloads');
+		same($newFragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'edited-template')['html'],
+			'Retained Reading preserves original template text');
+		$this->parentRetentionFreshView($title, ['WD successor public template bytes'], ['WD updated public template bytes']);
+		$hidden = $event('template-hide', $templateId);
+		same($sourceRevision, $hidden['historical'], 'Real RevDel hides exactly the incorporated revision');
+		try {
+			$event('purge');
+			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
+				'historical-template-hidden', 3, false), 'Three HTML and Reading refuse hidden original template without fixture fill locks');
+		} finally {
+			$event('template-restore', $templateId);
+		}
+		$event('purge');
+		same($directBefore, $snapshot(), 'Public restoration readmits original payloads without rewriting');
+		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'restored-template')['html'],
+			'Public restoration readmits original Reading');
+		echo "WD_RETAINED_REFUSAL_WITHOUT_FILL_LOCK=PASS\n";
+		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
+		// Security events on the subject remain hard invalidations even when
+		// the latest revision is unchanged and indirect retention is enabled.
+		$originalPaths = array_keys($directBefore['html']['files'] + $directBefore['reading']);
+		$subjectHidden = $event('subject-hide');
+		try {
+			same($subjectHidden['before']['revision'], $subjectHidden['after']['revision'],
+				'Historical subject RevDel leaves the latest revision unchanged');
+			check($subjectHidden['historical'] > 0 && $subjectHidden['historical'] !== $subjectHidden['after']['revision'],
+				'Actual historical subject revision is hidden');
+			foreach ($originalPaths as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Native subject RevDel hard-invalidates each original V3 payload');
+			}
+		} finally {
+			$subjectRestored = $event('subject-restore');
+		}
+		same($subjectHidden['historical'], $subjectRestored['historical'], 'Restored exact historical subject revision');
+		same($subjectHidden['after']['revision'], $subjectRestored['after']['revision'], 'Restore leaves subject revision unchanged');
+		$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
+		$restoredHtml = $this->parentRetentionSnapshot($title, true);
+		$this->readApi($title, 'vector', 'parser', 'subject-revdel-rebuild');
+		$restoredSnapshot = $snapshot();
+		check($restoredSnapshot !== $directBefore && $payloads($restoredHtml['files']) !== $directBefore['html']['files'],
+			'Security invalidation rebuilds files rather than readmitting old subject payloads');
+		echo "WD_RETAINED_SUBJECT_REVDEL=PASS\n";
+
+		// Native deletion, restoration and movement are security boundaries
+		// even though a restored/moved page may keep its original revision ID.
+		// Compare effective retention generations, not just write fences:
+		// an ordinary indirect purge can advance the latter without eviction.
+		if (getenv('WD_TEST_NATIVE_SUBJECT_LIFECYCLE') === '1') {
+			$paths = array_keys($restoredSnapshot['html']['files'] + $restoredSnapshot['reading']);
+			same(4, count($paths), 'Exactly four original source-bearing subject payloads');
+			$generations = static function (array $paths): array {
+				$result = [];
+				foreach (array_unique(array_map('dirname', $paths)) as $dir) {
+					$current = file_get_contents($dir . '/generation');
+					check(is_string($current) && preg_match('/\A[a-f0-9]{32}\z/D', $current), 'Real current write fence');
+					$record = @file_get_contents($dir . '/retained-generation');
+					$result[$dir] = is_string($record) &&
+						preg_match('/\A([a-f0-9]{32}):([a-f0-9]{32})\z/D', $record, $parts) &&
+						$parts[1] === $current ? $parts[2] : $current;
+				}
+				ksort($result);
+				return $result;
+			};
+			$removed = static function (array $paths, string $operation): void {
+				foreach ($paths as $file) {
+					clearstatcache(true, $file);
+					check(!is_file($file), $operation . ' removes the original payload');
+				}
+			};
+			$hardChanged = static function (array $before, array $after, string $operation): void {
+				same(array_keys($before), array_keys($after), 'Same cache directories');
+				foreach ($before as $dir => $generation) {
+					check($generation !== $after[$dir], $operation . ' changes the effective retention generation');
+				}
+			};
+			$neutralKey = hash('sha256', 'WD_retained_neutral_content');
+			$unrelated = [];
+			foreach (glob($this->state . '/html/*/' . substr($neutralKey, 0, 2) . '/' . $neutralKey . '/*.reviewed.cache') as $file) {
+				$unrelated[$file] = [hash_file('sha256', $file), fileinode($file), filemtime($file)];
+			}
+			same(3, count($unrelated), 'Independent earlier real HTML files exist');
+			$beforeDelete = $generations($paths);
+			$deleted = $event('subject-delete');
+			same(0, $deleted['after']['revision'], 'Actual native subject deletion');
+			$removed($paths, 'Delete');
+			$afterDelete = $generations($paths);
+			$hardChanged($beforeDelete, $afterDelete, 'Delete');
+			$restored = $event('subject-undelete');
+			same($deleted['before']['revision'], $restored['after']['revision'], 'Actual restoration keeps latest revision');
+			$removed($paths, 'Restore');
+			$hardChanged($afterDelete, $generations($paths), 'Restore');
+			$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
+			$this->parentRetentionSnapshot($title, true);
+			$this->readApi($title, 'vector', 'parser', 'subject-undelete-rebuild');
+			$beforeMove = $snapshot();
+			$movePaths = array_keys($beforeMove['html']['files'] + $beforeMove['reading']);
+			same(4, count($movePaths), 'Four rebuilt source-bearing files after restoration');
+			$beforeMoveGenerations = $generations($movePaths);
+			$moved = $event('subject-move');
+			same($id, $moved['pageid'], 'Native move keeps stable page identity');
+			check($moved['move_null_revision'] === true && $moved['before']['revision'] !== $moved['after']['revision'],
+				'Native move creates a technical null revision without changing wikicode');
+			$removed($movePaths, 'Move');
+			$hardChanged($beforeMoveGenerations, $generations($movePaths), 'Move');
+			foreach ($unrelated as $file => $facts) {
+				clearstatcache(true, $file);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+					'Unrelated original payload remains physically unchanged');
+			}
+			echo "WD_RETAINED_SUBJECT_LIFECYCLE=PASS\n";
+		}
+		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
+			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
+			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
+			'subject_revdel_hard_invalidates' => true,
+			'original_hash_inode_mtime_preserved' => true, 'passive_coverage_admits' => true,
+			'production_authority' => false,
+		], JSON_THROW_ON_ERROR) . "\n";
 	}
 
 	/** Only disposable fixture files: restore the original inode after each refusal. */
@@ -1522,7 +2367,7 @@ final class WDGraphHttpLab {
 
 
 	/** Exercise actual file refusal without regenerating the fixture's old files. */
-	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label ): int {
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label, int $sealVersion = 1, bool $holdFill = true ): int {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
 		$before = [];
 		$locks = [];
@@ -1533,12 +2378,13 @@ final class WDGraphHttpLab {
 				$dir = $dirs[0];
 				foreach ( glob( $dir . '/*.cache' ) as $path ) {
 					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
-					check( ( $entry['retention']['version'] ?? null ) === 1, 'Real old sealed file remains physically present' );
+					check( ( $entry['retention']['version'] ?? null ) === $sealVersion, 'Real old sealed file remains physically present' );
 					$before[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
 				}
 				$lock = fopen( $dir . '/fill.lock', 'c' );
 				check( is_resource( $lock ) && flock( $lock, LOCK_EX | LOCK_NB ), 'Hold existing disposable fill lock' );
-				$locks[] = $lock;
+				if ( $holdFill ) { $locks[] = $lock; }
+				else { fclose( $lock ); }
 			}
 			same( 4, count( $before ), 'Three original HTML files and one original fragment' );
 			$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
@@ -1551,6 +2397,9 @@ final class WDGraphHttpLab {
 				if ( is_file( $probe ) ) { unlink( $probe ); }
 				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
 				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Real HTML refuses original file: ' . $label );
+				if ( !$holdFill ) {
+					same( 'BYPASS; reason=retained-file', $r['cache'], 'Refusal preserves original without a held fixture lock' );
+				}
 				same( false, json_decode( file_get_contents( $probe ), true, 512, JSON_THROW_ON_ERROR ),
 					'Actual local prewarm refuses original file: ' . $label );
 				$this->content( $r, [ 'WD graph readable summary' ], [ $denied ] );
@@ -2201,12 +3050,16 @@ PHP;
 		}
 	}
 
-	public function close(): void {
-		if ( is_resource( $this->process ) ) {
-			proc_terminate( $this->process );
-			proc_close( $this->process );
+	private function stopServer(): void {
+		if (is_resource($this->process)) {
+			proc_terminate($this->process);
+			proc_close($this->process);
 			$this->process = null;
 		}
+	}
+
+	public function close(): void {
+		$this->stopServer();
 		echo json_encode( [ 'reviewed_html_http' => $this->measurements ], JSON_THROW_ON_ERROR ) . "\n";
 		if ( $this->readingMeasurements !== [] ) {
 			echo 'WD_REVIEWED_READING_API ' . json_encode( [

@@ -33,12 +33,19 @@ $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true,
 // Results of embedded SMW queries are snapshots of the owning page.
 foreach ([
 	'SMW::SQLStore::AfterDataUpdateComplete',
-	'PageMoveComplete',
 	'HTMLFileCache::useFileCache',
 ] as $obsoleteHook) {
 	check(!isset($metadata['Hooks'][$obsoleteHook]),
 		'No dependent-page semantic invalidation or Vector cache veto: ' . $obsoleteHook);
 }
+// The new postcommit move hook may only invalidate the old/new subject
+// files. It must not restore the retired semantic dependency purge.
+same('MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageMoveComplete',
+	$metadata['Hooks']['PageMoveComplete'], 'Only direct file move invalidation is registered');
+same(false, $metadata['config']['WikidebatesNativeGraphIndirectFileRetention']['value'],
+	'Independent indirect retention approval disabled by default');
+same(false, $metadata['config']['WikidebatesNativeGraphFileReplayReview']['value'],
+	'Independent file replay approval disabled by default');
 same('MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse',
 	$metadata['Hooks']['ParserAfterParse'], 'Only native graph provenance owns the parse completion hook');
 same(false, $metadata['config']['WikidebatesNativeGraphCacheReuse']['value'],

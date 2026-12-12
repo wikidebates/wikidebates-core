@@ -24,6 +24,16 @@ class FragmentService {
 		return self::$collectGraphProof;
 	}
 
+	/** Candidate lookup does not render, initialize storage or authorize a hit. */
+	private static function existingReplayCandidate(?FragmentStore $store, string $page, string $variant,
+		?array $entry, bool $reviewed): ?array {
+		if ($entry !== null || !$reviewed || $store === null) { return $entry; }
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		return $config->get(GraphFileRetention::CONFIG) === true &&
+			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+	}
+
 	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity,
 		string $variant): bool {
 		if (!$entry) { return false; }
@@ -194,7 +204,9 @@ class FragmentService {
 			$config->get('Server'), $request->getProtocol(), strtolower($host), $request->getHeader('X-Subdomain') ?: '']);
 		if ($eligible && $cookieReplay) {
 			try {
-				$entry = self::openStore(false)?->readExisting($title->getPrefixedDBkey(), $variant, $identity);
+				$existingStore = self::openStore(false);
+				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant,
+					$existingStore?->readExisting($title->getPrefixedDBkey(), $variant, $identity), true);
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
 					return self::cachedResult($entry);
 				}
@@ -211,24 +223,33 @@ class FragmentService {
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
 					$prepared['pageid'] !== (int)$identity['pageid'] ||
 					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
-				if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity, $variant)) {
+				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+			if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
-					return self::cachedResult($snapshot['entry']);
+					return self::cachedResult($entry);
 				}
-				$fill = $store->startFill($title->getPrefixedDBkey());
+				$preserve = $reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant);
+				$fill = !$preserve ? $store->startFill($title->getPrefixedDBkey()) : false;
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
-					if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity, $variant)) {
+					$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+				if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
-						return self::cachedResult($snapshot['entry']);
+						return self::cachedResult($entry);
 					}
-				} elseif (ReadingHooks::$warming) {
+					if ($reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant)) {
+						fclose($fill);
+						$fill = false;
+						$preserve = true;
+					}
+				} elseif (!$preserve && ReadingHooks::$warming) {
 					if ($preparation !== null) { $preparation = ['status' => 'busy', 'source' => null]; }
 					return ['source' => 'busy'];
 				}
+				if ($preserve && !$allowParserFallback) { return $defer(); }
 			} catch (\Throwable $e) {
 				if (is_resource($fill)) { fclose($fill); }
 				$fill = false;
@@ -256,6 +277,10 @@ class FragmentService {
 			if (!$result && !$allowParserFallback) { return $defer(); }
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed);
+			// Only the actual ParserOutput or strictly admitted original HTML
+			// may supply the historical witness. Never expose it via the API.
+			$transclusions = $result['_file_transclusions'] ?? null;
+			unset($result['_file_transclusions']);
 			if (isset($result['html']) && is_string($result['html'])) {
 				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
 			}
@@ -279,7 +304,7 @@ class FragmentService {
 						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 						['_static_tooltips' => 1], $result['_expires'],
 						$reviewed ? static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant) : null);
+							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant, $transclusions) : null);
 				} catch (\Throwable $e) { self::log($e); }
 			}
 			if ($preparation !== null) {
@@ -303,18 +328,23 @@ class FragmentService {
 		$expires = 0;
 		$outputPage = null;
 		$graphProof = null;
+		$graphTransclusions = null;
 		$graphSeen = false;
 		$graphAmbiguous = false;
 		$expectedRevision = Title::newFromText($page)->getLatestRevID();
 		$scope = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserOutputPostCacheTransform',
 			static function ($output, &$text, &$options) use (&$expires, $expectedRevision,
-				$collectGraphProof, &$graphProof, &$graphSeen, &$graphAmbiguous) {
+				$collectGraphProof, &$graphProof, &$graphTransclusions, &$graphSeen, &$graphAmbiguous) {
 				if ($output->getCacheRevisionId() !== $expectedRevision) { return; }
 				$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
 				if (!$output->isCacheable()) { $expires = 0; }
 				if ($collectGraphProof) {
 					$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
 					$graphAmbiguous = $graphAmbiguous || ($graphSeen && $stamp !== $graphProof);
+					if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+						$sources = FileTransclusionWitness::capture($output);
+						$graphTransclusions = !$graphSeen || $graphTransclusions === $sources ? $sources : null;
+					}
 					$graphProof = $stamp;
 					$graphSeen = true;
 				}
@@ -360,6 +390,7 @@ class FragmentService {
 			'revid' => (int)($data['revid'] ?? 0), 'source' => 'parser', '_expires' => $expires];
 		if ($collectGraphProof && $graphSeen && !$graphAmbiguous) {
 			$result['_graph_cache'] = $graphProof;
+			$result['_file_transclusions'] = $graphTransclusions;
 		}
 		return $result;
 	}
@@ -379,11 +410,16 @@ class FragmentService {
 			'_touched' => $touched, '_generation' => $generation]);
 	}
 
-	public static function invalidate($title): void {
-		// Keep invalidating existing files even while reads are disabled. Otherwise
-		// an explicit purge could be forgotten when the cache is enabled again.
-		try { self::openStore(false)?->invalidate($title->getPrefixedDBkey()); }
-		catch (\Throwable $e) { self::log($e); }
+	public static function invalidate($title, bool $indirect = false): void {
+		// Keep invalidating existing files even while reads are disabled.
+		try {
+			$store = self::openStore(false);
+			if ($indirect) {
+				$store?->invalidateIndirect($title->getPrefixedDBkey());
+			} else {
+				$store?->invalidate($title->getPrefixedDBkey());
+			}
+		} catch (\Throwable $e) { self::log($e); }
 	}
 
 	public static function log(\Throwable $e): void {
