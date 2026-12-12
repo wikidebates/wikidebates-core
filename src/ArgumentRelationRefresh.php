@@ -39,7 +39,11 @@ final class ArgumentRelationRefresh {
 		if ( !GraphRenderCache::enabled() ||
 			$services->getMainConfig()->get( Reading\GraphFileRetention::CONFIG ) !== true ||
 			$services->getMainConfig()->get( Reading\GraphHtmlCache::CONFIG ) !== true ) {
-			self::invalidate( $title );
+			// The committed parent edit already dirtied the native graph.
+			// A delayed doPurge on the unchanged child can close a newly
+			// certified fence. Keep strict cache invalidation when file
+			// retention is off, but do not manufacture another mutation.
+			self::invalidate( $title, NativeSemanticApi::available() || !GraphReadReview::enabled() );
 			return;
 		}
 		$services->getParserCache()->deleteOptionsKey(

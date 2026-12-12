@@ -786,6 +786,40 @@ try {
 		'Unedited child saved-page API reflects repaired graph' );
 	$commit();
 
+	// Creation and existing-child attachment share this deferred refresh.
+	// Run it after the graph has already been certified, with a different
+	// timestamp: a redundant touch must not reopen the clean journal.
+	$linkChild = Title::newFromText( $b );
+	$linkParent = Title::newFromText( $a );
+	$linkRow = $db->newSelectQueryBuilder()->select( [ 'page_id', 'page_latest', 'page_touched' ] )
+		->from( 'page' )->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $linkChild->getDBkey() ] )
+		->caller( __METHOD__ )->fetchRow();
+	check( $linkRow !== false, 'Linked child exists on primary' );
+	$linkEpoch = Journal::epoch( $db );
+	$commit();
+	MWTimestamp::setFakeTime( wfTimestamp( TS_MW, max( time(), (int)wfTimestamp( TS_UNIX, $linkRow->page_touched ) ) + 5 ) );
+	try {
+		AutoParentLink::refreshLinkedArgument( $linkParent, $linkChild,
+			(int)$linkRow->page_latest, 'Justification', $config, true );
+		fsFlush();
+	} finally {
+		MWTimestamp::setFakeTime( false );
+	}
+	$linkAfter = $db->newSelectQueryBuilder()->select( [ 'page_latest', 'page_touched' ] )
+		->from( 'page' )->where( [ 'page_id' => (int)$linkRow->page_id ] )
+		->caller( __METHOD__ )->fetchRow();
+	check( $linkAfter !== false, 'Linked child still exists' );
+	same( (int)$linkRow->page_latest, (int)$linkAfter->page_latest, 'Refresh never revises the existing child' );
+	same( $linkRow->page_touched, $linkAfter->page_touched, 'Late link refresh never touches the child' );
+	same( [], Journal::pending( $db ), 'Late link refresh never dirties the repaired graph' );
+	same( $linkEpoch, Journal::epoch( $db ), 'Late link refresh preserves the certified generation' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Late link refresh preserves reader authority' );
+	$commit();
+	$linkApi = $apiHtml( [ 'page' => $b ] );
+	check( !str_contains( $linkApi, 'wk-graph-navigation-unavailable' ) && $hasTitle( $linkApi, $alpha ),
+		'Late link refresh preserves current inherited navigation' );
+	$commit();
+
 	// Real argument move: parent and descendant are connected through the
 	// old redirect until the editorial follow-up rewrites the literal link.
 	$renamed = 'WD native recent renamed parent';
