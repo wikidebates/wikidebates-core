@@ -4,6 +4,9 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\ContentHandler;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
@@ -42,6 +45,27 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
 			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child')) {
 			throw new RuntimeException('Not the exact disposable subject or source');
+		}
+		if ($event === 'repair') {
+			// A real maintenance worker starts a fresh service container.
+			// Do not reuse the long-running fixture parent's template/blob
+			// caches after an independently committed template edit.
+			$db = GraphStore::database();
+			$factory = $services->getDBLoadBalancerFactory();
+			$pending = GraphChangeJournal::pending($db);
+			$factory->commitPrimaryChanges(__METHOD__);
+			$result = $pending === [] ? ['status' => 'empty'] :
+				GraphRepairBatch::runCampaign(100, 10, false, 50, null, true, true, true);
+			if (!in_array($result['status'], ['empty', 'reconciled-candidates'], true) ||
+				GraphChangeJournal::pending($db) !== []) {
+				// Keep the exact failure reason visible; never publish an
+				// artificial checkpoint over an unsuccessful repair.
+				throw new RuntimeException('Fresh native repair failed: ' . json_encode($result, JSON_THROW_ON_ERROR));
+			}
+			$factory->commitPrimaryChanges(__METHOD__);
+			$this->output(json_encode(['event' => 'repair', 'status' => $result['status']],
+				JSON_THROW_ON_ERROR) . "\n");
+			return true;
 		}
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];

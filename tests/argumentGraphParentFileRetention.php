@@ -319,9 +319,15 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 $commit();
 if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
 	$httpLab->parentRetentionSourcePublication($b, (int)$human->getId(),
-		static function () use ($db, $commit, $repair): void {
+		static function (bool $repaired = false) use ($db, $commit, $repair, $publish): void {
 			$commit();
-			if (Journal::pending($db) !== []) { $repair(); }
+			if ($repaired) {
+				same([], Journal::pending($db), 'Independent worker drained the actual journal');
+				$commit();
+				$publish();
+			} elseif (Journal::pending($db) !== []) {
+				$repair();
+			}
 			$commit();
 			Title::clearCaches();
 		});

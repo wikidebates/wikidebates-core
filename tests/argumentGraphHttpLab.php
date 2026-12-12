@@ -1693,7 +1693,16 @@ final class WDGraphHttpLab {
 			$result = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . ($target ?? $id),
 				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 			same($name, $result['event'], 'Actual native event result');
-			$afterEvent();
+			$repaired = false;
+			if (in_array($name, ['template-edit', 'template-hide', 'template-restore'], true)) {
+				$repair = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+					'--event=repair', '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
+				same('repair', $repair['event'], 'Independent verified native repair');
+				check(in_array($repair['status'], ['empty', 'reconciled-candidates'], true),
+					'Fresh worker completes verified repair');
+				$repaired = $repair['status'] === 'reconciled-candidates';
+			}
+			$afterEvent($repaired);
 			return $result;
 		};
 		$payloads = static fn(array $files): array => array_filter($files,
