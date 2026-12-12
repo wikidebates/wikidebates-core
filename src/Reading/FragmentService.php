@@ -26,11 +26,12 @@ class FragmentService {
 
 	/** Candidate lookup does not render, initialize storage or authorize a hit. */
 	private static function existingReplayCandidate(?FragmentStore $store, string $page, string $variant,
-		?array $entry, bool $reviewed): ?array {
+		array $identity, ?array $entry, bool $reviewed): ?array {
 		if ($entry !== null || !$reviewed || $store === null) { return $entry; }
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return $config->get(GraphFileRetention::CONFIG) === true &&
-			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
+			FileReplayPolicy::epoch(FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG),
+				$page, $identity)) !== null
 			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
@@ -205,7 +206,7 @@ class FragmentService {
 		if ($eligible && $cookieReplay) {
 			try {
 				$existingStore = self::openStore(false);
-				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant,
+				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant, $identity,
 					$existingStore?->readExisting($title->getPrefixedDBkey(), $variant, $identity), true);
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
 					return self::cachedResult($entry);
@@ -223,7 +224,7 @@ class FragmentService {
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
 					$prepared['pageid'] !== (int)$identity['pageid'] ||
 					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
-				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $identity, $snapshot['entry'], $reviewed);
 			if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 					return self::cachedResult($entry);
@@ -234,7 +235,7 @@ class FragmentService {
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
-					$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+					$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $identity, $snapshot['entry'], $reviewed);
 				if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
@@ -276,7 +277,8 @@ class FragmentService {
 			// Real API reads keep the direct parser fallback (default true).
 			if (!$result && !$allowParserFallback) { return $defer(); }
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
-				true, $eligible && $reviewed);
+				true, $eligible && $reviewed, FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
+					$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity)) !== null);
 			// Only the actual ParserOutput or strictly admitted original HTML
 			// may supply the historical witness. Never expose it via the API.
 			$transclusions = $result['_file_transclusions'] ?? null;
@@ -320,7 +322,7 @@ class FragmentService {
 
 	/** Cold fallback: preserve ApiParse transforms without consulting SMW's ParserCache validator. */
 	private static function render(IContextSource $context, string $page, string $skin, bool $forceFresh = true,
-		bool $collectGraphProof = false): array {
+		bool $collectGraphProof = false, bool $collectSources = false): array {
 		$derived = new DerivativeContext($context);
 		$derived->setRequest(new DerivativeRequest($context->getRequest(), ['action' => 'parse', 'page' => $page,
 			'prop' => 'text|revid', 'usearticle' => 1, 'redirects' => 1, 'useskin' => $skin,
@@ -334,14 +336,14 @@ class FragmentService {
 		$expectedRevision = Title::newFromText($page)->getLatestRevID();
 		$scope = MediaWikiServices::getInstance()->getHookContainer()->scopedRegister('ParserOutputPostCacheTransform',
 			static function ($output, &$text, &$options) use (&$expires, $expectedRevision,
-				$collectGraphProof, &$graphProof, &$graphTransclusions, &$graphSeen, &$graphAmbiguous) {
+				$collectGraphProof, $collectSources, &$graphProof, &$graphTransclusions, &$graphSeen, &$graphAmbiguous) {
 				if ($output->getCacheRevisionId() !== $expectedRevision) { return; }
 				$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
 				if (!$output->isCacheable()) { $expires = 0; }
 				if ($collectGraphProof) {
 					$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
 					$graphAmbiguous = $graphAmbiguous || ($graphSeen && $stamp !== $graphProof);
-					if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+					if ($collectSources) {
 						$sources = FileTransclusionWitness::capture($output);
 						$graphTransclusions = !$graphSeen || $graphTransclusions === $sources ? $sources : null;
 					}
