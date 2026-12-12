@@ -484,6 +484,8 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 } );
 $commit();
 if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
+	$httpLab->parentRetentionScopedPublication($b, $neutralFileName);
+	$commit();
 	$httpLab->parentRetentionSourcePublication($b, (int)$human->getId(),
 		static function (bool $repaired = false) use ($db, $commit, $repair, $publish): void {
 			$commit();

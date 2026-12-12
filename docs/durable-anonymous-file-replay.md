@@ -76,3 +76,38 @@ The exact Store/Hooks companion and Core must be deployed together at the final 
 Before enabling cross-release replay, separately review the actual FR/EN effective settings, installed components and security/visibility policy; record the exact original V1 source tuples from trusted prior deployment observations if any are approved. Do not infer approval from a payload or apply a blanket migration. Record the current live graph review and profile approvals. New replay configuration stays false by default; indirect retention and profile V2 also require separate affirmative reviews. Start with a bounded exact-profile sample, preserving all prior safety refusals. Do not enable indirect retention without a complete source audit including non-native sources (e.g. skin, messages, media, extension data); an absent witness cannot authorize a durable file. Never publish a new seal from an old retained output. Do not advance the file security epoch merely because a normal release or render CacheEpoch changes. If an actual security revocation is required, withdraw the relevant predecessor approvals and rotate the independent epoch.
 
 Keep production measurements separate from laboratory evidence: take a passive coverage observation before the final transition and after recertification on the same sampling scheme; compare the exact original files' identities and live admission, including refused cases. Rebuild only missing or invalid eligible entries and use progressive measured concurrency under the existing governor and shared deployment lock. No mass cache purge or automatic reconstruction authorization follows from a successful test.
+
+
+## Bounded first production pilot (candidate)
+
+The installed two-field review is wiki-wide. Do not confuse a bounded
+maintenance run with a bounded authorization: spontaneous anonymous requests
+can publish and read files too. This candidate also accepts a third field,
+`scope`, a list of 1–256 distinct exact subject SHA-256 digests computed
+by FileReplayPolicy::scopeDigest from prefixed DB key, page ID, revision ID
+and page_touched. Scope is bound to the exact reviewed subject, not a title
+pattern or category. Scoped reviews require an empty legacy_sources map and
+only admit authenticated V3 for a scoped subject. Nonmembers retain the
+existing false/V1 policy; malformed descriptors fail closed. Scope withdrawal
+refuses the corresponding V3 even at the exact original runtime. An edit or
+touch leaves the pilot until separately reviewed. The existing two-field
+global policy remains unchanged. Scope does not authorize indirect generation
+retention or V2 shared profiles, since the wiki-wide epoch gate still rejects
+scoped descriptors. ParserCache remains unchanged. All normal live source,
+subject, expiry, generation, variant and graph checks remain mandatory.
+
+The original ParserOutput also refuses the V3 witness when it includes
+ext.categoryTree or ext.categoryTree.styles. The exact installed CategoryTree
+REL1_43 hook adds both on actual parser tag/function invocation. Production
+configuration has no sidebar or page-category hijack, but this tag/function
+can still incorporate SQL results outside the historical revision witness.
+The veto does not disable ordinary strict file caching and is not an exhaustive
+review of other extension or skin data.
+
+No production approval follows from this candidate. First prove actual scoped
+publication/read for included and excluded subjects, refusal after withdrawal,
+direct/derived Reading, HTTP/CLI and the passive diagnostic; then review the
+actual selected pages and all incorporated sources before issuing a bounded
+descriptor. Do not change the already installed private loader, approve V1
+migration, enable indirect retention or broaden shared profiles as part of
+this pilot.
