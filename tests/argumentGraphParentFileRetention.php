@@ -231,7 +231,19 @@ fsFlush();
 $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
-$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName );
+$createdFileName = 'WD retained creation portal';
+$rankingFileName = 'WD retained ranking portal';
+$portalText = "== Summary ==\nWD graph readable summary (portal fixture).\n";
+fsSave($createdFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n== Parent debates ==\nPortal.");
+fsSave($rankingFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n" .
+	'{{#recentdebates:modified|publish=no}}' . "\n" . '{{#recentdebates:active|publish=no}}' .
+	"\n== Parent debates ==\nPortal.");
+fsFlush();
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName,
+	$createdFileName, $rankingFileName, $a );
 $commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();

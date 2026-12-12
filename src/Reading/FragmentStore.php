@@ -141,9 +141,8 @@ class FragmentStore {
 		$direct = $metadata['_graph_cache'] ?? null;
 		$derived = $metadata['_graph_html'] ?? null;
 		$stamp = $derived === null ? $direct : ($direct === null ? ($derived['stamp'] ?? null) : null);
-		// The disk filter cannot authorize a neutral proof. Only a source-
-		// bearing V3 envelope can be a candidate for the separate Core
-		// neutral predicate; older and graph-dependent V2 remain strict.
+		// Only the Core reader can authenticate and admit an original
+		// V3 source-bearing neutral or recent proof.
 		$neutral = is_array($stamp) && ($stamp['version'] ?? null) === 2 &&
 			($seal['version'] ?? null) === 3 && count($stamp) === 10 &&
 			array_key_exists('epoch', $stamp) && $stamp['epoch'] === null &&
@@ -151,7 +150,14 @@ class FragmentStore {
 			array_key_exists('recent_sample', $stamp) && $stamp['recent_sample'] === null &&
 			($stamp['nodes'] ?? null) === [] &&
 			($stamp['reason'] ?? null) === ($derived === null ? 'wikidebates-current-api-parse' : 'page-view');
-		if (!is_array($stamp) || (($stamp['version'] ?? null) !== 3 && !$neutral) ||
+		$recent = is_array($stamp) && ($stamp['version'] ?? null) === 2 &&
+			($seal['version'] ?? null) === 3 && count($stamp) === 10 &&
+			is_int($stamp['epoch'] ?? null) && $stamp['epoch'] > 0 &&
+			is_int($stamp['valid_until'] ?? null) && $stamp['valid_until'] > 0 &&
+			is_string($stamp['recent_sample'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $stamp['recent_sample']) &&
+			is_array($stamp['nodes'] ?? null) && array_is_list($stamp['nodes']) &&
+			($stamp['reason'] ?? null) === ($derived === null ? 'wikidebates-current-api-parse' : 'page-view');
+		if (!is_array($stamp) || (($stamp['version'] ?? null) !== 3 && !$neutral && !$recent) ||
 			!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
 			!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created'])) {
 			return null;

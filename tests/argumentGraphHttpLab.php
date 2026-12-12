@@ -1509,7 +1509,7 @@ final class WDGraphHttpLab {
 
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
 	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle,
-		string $neutralDerivedTitle ): void {
+		string $neutralDerivedTitle, string $createdTitle, string $rankingTitle, string $rankingSource ): void {
 		$before = $this->parentRetentionSnapshot( $title );
 		$reading = $this->targetedFragmentFiles( $title );
 		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
@@ -1615,6 +1615,37 @@ final class WDGraphHttpLab {
 					same(null, $stamp['recent_sample'], 'No recent sample in Reading');
 					$neutralReading[$name] = $files;
 				}
+				// Real complete portal pages, including a mixed creation and
+				// recent ranking output. Publish under the original review.
+				$portalBefore = $portalReading = $portalBodies = [];
+				foreach ([$createdTitle, $rankingTitle] as $name) {
+					$this->warm($name, ['WD graph readable summary']);
+					$portalBefore[$name] = $this->parentRetentionSnapshot($name, true);
+					$fragmentResult = $name === $rankingTitle
+						? $this->readApi($name, 'vector', 'parser', 'ranking-direct-cold')
+						: $this->assertReading($name, 'created', 'vector-file');
+					$portalBodies[$name] = $fragmentResult['html'];
+					$portalReading[$name] = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(1, count($portalReading[$name]), 'One original portal Reading file');
+					foreach ([$portalBefore[$name]['files'], $portalReading[$name]] as $files) {
+						foreach (array_keys($files) as $file) {
+							if (!str_ends_with($file, '.cache')) { continue; }
+							$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+							same(3, $entry['retention']['version'], 'Portal has original source-bearing seal');
+							check($entry['retention']['transclusions'] !== [], 'Portal has actual dynamic sources');
+							$stamp = $entry['reviewed_proof']['stamp'] ?? $entry['metadata']['_graph_cache'] ??
+								$entry['metadata']['_graph_html']['stamp'];
+							same(2, $stamp['version'], 'Original portal proof is V2');
+							if ($name === $rankingTitle) {
+								check(is_string($stamp['recent_sample']) && $stamp['epoch'] > 0,
+									'Original mixed portal has a real recent sample and epoch');
+							} else {
+								same(null, $stamp['epoch'], 'Creation-only portal is graph-neutral');
+							}
+						}
+					}
+				}
 			}
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'first', 'second');
@@ -1642,6 +1673,40 @@ final class WDGraphHttpLab {
 					same($neutralReading[$name], $files, 'Original neutral Reading file facts unchanged');
 					$this->assertReading($name, 'already-valid', 'fragment-cache');
 				}
+				$assertPortals = function () use ($portalBefore, $portalBodies, $portalReading): void {
+					foreach ($portalBefore as $name => $snapshot) {
+						same($snapshot, $this->parentRetentionSnapshot($name), 'Original portal HTML survives actual checkout');
+						same($portalBodies[$name], $this->readApi($name, 'minerva', 'fragment-cache', 'portal-after-release')['html'],
+							'Original portal Reading survives actual checkout');
+						$files = array_filter($this->targetedFragmentFiles($name),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+						same($portalReading[$name], $files, 'Original portal fragment unchanged');
+						$this->assertReading($name, 'already-valid', 'fragment-cache');
+					}
+				};
+				$assertPortals();
+				// Real permission refusal on an original ranking source.
+				// Do not hold a fixture fill lock: the original must survive.
+				$this->parentRetentionDeniedTitle($rankingSource);
+				try {
+					$this->assertLocal($rankingTitle, false);
+					$this->assertBypass($rankingTitle);
+					$this->readApi($rankingTitle, 'vector', 'parser', 'ranking-source-denied');
+				} finally { $this->parentRetentionDeniedTitle(null); }
+				$assertPortals();
+				// A live clean certificate remains mandatory for rankings.
+				$db->update(\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::TABLE,
+					['wagc_valid_until' => time() - 1],
+					['wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0], __METHOD__);
+				$factory->commitPrimaryChanges(__METHOD__);
+				try {
+					$this->assertLocal($rankingTitle, false);
+					$this->assertBypass($rankingTitle);
+					$this->readApi($rankingTitle, 'vector', 'parser', 'ranking-fence-expired');
+					$this->assertLocal($createdTitle, true);
+				} finally { $publish($secondContract); }
+				$assertPortals();
+				echo "WD_DYNAMIC_PORTAL_FILE_REPLAY=PASS\n";
 			}
 			$revoked = $cfg;
 			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );

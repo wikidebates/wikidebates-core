@@ -3,6 +3,7 @@
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Parser\ParserOutputLinkTypes;
 use MediaWiki\Title\Title;
@@ -58,7 +59,11 @@ final class FileTransclusionWitness {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);
-			if ($dynamic !== null && !self::valid($dynamic)) { return null; }
+			$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+			// Old ranking ParserOutputs did not record their historical
+			// human revisions. Even an empty old sample is not upgraded.
+			if (($dynamic === null && ($stamp['recent_sample'] ?? null) !== null) ||
+				($dynamic !== null && !self::valid($dynamic))) { return null; }
 			$sources = [];
 			foreach ($output->getLinkList(ParserOutputLinkTypes::TEMPLATE) as $item) {
 				$link = $item['link'];

@@ -71,7 +71,9 @@ final class GraphFileRetention {
 			$neutralReason = $stamp['reason'] ?? null;
 			$neutral = $sources !== null && self::neutralStamp( $stamp, $neutralReason ) &&
 				( $kind === 'reading' || ( $kind === 'html' && $neutralReason === 'page-view' ) );
-			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION && !$neutral ) {
+			$recent = $sources !== null && self::recentStamp( $stamp, $neutralReason, $sources ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $neutralReason === 'page-view' ) );
+			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION && !$neutral && !$recent ) {
 				return null;
 			}
 			if ( $sources !== null && !FileTransclusionWitness::stillPublic( $sources ) ) {
@@ -149,8 +151,12 @@ final class GraphFileRetention {
 			$neutral = ( $entry['retention']['version'] ?? null ) === 3 &&
 				self::neutralStamp( $stamp, $reason ) &&
 				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
+			$recent = ( $entry['retention']['version'] ?? null ) === 3 &&
+				self::recentStamp( $stamp, $reason, $entry['retention']['transclusions'] ?? null ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
 			$admitted = !$direct ? GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) :
-				( $neutral ? self::admitsNeutralStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) :
+				( $neutral || $recent ? self::admitsSourceSubject( $stamp, $title, $id, $revision, $touched,
+					$reason, $publicationContract, $recent ? $stamp['epoch'] : null ) :
 					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
@@ -198,15 +204,47 @@ final class GraphFileRetention {
 			( $stamp['reason'] ?? null ) === $reason;
 	}
 
-	/** Only called after authenticating the new V3 source-bearing file seal. */
-	private static function admitsNeutralStamp( array $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract ): bool {
+	/** A recent proof is eligible only with its original complete signed sources.
+	 * Do not turn arbitrary graph-dependent V2 or an incomplete mixed proof
+	 * into a durable file. Every graph node must be present in the manifest.
+	 */
+	private static function recentStamp( mixed $stamp, mixed $reason, mixed $sources ): bool {
+		if ( !is_array( $stamp ) || count( $stamp ) !== 10 ||
+			( $stamp['version'] ?? null ) !== GraphRenderCache::PROOF_VERSION ||
+			!in_array( $reason, [ 'page-view', GraphRenderCache::API_REASON ], true ) ||
+			( $stamp['reason'] ?? null ) !== $reason ||
+			!is_int( $stamp['epoch'] ?? null ) || $stamp['epoch'] < 1 ||
+			!is_int( $stamp['valid_until'] ?? null ) || $stamp['valid_until'] < 1 ||
+			!is_string( $stamp['recent_sample'] ?? null ) ||
+			!preg_match( '/\A[a-f0-9]{64}\z/D', $stamp['recent_sample'] ) ||
+			!FileTransclusionWitness::valid( $sources ) ) {
+			return false;
+		}
+		$nodes = ($stamp['nodes'] ?? null) === [] ? [] : self::nodes( $stamp['nodes'] ?? null );
+		if ( $nodes === null ) { return false; }
+		$original = array_column( $sources, null, 'revision' );
+		foreach ( $nodes as $node ) {
+			$source = $original[$node['revision']] ?? null;
+			if ( $source === null || $source['pageid'] !== $node['id'] ||
+				$source['namespace'] !== NS_MAIN || $source['title'] !== $node['title'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Only called after authenticating the V3 seal and checking its live sources.
+	 * Neutral outputs do not need a graph fence. Recent outputs need a
+	 * current clean certified fence, but not a recomputation of the ranking.
+	 */
+	private static function admitsSourceSubject( array $stamp, Title $title, int $id, int $revision,
+		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch ): bool {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
 		if ( !GraphRenderCache::enabled() || $contract === null ||
 			( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ||
-			!self::neutralStamp( $stamp, $reason ) ||
+			( $minimumEpoch === null && !self::neutralStamp( $stamp, $reason ) ) ||
 			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
 			!preg_match( '/\A[0-9]{14}\z/D', $touched ) ||
 			( $stamp['namespace'] ?? null ) !== $title->getNamespace() ||
@@ -220,18 +258,31 @@ final class GraphFileRetention {
 			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
 			return false;
 		}
-		// No graph fence or adjacency check: the original reviewed render
-		// incorporated no graph data. Native transclusions are checked above.
+		// Check only the current subject and, for recent files, the live
+		// fence. The authenticated historical manifest was checked above.
 		$conditions = [
 			'p.page_id' => $id, 'p.page_namespace' => $title->getNamespace(),
 			'p.page_title' => $title->getDBkey(), 'p.page_latest' => $revision,
 			'p.page_touched' => $touched, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
 		];
-		$matches = static fn (): bool => (int)$db->newSelectQueryBuilder()->select( 'p.page_id' )
-			->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-			->where( $conditions )->caller( __METHOD__ )->fetchField() === $id;
-		return $matches() && $services->getPermissionManager()->userCan(
-			'read', $services->getUserFactory()->newAnonymous(), $title ) && $matches() &&
+		$matches = static function () use ( $db, $conditions, $id, $contract, $minimumEpoch ): ?int {
+			$query = $db->newSelectQueryBuilder()->select( 'p.page_id' )
+				->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
+				->where( $conditions );
+			if ( $minimumEpoch !== null ) {
+				$query->join( GraphChangeJournal::TABLE, 'c', "c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" )
+					->select( [ 'p.page_id', 'c.wagc_generation', 'c.wagc_valid_until' ] )
+					->andWhere( GraphChangeJournal::fencePredicate( $db, $contract, time() ) );
+			}
+			$row = $query->caller( __METHOD__ )->fetchRow();
+			if ( !$row || (int)$row->page_id !== $id ) { return null; }
+			if ( $minimumEpoch === null ) { return 0; }
+			$epoch = (int)$row->wagc_generation;
+			return $epoch >= $minimumEpoch && (int)$row->wagc_valid_until > time() ? $epoch : null;
+		};
+		$before = $matches();
+		return $before !== null && $services->getPermissionManager()->userCan(
+			'read', $services->getUserFactory()->newAnonymous(), $title ) && $matches() === $before &&
 			GraphReadReview::configuredContract( $language ) === $contract &&
 			!$db->trxLevel() && !$db->getFlag( IDatabase::DBO_TRX );
 	}
