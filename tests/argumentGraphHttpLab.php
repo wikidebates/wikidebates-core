@@ -1676,8 +1676,12 @@ final class WDGraphHttpLab {
 						$sharedPage, $sharedIdentity['pageId'], $sharedIdentity['revisionId'])],
 					'cohorts' => [
 						'desktop' => [[VectorCacheEligibility::REVIEWED_DESKTOP_UA, $this->language]],
-						'handset' => array_map(fn(string $device): array => [
-							\MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device), $this->language], ['android', 'iphone']),
+						// Use the canonical UA fixtures already exercised by parentRetentionSnapshot.
+						// The parent coordinator does not load MinervaFileCache's CLI classes.
+						'handset' => [
+							['Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36', $this->language],
+							['Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1', $this->language],
+						],
 					],
 				];
 				$writeProfile($profile);
