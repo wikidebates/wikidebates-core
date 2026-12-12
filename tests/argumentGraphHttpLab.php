@@ -2018,7 +2018,7 @@ PHP;
 		string $child, ?string $selection, array $config, callable $repair, array $ancestors,
 		array $descendantParents = [], string $postSkin = 'vector-2022', string $observerMode = 'active' ): void {
 		$entry = '/index.php?' . http_build_query( [
-			'title' => \MediaWiki\SpecialPage\SpecialPage::getTitleFor( 'AddArgument' )->getPrefixedText(),
+			'title' => $this->language === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
 			'parent' => $parentId, 'relation' => $role,
 			'q' => $child, 'useskin' => $postSkin,
 		] );
