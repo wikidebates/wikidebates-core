@@ -10,7 +10,7 @@ use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
- * Original native transclusion revisions, independent of page_touched.
+ * Original native transclusion and explicitly witnessed dynamic revisions, independent of page_touched.
  *
  * This is ONE additional source witness, not a complete authorization
  * for retaining HTML across dependency invalidations. Media dependencies
@@ -20,6 +20,36 @@ use Wikimedia\Rdbms\ILoadBalancer;
  */
 final class FileTransclusionWitness {
 	private const MAX_SOURCES = 2000;
+	private const DYNAMIC_DATA = 'wikidebates-file-dynamic-source-witness-v1';
+
+	/**
+	 * Collect only identities from the rows actually used by a reviewed
+	 * parser function. Null permanently marks this output as unsupported
+	 * for source-bearing publication. Never recover a missing witness by
+	 * querying a later version of the source.
+	 */
+	public static function recordDynamic(ParserOutput $output, ?array $sources): void {
+		$previous = $output->getExtensionData(self::DYNAMIC_DATA);
+		$merged = $sources !== null && ($previous === null || self::valid($previous))
+			? self::merge($previous ?? [], $sources) : null;
+		$output->setExtensionData(self::DYNAMIC_DATA, $merged ?? false);
+	}
+
+	private static function merge(array $left, array $right): ?array {
+		$byRevision = [];
+		foreach ([$left, $right] as $set) {
+			if (!array_is_list($set) || count($set) > self::MAX_SOURCES) { return null; }
+			foreach ($set as $source) {
+				if (!self::valid([$source])) { return null; }
+				$revision = $source['revision'];
+				if (isset($byRevision[$revision]) && $byRevision[$revision] !== $source) { return null; }
+				$byRevision[$revision] = $source;
+				if (count($byRevision) > self::MAX_SOURCES) { return null; }
+			}
+		}
+		ksort($byRevision, SORT_NUMERIC);
+		return array_values($byRevision);
+	}
 
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
@@ -27,6 +57,8 @@ final class FileTransclusionWitness {
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== []) {
 				return null;
 			}
+			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);
+			if ($dynamic !== null && !self::valid($dynamic)) { return null; }
 			$sources = [];
 			foreach ($output->getLinkList(ParserOutputLinkTypes::TEMPLATE) as $item) {
 				$link = $item['link'];
@@ -42,7 +74,7 @@ final class FileTransclusionWitness {
 				if (count($sources) > self::MAX_SOURCES) { return null; }
 			}
 			usort($sources, static fn(array $a, array $b): int => $a['revision'] <=> $b['revision']);
-			return self::valid($sources) ? $sources : null;
+			return self::valid($sources) ? self::merge($sources, $dynamic ?? []) : null;
 		} catch (\Throwable $error) {
 			return null;
 		}

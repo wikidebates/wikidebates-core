@@ -8,6 +8,7 @@ use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness;
 use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -174,6 +175,23 @@ final class RecentDebatePortal {
 						self::changed( $services, $names, $mode, $lang,
 							self::context( $parser, $services, $names ), $limit ) );
 			}
+			// The creation list can expose an original author's name and
+			// first-revision date even after subsequent ordinary page edits.
+			// Bind BOTH the current page identity and that historical revision
+			// from the actual query, including the deferred preview IDs.
+			$sourceWitness = null;
+			if ( $mode === 'created' ) {
+				$sourceWitness = [];
+				foreach ( $rows as $row ) {
+					foreach ( $row['file_sources'] as $source ) {
+						$sourceWitness[] = $source;
+					}
+				}
+			}
+			// The ranking's digest is not a historical human-revision list.
+			// Until that separate witness is implemented, a mixed output
+			// containing it cannot claim complete source-bearing publication.
+			FileTransclusionWitness::recordDynamic( $parser->getOutput(), $sourceWitness );
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
 					$parser->getOutput()->addCategory( PortalPages::categoryKey( $names['category'] ) );
@@ -442,6 +460,7 @@ final class RecentDebatePortal {
 			->select( [ 'page_id' => 'p.page_id', 'page_namespace' => 'p.page_namespace',
 				'page_title' => 'p.page_title', 'page_latest' => 'p.page_latest',
 				'page_touched' => 'p.page_touched', 'page_is_redirect' => 'p.page_is_redirect',
+				'first_revision' => 'first_rev.rev_id',
 				'created' => 'first_rev.rev_timestamp', 'creator_flags' => 'first_rev.rev_deleted',
 				'creator_name' => 'creator.actor_name' ] )
 			->from( 'categorylinks', 'cl' )
@@ -469,6 +488,10 @@ final class RecentDebatePortal {
 			$rows[] = [
 				'title' => $title, 'id' => (int)$row->page_id, 'created' => (string)$row->created,
 				'creator' => ( (int)$row->creator_flags & RevisionRecord::DELETED_USER ) ? '' : (string)$row->creator_name,
+				'file_sources' => array_map( static fn ( int $revision ): array => [
+					'pageid' => (int)$row->page_id, 'revision' => $revision,
+					'namespace' => NS_MAIN, 'title' => $title->getDBkey(),
+				], array_values( array_unique( [ (int)$row->page_latest, (int)$row->first_revision ] ) ) ),
 			];
 		}
 		return $rows;

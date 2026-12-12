@@ -132,6 +132,52 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
+// Created portals are graph-independent but NOT source-independent:
+// the original author's identity/date come from the first revision.
+$creationOutput = $render('{{#recentdebates:created|publish=no}}');
+$commit();
+$creationWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($creationOutput);
+check(is_array($creationWitness) && $creationWitness !== [], 'Created portal records actual historical and current sources');
+$betaLatest = (int)$cachedPage($beta)->getLatest();
+check($betaLatest !== $oldParentRev, 'Created portal fixture includes an edited debate');
+$betaSources = array_values(array_filter($creationWitness,
+	static fn(array $source): bool => $source['pageid'] === $oldParentId));
+same([$oldParentRev, $betaLatest], array_column($betaSources, 'revision'),
+	'Created portal witnesses both the original author and the latest public identity');
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+	'Original creation sources are public');
+$commit();
+$creatorVisibility = static function (int $value) use ($context, $human, $beta, $oldParentRev, $commit): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($beta), [$oldParentRev]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_USER => $value],
+		'comment' => 'Disposable retained creation author regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical creation author RevDel');
+	fsFlush();
+	$commit();
+};
+$creatorVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+		'Original author suppression vetoes a historical creation list');
+} finally { $creatorVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($creationWitness),
+	'Restored historical author visibility permits the original witness');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+$rankingOutput = $render('{{#recentdebates:active|publish=no}}');
+same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($rankingOutput),
+	'Unwitnessed historical ranking cannot claim a complete source manifest');
+$combinedOutput = clone $creationOutput;
+\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, null);
+\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, $creationWitness);
+same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($combinedOutput),
+	'An unsupported dynamic dependency cannot be erased by a later supported reader');
+$commit();
+echo "WD_CREATED_PORTAL_SOURCE_WITNESS=PASS\n";
 // A separate ordinary main-namespace page has no reverse/ranking witness.
 // Create it after the fixed initial graph inventory has been checked.
 $neutralFileName = 'WD retained neutral content';

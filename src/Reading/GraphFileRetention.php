@@ -62,6 +62,10 @@ final class GraphFileRetention {
 					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) !== 3 ) ) ) {
 				$sources = null;
 			}
+			// A new independently approved publication must not downgrade
+			// incomplete original sources to a cross-release V2 seal.
+			// Previously published V1/V2 envelopes keep their reviewed reader.
+			if ( $securityEpoch !== null && $sources === null ) { return null; }
 			// The older seal versions remain restricted to closed reverse proofs.
 			// Neutral HTML and Reading require a new original source witness.
 			$neutralReason = $stamp['reason'] ?? null;
@@ -123,7 +127,7 @@ final class GraphFileRetention {
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
 					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
-						( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
+						( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
 				$field = $kind === 'html' ? 'contract' : 'graphContract';
@@ -171,7 +175,7 @@ final class GraphFileRetention {
 				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $entry['identity'] ?? null ) ||
 				!FileReplayPolicy::permitsIdentityChange( $review, $entry['identity'], $identity, $kind,
-					( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
+					( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
 				return false;
 			}
 			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
