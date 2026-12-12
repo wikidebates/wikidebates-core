@@ -27,14 +27,17 @@ final class ReviewedCacheCoverage {
 		$blobs = [
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			HtmlStore::class => '707e456c5e3308972814729be2c897345e1c3c9b',
+			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b', 'a2f70bda3055d0cababe68eeeb4dd5a973a8177a'],
 			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => 'dfeb65cedb27d73a2480ea0060955de16ac0ebd6',
+			GraphHtmlCache::class => 'ff9ba50ef28d3a32f22a3333463c8838a600ae53',
 			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
-			GraphFileRetention::class => 'b058d176d362b5af1816ce11f02037c1f4758f5d',
-			FragmentService::class => '7f18fbb754213d3363aa615d2716c2fe497b9cc0',
-			FragmentStore::class => '706b49e846e6a9ea78ebae797772abcf81e350e1',
+			GraphFileRetention::class => '8590e6a4f1ef441c38c169a12e8495dfdaaf4547',
+			FragmentService::class => '91507a05cbeff2b99550176ec809121c8c8840f6',
+			FragmentStore::class => '6927ece9c11d41974bb38768365b432f93879b32',
+			FileReplayPolicy::class => '12f88410574fbda090d50e1c3c9f631fbe056e62',
+			FilePublicationSeal::class => 'ab979fcc333ffec5b83c45ed503da6a97a112e45',
+			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
 			AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
@@ -46,7 +49,7 @@ final class ReviewedCacheCoverage {
 			}
 			$file = (new \ReflectionClass($class))->getFileName();
 			$bytes = is_string($file) ? file_get_contents($file) : false;
-			if (!is_string($bytes) || !hash_equals($hash, sha1('blob ' . strlen($bytes) . "\0" . $bytes))) {
+			if (!is_string($bytes) || !in_array(sha1('blob ' . strlen($bytes) . "\0" . $bytes), (array)$hash, true)) {
 				throw new \RuntimeException('Unsupported installed coverage validator: ' . $class);
 			}
 		}
@@ -172,6 +175,9 @@ final class ReviewedCacheCoverage {
 			throw new \InvalidArgumentException('Invalid bounded coverage sample');
 		}
 		self::verifyRelease();
+		if (FileReplayPolicy::epoch(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) !== null) {
+			throw new \RuntimeException('Cross-release replay coverage adapter not yet validated');
+		}
 		$size = 200;
 		$started = microtime(true);
 		$services = MediaWikiServices::getInstance();
