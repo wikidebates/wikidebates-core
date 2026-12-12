@@ -51,7 +51,7 @@ final class FileReplayPolicy {
 		if ($review === false) { return $version === 1; }
 		$epoch = self::epoch($review);
 		if ($epoch === null) { return false; }
-		if ($version === 2) { return ($entry['retention']['security_epoch'] ?? null) === $epoch; }
+		if ($version === 2 || $version === 3) { return ($entry['retention']['security_epoch'] ?? null) === $epoch; }
 		if ($version !== 1 || !is_array($entry['identity'] ?? null)) { return false; }
 		$source = self::legacySource($entry['identity'], $kind);
 		return $source !== null && ($review['legacy_sources'][$source] ?? null) === $epoch;

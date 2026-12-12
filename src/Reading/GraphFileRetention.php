@@ -38,7 +38,7 @@ final class GraphFileRetention {
 	 * An installation without an adequate key stays strict-only.
 	 */
 	public static function publicationSeal( array $entry, string $kind, string $page,
-		string $variant ): ?array {
+		string $variant, ?array $sources = null ): ?array {
 		try {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
 			$stamp = self::entryStamp( $entry, $kind );
@@ -56,8 +56,18 @@ final class GraphFileRetention {
 					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) !== 2 ) ) {
 				return null;
 			}
+			// New source-bearing seals are separate from v1/v2. Never infer
+			// historical template revisions from a current parser or SQL graph.
+			if ( $securityEpoch === null || ( $kind === 'html' &&
+				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) ||
+					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::SOURCE_SEAL_VERSION' ) !== 3 ) ) ) {
+				$sources = null;
+			}
+			if ( $sources !== null && !FileTransclusionWitness::stillPublic( $sources ) ) {
+				return null;
+			}
 			return FilePublicationSeal::create( $entry, $kind, WikiMap::getCurrentWikiId(), $page, $variant,
-				$config->get( 'SecretKey' ), $securityEpoch );
+				$config->get( 'SecretKey' ), $securityEpoch, $sources );
 		} catch ( \Throwable $error ) {
 			return null;
 		}
@@ -96,6 +106,10 @@ final class GraphFileRetention {
 			if ( $sealed && ( !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
 				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) ||
 				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) ) {
+				return false;
+			}
+			if ( $sealed && ( $entry['retention']['version'] ?? null ) === 3 &&
+				!FileTransclusionWitness::stillPublic( $entry['retention']['transclusions'] ?? null ) ) {
 				return false;
 			}
 			$publicationContract = null;

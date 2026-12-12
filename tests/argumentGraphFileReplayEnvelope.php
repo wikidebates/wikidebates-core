@@ -7,6 +7,7 @@ use MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy as Policy;
 require_once __DIR__ . '/../src/Reading/FilePublicationSeal.php';
 require_once __DIR__ . '/../src/Reading/FileReplayIdentity.php';
 require_once __DIR__ . '/../src/Reading/FileReplayPolicy.php';
+require_once __DIR__ . '/../src/Reading/FileTransclusionWitness.php';
 
 function check(bool $ok, string $message): void {
 	if (!$ok) {
@@ -121,6 +122,22 @@ foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $read
 	$v2['retention'] = Seal::create($unsigned, $kind, $wiki, $page, $variant, $secret, $epoch);
 	check(Seal::verifies($v2, $kind, $wiki, $page, $variant, $secret), 'Authenticate V2');
 	check(Policy::acceptsSeal($review, $v2, $kind), 'Current independent security epoch');
+	$sources = [['pageid' => 77, 'revision' => 88, 'namespace' => 10, 'title' => 'Original_model']];
+	$v3 = $unsigned;
+	$v3['retention'] = Seal::create($unsigned, $kind, $wiki, $page, $variant, $secret, $epoch, $sources);
+	check($v3['retention']['version'] === 3 && Seal::verifies($v3, $kind, $wiki, $page, $variant, $secret),
+		'V3 authenticates the original transclusion manifest');
+	check(Policy::acceptsSeal($review, $v3, $kind), 'V3 shares the independent security epoch');
+	check(!Policy::acceptsSeal(array_replace($review, ['security_epoch' => str_repeat('f', 64)]), $v3, $kind),
+		'Security revocation refuses V3');
+	$mutatedSources = $v3;
+	$mutatedSources['retention']['transclusions'] = [];
+	check(!Seal::verifies($mutatedSources, $kind, $wiki, $page, $variant, $secret), 'Cannot strip original transclusions');
+	$mutatedSources = $v3;
+	$mutatedSources['retention']['transclusions'][0]['revision']++;
+	check(!Seal::verifies($mutatedSources, $kind, $wiki, $page, $variant, $secret), 'Cannot relabel historical revision');
+	check(Seal::create($unsigned, $kind, $wiki, $page, $variant, $secret, null, $sources) === null,
+		'No source-bearing seal without independent security epoch');
 	check(!Policy::acceptsSeal(false, $v2, $kind), 'Disabled independent policy refuses V2');
 	check(!Policy::acceptsSeal(array_replace($review, ['security_epoch' => str_repeat('f', 64)]), $v2, $kind),
 		'Explicit security revocation refuses V2');

@@ -124,7 +124,9 @@ class FragmentStore {
 			!is_string($identity['graphContract'] ?? null) ||
 			!is_array($seal) || !is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
 			!(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
-				($seal['version'] ?? null) === 2 && count($seal) === 3 &&
+				in_array($seal['version'] ?? null, [2, 3], true) &&
+				count($seal) === (($seal['version'] ?? null) === 2 ? 3 : 4) &&
+				(($seal['version'] ?? null) === 2 || is_array($seal['transclusions'] ?? null)) &&
 				is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch'])) ||
 			!is_array($metadata)) {
 			return null;
