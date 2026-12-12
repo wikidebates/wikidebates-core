@@ -37,7 +37,7 @@
 			},
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"persist-credentials": false
 					}
@@ -52,7 +52,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.12",
@@ -61,7 +61,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"if": "matrix.skin == 'vector-2022'",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-vector",
@@ -71,7 +71,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"if": "matrix.skin == 'minerva'",
 					"with": {
 						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
@@ -81,7 +81,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"if": "matrix.skin == 'minerva'",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
@@ -100,7 +100,7 @@
 				},
 				{
 					"name": "Exact farm PageForms fork (no SMW)",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
 						"ref": "67bca99840e726cb571984d7eff911696aedb98b",
