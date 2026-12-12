@@ -28,15 +28,15 @@ final class ReviewedCacheCoverage {
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
 			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b', 'b9f051b3912b0c10efe88a401f63259e29573525'],
-			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
+			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => 'e22c162bd2b9158f093e18d445be7419b9feb9d4',
+			GraphHtmlCache::class => '3fa2f0742f653767954a7d9095c3d75526be489c',
 			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
-			GraphFileRetention::class => 'c7e46e74c4a3a95133e15c9ea9eef5b68a5f5cd3',
-			FragmentService::class => 'e21aa98e38b5b6721abd20de51cdab324e98a1c6',
+			GraphFileRetention::class => 'befbc58ce2dd9f46f81fcbb5ee938d7a99fdc2a6',
+			FragmentService::class => '70a60f1e54ce92d305191c14bc235d1e2438b2f1',
 			FragmentStore::class => '04c46aa3ad4e203ee5c9d49424a9c309162dae15',
 			FileTransclusionWitness::class => '3bcf67a6047719b6dc0f2d06f017c702cabf52a4',
-			FileReplayPolicy::class => '573b8ae8a9711825125ee0b5fc62422a4c9e38f3',
+			FileReplayPolicy::class => '860cc924389c1fc7acbe4bbfa4eae0b0007ff43f',
 			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
 			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
@@ -80,6 +80,8 @@ final class ReviewedCacheCoverage {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
 			$replay = $config->get(GraphFileRetention::CONFIG) === true &&
 				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null;
+			$retained = FileReplayPolicy::indirectEnabled()
+				? self::invoke($class, 'retainedGeneration', $store, $dir, $generation) : null;
 			$entry = self::invoke($class, 'decode', $store, $path);
 			if ($store instanceof HtmlStore) {
 				if (self::invoke($class, 'validEntry', $store, $entry, $generation, $identity) &&
@@ -87,11 +89,11 @@ final class ReviewedCacheCoverage {
 					return ['candidate', $entry];
 				}
 				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store,
-					$entry, $generation, $variant) : null;
+					$entry, $generation, $variant, $retained) : null;
 			} else {
 				$strict = self::invoke($class, 'validatedDecodedEntry', $store, $entry, $generation, $identity);
 				if ($strict !== null) { return ['candidate', $strict]; }
-				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store, $entry, $generation) : null;
+				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store, $entry, $generation, $retained) : null;
 			}
 			return $entry !== null ? ['candidate', $entry] : ['invalid', null];
 		} finally { fclose($lock); }

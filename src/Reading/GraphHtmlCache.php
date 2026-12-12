@@ -121,7 +121,7 @@ final class GraphHtmlCache {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return $config->get(GraphFileRetention::CONFIG) === true &&
 			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
-			? $store->readSealedCandidate($page, $variant) : null;
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */

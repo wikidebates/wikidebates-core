@@ -14,6 +14,29 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  */
 final class FileReplayPolicy {
 	public const CONFIG = 'WikidebatesNativeGraphFileReplayReview';
+	public const INDIRECT_CONFIG = 'WikidebatesNativeGraphIndirectFileRetention';
+
+	/**
+	 * Independent explicit approval of ALL incorporated sources in the
+	 * deployed renderer, including sources outside native ParserOutput.
+	 * The approval is the current security epoch, not a software digest.
+	 * Keep hard invalidations active even during temporary read shutdowns.
+	 */
+	public static function indirectEnabled(): bool {
+		try {
+			$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
+			$approval = $config->get(self::INDIRECT_CONFIG);
+			$epoch = self::epoch($config->get(self::CONFIG));
+			$store = \MediaWiki\Extension\MinervaFileCache\Store::class;
+			$hooks = \MediaWiki\Extension\MinervaFileCache\Hooks::class;
+			return $epoch !== null && $approval === $epoch &&
+				defined($store . '::INDIRECT_GENERATION_VERSION') &&
+				constant($store . '::INDIRECT_GENERATION_VERSION') === 1 &&
+				is_callable([$hooks, 'invalidateTitle']);
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
 
 	private static function digest(mixed $value): bool {
 		return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1;
@@ -58,13 +81,14 @@ final class FileReplayPolicy {
 	}
 
 	/**
-	 * Software releases, not arbitrary dependency touches. Until complete
-	 * incorporated-source visibility is established, preserve touched and
-	 * every physical generation guard.
+	 * Only the caller which has authenticated a V3 source-bearing seal,
+	 * validated its live sources and checked the explicit indirect review
+	 * may pass sourceRetention=true. Own revision and variant stay exact.
 	 */
-	public static function permitsIdentityChange(mixed $review, array $original, array $current, string $kind): bool {
+	public static function permitsIdentityChange(mixed $review, array $original, array $current, string $kind,
+		bool $sourceRetention = false): bool {
 		return self::epoch($review) !== null &&
 			FileReplayIdentity::sameSubject($original, $current, $kind) &&
-			$original['touched'] === $current['touched'];
+			($sourceRetention || $original['touched'] === $current['touched']);
 	}
 }

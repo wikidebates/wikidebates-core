@@ -115,7 +115,8 @@ final class GraphFileRetention {
 			$publicationContract = null;
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
-					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind ) ) {
+					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
+						( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
 				$field = $kind === 'html' ? 'contract' : 'graphContract';

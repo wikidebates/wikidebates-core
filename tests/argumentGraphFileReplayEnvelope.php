@@ -148,6 +148,9 @@ foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $read
 	check(Policy::permitsIdentityChange($review, $before, $afterSoftware, $kind), 'Ordinary software changes are compatible');
 	check(!Policy::permitsIdentityChange(false, $before, $afterSoftware, $kind), 'Opt-in required');
 	check(!Policy::permitsIdentityChange($review, $before, $after, $kind), 'Dependency touches still fail closed');
+	check(Policy::permitsIdentityChange($review, $before, $after, $kind, true), 'Reviewed source-bearing dependency change');
+	check(!Policy::permitsIdentityChange($review, $before, array_replace($after, ['revision' => 35]), $kind, true),
+		'Reviewed dependency retention never permits a new subject revision');
 	check(!Policy::permitsIdentityChange($review, $before, array_replace($afterSoftware, ['revision' => 35]), $kind),
 		'New own revision always refuses');
 	check(Policy::legacySource($afterSoftware, $kind) !== $source, 'Migration is bound to original deployment epochs');

@@ -31,7 +31,7 @@ class FragmentService {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return $config->get(GraphFileRetention::CONFIG) === true &&
 			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
-			? $store->readSealedCandidate($page, $variant) : null;
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
 	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity,
@@ -403,11 +403,16 @@ class FragmentService {
 			'_touched' => $touched, '_generation' => $generation]);
 	}
 
-	public static function invalidate($title): void {
-		// Keep invalidating existing files even while reads are disabled. Otherwise
-		// an explicit purge could be forgotten when the cache is enabled again.
-		try { self::openStore(false)?->invalidate($title->getPrefixedDBkey()); }
-		catch (\Throwable $e) { self::log($e); }
+	public static function invalidate($title, bool $indirect = false): void {
+		// Keep invalidating existing files even while reads are disabled.
+		try {
+			$store = self::openStore(false);
+			if ($indirect) {
+				$store?->invalidateIndirect($title->getPrefixedDBkey());
+			} else {
+				$store?->invalidate($title->getPrefixedDBkey());
+			}
+		} catch (\Throwable $e) { self::log($e); }
 	}
 
 	public static function log(\Throwable $e): void {
