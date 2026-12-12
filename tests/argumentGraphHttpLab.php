@@ -382,6 +382,7 @@ final class WDGraphHttpLab {
 				$done['last_failure'] === null && $queue->dailyCursor() === 0 &&
 				$queue->current($id) === null, 'Resumed real workers complete the same lanes and queue: ' .
 					substr($resumeLog, -4000));
+			check(!isset($done['historical_scope']), 'Ordinary reviewed history retains all namespaces');
 			// Check the actual files through independent ordinary requests
 			// before issuing any new prewarm that could fill a missing entry.
 			$renderCount = $this->renderCount();
@@ -446,6 +447,8 @@ final class WDGraphHttpLab {
 				check(count($reports) === 1, 'Expected exactly one collected supervisor report');
 				$fingerprint = hash('sha256', 'wikidebates-trial-session:' . $checkpoint['run_id']);
 				same($fingerprint, $reports[0]['trial_session_fingerprint'] ?? null, 'Collected report binds to journal session');
+				same($checkpoint['historical_scope'] ?? 'all', $reports[0]['historical_scope'] ?? null,
+					'Collected report identifies actual historical scope');
 				check(count($samples) > 0, 'Actual trial has resource samples');
 				same(count($samples), $reports[0]['trial_resource_measurements']['samples'] ?? null, 'Actual sample count matches final');
 				foreach ($samples as $index => $sample) {
@@ -458,6 +461,8 @@ final class WDGraphHttpLab {
 				check($statusExit === 0 && is_array($status) && ($status['mode'] ?? null) === 'status' &&
 					($status['checkpoint']['trial_session_fingerprint'] ?? null) === $fingerprint &&
 					!array_key_exists('run_id', $status['checkpoint']), 'Independent status binds the trial without exposing private run ID');
+				same($checkpoint['historical_scope'] ?? 'all', $status['checkpoint']['historical_scope'] ?? 'all',
+					'Independent status confirms persisted historical scope');
 				$m = $reports[0]['page_measurements'] ?? null;
 				check(is_array($m) && $m['status'] === 'reconciled' &&
 					$m['scope'] === 'supervisor-session', 'Real per-page observations reconcile: ' .
@@ -478,6 +483,19 @@ final class WDGraphHttpLab {
 			// Keep the ordinary cursor nonzero while exercising the full ID
 			// range. Stop after real progress rather than require an entire
 			// extra rendering campaign from every CI run.
+			// The real corpus has templates before the main-page IDs and project
+			// pages after them. Require both witnesses so an accidentally
+			// all-namespace query or upper bound cannot pass this fixture.
+			$scopeDb = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+			$mainHighest = (int)$scopeDb->selectField('page', 'MAX(page_id)',
+				['page_namespace' => NS_MAIN, 'page_is_redirect' => 0], __METHOD__);
+			$technicalInside = (int)$scopeDb->newSelectQueryBuilder()->select('COUNT(*)')->from('page')
+				->where(['page_is_redirect' => 0, $scopeDb->expr('page_namespace', '!=', NS_MAIN),
+					$scopeDb->expr('page_id', '<=', $mainHighest)])
+				->caller(__METHOD__)->fetchField();
+			$allHighest = (int)$scopeDb->selectField('page', 'MAX(page_id)', ['page_is_redirect' => 0], __METHOD__);
+			check($technicalInside > 0 && $allHighest > $mainHighest,
+				'Actual non-main witnesses inside and above scoped historical range');
 			same($newEpoch, $renew(), 'Renew clean generation before full-range trial');
 			$children['full-trial'] = $spawn('full-trial',
 				[...$options, '--trial', '--full-sweep', '--new-cycle']);
@@ -502,6 +520,8 @@ final class WDGraphHttpLab {
 			check($fullExit === 0 && $full['state'] === 'trial-ended' &&
 				$full['run_id'] !== $trial['run_id'] && $full['trial'] === true &&
 				$full['start_after'] === 0 && $full['trial_cursor_before'] === $id - 1 &&
+				$full['historical_scope'] === 'main-v1' && $full['high_watermark'] === $mainHighest &&
+				$full['cache_signature'] !== $trial['cache_signature'] &&
 				$full['lanes'][0]['after'] > 0 && $full['metrics']['completed'] > 0 &&
 				in_array($full['trial_end_reason'], ['range-exhausted', 'stop-requested'], true) &&
 				$full['last_failure'] === null && $queue->dailyCursor() === $id - 1,
@@ -555,6 +575,7 @@ final class WDGraphHttpLab {
 				$active = $journal->snapshot();
 				check($active['state'] === 'running' && $active['start_after'] === 0 &&
 					$active['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$active['historical_scope'] === 'main-v1' && $active['high_watermark'] === $mainHighest &&
 					$active['run_id'] !== $oldCheckpoint['run_id'] &&
 					!isset($active['trial']), 'Real full reconstruction owns independent historical range');
 
@@ -584,6 +605,7 @@ final class WDGraphHttpLab {
 				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&
 					$rebuildPaused['run_id'] === $active['run_id'] &&
 					$rebuildPaused['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildPaused['historical_scope'] === 'main-v1' &&
 					$rebuildPaused['last_failure'] === null &&
 					$rebuildPaused['stop_requested'] === true && $rebuildPaused['desired_workers'] === 0 &&
 					$rebuildPaused['metrics']['completed'] + $rebuildPaused['metrics']['skipped'] > 0 &&
@@ -614,6 +636,8 @@ final class WDGraphHttpLab {
 					$rebuildDone['run_id'] !== $rebuildPaused['run_id'] &&
 					$rebuildDone['high_watermark'] === $rebuildPaused['high_watermark'] &&
 					$rebuildDone['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildDone['historical_scope'] === 'main-v1' &&
+					$rebuildDone['cache_signature'] === $rebuildPaused['cache_signature'] &&
 					$rebuildDone['last_failure'] === null &&
 					$queue->dailyCursor() === $ordinaryCursor,
 					'Actual resumed reconstruction exhausts its original ranges without cursor reset: ' .
@@ -626,14 +650,14 @@ final class WDGraphHttpLab {
 				}
 				$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
 				$expectedPages = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('page')
-					->where(['page_is_redirect' => 0, $db->expr('page_id', '>', 0),
+					->where(['page_namespace' => NS_MAIN, 'page_is_redirect' => 0, $db->expr('page_id', '>', 0),
 						$db->expr('page_id', '<=', $rebuildDone['high_watermark'])])
 					->caller(__METHOD__)->fetchField();
 				$scanned = static fn(array $checkpoint): int => $checkpoint['metrics']['completed'] +
 					$checkpoint['metrics']['skipped'] + $checkpoint['metrics']['deferred'];
 				check($scanned($rebuildDone) === $expectedPages &&
 					$scanned($rebuildDone) >= $scanned($rebuildPaused) && $expectedPages > 0,
-					'Durable resumed sweep accounts once for every actual nonredirect page ID');
+					'Durable resumed sweep accounts once for every actual nonredirect main page, excluding technical witnesses');
 				$durableReconstruction = true;
 
 				// The production threshold intentionally exceeds this small
@@ -711,6 +735,7 @@ final class WDGraphHttpLab {
 				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
 				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
 				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true,
+				'main_scope_persisted' => true, 'nonmain_witnesses_excluded_from_history' => $durableReconstruction,
 				'passive_paired_coverage' => true,
 				'durable_reconstruction_resumed' => $durableReconstruction,
 				'scheduled_admission_refuses_without_evidence' => $scheduledAdmission
