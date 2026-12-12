@@ -33,7 +33,7 @@ final class ReviewedCacheCoverage {
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
 			GraphHtmlCache::class => '24d23be433d06cdd4e5713eef407abc95e0f8c73',
 			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
-			GraphFileRetention::class => '758952b450e03bb8339a4fdbc06d175da5ecc975',
+			GraphFileRetention::class => '067217a359ac61ba465d199ae6d07f286fbad6ea',
 			FragmentService::class => '3b6c562a7369715ac601c9fb4bb5767e11c1e54d',
 			FragmentStore::class => '8f86fd790266698490d53eab42d7d383f05515fc',
 			FileTransclusionWitness::class => '3bcf67a6047719b6dc0f2d06f017c702cabf52a4',
