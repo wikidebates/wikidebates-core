@@ -1510,7 +1510,7 @@ final class WDGraphHttpLab {
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
 	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle,
 		string $neutralDerivedTitle, string $createdTitle, string $rankingTitle, string $rankingSource,
-		string $sharedTitle ): void {
+		string $sharedTitle, array $portalHistoricalSources, callable $refreshSources, callable $editRankingSource ): void {
 		$before = $this->parentRetentionSnapshot( $title );
 		$reading = $this->targetedFragmentFiles( $title );
 		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
@@ -1786,6 +1786,58 @@ final class WDGraphHttpLab {
 					}
 				};
 				$assertPortals();
+				// A historical author can disappear without changing the latest
+				// revision. Prove refusal by actual file readers, not only the
+				// manifest predicate, with a freshly certified graph.
+				foreach ($portalHistoricalSources as $name => [$sourceId, $sourceRev, $visibility]) {
+					$payloads = array_filter($portalBefore[$name]['files'] + $portalReading[$name],
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(4, count($payloads), 'Three real HTML and one Reading portal payload');
+					foreach (array_keys($payloads) as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						$witnessed = array_filter($entry['retention']['transclusions'],
+							static fn(array $source): bool => $source['pageid'] === $sourceId &&
+								$source['revision'] === $sourceRev);
+						same(1, count($witnessed), 'Exact historical author revision incorporated in every original file');
+					}
+					$visibility(1);
+					try {
+						$refreshSources();
+						$publish($secondContract);
+						foreach ([
+							['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+							['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+							['minerva', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1'],
+						] as [$skin, $ua]) {
+							$probe = $this->state . '/local-probe.json';
+							if (is_file($probe)) { unlink($probe); }
+							$r = $this->request($name, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
+							same('BYPASS; reason=retained-file', $r['cache'],
+								'Historical author RevDel refuses original HTML without holding a fill lock');
+							check(is_file($probe), 'Actual local prewarm probe ran');
+							same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+								'Historical author RevDel refuses actual local prewarm');
+						}
+						$this->readApi($name, 'vector', 'parser', 'portal-historical-author-hidden');
+						foreach ($payloads as $file => $facts) {
+							clearstatcache(true, $file);
+							same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file)],
+								'Historical author refusal preserves original bytes without a fill lock');
+						}
+					} finally {
+						$visibility(0);
+						$refreshSources();
+						$publish($secondContract);
+					}
+					$assertPortals();
+				}
+				// A genuine ordinary source edit is different from RevDel:
+				// the historical public revision remains eligible.
+				$editRankingSource();
+				$refreshSources();
+				$publish($secondContract);
+				$assertPortals();
+				echo "WD_DYNAMIC_PORTAL_HISTORICAL_REPLAY=PASS\n";
 				// Real permission refusal on an original ranking source.
 				// Do not hold a fixture fill lock: the original must survive.
 				$this->parentRetentionDeniedTitle($rankingSource);

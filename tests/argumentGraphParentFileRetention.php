@@ -275,7 +275,25 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 $httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName,
-	$createdFileName, $rankingFileName, $a, $sharedFileName );
+	$createdFileName, $rankingFileName, $a, $sharedFileName, [
+		$createdFileName => [$oldParentId, $oldParentRev, $creatorVisibility],
+		$rankingFileName => [$parentId, $humanRevision, $humanVisibility],
+	], static function () use ($db, $repair, $commit): void {
+		if (Journal::pending($db) !== []) { $repair(); }
+		same([], Journal::pending($db), 'Source visibility or edit repaired before file admission');
+		$commit();
+	}, static function () use ($services, $context, $human, $a, $cachedPage, $commit): void {
+		$context->setUser($human);
+		$before = (int)$cachedPage($a)->getLatest();
+		$revision = $services->getRevisionLookup()->getRevisionById($before);
+		$content = $revision?->getContent(\MediaWiki\Revision\SlotRecord::MAIN);
+		check($content instanceof \MediaWiki\Content\WikitextContent, 'Actual ranking source wikitext');
+		fsSave($a, $content->getText() . "\n<!-- WD dynamic source revision change -->");
+		fsFlush();
+		$commit();
+		check((int)$cachedPage($a)->getLatest() !== $before, 'Actual new public ranking source revision');
+		$commit();
+	} );
 $commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();
