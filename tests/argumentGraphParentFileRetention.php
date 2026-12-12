@@ -254,7 +254,7 @@ echo "WD_CREATED_PORTAL_SOURCE_WITNESS=PASS\n";
 $neutralFileName = 'WD retained neutral content';
 $neutralDerivedName = 'WD retained neutral derived';
 $neutralText = "== Summary ==\nWD ordinary retained neutral text. WD graph readable summary (neutral fixture).\n" .
-	"== Parent debates ==\nNo graph dependencies.";
+	"WD config marker: {{SITENAME}}.\n== Parent debates ==\nNo graph dependencies.";
 fsSave($neutralFileName, $neutralText);
 fsSave($neutralDerivedName, $neutralText);
 fsFlush();
