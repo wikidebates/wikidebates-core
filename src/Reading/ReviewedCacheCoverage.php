@@ -27,8 +27,13 @@ final class ReviewedCacheCoverage {
 		$blobs = [
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			HtmlStore::class => '707e456c5e3308972814729be2c897345e1c3c9b',
-			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
+			// Temporary compatibility bridge for the exact reviewed Farm #719.
+			// The old Core still uses only its strict original identity and V1
+			// admission. No new retained candidate API is enabled here.
+			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
+				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
+			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
+				'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
 			GraphHtmlCache::class => 'dfeb65cedb27d73a2480ea0060955de16ac0ebd6',
 			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
@@ -40,15 +45,26 @@ final class ReviewedCacheCoverage {
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		];
+		$observed = [];
 		foreach ($blobs as $class => $hash) {
 			if (!class_exists($class)) {
 				throw new \RuntimeException('Unavailable installed coverage validator: ' . $class);
 			}
 			$file = (new \ReflectionClass($class))->getFileName();
 			$bytes = is_string($file) ? file_get_contents($file) : false;
-			if (!is_string($bytes) || !hash_equals($hash, sha1('blob ' . strlen($bytes) . "\0" . $bytes))) {
+			$actual = is_string($bytes) ? sha1('blob ' . strlen($bytes) . "\0" . $bytes) : null;
+			if (!in_array($actual, (array)$hash, true)) {
 				throw new \RuntimeException('Unsupported installed coverage validator: ' . $class);
 			}
+			$observed[$class] = $actual;
+		}
+		// Admit only the two exact Store/Hooks pairs, never a mixture.
+		$pair = [$observed[HtmlStore::class], $observed[FileHooks::class]];
+		if (!in_array($pair, [
+			[$blobs[HtmlStore::class][0], $blobs[FileHooks::class][0]],
+			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][1]],
+		], true)) {
+			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
 	}
 
