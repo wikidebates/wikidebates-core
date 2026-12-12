@@ -263,6 +263,8 @@ if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 $createdFileName = 'WD retained creation portal';
 $rankingFileName = 'WD retained ranking portal';
+$sharedFileName = 'WD retained shared profile';
+fsSave($sharedFileName, $neutralText);
 $portalText = "== Summary ==\nWD graph readable summary (portal fixture).\n";
 fsSave($createdFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n== Parent debates ==\nPortal.");
 fsSave($rankingFileName, $portalText . '{{#recentdebates:created|publish=no}}' . "\n" .
@@ -273,7 +275,7 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 $httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName,
-	$createdFileName, $rankingFileName, $a );
+	$createdFileName, $rankingFileName, $a, $sharedFileName );
 $commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();

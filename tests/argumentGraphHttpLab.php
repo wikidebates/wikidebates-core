@@ -1388,7 +1388,7 @@ final class WDGraphHttpLab {
 
 	/** Only for the disposable targeted-replay experiment. */
 	/** Three real HTTP variants and targeted CLI reads; no skin render on hits. */
-	public function parentRetentionSnapshot( string $title, bool $warmIphone = false ): array {
+	public function parentRetentionSnapshot( string $title, bool $warmIphone = false, int $expectedFiles = 3 ): array {
 		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
 		if ( $warmIphone ) {
 			same( 'MISS', $this->request( $title, 'minerva', [], [], $iphone )['cache'], 'Cold iPhone exact file' );
@@ -1423,7 +1423,7 @@ final class WDGraphHttpLab {
 			$files[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
 		}
 		check( count( array_filter( array_keys( $files ), static fn ( $path ) =>
-			str_ends_with( $path, '.reviewed.cache' ) ) ) === 3, 'Exactly three reviewed HTML files' );
+			str_ends_with( $path, '.reviewed.cache' ) ) ) === $expectedFiles, 'Exact number of reviewed HTML files' );
 		ksort( $files );
 		$result['files'] = $files;
 		return $result;
@@ -1509,7 +1509,8 @@ final class WDGraphHttpLab {
 
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
 	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle,
-		string $neutralDerivedTitle, string $createdTitle, string $rankingTitle, string $rankingSource ): void {
+		string $neutralDerivedTitle, string $createdTitle, string $rankingTitle, string $rankingSource,
+		string $sharedTitle ): void {
 		$before = $this->parentRetentionSnapshot( $title );
 		$reading = $this->targetedFragmentFiles( $title );
 		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
@@ -1555,6 +1556,18 @@ final class WDGraphHttpLab {
 				'Disposable config updated' );
 		};
 		$fixture = getenv('WD_TEST_FILE_REPLAY_CHECKOUT') === '1' ? $this->fileReplayReleaseFixture($cfg) : null;
+		$profilePath = $this->state . '/profile-review.json';
+		check(!file_exists($profilePath), 'No prior disposable profile review');
+		$writeProfile = static function (array $review) use ($profilePath): void {
+			check(file_put_contents($profilePath, json_encode($review, JSON_THROW_ON_ERROR)) !== false,
+				'Write only the disposable independent profile review');
+		};
+		$observeProfile = function () use ($sharedTitle): string {
+			$this->request($sharedTitle, 'vector', ['Cache-Control: no-cache', 'X-WD-Test-Profile-Environment: yes']);
+			$digest = json_decode(file_get_contents($this->state . '/profile-environment.json'), true, 16, JSON_THROW_ON_ERROR);
+			check(is_string($digest) && preg_match('/\A[a-f0-9]{64}\z/D', $digest), 'Actual profile environment digest');
+			return $digest;
+		};
 		try {
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'base', 'first');
@@ -1646,6 +1659,43 @@ final class WDGraphHttpLab {
 						}
 					}
 				}
+				// A bounded new V2 profile; one Vector and one mobile file
+				// for three actual requests, plus a shared-derived fragment.
+				$sharedPage = \MediaWiki\Title\Title::newFromText($sharedTitle);
+				$sharedIdentity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle($sharedPage);
+				check(is_array($sharedIdentity), 'Public original profile subject');
+				$factory->commitPrimaryChanges(__METHOD__);
+				$profile = [
+					'version' => 2, 'language' => $this->language, 'graph_contract' => $nextContract,
+					'environment_sha256' => $observeProfile(), 'review_sha256' => hash('sha256', 'first-profile-review'),
+					'file_security_epoch' => $securityEpoch, 'profile_epoch' => hash('sha256', 'stable-profile-equivalence'),
+					'scope' => [\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::durablePageDigest(
+						$sharedPage, $sharedIdentity['pageId'], $sharedIdentity['revisionId'])],
+					'cohorts' => [
+						'desktop' => [[VectorCacheEligibility::REVIEWED_DESKTOP_UA, $this->language]],
+						'handset' => array_map(fn(string $device): array => [
+							\MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device), $this->language], ['android', 'iphone']),
+					],
+				];
+				$writeProfile($profile);
+				$this->warm($sharedTitle, ['WD graph readable summary']);
+				$sharedBefore = $this->parentRetentionSnapshot($sharedTitle, false, 2);
+				same($sharedBefore['android'], $sharedBefore['iphone'], 'Actual V2 handset profiles share identical bytes');
+				$sharedFiles = array_filter($sharedBefore['files'],
+					static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+				foreach (array_keys($sharedFiles) as $file) {
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual shared HTML is source-sealed');
+					$variant = json_decode($entry['variant'], true, 32, JSON_THROW_ON_ERROR);
+					same('wikidebates-reviewed-html-profile-v2', $variant[7][0], 'New typed profile domain');
+				}
+				$sharedFragment = $this->assertReading($sharedTitle, 'created', 'vector-file');
+				$sharedReading = array_filter($this->targetedFragmentFiles($sharedTitle),
+					static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+				same(1, count($sharedReading), 'One actual shared-derived Reading file');
+				$entry = json_decode(gzdecode(file_get_contents(array_key_first($sharedReading))), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'Actual shared-derived Reading is source-sealed');
+				check(isset($entry['metadata']['_graph_html']['profile']), 'Original shared profile provenance');
 			}
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'first', 'second');
@@ -1656,6 +1706,41 @@ final class WDGraphHttpLab {
 				check(is_string($secondContract) && $secondContract !== $nextContract, 'Second distinct reader contract');
 				$publish($secondContract);
 				$write($cfg);
+				$profile['graph_contract'] = $secondContract;
+				$profile['environment_sha256'] = $observeProfile();
+				$profile['review_sha256'] = hash('sha256', 'second-profile-review');
+				$writeProfile($profile);
+				$assertShared = function () use ($sharedTitle, $sharedBefore, $sharedFragment, $sharedReading): void {
+					same($sharedBefore, $this->parentRetentionSnapshot($sharedTitle, false, 2),
+						'Two original shared files and all three HTTP/CLI variants survive review and checkout');
+					same($sharedFragment['html'], $this->readApi($sharedTitle, 'minerva', 'fragment-cache', 'shared-profile-release')['html'],
+						'Original shared-derived fragment survives review and checkout');
+					$files = array_filter($this->targetedFragmentFiles($sharedTitle),
+						static fn(string $file): bool => str_ends_with($file, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($sharedReading, $files, 'Original shared-derived payload unchanged');
+					$this->assertReading($sharedTitle, 'already-valid', 'fragment-cache');
+				};
+				$assertShared();
+				// Explicit profile revocation, independent of graph/security
+				// approval. Hold only the HTML fixture fill lock so probing a
+				// different key does not create unrelated scratch payloads.
+				$lock = fopen(dirname(array_key_first($sharedFiles)) . '/fill.lock', 'c');
+				check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable shared HTML fill lock');
+				try {
+					$rotatedProfile = $profile;
+					$rotatedProfile['profile_epoch'] = hash('sha256', 'revoked-profile-equivalence');
+					$writeProfile($rotatedProfile);
+					$this->assertLocal($sharedTitle, false);
+					$this->assertBypass($sharedTitle);
+					$this->readApi($sharedTitle, 'vector', 'parser', 'shared-profile-revoked');
+				} finally {
+					fclose($lock);
+					$writeProfile($profile);
+				}
+				$assertShared();
+				echo "WD_DURABLE_SHARED_PROFILE_REPLAY=PASS\n";
+				// The separate scoped profile must not affect later fixtures.
+				unlink($profilePath);
 				same($before, $this->parentRetentionSnapshot($title), 'Original HTML survives second real PHP release');
 				same($fragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'second-php-release')['html'],
 					'Original Reading survives second real PHP release');
@@ -1773,6 +1858,7 @@ final class WDGraphHttpLab {
 				'actual_fast_forwards' => $fixture === null ? 0 : 2,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
+			if (is_file($profilePath)) { unlink($profilePath); }
 			if ($fixture !== null) {
 				$this->stopServer();
 				$this->fileReplayGit($fixture['root'], ['checkout', '--detach', $fixture['base']]);
