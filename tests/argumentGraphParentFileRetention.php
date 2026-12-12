@@ -282,13 +282,18 @@ $httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDer
 		if (Journal::pending($db) !== []) { $repair(); }
 		same([], Journal::pending($db), 'Source visibility or edit repaired before file admission');
 		$commit();
-	}, static function () use ($services, $context, $human, $a, $cachedPage, $commit): void {
+	}, static function () use ($services, $context, $human, $a, $b, $argument, $field, $cachedPage, $commit): void {
 		$context->setUser($human);
 		$before = (int)$cachedPage($a)->getLatest();
 		$revision = $services->getRevisionLookup()->getRevisionById($before);
 		$content = $revision?->getContent(\MediaWiki\Revision\SlotRecord::MAIN);
 		check($content instanceof \MediaWiki\Content\WikitextContent, 'Actual ranking source wikitext');
-		fsSave($a, $content->getText() . "\n<!-- WD dynamic source revision change -->");
+		same($argument($field('Justification', $b) . '|summary=Robot edit'), $content->getText(),
+			'Exact original literal argument source');
+		$commit();
+		// Modify a genuine field inside the supported literal model. An
+		// outer HTML comment is not a valid native graph source shape.
+		fsSave($a, $argument($field('Justification', $b) . '|summary=WD dynamic source revision change'));
 		fsFlush();
 		$commit();
 		check((int)$cachedPage($a)->getLatest() !== $before, 'Actual new public ranking source revision');

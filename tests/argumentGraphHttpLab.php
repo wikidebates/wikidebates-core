@@ -1571,6 +1571,7 @@ final class WDGraphHttpLab {
 			check(is_string($digest) && preg_match('/\A[a-f0-9]{64}\z/D', $digest), 'Actual profile environment digest');
 			return $digest;
 		};
+		$completed = false;
 		try {
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'base', 'first');
@@ -1831,6 +1832,7 @@ final class WDGraphHttpLab {
 					}
 					$assertPortals();
 				}
+				echo "WD_DYNAMIC_PORTAL_HISTORICAL_VISIBILITY=PASS\n";
 				// A genuine ordinary source edit is different from RevDel:
 				// the historical public revision remains eligible.
 				$editRankingSource();
@@ -1925,6 +1927,11 @@ final class WDGraphHttpLab {
 				'production_authority' => false, 'actual_software_checkout' => $fixture !== null,
 				'actual_fast_forwards' => $fixture === null ? 0 : 2,
 			], JSON_THROW_ON_ERROR ) . "\n";
+			$completed = true;
+		} catch (\Throwable $failure) {
+			// Log the initiating failure, not a later cleanup exception.
+			fwrite(STDERR, 'WD_RELEASE_REPLAY_FAILURE ' . get_class($failure) . ': ' . $failure->getMessage() . "\n");
+			throw $failure;
 		} finally {
 			if (is_file($profilePath)) { unlink($profilePath); }
 			if ($fixture !== null) {
@@ -1935,8 +1942,12 @@ final class WDGraphHttpLab {
 			}
 			file_put_contents( $path, $raw );
 			$this->setFlag( 'rotate-domain', false );
-			$publish( $originalContract );
-			if ($fixture !== null) { $this->startServer(); }
+			// Never recertify a failed or dirty disposable experiment in
+			// cleanup. The failed fixture is torn down by its caller.
+			if ($completed) {
+				$publish( $originalContract );
+				if ($fixture !== null) { $this->startServer(); }
+			}
 		}
 	}
 
