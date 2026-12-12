@@ -117,6 +117,16 @@ class FragmentStore {
 		} finally { fclose($lock); }
 	}
 
+	private static function supportedSeal(mixed $seal): bool {
+		return is_array($seal) && is_string($seal['mac'] ?? null) &&
+			preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) &&
+			(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
+				in_array($seal['version'] ?? null, [2, 3], true) &&
+				count($seal) === (($seal['version'] ?? null) === 2 ? 3 : 4) &&
+				(($seal['version'] ?? null) === 2 || is_array($seal['transclusions'] ?? null)) &&
+				is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch']));
+	}
+
 	/** Shared with the pinned, non-blocking passive coverage reader. */
 	private function validatedSealedCandidate(?array $entry, string $generation, ?string $retainedGeneration = null): ?array {
 		$identity = $entry['identity'] ?? null;
@@ -124,12 +134,7 @@ class FragmentStore {
 		$metadata = $entry['metadata'] ?? null;
 		if (!is_array($identity) || ($identity['format'] ?? null) !== 5 ||
 			!is_string($identity['graphContract'] ?? null) ||
-			!is_array($seal) || !is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
-			!(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
-				in_array($seal['version'] ?? null, [2, 3], true) &&
-				count($seal) === (($seal['version'] ?? null) === 2 ? 3 : 4) &&
-				(($seal['version'] ?? null) === 2 || is_array($seal['transclusions'] ?? null)) &&
-				is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch'])) ||
+			!self::supportedSeal($seal) ||
 			!is_array($metadata)) {
 			return null;
 		}
@@ -161,6 +166,15 @@ class FragmentStore {
 		return isset($metadata['_graph_html']) || (is_int($version) && $version >= 2);
 	}
 
+	/** Structural disk classification only; FragmentService authenticates the seal. */
+	private static function hasPublicationDeadline(?array $entry): bool {
+		$seal = $entry['retention'] ?? null;
+		return ($entry['identity']['format'] ?? null) === 5 &&
+			is_string($entry['identity']['graphContract'] ?? null) &&
+			is_array($entry['metadata'] ?? null) && self::sourceBound($entry['metadata']) &&
+			self::supportedSeal($seal) && in_array($seal['version'], [2, 3], true);
+	}
+
 	private function validatedEntry(string $path, string $generation, array $identity): ?array {
 		return $this->validatedDecodedEntry($this->decode($path), $generation, $identity);
 	}
@@ -169,7 +183,7 @@ class FragmentStore {
 		if (!$entry || ($entry['generation'] ?? null) !== $generation ||
 			($entry['identity'] ?? null) !== $identity ||
 			(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
-				($this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
+				(!self::hasPublicationDeadline($entry) && $this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
 			!is_string($entry['body'] ?? null) || !is_array($entry['metadata'] ?? null)) {
 			$entry = null;
 		}
@@ -342,7 +356,8 @@ class FragmentStore {
 					$expires = is_int($entry['expires'] ?? null) && is_int($entry['created'] ?? null)
 						? $this->expiresAt($entry['created']) : 0;
 					if ($sourceBound) {
-						$expires = is_int($entry['expires'] ?? null) ? min($expires, $entry['expires']) : 0;
+						$expires = is_int($entry['expires'] ?? null) && $expires !== 0
+							? (self::hasPublicationDeadline($entry) ? $entry['expires'] : min($expires, $entry['expires'])) : 0;
 					}
 					if ($derived) {
 						$sourceExpiry = $entry['metadata']['_graph_html']['expires'] ?? null;
@@ -351,8 +366,8 @@ class FragmentStore {
 					}
 					if ($expires <= $now) {
 						$count += (int)@unlink($path);
-					} elseif ($expires !== PHP_INT_MAX) {
-						// Only a hint; admission still checks the exact stored proof.
+					} elseif (!$sourceBound && $expires !== PHP_INT_MAX && $modified !== $expires) {
+						// Keep the legacy mtime migration, never touch a reviewed payload.
 						@touch($path, $expires);
 					}
 				}
