@@ -27,7 +27,7 @@ function wdGraphHttpSettings( $settings ): void {
 		] : [],
 		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
 		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
-		'CacheEpoch' => '20200101000000', 'JobRunRate' => 0,
+		'CacheEpoch' => $cfg['fixture_replay_cache_epoch'] ?? '20200101000000', 'JobRunRate' => 0,
 		// MW intentionally marks responses as substitutes if database messages
 		// are disabled. The baseline must exercise normal cacheable rendering.
 		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
@@ -38,6 +38,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'WikidebatesGraphMove' => $state . '/move-readiness.log',
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
+		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',

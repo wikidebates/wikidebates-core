@@ -1422,6 +1422,82 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
+	public function parentRetentionAcrossRelease( string $title, string $formerParent ): void {
+		$before = $this->parentRetentionSnapshot( $title );
+		$reading = $this->targetedFragmentFiles( $title );
+		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents( $path );
+		$cfg = json_decode( $raw, true, 32, JSON_THROW_ON_ERROR );
+		$originalContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+			$cfg['review'], $this->language );
+		check( is_string( $originalContract ), 'Original disposable contract' );
+		$securityEpoch = hash( 'sha256', 'disposable-file-security-epoch' );
+		$legacy = [];
+		$count = 0;
+		foreach ( [ 'html' => $before['files'], 'reading' => $reading ] as $kind => $files ) {
+			foreach ( $files as $file => $facts ) {
+				if ( !str_ends_with( $file, '.cache' ) ) { continue; }
+				$entry = json_decode( gzdecode( file_get_contents( $file ) ), true, 512, JSON_THROW_ON_ERROR );
+				same( 1, $entry['retention']['version'], 'Actual original V1 publication' );
+				$source = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::legacySource(
+					$entry['identity'], $kind );
+				check( is_string( $source ), 'Exact fixture predecessor identity' );
+				$legacy[$source] = $securityEpoch;
+				$count++;
+			}
+		}
+		same( 4, $count, 'Three HTML and one direct Reading predecessor' );
+		$cfg['fixture_file_replay'] = [ 'security_epoch' => $securityEpoch, 'legacy_sources' => $legacy ];
+		$cfg['fixture_replay_cache_epoch'] = '20210101000000';
+		$cfg['review']['reader_review_sha256'] = hash( 'sha256', 'disposable-successor-reader-review' );
+		$nextContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+			$cfg['review'], $this->language );
+		check( is_string( $nextContract ) && $nextContract !== $originalContract, 'Distinct live successor contract' );
+		$db = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore::database();
+		$factory = \MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory();
+		$publish = static function ( string $contract ) use ( $db, $factory ): void {
+			$epoch = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::epoch( $db );
+			$factory->commitPrimaryChanges( __METHOD__ );
+			check( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::checkpoint(
+				$db, $epoch, $contract, time() + 300, time() ), 'Disposable checkpoint only' );
+			$factory->commitPrimaryChanges( __METHOD__ );
+		};
+		$write = static function ( array $values ) use ( $path ): void {
+			check( file_put_contents( $path, json_encode( $values, JSON_THROW_ON_ERROR ) ) !== false,
+				'Disposable config updated' );
+		};
+		try {
+			$publish( $nextContract );
+			$this->setFlag( 'rotate-domain', true );
+			$write( $cfg );
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Original HTML bytes/inode/mtime survive contract and epochs' );
+			same( $fragment['html'], $this->readApi( $title, 'vector', 'fragment-cache', 'after-release' )['html'],
+				'Original Reading survives contract and epochs' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Original Reading file unchanged' );
+			$revoked = $cfg;
+			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
+			$write( $revoked );
+			same( 4, $this->parentRetentionSecurityRefusal( $title, $formerParent, 'replay-security-revoked' ),
+				'Explicit epoch rotation revokes all predecessor files' );
+			$write( $cfg );
+			same( $before, $this->parentRetentionSnapshot( $title ), 'Restored fixture approval permits original HTML' );
+			same( $fragment['html'], $this->readApi( $title, 'minerva', 'fragment-cache', 'restored-replay-approval' )['html'],
+				'Restored fixture approval permits original Reading' );
+			same( $reading, $this->targetedFragmentFiles( $title ), 'Replay does not replace original Reading' );
+			echo 'WD_FILE_CROSS_CONTRACT_REPLAY ' . json_encode( [
+				'language' => $this->language, 'original_files' => 4, 'http_cli_hits' => 6,
+				'reading_hit' => true, 'unchanged_files' => true, 'security_revocation' => true,
+				'production_authority' => false, 'actual_software_checkout' => false,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		} finally {
+			file_put_contents( $path, $raw );
+			$this->setFlag( 'rotate-domain', false );
+			$publish( $originalContract );
+		}
+	}
+
 	/** Only disposable fixture files: restore the original inode after each refusal. */
 	public function parentRetentionTamper( string $title, int $formerParent, bool $derived = false ): int {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );

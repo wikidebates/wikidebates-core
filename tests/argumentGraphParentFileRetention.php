@@ -67,6 +67,8 @@ same( $cli['html'], $fragment()['html'], 'Original direct CLI fragment remains r
 same( 'fragment-cache', $fragment()['source'], 'Actual direct CLI file hit' );
 $httpLab->parentRetentionFreshView( $b, [ $alpha ], [ $beta ] );
 $commit();
+$httpLab->parentRetentionAcrossRelease( $b, $beta );
+$commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();
 $deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
