@@ -101,12 +101,13 @@ final class GraphHtmlCache {
 		return $proof['stamp'];
 	}
 
-	private static function admits(?array $entry, $title, array $identity): bool {
+	private static function admits(?array $entry, $title, array $identity, bool $retain = true): bool {
 		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
 			return false;
 		}
-		return GraphRenderCache::admits(self::stampForEntry($entry), $title, $identity['pageid'],
-			$identity['revision'], $identity['touched'], 'page-view');
+		return is_string($entry['variant'] ?? null) &&
+			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
+				'page-view', 'html', $entry['variant'], $retain);
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
@@ -201,7 +202,10 @@ final class GraphHtmlCache {
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
 				$entry = $store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'];
-				if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+				// A retained file may satisfy its own prewarm, but a new
+				// Reading fragment still needs a strictly current source.
+				if (($entry['variant'] ?? null) === $lookup &&
+					self::admits($entry, $title, $identity, !$allowExactSource)) {
 					return $entry;
 				}
 			}
@@ -469,8 +473,16 @@ final class GraphHtmlCache {
 						self::bypass($context, 'graph-proof');
 						return $html;
 					}
-					if ($store->publish($key, $variant, $identity, $snapshot['generation'], $html, $headers,
-						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp))) {
+					$args = [$key, $variant, $identity, $snapshot['generation'], $html, $headers,
+						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp)];
+					// Older Farm stores remain compatible and publish strict-only
+					// entries. Seal only here, after the strict render proof.
+					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
+						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
+						$args[] = static fn(array $entry): ?array =>
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant);
+					}
+					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');
 					} else {
 						self::bypass($context, 'not-stored');

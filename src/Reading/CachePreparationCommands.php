@@ -2,6 +2,8 @@
 
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
+use MediaWiki\Extension\MinervaFileCache\TargetedHttpPacing;
+
 /**
  * Sequential, bounded subprocesses for a single page. No shell is involved.
  * Each command still performs its own authorization and cacheability checks.
@@ -38,15 +40,18 @@ final class CachePreparationCommands {
 			$statuses = [];
 			$previousMadeHttpRequest = false;
 			foreach ($this->minervaDevices as $device) {
-				// The targeted Minerva CLI no longer waits after its lone GET.
-				// When preparing two variants, pace only between actual HTTP
-				// requests. LOCAL_HIT uses disk and needs no network throttle.
-				if ($previousMadeHttpRequest) {
+				// With the matching Farm capability, let the child check the
+				// second variant locally before deciding whether to wait.
+				// Older Farm installations retain the full parent-side delay.
+				$deferPacing = $previousMadeHttpRequest &&
+					defined(TargetedHttpPacing::class . '::VERSION') && TargetedHttpPacing::VERSION === 1;
+				if ($previousMadeHttpRequest && !$deferPacing) {
 					usleep($this->minervaDelayMs * 1000);
 				}
 				$args = [
 					'MinervaFileCache:prewarm', '--page-id=' . $pageId,
 					'--device=' . $device, '--skip-valid',
+					...($deferPacing ? ['--pace-before-http'] : []),
 					'--delay-ms=' . $this->minervaDelayMs, '--timeout=30', '--retries=0'
 				];
 				$command = [PHP_BINARY, $this->entrypoint, ...$args, '--wiki=' . $this->wiki];
@@ -90,6 +95,51 @@ final class CachePreparationCommands {
 			return ['ok' => false, 'status' => $result['status']];
 		}
 		return CachePreparationResults::interpret($phase, $pageId, 0, $result['stdout']);
+	}
+
+	/** Fixed peer status probe; expose only the gate identity. */
+	public function farmGateIdentity(): ?string {
+		return $this->farmGateStatus()['identity'] ?? null;
+	}
+
+	/** Bounded peer checkpoint admission hint, never a worker credential. */
+	public function farmGateStatus(): ?array {
+		$result = $this->execute([PHP_BINARY, $this->entrypoint,
+			'Wikidebates:prepareParallelCaches', '--wiki=' . $this->wiki, '--status']);
+		if (!$result['ok']) { return null; }
+		$row = json_decode($result['stdout'], true);
+		$wiki = match ($this->wiki) {
+			'fr' => 'frwikidebates', 'en' => 'enwikidebates', default => $this->wiki
+		};
+		if (!is_array($row) || ($row['type'] ?? null) !== 'wikidebates-parallel-backfill' ||
+			($row['wiki'] ?? null) !== $wiki || ($row['mode'] ?? null) !== 'status' ||
+			!is_string($row['farm_gate_identity'] ?? null) ||
+			!preg_match('/\A[a-f0-9]{64}\z/D', $row['farm_gate_identity'])) {
+			return null;
+		}
+		$checkpoint = $row['checkpoint'] ?? null;
+		$terminal = is_array($checkpoint) && (
+			in_array($checkpoint['state'] ?? null, ['complete', 'retired'], true) ||
+			(($checkpoint['state'] ?? null) === 'trial-ended' && ($checkpoint['trial'] ?? false) === true)
+		);
+		return ['identity' => $row['farm_gate_identity'], 'terminal' => $terminal];
+	}
+
+	/** Fixed read-only queue summary, not an arbitrary command interface. */
+	public function queueSummary(): ?int {
+		$result = $this->execute([PHP_BINARY, $this->entrypoint,
+			'Wikidebates:inspectCachePreparationQueue', '--wiki=' . $this->wiki, '--summary', '--json']);
+		if (!$result['ok']) { return null; }
+		$row = json_decode($result['stdout'], true);
+		$wiki = match ($this->wiki) {
+			'fr' => 'frwikidebates', 'en' => 'enwikidebates', default => $this->wiki
+		};
+		if (!is_array($row) || ($row['wiki'] ?? null) !== $wiki ||
+			($row['mode'] ?? null) !== 'summary' || !is_int($row['total'] ?? null) ||
+			$row['total'] < 0 || $row['total'] > 1000000) {
+			return null;
+		}
+		return $row['total'];
 	}
 
 	/**

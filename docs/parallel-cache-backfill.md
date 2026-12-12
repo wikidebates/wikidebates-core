@@ -341,3 +341,445 @@ essai ; les pages déjà préparées peuvent influencer la comparaison.
 Vérifier également les consommateurs externes de `--status` avant livraison :
 ils doivent distinguer un test terminé du remplissage complet. Aucun
 changement d'ordonnancement privé, de TTL ou de profil HTML n'est fourni.
+
+### Deux régimes, plafond actif indépendant des plages (candidat expérimental)
+
+Le nombre `--workers` fixe les plages du journal. Un superviseur SQL certifié
+peut désormais préciser `--regime=maintenance --active-workers=2` (ou 3)
+avec un nombre de plages plus élevé, sans repartitionner les checkpoints.
+Sans ces options explicites, les limites du pilote restent inchangées.
+
+La reconstruction massive reste réservée à `--regime=massive --trial` et
+exige des valeurs explicites pour `--workers`, `--active-workers`,
+`--max-load` et le budget de l'essai. Le superviseur borne la capacité CPU
+par l'affinité et les quotas cgroup v2 observables, conserve deux CPU logiques
+de marge, limite les permis aux plages existantes (16 au maximum), et garde
+les mêmes seuils RAM, HTTP, SQL et le permis réservé aux modifications.
+Une observation CPU indisponible ou incohérente interdit le régime massif.
+Les processus de plages inactives peuvent toutefois rester en mémoire ;
+les permis ne sont pas une réservation CPU ni une isolation des visiteurs.
+
+Les plafonds locaux 2, 3, 4, 6, 8, 9 doivent être étudiés successivement
+sur le serveur à 12 CPU logiques, avec arrêt dès dégradation ou refus HTTP.
+Le dernier plafond représente 10 préparations pour la ferme lorsque le
+coordinateur de l'autre wiki travaille également. Ne pas
+lancer deux superviseurs massifs simultanément. L'intégration au dispatcher,
+le budget commun FR/EN, le contrôle des processus orphelins inter-wikis,
+la pression PHP-FPM et le choix automatique du régime par couverture restent
+des conditions préalables à l'activation permanente. Cette branche ne doit
+pas être déployée ni fusionnée avant ces validations et la résolution du
+blocage du dispatcher privé. Aucun TTL ni cache n'est supprimé.
+
+#### Budget commun FR/EN (candidat, non activé)
+
+Configurer le même répertoire privé existant (0700), hors racine web, via
+`WikidebatesCachePreparationFarmDirectory` sur les deux wikis, après preuve
+que les deux chemins désignent le même inode et que les anciens processus
+ont été collectés. La valeur par défaut `false` conserve le comportement
+antérieur, mais interdit le régime massif.
+
+Un seul superviseur parallèle peut détenir le verrou commun. Au démarrage,
+il vérifie que les gardes FR et EN sont libres avant de créer ou reprendre
+un journal. Après publication de sa session, il libère la garde de l'autre
+wiki, qui peut servir ses modifications par le coordinateur quotidien.
+Les enfants conservent leur garde locale partagée jusqu'à leur sortie ;
+les coordinateurs quotidiens prennent cette garde en exclusif. Une ancienne
+session ne peut rejoindre un nouveau superviseur. Une disparition du parent
+ne libère pas les gardes détenues par les enfants. Un démarrage concurrent
+ou une garde occupée refuse la préparation sans avancer le curseur.
+
+Sur 12 CPU logiques, la première politique réserve deux CPU aux autres
+services et un permis au coordinateur ordinaire de l'autre wiki : plafond
+local 9, dont 1 pour les modifications et 8 historiques ; plafond commun
+10, sans affectation exclusive de CPU. Le plafond de 10 décrit désormais
+le budget de la ferme, pas celui d'un seul superviseur. Les outils de rendu
+manuels hors coordinateurs ne participent pas à cette garantie et doivent
+être exclus pendant les essais. L'activation sur un seul wiki ne prouve
+pas l'exclusion inter-wikis : la vérification coordonnée du réglage est
+obligatoire avant toute mise en service. Les crons et le dispatcher privé
+restent inchangés.
+
+Les descripteurs du superviseur sont fermés lors des exec des enfants.
+Les gardes effectivement acquises par un coordinateur quotidien ou un
+travailleur restent en revanche héritables par ses sous-processus de rendu :
+une disparition du travailleur ne doit pas rendre son rendu orphelin invisible
+au prochain superviseur. Ce comportement est vérifié sur de vrais processus
+PHP jetables et dépend du modèle Linux/exec testé ; aucune promesse de
+compatibilité avec un autre système d'exploitation n'est faite.
+
+#### Choix du régime à partir de la couverture (prévisualisation seulement)
+
+Le calcul est partagé dans `ParallelBackfillRegimePolicy`. Il n'exécute
+aucun rendu, ne modifie aucun journal et ne choisit pas un nombre de workers.
+Les deux commandes de diagnostic du superviseur utilisent `--reviewed-graph`
+et ne peuvent pas être combinées avec `--execute` ni avec les options de
+préparation. `--regime-context` rapporte la signature du contexte et la
+génération propre. Un collecteur local de confiance doit vérifier la même
+version exacte du logiciel, capturer ce contexte avant et après chaque audit,
+et ne transmettre que des observations complètes avec contexte inchangé.
+Le contexte n'est ni une preuve de provenance du rapport, ni une autorisation
+de rendu. Le collecteur de production reste à raccorder et valider.
+
+`--regime-preview` lit au maximum 64 Kio de JSON sur stdin :
+`current_regime` (`maintenance` ou `massive`) et `observations`, une liste
+ordonnée de deux objets. Chaque objet contient `context` (le contexte exact),
+`started_at`, `finished_at` (secondes Unix), `seed` (distinct d'un audit à
+l'autre), `mode: html`, `complete: true`, `profile_aware: true`, `groups`
+(les deux strates du rapport d'admissibilité conjointe, avec `population`,
+`selected`, `checked`, `excluded_or_changed`, `variants` et `joint`), et
+`queues` (totaux FR/EN par identifiant de wiki). Les audits doivent porter
+sur 200 pages par strate, ou toute la strate si elle est plus petite.
+Ils sont séparés d'au moins une minute, durent au plus cinq minutes chacun,
+remontent à moins de 30 minutes et le dernier à moins de cinq minutes.
+
+La politique pondère les strates par leur population, garde les exclusions
+et les observations incertaines dans le dénominateur, et soustrait une borne
+supérieure des refus de preuve SQL des pages présentant une lacune. Une
+lacune candidate n'est pas une garantie de cacheabilité. Deux observations
+avec au moins 60 % de lacunes candidates et une estimation d'au moins 1 000
+pages candidates permettent de recommander le régime massif ; deux mesures
+avec au moins 90 % de pages entièrement admises recommandent le retour à
+l'entretien. Entre les seuils, conserver le régime déclaré. Des refus de
+preuve ou autres observations douteuses dépassant 5 %, une augmentation
+marquée de l'une des files, une preuve périmée ou une pression sur les
+ressources ramènent la recommandation à l'entretien. Les estimations ne sont
+ni un recensement ni des HIT visiteurs ; ne pas additionner files et lacunes.
+
+La prévisualisation réutilise les lectures CPU, RAM et latence SQL du
+superviseur, sans lancer de GET HTTP. Elle est destinée aux frontières de
+lots collectés, pas à l'augmentation des permis d'un superviseur actif.
+Les seuils sont des valeurs initiales prudentes à calibrer. Les contrôles
+HTTP/PHP-FPM et le budget commun des deux wikis restent obligatoires pour
+une exécution réelle ; ce rapport ne peut jamais l'autoriser. Le passage
+automatique effectif, la provenance durable des observations, l'intégration
+au collecteur et au dispatcher restent à valider avant activation.
+
+#### Périmètre intégral des essais de reconstruction
+
+`--full-sweep` est une option explicite réservée à `--trial`. Elle crée les
+plages depuis l'identifiant zéro au lieu de prendre pour origine le curseur
+ordinaire, sans modifier ce dernier. Le journal conserve séparément
+`start_after` (origine des plages) et `trial_cursor_before` (curseur ordinaire
+à préserver). Une reprise doit conserver le même périmètre, la même géométrie
+et le même curseur ordinaire ; une divergence interdit la fin normale de
+l'essai. Les anciens journaux sans ce champ conservent leur sémantique.
+Un essai borné peut s'arrêter avant la fin des plages : il ne constitue pas
+une reconstruction intégrale terminée. Aucun changement de la politique
+de reprise ou de retraite explicite d'un essai échoué n'est introduit.
+La reconstruction permanente et le choix automatique des cycles restent
+soumis aux validations du dispatcher et aux mesures en production.
+
+#### Mesure des pages distinctes durant un essai
+
+Le superviseur collecte sur les pipes stdout existants des événements privés
+après chaque validation durable d'une page historique ou acquittement de
+file directe. Il ne conserve ni ne publie la liste des identifiants dans
+son rapport : seuls les agrégats sont exportés. Les autres diagnostics
+continuent à être transmis. Cette instrumentation est limitée aux essais.
+
+`page_measurements.status=reconciled` signifie que les quatre compteurs
+observés correspondent exactement aux deltas du journal pour cette session
+(`completed`, `skipped`, `deferred`, `queue_acknowledged`). Les plages sont
+contrôlées et les événements du balayage doivent être croissants. Les
+acquittements répétés et communs aux deux sources comptent plusieurs
+opérations mais une seule page distincte. Un événement perdu (par exemple
+après la mise à jour durable et avant l'écriture du pipe), incohérent,
+incomplet ou au-delà du budget de 200 000 événements invalide uniquement
+la mesure, pas le checkpoint. `unavailable` ne doit jamais être interprété
+comme zéro page. Les comptes distincts sont limités à la session observée,
+non cumulables entre reprises sans déduplication et ne démontrent ni la
+couverture ni l'admissibilité persistante des caches. Les compteurs de
+créations et de réutilisations par phase restent distincts.
+
+Le laboratoire HTTP MariaDB FR/EN conserve l'essai collecté ordinaire et
+ajoute un essai depuis zéro avec arrêt après progression, puis contrôle
+la reprise réelle du curseur ordinaire. Les témoins
+`full_sweep_preserved_cursor` et `distinct_page_measurements` doivent
+être présents dans les validations publiques et privées du candidat exact.
+Ces tests ne requièrent pas une reconstruction complète de la production.
+
+#### Production d'une observation de régime (candidat, lecture seule)
+
+`prepareParallelCaches --reviewed-graph --regime-observation --wiki=fr`
+(ou `en`) produit une observation ou `observation: null`. Réutilise la
+mesure passive précédemment exercée, maintenant dans le candidat : lecture
+des mêmes clés de profil que le préchauffage, verrous existants non bloquants,
+validation exacte des entrées, preuve SQL, échantillon de 200 par strate.
+Les empreintes Git des validateurs privés directement réutilisés sont
+figées pour ce candidat (Core et MinervaFileCache de la Ferme #694) ; une
+version inconnue refuse la mesure, ne doit pas être acceptée en modifiant
+simplement les empreintes sans revue et tests. Aucun appel de rendu, de
+publication HTML ou d'acquittement. Les deux totaux de file sont mesurés
+par le diagnostic existant et son lanceur borné, avec les effets ordinaires
+des verrous de cette inspection, pas des écritures de contenu. Les mesures
+restent non atomiques ; elles ne sont pas un taux de HIT visiteurs.
+
+Exécuter uniquement sous le verrou partagé de déploiement existant. Le
+collecteur vérifie le contexte SQL et la signature avant/après et refuse
+les observations incomplètes ; la graine est aléatoire et distincte. Un
+producteur de confiance doit conserver deux observations séparées d'au
+moins une minute et les transmettre à `--regime-preview` sur le même
+runtime exact. Le résultat ne déclenche jamais une préparation. La
+persistance et le raccordement au dispatcher restent à réaliser ; aucune
+nouvelle cron ou activation de régime ne fait partie de ce candidat.
+
+Le laboratoire HTTP doit aussi attester `passive_paired_coverage` : le
+collecteur observe un argument dont les trois variantes HTTP et Lecture
+ont déjà été admis, sans modifier le checkpoint, changer le contexte SQL
+ni déclencher de nouveau rendu. Ce test porte sur le lecteur d'audit réel,
+pas encore sur le passage automatique du régime en production.
+
+
+#### Conservation des observations (candidat, conseil uniquement)
+
+Sous le même verrou partagé de déploiement, `prepareParallelCaches
+--wiki=fr --reviewed-graph --regime-refresh` conserve au plus deux
+observations dans le répertoire parallèle privé du wiki. Une nouvelle
+collecte ne démarre pas moins d'une minute après la précédente, même entre
+processus. Une mesure échouée ou un contexte différent casse la chaîne
+de preuves. Un verrou non bloquant empêche les collectes concurrentes ;
+l'état est publié par remplacement atomique et ne modifie ni le checkpoint
+ni le curseur ordinaire. Une interruption pendant la collecte laisse
+une tentative persistante sans recommandation massive. Les ressources et
+le contexte sont vérifiés à nouveau avant toute recommandation.
+L'état ne contient aucune autorisation d'exécution. Ce mode reste
+explicitement demandé ; aucun cron, benchmark ou régime massif automatique
+n'est activé par ce candidat.
+
+
+La signature des observations inclut également les sources du collecteur,
+de la politique et de son état persistant, avec revalidation des empreintes
+des validateurs et des services de cache activés. Un déploiement modifiant
+ces sources ne peut donc pas réutiliser une ancienne paire.
+
+Le balayage existant dispose d'un pilote de collecte explicite :
+`WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1` avec
+`WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1`. Avant un lot, s'il reste au moins
+1200 secondes dans la fenêtre, il peut actualiser le conseil sous le verrou
+partagé par commande. Le résultat est réduit à des champs autorisés ; une
+observation indisponible ne bloque pas l'entretien ordinaire. Le conseil
+n'est jamais utilisé pour lancer un superviseur parallèle par ce script.
+Le défaut reste 0 ; aucune modification de crontab n'est prévue ici.
+
+
+#### Reconstruction intégrale reprenable (pilote explicite)
+
+`--full-sweep` sans `--trial` est désormais un cycle de reconstruction
+distinct et reprenable, initialement limité au régime explicite maintenance
+(2–3 préparations, maximum 1800 secondes par session et plafond de charge
+explicite). Le verrou commun FR/EN est obligatoire. Une nouvelle
+reconstruction requiert un checkpoint historique précédent et
+`--new-cycle` ; une reprise ne doit pas comporter `--new-cycle`.
+La géométrie des plages, le seuil supérieur des IDs, la signature et
+`reconstruction_cursor_before` doivent correspondre. Le curseur ordinaire
+reste inchangé même après épuisement de la reconstruction. Les traitements
+directs continuent avec les protections existantes. Ce n'est pas un essai
+collecté : un arrêt laisse un checkpoint reprenable, jamais un succès
+intégral. Une modification de signature refuse la reprise et exige la
+procédure de retrait explicite existante ; aucune adoption de l'ancien
+frontier n'est permise. Les nouveaux IDs restent à la charge de la file
+directe et des cycles ultérieurs.
+
+Ce pilote ne doit pas être activé tant que le dispatcher et les validations
+coordonnées ne sont pas compatibles. Le régime massif à plus de trois
+permis reste réservé aux essais, en attendant les benchmarks de production.
+
+
+#### Coexistence des deux wikis
+
+Le statut exporte `farm_gate_identity` (empreinte de l'identité
+du répertoire commun, sans chemin privé). Avant une reconstruction ou un
+essai massif, le superviseur exige que le statut de l'autre wiki confirme
+la même identité. Une configuration locale seule ne suffit pas.
+
+Le balayage ordinaire de l'autre wiki peut continuer pendant une
+reconstruction explicite à l'état running ou paused, uniquement lorsque
+son propre checkpoint est terminal et que les deux identités correspondent.
+Les anciens remplissages, échecs et configurations inconnues conservent
+le blocage historique. La file directe conserve ses verrous existants.
+Ce changement ne modifie pas le dispatcher privé et ne suffit pas à autoriser
+le déploiement.
+
+
+#### Laboratoire avec deux identifiants de wiki réels
+
+La campagne HTTP CI peut créer les deux bases nommées uniquement dans
+le conteneur MariaDB jetable sans réseau, sans aucune base utilisateur
+préexistante. Les processus descendants vérifient le marqueur privé du
+laboratoire, le socket et leur liste de commandes. Le second wiki ne
+permet ici que le diagnostic de statut fixe et le coordinateur direct
+sur sa file vide, pour vérifier la coexistence réelle sous le verrou commun. Les tests locaux ordinaires conservent leurs bases à
+identifiant aléatoire. Aucun changement de contrat de production.
+
+
+La campagne impose un refus avec deux répertoires de verrou différents,
+puis lance une reconstruction non expérimentale explicite à deux permis.
+Un rendu HTTP réel est suspendu à la barrière du laboratoire, le
+coordinateur direct du second wiki doit s'exécuter, puis le superviseur
+est arrêté et collecté. La reprise à trois permis, sans nouvelle
+géométrie de plages, doit couvrir exactement les IDs non redirigés du
+jeu de données. Le curseur ordinaire reste intact, y compris au terme
+du cycle. Le témoin `durable_reconstruction_resumed` identifie ce test ;
+il ne constitue pas un benchmark de production.
+
+
+#### Mémoire de la dernière reconstruction terminée
+
+Le checkpoint conserve `last_reconstruction` après la fin réelle d'un
+balayage intégral. Il contient seulement une identité de cycle dérivée,
+la signature du cache et l'instant de fin. Un essai, une interruption
+ou un nouveau cycle non terminé ne remplace pas cette mémoire. Les anciens
+checkpoints de reconstruction terminés restent lisibles. Cette information
+doit permettre à la planification de distinguer un cache à reconstruire
+d'un balayage déjà effectué dont certains fichiers restent inéligibles.
+
+
+#### Planification sans boucle de reconstruction
+
+Le conseil de lancement exige deux observations indépendantes de manque
+important, et non le simple maintien du régime par hystérésis. Après
+une reconstruction intégrale terminée, les observations doivent être
+postérieures à sa fin. Avec la même signature de cache, une nouvelle
+reconstruction exige en outre une preuve intermédiaire de couverture
+restaurée (deux observations à au moins 90 %), puis deux nouvelles
+observations de manque important. Un changement de signature peut
+justifier un nouveau cycle avec des preuves récentes. La preuve de
+rétablissement est propre au cycle terminé et à la version des validateurs.
+
+Les cycles planifiés portent un marqueur distinct. Une reprise automatique
+ne peut adopter un cycle manuel, en échec, retiré, incompatible ou
+explicitement arrêté par l'opérateur. Un battement de coeur récent interdit
+la reprise automatique. Ce code exprime un conseil ; les verrous et les
+autres conditions de lancement restent obligatoires.
+
+
+La preuve de rétablissement est conservée dans le fichier privé des
+observations (schéma 2, migration du schéma 1 sans preuve inventée).
+Le diagnostic `--regime-refresh` publie également `schedule.action`
+(start, resume, maintenance, wait), toujours avec
+`execution_authorized=false`. L'admission peut relire ces mesures
+localement en recalculant la décision, sans accepter de preuve fournie
+sur stdin ni écrire le journal des travaux. Le diagnostic ne déclenche
+aucune exécution.
+
+
+#### Admission du pilote planifié
+
+L'option `--scheduled-reconstruction` est une autorisation explicite
+d'essayer le pilote à 2–3 permis, sous le helper partagé de déploiement,
+avec toutes les options de reconstruction reviewed habituelles et sans
+`--new-cycle`. Le superviseur détermine lui-même si un nouveau cycle
+ou une reprise est justifié, en relisant les observations privées sous
+les verrous réels, sans collecter de nouveaux échantillons pendant
+l'admission. Il refuse un second cycle si l'autre wiki n'a pas un
+checkpoint terminal et le même verrou commun. Les ressources et le
+contexte reviewed sont vérifiés à nouveau. La reprise conserve les
+plages existantes et exige les mêmes options de géométrie. Un résultat
+`schedule-deferred` ne change aucun checkpoint. Le pilote reste
+explicitement demandé ; aucun cron n'est encore modifié.
+
+
+La campagne HTTP nommée vérifie également le refus du pilote sans
+helper partagé, le refus de `--new-cycle` imposé par l'appelant, le
+refus d'un pair non terminé et l'absence de nouveau checkpoint lorsque
+le pair est terminal mais que les preuves locales sont insuffisantes.
+Elle invoque la véritable fonction `run_locked` du helper Farm sur
+un répertoire jetable uniquement. Aucun seuil de production n'est
+abaissé dans ce test. Les décisions positives et le réarmement sont
+couverts par les tests de politique et de persistance ; un lancement
+automatique positif reste à vérifier avec des mesures réelles.
+
+
+#### Raccordement opt-in à la fenêtre historique
+
+Le script `scanCacheWindow.sh` accepte désormais
+`WD_CACHE_WINDOW_SCHEDULED_RECONSTRUCTION=1`, uniquement avec
+`WD_CACHE_WINDOW_REGIME_OBSERVATIONS=1` et
+`WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1`. Le défaut reste désactivé.
+Il n'ajoute aucun cron. Le pilote utilise trois plages et au plus
+trois permis, une session de 900 secondes maximum avant demande
+d'arrêt, et exige au moins 1200 secondes de fenêtre restante
+(marge de collecte, pas une échéance de terminaison forcée).
+Une seule tentative planifiée est permise par fenêtre.
+
+Un conseil de démarrage n'est jamais une autorisation : le superviseur
+relit les preuves et les deux checkpoints sous les verrous existants.
+Un cycle planifié inachevé peut reprendre sans nouvelle observation de
+cache froid ; il ne peut jamais retomber sur son propre balayage
+ordinaire. Seul un nouveau cycle refusé avec décision maintenance
+peut laisser la fenêtre continuer normalement. La contention, le
+manque de temps, un arrêt opérateur ou un rapport invalide n'avancent
+pas le curseur. L'option JSON du superviseur planifié ne publie que le
+rapport final ; les journaux d'incidents durables restent actifs.
+Les traces arbitraires des enfants ne sont pas diffusées dans le cron.
+Le pilote ne permet pas encore le régime massif de production.
+
+
+La contention normale sur le verrou commun ou le worker local renvoie
+un rapport JSON de report sans erreur et sans mutation du checkpoint.
+La campagne HTTP vérifie ce comportement avec un véritable verrou du
+wiki pair, et le test shell utilise aussi le helper Farm réel sur un
+répertoire temporaire pour le chemin de reprise planifiée.
+
+
+#### Contrôle CPU pendant les essais massifs
+
+Le plafond local et le seuil de charge restent liés à la capacité CPU
+observée, non au nombre déclaré de processeurs de la machine.
+À chaque contrôle des ressources du superviseur massif, l'affinité et
+les quotas cgroup v2 sont relus. Une capacité devenue insuffisante ou
+inobservable donne immédiatement zéro nouveau permis et demande l'arrêt
+collecté de l'essai. Les opérations déjà en cours conservent leurs
+protections et sont drainées ; aucune interruption forcée n'est ajoutée.
+Le journal de l'essai reste distinct du curseur ordinaire. Les essais
+massifs restent explicitement demandés et ne peuvent pas être lancés
+par le pilote planifié.
+
+Le rapport final d'un essai inclut désormais
+`trial_resource_measurements` : nombre de mesures, distribution des
+permis échantillonnés (indice = nombre de permis), maximum échantillonné,
+capacité CPU minimale effectivement observée (null en l'absence de
+mesure), indicateur de perte de l'enveloppe CPU. Ces mesures ne sont
+pas pondérées par le temps et ne prouvent ni le nombre de rendus
+effectivement simultanés ni l'utilisation CPU. Un essai avec perte
+d'enveloppe ne constitue pas un benchmark concluant, même si sa collecte
+est terminée. Aucun seuil d'admission n'est abaissé.
+
+
+#### Analyse reproductible des essais
+
+Le rapporteur hors ligne `tests/readingFragments/summarizeReviewedCacheCanary.cjs`,
+initialement préparé sur la branche de test séparée, est intégré au
+candidat et à son CI. Il ne lance aucune maintenance et ne modifie aucun
+fichier de cache. Il lit le statut avant, le journal d'une seule session
+collectée, le statut après, et facultativement les deux prévisualisations
+du curseur ordinaire. Pour analyser un essai massif :
+
+```sh
+node tests/readingFragments/summarizeReviewedCacheCanary.cjs \
+	BEFORE.json RUN.log AFTER.json CURSOR_BEFORE.json CURSOR_AFTER.json
+```
+
+Le rapport confronte les compteurs d'opérations, les pages distinctes
+réconciliées, les échantillons de ressources et le bilan final des permis.
+Les anciens journaux sans observation CPU restent analysables mais sont
+signalés comme non observés sur ce point. Un rapport moderne incomplet ou
+contradictoire est refusé. Une capacité CPU perdue est explicitement
+visible dans le rapport, même après un arrêt collecté réussi.
+Les essais récents associent chaque échantillon de ressources et le
+rapport final à une empreinte SHA-256 de la session privée du journal.
+Le rapporteur vérifie cette empreinte contre le statut après l’essai et
+la séquence des échantillons, sans exporter l’empreinte ni l’identifiant
+privé du worker. Un ancien journal sans cette liaison reste lisible mais
+ne constitue pas une attestation de session. Les échantillons mélangés,
+dupliqués ou réordonnés sont refusés.
+
+Pour comparer les essais, garder le même déploiement, les mêmes variantes,
+les mêmes règles d'admission et des plages comparables ; relever la
+couverture et les files des deux wikis avant et après. Ne pas purger les
+caches pour fabriquer une charge et ne pas assimiler des réutilisations
+à des créations. Les résultats d'un wiki chaud et d'un wiki froid ne
+sont pas directement comparables. La progression vers le palier suivant
+reste une décision explicite fondée également sur la latence visiteur,
+la pression FPM/SQL et la préservation des modifications directes.
+Aucun rapport ne vaut autorisation de déploiement.

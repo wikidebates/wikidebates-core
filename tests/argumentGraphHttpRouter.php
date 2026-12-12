@@ -9,7 +9,8 @@ if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1'
 	exit;
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 512, JSON_THROW_ON_ERROR );
-if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
+if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
 	filetype( $cfg['socket'] ) !== 'socket' ||
 	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) ) {

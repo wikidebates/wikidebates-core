@@ -13,8 +13,10 @@ final class WDGraphHttpLab {
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
 		string $language, array $review, string $deniedTitle ) {
+		$dual = defined('WD_TEST_DUAL_WIKI_HTTP') && WD_TEST_DUAL_WIKI_HTTP === true;
 		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
-			!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database ) ||
+			(!$dual && !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database )) ||
+			($dual && (!wdGraphHttpCiSocket($socket) || $database !== $language . 'wikidebates')) ||
 			!is_file( $install . '/extensions/MinervaFileCache/extension.json' ) ||
 			!is_file( $install . '/skins/MinervaNeue/skin.json' ) ||
 			!is_file( $install . '/extensions/MobileFrontend/extension.json' ) ) {
@@ -24,6 +26,12 @@ final class WDGraphHttpLab {
 		mkdir( $this->state, 0700 );
 		foreach ( [ 'docroot', 'cache', 'html', 'legacy', 'reading' ] as $dir ) {
 			mkdir( $this->state . '/' . $dir, 0700 );
+		}
+		if ($dual) {
+			foreach (['farm-gate', 'farm-gate-peer-mismatch', 'peer-cache', 'peer-html',
+				'peer-legacy', 'peer-reading'] as $dir) {
+				check(mkdir($temporary . '/' . $dir, 0700), 'Private dual-wiki fixture directory');
+			}
 		}
 		$probe = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $error );
 		if ( !$probe ) { throw new RuntimeException( 'Cannot reserve loopback test port' ); }
@@ -35,6 +43,7 @@ final class WDGraphHttpLab {
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
+			'dual_wiki' => $dual,
 			// Project namespace names are derived from these settings. A
 			// different site name silently addresses a nonexistent main page.
 			'sitename' => $config->get( 'Sitename' ),
@@ -266,10 +275,26 @@ final class WDGraphHttpLab {
 			'WD_TEST_REVIEWED_PARALLEL' => '1',
 			'PHP_INI_SCAN_DIR' => (getenv('PHP_INI_SCAN_DIR') ?: '') . ':' . $ini
 		]);
+		unset($env['WD_FARM_DEPLOY_LOCK_MODE'], $env['WD_FARM_DEPLOY_LOCK_FD']);
 		$command = [PHP_BINARY, $cfg['install'] . '/maintenance/run.php'];
-		$spawn = static function (string $name, array $args) use ($command, $env, $wiki): array {
+		$deploymentDirectory = $this->state . '/scheduled-deployment-lock';
+		$spawn = static function (string $name, array $args, ?string $targetWiki = null,
+			bool $shared = false) use ($command, $env, $wiki, $cfg, $deploymentDirectory): array {
 			$log = $env['WD_GRAPH_HTTP_STATE'] . '/parallel-' . $name . '.log';
-			$p = proc_open([...$command, ...$args, '--wiki=' . $wiki],
+			$argv = [...$command, ...$args, '--wiki=' . ($targetWiki ?? $wiki)];
+			if ($shared) {
+				check(($cfg['dual_wiki'] ?? false) === true &&
+					is_dir($deploymentDirectory) && !is_link($deploymentDirectory),
+					'Shared deployment helper is restricted to the private named fixture');
+				$helper = $cfg['install'] . '/maintenance/withFarmDeploymentLock.py';
+				check(is_file($helper), 'Use the actual pinned Farm deployment helper');
+				// Exercise the real helper and its inherited descriptor, but
+				// use only the disposable directory, not the production CLI.
+				$argv = ['/usr/bin/python3', '-B', '-c',
+					'import runpy,sys; from pathlib import Path; module=runpy.run_path(sys.argv[1]); sys.exit(module["run_locked"](Path(sys.argv[2]),sys.argv[3:],True,0))',
+					$helper, $deploymentDirectory, ...$argv];
+			}
+			$p = proc_open($argv,
 				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']],
 				$pipes, null, $env);
 			check(is_resource($p), 'Independent parallel ' . $name . ' process started');
@@ -319,8 +344,10 @@ final class WDGraphHttpLab {
 				'--queue-limit=0', '--minerva-delay-ms=250', '--max-seconds=480', '--json'
 			]);
 			[$collisionExit, $collisionLog] = $collect($children['collision'], 8);
-			check($collisionExit !== 0 && str_contains($collisionLog,
-				'Another preparation worker owns the wiki lock'), 'Ordinary worker is excluded by real supervisor lock');
+			$collisionReason = ($cfg['dual_wiki'] ?? false) ?
+				'Farm preparation gate busy' : 'Another preparation worker owns the wiki lock';
+			check($collisionExit !== 0 && str_contains($collisionLog, $collisionReason),
+				'Ordinary worker is excluded by real supervisor lock');
 			$mutate();
 			touch($release);
 			[$exit, $log] = $collect($children['first']);
@@ -376,6 +403,26 @@ final class WDGraphHttpLab {
 				check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $mobile), 'Resumed Minerva CLI local admission');
 			}
 			same($renderCount, $this->renderCount(), 'All post-resume admission checks avoid new renders');
+			// The production producer reuses these pinned validators. Exercise
+			// its actual aggregate sample against the admitted fixture before
+			// another trial or HTTP request can change the observed files.
+			$coverageFence = \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::capture();
+			check($coverageFence !== null, 'Coverage fixture has a clean graph');
+			// The parent uses a graph-only config; load the exact same extensions,
+			// origins and cache directories as the independent CLI renderers.
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check(is_array($coverage), 'Independent CLI coverage report');
+			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Actual coverage sample observes the fully admitted fixture argument');
+			foreach ($coverage['groups'] as $group) {
+				same($group['selected'], $group['checked'] + $group['excluded_or_changed'],
+					'Coverage sample accounts for every selected page');
+				same($group['checked'], array_sum($group['joint']), 'Actual paired observations account for every checked page');
+			}
+			same($coverageFence, \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::capture(),
+				'Coverage sample preserves the clean graph generation');
+			same($done, $journal->snapshot(), 'Coverage sample does not change the durable checkpoint');
+			same($renderCount, $this->renderCount(), 'Coverage sample does not issue new renders');
 			// A second explicitly requested, disposable trial reuses the real
 			// supervisor and leaves the ordinary cursor to the daily command.
 			$queue->saveDailyCursor($id - 1);
@@ -386,6 +433,80 @@ final class WDGraphHttpLab {
 				$trial['trial'] === true && $trial['trial_end_reason'] === 'range-exhausted' &&
 				$trial['last_failure'] === null && $queue->dailyCursor() === $id - 1,
 				'Actual collected trial preserves ordinary cursor: ' . substr($trialLog, -3000));
+			// Validate real stdout collection, not just the pure telemetry fixture.
+			$assertMeasurements = static function (string $log, array $checkpoint, string $label) use ($spawn, $collect): void {
+				$reports = [];
+				$samples = [];
+				foreach (explode("\n", $log) as $line) {
+					if (!str_starts_with($line, '{"type":"wikidebates-parallel-backfill",')) { continue; }
+					$row = json_decode($line, true);
+					if (is_array($row) && ($row['mode'] ?? null) === 'execute') { $reports[] = $row; }
+					if (is_array($row) && ($row['mode'] ?? null) === 'resources') { $samples[] = $row; }
+				}
+				check(count($reports) === 1, 'Expected exactly one collected supervisor report');
+				$fingerprint = hash('sha256', 'wikidebates-trial-session:' . $checkpoint['run_id']);
+				same($fingerprint, $reports[0]['trial_session_fingerprint'] ?? null, 'Collected report binds to journal session');
+				check(count($samples) > 0, 'Actual trial has resource samples');
+				same(count($samples), $reports[0]['trial_resource_measurements']['samples'] ?? null, 'Actual sample count matches final');
+				foreach ($samples as $index => $sample) {
+					same($fingerprint, $sample['trial_session_fingerprint'] ?? null, 'Resource sample binds to journal session');
+					same($index + 1, $sample['trial_sample_index'] ?? null, 'Actual sample sequence');
+				}
+				$statusChild = $spawn($label . '-status', ['Wikidebates:prepareParallelCaches', '--status']);
+				[$statusExit, $statusLog] = $collect($statusChild, 12);
+				$status = json_decode(trim($statusLog), true);
+				check($statusExit === 0 && is_array($status) && ($status['mode'] ?? null) === 'status' &&
+					($status['checkpoint']['trial_session_fingerprint'] ?? null) === $fingerprint &&
+					!array_key_exists('run_id', $status['checkpoint']), 'Independent status binds the trial without exposing private run ID');
+				$m = $reports[0]['page_measurements'] ?? null;
+				check(is_array($m) && $m['status'] === 'reconciled' &&
+					$m['scope'] === 'supervisor-session', 'Real per-page observations reconcile: ' .
+					substr($log, -3000));
+				foreach (['completed', 'skipped', 'deferred', 'queue_acknowledged'] as $key) {
+					same($checkpoint['metrics'][$key], $m['operations'][$key], 'Real observation counter ' . $key);
+				}
+				$historical = $checkpoint['metrics']['completed'] + $checkpoint['metrics']['skipped'] +
+					$checkpoint['metrics']['deferred'];
+				check($historical > 0 && $m['unique_historical_pages'] === $historical &&
+					$m['unique_prepared_pages'] > 0 &&
+					$m['unique_processed_pages'] === $historical + $m['unique_direct_queue_pages'] -
+						$m['unique_both_sources'],
+					'Actual historical and direct-edit pages are measured separately and deduplicated');
+			};
+			$assertMeasurements($trialLog, $trial, 'trial');
+
+			// Keep the ordinary cursor nonzero while exercising the full ID
+			// range. Stop after real progress rather than require an entire
+			// extra rendering campaign from every CI run.
+			same($newEpoch, $renew(), 'Renew clean generation before full-range trial');
+			$children['full-trial'] = $spawn('full-trial',
+				[...$options, '--trial', '--full-sweep', '--new-cycle']);
+			$deadline = hrtime(true) + 60000000000;
+			do {
+				$progress = $journal->snapshot();
+				if ($progress['run_id'] !== $trial['run_id'] && $progress['state'] === 'running' &&
+					$progress['lanes'][0]['after'] > 0 && $progress['metrics']['completed'] > 0) {
+					$journal->stop();
+					break;
+				}
+				if (!proc_get_status($children['full-trial'][0])['running']) { break; }
+				usleep(20000);
+			} while (hrtime(true) < $deadline);
+			// A terminal stop is idempotent and cannot rewind the cursor.
+			$progress = $journal->snapshot();
+			if ($progress['run_id'] !== $trial['run_id'] && $progress['state'] === 'running') {
+				$journal->stop();
+			}
+			[$fullExit, $fullLog] = $collect($children['full-trial'], 100);
+			$full = $journal->snapshot();
+			check($fullExit === 0 && $full['state'] === 'trial-ended' &&
+				$full['run_id'] !== $trial['run_id'] && $full['trial'] === true &&
+				$full['start_after'] === 0 && $full['trial_cursor_before'] === $id - 1 &&
+				$full['lanes'][0]['after'] > 0 && $full['metrics']['completed'] > 0 &&
+				in_array($full['trial_end_reason'], ['range-exhausted', 'stop-requested'], true) &&
+				$full['last_failure'] === null && $queue->dailyCursor() === $id - 1,
+				'Actual full-range trial starts at zero and preserves ordinary cursor: ' . substr($fullLog, -3000));
+			$assertMeasurements($fullLog, $full, 'full-trial');
 			$children['ordinary-after-trial'] = $spawn('ordinary-after-trial', [
 				'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
 				'--max-seconds=600', '--minerva-delay-ms=250', '--json'
@@ -393,13 +514,206 @@ final class WDGraphHttpLab {
 			[$ordinaryExit, $ordinaryLog] = $collect($children['ordinary-after-trial'], 30);
 			check($ordinaryExit === 0 && $queue->dailyCursor() > $id - 1,
 				'Actual ordinary scan resumes after collected trial: ' . substr($ordinaryLog, -3000));
+			$durableReconstruction = false;
+			$scheduledAdmission = false;
+			if (($cfg['dual_wiki'] ?? false) === true) {
+				// Exercise the real two-wiki admission, with no production
+				// identity exception in the supervisor or farm gate.
+				$ordinaryCursor = $queue->dailyCursor();
+				check($ordinaryCursor > 0, 'Nonzero cursor before durable reconstruction');
+				$rebuild = [...$options, '--regime=maintenance', '--active-workers=2', '--full-sweep'];
+				$oldCheckpoint = $journal->snapshot();
+				$mismatch = $this->state . '/peer-gate-mismatch';
+				touch($mismatch);
+				try {
+					$children['rebuild-mismatch'] = $spawn('rebuild-mismatch', [...$rebuild, '--new-cycle']);
+					[$badExit, $badLog] = $collect($children['rebuild-mismatch'], 25);
+					check($badExit !== 0 && str_contains($badLog,
+						'Both wikis must report the same private farm preparation workspace.'),
+						'Real peer gate mismatch refuses admission: ' . substr($badLog, -3000));
+					same($oldCheckpoint, $journal->snapshot(), 'Mismatch cannot change historical checkpoint');
+					same($ordinaryCursor, $queue->dailyCursor(), 'Mismatch cannot change ordinary cursor');
+				} finally {
+					unlink($mismatch);
+				}
+
+				// Force one real cold render in the disposable cache domain.
+				// Hold it at the existing barrier, then collect all children.
+				$this->setFlag('rotate-domain', true);
+				if (is_file($entered)) { unlink($entered); }
+				if (is_file($release)) { unlink($release); }
+				same($newEpoch, $renew(), 'Clean generation before durable reconstruction');
+				$children['rebuild'] = $spawn('rebuild', [...$rebuild, '--new-cycle']);
+				$deadline = hrtime(true) + 90000000000;
+				do {
+					clearstatcache(true, $entered);
+					if (is_file($entered) || !proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check(is_file($entered), 'Durable reconstruction reached real HTTP barrier: ' .
+					substr((string)file_get_contents($children['rebuild'][1]), -4000));
+				$active = $journal->snapshot();
+				check($active['state'] === 'running' && $active['start_after'] === 0 &&
+					$active['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$active['run_id'] !== $oldCheckpoint['run_id'] &&
+					!isset($active['trial']), 'Real full reconstruction owns independent historical range');
+
+				// The empty disposable peer may still execute its ordinary
+				// queue-only coordinator while the primary owns its gate.
+				$peer = $this->language === 'fr' ? 'en' : 'fr';
+				$peerQueue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue(
+					dirname($this->state), $peer . 'wikidebates');
+				check($peerQueue->pending(1) === [], 'Named peer fixture has no editorial work');
+				$children['rebuild-peer'] = $spawn('rebuild-peer', [
+					'Wikidebates:prepareDailyCaches', '--execute', '--queue-only', '--limit=1',
+					'--queue-limit=1', '--max-seconds=480', '--minerva-delay-ms=250', '--json'
+				], $peer);
+				[$peerExit, $peerLog] = $collect($children['rebuild-peer'], 10);
+				check($peerExit === 0, 'Real peer direct coordinator can coexist: ' . substr($peerLog, -3000));
+				$peerReport = json_decode(trim($peerLog), true, 32, JSON_THROW_ON_ERROR);
+				check(($peerReport['wiki'] ?? null) === $peer . 'wikidebates' &&
+					($peerReport['mode'] ?? null) === 'execute' &&
+					($peerReport['queue_processed'] ?? null) === 0 &&
+					($peerReport['scan_processed'] ?? null) === 0,
+					'Peer coordinator actually ran against its own empty disposable database');
+
+				$journal->stop();
+				touch($release);
+				[$rebuildExit, $rebuildLog] = $collect($children['rebuild'], 100);
+				$rebuildPaused = $journal->snapshot();
+				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&
+					$rebuildPaused['run_id'] === $active['run_id'] &&
+					$rebuildPaused['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildPaused['last_failure'] === null &&
+					$rebuildPaused['stop_requested'] === true && $rebuildPaused['desired_workers'] === 0 &&
+					$rebuildPaused['metrics']['completed'] + $rebuildPaused['metrics']['skipped'] > 0 &&
+					$queue->dailyCursor() === $ordinaryCursor,
+					'Real reconstruction clean stop keeps durable progress: ' . substr($rebuildLog, -4000));
+
+				// The primary historical coordinator must not advance until
+				// the reconstruction is finished, even after worker collection.
+				$children['rebuild-daily-blocked'] = $spawn('rebuild-daily-blocked', [
+					'Wikidebates:prepareDailyCaches', '--execute', '--limit=1', '--queue-limit=0',
+					'--max-seconds=480', '--minerva-delay-ms=250', '--json'
+				]);
+				[$blockedExit, $blockedLog] = $collect($children['rebuild-daily-blocked'], 15);
+				check($blockedExit !== 0 && str_contains($blockedLog, 'An unfinished parallel backfill exists'),
+					'Own historical scan remains blocked after collected pause');
+				same($rebuildPaused, $journal->snapshot(), 'Rejected ordinary scan does not change reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Rejected ordinary scan leaves cursor intact');
+
+				// Resume the same fixed ranges with a different permit ceiling,
+				// without --new-cycle. Every scanned page is accounted for once.
+				same($newEpoch, $renew(), 'Clean generation before durable resume');
+				$resumeOptions = array_map(static fn(string $arg): string =>
+					$arg === '--active-workers=2' ? '--active-workers=3' : $arg, $rebuild);
+				$children['rebuild-resume'] = $spawn('rebuild-resume', $resumeOptions);
+				[$rebuildResumeExit, $rebuildResumeLog] = $collect($children['rebuild-resume'], 180);
+				$rebuildDone = $journal->snapshot();
+				check($rebuildResumeExit === 0 && $rebuildDone['state'] === 'complete' &&
+					$rebuildDone['run_id'] !== $rebuildPaused['run_id'] &&
+					$rebuildDone['high_watermark'] === $rebuildPaused['high_watermark'] &&
+					$rebuildDone['reconstruction_cursor_before'] === $ordinaryCursor &&
+					$rebuildDone['last_failure'] === null &&
+					$queue->dailyCursor() === $ordinaryCursor,
+					'Actual resumed reconstruction exhausts its original ranges without cursor reset: ' .
+					substr($rebuildResumeLog, -4000));
+				foreach ($rebuildPaused['lanes'] as $lane => $oldLane) {
+					$finishedLane = $rebuildDone['lanes'][$lane];
+					check($finishedLane['start'] === $oldLane['start'] &&
+						$finishedLane['end'] === $oldLane['end'] && $finishedLane['done'],
+						'Exact durable range geometry preserved through real resume');
+				}
+				$db = \MediaWiki\MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
+				$expectedPages = (int)$db->newSelectQueryBuilder()->select('COUNT(*)')->from('page')
+					->where(['page_is_redirect' => 0, $db->expr('page_id', '>', 0),
+						$db->expr('page_id', '<=', $rebuildDone['high_watermark'])])
+					->caller(__METHOD__)->fetchField();
+				$scanned = static fn(array $checkpoint): int => $checkpoint['metrics']['completed'] +
+					$checkpoint['metrics']['skipped'] + $checkpoint['metrics']['deferred'];
+				check($scanned($rebuildDone) === $expectedPages &&
+					$scanned($rebuildDone) >= $scanned($rebuildPaused) && $expectedPages > 0,
+					'Durable resumed sweep accounts once for every actual nonredirect page ID');
+				$durableReconstruction = true;
+
+				// The production threshold intentionally exceeds this small
+				// corpus. Test actual admission refusals rather than inventing
+				// a positive coverage sample or weakening the CPU gate.
+				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
+				$scheduled = [...$rebuild, '--scheduled-reconstruction', '--json'];
+				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
+				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);
+				[$exit, $log] = $collect($children['schedule-unlocked'], 15);
+				check($exit !== 0 && str_contains($log, 'the shared deployment helper and no --new-cycle'),
+					'Scheduled supervisor refuses execution outside the helper: ' . substr($log, -3000));
+				$children['schedule-forced'] = $spawn('schedule-forced',
+					[...$scheduled, '--new-cycle'], null, true);
+				[$exit, $log] = $collect($children['schedule-forced'], 15);
+				check($exit !== 0 && str_contains($log, 'the shared deployment helper and no --new-cycle'),
+					'Scheduled supervisor refuses caller-selected new cycle: ' . substr($log, -3000));
+				$children['schedule-peer'] = $spawn('schedule-peer', $scheduled, null, true);
+				[$exit, $log] = $collect($children['schedule-peer'], 60);
+				$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+				check($exit === 0 && ($report['wiki'] ?? null) === $wiki &&
+					($report['state'] ?? null) === 'schedule-deferred' &&
+					($report['schedule']['reason'] ?? null) === 'peer-checkpoint-unavailable',
+					'Actual scheduled supervisor refuses incomplete peer: ' . substr($log, -3000));
+				same($rebuildDone, $journal->snapshot(), 'Refused schedule preserves completed reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Refused schedule preserves ordinary cursor');
+
+				// A terminal historical marker on the isolated empty peer
+				// allows the real admission code to reach its evidence check.
+				$peerJournal = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal(
+					$peerQueue, $peer . 'wikidebates');
+				check($peerJournal->snapshot() === null, 'Peer starts without historical marker');
+				$fixturePeer = $peerJournal->activate(0, 2, 2, str_repeat('f', 64));
+				foreach ([0, 1] as $lane) { $peerJournal->exhausted($fixturePeer['run_id'], $lane); }
+				$peerJournal->markComplete($fixturePeer['run_id']);
+				$peerDone = $peerJournal->snapshot();
+				// Real lock contention is a clean deferral, not an invitation
+				// to fall back to history or an error that retries immediately.
+				$peerGate = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate(
+					dirname($this->state) . '/farm-gate', $peer . 'wikidebates');
+				$busyGuard = $peerGate->tryDaily();
+				check(is_resource($busyGuard), 'Actual peer coordinator guard acquired');
+				try {
+					$children['schedule-farm-busy'] = $spawn('schedule-farm-busy', $scheduled, null, true);
+					[$exit, $log] = $collect($children['schedule-farm-busy'], 60);
+					$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+					check($exit === 0 && ($report['scheduled_reconstruction'] ?? null) === true &&
+						($report['state'] ?? null) === 'schedule-deferred' &&
+						($report['schedule'] ?? null) === ['action' => 'wait', 'reason' => 'farm-gate-busy'],
+						'Actual scheduled supervisor defers on real peer guard: ' . substr($log, -3000));
+					same($rebuildDone, $journal->snapshot(), 'Contention leaves primary checkpoint intact');
+					same($ordinaryCursor, $queue->dailyCursor(), 'Contention leaves primary cursor intact');
+					same($peerDone, $peerJournal->snapshot(), 'Contention leaves peer checkpoint intact');
+				} finally {
+					fclose($busyGuard);
+				}
+				$children['schedule-no-evidence'] = $spawn('schedule-no-evidence', $scheduled, null, true);
+				[$exit, $log] = $collect($children['schedule-no-evidence'], 60);
+				$report = json_decode(trim($log), true, 32, JSON_THROW_ON_ERROR);
+				check($exit === 0 && ($report['state'] ?? null) === 'schedule-deferred' &&
+					in_array($report['schedule']['reason'] ?? null,
+						['reviewed-context-unavailable', 'resource-pressure-or-unavailable',
+							'two-observations-required', 'context-changed'], true),
+					'Actual schedule without qualifying observations cannot create a checkpoint: ' . substr($log, -3000));
+				same($peerDone, $peerJournal->snapshot(), 'Peer historical marker unchanged by schedule');
+				same($rebuildDone, $journal->snapshot(), 'Missing evidence preserves completed reconstruction');
+				same($ordinaryCursor, $queue->dailyCursor(), 'Missing evidence preserves ordinary cursor');
+				$scheduledAdmission = true;
+			}
 			echo 'WD_REVIEWED_PARALLEL ' . json_encode([
 				'language' => $this->language, 'actual_supervisor' => true, 'actual_edit_during_render' => true,
 				'renewal_same_generation' => true, 'ordinary_worker_excluded' => true,
 				'paused_without_frontier' => true, 'dirty_restart_refused' => true,
 				'new_generation_resume' => true, 'canonical_http_hits' => 3,
 				'canonical_cli_local_hits' => 3, 'reading_reused' => true,
-				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true
+				'collected_trial_preserved_cursor' => true, 'ordinary_after_trial' => true,
+				'full_sweep_preserved_cursor' => true, 'distinct_page_measurements' => true,
+				'passive_paired_coverage' => true,
+				'durable_reconstruction_resumed' => $durableReconstruction,
+				'scheduled_admission_refuses_without_evidence' => $scheduledAdmission
 			], JSON_THROW_ON_ERROR) . "\n";
 		} finally {
 			touch($release);
@@ -615,6 +929,54 @@ final class WDGraphHttpLab {
 				'vector_created' => true, 'android_created' => true, 'iphone_local' => true,
 				'reading_created' => true, 'visitor_hits' => 2, 'total_skin_renders' => 2 ],
 				JSON_THROW_ON_ERROR ) . "\n";
+
+			// Compare the previous parent-side delay with deferred child-side
+			// pacing using real independent CLI processes and a fresh shared
+			// handset domain per variant. A/B order alternates by language.
+			// Older Farm pins have no such option; their existing tests above
+			// still run. The exact combined CI requires this witness.
+			$pacingSource = $cfg['install'] . '/extensions/MinervaFileCache/src/TargetedHttpPacing.php';
+			if ( is_file( $pacingSource ) ) {
+				$delayMs = 1500;
+				$measurements = [];
+				$order = $language === 'fr' ? ['parent-delay', 'deferred-delay'] : ['deferred-delay', 'parent-delay'];
+				foreach ( $order as $variant ) {
+					$pairReview = $review;
+					$pairReview['review_sha256'] = hash( 'sha256', 'disposable-paced-pair:' . $variant );
+					$write( $pairReview );
+					$renderBefore = $this->renderCount();
+					$started = hrtime( true );
+					$first = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target,
+						'--device=android', '--skip-valid', '--delay-ms=1500' ] );
+					check( preg_match( '/"MISS"\s*:\s*1\b/', $first ), 'Fresh paced fixture Android creates HTML' );
+					$firstMs = ( hrtime( true ) - $started ) / 1000000;
+					$next = hrtime( true );
+					if ( $variant === 'parent-delay' ) {
+						usleep( $delayMs * 1000 );
+					}
+					$second = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target,
+						'--device=iphone', '--skip-valid', '--delay-ms=1500',
+						...( $variant === 'deferred-delay' ? ['--pace-before-http'] : [] ) ] );
+					check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $second ), 'Paced fixture iPhone reuses actual shared HTML locally' );
+					$secondMs = ( hrtime( true ) - $next ) / 1000000;
+					same( $renderBefore + 1, $this->renderCount(), 'Exactly one skin render for both mobile profiles' );
+					same( 'HIT', $this->request( $argument, 'minerva', [], [], $iphone, $regional )['cache'],
+						'Visitor reuses the actual paced CLI publication' );
+					same( $renderBefore + 1, $this->renderCount(), 'Visitor requires no further render' );
+					$measurements[$variant] = [
+						'android_ms' => round( $firstMs, 2 ),
+						'iphone_including_delay_ms' => round( $secondMs, 2 ),
+						'pair_ms' => round( $firstMs + $secondMs, 2 ),
+						'android' => 'MISS', 'iphone' => 'LOCAL_HIT', 'skin_renders' => 1,
+					];
+				}
+				check( $measurements['parent-delay']['iphone_including_delay_ms'] >= $delayMs,
+					'Control includes the entire previous parent delay' );
+				echo 'WD_MOBILE_PACING_AB ' . json_encode( [
+					'language' => $language, 'delay_ms' => $delayMs, 'order' => $order,
+					'measurements' => $measurements, 'scope' => 'disposable-real-cli-shared-profile',
+				], JSON_THROW_ON_ERROR ) . "\n";
+			}
 
 			// Start a bounded rollout with a new explicitly scoped approval.
 			$pageTitle = \MediaWiki\Title\Title::newFromText( $argument );
@@ -993,6 +1355,347 @@ final class WDGraphHttpLab {
 	}
 
 	/** Only for the disposable targeted-replay experiment. */
+	/** Three real HTTP variants and targeted CLI reads; no skin render on hits. */
+	public function parentRetentionSnapshot( string $title, bool $warmIphone = false ): array {
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		if ( $warmIphone ) {
+			same( 'MISS', $this->request( $title, 'minerva', [], [], $iphone )['cache'], 'Cold iPhone exact file' );
+		}
+		$before = $this->renderCount();
+		$cases = [
+			'vector' => [ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+			'android' => [ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+			'iphone' => [ 'minerva', $iphone ],
+		];
+		$result = [];
+		foreach ( $cases as $name => [ $skin, $ua ] ) {
+			$r = $this->request( $title, $skin, [], [], $ua );
+			same( 'HIT', $r['cache'], 'Actual retained HTML hit: ' . $name );
+			$this->transport( $r );
+			$result[$name] = hash( 'sha256', $r['body'] );
+		}
+		$id = \MediaWiki\Title\Title::newFromText( $title )->getArticleID();
+		$target = '--page-id=' . $id;
+		$r = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
+		check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $r ), 'Actual retained Vector CLI local hit' );
+		foreach ( [ 'android', 'iphone' ] as $device ) {
+			$r = $this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/', $r ), 'Actual retained mobile CLI hit ' . $device );
+		}
+		same( $before, $this->renderCount(), 'Three HTTP and CLI hits require no new skin render' );
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$files = [];
+		foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*' ) as $path ) {
+			if ( !str_ends_with( $path, '.reviewed.cache' ) && basename( $path ) !== 'generation' ) { continue; }
+			clearstatcache( true, $path );
+			$files[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+		}
+		check( count( array_filter( array_keys( $files ), static fn ( $path ) =>
+			str_ends_with( $path, '.reviewed.cache' ) ) ) === 3, 'Exactly three reviewed HTML files' );
+		ksort( $files );
+		$result['files'] = $files;
+		return $result;
+	}
+
+	/** Only disposable fixture files: restore the original inode after each refusal. */
+	public function parentRetentionTamper( string $title, int $formerParent, bool $derived = false ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$paths = [];
+		if ( !$derived ) {
+			foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+				$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+				check( ( $entry['retention']['version'] ?? null ) === 1, 'Every reviewed HTML fixture is sealed' );
+				if ( $entry['identity']['skin'] === 'vector' ) { $paths['html'] = $path; }
+			}
+			check( isset( $paths['html'] ), 'Vector fixture exists' );
+		}
+		foreach ( glob( $this->state . '/reading/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.cache' ) as $path ) {
+			$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			if ( isset( $entry['metadata'][$derived ? '_graph_html' : '_graph_cache'] ) ) {
+				$paths['reading'] = $path;
+			}
+		}
+		check( isset( $paths['reading'] ), 'Expected direct or derived fixture exists' );
+		$count = 0;
+		foreach ( $paths as $kind => $path ) {
+			$original = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+			check( ( $original['retention']['version'] ?? null ) === 1 &&
+				preg_match( '/\A[a-f0-9]{64}\z/D', $original['retention']['mac'] ?? '' ),
+				'Original real publication is sealed' );
+			foreach ( [ 'omitted-parent', 'revision', 'reverse-digest', 'deadline', 'body-rehashed',
+				'invalid-mac', 'legacy-unsealed' ] as $mutation ) {
+				$entry = $original;
+				if ( $kind === 'html' ) {
+					$stamp =& $entry['reviewed_proof']['stamp'];
+				} elseif ( $derived ) {
+					$stamp =& $entry['metadata']['_graph_html']['stamp'];
+				} else {
+					$stamp =& $entry['metadata']['_graph_cache'];
+				}
+				$parents = array_column( $stamp['nodes'], 'id' );
+				check( in_array( $formerParent, $parents, true ), 'Former parent in actual sealed source list' );
+				switch ( $mutation ) {
+					case 'omitted-parent':
+						$stamp['nodes'] = array_values( array_filter( $stamp['nodes'],
+							static fn( $node ) => $node['id'] !== $formerParent ) );
+						break;
+					case 'revision':
+						foreach ( $stamp['nodes'] as &$node ) {
+							if ( $node['id'] === $formerParent ) { $node['revision']++; }
+						}
+						unset( $node );
+						break;
+					case 'reverse-digest':
+						$stamp['reverse_sha256'] = str_repeat( '0', 64 );
+						break;
+					case 'deadline':
+						$entry['expires']++;
+						break;
+					case 'body-rehashed':
+						$entry['body'] .= 'WD_TAMPERED_RETENTION_SENTINEL';
+						if ( $kind === 'html' ) {
+							$entry['reviewed_proof']['body_sha256'] = hash( 'sha256', $entry['body'] );
+						} elseif ( $derived ) {
+							$entry['metadata']['_graph_html']['fragment_sha256'] = hash( 'sha256', $entry['body'] );
+						}
+						break;
+					case 'invalid-mac':
+						$entry['retention']['mac'] = str_repeat( '0', 64 );
+						break;
+					case 'legacy-unsealed':
+						unset( $entry['retention'] );
+						break;
+				}
+				unset( $stamp );
+				$backup = $path . '.fixture-original';
+				check( !file_exists( $backup ) && rename( $path, $backup ), 'Protect original disposable inode' );
+				try {
+					$payload = gzencode( json_encode( $entry, JSON_THROW_ON_ERROR |
+						JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 3 );
+					check( file_put_contents( $path, $payload ) === strlen( $payload ) && chmod( $path, 0600 ),
+						'Install only disposable tampered snapshot' );
+					if ( $kind === 'html' ) {
+						$r = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ] );
+						check( $r['cache'] !== 'HIT' && !str_contains( $r['body'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real HTTP refuses ' . $mutation );
+						same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+							'Real local admission refuses ' . $mutation );
+					} else {
+						$r = $this->readApi( $title, 'vector', 'parser', 'retention-tampered-' . $mutation );
+						check( !str_contains( $r['html'], 'WD_TAMPERED_RETENTION_SENTINEL' ),
+							'Real Reading never returns tampered bytes' );
+					}
+					$count++;
+				} finally {
+					if ( is_file( $path ) ) { unlink( $path ); }
+					check( rename( $backup, $path ), 'Restore original disposable file without changing inode' );
+				}
+			}
+		}
+		return $count;
+	}
+
+
+	/** Exercise actual file refusal without regenerating the fixture's old files. */
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label ): int {
+		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+		$before = [];
+		$locks = [];
+		try {
+			foreach ( [ 'html', 'reading' ] as $kind ) {
+				$dirs = glob( $this->state . '/' . $kind . '/*/' . substr( $key, 0, 2 ) . '/' . $key );
+				same( 1, count( $dirs ), 'Exactly one disposable store directory' );
+				$dir = $dirs[0];
+				foreach ( glob( $dir . '/*.cache' ) as $path ) {
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+					check( ( $entry['retention']['version'] ?? null ) === 1, 'Real old sealed file remains physically present' );
+					$before[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+				}
+				$lock = fopen( $dir . '/fill.lock', 'c' );
+				check( is_resource( $lock ) && flock( $lock, LOCK_EX | LOCK_NB ), 'Hold existing disposable fill lock' );
+				$locks[] = $lock;
+			}
+			same( 4, count( $before ), 'Three original HTML files and one original fragment' );
+			$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+			foreach ( [
+				[ 'vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA ],
+				[ 'minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' ],
+				[ 'minerva', $iphone ],
+			] as [ $skin, $ua ] ) {
+				$probe = $this->state . '/local-probe.json';
+				if ( is_file( $probe ) ) { unlink( $probe ); }
+				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
+				check( !in_array( $r['cache'], [ 'HIT', 'MISS' ], true ), 'Real HTML refuses original file: ' . $label );
+				same( false, json_decode( file_get_contents( $probe ), true, 512, JSON_THROW_ON_ERROR ),
+					'Actual local prewarm refuses original file: ' . $label );
+				$this->content( $r, [ 'WD graph readable summary' ], [ $denied ] );
+			}
+			$r = $this->readApi( $title, 'vector', 'parser', $label );
+			check( !$this->has( $r['html'], $denied ), 'Actual API does not replay former parent: ' . $label );
+			foreach ( $before as $path => $facts ) {
+				clearstatcache( true, $path );
+				same( $facts, [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ],
+					'Refusal did not overwrite original fixture file' );
+			}
+			return 4;
+		} finally {
+			foreach ( $locks as $lock ) { fclose( $lock ); }
+		}
+	}
+
+	public function parentRetentionDeniedTitle( ?string $title ): void {
+		$path = $this->state . '/deny-retention-title';
+		if ( $title === null ) {
+			if ( is_file( $path ) ) { unlink( $path ); }
+		} else {
+			check( file_put_contents( $path, \MediaWiki\Title\Title::newFromText( $title )->getDBkey() ) !== false,
+				'Disposable HTTP permission fixture set' );
+		}
+	}
+
+
+	/** Combine the bounded profile pilot and retained-file policies in one real fixture. */
+	public function parentRetentionSharedProfile( string $title, callable $editParent ): void {
+		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$cases = [ [ 'vector', $desktop ], [ 'minerva', $android ], [ 'minerva', $iphone ] ];
+		$this->request( $title, 'vector', [ 'X-WD-Test-Profile-Environment: yes' ], [], $desktop );
+		$digest = json_decode( file_get_contents( $this->state . '/profile-environment.json' ), true, 16, JSON_THROW_ON_ERROR );
+		check( is_string( $digest ) && preg_match( '/\A[a-f0-9]{64}\z/D', $digest ), 'Actual retained profile environment' );
+		$cfg = json_decode( file_get_contents( $this->state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
+		$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract( $cfg['review'], $this->language );
+		$page = \MediaWiki\Title\Title::newFromText( $title );
+		$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $page );
+		check( is_array( $identity ) && is_string( $contract ), 'Current exact public pilot identity and contract' );
+		// Release the coordinator's read transaction before independent
+		// HTTP/CLI publication and the subsequent editorial transaction.
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$pilot = [
+			'version' => 1, 'language' => $this->language, 'graph_contract' => $contract,
+			'environment_sha256' => $digest, 'review_sha256' => str_repeat( '9', 64 ),
+			'scope' => [ \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::pageDigest(
+				$page, $identity['pageId'], $identity['revisionId'], $identity['touched'] ) ],
+			'cohorts' => [
+				'desktop' => [ [ $desktop, $this->language ] ],
+				'handset' => [ [ $android, $this->language ], [ $iphone, $this->language ] ],
+			],
+		];
+		$profilePath = $this->state . '/profile-review.json';
+		check( !file_exists( $profilePath ), 'Start without another profile fixture' );
+		$write = static function ( array $review ) use ( $profilePath ): void {
+			check( file_put_contents( $profilePath, json_encode( $review, JSON_THROW_ON_ERROR ) ) !== false,
+				'Write only disposable review' );
+		};
+		$write( $pilot );
+		try {
+			$before = $this->renderCount();
+			$target = '--page-id=' . $identity['pageId'];
+			check( preg_match( '/"state"\s*:\s*"CREATED"/',
+				$this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] ) ), 'Scoped Vector publication' );
+			check( preg_match( '/"MISS"\s*:\s*1\b/',
+				$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=android', '--skip-valid' ] ) ), 'Scoped Android publication' );
+			check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/',
+				$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=iphone', '--skip-valid' ] ) ), 'iPhone shares Android file' );
+			same( $before + 2, $this->renderCount(), 'Only two renders for the three canonical variants' );
+			$shared = [];
+			foreach ( $cases as [ $skin, $ua ] ) {
+				$r = $this->request( $title, $skin, [], [], $ua );
+				same( 'HIT', $r['cache'], 'Original scoped profile hit' );
+				if ( isset( $shared[$skin] ) ) {
+					same( $shared[$skin], $r['body'], 'Android and iPhone share exact bytes' );
+				}
+				$shared[$skin] = $r['body'];
+			}
+			$this->clearReading( $title );
+			$derived = $this->assertReading( $title, 'created', 'vector-file' );
+			$probe = json_decode( file_get_contents( $this->state . '/reading-probe.json' ), true, 32, JSON_THROW_ON_ERROR );
+			same( hash( 'sha256', $shared['vector'] ), $probe['profile_source_sha256'], 'Derived fragment has actual scoped shared source' );
+			$readingFiles = $this->targetedFragmentFiles( $title );
+			$key = hash( 'sha256', $page->getPrefixedDBkey() );
+			$snapshot = function () use ( $key, $shared ): array {
+				$result = [];
+				foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 64, JSON_THROW_ON_ERROR );
+					$variant = json_decode( $entry['variant'], true, 16, JSON_THROW_ON_ERROR );
+					if ( !is_array( $variant[7] ?? null ) ) { continue; }
+					check( ( $entry['retention']['version'] ?? null ) === 1, 'Shared file is sealed' );
+					clearstatcache( true, $path );
+					$result[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
+				}
+				ksort( $result );
+				return $result;
+			};
+			$files = $snapshot();
+			same( 2, count( $files ), 'Exactly one Vector and one mobile shared file' );
+			echo "WD_PARENT_SHARED_STAGE=published\n";
+			$editParent();
+			echo "WD_PARENT_SHARED_STAGE=parent-edited\n";
+			$renderBeforeReplay = $this->renderCount();
+			foreach ( $cases as [ $skin, $ua ] ) {
+				$r = $this->request( $title, $skin, [ 'X-WD-Test-Local-Probe: ' . $skin ], [], $ua );
+				same( 'HIT', $r['cache'], 'Retained scoped profile survives parent edit' );
+				same( $shared[$skin], $r['body'], 'Retained scoped profile exact bytes' );
+				same( true, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+					'Same local admission after parent edit' );
+			}
+			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/',
+				$this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] ) ), 'Retained shared Vector CLI' );
+			foreach ( [ 'android', 'iphone' ] as $device ) {
+				check( preg_match( '/"LOCAL_HIT"\s*:\s*1\b/',
+					$this->profileMaintenance( [ 'MinervaFileCache:prewarm', $target, '--device=' . $device, '--skip-valid' ] ) ),
+					'Retained shared mobile CLI ' . $device );
+			}
+			same( $derived['html'], $this->readApi( $title, 'minerva', 'fragment-cache', 'retained-scoped-profile' )['html'],
+				'Existing shared-derived fragment retained' );
+			same( $renderBeforeReplay, $this->renderCount(), 'No new render on retained shared hits' );
+			same( $files, $snapshot(), 'Original two shared files unchanged' );
+			same( $readingFiles, $this->targetedFragmentFiles( $title ), 'Shared-derived fragment unchanged' );
+
+			// Remove authorization without changing the saved file. The old
+			// exact files have stale relations too, so no strict source can
+			// publish a new Reading fragment until a fresh ordinary view.
+			$rotated = $pilot;
+			$rotated['review_sha256'] = str_repeat( 'a', 64 );
+			$write( $rotated );
+			$this->assertReading( $title, 'deferred-reviewed-html', null );
+			// assertReading's ordinary Minerva view can create the new
+			// profile; the original shared keys must remain unreachable.
+			$desktopProbe = $this->request( $title, 'vector', [ 'X-WD-Test-Local-Probe: vector' ], [], $desktop );
+			same( false, json_decode( file_get_contents( $this->state . '/local-probe.json' ), true ),
+				'Rotated profile cannot use original shared file locally' );
+			same( 'MISS', $desktopProbe['cache'], 'Rotated desktop profile uses a new file' );
+			$write( $pilot );
+			same( $derived['html'], $this->readApi( $title, 'vector', 'fragment-cache', 'restored-scoped-profile' )['html'],
+				'Restored review admits original fragment, no renewal' );
+			same( $readingFiles, $this->targetedFragmentFiles( $title ), 'Revocation probe did not replace retained fragment' );
+			$oldFiles = array_intersect_key( $snapshot(), $files );
+			same( $files, $oldFiles, 'Profile rotation never rewrites original files' );
+			echo 'WD_PARENT_SHARED_PROFILE ' . json_encode( [
+				'language' => $this->language, 'scoped' => true, 'initial_skin_renders' => 2,
+				'retained_http_hits' => 3, 'retained_cli_hits' => 3, 'additional_replay_renders' => 0,
+				'derived_retained' => true, 'rotated_profile_refused' => true,
+				'original_profile_restored' => true, 'original_files_unchanged' => true,
+				'production_authority' => false,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		} finally {
+			if ( is_file( $profilePath ) ) { unlink( $profilePath ); }
+		}
+	}
+
+
+	public function parentRetentionNoNewDerived( string $title ): void {
+		$this->clearReading( $title );
+		$this->assertReading( $title, 'deferred-reviewed-html', null );
+	}
+
+	public function parentRetentionFreshView( string $title, array $required, array $absent ): void {
+		$r = $this->request( $title, 'vector', [ 'Cache-Control: no-cache' ] );
+		same( 'BYPASS; reason=request-headers', $r['cache'], 'Ordinary view bypasses anonymous files' );
+		$this->content( $r, $required, $absent );
+	}
+
+
 	public function targetedHtmlSnapshot( string $title ): array {
 		$before = $this->renderCount();
 		$snapshot = [];

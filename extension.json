@@ -1194,6 +1194,10 @@
 			"value": false,
 			"description": "Optional absolute private directory outside the web root for a durable per-wiki queue of directly edited pages; disabled until explicitly configured."
 		},
+		"WikidebatesCachePreparationFarmDirectory": {
+			"value": false,
+			"description": "Optional identical private absolute directory for both FR and EN parallel/daily coordinators; mandatory for massive trials. Enable only after coordinated verification of both wikis."
+		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
 		},
@@ -1266,6 +1270,10 @@
 		"WikidebatesNativeGraphHtmlCacheReuse": {
 			"value": false,
 			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
+		},
+		"WikidebatesNativeGraphParentFileRetention": {
+			"value": false,
+			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
 		},
 		"WikidebatesNativeGraphHtmlProfileReview": {
 			"value": false,

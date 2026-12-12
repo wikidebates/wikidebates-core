@@ -426,7 +426,7 @@ class AutoParentLink {
 						ArgumentSemanticRefresh::update( $child );
 					}
 				} finally {
-					ArgumentRelationRefresh::invalidate( $child );
+					ArgumentRelationRefresh::invalidateParentNavigation( $child );
 				}
 				// SQL readers derive inherited relations from current edges.
 				// Never queue descendant semantic writes when SMW is absent.

@@ -60,6 +60,32 @@ final class ParallelBackfillJournal {
 			!(($checkpoint['state'] ?? null) === 'trial-ended' && ($checkpoint['trial'] ?? null) === true);
 	}
 
+	/**
+	 * Keep the last actually completed full reconstruction across subsequent
+	 * trials and cycles. Its identity is not a worker session credential.
+	 * Older completed reconstruction checkpoints can be read conservatively.
+	 */
+	public static function reconstructionHistory(?array $checkpoint): ?array {
+		if ($checkpoint === null) { return null; }
+		if (isset($checkpoint['last_reconstruction'])) { return $checkpoint['last_reconstruction']; }
+		if (($checkpoint['state'] ?? null) !== 'complete' ||
+			!isset($checkpoint['reconstruction_cursor_before'])) { return null; }
+		return self::completedReconstruction($checkpoint, $checkpoint['heartbeat_at']);
+	}
+
+	private static function completedReconstruction(array $data, int $at): array {
+		return ['cycle' => hash('sha256', 'full-reconstruction:' . $data['run_id']),
+			'cache_signature' => $data['cache_signature'], 'completed_at' => $at];
+	}
+
+	public static function validReconstructionHistory(mixed $history): bool {
+		return is_array($history) && count($history) === 3 &&
+			is_string($history['cycle'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $history['cycle']) === 1 &&
+			is_string($history['cache_signature'] ?? null) &&
+			preg_match('/\A[a-f0-9]{64}\z/D', $history['cache_signature']) === 1 &&
+			is_int($history['completed_at'] ?? null) && $history['completed_at'] > 0;
+	}
+
 	/** Exact compare-and-retire reference, without exporting a worker token. */
 	public static function retirementReference(array $checkpoint): string {
 		return hash('sha256', json_encode($checkpoint, JSON_THROW_ON_ERROR |
@@ -144,20 +170,34 @@ final class ParallelBackfillJournal {
 	 */
 	public function activate(
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
-		bool $newCycle = false, bool $startPaused = false, bool $trial = false
+		bool $newCycle = false, bool $startPaused = false, bool $trial = false,
+		?int $trialCursorBefore = null, ?int $reconstructionCursorBefore = null,
+		bool $scheduled = false
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
-			$workers < 1 || $workers > 16 || ($trial && !$startPaused)) {
+			$workers < 1 || $workers > 16 || ($trial && !$startPaused) ||
+			($trialCursorBefore !== null && (!$trial || $startAfter !== 0 || $trialCursorBefore < 0)) ||
+			($reconstructionCursorBefore !== null &&
+				($trial || !$startPaused || $startAfter !== 0 || $reconstructionCursorBefore < 0)) ||
+			($scheduled && $reconstructionCursorBefore === null)) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial) {
+		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore, $reconstructionCursorBefore, $scheduled) {
 			$data = $this->read();
-			if ($trial && $data === null) {
-				throw new \RuntimeException('Trial requires a previous historical checkpoint');
+			if (($trial || $reconstructionCursorBefore !== null) && $data === null) {
+				throw new \RuntimeException('Full reconstruction or trial requires a previous historical checkpoint');
+			}
+			$preservedCursor = $reconstructionCursorBefore ?? ($trial ? ($trialCursorBefore ?? $startAfter) : null);
+			if ($preservedCursor !== null && $this->queue->dailyCursor() !== $preservedCursor) {
+				throw new \RuntimeException('Ordinary cursor does not match trial or reconstruction admission');
 			}
 			if (self::blocksDailyScan($data)) {
-				if ($newCycle || ($data['trial'] ?? false) !== $trial || $data['start_after'] !== $startAfter ||
+				if ($newCycle || ($data['trial'] ?? false) !== $trial ||
+					($scheduled && (($data['scheduled_reconstruction'] ?? false) !== true ||
+						($data['manual_stop_requested'] ?? false) || $data['state'] === 'failed')) || $data['start_after'] !== $startAfter ||
+					($data['trial_cursor_before'] ?? null) !== $trialCursorBefore ||
+					($data['reconstruction_cursor_before'] ?? null) !== $reconstructionCursorBefore ||
 					!hash_equals($data['cache_signature'], $cacheSignature) ||
 					count($data['lanes']) !== $workers) {
 					throw new \RuntimeException('Unfinished parallel scan must resume unchanged');
@@ -168,7 +208,7 @@ final class ParallelBackfillJournal {
 				$data['state'] = 'running';
 				$data['stop_requested'] = false;
 				$data['desired_workers'] = $startPaused ? 0 : min(2, $workers);
-				unset($data['pause_reason']);
+				unset($data['pause_reason'], $data['manual_stop_requested']);
 				$data['heartbeat_at'] = time();
 				$data['cooldown_until'] = 0;
 				$data['last_failure'] = null;
@@ -179,6 +219,7 @@ final class ParallelBackfillJournal {
 				if ($highWatermark <= $startAfter) {
 					throw new \RuntimeException('No page IDs above the starting cursor');
 				}
+				$history = self::reconstructionHistory($data);
 				$data = [
 					'version' => 1,
 					'wiki' => $this->wiki,
@@ -205,7 +246,13 @@ final class ParallelBackfillJournal {
 					],
 					'last_failure' => null
 				];
+				if ($history !== null) { $data['last_reconstruction'] = $history; }
 				if ($trial) { $data['trial'] = true; }
+				if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
+				if ($reconstructionCursorBefore !== null) {
+					$data['reconstruction_cursor_before'] = $reconstructionCursorBefore;
+					if ($scheduled) { $data['scheduled_reconstruction'] = true; }
+				}
 			}
 			$this->write($data);
 			return $data;
@@ -254,6 +301,21 @@ final class ParallelBackfillJournal {
 		});
 	}
 
+	/** An operator stop persists even after a scheduled session has paused. */
+	public function requestManualStop(): void {
+		$this->locked(true, function () {
+			$data = $this->read();
+			if ($data === null || !in_array($data['state'], ['running', 'paused'], true)) { return; }
+			if (($data['scheduled_reconstruction'] ?? false) === true) {
+				$data['manual_stop_requested'] = true;
+			} elseif ($data['state'] !== 'running') {
+				return;
+			}
+			$data['stop_requested'] = true;
+			$this->write($data);
+		});
+	}
+
 	public function stop(): void {
 		$this->locked(true, function () {
 			$data = $this->read();
@@ -284,7 +346,9 @@ final class ParallelBackfillJournal {
 		$this->locked(true, function () use ($runId) {
 			$data = $this->requireRun($runId);
 			if ($data['state'] !== 'running' || !$data['stop_requested'] ||
-				(new ParallelBackfillState($data['lanes']))->finished()) {
+				(new ParallelBackfillState($data['lanes']))->finished() ||
+				(isset($data['reconstruction_cursor_before']) &&
+					$this->queue->dailyCursor() !== $data['reconstruction_cursor_before'])) {
 				throw new \RuntimeException('Cannot pause an active, failed or completed run');
 			}
 			$data['state'] = 'paused';
@@ -461,7 +525,7 @@ final class ParallelBackfillJournal {
 				$data = $this->requireRun($runId);
 				if (($data['trial'] ?? false) !== true || $data['state'] !== 'running' ||
 					!$data['stop_requested'] || $data['last_failure'] !== null ||
-					$this->queue->dailyCursor() !== $data['start_after']) {
+					$this->queue->dailyCursor() !== ($data['trial_cursor_before'] ?? $data['start_after'])) {
 					throw new \RuntimeException('Cannot end an active, failed or changed trial');
 				}
 				$data['trial_end_reason'] = (new ParallelBackfillState($data['lanes']))->finished()
@@ -477,9 +541,9 @@ final class ParallelBackfillJournal {
 	}
 
 	/**
-	 * Only the controller calls this AFTER the legacy daily cursor was reset.
-	 * A crash between reset and this write is harmless: the finished lanes
-	 * survive and a resumed controller can repeat the idempotent reset.
+	 * The legacy controller calls this after its ordinary cursor reset.
+	 * A full reconstruction instead leaves that cursor untouched throughout.
+	 * A crash after the last lane is durable is harmless in either mode.
 	 */
 	public function markComplete(string $runId): void {
 		$this->locked(true, function () use ($runId) {
@@ -490,8 +554,18 @@ final class ParallelBackfillJournal {
 			if (!(new ParallelBackfillState($data['lanes']))->finished()) {
 				throw new \RuntimeException('Cannot complete parallel scan with unfinished lanes');
 			}
+			if (isset($data['reconstruction_cursor_before']) &&
+				(!$data['stop_requested'] ||
+					$this->queue->dailyCursor() !== $data['reconstruction_cursor_before'])) {
+				throw new \RuntimeException('Cannot complete an uncollected or changed reconstruction');
+			}
 			$data['state'] = 'complete';
 			$data['stop_requested'] = true;
+			if (isset($data['reconstruction_cursor_before'])) {
+				$data['desired_workers'] = 0;
+				$data['heartbeat_at'] = time();
+				$data['last_reconstruction'] = self::completedReconstruction($data, $data['heartbeat_at']);
+			}
 			$this->write($data);
 		});
 	}
@@ -581,8 +655,28 @@ final class ParallelBackfillJournal {
 		$state = new ParallelBackfillState($data['lanes']);
 		$trial = $data['trial'] ?? false;
 		if ((array_key_exists('trial', $data) && $trial !== true) ||
-			($trial && $data['state'] === 'complete')) {
+			($trial && $data['state'] === 'complete') ||
+			(array_key_exists('trial_cursor_before', $data) && (!$trial || $data['start_after'] !== 0 ||
+				!is_int($data['trial_cursor_before']) || $data['trial_cursor_before'] < 0))) {
 			throw new \RuntimeException('Malformed trial checkpoint');
+		}
+		if (array_key_exists('reconstruction_cursor_before', $data) &&
+			($trial || $data['start_after'] !== 0 ||
+				!is_int($data['reconstruction_cursor_before']) || $data['reconstruction_cursor_before'] < 0)) {
+			throw new \RuntimeException('Malformed full reconstruction checkpoint');
+		}
+		if ((array_key_exists('scheduled_reconstruction', $data) &&
+				($data['scheduled_reconstruction'] !== true || !isset($data['reconstruction_cursor_before']))) ||
+			(array_key_exists('manual_stop_requested', $data) &&
+				($data['manual_stop_requested'] !== true || ($data['scheduled_reconstruction'] ?? false) !== true ||
+					!$data['stop_requested']))) {
+			throw new \RuntimeException('Malformed scheduled reconstruction checkpoint');
+		}
+		if (array_key_exists('last_reconstruction', $data) &&
+			(!self::validReconstructionHistory($data['last_reconstruction']) ||
+				($data['state'] === 'complete' && isset($data['reconstruction_cursor_before']) &&
+					$data['last_reconstruction'] !== self::completedReconstruction($data, $data['heartbeat_at'])))) {
+			throw new \RuntimeException('Malformed reconstruction completion history');
 		}
 		if ($data['state'] === 'trial-ended') {
 			$reason = $data['trial_end_reason'] ?? null;

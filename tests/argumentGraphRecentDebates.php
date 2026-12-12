@@ -60,6 +60,13 @@ define( 'WD_TEST_GRAPH_READ_REVIEW', [
 		'wk_argument_graph_page' => str_repeat( '3', 64 ),
 	],
 ] );
+// Only the mandatory CI parallel child may use real wiki IDs. The
+// environment helper independently requires an empty, network-disabled
+// disposable MariaDB instance before creating either named database.
+if ($httpEnabled && getenv('WD_TEST_REVIEWED_PARALLEL') === '1' &&
+	getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true') {
+	define('WD_TEST_DUAL_WIKI_HTTP', true);
+}
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/fullstackSupport.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphJournalProbe.php';
@@ -1024,6 +1031,14 @@ try {
 	$commit();
 	same( 'quarantined', ArgumentGraphJournalProbe::observe( $probeDb ), 'Known global quarantine does not request targeted repair' );
 	same( 'unavailable', $orphanReady(), 'Move readiness does not wait through global quarantine' );
+} catch ( \Throwable $failure ) {
+	// Preserve the original disposable failure if cleanup subsequently
+	// detects an aborted transaction.
+	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
+		fwrite( STDERR, 'WD_PARENT_FIXTURE_FAILURE ' . get_class( $failure ) . ': ' . $failure->getMessage() . "\n" );
+		fwrite( STDERR, $failure->getTraceAsString() . "\n" );
+	}
+	throw $failure;
 } finally {
 	try { $httpLab?->close(); }
 	finally { $owner->release(); }
