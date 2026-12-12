@@ -63,9 +63,11 @@ final class GraphFileRetention {
 				$sources = null;
 			}
 			// The older seal versions remain restricted to closed reverse proofs.
-			// Neutral HTML can be retained only with a new original source witness.
-			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION &&
-				!( $kind === 'html' && $sources !== null && self::neutralStamp( $stamp ) ) ) {
+			// Neutral HTML and Reading require a new original source witness.
+			$neutralReason = $stamp['reason'] ?? null;
+			$neutral = $sources !== null && self::neutralStamp( $stamp, $neutralReason ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $neutralReason === 'page-view' ) );
+			if ( ( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION && !$neutral ) {
 				return null;
 			}
 			if ( $sources !== null && !FileTransclusionWitness::stillPublic( $sources ) ) {
@@ -140,8 +142,9 @@ final class GraphFileRetention {
 			// Never fall back after a retained-file safety refusal.
 			$direct = $sealed && $retain &&
 				MediaWikiServices::getInstance()->getMainConfig()->get( self::CONFIG ) === true;
-			$neutral = $kind === 'html' && ( $entry['retention']['version'] ?? null ) === 3 &&
-				self::neutralStamp( $stamp );
+			$neutral = ( $entry['retention']['version'] ?? null ) === 3 &&
+				self::neutralStamp( $stamp, $reason ) &&
+				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
 			$admitted = !$direct ? GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) :
 				( $neutral ? self::admitsNeutralStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) :
 					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) );
@@ -180,17 +183,18 @@ final class GraphFileRetention {
 	}
 
 	/** A complete original graph-independent proof, never an empty graph-dependent witness. */
-	private static function neutralStamp( mixed $stamp ): bool {
+	private static function neutralStamp( mixed $stamp, mixed $reason ): bool {
 		return is_array( $stamp ) && count( $stamp ) === 10 &&
 			( $stamp['version'] ?? null ) === GraphRenderCache::PROOF_VERSION &&
 			array_key_exists( 'epoch', $stamp ) && $stamp['epoch'] === null &&
 			array_key_exists( 'valid_until', $stamp ) && $stamp['valid_until'] === null &&
 			array_key_exists( 'recent_sample', $stamp ) && $stamp['recent_sample'] === null &&
 			( $stamp['nodes'] ?? null ) === [] &&
-			( $stamp['reason'] ?? null ) === 'page-view';
+			in_array( $reason, [ 'page-view', GraphRenderCache::API_REASON ], true ) &&
+			( $stamp['reason'] ?? null ) === $reason;
 	}
 
-	/** Only called after authenticating the new V3 source-bearing HTML seal. */
+	/** Only called after authenticating the new V3 source-bearing file seal. */
 	private static function admitsNeutralStamp( array $stamp, Title $title, int $id, int $revision,
 		string $touched, string $reason, ?string $publicationContract ): bool {
 		$services = MediaWikiServices::getInstance();
@@ -198,7 +202,7 @@ final class GraphFileRetention {
 		$contract = GraphReadReview::configuredContract( $language );
 		if ( !GraphRenderCache::enabled() || $contract === null ||
 			( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ||
-			$reason !== 'page-view' || !self::neutralStamp( $stamp ) ||
+			!self::neutralStamp( $stamp, $reason ) ||
 			!$title->canExist() || $title->isExternal() || $id < 1 || $revision < 1 ||
 			!preg_match( '/\A[0-9]{14}\z/D', $touched ) ||
 			( $stamp['namespace'] ?? null ) !== $title->getNamespace() ||

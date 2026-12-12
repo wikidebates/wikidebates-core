@@ -1508,7 +1508,8 @@ final class WDGraphHttpLab {
 	}
 
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
-	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle ): void {
+	public function parentRetentionAcrossRelease( string $title, string $formerParent, string $neutralTitle,
+		string $neutralDerivedTitle ): void {
 		$before = $this->parentRetentionSnapshot( $title );
 		$reading = $this->targetedFragmentFiles( $title );
 		$fragment = $this->readApi( $title, 'minerva', 'fragment-cache', 'before-release' );
@@ -1594,6 +1595,26 @@ final class WDGraphHttpLab {
 					same([], $stamp['nodes'], 'No graph nodes in original neutral file');
 					same(null, $stamp['recent_sample'], 'Not a recent ranking proof');
 				}
+				// Separate real direct and derived Reading publications. Do
+				// not mutate an existing payload to create a different proof.
+				$neutralDirect = $this->readApi($neutralTitle, 'vector', 'parser', 'neutral-direct-cold');
+				$this->warm($neutralDerivedTitle, ['WD ordinary retained neutral text']);
+				$neutralDerived = $this->assertReading($neutralDerivedTitle, 'created', 'vector-file');
+				$neutralReading = [];
+				foreach ([$neutralTitle => 'wikidebates-current-api-parse', $neutralDerivedTitle => 'page-view'] as $name => $reason) {
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same(1, count($files), 'Exactly one original neutral fragment for ' . $reason);
+					$entry = json_decode(gzdecode(file_get_contents(array_key_first($files))), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Actual new neutral Reading seal');
+					$stamp = $entry['metadata']['_graph_cache'] ?? $entry['metadata']['_graph_html']['stamp'];
+					same(2, $stamp['version'], 'Original neutral Reading proof is V2');
+					same($reason, $stamp['reason'], 'Preserve exact direct/derived proof reason');
+					same(null, $stamp['epoch'], 'No graph dependency in Reading');
+					same([], $stamp['nodes'], 'No graph nodes in Reading');
+					same(null, $stamp['recent_sample'], 'No recent sample in Reading');
+					$neutralReading[$name] = $files;
+				}
 			}
 			if ($fixture !== null) {
 				$this->fileReplayFastForward($fixture, 'first', 'second');
@@ -1613,6 +1634,14 @@ final class WDGraphHttpLab {
 				same($reading, $this->targetedFragmentFiles($title), 'Fresh render leaves original Reading unchanged');
 				same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle),
 					'Original neutral HTML and CLI hits survive the actual second software release');
+				foreach ([$neutralTitle => $neutralDirect['html'], $neutralDerivedTitle => $neutralDerived['html']] as $name => $html) {
+					same($html, $this->readApi($name, 'minerva', 'fragment-cache', 'neutral-reading-after-release')['html'],
+						'Original neutral Reading survives actual second software release');
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($neutralReading[$name], $files, 'Original neutral Reading file facts unchanged');
+					$this->assertReading($name, 'already-valid', 'fragment-cache');
+				}
 			}
 			$revoked = $cfg;
 			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
@@ -1633,11 +1662,34 @@ final class WDGraphHttpLab {
 					}
 				} finally { fclose($neutralLock); }
 			}
+			if ($fixture !== null) {
+				foreach ($neutralReading as $name => $files) {
+					$dir = dirname(array_key_first($files));
+					$lock = fopen($dir . '/fill.lock', 'c');
+					check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Hold disposable Reading fill lock during explicit revocation');
+					try {
+						$this->readApi($name, 'vector', 'parser', 'neutral-reading-revoked');
+						$actual = array_filter($this->targetedFragmentFiles($name),
+							static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+						same($files, $actual, 'Revocation refuses but does not mutate locked neutral fragment');
+					} finally { fclose($lock); }
+				}
+			}
 			same( 4, $this->parentRetentionSecurityRefusal( $title, $formerParent, 'replay-security-revoked' ),
 				'Explicit epoch rotation revokes all predecessor files' );
 			$write( $cfg );
 			if ($fixture !== null) {
 				same($neutralBefore, $this->parentRetentionSnapshot($neutralTitle), 'Restored approval admits original neutral HTML');
+				foreach ([$neutralTitle => $neutralDirect['html'], $neutralDerivedTitle => $neutralDerived['html']] as $name => $html) {
+					// Security revocation was observed with the existing fill
+					// lock, so the subsequent approval can read original bytes.
+					same($html, $this->readApi($name, 'vector', 'fragment-cache', 'neutral-reading-restored')['html'],
+						'Restored approval admits original neutral Reading');
+					$files = array_filter($this->targetedFragmentFiles($name),
+						static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+					same($neutralReading[$name], $files, 'Original neutral Reading retained after security round trip');
+				}
+				echo "WD_NEUTRAL_READING_REPLAY=PASS\n";
 				echo 'WD_NEUTRAL_FILE_REPLAY ' . json_encode([
 					'language' => $this->language, 'original_files' => 3, 'actual_software_checkout' => $fixture !== null,
 					'http_cli_hits' => true, 'unchanged_files' => true, 'security_revocation' => true,

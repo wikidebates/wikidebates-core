@@ -135,12 +135,16 @@ echo "WD_FILE_TRANSCLUSION_WITNESS=PASS\n";
 // A separate ordinary main-namespace page has no reverse/ranking witness.
 // Create it after the fixed initial graph inventory has been checked.
 $neutralFileName = 'WD retained neutral content';
-fsSave($neutralFileName, 'WD ordinary retained neutral text');
+$neutralDerivedName = 'WD retained neutral derived';
+$neutralText = "== Summary ==\nWD ordinary retained neutral text. WD graph readable summary (neutral fixture).\n" .
+	"== Parent debates ==\nNo graph dependencies.";
+fsSave($neutralFileName, $neutralText);
+fsSave($neutralDerivedName, $neutralText);
 fsFlush();
 $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
-$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName );
+$httpLab->parentRetentionAcrossRelease( $b, $beta, $neutralFileName, $neutralDerivedName );
 $commit();
 
 $denied = Title::newFromText( $beta )->getDBkey();

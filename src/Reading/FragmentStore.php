@@ -141,7 +141,17 @@ class FragmentStore {
 		$direct = $metadata['_graph_cache'] ?? null;
 		$derived = $metadata['_graph_html'] ?? null;
 		$stamp = $derived === null ? $direct : ($direct === null ? ($derived['stamp'] ?? null) : null);
-		if (!is_array($stamp) || ($stamp['version'] ?? null) !== 3 ||
+		// The disk filter cannot authorize a neutral proof. Only a source-
+		// bearing V3 envelope can be a candidate for the separate Core
+		// neutral predicate; older and graph-dependent V2 remain strict.
+		$neutral = is_array($stamp) && ($stamp['version'] ?? null) === 2 &&
+			($seal['version'] ?? null) === 3 && count($stamp) === 10 &&
+			array_key_exists('epoch', $stamp) && $stamp['epoch'] === null &&
+			array_key_exists('valid_until', $stamp) && $stamp['valid_until'] === null &&
+			array_key_exists('recent_sample', $stamp) && $stamp['recent_sample'] === null &&
+			($stamp['nodes'] ?? null) === [] &&
+			($stamp['reason'] ?? null) === ($derived === null ? 'wikidebates-current-api-parse' : 'page-view');
+		if (!is_array($stamp) || (($stamp['version'] ?? null) !== 3 && !$neutral) ||
 			!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
 			!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created'])) {
 			return null;
