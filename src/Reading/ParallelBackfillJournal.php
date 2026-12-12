@@ -14,6 +14,9 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * after exhaustion, or an explicit audited retirement rewinds it to zero.
  */
 final class ParallelBackfillJournal {
+	public const ALL_SCOPE = 'all';
+	public const MAIN_SCOPE = 'main-v1';
+
 	private string $directory;
 	private string $path;
 	private string $lockPath;
@@ -51,6 +54,24 @@ final class ParallelBackfillJournal {
 	/** @return array<string,mixed>|null */
 	public function snapshot(): ?array {
 		return $this->locked(false, fn() => $this->read());
+	}
+
+	/** Historical SQL selection only; direct-edit queue admission is unchanged. */
+	public static function historicalConditions(string $scope): array {
+		return match ($scope) {
+			self::ALL_SCOPE => ['page_is_redirect' => 0],
+			self::MAIN_SCOPE => ['page_is_redirect' => 0, 'page_namespace' => NS_MAIN],
+			default => throw new \InvalidArgumentException('Unknown historical scan scope')
+		};
+	}
+
+	/** Older checkpoints without this field retain their all-namespace meaning. */
+	public static function historicalScope(array $checkpoint): string {
+		if (!array_key_exists('historical_scope', $checkpoint)) { return self::ALL_SCOPE; }
+		if ($checkpoint['historical_scope'] !== self::MAIN_SCOPE) {
+			throw new \RuntimeException('Invalid historical scan scope');
+		}
+		return self::MAIN_SCOPE;
 	}
 
 	/** A retired sweep or a collected trial no longer owns the daily cursor. */
@@ -172,7 +193,7 @@ final class ParallelBackfillJournal {
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
 		bool $newCycle = false, bool $startPaused = false, bool $trial = false,
 		?int $trialCursorBefore = null, ?int $reconstructionCursorBefore = null,
-		bool $scheduled = false
+		bool $scheduled = false, string $historicalScope = self::ALL_SCOPE
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
@@ -180,10 +201,13 @@ final class ParallelBackfillJournal {
 			($trialCursorBefore !== null && (!$trial || $startAfter !== 0 || $trialCursorBefore < 0)) ||
 			($reconstructionCursorBefore !== null &&
 				($trial || !$startPaused || $startAfter !== 0 || $reconstructionCursorBefore < 0)) ||
-			($scheduled && $reconstructionCursorBefore === null)) {
+			($scheduled && $reconstructionCursorBefore === null) ||
+			!in_array($historicalScope, [self::ALL_SCOPE, self::MAIN_SCOPE], true) ||
+			($historicalScope === self::MAIN_SCOPE &&
+				$trialCursorBefore === null && $reconstructionCursorBefore === null)) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore, $reconstructionCursorBefore, $scheduled) {
+		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore, $reconstructionCursorBefore, $scheduled, $historicalScope) {
 			$data = $this->read();
 			if (($trial || $reconstructionCursorBefore !== null) && $data === null) {
 				throw new \RuntimeException('Full reconstruction or trial requires a previous historical checkpoint');
@@ -198,6 +222,7 @@ final class ParallelBackfillJournal {
 						($data['manual_stop_requested'] ?? false) || $data['state'] === 'failed')) || $data['start_after'] !== $startAfter ||
 					($data['trial_cursor_before'] ?? null) !== $trialCursorBefore ||
 					($data['reconstruction_cursor_before'] ?? null) !== $reconstructionCursorBefore ||
+					self::historicalScope($data) !== $historicalScope ||
 					!hash_equals($data['cache_signature'], $cacheSignature) ||
 					count($data['lanes']) !== $workers) {
 					throw new \RuntimeException('Unfinished parallel scan must resume unchanged');
@@ -246,6 +271,7 @@ final class ParallelBackfillJournal {
 					],
 					'last_failure' => null
 				];
+				if ($historicalScope === self::MAIN_SCOPE) { $data['historical_scope'] = $historicalScope; }
 				if ($history !== null) { $data['last_reconstruction'] = $history; }
 				if ($trial) { $data['trial'] = true; }
 				if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
@@ -664,6 +690,10 @@ final class ParallelBackfillJournal {
 			($trial || $data['start_after'] !== 0 ||
 				!is_int($data['reconstruction_cursor_before']) || $data['reconstruction_cursor_before'] < 0)) {
 			throw new \RuntimeException('Malformed full reconstruction checkpoint');
+		}
+		if (self::historicalScope($data) === self::MAIN_SCOPE &&
+			!isset($data['trial_cursor_before']) && !isset($data['reconstruction_cursor_before'])) {
+			throw new \RuntimeException('Scoped historical scan requires an independent full sweep');
 		}
 		if ((array_key_exists('scheduled_reconstruction', $data) &&
 				($data['scheduled_reconstruction'] !== true || !isset($data['reconstruction_cursor_before']))) ||

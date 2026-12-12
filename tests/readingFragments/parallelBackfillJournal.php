@@ -515,6 +515,66 @@ try {
 	$rebuildJournal->stop();
 	$rebuildJournal->markPaused($manualResume['run_id']);
 
+	// Main-namespace full sweeps have an explicit, immutable historical
+	// scope, independent of the direct-edit queue and ordinary cursor.
+	if (!defined('NS_MAIN')) { define('NS_MAIN', 0); }
+	$allScope = ParallelBackfillJournal::ALL_SCOPE;
+	$mainScope = ParallelBackfillJournal::MAIN_SCOPE;
+	parallelAssert(ParallelBackfillJournal::historicalConditions($allScope) === ['page_is_redirect' => 0] &&
+		ParallelBackfillJournal::historicalConditions($mainScope) ===
+			['page_is_redirect' => 0, 'page_namespace' => NS_MAIN],
+		'Main scope excludes technical namespaces but the ordinary historical predicate is unchanged');
+	mustReject(fn() => ParallelBackfillJournal::historicalConditions('unknown'));
+	mustReject(fn() => ParallelBackfillJournal::historicalScope(['historical_scope' => null]));
+	mustReject(fn() => ParallelBackfillJournal::historicalScope(['historical_scope' => 'all']));
+	$scopeQueue = new CachePreparationQueue($root, 'scopewikidebates');
+	$scopeJournal = new ParallelBackfillJournal($scopeQueue, 'scopewikidebates');
+	$scopeQueue->saveDailyCursor(10);
+	$scopeLegacy = $scopeJournal->activate(10, 30, 2, $signature);
+	parallelAssert(!isset($scopeLegacy['historical_scope']) &&
+		ParallelBackfillJournal::historicalScope($scopeLegacy) === $allScope,
+		'Old checkpoints are still all-namespace checkpoints');
+	foreach ([0, 1] as $lane) { $scopeJournal->exhausted($scopeLegacy['run_id'], $lane); }
+	$scopeJournal->markComplete($scopeLegacy['run_id']);
+	$mainSignature = hash('sha256', 'main scope fixture');
+	mustReject(fn() => $scopeJournal->activate(10, 30, 2, $mainSignature, true, true, false,
+		null, null, false, $mainScope));
+	mustReject(fn() => $scopeJournal->activate(0, 30, 2, $mainSignature, true, true, true,
+		10, null, false, 'unknown'));
+	$scopeTrial = $scopeJournal->activate(0, 30, 2, $mainSignature, true, true, true,
+		10, null, false, $mainScope);
+	parallelAssert($scopeTrial['historical_scope'] === $mainScope &&
+		$scopeJournal->snapshot() === $scopeTrial, 'Full trial persists exact main scope');
+	mustReject(fn() => $scopeJournal->activate(0, 30, 2, $mainSignature, false, true, true, 10));
+	parallelAssert($scopeJournal->snapshot() === $scopeTrial, 'Scope mismatch leaves journal untouched');
+	$scopeJournal->stop();
+	$scopeJournal->markTrialEnded($scopeTrial['run_id']);
+	parallelAssert($scopeQueue->dailyCursor() === 10, 'Scoped trial cannot advance ordinary cursor');
+	$scopeRebuild = $scopeJournal->activate(0, 30, 2, $mainSignature, true, true, false,
+		null, 10, true, $mainScope);
+	$scopeQueue->enqueue(29, 300);
+	$scopePending = $scopeQueue->current(29);
+	$scopeJournal->completed($scopeRebuild['run_id'], 0, 1, 'complete', ['vector' => 'CREATED']);
+	$scopeJournal->stopForGraph($scopeRebuild['run_id']);
+	$scopeJournal->markPaused($scopeRebuild['run_id']);
+	$scopePaused = $scopeJournal->snapshot();
+	mustReject(fn() => $scopeJournal->activate(0, 40, 2, $mainSignature, false, true, false,
+		null, 10, true));
+	mustReject(fn() => $scopeJournal->activate(0, 40, 2, $signature, false, true, false,
+		null, 10, true, $mainScope));
+	parallelAssert($scopeJournal->snapshot() === $scopePaused, 'Wrong scope or signature cannot adopt frontier');
+	$scopeResume = $scopeJournal->activate(0, 40, 2, $mainSignature, false, true, false,
+		null, 10, true, $mainScope);
+	parallelAssert($scopeResume['historical_scope'] === $mainScope &&
+		$scopeResume['lanes'] === $scopePaused['lanes'] && $scopeResume['high_watermark'] === 30,
+		'Scoped reconstruction resume keeps its exact saved geometry');
+	foreach ([0, 1] as $lane) { $scopeJournal->exhausted($scopeResume['run_id'], $lane); }
+	$scopeJournal->stop();
+	$scopeJournal->markComplete($scopeResume['run_id']);
+	parallelAssert($scopeQueue->dailyCursor() === 10 && $scopeQueue->current(29) === $scopePending &&
+		ParallelBackfillJournal::reconstructionHistory($scopeJournal->snapshot())['cache_signature'] === $mainSignature,
+		'Scoped exhaustion preserves ordinary cursor, queue and scoped completion identity');
+
 	$checkpointPath = $queue->parallelDirectory() . '/checkpoint.json';
 	file_put_contents($checkpointPath, '{"version":1,"wiki":"testwikidebates","lanes":[]}');
 	mustReject(fn() => $journal->snapshot());

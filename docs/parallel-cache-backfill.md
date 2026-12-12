@@ -456,9 +456,22 @@ au collecteur et au dispatcher restent à valider avant activation.
 
 #### Périmètre intégral des essais de reconstruction
 
-`--full-sweep` est une option explicite réservée à `--trial`. Elle crée les
-plages depuis l'identifiant zéro au lieu de prendre pour origine le curseur
-ordinaire, sans modifier ce dernier. Le journal conserve séparément
+Avec `--trial`, `--full-sweep` crée les plages depuis l'identifiant zéro
+au lieu de prendre pour origine le curseur ordinaire, sans modifier ce dernier.
+Les nouveaux cycles indépendants `--full-sweep` ciblent uniquement les pages
+non redirigées de l'espace principal, comme l'échantillon de couverture.
+La borne supérieure initiale est calculée sur ce même ensemble.
+Le journal indique `historical_scope: main-v1` et la signature inclut ce
+périmètre ; les anciens journaux sans ce champ restent tous espaces.
+Une reprise d'un ancien cycle intégral inachevé avec le nouveau périmètre
+est refusée : ne jamais adopter ses anciennes positions sous une autre
+signature. Une page déplacée hors du périmètre entre le lot SQL et le
+traitement est reportée à la frontière du graphe, sans acquittement.
+La file directe conserve tous les espaces et les mêmes contrôles ; les
+caches techniques restent à traiter par l'entretien ordinaire. Les refus
+hors espace principal ne doivent pas être confondus avec un échec du
+benchmark historique. Les rapports indiquent le périmètre historique
+séparément des opérations de file directe. Le journal conserve séparément
 `start_after` (origine des plages) et `trial_cursor_before` (curseur ordinaire
 à préserver). Une reprise doit conserver le même périmètre, la même géométrie
 et le même curseur ordinaire ; une divergence interdit la fin normale de
@@ -570,8 +583,10 @@ distinct et reprenable, initialement limité au régime explicite maintenance
 explicite). Le verrou commun FR/EN est obligatoire. Une nouvelle
 reconstruction requiert un checkpoint historique précédent et
 `--new-cycle` ; une reprise ne doit pas comporter `--new-cycle`.
-La géométrie des plages, le seuil supérieur des IDs, la signature et
-`reconstruction_cursor_before` doivent correspondre. Le curseur ordinaire
+La géométrie des plages, le seuil supérieur initial des IDs, la signature,
+le périmètre `historical_scope` et `reconstruction_cursor_before` doivent correspondre.
+Les observations et le plan de reconstruction automatique utilisent la même
+signature principale, jamais les anciennes preuves tous espaces. Le curseur ordinaire
 reste inchangé même après épuisement de la reconstruction. Les traitements
 directs continuent avec les protections existantes. Ce n'est pas un essai
 collecté : un arrêt laisse un checkpoint reprenable, jamais un succès
