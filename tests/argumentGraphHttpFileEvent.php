@@ -41,6 +41,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$actor = $services->getUserFactory()->newFromId((int)$this->getOption('actor-id'));
 		$event = $this->getOption('event');
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
+		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
 		if (!$title || !$actor->getId() || ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
 			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child')) {
@@ -70,20 +71,24 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
 		$historical = null;
-		if ($event === 'template-hide' || $event === 'template-restore') {
+		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent) {
 			$latest = $services->getRevisionLookup()->getRevisionById($before['revision']);
 			$historical = $latest ? $latest->getParentId() : 0;
 			$old = $historical ? $services->getRevisionLookup()->getRevisionById($historical) : null;
-			if (!$old || $old->getPageId() !== $id || !$latest ||
-				$latest->getContent(SlotRecord::MAIN)->serialize() !== 'WD successor public template bytes') {
-				throw new RuntimeException('Unexpected historical template fixture');
+			if (!$old || $old->getPageId() !== $id || !$latest) {
+				throw new RuntimeException('Unexpected historical fixture');
+			}
+			$source = $latest->getContent(SlotRecord::MAIN)->serialize();
+			if ($subjectVisibilityEvent ? !str_contains($source, 'WD graph readable summary after own save') :
+				$source !== 'WD successor public template bytes') {
+				throw new RuntimeException('Unexpected current fixture source');
 			}
 			$context = \MediaWiki\Context\RequestContext::getMain();
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => $event === 'template-hide' ? 1 : 0,
-			], 'comment' => 'Disposable retained source visibility']);
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide'], true) ? 1 : 0,
+			], 'comment' => 'Disposable retained file visibility']);
 			if (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}

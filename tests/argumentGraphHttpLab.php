@@ -1694,7 +1694,7 @@ final class WDGraphHttpLab {
 				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 			same($name, $result['event'], 'Actual native event result');
 			$repaired = false;
-			if (in_array($name, ['template-edit', 'template-hide', 'template-restore'], true)) {
+			if (in_array($name, ['template-edit', 'template-hide', 'template-restore', 'subject-hide', 'subject-restore'], true)) {
 				$repair = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
 					'--event=repair', '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 				same('repair', $repair['event'], 'Independent verified native repair');
@@ -1781,9 +1781,35 @@ final class WDGraphHttpLab {
 		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'restored-template')['html'],
 			'Public restoration readmits original Reading');
 		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
+		// Security events on the subject remain hard invalidations even when
+		// the latest revision is unchanged and indirect retention is enabled.
+		$originalPaths = array_keys($directBefore['html']['files'] + $directBefore['reading']);
+		$subjectHidden = $event('subject-hide');
+		try {
+			same($subjectHidden['before']['revision'], $subjectHidden['after']['revision'],
+				'Historical subject RevDel leaves the latest revision unchanged');
+			check($subjectHidden['historical'] > 0 && $subjectHidden['historical'] !== $subjectHidden['after']['revision'],
+				'Actual historical subject revision is hidden');
+			foreach ($originalPaths as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Native subject RevDel hard-invalidates each original V3 payload');
+			}
+		} finally {
+			$subjectRestored = $event('subject-restore');
+		}
+		same($subjectHidden['historical'], $subjectRestored['historical'], 'Restored exact historical subject revision');
+		same($subjectHidden['after']['revision'], $subjectRestored['after']['revision'], 'Restore leaves subject revision unchanged');
+		$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
+		$restoredHtml = $this->parentRetentionSnapshot($title, true);
+		$this->readApi($title, 'vector', 'parser', 'subject-revdel-rebuild');
+		$restoredSnapshot = $snapshot();
+		check($restoredSnapshot !== $directBefore && $payloads($restoredHtml['files']) !== $directBefore['html']['files'],
+			'Security invalidation rebuilds files rather than readmitting old subject payloads');
+		echo "WD_RETAINED_SUBJECT_REVDEL=PASS\n";
 		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
 			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
 			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
+			'subject_revdel_hard_invalidates' => true,
 			'original_hash_inode_mtime_preserved' => true, 'passive_coverage_admits' => true,
 			'production_authority' => false,
 		], JSON_THROW_ON_ERROR) . "\n";
