@@ -223,21 +223,21 @@ class FragmentService {
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
 					$prepared['pageid'] !== (int)$identity['pageid'] ||
 					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
-				if (self::graphEntryAdmitted(self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant,
-					$snapshot['entry'], $reviewed), $reviewed, $title, $identity, $variant)) {
+				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+			if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
-					return self::cachedResult($snapshot['entry']);
+					return self::cachedResult($entry);
 				}
 				$fill = $store->startFill($title->getPrefixedDBkey());
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
-					if (self::graphEntryAdmitted(self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant,
-					$snapshot['entry'], $reviewed), $reviewed, $title, $identity, $variant)) {
+					$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant, $snapshot['entry'], $reviewed);
+				if (self::graphEntryAdmitted($entry, $reviewed, $title, $identity, $variant)) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
-						return self::cachedResult($snapshot['entry']);
+						return self::cachedResult($entry);
 					}
 				} elseif (ReadingHooks::$warming) {
 					if ($preparation !== null) { $preparation = ['status' => 'busy', 'source' => null]; }
