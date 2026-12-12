@@ -5,6 +5,7 @@ use MediaWiki\Extension\Wikidebates\Reading\FileReplayIdentity as Identity;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentStore as Store;
 
 require_once __DIR__ . '/../src/Reading/FilePublicationSeal.php';
+require_once __DIR__ . '/../src/Reading/FileTransclusionWitness.php';
 require_once __DIR__ . '/../src/Reading/FileReplayIdentity.php';
 require_once __DIR__ . '/../src/Reading/FragmentStore.php';
 
@@ -86,6 +87,51 @@ try {
 	check($store->readSealedCandidate($page, 'direct') === null, 'Invalidation removes original');
 	file_put_contents($path, $raw);
 	check($store->readSealedCandidate($page, 'direct') === null, 'Old generation cannot be restored by copying a file');
+	// Real immutable V3 envelope, with its stable retention generation.
+	$sourceKey = 'source-v3';
+	$sourceEpoch = str_repeat('e', 64);
+	$sourceList = [['pageid' => 77, 'revision' => 88, 'namespace' => 10, 'title' => 'Model']];
+	$sealV3 = static fn(array $entry): ?array => Seal::create($entry, 'reading', $wiki, $page, $sourceKey,
+		$secret, $sourceEpoch, $sourceList);
+	$oldWriter = $store->generation($page);
+	$metadata = ['_graph_cache' => $stamp];
+	check($store->publish($page, $sourceKey, $old, $oldWriter, $body, $metadata, $deadline, $sealV3), 'Publish actual V3');
+	$original = $store->readSealedCandidate($page, $sourceKey);
+	$sourcePath = $dir . '/' . hash('sha256', $sourceKey) . '.cache';
+	$sourceFacts = facts($sourcePath);
+	$sealV2 = static fn(array $entry): ?array => Seal::create($entry, 'reading', $wiki, $page, 'v2-control',
+		$secret, $sourceEpoch);
+	check($store->publish($page, 'v2-control', $old, $oldWriter, $body, $metadata, $deadline, $sealV2), 'V2 control');
+	$store->invalidateIndirect($page);
+	check($store->readExisting($page, $sourceKey, $old) === null, 'Strict lookup remains write-generation bound');
+	check($store->readSealedCandidate($page, $sourceKey) === null, 'Default candidate remains strict');
+	check($store->readSealedCandidate($page, $sourceKey, true) === $original, 'Original V3 survives indirect purge');
+	check($store->readSealedCandidate($page, 'v2-control', true) === null, 'V2 cannot cross indirect generation');
+	check(facts($sourcePath) === $sourceFacts, 'Original bytes, inode, mtime unchanged');
+	check(!$store->publish($page, $sourceKey, $old, $oldWriter, $body, $metadata, $deadline, $sealV3), 'Old writer fenced');
+	$freshWriter = $store->generation($page);
+	check($freshWriter !== $oldWriter, 'Independent write generation advanced');
+	$otherSeal = static fn(array $entry): ?array => Seal::create($entry, 'reading', $wiki, $page, 'other',
+		$secret, $sourceEpoch, $sourceList);
+	check($store->publish($page, 'other', $old, $freshWriter, $body, $metadata, $deadline, $otherSeal), 'New writer joins retention generation');
+	$other = $store->readSealedCandidate($page, 'other', true);
+	check($other['retained_generation'] === $original['generation'] &&
+		Seal::verifies($other, 'reading', $wiki, $page, 'other', $secret), 'New retained generation is MAC-bound');
+	$store->invalidateIndirect($page);
+	check($store->readSealedCandidate($page, $sourceKey, true) === $original &&
+		$store->readSealedCandidate($page, 'other', true) === $other, 'Repeated purge preserves both originals');
+	check(facts($sourcePath) === $sourceFacts, 'Repeated purge changes no payload');
+	$genPath = $dir . '/generation';
+	$saved = file_get_contents($genPath);
+	file_put_contents($genPath, str_repeat('f', 32));
+	check($store->readSealedCandidate($page, $sourceKey, true) === null &&
+		$store->readSealedCandidate($page, 'other', true) === null, 'Old binary hard rotation invalidates retained map');
+	file_put_contents($genPath, $saved);
+	$sourceBytes = file_get_contents($sourcePath);
+	$store->invalidate($page);
+	file_put_contents($sourcePath, $sourceBytes);
+	check($store->readSealedCandidate($page, $sourceKey, true) === null, 'Hard invalidation rejects original even if copied back');
+	echo "FRAGMENT_INDIRECT_GENERATION=PASS\n";
 	echo "FRAGMENT_SEALED_CANDIDATE=PASS\n";
 } finally {
 	$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
