@@ -24,6 +24,8 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * revisions remain public. Do not compare the parents' latest revisions,
  * names or current adjacency with the saved editorial witness. The current
  * reviewed contract and live fence remain security/revocation requirements.
+ * Opt-in cross-release replay additionally requires an independent original
+ * publication security epoch (or explicit V1 source migration approval).
  * Other dependency invalidation and strict publication stay unchanged.
  */
 final class GraphFileRetention {
@@ -46,8 +48,16 @@ final class GraphFileRetention {
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			$securityEpoch = FileReplayPolicy::epoch( $review );
+			if ( $review !== false && $securityEpoch === null ) { return null; }
+			if ( $securityEpoch !== null && $kind === 'html' &&
+				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) ||
+					constant( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) !== 2 ) ) {
+				return null;
+			}
 			return FilePublicationSeal::create( $entry, $kind, WikiMap::getCurrentWikiId(), $page, $variant,
-				$config->get( 'SecretKey' ) );
+				$config->get( 'SecretKey' ), $securityEpoch );
 		} catch ( \Throwable $error ) {
 			return null;
 		}
@@ -74,15 +84,33 @@ final class GraphFileRetention {
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
 		string $reason, string $kind, string $variant, bool $retain = true ): bool {
 		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
-				( $entry['identity'] ?? null ) !== $identity || self::entryStamp( $entry, $kind ) !== $stamp ) {
+				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
 				return false;
 			}
 			$sealed = array_key_exists( 'retention', $entry );
-			if ( $sealed && !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
-				$title->getPrefixedDBkey(), $variant,
-				MediaWikiServices::getInstance()->getMainConfig()->get( 'SecretKey' ) ) ) {
+			$review = $config->get( FileReplayPolicy::CONFIG );
+			if ( $sealed && ( !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
+				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) ||
+				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) ) {
 				return false;
+			}
+			$publicationContract = null;
+			if ( $original !== $identity ) {
+				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
+					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind ) ) {
+					return false;
+				}
+				$field = $kind === 'html' ? 'contract' : 'graphContract';
+				$publicationContract = $original[$field];
+				$current = GraphReadReview::configuredContract( $services->getContentLanguage()->getCode() );
+				if ( $current === null || $identity[$field] !== $current ||
+					( $stamp['contract'] ?? null ) !== $publicationContract ) {
+					return false;
+				}
 			}
 			$id = (int)$identity['pageid'];
 			$revision = (int)$identity['revision'];
@@ -93,7 +121,7 @@ final class GraphFileRetention {
 			$direct = $sealed && $retain &&
 				MediaWikiServices::getInstance()->getMainConfig()->get( self::CONFIG ) === true;
 			$admitted = $direct ?
-				self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason ) :
+				self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract ) :
 				GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
@@ -103,7 +131,7 @@ final class GraphFileRetention {
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason ): bool {
+		string $touched, string $reason, ?string $publicationContract = null ): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -132,7 +160,7 @@ final class GraphFileRetention {
 			}
 			$language = $services->getContentLanguage()->getCode();
 			$contract = GraphReadReview::configuredContract( $language );
-			if ( $contract === null || ( $stamp['contract'] ?? null ) !== $contract ) {
+			if ( $contract === null || ( $stamp['contract'] ?? null ) !== ( $publicationContract ?? $contract ) ) {
 				return false;
 			}
 			$db = $services->getDBLoadBalancer()->getConnection(

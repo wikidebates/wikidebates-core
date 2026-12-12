@@ -24,6 +24,16 @@ class FragmentService {
 		return self::$collectGraphProof;
 	}
 
+	/** Candidate lookup does not render, initialize storage or authorize a hit. */
+	private static function existingReplayCandidate(?FragmentStore $store, string $page, string $variant,
+		?array $entry, bool $reviewed): ?array {
+		if ($entry !== null || !$reviewed || $store === null) { return $entry; }
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		return $config->get(GraphFileRetention::CONFIG) === true &&
+			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== null
+			? $store->readSealedCandidate($page, $variant) : null;
+	}
+
 	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity,
 		string $variant): bool {
 		if (!$entry) { return false; }
@@ -194,7 +204,9 @@ class FragmentService {
 			$config->get('Server'), $request->getProtocol(), strtolower($host), $request->getHeader('X-Subdomain') ?: '']);
 		if ($eligible && $cookieReplay) {
 			try {
-				$entry = self::openStore(false)?->readExisting($title->getPrefixedDBkey(), $variant, $identity);
+				$existingStore = self::openStore(false);
+				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant,
+					$existingStore?->readExisting($title->getPrefixedDBkey(), $variant, $identity), true);
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
 					return self::cachedResult($entry);
 				}
@@ -211,7 +223,8 @@ class FragmentService {
 				if ($prepared && ($prepared['_generation'] !== $snapshot['generation'] ||
 					$prepared['pageid'] !== (int)$identity['pageid'] ||
 					$prepared['revid'] !== (int)$identity['revision'] || $prepared['_touched'] !== $identity['touched'])) { return []; }
-				if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity, $variant)) {
+				if (self::graphEntryAdmitted(self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant,
+					$snapshot['entry'], $reviewed), $reviewed, $title, $identity, $variant)) {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 					return self::cachedResult($snapshot['entry']);
 				}
@@ -220,7 +233,8 @@ class FragmentService {
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
 					if ($prepared && $prepared['_generation'] !== $snapshot['generation']) { fclose($fill); return []; }
-					if (self::graphEntryAdmitted($snapshot['entry'], $reviewed, $title, $identity, $variant)) {
+					if (self::graphEntryAdmitted(self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $variant,
+					$snapshot['entry'], $reviewed), $reviewed, $title, $identity, $variant)) {
 						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 						fclose($fill);
 						return self::cachedResult($snapshot['entry']);

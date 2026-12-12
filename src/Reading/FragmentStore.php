@@ -116,8 +116,10 @@ class FragmentStore {
 			$metadata = $entry['metadata'] ?? null;
 			if (!is_array($identity) || ($identity['format'] ?? null) !== 5 ||
 				!is_string($identity['graphContract'] ?? null) ||
-				!is_array($seal) || count($seal) !== 2 || ($seal['version'] ?? null) !== 1 ||
-				!is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
+				!is_array($seal) || !is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
+				!(($seal['version'] ?? null) === 1 && count($seal) === 2 ||
+					($seal['version'] ?? null) === 2 && count($seal) === 3 &&
+					is_string($seal['security_epoch'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $seal['security_epoch'])) ||
 				!is_array($metadata)) {
 				return null;
 			}

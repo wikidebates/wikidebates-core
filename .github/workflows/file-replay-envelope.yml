@@ -9,7 +9,8 @@
 				"tests/argumentGraphFileReplayEnvelope.php",
 				".github/workflows/file-replay-envelope.yml",
 				"src/Reading/FragmentStore.php",
-				"tests/argumentGraphFragmentReplayCandidate.php"
+				"tests/argumentGraphFragmentReplayCandidate.php",
+				"src/Reading/FileReplayPolicy.php"
 			]
 		},
 		"pull_request": {
@@ -20,7 +21,8 @@
 				"tests/argumentGraphFileReplayEnvelope.php",
 				".github/workflows/file-replay-envelope.yml",
 				"src/Reading/FragmentStore.php",
-				"tests/argumentGraphFragmentReplayCandidate.php"
+				"tests/argumentGraphFragmentReplayCandidate.php",
+				"src/Reading/FileReplayPolicy.php"
 			]
 		}
 	},
@@ -44,7 +46,7 @@
 				},
 				{
 					"name": "Lint and verify original v1 bytes and candidate subject",
-					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php"
+					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php"
 				}
 			]
 		}
