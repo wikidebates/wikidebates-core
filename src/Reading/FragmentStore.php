@@ -95,6 +95,44 @@ class FragmentStore {
 		} finally { fclose($lock); }
 	}
 
+	/**
+	 * Non-mutating lookup of an ORIGINAL sealed reviewed snapshot.
+	 * This returns a candidate, not an authorized hit. The caller must
+	 * authenticate its MAC and prove the current subject, request/profile,
+	 * security compatibility and source visibility before serving it.
+	 * Never use a candidate as proof for a new publication.
+	 */
+	public function readSealedCandidate(string $page, string $variant): ?array {
+		$dir = $this->pageDirectory($page, false);
+		$lock = @fopen($dir . '/page.lock', 'r');
+		if (!$lock) { return null; }
+		try {
+			if (!@flock($lock, LOCK_SH)) { return null; }
+			$generation = @file_get_contents($dir . '/generation');
+			if (!is_string($generation) || !preg_match('/\A[a-f0-9]{32}\z/D', $generation)) { return null; }
+			$entry = $this->decode($dir . '/' . hash('sha256', $variant) . '.cache');
+			$identity = $entry['identity'] ?? null;
+			$seal = $entry['retention'] ?? null;
+			$metadata = $entry['metadata'] ?? null;
+			if (!is_array($identity) || ($identity['format'] ?? null) !== 5 ||
+				!is_string($identity['graphContract'] ?? null) ||
+				!is_array($seal) || count($seal) !== 2 || ($seal['version'] ?? null) !== 1 ||
+				!is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac']) ||
+				!is_array($metadata)) {
+				return null;
+			}
+			$direct = $metadata['_graph_cache'] ?? null;
+			$derived = $metadata['_graph_html'] ?? null;
+			$stamp = $derived === null ? $direct : ($direct === null ? ($derived['stamp'] ?? null) : null);
+			if (!is_array($stamp) || ($stamp['version'] ?? null) !== 3 ||
+				!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
+				!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created'])) {
+				return null;
+			}
+			return $this->validatedDecodedEntry($entry, $generation, $identity);
+		} finally { fclose($lock); }
+	}
+
 	/** All reviewed API proof formats and derived HTML retain source expiry. */
 	private static function sourceBound(array $metadata): bool {
 		// V3 only extends graph-generation admission, not parser lifetime.
@@ -105,7 +143,10 @@ class FragmentStore {
 	}
 
 	private function validatedEntry(string $path, string $generation, array $identity): ?array {
-		$entry = $this->decode($path);
+		return $this->validatedDecodedEntry($this->decode($path), $generation, $identity);
+	}
+
+	private function validatedDecodedEntry(?array $entry, string $generation, array $identity): ?array {
 		if (!$entry || ($entry['generation'] ?? null) !== $generation ||
 			($entry['identity'] ?? null) !== $identity ||
 			(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
