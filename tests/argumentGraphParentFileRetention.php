@@ -169,8 +169,49 @@ $commit();
 if (Journal::pending($db) !== []) { $epoch = $repair(); }
 $commit();
 $rankingOutput = $render('{{#recentdebates:active|publish=no}}');
-same(null, \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($rankingOutput),
-	'Unwitnessed historical ranking cannot claim a complete source manifest');
+$rankingWitness = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($rankingOutput);
+check(is_array($rankingWitness) && $rankingWitness !== [], 'Actual ranking records historical and graph sources');
+$commit();
+$humanSources = iterator_to_array(
+	\MediaWiki\Extension\Wikidebates\RecentDebatePortal::scanHumanSourceRows($services,
+		\MediaWiki\Extension\Wikidebates\RecentDebatePortal::names($language)), false);
+$parentId = (int)$cachedPage($a)->getId();
+$parentHuman = array_values(array_filter($humanSources,
+	static fn(array $source): bool => $source['id'] === $parentId));
+same(1, count($parentHuman), 'One actual human source for bot-edited argument');
+$humanRevision = $parentHuman[0]['human_revision'];
+$latestRevision = $parentHuman[0]['revision'];
+check($humanRevision !== $latestRevision, 'Actual human source predates the latest bot revision');
+$rankingParentSources = array_column(array_filter($rankingWitness,
+	static fn(array $source): bool => $source['pageid'] === $parentId), 'revision');
+check(in_array($humanRevision, $rankingParentSources, true) &&
+	in_array($latestRevision, $rankingParentSources, true), 'Ranking witnesses both historical human and current graph revisions');
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+	'Original ranking sources are public');
+$commit();
+$humanVisibility = static function (int $value) use ($context, $human, $a, $humanRevision, $commit): void {
+	$context->setUser($human);
+	$list = \RevisionDeleter::createList('revision', $context, Title::newFromText($a), [$humanRevision]);
+	$status = $list->setVisibility(['value' => [\MediaWiki\Revision\RevisionRecord::DELETED_USER => $value],
+		'comment' => 'Disposable retained ranking historical author regression']);
+	check($status->isOK() && $status->successCount === 1, 'Real historical human revision RevDel');
+	fsFlush();
+	$commit();
+};
+$humanVisibility(1);
+try {
+	check(!\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+		'Original human ranking source suppression refuses the original manifest');
+	same($latestRevision, (int)$cachedPage($a)->getLatest(), 'Historical suppression leaves current revision unchanged');
+} finally { $humanVisibility(0); }
+$commit();
+check(\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic($rankingWitness),
+	'Restored historical human ranking source permits original manifest');
+$commit();
+if (Journal::pending($db) !== []) { $epoch = $repair(); }
+$commit();
+echo "WD_RANKING_HISTORICAL_SOURCE_WITNESS=PASS\n";
 $combinedOutput = clone $creationOutput;
 \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, null);
 \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic($combinedOutput, $creationWitness);

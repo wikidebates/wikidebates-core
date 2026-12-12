@@ -188,9 +188,12 @@ final class RecentDebatePortal {
 					}
 				}
 			}
-			// The ranking's digest is not a historical human-revision list.
-			// Until that separate witness is implemented, a mixed output
-			// containing it cannot claim complete source-bearing publication.
+			// The reviewed ranking carries the exact selected human revisions
+			// and every graph-node identity used in the original computation.
+			// Legacy and incomplete rankings must still fail closed.
+			if ( $mode !== 'created' && $reviewed && $ids === null && $proof !== null ) {
+				$sourceWitness = $proof['file_sources'] ?? null;
+			}
 			FileTransclusionWitness::recordDynamic( $parser->getOutput(), $sourceWitness );
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
@@ -338,7 +341,8 @@ final class RecentDebatePortal {
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
 					yield [ 'id' => $id, 'title' => $title->getDBkey(),
-						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched ];
+						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched,
+						'human_revision' => (int)$row->rev_id ];
 				}
 			}
 		} while ( $count === $batchSize );
@@ -434,7 +438,7 @@ final class RecentDebatePortal {
 		}
 		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
 			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
-			'cache_sample' => $result['cache_sample'] ];
+			'cache_sample' => $result['cache_sample'], 'file_sources' => $result['file_sources'] ?? null ];
 		return $rows;
 	}
 
