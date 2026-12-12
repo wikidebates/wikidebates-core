@@ -253,11 +253,12 @@ final class CachePreparationCoordinator {
 	 * @param callable(int):?int $latestRevision
 	 * @param callable(string,int):array{ok:bool,status:string} $prepare
 	 * @param callable(int):?string $publicIdentity
+	 * @param callable(int,int,string):bool|null $matchesPublicIdentity Fresh combined PRIMARY guard.
 	 * @return array<string,mixed>
 	 */
 	public function processUnqueued(
 		int $pageId, int $revision, callable $latestRevision, callable $prepare,
-		callable $publicIdentity
+		callable $publicIdentity, ?callable $matchesPublicIdentity = null
 	): array {
 		if ($pageId < 1 || $revision < 1) {
 			throw new \InvalidArgumentException('Invalid page or revision for cache sweep');
@@ -274,6 +275,12 @@ final class CachePreparationCoordinator {
 			if (!is_string($baselineIdentity) || $baselineIdentity === '') {
 				throw new \RuntimeException('Unexpected public page identity');
 			}
+			// Keep every boundary. The combined reader is optional for
+			// callers of the legacy API, and is never used by process()
+			// because direct edits need independent revision reconciliation.
+			$matches = static fn(): bool => $matchesPublicIdentity === null
+				? $latestRevision($pageId) === $revision && $publicIdentity($pageId) === $baselineIdentity
+				: $matchesPublicIdentity($pageId, $revision, $baselineIdentity) === true;
 			$window = $this->openWindow();
 			if ($window === null) {
 				$report['state'] = 'graph-deferred';
@@ -284,8 +291,7 @@ final class CachePreparationCoordinator {
 					$report['state'] = 'graph-deferred';
 					return $report;
 				}
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$matches()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
@@ -311,16 +317,14 @@ final class CachePreparationCoordinator {
 					$report['state'] = 'retry';
 					return $report;
 				}
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$matches()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
 			}
 			// The Reading no-op must pass the same final identity checks as
 			// the real renderer before a normal no-cache skip is checkpointed.
-			if ($latestRevision($pageId) !== $revision ||
-				$publicIdentity($pageId) !== $baselineIdentity) {
+			if (!$matches()) {
 				$report['state'] = 'retry-page-changed';
 				return $report;
 			}

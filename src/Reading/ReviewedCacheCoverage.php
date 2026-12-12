@@ -27,15 +27,16 @@ final class ReviewedCacheCoverage {
 		$blobs = [
 			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			HtmlStore::class => '6f76bfd2e2c408d972c51dda45c96e356efe5dd8',
+			HtmlStore::class => '707e456c5e3308972814729be2c897345e1c3c9b',
 			FileHooks::class => '6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca',
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '0cbc89d86a0523f99ed924009ece49b13fb9ab6d',
+			GraphHtmlCache::class => 'dfeb65cedb27d73a2480ea0060955de16ac0ebd6',
 			GraphHtmlProfile::class => '4dfc9f796878573b63baa575328219a2544495f7',
-			FragmentService::class => '5bb908d408a2a1e1408e10524529f9ef930c0399',
-			FragmentStore::class => '4cf60465b0c1d980e2c83c4eb0c57d312f756f31',
+			GraphFileRetention::class => 'b058d176d362b5af1816ce11f02037c1f4758f5d',
+			FragmentService::class => '7f18fbb754213d3363aa615d2716c2fe497b9cc0',
+			FragmentStore::class => '706b49e846e6a9ea78ebae797772abcf81e350e1',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
-			AnonymousCacheSafety::class => 'a4e199179a0099abf326dbf80104c9ba6c6bdf54',
+			AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		];
@@ -137,7 +138,7 @@ final class ReviewedCacheCoverage {
 			$store = self::invoke(FragmentService::class, 'openStore', null, false);
 			[$state, $entry] = $store ? self::snapshot($store, $key, $variant, $identity) : ['missing', null];
 			$result['reading'] = $state === 'candidate' ?
-				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity) ?
+				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity, $variant) ?
 					'admitted' : 'proof-refused') : $state;
 		}
 		return $result;

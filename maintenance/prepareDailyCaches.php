@@ -248,7 +248,8 @@ class PrepareDailyCaches extends Maintenance {
 							$report['scan_skipped_queue']++;
 						} elseif ($execute) {
 							$result = $coordinator->processUnqueued(
-								$id, (int)$row->page_latest, $latest, $prepare, $identity
+								$id, (int)$row->page_latest, $latest, $prepare, $identity,
+								AnonymousCacheSafety::matchesFingerprint(...)
 							);
 							if ($result['state'] === 'graph-deferred') {
 								// No page failure or extra queue entry: the

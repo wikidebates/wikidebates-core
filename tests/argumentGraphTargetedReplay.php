@@ -86,6 +86,10 @@ $robotEdit = static function ( string $source ) use ( $bot, $human, $robotOnly )
 		$fsUser = $human;
 	}
 };
+if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
+	require __DIR__ . '/argumentGraphParentFileRetention.php';
+	return;
+}
 $originalEpoch = $epoch;
 $robotEdit( $argument( '|summary=Unrelated actual edit one' ) );
 check( !$hit( $b ) && !$admit( $proof ), 'Dirty graph vetoes original proof' );

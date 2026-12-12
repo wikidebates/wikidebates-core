@@ -51,6 +51,13 @@ if ($peer) {
 	throw new RuntimeException('Unexpected fixture wiki selection');
 }
 foreach (array_slice($argv, 2) as $arg) {
+	// Only the actual targeted mobile child may request deferred pacing.
+	// Keep the isolated fixture's exact existing command and argument guards.
+	if ($arg === '--pace-before-http' && ($argv[1] ?? '') === 'MinervaFileCache:prewarm' &&
+		in_array('--skip-valid', $argv, true) && in_array('--retries=0', $argv, true) &&
+		in_array('--delay-ms=250', $argv, true)) {
+		continue;
+	}
 	// The collected-trial fixture starts a new supervisor cycle. These flags
 	// are accepted only by that guarded disposable maintenance command.
 	if ($argv[1] === 'Wikidebates:prepareParallelCaches' &&
