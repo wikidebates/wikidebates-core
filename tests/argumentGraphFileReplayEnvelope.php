@@ -2,9 +2,11 @@
 
 use MediaWiki\Extension\Wikidebates\Reading\FilePublicationSeal as Seal;
 use MediaWiki\Extension\Wikidebates\Reading\FileReplayIdentity as Identity;
+use MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy as Policy;
 
 require_once __DIR__ . '/../src/Reading/FilePublicationSeal.php';
 require_once __DIR__ . '/../src/Reading/FileReplayIdentity.php';
+require_once __DIR__ . '/../src/Reading/FileReplayPolicy.php';
 
 function check(bool $ok, string $message): void {
 	if (!$ok) {
@@ -106,6 +108,32 @@ foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $read
 	check(!Seal::verifies($entry, $kind, $wiki, $page, 'other-variant', $secret), 'Wrong variant');
 	check(!Seal::verifies($entry, $kind, $wiki, $page, $variant, str_repeat('other-key', 5)), 'Revoked key');
 	check(!Seal::verifies($entry, $kind, $wiki, $page, $variant, 'short'), 'Invalid key');
+	$epoch = str_repeat('e', 64);
+	$source = Policy::legacySource($before, $kind);
+	check(is_string($source), 'Exact legacy migration digest');
+	$review = ['security_epoch' => $epoch, 'legacy_sources' => [$source => $epoch]];
+	check(Policy::acceptsSeal(false, $entry, $kind), 'V1 default behavior');
+	check(Policy::acceptsSeal($review, $entry, $kind), 'Explicit V1 predecessor approval');
+	check(!Policy::acceptsSeal(['security_epoch' => $epoch, 'legacy_sources' => []], $entry, $kind), 'Unapproved predecessor');
+	check(!Policy::acceptsSeal(array_replace($review, ['security_epoch' => str_repeat('f', 64)]), $entry, $kind),
+		'Previous V1 approval does not survive security epoch rotation');
+	$v2 = $unsigned;
+	$v2['retention'] = Seal::create($unsigned, $kind, $wiki, $page, $variant, $secret, $epoch);
+	check(Seal::verifies($v2, $kind, $wiki, $page, $variant, $secret), 'Authenticate V2');
+	check(Policy::acceptsSeal($review, $v2, $kind), 'Current independent security epoch');
+	check(!Policy::acceptsSeal(false, $v2, $kind), 'Disabled independent policy refuses V2');
+	check(!Policy::acceptsSeal(array_replace($review, ['security_epoch' => str_repeat('f', 64)]), $v2, $kind),
+		'Explicit security revocation refuses V2');
+	$badEpoch = $v2;
+	$badEpoch['retention']['security_epoch'] = str_repeat('f', 64);
+	check(!Seal::verifies($badEpoch, $kind, $wiki, $page, $variant, $secret), 'Cannot change authenticated security epoch');
+	$afterSoftware = array_replace($after, ['touched' => $before['touched']]);
+	check(Policy::permitsIdentityChange($review, $before, $afterSoftware, $kind), 'Ordinary software changes are compatible');
+	check(!Policy::permitsIdentityChange(false, $before, $afterSoftware, $kind), 'Opt-in required');
+	check(!Policy::permitsIdentityChange($review, $before, $after, $kind), 'Dependency touches still fail closed');
+	check(!Policy::permitsIdentityChange($review, $before, array_replace($afterSoftware, ['revision' => 35]), $kind),
+		'New own revision always refuses');
+	check(Policy::legacySource($afterSoftware, $kind) !== $source, 'Migration is bound to original deployment epochs');
 }
 check(!Identity::sameSubject($original, array_replace($current, ['skin' => 'minerva']), 'html'), 'Wrong skin');
 check(!Identity::sameSubject($original, $readingOriginal, 'html'), 'Different cache formats');

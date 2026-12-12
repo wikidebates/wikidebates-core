@@ -13,30 +13,42 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 final class FilePublicationSeal {
 	private const VERSION = 1;
 	private const DOMAIN = 'Wikidebates-parent-file-retention-v1';
+	private const REPLAY_DOMAIN = 'Wikidebates-file-security-epoch-v2';
 
 	public static function create(array $entry, string $kind, string $wiki,
-		string $page, string $variant, mixed $secret): ?array {
-		if (array_key_exists('retention', $entry)) {
+		string $page, string $variant, mixed $secret, ?string $securityEpoch = null): ?array {
+		if (array_key_exists('retention', $entry) ||
+			($securityEpoch !== null && !preg_match('/\A[a-f0-9]{64}\z/D', $securityEpoch))) {
 			return null;
 		}
-		$mac = self::mac($entry, $kind, $wiki, $page, $variant, $secret);
-		return $mac === null ? null : ['version' => self::VERSION, 'mac' => $mac];
+		$mac = self::mac($entry, $kind, $wiki, $page, $variant, $secret, $securityEpoch);
+		if ($mac === null) { return null; }
+		return $securityEpoch === null ? ['version' => self::VERSION, 'mac' => $mac] :
+			['version' => 2, 'security_epoch' => $securityEpoch, 'mac' => $mac];
 	}
 
 	public static function verifies(array $entry, string $kind, string $wiki,
 		string $page, string $variant, mixed $secret): bool {
 		$seal = $entry['retention'] ?? null;
-		if (!is_array($seal) || count($seal) !== 2 ||
-			($seal['version'] ?? null) !== self::VERSION ||
-			!is_string($seal['mac'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac'])) {
+		if (!is_array($seal) || !is_string($seal['mac'] ?? null) ||
+			!preg_match('/\A[a-f0-9]{64}\z/D', $seal['mac'])) {
 			return false;
 		}
-		$mac = self::mac($entry, $kind, $wiki, $page, $variant, $secret);
+		$epoch = null;
+		if (($seal['version'] ?? null) === 2) {
+			$epoch = $seal['security_epoch'] ?? null;
+			if (count($seal) !== 3 || !is_string($epoch) || !preg_match('/\A[a-f0-9]{64}\z/D', $epoch)) {
+				return false;
+			}
+		} elseif (($seal['version'] ?? null) !== self::VERSION || count($seal) !== 2) {
+			return false;
+		}
+		$mac = self::mac($entry, $kind, $wiki, $page, $variant, $secret, $epoch);
 		return $mac !== null && hash_equals($mac, $seal['mac']);
 	}
 
 	private static function mac(array $entry, string $kind, string $wiki,
-		string $page, string $variant, mixed $secret): ?string {
+		string $page, string $variant, mixed $secret, ?string $securityEpoch): ?string {
 		if (!is_string($secret) || strlen($secret) < 32 ||
 			!in_array($kind, ['html', 'reading'], true) || $wiki === '' || $page === '' || $variant === '' ||
 			!is_string($entry['body'] ?? null) || !is_int($entry['created'] ?? null) ||
@@ -48,11 +60,13 @@ final class FilePublicationSeal {
 			return null;
 		}
 		try {
-			$key = hash_hmac('sha256', self::DOMAIN, $secret, true);
+			$domain = $securityEpoch === null ? self::DOMAIN : self::REPLAY_DOMAIN;
+			$key = hash_hmac('sha256', $domain, $secret, true);
 			unset($entry['retention']);
 			$entry['body'] = hash('sha256', $entry['body']);
-			$payload = json_encode([self::DOMAIN, $wiki, $kind, $page, $variant, $entry],
-				JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+			$fields = $securityEpoch === null ? [$domain, $wiki, $kind, $page, $variant, $entry] :
+				[$domain, $wiki, $kind, $page, $variant, $securityEpoch, $entry];
+			$payload = json_encode($fields, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 			return hash_hmac('sha256', $payload, $key);
 		} catch (\Throwable $error) {
 			return null;
