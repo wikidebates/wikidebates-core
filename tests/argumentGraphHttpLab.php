@@ -1422,6 +1422,82 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** Only an exact, clean, disposable CI checkout can run the local release fixture. */
+	private function fileReplayGit(string $root, array $args): string {
+		$process = proc_open(['git', '-C', $root, ...$args],
+			[['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+		check(is_resource($process), 'Start disposable Git command');
+		fclose($pipes[0]);
+		$out = stream_get_contents($pipes[1]);
+		$error = stream_get_contents($pipes[2]);
+		fclose($pipes[1]);
+		fclose($pipes[2]);
+		same(0, proc_close($process), 'Disposable Git command: ' . implode(' ', $args) . ': ' . $error);
+		return trim($out);
+	}
+
+	/**
+	 * Construct two local successor commits, then restore the starting
+	 * checkout. The HTTP server and CLI children will actually load each
+	 * successor after a fast-forward. No network, updater or production.
+	 */
+	private function fileReplayReleaseFixture(array $cfg): array {
+		$workspace = realpath((string)getenv('GITHUB_WORKSPACE'));
+		$root = realpath(dirname(__DIR__));
+		check(getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' &&
+			is_string($workspace) && is_string($root) &&
+			$root === realpath($workspace . '/extensions/Wikidebates') &&
+			$root === realpath($cfg['install'] . '/extensions/Wikidebates') &&
+			!is_file($workspace . '/LocalSettings.php'),
+			'Actual release experiment is restricted to the disposable CI clone');
+		same($root, $this->fileReplayGit($root, ['rev-parse', '--show-toplevel']), 'Exact Core clone');
+		same('', $this->fileReplayGit($root, ['status', '--porcelain', '--untracked-files=no']), 'Clean tracked files');
+		$base = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+		check(preg_match('/\A[a-f0-9]{40}\z/D', $base) === 1, 'Starting Core commit');
+		$maintenance = 'maintenance/prepareParallelCaches.php';
+		$renderer = 'debatephp/src/ArgumentRenderer.php';
+		$files = [$maintenance, $renderer];
+		$commit = static function (string $file, string $message) use ($root): array {
+			return ['-c', 'user.name=Disposable replay fixture', '-c', 'user.email=fixture@example.invalid',
+				'-c', 'commit.gpgsign=false', 'commit', '--only', '-m', $message, '--', $file];
+		};
+		try {
+			$code = file_get_contents($root . '/' . $maintenance);
+			check(is_string($code) && str_starts_with($code, '<?php') && !str_ends_with(trim($code), '?>'),
+				'Supported maintenance PHP fixture');
+			check(file_put_contents($root . '/' . $maintenance, $code . "\n// Disposable file-replay maintenance release.\n") !== false,
+				'Change real maintenance PHP source');
+			$this->fileReplayGit($root, $commit($maintenance, 'Fixture maintenance release'));
+			$first = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+			same($maintenance, $this->fileReplayGit($root, ['diff', '--name-only', $base, $first]), 'Maintenance-only first release');
+			$code = file_get_contents($root . '/' . $renderer);
+			$needle = "\t\treturn implode('', " . '$pieces' . ");";
+			$replacement = "\t\t" . '$pieces[]' . " = '<div class=\"wd-replay-fixture\">WD_REPLAY_RENDER_V2</div>';\n" . $needle;
+			check(is_string($code) && substr_count($code, $needle) === 1, 'Exact renderer fixture boundary');
+			check(file_put_contents($root . '/' . $renderer, str_replace($needle, $replacement, $code)) !== false,
+				'Change actual argument renderer output');
+			$this->fileReplayGit($root, $commit($renderer, 'Fixture renderer release'));
+			$second = $this->fileReplayGit($root, ['rev-parse', 'HEAD']);
+			same($renderer, $this->fileReplayGit($root, ['diff', '--name-only', $first, $second]), 'Renderer-only second release');
+			return ['root' => $root, 'base' => $base, 'first' => $first, 'second' => $second];
+		} finally {
+			// Only the two fixture paths may have been changed. Keep all
+			// other tracked and untracked files intact.
+			$this->fileReplayGit($root, ['restore', '--source=HEAD', '--', ...$files]);
+			$this->fileReplayGit($root, ['checkout', '--detach', $base]);
+			same('', $this->fileReplayGit($root, ['status', '--porcelain', '--untracked-files=no']), 'Restored fixture checkout');
+		}
+	}
+
+	private function fileReplayFastForward(array $fixture, string $from, string $to): void {
+		$root = $fixture['root'];
+		same($fixture[$from], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Exact previous fixture commit');
+		$this->fileReplayGit($root, ['merge', '--ff-only', $fixture[$to]]);
+		same($fixture[$to], $this->fileReplayGit($root, ['rev-parse', 'HEAD']), 'Real fast-forward to exact successor');
+	}
+
 	/** Real HTTP/CLI replay across a disposable SQL certification rotation. */
 	public function parentRetentionAcrossRelease( string $title, string $formerParent ): void {
 		$before = $this->parentRetentionSnapshot( $title );
@@ -1468,7 +1544,11 @@ final class WDGraphHttpLab {
 			check( file_put_contents( $path, json_encode( $values, JSON_THROW_ON_ERROR ) ) !== false,
 				'Disposable config updated' );
 		};
+		$fixture = getenv('WD_TEST_FILE_REPLAY_CHECKOUT') === '1' ? $this->fileReplayReleaseFixture($cfg) : null;
 		try {
+			if ($fixture !== null) {
+				$this->fileReplayFastForward($fixture, 'base', 'first');
+			}
 			$publish( $nextContract );
 			$this->setFlag( 'rotate-domain', true );
 			$write( $cfg );
@@ -1487,6 +1567,23 @@ final class WDGraphHttpLab {
 			same( $renderBeforeCoverage, $this->renderCount(), 'Coverage never renders' );
 			same( $before, $this->parentRetentionSnapshot( $title ), 'Coverage preserves HTML' );
 			same( $reading, $this->targetedFragmentFiles( $title ), 'Coverage preserves Reading' );
+			if ($fixture !== null) {
+				$this->fileReplayFastForward($fixture, 'first', 'second');
+				$cfg['fixture_replay_cache_epoch'] = '20220101000000';
+				$cfg['review']['reader_review_sha256'] = hash('sha256', 'disposable-second-reader-review');
+				$secondContract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract(
+					$cfg['review'], $this->language);
+				check(is_string($secondContract) && $secondContract !== $nextContract, 'Second distinct reader contract');
+				$publish($secondContract);
+				$write($cfg);
+				same($before, $this->parentRetentionSnapshot($title), 'Original HTML survives second real PHP release');
+				same($fragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'second-php-release')['html'],
+					'Original Reading survives second real PHP release');
+				same($reading, $this->targetedFragmentFiles($title), 'Original Reading file unchanged after second release');
+				$this->parentRetentionFreshView($title, ['WD_REPLAY_RENDER_V2'], [$formerParent]);
+				same($before, $this->parentRetentionSnapshot($title), 'Fresh new renderer does not overwrite retained files');
+				same($reading, $this->targetedFragmentFiles($title), 'Fresh render leaves original Reading unchanged');
+			}
 			$revoked = $cfg;
 			$revoked['fixture_file_replay']['security_epoch'] = hash( 'sha256', 'disposable-revoked-security-epoch' );
 			$write( $revoked );
@@ -1501,9 +1598,15 @@ final class WDGraphHttpLab {
 				'language' => $this->language, 'original_files' => 4, 'http_cli_hits' => 6,
 				'reading_hit' => true, 'unchanged_files' => true, 'security_revocation' => true,
 				'passive_coverage_admits' => true,
-				'production_authority' => false, 'actual_software_checkout' => false,
+				'production_authority' => false, 'actual_software_checkout' => $fixture !== null,
+				'actual_fast_forwards' => $fixture === null ? 0 : 2,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
+			if ($fixture !== null) {
+				$this->fileReplayGit($fixture['root'], ['checkout', '--detach', $fixture['base']]);
+				same('', $this->fileReplayGit($fixture['root'], ['status', '--porcelain', '--untracked-files=no']),
+					'Restored original Core checkout');
+			}
 			file_put_contents( $path, $raw );
 			$this->setFlag( 'rotate-domain', false );
 			$publish( $originalContract );
