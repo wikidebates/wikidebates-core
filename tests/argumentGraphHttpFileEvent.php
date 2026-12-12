@@ -36,33 +36,58 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$id = (int)$this->getOption('page-id');
 		$title = Title::newFromID($id);
 		$actor = $services->getUserFactory()->newFromId((int)$this->getOption('actor-id'));
-		if (!$title || $title->getNamespace() !== NS_MAIN ||
-			$title->getDBkey() !== 'WD_native_recent_B_child' || !$actor->getId()) {
-			throw new RuntimeException('Not the exact disposable subject');
+		$event = $this->getOption('event');
+		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
+		if (!$title || !$actor->getId() || ($templateEvent
+			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
+			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child')) {
+			throw new RuntimeException('Not the exact disposable subject or source');
 		}
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		$event = $this->getOption('event');
-		if ($event === 'purge') {
+		$historical = null;
+		if ($event === 'template-hide' || $event === 'template-restore') {
+			$latest = $services->getRevisionLookup()->getRevisionById($before['revision']);
+			$historical = $latest ? $latest->getParentId() : 0;
+			$old = $historical ? $services->getRevisionLookup()->getRevisionById($historical) : null;
+			if (!$old || $old->getPageId() !== $id || !$latest ||
+				$latest->getContent(SlotRecord::MAIN)->serialize() !== 'WD successor public template bytes') {
+				throw new RuntimeException('Unexpected historical template fixture');
+			}
+			$context = \MediaWiki\Context\RequestContext::getMain();
+			$context->setUser($actor);
+			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
+			$status = $list->setVisibility(['value' => [
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => $event === 'template-hide' ? 1 : 0,
+			], 'comment' => 'Disposable retained source visibility']);
+			if (!$status->isOK() || $status->successCount !== 1) {
+				throw new RuntimeException('Historical source visibility operation failed');
+			}
+		} elseif ($event === 'purge') {
 			// Give the native touch a distinct timestamp, not a synthetic SQL edit.
 			$deadline = microtime(true) + 2.5;
 			while (wfTimestampNow() <= $before['touched'] && microtime(true) < $deadline) {
 				usleep(20000);
 			}
 			if (!$page->doPurge()) { throw new RuntimeException('Native purge failed'); }
-		} elseif ($event === 'save' || $event === 'null-save') {
+		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit') {
 			$content = $page->getContent();
 			if (!$content || $content->getModel() !== CONTENT_MODEL_WIKITEXT) {
 				throw new RuntimeException('Unexpected fixture content');
 			}
-			if ($event === 'save') {
+			if ($event === 'template-edit') {
+				if ($content->serialize() !== 'WD updated public template bytes') {
+					throw new RuntimeException('Unexpected original template fixture');
+				}
+				$content = ContentHandler::makeContent('WD successor public template bytes', $title);
+			} elseif ($event === 'save') {
 				$source = $content->serialize();
 				$needle = 'WD graph readable summary changed';
 				if (substr_count($source, $needle) !== 1) {
 					throw new RuntimeException('Unexpected own-save fixture source');
 				}
 				$content = ContentHandler::makeContent(str_replace($needle,
-					'WD graph readable summary after own save', $source), $title);
+					'WD graph readable summary after own save {{WD retained source witness}}', $source), $title);
 			}
 			$updater = $page->newPageUpdater($actor);
 			$updater->setContent(SlotRecord::MAIN, $content);
@@ -80,11 +105,11 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		Title::clearCaches();
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		if (($event === 'save') === ($after['revision'] === $before['revision']) ||
+		if (in_array($event, ['save', 'template-edit'], true) === ($after['revision'] === $before['revision']) ||
 			($event === 'purge' && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
-		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after],
+		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical],
 			JSON_THROW_ON_ERROR) . "\n");
 		return true;
 	}

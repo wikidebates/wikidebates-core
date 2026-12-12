@@ -12,7 +12,8 @@ $coverage = $argv === [ $argv[0], 'coverage' ];
 $fileEvent = ($argv[1] ?? null) === 'native-file-event';
 if ($fileEvent && (getenv('WD_TEST_INDIRECT_FILE_RETENTION') !== '1' ||
 	count($argv) !== 5 || !preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]) ||
-	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save'], true) ||
+	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
+		'--event=template-hide', '--event=template-restore'], true) ||
 	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[4]))) {
 	throw new RuntimeException('Invalid native file event fixture');
 }

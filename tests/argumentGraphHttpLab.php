@@ -1689,8 +1689,8 @@ final class WDGraphHttpLab {
 	/** Real MediaWiki events, same files, with no synthetic deletion or edit. */
 	private function parentRetentionNativeEvents(string $title, int $actorId, callable $afterEvent): void {
 		$id = (int)\MediaWiki\Title\Title::newFromText($title)->getArticleID();
-		$event = function (string $name) use ($id, $actorId, $afterEvent): array {
-			$result = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+		$event = function (string $name, ?int $target = null) use ($id, $actorId, $afterEvent): array {
+			$result = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . ($target ?? $id),
 				'--event=' . $name, '--actor-id=' . $actorId]), true, 32, JSON_THROW_ON_ERROR);
 			same($name, $result['event'], 'Actual native event result');
 			$afterEvent();
@@ -1726,7 +1726,7 @@ final class WDGraphHttpLab {
 			clearstatcache(true, $path);
 			check(!is_file($path), 'Actual own save removes old payload');
 		}
-		$this->warm($title, ['WD graph readable summary after own save']);
+		$this->warm($title, ['WD graph readable summary after own save', 'WD updated public template bytes']);
 		$newHtml = $this->parentRetentionSnapshot($title, true);
 		check($payloads($newHtml['files']) !== $before['html']['files'], 'New revision rebuilds actual HTML');
 		$newFragment = $this->readApi($title, 'vector', 'parser', 'new-own-revision-direct');
@@ -1736,6 +1736,42 @@ final class WDGraphHttpLab {
 		same($directBefore, $snapshot(), 'New direct Reading and HTML survive another native purge');
 		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'new-direct-after-purge')['html'],
 			'Original new direct fragment retained');
+		// The separate fixture template is genuinely transcluded in the
+		// subject's saved summary. Test its original revision in served files.
+		$template = \MediaWiki\Title\Title::newFromText('Template:WD retained source witness');
+		$templateId = (int)$template->getArticleID();
+		check($templateId > 0 && $this->has($newFragment['html'], 'WD updated public template bytes'),
+			'Original native transclusion is visible in the cached fragment');
+		$sourceRevision = null;
+		foreach (array_keys($directBefore['html']['files'] + $directBefore['reading']) as $path) {
+			$entry = json_decode(gzdecode(file_get_contents($path)), true, 512, JSON_THROW_ON_ERROR);
+			$source = array_values(array_filter($entry['retention']['transclusions'],
+				static fn(array $source): bool => $source['pageid'] === $templateId));
+			same(1, count($source), 'Actual original native template recorded in every file');
+			$sourceRevision ??= $source[0]['revision'];
+			same($sourceRevision, $source[0]['revision'], 'Every actual file incorporates the same historical revision');
+		}
+		$edit = $event('template-edit', $templateId);
+		same($sourceRevision, $edit['before']['revision'], 'Real template edit replaces exactly the incorporated revision');
+		$event('purge');
+		same($directBefore, $snapshot(), 'Template edit and native dependent purge retain original payloads');
+		same($newFragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'edited-template')['html'],
+			'Retained Reading preserves original template text');
+		$this->parentRetentionFreshView($title, ['WD successor public template bytes'], ['WD updated public template bytes']);
+		$hidden = $event('template-hide', $templateId);
+		same($sourceRevision, $hidden['historical'], 'Real RevDel hides exactly the incorporated revision');
+		try {
+			$event('purge');
+			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
+				'historical-template-hidden', 3), 'Three HTML and Reading refuse hidden original template');
+		} finally {
+			$event('template-restore', $templateId);
+		}
+		$event('purge');
+		same($directBefore, $snapshot(), 'Public restoration readmits original payloads without rewriting');
+		same($newFragment['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'restored-template')['html'],
+			'Public restoration readmits original Reading');
+		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
 		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
 			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
 			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
@@ -1844,7 +1880,7 @@ final class WDGraphHttpLab {
 
 
 	/** Exercise actual file refusal without regenerating the fixture's old files. */
-	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label ): int {
+	public function parentRetentionSecurityRefusal( string $title, string $denied, string $label, int $sealVersion = 1 ): int {
 		$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
 		$before = [];
 		$locks = [];
@@ -1855,7 +1891,7 @@ final class WDGraphHttpLab {
 				$dir = $dirs[0];
 				foreach ( glob( $dir . '/*.cache' ) as $path ) {
 					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
-					check( ( $entry['retention']['version'] ?? null ) === 1, 'Real old sealed file remains physically present' );
+					check( ( $entry['retention']['version'] ?? null ) === $sealVersion, 'Real old sealed file remains physically present' );
 					$before[$path] = [ hash_file( 'sha256', $path ), fileinode( $path ), filemtime( $path ) ];
 				}
 				$lock = fopen( $dir . '/fill.lock', 'c' );
