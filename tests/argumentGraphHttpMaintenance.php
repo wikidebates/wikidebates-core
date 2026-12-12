@@ -14,7 +14,8 @@ if ($fileEvent && (getenv('WD_TEST_INDIRECT_FILE_RETENTION') !== '1' ||
 	count($argv) !== 5 || !preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]) ||
 	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
 		'--event=template-hide', '--event=template-restore', '--event=subject-hide',
-		'--event=subject-restore', '--event=repair'], true) ||
+		'--event=subject-restore', '--event=subject-delete', '--event=subject-undelete',
+		'--event=subject-move', '--event=repair'], true) ||
 	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[4]))) {
 	throw new RuntimeException('Invalid native file event fixture');
 }

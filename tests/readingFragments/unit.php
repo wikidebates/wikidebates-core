@@ -3,9 +3,12 @@
 require dirname(__DIR__, 2) . '/src/Reading/FragmentStore.php';
 require dirname(__DIR__, 2) . '/src/Reading/FragmentExtractor.php';
 require dirname(__DIR__, 2) . '/src/Reading/ReadingCookiePolicy.php';
+require dirname(__DIR__, 2) . '/src/Reading/FilePublicationSeal.php';
+require dirname(__DIR__, 2) . '/src/Reading/FileTransclusionWitness.php';
 use MediaWiki\Extension\Wikidebates\Reading\FragmentStore as Store;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
 use MediaWiki\Extension\Wikidebates\Reading\ReadingCookiePolicy;
+use MediaWiki\Extension\Wikidebates\Reading\FilePublicationSeal;
 
 $assertions = 0;
 function check($value, string $message): void {
@@ -226,6 +229,69 @@ try {
 	touch($limitedPath, time() - 1);
 	check($limitedDerived->prune() === 1 && !is_file($limitedPath),
 		'Normal finite-TTL cleanup honors a shorter derived source deadline');
+	// Real MACs cover the original deadline. A later configuration change
+	// must not shorten or extend those independently revocable publications.
+	$durableIdentity = ['format' => 5, 'pageid' => 12, 'revision' => 34,
+		'touched' => '20261212090000', 'epoch' => 'one', 'coreEpoch' => 'one',
+		'graphContract' => str_repeat('a', 64), 'sourceEpoch' => null];
+	$secret = str_repeat('fixture-secret-', 4);
+	$security = str_repeat('b', 64);
+	$durableFacts = static function (string $path): array {
+		clearstatcache(true, $path);
+		return [hash_file('sha256', $path), fileinode($path), filemtime($path), filesize($path)];
+	};
+	foreach ([2, 3] as $sealVersion) {
+		foreach ([false, true] as $derived) {
+			$wiki = 'immutable-reading-' . $sealVersion . '-' . (int)$derived;
+			$metadata = $derived
+				? ['_graph_html' => ['stamp' => ['version' => 3], 'expires' => time() + 240]]
+				: ['_graph_cache' => ['version' => 3]];
+			$publisher = new Store($dir, $wiki, 300, 8192);
+			$shot = $publisher->read('A', 'common', $durableIdentity);
+			$deadline = time() + 200;
+			$seal = static fn(array $entry): ?array => FilePublicationSeal::create(
+				$entry, 'reading', $wiki, 'A', 'common', $secret, $security, $sealVersion === 3 ? [] : null);
+			check($publisher->publish('A', 'common', $durableIdentity, $shot['generation'],
+				'DURABLE', $metadata, $deadline, $seal), 'Publish actual sealed Reading fixture');
+			$path = glob($dir . '/' . hash('sha256', $wiki) . '/*/*/*.cache')[0];
+			$entry = $publisher->readSealedCandidate('A', 'common');
+			check($entry !== null && FilePublicationSeal::verifies($entry, 'reading', $wiki, 'A', 'common', $secret),
+				'Original publication authenticates');
+			// A second independent synthetic past publication, with its own
+			// authentic original seal, avoids wall-clock sleeps in unit tests.
+			unset($entry['retention']);
+			$entry['created'] = time() - 10;
+			$entry['retention'] = $seal($entry);
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() - 100);
+			$facts = $durableFacts($path);
+			foreach ([1, 3600, 0] as $configuredTtl) {
+				$reader = new Store($dir, $wiki, $configuredTtl, 8192);
+				check($reader->readExisting('A', 'common', $durableIdentity) === $entry,
+					'Exact reviewed publication survives changed TTL');
+				$candidate = $reader->readSealedCandidate('A', 'common');
+				check($candidate === $entry && FilePublicationSeal::verifies($candidate, 'reading', $wiki, 'A', 'common', $secret),
+					'Original sealed candidate and MAC survive changed TTL');
+				check($reader->prune(true) === 0 && $durableFacts($path) === $facts,
+					'Reviewed cleanup preserves hash/inode/mtime/size');
+			}
+			$control = $entry;
+			unset($control['retention']);
+			file_put_contents($path, gzencode(json_encode($control, JSON_THROW_ON_ERROR)));
+			check((new Store($dir, $wiki, 1, 8192))->readExisting('A', 'common', $durableIdentity) === null,
+				'Unsealed reviewed control retains old TTL behavior');
+			$entry['expires'] = time() - 1;
+			unset($entry['retention']);
+			$entry['retention'] = $seal($entry);
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() + 240);
+			$reader = new Store($dir, $wiki, 3600, 8192);
+			check($reader->readSealedCandidate('A', 'common') === null &&
+				$reader->prune(true) === 1 && !is_file($path),
+				'Longer TTL cannot extend expired sealed Reading');
+		}
+	}
+	echo "READING_IMMUTABLE_DEADLINE=PASS\n";
 	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
