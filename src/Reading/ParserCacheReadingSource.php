@@ -5,8 +5,8 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Page\WikiPage;
 use MediaWiki\Title\Title;
+use WikiPage;
 
 /**
  * Canonical public fragment from an existing, currently admitted ParserOutput.
