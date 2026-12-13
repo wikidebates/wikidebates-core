@@ -12,6 +12,7 @@ use Skin;
 class Hooks {
 
 	public static function onBeforePageDisplay( OutputPage $out, Skin $skin ): void {
+		ArgumentGraph\GraphMoveViewGate::finishView( $out );
 		$out->addJsConfigVars('wgWikidebatesReadingFragments',
 			(bool)MediaWikiServices::getInstance()->getMainConfig()->get('WikidebatesReadingFragments'));
 		$out->addJsConfigVars( 'wgWikidebatesWikiNames', MessageCatalog::siteNames(

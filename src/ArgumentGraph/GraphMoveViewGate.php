@@ -1,0 +1,201 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
+
+use MediaWiki\Context\IContextSource;
+use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Html\Html;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
+use MediaWiki\WikiMap\WikiMap;
+use OutputPage;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+use Wikimedia\Rdbms\ILoadBalancer;
+
+/**
+ * An editorial continuation, not a graph repair or cache authority.
+ * The successful write is never replayed. A slow or absent wakeup worker
+ * must not make the contributor see an incomplete first article.
+ */
+final class GraphMoveViewGate {
+	private const SESSION = 'wikidebates-post-move-view';
+	private const TARGET = 'wikidebates-post-move-target';
+	private const PROOF = 'wikidebates-post-move-render-proof';
+	private const WAITING = 'wikidebates-post-move-waiting';
+	private const RETRY_SECONDS = 120;
+	private const INTERVAL_SECONDS = 2;
+	private const MAX_TARGETS = 8;
+
+	public static function enabled(): bool {
+		return GraphReadReview::enabled() && !NativeSemanticApi::available();
+	}
+
+	private static function key( Title $title ): string {
+		return hash( 'sha256', WikiMap::getCurrentWikiId() . "\n" . $title->getDBkey() );
+	}
+
+	/** Remember only a successful interactive move or committed parent rewrite. */
+	public static function remember( IContextSource $context, Title $title, int $id, int $revision ): void {
+		if ( !self::enabled() || !$context->getUser()->isRegistered() ||
+			$title->getNamespace() !== NS_MAIN || $title->isExternal() || $id < 1 || $revision < 1 ) {
+			return;
+		}
+		$session = $context->getRequest()->getSession();
+		$user = $context->getUser()->getId();
+		if ( $session->getUser()->getId() !== $user ) {
+			return;
+		}
+		$targets = $session->get( self::SESSION );
+		$targets = is_array( $targets ) ? $targets : [];
+		$key = self::key( $title );
+		unset( $targets[$key] );
+		$targets[$key] = [
+			'wiki' => WikiMap::getCurrentWikiId(), 'user' => $user,
+			'title' => $title->getDBkey(), 'id' => $id, 'revision' => $revision,
+			'nonce' => bin2hex( random_bytes( 16 ) ), 'retry_until' => time() + self::RETRY_SECONDS,
+		];
+		$session->set( self::SESSION, array_slice( $targets, -self::MAX_TARGETS, null, true ) );
+	}
+
+	/** No work for ordinary anonymous reads, other pages or historical views. */
+	private static function target( IContextSource $context ): ?array {
+		$title = $context->getTitle();
+		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+			!$context->getUser()->isRegistered() || !self::enabled() ) {
+			return null;
+		}
+		$request = $context->getRequest();
+		if ( $request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ) {
+			return null;
+		}
+		foreach ( [ 'oldid', 'diff', 'direction', 'section', 'veaction', 'printable', 'useformat' ] as $parameter ) {
+			if ( $request->getCheck( $parameter ) ) {
+				return null;
+			}
+		}
+		$session = $request->getSession();
+		$user = $context->getUser()->getId();
+		if ( $session->getUser()->getId() !== $user ) {
+			return null;
+		}
+		$targets = $session->get( self::SESSION );
+		$record = is_array( $targets ) ? ( $targets[self::key( $title )] ?? null ) : null;
+		if ( !is_array( $record ) || ( $record['wiki'] ?? null ) !== WikiMap::getCurrentWikiId() ||
+			( $record['user'] ?? null ) !== $user || ( $record['title'] ?? null ) !== $title->getDBkey() ) {
+			return null;
+		}
+		return $record;
+	}
+
+	private static function forget( OutputPage $out, array $record ): void {
+		$session = $out->getRequest()->getSession();
+		$targets = $session->get( self::SESSION );
+		$key = self::key( $out->getTitle() );
+		// Do not consume a newer move or rewrite from another tab.
+		if ( is_array( $targets ) && ( $targets[$key] ?? null ) === $record ) {
+			unset( $targets[$key] );
+			$session->set( self::SESSION, $targets ?: null );
+		}
+	}
+
+	/** Article::view has authorized the read. Avoid parsing during a dirty fence. */
+	public static function onArticleViewHeader( $article, &$outputDone, &$useParserCache ): void {
+		if ( $outputDone || !( $record = self::target( $article->getContext() ) ) ) {
+			return;
+		}
+		$out = $article->getContext()->getOutput();
+		$title = $out->getTitle();
+		try {
+			$services = MediaWikiServices::getInstance();
+			$revision = $services->getRevisionLookup()
+				->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
+			if ( !$revision || $revision->getPageId() !== $record['id'] ||
+				$revision->getId() !== $record['revision'] ) {
+				// A later edit, deletion or replacement supersedes this exact move.
+				self::forget( $out, $record );
+				return;
+			}
+			$out->setProperty( self::TARGET, $record );
+			$contract = GraphReadReview::configuredContract( $services->getContentLanguage()->getCode() );
+			$db = $services->getDBLoadBalancer()->getConnection(
+				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+			if ( $contract !== null && $db->getType() === 'mysql' &&
+				$db->getReferenceRole() === ILoadBalancer::DB_PRIMARY && !$db->trxLevel() &&
+				!$db->getFlag( IDatabase::DBO_TRX ) &&
+				GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+				// The actual article reader must still succeed, including its
+				// independent current revision and permission checks.
+				return;
+			}
+		} catch ( \Throwable $error ) {
+			// A temporary failure is not completion of this editorial continuation.
+		}
+		self::showWait( $out, $record );
+		$outputDone = true;
+		$useParserCache = false;
+	}
+
+	/** Capture the actual ParserOutput, including a normally admitted cache hit. */
+	public static function onOutputPageParserOutput( $out, $parserOutput ): void {
+		$record = $out->getProperty( self::TARGET );
+		if ( !is_array( $record ) ) {
+			return;
+		}
+		$stamp = $parserOutput->getExtensionData( GraphNavigationCache::DATA_KEY );
+		if ( is_array( $stamp ) && ( $stamp['page_id'] ?? null ) === $record['id'] &&
+			( $stamp['title'] ?? null ) === $record['title'] &&
+			( $stamp['revision'] ?? null ) === $record['revision'] ) {
+			$out->setProperty( self::PROOF, true );
+		}
+	}
+
+	/**
+	 * A clean preflight alone is not success: the graph may change during
+	 * rendering. Do not release the session target until the actual output
+	 * has a successful root-navigation stamp and no unavailable marker.
+	 */
+	public static function finishView( OutputPage $out ): void {
+		$record = $out->getProperty( self::TARGET );
+		if ( !is_array( $record ) || $out->getProperty( self::WAITING ) ) {
+			return;
+		}
+		if ( $out->getProperty( self::PROOF ) === true &&
+			(int)$out->getRevisionId() === $record['revision'] &&
+			!str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
+			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {
+			self::forget( $out, $record );
+			return;
+		}
+		self::showWait( $out, $record, true );
+	}
+
+	/** No sleeping PHP worker, repeated POST, global purge or cached error page. */
+	private static function showWait( OutputPage $out, array $record, bool $late = false ): void {
+		$out->setProperty( self::WAITING, true );
+		$out->disableClientCache();
+		$out->lowerCdnMaxage( 0 );
+		$out->setRobotPolicy( 'noindex,nofollow' );
+		$out->setArticleRelated( false );
+		$out->setStatusCode( 503 );
+		// OutputPage::output sends its initial status before BeforePageDisplay.
+		if ( $late ) {
+			$out->getRequest()->response()->statusHeader( 503 );
+		}
+		$retry = time() < $record['retry_until'];
+		if ( $retry ) {
+			$out->getRequest()->response()->header( 'Retry-After: ' . self::INTERVAL_SECONDS );
+			$out->addHeadItem( 'wikidebates-post-move-retry', Html::element( 'meta', [
+				'http-equiv' => 'refresh', 'content' => (string)self::INTERVAL_SECONDS,
+			] ) );
+		}
+		$out->clearHTML();
+		$out->addHTML( Html::rawElement( 'div', [
+			'class' => 'wk-graph-post-move-wait', 'role' => 'status',
+		], Html::element( 'p', [], $out->msg( $retry ?
+			'wikidebates-post-move-wait' : 'wikidebates-post-move-retry' )->text() ) .
+			Html::rawElement( 'p', [], Html::element( 'a', [
+				'href' => $out->getTitle()->getLocalURL(),
+			], $out->msg( 'wikidebates-post-move-retry-link' )->text() ) ) ) );
+	}
+}

@@ -216,3 +216,18 @@ it does not guarantee immediate graph readiness for every edit.
 Validate actual FR/EN service windows and move/confirmation latency after
 the normal coordinated deployment. No production timings have been
 established for this candidate.
+
+## Editorial first-view continuation after a move
+
+The three-second PRESEND wait remains the fast path, not a correctness barrier.
+For an interactive successful argument move and its committed parent-label
+rewrite, the editor's session retains the exact wiki, title, page and revision.
+A matching normal article GET checks the current reviewed primary fence before
+parsing. A dirty fence or a failed actual root-navigation render yields a private,
+non-cacheable 503 continuation, not the argument with missing parents. The browser
+rechecks the saved GET every two seconds for at most 120 seconds; afterward it
+shows a retry link without replaying the write. Only a successful actual article
+with the matching navigation stamp consumes the session target. Later revisions
+or replacements supersede the target. No worker is started by HTTP and no graph
+or cache policy is relaxed. Unrelated pages, ordinary readers, API and historical
+views are unchanged. The session keeps at most eight pending targets.

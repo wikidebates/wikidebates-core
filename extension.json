@@ -56,7 +56,9 @@
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
 		],
+		"ArticleViewHeader": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onArticleViewHeader",
 		"OutputPageParserOutput": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onOutputPageParserOutput"
 		],

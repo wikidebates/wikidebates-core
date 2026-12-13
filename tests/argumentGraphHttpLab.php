@@ -3012,7 +3012,22 @@ PHP;
 		same( 200, $moved['status'], 'Actual native move success page' );
 		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
 		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
+		// The observer is absent and no worker has repaired this committed
+		// move yet. Both actual editor visits must withhold article content.
+		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $to, 'useskin' => $skin,
+			] ), $cookies );
+			same( 503, $pending['status'], 'Post-move continuation waits for the real graph' );
+			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		}
 		$repairAfterMove();
+		$first = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $to, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $first['status'], 'First actual article after independent repair' );
+		$this->content( $first, $required, [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
 
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-wakeup-active.lock';
