@@ -280,6 +280,24 @@ function wdGraphHttpSettings( $settings ): void {
 				return is_file( $state . '/veto-eligibility' ) ? false : null;
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				// Inject a deadline that elapsed after observing a cacheable
+				// ParserOutput. Only the disposable HTTP fixture can do this;
+				// no changes to the actual ParserCache record or clock.
+				if ( is_file( $state . '/elapsed-parser-deadline' ) ) {
+					if ( PHP_SAPI !== 'cli-server' || getenv('CI') !== 'true' ||
+						getenv('GITHUB_ACTIONS') !== 'true' ) {
+						throw new RuntimeException('Disposable parser deadline HTTP fixture only');
+					}
+					$property = new ReflectionProperty(
+						\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::class, 'candidates');
+					$candidates = $property->getValue();
+					$candidate = $candidates instanceof WeakMap ? ($candidates[$out] ?? null) : null;
+					if ($candidate === null || !$candidate->seen || $candidate->blocked !== null ||
+						$candidate->expires <= time()) {
+						throw new RuntimeException('Expected an otherwise cacheable HTTP candidate with a live deadline');
+					}
+					$candidate->expires = time() - 1;
+				}
 				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 					is_file($state . '/durable-message-target') &&
 					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-message-target')) {

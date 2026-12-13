@@ -628,6 +628,7 @@ try {
 		$httpLab->seedLegacy( $b );
 		$httpLab->assertExternalVeto( $b, 'veto-output', 'not-public' );
 		$httpLab->assertExternalVeto( $b, 'veto-messages', 'header-x-response-substitute' );
+		$httpLab->assertExternalVeto( $b, 'elapsed-parser-deadline', 'parser-deadline-elapsed' );
 		// Use a real short fixture lease, not an edited cache timestamp.
 		// Warm all three paths before expiry, then renew the same generation.
 		$firstLease = time() + 30;
@@ -643,6 +644,9 @@ try {
 			[ $portalName, [ $alpha, $beta ], [] ],
 			[ $neutralName, [ 'Ordinary content independent of the graph' ], [] ],
 		] );
+		// Both normal cold requests above must still have been MISS, so
+		// the expired candidate was not published. Recovery must HIT.
+		echo "WD_REVIEWED_PARSER_DEADLINE_HTTP=PASS\n";
 		$leaseCold = $httpLab->readApi( $b, 'vector', 'parser', 'short-lease-cold' );
 		$leaseWarm = $httpLab->readApi( $b, 'minerva', 'fragment-cache', 'short-lease-warm' );
 		same( $leaseCold['html'], $leaseWarm['html'], 'Same reviewed API bytes within original lease' );
