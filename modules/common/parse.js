@@ -126,6 +126,69 @@
 		} );
 	}
 
+	// Complete misses only: ask the real public API without any browser
+	// credentials. The first, authenticated request already checked read
+	// authority and every cache level. Never switch session identity in PHP.
+	// Use a single retry, bound to the exact public subject and at least the
+	// revision observed by the authenticated request.
+	function wkPublicReadingFill( params, required ) {
+		var deferred = jQuery.Deferred();
+		function fallback() {
+			// Old API clients and all failure cases retain the private path.
+			try {
+				wkGetApi().get( params ).done( function ( data ) {
+					deferred.resolve( data );
+				} ).fail( function () {
+					deferred.rejectWith( this, arguments );
+				} );
+			} catch ( error ) {
+				deferred.reject( 'http', { exception: error } );
+			}
+		}
+		try {
+			if ( !Number.isSafeInteger( required.pageid ) || required.pageid <= 0 ||
+				!Number.isSafeInteger( required.revid ) || required.revid <= 0 ||
+				typeof required.title !== 'string' || !required.title ) {
+				fallback();
+				return deferred.promise();
+			}
+			var script = mw.config.get( 'wgScriptPath' );
+			if ( typeof script !== 'string' ) {
+				fallback();
+				return deferred.promise();
+			}
+			var url = new W.URL( script + '/api.php', W.location.href );
+			if ( url.origin !== W.location.origin || url.username || url.password ) {
+				fallback();
+				return deferred.promise();
+			}
+			Object.keys( params ).forEach( function ( key ) {
+				url.searchParams.set( key, String( params[ key ] ) );
+			} );
+			url.searchParams.set( 'format', 'json' );
+			// Vector is the public canonical cold representation; the
+			// fragment is independent of the requesting reader's skin.
+			url.searchParams.set( 'useskin', 'vector' );
+			W.fetch( url.href, { method: 'GET', credentials: 'omit', mode: 'same-origin',
+				redirect: 'error' } ).then( function ( response ) {
+				if ( !response.ok ) throw new Error( 'public-reading-http' );
+				return response.json();
+			} ).then( function ( data ) {
+				var result = data && data.wikidebatesreading;
+				if ( !result || typeof result.html !== 'string' || !result.html ||
+					result.pageid !== required.pageid || result.title !== required.title ||
+					!Number.isSafeInteger( result.revid ) || result.revid < required.revid ) {
+					fallback();
+					return;
+				}
+				deferred.resolve( data );
+			}, fallback );
+		} catch ( error ) {
+			fallback();
+		}
+		return deferred.promise();
+	}
+
 	function wkPageParseRequest( params ) {
 		var useFragment = mw.config.get( 'wgWikidebatesReadingFragments' ) !== false && !wkReadingEndpointUnavailable &&
 			params.action === 'parse' && params.page && params.prop === 'text' &&
@@ -138,7 +201,15 @@
 			action: 'wikidebatesreading', page: params.page, useskin: params.useskin || 'vector',
 			uselang: params.uselang, formatversion: 2
 		} : params;
-		var request = wkGetApi().get( requestParams );
+		var negotiate = useFragment && mw.config.get( 'wgWikidebatesReadingSharedFragments' ) === true &&
+			!!mw.config.get( 'wgUserName' ) && typeof W.fetch === 'function' && typeof W.URL === 'function';
+		var request = wkGetApi().get( negotiate ? Object.assign( {}, requestParams, { publicfill: 1 } ) : requestParams );
+		if ( negotiate ) {
+			request = request.then( function ( data ) {
+				var result = data && data.wikidebatesreading;
+				return result && result.source === 'public-render-required' ? wkPublicReadingFill( requestParams, result ) : data;
+			} );
+		}
 		if ( useFragment ) {
 			request = request.then( function ( data ) {
 				if ( !data || !data.wikidebatesreading || typeof data.wikidebatesreading.html !== 'string' ) {
