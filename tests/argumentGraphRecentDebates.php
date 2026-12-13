@@ -664,6 +664,18 @@ try {
 		$httpLab->assertLocal( $b, true );
 		$httpLab->benchmarkReadingApi( $b );
 		$httpLab->assertReviewedCookieReplay( $b );
+		$readerName = 'WD graph reading reader';
+		$reader = $services->getUserFactory()->newFromName( $readerName );
+		check( $reader !== null && !$reader->isRegistered(), 'New disposable Reading account' );
+		$reader->addToDatabase();
+		$readerPassword = 'Reading-' . bin2hex( random_bytes( 20 ) ) . '!';
+		$readingAuth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+		$readingAuth->username = $readerName;
+		$readingAuth->password = $readingAuth->retype = $readerPassword;
+		$readingAuth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+		$services->getAuthManager()->changeAuthenticationData( $readingAuth );
+		$commit();
+		$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword );
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
