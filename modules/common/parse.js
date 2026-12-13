@@ -19,6 +19,9 @@
 	var WK_PAGE_PARSE_CONCURRENCY = 2;
 	var WK_PAGE_PREFETCH_CONCURRENCY = 1;
 	var WK_PAGE_PARSE_CACHE_MAX = 50;
+	// The optional public producer must never hold a reader's queue slot
+	// indefinitely. The existing authenticated API fallback is unchanged.
+	var WK_PUBLIC_READING_DEADLINE_MS = 10000;
 
 	function wkPageParseKey( params ) {
 		return JSON.stringify( Object.keys( params ).sort().map( function ( key ) {
@@ -133,9 +136,22 @@
 	// revision observed by the authenticated request.
 	function wkPublicReadingFill( params, required ) {
 		var deferred = jQuery.Deferred();
+		var controller = null;
+		var timer = null;
+		var settled = false;
+		function finishAttempt() {
+			if ( settled ) return false;
+			settled = true;
+			if ( timer !== null ) W.clearTimeout( timer );
+			return true;
+		}
 		function fallback() {
-			// Old API clients and all failure cases retain the private path.
+			if ( !finishAttempt() ) return;
+			// Cancel the optional request, including a stalled response body.
+			// An abort or a late result cannot start a second private retry.
+			// Aborting the browser request does not guarantee server cancellation.
 			try {
+				if ( controller ) controller.abort();
 				wkGetApi().get( params ).done( function ( data ) {
 					deferred.resolve( data );
 				} ).fail( function () {
@@ -169,20 +185,26 @@
 			// Vector is the public canonical cold representation; the
 			// fragment is independent of the requesting reader's skin.
 			url.searchParams.set( 'useskin', 'vector' );
+			controller = new W.AbortController();
+			timer = W.setTimeout( fallback, WK_PUBLIC_READING_DEADLINE_MS );
 			W.fetch( url.href, { method: 'GET', credentials: 'omit', mode: 'same-origin',
-				redirect: 'error' } ).then( function ( response ) {
+				redirect: 'error', signal: controller.signal } ).then( function ( response ) {
+				if ( settled ) return null;
 				if ( !response.ok ) throw new Error( 'public-reading-http' );
 				return response.json();
 			} ).then( function ( data ) {
-				var result = data && data.wikidebatesreading;
-				if ( !result || typeof result.html !== 'string' || !result.html ||
+				if ( settled ) return;
+				var result = data && !data.error && data.wikidebatesreading;
+				// Match the actual Reading consumer's accepted sources and size.
+				if ( !result || [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser-cache', 'parser' ].indexOf( result.source ) === -1 ||
+					typeof result.html !== 'string' || !result.html.trim() || result.html.length > 4194304 ||
 					result.pageid !== required.pageid || result.title !== required.title ||
 					!Number.isSafeInteger( result.revid ) || result.revid < required.revid ) {
 					fallback();
 					return;
 				}
-				deferred.resolve( data );
-			}, fallback );
+				if ( finishAttempt() ) deferred.resolve( data );
+			} ).catch( fallback );
 		} catch ( error ) {
 			fallback();
 		}
@@ -202,7 +224,8 @@
 			uselang: params.uselang, formatversion: 2
 		} : params;
 		var negotiate = useFragment && mw.config.get( 'wgWikidebatesReadingSharedFragments' ) === true &&
-			!!mw.config.get( 'wgUserName' ) && typeof W.fetch === 'function' && typeof W.URL === 'function';
+			!!mw.config.get( 'wgUserName' ) && typeof W.fetch === 'function' && typeof W.URL === 'function' &&
+			typeof W.AbortController === 'function';
 		var request = wkGetApi().get( negotiate ? Object.assign( {}, requestParams, { publicfill: 1 } ) : requestParams );
 		if ( negotiate ) {
 			request = request.then( function ( data ) {
