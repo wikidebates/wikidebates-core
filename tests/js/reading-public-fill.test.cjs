@@ -15,13 +15,18 @@ function result( source, changes = {} ) {
 	return { wikidebatesreading: { ...required, source, html: '<h2>Public summary</h2>', ...changes } };
 }
 
-function fixture( t, apiResponses, publicResponse, settings = {} ) {
+function fixture( t, apiResponses, publicResponse, settings = {}, controls = {} ) {
 	const dom = new JSDOM( '', { url: 'https://wiki.example.test/wiki/Debate', runScripts: 'outside-only' } );
 	t.after( () => dom.window.close() );
 	const w = dom.window;
 	const $ = jquery( w );
 	const requests = [];
 	const fetches = [];
+	if ( controls.shortDeadline ) {
+		const setTimeout = w.setTimeout.bind( w );
+		w.setTimeout = ( callback, ms, ...args ) => setTimeout( callback, ms === 10000 ? 5 : ms, ...args );
+	}
+	if ( controls.noAbortController ) w.AbortController = undefined;
 	const config = {
 		wgWikidebatesReadingFragments: true, wgWikidebatesReadingSharedFragments: true,
 		wgUserName: 'Reader', wgScriptPath: '/w', ...settings
@@ -42,6 +47,7 @@ function fixture( t, apiResponses, publicResponse, settings = {} ) {
 	w.fetch = ( url, options ) => {
 		fetches.push( { url, options } );
 		if ( publicResponse instanceof Error ) return Promise.reject( publicResponse );
+		if ( typeof publicResponse === 'function' ) return publicResponse( options );
 		return Promise.resolve( { ok: true, json: () => Promise.resolve( publicResponse ) } );
 	};
 	w.eval( script );
@@ -82,6 +88,7 @@ test( 'complete miss negotiates one credential-free same-origin request and shar
 	assert.equal( options.mode, 'same-origin' );
 	assert.equal( options.redirect, 'error' );
 	assert.equal( options.headers, undefined );
+	assert.equal( options.signal.aborted, false );
 	await f.open();
 	assert.equal( f.requests.length, 1 );
 	assert.equal( f.fetches.length, 1 );
@@ -91,6 +98,8 @@ test( 'stale, redirected, denied, empty or failed public response retries once w
 	for ( const response of [
 		result( 'parser', { revid: 100 } ), result( 'parser', { pageid: 43 } ),
 		result( 'parser', { title: 'Other argument' } ), result( 'parser', { html: '' } ),
+		result( 'parser', { html: '   ' } ), result( 'parser', { html: 'x'.repeat( 4194305 ) } ),
+		result( 'unknown-source' ), { ...result( 'parser' ), error: { code: 'permissiondenied' } },
 		{ error: { code: 'permissiondenied' } }, new Error( 'network' )
 	] ) {
 		const f = fixture( t, [ { wikidebatesreading: required }, result( 'parser', { html: 'Private fallback' } ) ], response );
@@ -124,4 +133,53 @@ test( 'malformed negotiation and nonlocal API path never trigger a public reques
 		assert.equal( f.requests[ 1 ].publicfill, undefined );
 		assert.equal( f.fetches.length, 0 );
 	}
+} );
+
+test( 'stalled public fetch or body releases the shared consumer and retries privately exactly once', async ( t ) => {
+	for ( const phase of [ 'fetch', 'body' ] ) {
+		let release;
+		let aborts = 0;
+		const f = fixture( t, [ { wikidebatesreading: required },
+			result( 'parser', { html: 'Private fallback after deadline' } ) ], ( options ) => {
+			options.signal.addEventListener( 'abort', () => { aborts++; }, { once: true } );
+			const stalled = new Promise( ( resolve ) => { release = resolve; } );
+			return phase === 'fetch' ? stalled : Promise.resolve( { ok: true, json: () => stalled } );
+		}, {}, { shortDeadline: true } );
+		const [ prefetch, foreground ] = await Promise.all( [ f.open( parse, { prefetch: true } ), f.open() ] );
+		assert.equal( prefetch.reading.html, 'Private fallback after deadline' );
+		assert.equal( foreground.reading.html, prefetch.reading.html );
+		assert.equal( f.fetches.length, 1 );
+		assert.equal( f.requests.length, 2 );
+		assert.equal( f.requests[ 1 ].publicfill, undefined );
+		assert.equal( f.requests[ 1 ].useskin, 'minerva' );
+		assert.equal( aborts, 1 );
+		assert.equal( f.fetches[ 0 ].options.signal.aborted, true );
+		// Even a transport that ignores abort cannot override the private
+		// result or consume another slot when its public response arrives.
+		const late = result( 'parser', { html: 'Late public response' } );
+		release( phase === 'fetch' ? { ok: true, json: () => Promise.resolve( late ) } : late );
+		await new Promise( ( resolve ) => setTimeout( resolve, 10 ) );
+		assert.equal( ( await f.open() ).reading.html, 'Private fallback after deadline' );
+		assert.equal( f.requests.length, 2 );
+		assert.equal( f.fetches.length, 1 );
+	}
+} );
+
+test( 'abort-related rejection after timeout cannot trigger a second authenticated retry', async ( t ) => {
+	const f = fixture( t, [ { wikidebatesreading: required }, result( 'parser', { html: 'Private fallback' } ) ],
+		( options ) => new Promise( ( resolve, reject ) => {
+			options.signal.addEventListener( 'abort', () => reject( new Error( 'aborted' ) ), { once: true } );
+		} ), {}, { shortDeadline: true } );
+	assert.equal( ( await f.open() ).reading.html, 'Private fallback' );
+	await new Promise( ( resolve ) => setTimeout( resolve, 10 ) );
+	assert.equal( f.requests.length, 2 );
+	assert.equal( f.fetches.length, 1 );
+} );
+
+test( 'without AbortController the old authenticated path is used directly', async ( t ) => {
+	const f = fixture( t, [ result( 'parser' ) ], undefined, {}, { noAbortController: true } );
+	assert.equal( ( await f.open() ).reading.source, 'parser' );
+	assert.equal( f.requests.length, 1 );
+	assert.equal( f.requests[ 0 ].publicfill, undefined );
+	assert.equal( f.fetches.length, 0 );
 } );
