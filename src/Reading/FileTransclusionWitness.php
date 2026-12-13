@@ -56,7 +56,17 @@ final class FileTransclusionWitness {
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
 		try {
-			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== []) {
+			// CategoryTree can embed SQL-derived titles/categories outside
+			// the historical revision manifest. The exact MW 1.43 extension
+			// registers both modules whenever its parser tag/function runs.
+			// Interlanguage's dependent hooks also register a module when
+			// they incorporate foreign DB/API links not represented by the
+			// local revision manifest. Never infer absence from langlinks.
+			// These vetoes are not an exhaustive source inventory.
+			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
+				in_array('ext.categoryTree', $output->getModules(), true) ||
+				in_array('ext.Interlanguage', $output->getModules(), true) ||
+				in_array('ext.categoryTree.styles', $output->getModuleStyles(), true)) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);

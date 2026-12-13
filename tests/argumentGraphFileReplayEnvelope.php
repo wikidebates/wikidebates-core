@@ -128,6 +128,41 @@ foreach (['html' => [$original, $current], 'reading' => [$readingOriginal, $read
 	check($v3['retention']['version'] === 3 && Seal::verifies($v3, $kind, $wiki, $page, $variant, $secret),
 		'V3 authenticates the original transclusion manifest');
 	check(Policy::acceptsSeal($review, $v3, $kind), 'V3 shares the independent security epoch');
+	$pilotBase = ['security_epoch' => $epoch, 'legacy_sources' => []];
+	$scope = Policy::scopeDigest($page, $before);
+	check(is_string($scope), 'Exact pilot subject digest');
+	$pilot = $pilotBase + ['scope' => [$scope]];
+	check(Policy::configured($pilot) && Policy::epoch($pilot) === null,
+		'Bounded pilot cannot authorize wiki-wide indirect or profile V2 approval');
+	check(Policy::forSubject($pilot, $page, $before) === $pilotBase, 'Scoped subject gets reviewed V3 policy');
+	check(Policy::acceptsSubjectSeal($pilot, $v3, $kind, $page, $before), 'Pilot accepts its original V3');
+	check(!Policy::acceptsSubjectSeal($pilot, $v2, $kind, $page, $before), 'Pilot refuses V2 even with matching epoch');
+	check(!Policy::acceptsSubjectSeal($pilot, $entry, $kind, $page, $before), 'Pilot refuses V1 migration');
+	$scopedAfter = array_replace($after, ['touched' => $before['touched']]);
+	check(Policy::forSubject($pilot, $page, $scopedAfter) === $pilotBase &&
+		Policy::permitsIdentityChange($pilotBase, $before, $scopedAfter, $kind),
+		'Ordinary compatible runtime rotation keeps exact approved pilot identity');
+	foreach ([[$page, array_replace($before, ['revision' => 35])],
+		[$page, array_replace($before, ['pageid' => 13])], [$page, $after],
+		['Other_page', $before]] as [$excludedPage, $excludedIdentity]) {
+		check(Policy::forSubject($pilot, $excludedPage, $excludedIdentity) === false, 'Outside scope stays V1');
+		check(Policy::acceptsSubjectSeal($pilot, $entry, $kind, $excludedPage, $excludedIdentity),
+			'Existing nonpilot V1 policy unchanged');
+		check(!Policy::acceptsSubjectSeal($pilot, $v3, $kind, $excludedPage, $excludedIdentity),
+			'No V3 after scope withdrawal or subject change');
+	}
+	foreach ([[], 'main', [$scope, $scope], ['bad'], array_fill(0, 257, $scope)] as $invalidScope) {
+		$badPilot = array_replace($pilot, ['scope' => $invalidScope]);
+		check(!Policy::configured($badPilot) && Policy::forSubject($badPilot, $page, $before) === [],
+			'Invalid scope cannot silently fall back to V1 or grant V3');
+	}
+	$badPilot = array_replace($pilot, ['legacy_sources' => [$source => $epoch]]);
+	check(!Policy::configured($badPilot), 'Bounded pilot never migrates legacy sources');
+	check(!Policy::configured($pilot + ['unknown' => true]), 'Unknown pilot fields refused');
+	check(Policy::forSubject($pilot, $page, array_replace($before, ['pageid' => '12'])) === [],
+		'Malformed subject cannot obtain an approval');
+	check(!Policy::acceptsSubjectSeal(array_replace($pilot, ['security_epoch' => str_repeat('f', 64)]),
+		$v3, $kind, $page, $before), 'Security epoch revocation works for pilot');
 	check(!Policy::acceptsSeal(array_replace($review, ['security_epoch' => str_repeat('f', 64)]), $v3, $kind),
 		'Security revocation refuses V3');
 	$mutatedSources = $v3;

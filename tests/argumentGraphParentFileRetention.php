@@ -484,6 +484,17 @@ $httpLab->parentRetentionSharedProfile( $b, static function () use (
 } );
 $commit();
 if (getenv('WD_TEST_FILE_SOURCE_PUBLICATION') === '1') {
+	// Keep the earlier neutral files for the independent lifecycle test.
+	// The scoped fixture owns only this new nonpilot control and the
+	// subject that the immediately following source fixture rebuilds.
+	$scopedControl = 'WD retained scoped control';
+	fsSave($scopedControl, $neutralText);
+	fsFlush();
+	$commit();
+	if (Journal::pending($db) !== []) { $repair(); }
+	$commit();
+	$httpLab->parentRetentionScopedPublication($b, $scopedControl);
+	$commit();
 	$httpLab->parentRetentionSourcePublication($b, (int)$human->getId(),
 		static function (bool $repaired = false) use ($db, $commit, $repair, $publish): void {
 			$commit();

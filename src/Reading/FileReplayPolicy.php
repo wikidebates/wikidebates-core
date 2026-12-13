@@ -54,6 +54,73 @@ final class FileReplayPolicy {
 		return $review['security_epoch'];
 	}
 
+	/**
+	 * A bounded pilot approves the exact original subject and its touch
+	 * timestamp. It is not a wiki-wide review, an indirect approval, a
+	 * profile V2 approval or a fresh-render proof.
+	 */
+	public static function scopeDigest(string $page, array $identity): ?string {
+		$id = $identity['pageid'] ?? null;
+		$revision = $identity['revision'] ?? null;
+		$touched = $identity['touched'] ?? null;
+		if ($page === '' || strlen($page) > 512 || !is_int($id) || $id < 1 ||
+			!is_int($revision) || $revision < 1 || !is_string($touched) ||
+			!preg_match('/\A[0-9]{14}\z/D', $touched)) {
+			return null;
+		}
+		try {
+			return hash('sha256', json_encode(['wikidebates-file-replay-pilot-v1',
+				$page, $id, $revision, $touched], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	private static function scopedBase(mixed $review): ?array {
+		if (!is_array($review) || count($review) !== 3 ||
+			!is_array($review['scope'] ?? null) || !array_is_list($review['scope']) ||
+			$review['scope'] === [] || count($review['scope']) > 256 ||
+			($review['legacy_sources'] ?? null) !== []) {
+			return null;
+		}
+		foreach ($review['scope'] as $digest) {
+			if (!self::digest($digest)) { return null; }
+		}
+		if (count(array_unique($review['scope'])) !== count($review['scope'])) { return null; }
+		$base = $review;
+		unset($base['scope']);
+		return self::epoch($base) !== null ? $base : null;
+	}
+
+	/** For capability checks only; epoch() remains the wiki-wide gate. */
+	public static function configured(mixed $review): bool {
+		return self::epoch($review) !== null || self::scopedBase($review) !== null;
+	}
+
+	/**
+	 * Outside a valid pilot preserve the existing false/V1 policy. An
+	 * invalid pilot descriptor is not equivalent to an absent descriptor.
+	 * No SQL, no new authority and no change to publication envelope bytes.
+	 */
+	public static function forSubject(mixed $review, string $page, array $identity): mixed {
+		if (!is_array($review) || !array_key_exists('scope', $review)) { return $review; }
+		$base = self::scopedBase($review);
+		$digest = self::scopeDigest($page, $identity);
+		if ($base === null || $digest === null) { return []; }
+		return in_array($digest, $review['scope'], true) ? $base : false;
+	}
+
+	/** Only after MAC authentication. A scoped approval never migrates V1/V2. */
+	public static function acceptsSubjectSeal(mixed $review, array $entry, string $kind,
+		string $page, array $identity): bool {
+		$effective = self::forSubject($review, $page, $identity);
+		if (is_array($review) && array_key_exists('scope', $review) && $effective !== false &&
+			($entry['retention']['version'] ?? null) !== 3) {
+			return false;
+		}
+		return self::acceptsSeal($effective, $entry, $kind);
+	}
+
 	/** Administrative migration identifier; never a new file signature. */
 	public static function legacySource(array $identity, string $kind): ?string {
 		if (!FileReplayIdentity::sameSubject($identity, $identity, $kind)) { return null; }

@@ -47,7 +47,8 @@ final class GraphFileRetention {
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
-			$review = $config->get( FileReplayPolicy::CONFIG );
+			$review = FileReplayPolicy::forSubject( $config->get( FileReplayPolicy::CONFIG ),
+				$page, $entry['identity'] ?? [] );
 			$securityEpoch = FileReplayPolicy::epoch( $review );
 			if ( $review !== false && $securityEpoch === null ) { return null; }
 			if ( $securityEpoch !== null && $kind === 'html' &&
@@ -115,10 +116,12 @@ final class GraphFileRetention {
 				return false;
 			}
 			$sealed = array_key_exists( 'retention', $entry );
-			$review = $config->get( FileReplayPolicy::CONFIG );
+			$configuredReview = $config->get( FileReplayPolicy::CONFIG );
+			$review = FileReplayPolicy::forSubject( $configuredReview, $title->getPrefixedDBkey(), $identity );
 			if ( $sealed && ( !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
 				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) ||
-				!FileReplayPolicy::acceptsSeal( $review, $entry, $kind ) ) ) {
+				!FileReplayPolicy::acceptsSubjectSeal( $configuredReview, $entry, $kind,
+					$title->getPrefixedDBkey(), $identity ) ) ) {
 				return false;
 			}
 			$sources = null;
@@ -178,7 +181,8 @@ final class GraphFileRetention {
 		string $kind, string $variant): bool {
 		try {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
-			$review = $config->get( FileReplayPolicy::CONFIG );
+			$configuredReview = $config->get( FileReplayPolicy::CONFIG );
+			$review = FileReplayPolicy::forSubject( $configuredReview, $title->getPrefixedDBkey(), $identity );
 			if ( $entry === null || $config->get( self::CONFIG ) !== true ||
 				FileReplayPolicy::epoch( $review ) === null ||
 				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
@@ -189,7 +193,8 @@ final class GraphFileRetention {
 			}
 			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
 				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) &&
-				FileReplayPolicy::acceptsSeal( $review, $entry, $kind );
+				FileReplayPolicy::acceptsSubjectSeal( $configuredReview, $entry, $kind,
+					$title->getPrefixedDBkey(), $identity );
 		} catch ( \Throwable $error ) {
 			return false;
 		}

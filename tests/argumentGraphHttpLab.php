@@ -2002,6 +2002,112 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** A pilot is a serving and publication boundary, not just a warmer scope. */
+	public function parentRetentionScopedPublication(string $title, string $outside): void {
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$policy = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::class;
+		$digest = static function (string $name) use ($policy): string {
+			$t = \MediaWiki\Title\Title::newFromText($name);
+			$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle($t);
+			check(is_array($identity), 'Pilot subject identity observed');
+			$hash = $policy::scopeDigest($t->getPrefixedDBkey(), [
+				'pageid' => $identity['pageId'], 'revision' => $identity['revisionId'],
+				'touched' => $identity['touched']
+			]);
+			check(is_string($hash), 'Exact pilot scope digest');
+			return $hash;
+		};
+		$approved = $digest($title);
+		$excluded = $digest($outside);
+		check($approved !== $excluded, 'Independent nonpilot subject');
+		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-scoped-file-replay'),
+			'legacy_sources' => [], 'scope' => [$approved]];
+		// Even a configured matching epoch cannot turn a pilot into
+		// global indirect invalidation relaxation.
+		$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		$clear = function (string $name): void {
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($name)->getPrefixedDBkey());
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache') as $file) {
+				check(is_file($file) && !is_link($file) && unlink($file), 'Remove disposable fixture file only');
+			}
+			$this->clearReading($name);
+		};
+		$clear($title);
+		$clear($outside);
+		try {
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Scoped fixture review');
+			$this->warm($title, ['WD graph readable summary changed']);
+			$snapshot = $this->parentRetentionSnapshot($title, true);
+			$direct = $this->readApi($title, 'vector', 'parser', 'pilot-direct');
+			same($direct['html'], $this->readApi($title, 'minerva', 'fragment-cache', 'pilot-direct-hit')['html'],
+				'Scoped direct Reading replay');
+			$reading = $this->targetedFragmentFiles($title);
+			$count = 0;
+			foreach ([$snapshot['files'], $reading] as $files) {
+				foreach ($files as $file => $facts) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(3, $entry['retention']['version'], 'Scoped actual V3 publication');
+					$count++;
+				}
+			}
+			same(4, $count, 'Three HTML and one direct Reading pilot files');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Scoped HTTP and CLI replays preserve original');
+			$this->clearReading($title);
+			$this->assertReading($title, 'created', 'vector-file');
+			$derivedCount = 0;
+			foreach ($this->targetedFragmentFiles($title) as $file => $facts) {
+				if (!str_ends_with($file, '.cache')) { continue; }
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'], 'Scoped derived Reading publication');
+				$derivedCount++;
+			}
+			same(1, $derivedCount, 'One scoped derived Reading file');
+			$derived = $this->targetedFragmentFiles($title);
+			// A real effective CacheEpoch change exercises candidate lookup
+			// outside the original strict identity. This is not a new
+			// source approval, a page edit or a parser freshness test.
+			$rotated = $cfg;
+			$rotated['fixture_replay_cache_epoch'] = ($cfg['fixture_replay_cache_epoch'] ?? '20200101000000') ===
+				'20230101000000' ? '20240101000000' : '20230101000000';
+			check(file_put_contents($path, json_encode($rotated, JSON_THROW_ON_ERROR)) !== false, 'Scoped CacheEpoch rotation');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Scoped original HTML survives changed CacheEpoch');
+			$this->readApi($title, 'minerva', 'fragment-cache', 'pilot-after-epoch');
+			same($derived, $this->targetedFragmentFiles($title), 'Scoped original Reading survives changed CacheEpoch');
+			$beforeCoverage = $this->renderCount();
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+				'Passive diagnostic admits scoped retained argument');
+			same($beforeCoverage, $this->renderCount(), 'Scoped coverage does not render');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Scoped coverage preserves HTML');
+			same($derived, $this->targetedFragmentFiles($title), 'Scoped coverage preserves Reading');
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Restore exact original epoch');
+			same($snapshot, $this->parentRetentionSnapshot($title), 'Original epoch restored without republishing');
+			echo "WD_FILE_SCOPED_EPOCH_COVERAGE=PASS\n";
+			$this->warm($outside, ['WD ordinary retained neutral text']);
+			$outsideFiles = $this->parentRetentionSnapshot($outside, true);
+			foreach ($outsideFiles['files'] as $file => $facts) {
+				if (!str_ends_with($file, '.cache')) { continue; }
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				check(!in_array($entry['retention']['version'] ?? null, [2, 3], true),
+					'Excluded anonymous HTML request never publishes independent seal');
+			}
+			// Same epoch, different approved subject: the original exact
+			// entry must no longer be replayed as a V3 hit.
+			$cfg['fixture_file_replay']['scope'] = [$excluded];
+			check(file_put_contents($path, json_encode($cfg, JSON_THROW_ON_ERROR)) !== false, 'Withdraw pilot subject');
+			check($this->request($title, 'vector')['cache'] !== 'HIT', 'Removed scope refuses exact V3 HTML');
+			$this->readApi($title, 'vector', 'parser', 'pilot-withdrawn-reading');
+			echo "WD_FILE_SCOPED_PUBLICATION=PASS\n";
+		} finally {
+			file_put_contents($path, $raw);
+			$clear($title);
+			$clear($outside);
+		}
+	}
+
 	/** New real files carry their own immutable source witness, not a migrated V1 list. */
 	public function parentRetentionSourcePublication(string $title, int $actorId, callable $afterEvent): void {
 		$path = $this->state . '/config.json';
