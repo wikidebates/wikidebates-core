@@ -122,6 +122,8 @@ final class SpecialAddArgument extends UnlistedSpecialPage {
 		$parentLink = Html::element( 'a', [
 			'href' => $parentTitle->getLocalURL(), 'title' => $parentTitle->getPrefixedText(),
 		], $parentTitle->getPrefixedText() );
+		// No current argument exists yet: use the existing full parent map.
+		$parentLink = Html::rawElement( 'span', [ 'class' => 'hover-map' ], $parentLink );
 		$iconClass = in_array( $relation, [ 'pro', 'justification' ], true ) ? 'is-pro' : 'is-against';
 		// Use the same banner and relation icons as ArgumentRenderer.
 		$banner = Html::rawElement( 'div', [
