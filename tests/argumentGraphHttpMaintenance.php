@@ -16,6 +16,9 @@ if ($inventory && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true
 	throw new RuntimeException('Invalid disposable literal source inventory');
 }
 $fileEvent = ($argv[1] ?? null) === 'native-file-event';
+$parentEvent = getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+	in_array($argv[3] ?? null, ['--event=parent-edit', '--event=parent-hide', '--event=parent-restore'], true);
 $parserProbe = ($argv[1] ?? null) === 'parser-config-probe';
 if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
 	getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') !== '1' || count($argv) !== 3 ||
@@ -24,10 +27,10 @@ if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'tr
 }
 if ($fileEvent && (getenv('WD_TEST_INDIRECT_FILE_RETENTION') !== '1' ||
 	count($argv) !== 5 || !preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]) ||
-	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
+	(!$parentEvent && !in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
 		'--event=template-hide', '--event=template-restore', '--event=subject-hide',
 		'--event=subject-restore', '--event=subject-delete', '--event=subject-undelete',
-		'--event=subject-move', '--event=repair'], true) ||
+		'--event=subject-move', '--event=repair'], true)) ||
 	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[4]))) {
 	throw new RuntimeException('Invalid native file event fixture');
 }

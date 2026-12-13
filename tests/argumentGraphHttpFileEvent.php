@@ -54,6 +54,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
 			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
 			in_array($event, ['purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
+		if (($parentVisibilityEvent || $event === 'parent-edit') && !$parentFixture) {
+			throw new RuntimeException('Invalid disposable parent event target');
+		}
 		if (!$title || !$actor->getId() || (!$projectFixture && !$parentFixture && ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
 			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child'))) {
