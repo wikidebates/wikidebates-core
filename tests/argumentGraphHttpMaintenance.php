@@ -19,7 +19,10 @@ $fileEvent = ($argv[1] ?? null) === 'native-file-event';
 $parentEvent = getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 	getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 	in_array($argv[3] ?? null, ['--event=parent-edit', '--event=parent-hide', '--event=parent-restore',
-		'--event=message-edit', '--event=message-hide', '--event=message-hide-blocked'], true);
+		'--event=message-edit', '--event=message-hide', '--event=message-hide-blocked',
+		'--event=message-delete', '--event=message-delete-blocked', '--event=media-setup',
+		'--event=media-old-delete', '--event=media-old-delete-blocked', '--event=media-delete',
+		'--event=media-delete-blocked'], true);
 $parserProbe = ($argv[1] ?? null) === 'parser-config-probe';
 if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
 	getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') !== '1' || count($argv) !== 3 ||

@@ -1411,6 +1411,38 @@ final class WDGraphHttpLab {
 					'Independent revocation preserves old physical payload');
 			}
 			echo "WD_NATIVE_INTERFACE_SOURCE_REVOCATION=PASS\n";
+			// Independently exercise every native deletion under a distinct,
+			// synthetic epoch. No HTTP/cache admission under these epochs:
+			// this is NOT a production reactivation or native-cache safety proof.
+			check(mkdir($this->state . '/source-uploads', 0700), 'Isolated disposable media repository');
+			$deleteCfg = $cfg;
+			$deleteCfg['fixture_source_uploads'] = true;
+			unset($deleteCfg['fixture_independent_file_deadline'], $deleteCfg['fixture_standard_profile_transition']);
+			foreach (['media-old-delete', 'media-delete', 'message-delete'] as $name) {
+				$epoch = hash('sha256', 'fixture-source-deletion-' . $name);
+				$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+				$deleteCfg['fixture_indirect_file_retention'] = $epoch;
+				$this->fixtureSecurityEpoch($epoch);
+				$write($deleteCfg);
+				if ($name === 'media-old-delete') {
+					$messageEvent('media-setup');
+					same($epoch . "\n", file_get_contents($fencePath), 'Ordinary media uploads preserve approval');
+				}
+				$exclusive = fopen($fencePath, 'r+b');
+				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested deletion guard');
+				try { $messageEvent($name . '-blocked'); } finally { fclose($exclusive); }
+				same($epoch . "\n", file_get_contents($fencePath), 'Refused deletion keeps distinct live marker');
+				$messageEvent($name);
+				same("revoked\n", file_get_contents($fencePath), 'Native deletion independently withdraws approval: ' . $name);
+				$this->fixtureSecurityEpoch = 'revoked';
+			}
+			foreach ($debateOriginal['files'] as $file => $facts) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+					'Native deletions preserve original payloads');
+			}
+			echo "WD_NATIVE_SOURCE_DELETION=PASS\n";
 			echo "WD_LIVE_FILE_SECURITY_FENCE_HTTP=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {

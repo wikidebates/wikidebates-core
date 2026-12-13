@@ -12,6 +12,9 @@ function wdGraphHttpSettings( $settings ): void {
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
 		'CacheDirectory' => $state . '/cache',
+		...(getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' && ($cfg['fixture_source_uploads'] ?? false) === true ?
+			['UploadDirectory' => $state . '/source-uploads', 'DeletedDirectory' => $state . '/source-uploads/deleted',
+				'UploadPath' => '/fixture-source-uploads', 'EnableUploads' => true] : []),
 		...(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
 			isset($cfg['fixture_short_parser_ttl']) ? ['ParserCacheExpireTime' => $cfg['fixture_short_parser_ttl']] : []),
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
