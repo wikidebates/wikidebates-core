@@ -132,7 +132,7 @@ class FragmentService {
 
 	/** $prepared contains a raw page-output capture, not an API response. */
 	public static function read(IContextSource $context, string $pageName, string $skin, ?array $prepared = null,
-		?array &$preparation = null, bool $allowParserFallback = true): array {
+		?array &$preparation = null, bool $allowParserFallback = true, bool $requestPublicFill = false): array {
 		$capturing = $prepared !== null;
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
@@ -238,7 +238,7 @@ class FragmentService {
 			$context->getLanguage()->getCode() === $config->get('LanguageCode') &&
 			$request->getProtocol() === ($server['scheme'] ?? null) &&
 			strcasecmp($host, ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '')) === 0 &&
-			!array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin',
+			!array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin', 'publicfill',
 				'uselang', 'format', 'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin']) &&
 			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
 		$registeredReplay = $interactiveFiles && $context->getUser()->isRegistered() &&
@@ -329,6 +329,16 @@ class FragmentService {
 			// Real API reads keep the direct parser fallback (default true).
 			if (!$result && !$allowParserFallback) { return $defer(); }
 			if (!$result && $fileOnly) {
+				// An opted-in browser can issue a real credential-free public GET.
+				// This is only after the actual registered authority and all four
+				// cache levels were checked. No server-to-server loopback, no
+				// impersonation, and no private render that is immediately discarded.
+				// The finally block releases the fill lock before the second GET.
+				if ($fill && $registeredReplay && $requestPublicFill &&
+					AnonymousCacheSafety::matchesView($title, (int)$identity['revision'], (string)$identity['touched'])) {
+					return ['source' => 'public-render-required', 'title' => $title->getPrefixedText(),
+						'pageid' => (int)$identity['pageid'], 'revid' => (int)$identity['revision']];
+				}
 				// Do not let the shared fill lock or collection flag survive into
 				// a personalized fallback. A separate public producer is needed.
 				if (is_resource($fill)) { fclose($fill); }
