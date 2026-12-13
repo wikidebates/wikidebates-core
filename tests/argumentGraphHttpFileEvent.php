@@ -45,9 +45,13 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		}
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
-		if (!$title || !$actor->getId() || ($templateEvent
+		$projectFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
+			in_array($event, ['purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
+		if (!$title || !$actor->getId() || (!$projectFixture && ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
-			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child')) {
+			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child'))) {
 			throw new RuntimeException('Not the exact disposable subject or source');
 		}
 		if ($event === 'repair') {
@@ -82,7 +86,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				throw new RuntimeException('Unexpected historical fixture');
 			}
 			$source = $latest->getContent(SlotRecord::MAIN)->serialize();
-			if ($subjectVisibilityEvent ? !str_contains($source, 'WD graph readable summary after own save') :
+			if ($subjectVisibilityEvent ?
+				($projectFixture ? $source !== 'WD revised ordinary public content' :
+					!str_contains($source, 'WD graph readable summary after own save')) :
 				$source !== 'WD successor public template bytes') {
 				throw new RuntimeException('Unexpected current fixture source');
 			}
@@ -112,6 +118,11 @@ final class WDGraphHttpFileEvent extends Maintenance {
 					throw new RuntimeException('Unexpected original template fixture');
 				}
 				$content = ContentHandler::makeContent('WD successor public template bytes', $title);
+			} elseif ($event === 'save' && $projectFixture) {
+				if ($content->serialize() !== 'Ordinary content independent of the graph') {
+					throw new RuntimeException('Unexpected project fixture source');
+				}
+				$content = ContentHandler::makeContent('WD revised ordinary public content', $title);
 			} elseif ($event === 'save') {
 				$source = $content->serialize();
 				$needle = 'WD graph readable summary changed';

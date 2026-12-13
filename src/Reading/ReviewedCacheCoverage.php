@@ -32,11 +32,12 @@ final class ReviewedCacheCoverage {
 			// intermediate lab Store versions are not deployment candidates.
 			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
-			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
+			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
+				'b9d4da9a38ad103cda8d72585afbbbd44dd574aa'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
 			GraphHtmlCache::class => '6c898f8ddb934fb572cd158c6054a9e960dbb6f9',
 			GraphHtmlProfile::class => '6ef15b379d0a1706519399c1dddda6f9427a5f8e',
-			GraphFileRetention::class => 'a719a4bbef3c41590756d91a0c2747aa0809ba38',
+			GraphFileRetention::class => 'c1e9ba2f422f16011d76416dcaede0dd8dcf5803',
 			FragmentService::class => 'd819244478f06fd73c5f343984cc59d2d55d23f4',
 			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
 			FileTransclusionWitness::class => 'fc5b9af76f45beadf8eb562df3000122e365c365',
@@ -71,6 +72,7 @@ final class ReviewedCacheCoverage {
 		if (!in_array($pair, [
 			[$blobs[HtmlStore::class][0], $blobs[FileHooks::class][0]],
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][1]],
+			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}

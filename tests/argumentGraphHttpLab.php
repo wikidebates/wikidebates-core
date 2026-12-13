@@ -858,6 +858,102 @@ final class WDGraphHttpLab {
 		echo "WD_STANDARD_MOBILE_GRAPH_HTTP=PASS\n";
 	}
 
+	/** All public page namespaces use the same explicitly approved durable policy. */
+	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1', 'Explicit disposable durable scope fixture');
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-public-scope'),
+			'legacy_sources' => []];
+		$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		$flag = $this->state . '/standard-mobile-profile';
+		$write = static function (array $config) use ($path): void {
+			check(file_put_contents($path, json_encode($config, JSON_THROW_ON_ERROR)) !== false,
+				'Disposable reviewed global policy');
+		};
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$snapshot = function (string $title) use ($iphone): array {
+			$body = $this->targetedHtmlSnapshot($title);
+			$r = $this->request($title, 'minerva', [], [], $iphone);
+			same('HIT', $r['cache'], 'Same durable mobile profile on iPhone');
+			same($body['minerva'], hash('sha256', $r['body']), 'Original mobile bytes');
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$files = [];
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $f) {
+				clearstatcache(true, $f);
+				$entry = json_decode(gzdecode(file_get_contents($f)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'] ?? null, 'Actual original V3 publication, no lexical class');
+				$files[$f] = [hash_file('sha256', $f), fileinode($f), filemtime($f), $entry['expires']];
+			}
+			same(2, count($files), 'Exactly one Vector and one Minerva payload');
+			ksort($files);
+			return ['body' => $body, 'files' => $files];
+		};
+		$event = function (string $name) use ($project, $actor): array {
+			$id = \MediaWiki\Title\Title::newFromText($project)->getArticleID();
+			$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+				'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			same($name, $r['event'], 'Actual native project event');
+			return $r;
+		};
+		$write($cfg);
+		check(touch($flag), 'Use the actual shared mobile profile in disposable lab');
+		try {
+			$original = [];
+			foreach ([$argument, $debate, $project] as $title) {
+				$this->warm($title, []);
+				$original[$title] = $snapshot($title);
+			}
+			$this->assertReading($argument, 'created', 'vector-file');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$reading = $this->targetedFragmentFiles($argument);
+			$rotated = $cfg;
+			$rotated['fixture_replay_cache_epoch'] = '20230101000000';
+			$write($rotated);
+			foreach ($original as $title => $facts) {
+				same($facts, $snapshot($title), 'Runtime epoch is not editorial revision: ' . $title);
+			}
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Reading original survives runtime rotation');
+			$purge = $event('purge');
+			same($purge['before']['revision'], $purge['after']['revision'], 'Project purge has no own edit');
+			check($purge['before']['touched'] < $purge['after']['touched'], 'Real indirect touch');
+			same($original[$project], $snapshot($project), 'Project original survives native purge');
+			$null = $event('null-save');
+			same($null['before']['revision'], $null['after']['revision'], 'Project null-save has no new revision');
+			same($original[$project], $snapshot($project), 'Project original survives null-save');
+			$save = $event('save');
+			check($save['before']['revision'] !== $save['after']['revision'], 'Actual own revision changes');
+			foreach (array_keys($original[$project]['files']) as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Actual project save hard-invalidates old payload');
+			}
+			$this->warm($project, ['WD revised ordinary public content']);
+			$new = $snapshot($project);
+			$hidden = $event('subject-hide');
+			same($hidden['before']['revision'], $hidden['after']['revision'], 'Historical project RevDel leaves own latest revision');
+			try {
+				foreach (array_keys($new['files']) as $file) {
+					clearstatcache(true, $file);
+					check(!is_file($file), 'Project RevDel hard-invalidates old payload');
+				}
+			} finally {
+				$event('subject-restore');
+			}
+			foreach ([$argument, $debate] as $title) {
+				same($original[$title], $snapshot($title), 'Unrelated originals preserved');
+			}
+			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
+		} finally {
+			unlink($flag);
+			file_put_contents($path, $raw);
+		}
+	}
+
 	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';

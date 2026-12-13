@@ -154,7 +154,7 @@ final class GraphFileRetention {
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
 					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
-						!$class && ( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
+						!$class && ( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
 				$field = $kind === 'html' ? 'contract' : 'graphContract';
@@ -211,7 +211,7 @@ final class GraphFileRetention {
 			return $authorization !== null &&
 				FileReplayPolicy::permitsIdentityChange($authorization['review'], $entry['identity'], $identity, $kind,
 					!$authorization['class'] && ($entry['retention']['version'] ?? null) === 3 &&
-					$title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled());
+					FileReplayPolicy::indirectEnabled());
 		} catch ( \Throwable $error ) {
 			return false;
 		}

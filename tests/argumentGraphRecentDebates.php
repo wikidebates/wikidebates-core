@@ -538,7 +538,11 @@ try {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Disposable standard mobile CI only');
 			$publish();
-			$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
+			if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
+				$httpLab->probeDurablePublicScope($b, $alpha, $neutralName, $human->getId());
+			} else {
+				$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
+			}
 			return;
 		}
 		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
