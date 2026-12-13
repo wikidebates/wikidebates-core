@@ -71,6 +71,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
+		'WikidebatesReadingSharedFragments' => is_file( $state . '/shared-reading' ),
 		'WikidebatesReadingCacheDirectory' => $state . '/reading',
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesCachePreparationFarmDirectory' => ($cfg['dual_wiki'] ?? false) === true ?
@@ -86,6 +87,11 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			'ParserAfterParse' => [ static function ( $parser, &$text, $stripState ) use ( $state ) {
+				if ( PHP_SAPI === 'cli-server' && is_file( $state . '/shared-reading' ) ) {
+					file_put_contents( $state . '/reading-parses.log', "parse\n", FILE_APPEND );
+				}
+			} ],
 			// Actual output-stage dependencies in the disposable class fixture.
 			'LanguageLinks' => [ static function ($title, &$links, &$flags) use ($state) {
 				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
