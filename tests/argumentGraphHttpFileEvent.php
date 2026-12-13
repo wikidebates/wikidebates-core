@@ -275,7 +275,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 					!is_dir($state . '/source-uploads')) {
 					throw new RuntimeException('Unexpected disposable upload repository');
 				}
-				$context = \\MediaWiki\\Context\\RequestContext::getMain();
+				$context = \MediaWiki\Context\RequestContext::getMain();
 				$context->setUser($actor);
 				$chunk = static fn(string $type, string $data): string =>
 					pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
