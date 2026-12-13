@@ -47,6 +47,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
+		'WikidebatesNativeGraphStandardVectorProfile' => getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1' &&
+			is_file($state . '/standard-vector-profile'),
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
@@ -245,6 +247,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'WikidebatesNativeGraphCacheReuse' => false,
 			'WikidebatesNativeGraphHtmlCacheReuse' => false,
 			'WikidebatesNativeGraphHtmlProfileReview' => false,
+			'WikidebatesNativeGraphStandardVectorProfile' => false,
 		]);
 	}
 	wfLoadSkin( 'Vector' );

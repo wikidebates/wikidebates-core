@@ -101,3 +101,24 @@ The disposable checkout fixture publishes two original V3 profile HTML files
 and one shared-derived fragment, refreshes the current review across a real
 second PHP checkout, then checks three HTTP/CLI hits, identical bytes/inode/
 mtime and explicit profile epoch revocation/restoration. No production authorization.
+
+## Standard Vector profile (separate opt-in)
+
+`$wgWikidebatesNativeGraphStandardVectorProfile` defaults to false. It is an
+explicitly enabled, stable anonymous default Vector context, not a finite
+browser list, and does not itself approve durable replay. The existing V1/V2
+review descriptors and keys are unchanged when it is off. When on, the typed
+standard Vector key preserves the canonical URL, origin, host, skin, wiki and
+effective language, replacing only browser and Accept-Language fields. It is
+independent of ordinary software epochs and can apply outside NS_MAIN. Ordinary
+request and response vetoes, effective desktop mode, no custom device overrides,
+no language conversion, final profile recheck, and file integrity/publication
+checks still apply. Desktop client hints are accepted only in the effective
+standard desktop context; a contradictory mobile hint bypasses. Nonstandard
+requests render normally rather than publishing extra exact files. CLI uses the
+canonical desktop pair; coverage and Reading source admission reconstruct the
+same key. Turning the setting off returns to prior exact/reviewed keys; no purge
+or rewrite is performed. Migration/reuse of historical exact keys is a separate
+step requiring original authenticated provenance and equivalence evidence.
+The setting must remain disabled in production pending integrated FR/EN,
+actual fork, renderer and source review, and coordinated delivery.

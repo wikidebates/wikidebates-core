@@ -219,7 +219,7 @@ final class GraphHtmlCache {
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
 			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant, $identity);
-			if ($skin === 'minerva' && GraphHtmlProfile::standardMobileEnabled($config) && $profile === null) {
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
 				return null;
 			}
 			// An old exact file must not acknowledge preparation of a new
@@ -426,8 +426,8 @@ final class GraphHtmlCache {
 			// Gzip is negotiated after replay of the plaintext bytes.
 			$exact = self::requestVariant($context, $skin);
 			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity);
-			if ($skin === 'minerva' && GraphHtmlProfile::standardMobileEnabled($config) && $profile === null) {
-				return self::bypass($context, 'mobile-profile');
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
+				return self::bypass($context, $skin === 'minerva' ? 'mobile-profile' : 'vector-profile');
 			}
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();

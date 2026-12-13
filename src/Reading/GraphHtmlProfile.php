@@ -20,6 +20,8 @@ use MobileFrontend\Devices\DeviceDetectorService;
  */
 final class GraphHtmlProfile {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlProfileReview';
+	public const STANDARD_VECTOR_CONFIG = 'WikidebatesNativeGraphStandardVectorProfile';
+	private const STANDARD_VECTOR_DOMAIN = 'wikidebates-standard-vector-v1';
 	private const DOMAIN = 'wikidebates-reviewed-html-profile-v1';
 	private const DURABLE_DOMAIN = 'wikidebates-reviewed-html-profile-v2';
 	private const MAX_PAIRS = 256;
@@ -28,6 +30,50 @@ final class GraphHtmlProfile {
 	/** The Farm extension owns the standard mobile key and context. */
 	public static function standardMobileEnabled($config): bool {
 		return class_exists(MobileProfile::class) && MobileProfile::enabled($config);
+	}
+
+	/** Explicit opt-in; never an automatic production equivalence approval. */
+	public static function standardVectorEnabled($config): bool {
+		return $config->get(self::STANDARD_VECTOR_CONFIG) === true;
+	}
+
+	public static function standardRequired($config, string $skin): bool {
+		return $skin === 'minerva' ? self::standardMobileEnabled($config) :
+			(in_array($skin, ['vector', 'vector-2022'], true) && self::standardVectorEnabled($config));
+	}
+
+	/**
+	 * Preserve the exact canonical URL, origin, effective wiki/page language,
+	 * and actual default Vector skin. Only the two browser preference fields
+	 * are replaced. This is a key, not a publication or replay proof.
+	 */
+	private static function standardVectorCandidate(Config $config, Title $title, string $skin,
+		string $exact, bool $prewarm = false): ?array {
+		$lang = $config->get('LanguageCode');
+		if (!in_array($skin, ['vector', 'vector-2022'], true) ||
+			$skin !== $config->get('DefaultSkin') || !in_array($lang, ['fr', 'en'], true) ||
+			!$title->canExist() || $title->isExternal() ||
+			$title->getPageLanguage()->getCode() !== $lang ||
+			MediaWikiServices::getInstance()->getLanguageConverterFactory()
+				->getLanguageConverter($title->getPageLanguage())->hasVariants()) {
+			return null;
+		}
+		$parts = json_decode($exact, true, 16, JSON_THROW_ON_ERROR);
+		if (!is_array($parts) || !array_is_list($parts) || count($parts) !== 10 ||
+			!is_string($parts[7]) || !preg_match('/\A[\x20-\x7e]{1,512}\z/D', $parts[7]) ||
+			(!is_string($parts[8]) && $parts[8] !== false) ||
+			($prewarm && ($parts[7] !== VectorCacheEligibility::REVIEWED_DESKTOP_UA || $parts[8] !== $lang))) {
+			return null;
+		}
+		$canonical = GraphHtmlCache::prewarmVariant($title->getFullURL(), (string)$config->get('Server'),
+			$lang, $skin, $parts[7]);
+		if ($canonical === null) { return null; }
+		$expected = json_decode($canonical, true, 16, JSON_THROW_ON_ERROR);
+		$expected[8] = $parts[8];
+		if ($expected !== $parts) { return null; }
+		$parts[7] = [self::STANDARD_VECTOR_DOMAIN];
+		$parts[8] = ['effective-language', $lang];
+		return ['variant' => json_encode($parts, JSON_THROW_ON_ERROR), 'cohort' => 'desktop'];
 	}
 
 	public static function mobileDevices($config, array $devices): array {
@@ -224,18 +270,25 @@ final class GraphHtmlProfile {
 			if ($skin === 'minerva' && self::standardMobileEnabled($config)) {
 				return MobileProfile::forRequest($context, $exact);
 			}
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
+			$standard = self::standardRequired($config, $skin);
+			$candidate = $standard ? self::standardVectorCandidate($config, $title, $skin, $exact) :
+				self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			if ($candidate === null || $context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
 				return null;
 			}
 			$request = $context->getRequest();
 			foreach ($_SERVER as $name => $unused) {
-				if (str_starts_with($name, 'HTTP_SEC_CH_') || str_starts_with($name, 'AMF_DEVICE_')) {
+				if ((!$standard && str_starts_with($name, 'HTTP_SEC_CH_')) || str_starts_with($name, 'AMF_DEVICE_')) {
 					return null;
 				}
 			}
-			foreach (['Sec-CH-UA', 'Sec-CH-UA-Mobile', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Model',
-				'X-Subdomain', 'X-Device', 'X-Device-Type', 'X-WAP-Profile', 'Profile'] as $header) {
+			$headers = ['X-Subdomain', 'X-Device', 'X-Device-Type', 'X-WAP-Profile', 'Profile'];
+			if (!$standard) {
+				$headers = [...$headers, 'Sec-CH-UA', 'Sec-CH-UA-Mobile', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Model'];
+			} elseif (!in_array($request->getHeader('Sec-CH-UA-Mobile'), [false, '?0'], true)) {
+				return null;
+			}
+			foreach ($headers as $header) {
 				if ($request->getHeader($header) !== false) { return null; }
 			}
 			$custom = $config->get('MFMobileHeader');
@@ -310,7 +363,9 @@ final class GraphHtmlProfile {
 				}
 				return MobileProfile::forPrewarm($config, $exact);
 			}
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
+			$candidate = self::standardRequired($config, $skin) ?
+				self::standardVectorCandidate($config, $title, $skin, $exact, true) :
+				self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			return $candidate['variant'] ?? null;
 		} catch (\Throwable $error) {
 			return null;

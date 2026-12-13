@@ -154,7 +154,7 @@ final class ReviewedCacheCoverage {
 			$identity = self::invoke(GraphHtmlCache::class, 'identity', null, $config, $contract,
 				$actualSkin, $id, $rev, $touched);
 			$profile = GraphHtmlProfile::forPrewarm($config, $title, $actualSkin, $contract, $variant, $identity);
-			if ($standard && $actualSkin === 'minerva' && $profile === null) {
+			if (GraphHtmlProfile::standardRequired($config, $actualSkin) && $profile === null) {
 				$result[$name] = 'unavailable';
 				continue;
 			}
