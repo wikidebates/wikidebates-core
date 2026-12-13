@@ -19,41 +19,43 @@ use MediaWiki\Title\Title;
  * No application call sites; not a new cache admission API.
  */
 final class ReviewedCacheCoverage {
+	private const REVIEWED_BLOBS = [
+		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
+		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
+		// Only the two exact released/reviewed companion pairs. The
+		// intermediate lab Store versions are not deployment candidates.
+		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
+			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
+		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
+			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
+		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
+		GraphHtmlCache::class => '2d3e2da316820a16134f6110fea088a00188c789',
+		GraphHtmlProfile::class => '6384f055d4e5b5bb405bdd8edb7dd58a402c8bab',
+		GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
+		FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',
+		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
+		FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
+		FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
+		FileSecurityFence::class => '78ddee8627a48fdf31636fd733100491d704142e',
+		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
+		LiteralFileReplayReview::class => '088f7cdb695211721ed51cd73dee289f88d9e361',
+		LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
+		LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
+		FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
+		FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
+		VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
+		AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
+		ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
+		GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
+	];
+
 	private static function invoke(string $class, string $method, ?object $object, ...$args): mixed {
 		return (new \ReflectionMethod($class, $method))->invoke($object, ...$args);
 	}
 
 	/** Refuse an unreviewed change to any directly reused validator. */
 	public static function verifyRelease(): void {
-		$blobs = [
-			GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
-			GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-			// Only the two exact released/reviewed companion pairs. The
-			// intermediate lab Store versions are not deployment candidates.
-			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-				'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
-			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
-				'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
-			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '2d3e2da316820a16134f6110fea088a00188c789',
-			GraphHtmlProfile::class => '6384f055d4e5b5bb405bdd8edb7dd58a402c8bab',
-			GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
-			FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',
-			RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
-			FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
-			FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
-			FileSecurityFence::class => '78ddee8627a48fdf31636fd733100491d704142e',
-			FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
-			LiteralFileReplayReview::class => '088f7cdb695211721ed51cd73dee289f88d9e361',
-			LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
-			LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
-			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
-			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
-			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
-			AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
-			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
-			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
-		];
+		$blobs = self::REVIEWED_BLOBS;
 		if (GraphHtmlProfile::standardMobileEnabled(MediaWikiServices::getInstance()->getMainConfig())) {
 			$blobs[MobileProfile::class] = '3d2fdcb37092d8c34feceb1d12e9019e3587c78e';
 		}
