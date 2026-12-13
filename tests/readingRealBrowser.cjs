@@ -11,7 +11,17 @@ async function main() {
 	assert.equal( process.env.WD_TEST_DISPOSABLE_MARIADB, '1' );
 	assert.equal( process.env.WD_TEST_READING_REAL_BROWSER, '1' );
 	const input = JSON.parse( fs.readFileSync( 0, 'utf8' ) );
-	const { origin, language, title, neutral, reader, password, mode } = input;
+	const { origin, language, title, neutral, reader, password, mode, transportFile } = input;
+	assert.match( transportFile, /^\/tmp\/wikidebates-[a-f0-9]{16}\/graph-http\/reading-browser-transport\.jsonl$/ );
+	const readTransport = () => fs.readFileSync( transportFile, 'utf8' ).split( '\n' ).filter( Boolean ).map( JSON.parse );
+	async function bounded( promise, phase ) {
+		let timer;
+		try {
+			return await Promise.race( [ promise, new Promise( ( resolve, reject ) => {
+				timer = setTimeout( () => reject( new Error( 'Browser deadline: ' + phase ) ), 15000 );
+			} ) ] );
+		} finally { clearTimeout( timer ); }
+	}
 	assert.match( origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/ );
 	assert.ok( [ 'fr', 'en' ].includes( language ) );
 	assert.ok( [ 'cold', 'blocked' ].includes( mode ) );
@@ -83,7 +93,9 @@ async function main() {
 		const open = async ( skin, prefetch = false ) => {
 			requests = [];
 			responses = [];
-			const result = await page.evaluate( async ( { title, language, skin, prefetch } ) => {
+			const first = readTransport().length;
+			console.log( 'WD_READING_BROWSER_PHASE ' + mode + ' ' + skin + ' invoke' );
+			const result = await bounded( page.evaluate( async ( { title, language, skin, prefetch } ) => {
 				const wk = window.Wikidebates;
 				const params = { action: 'parse', page: title, prop: 'text', useskin: skin,
 					uselang: language, formatversion: 2, usearticle: 1, redirects: 1 };
@@ -101,33 +113,22 @@ async function main() {
 					data = await invoke();
 				}
 				return { reading: data.reading, elapsed: performance.now() - start };
-			}, { title, language, skin, prefetch } );
-			const transport = await Promise.all( requests.map( async ( request ) => {
-				const headers = await request.allHeaders();
-				const u = new URL( request.url() );
-				return {
-					method: request.method(),
-					publicfill: u.searchParams.get( 'publicfill' ),
-					skin: u.searchParams.get( 'useskin' ),
-					cookie: !!headers.cookie,
-					authorization: !!headers.authorization,
-					noCache: /no-cache|no-store/i.test( headers[ 'cache-control' ] || '' )
-				};
-			} ) );
+			}, { title, language, skin, prefetch } ), 'Reading consumer' );
+			console.log( 'WD_READING_BROWSER_PHASE ' + mode + ' ' + skin + ' consumer-settled' );
+			const transport = readTransport().slice( first );
+			assert.equal( requests.length, transport.length, 'Browser request count equals actual origin count' );
+			const statuses = responses.map( ( response ) => response.status() );
 			const sources = [];
-			const statuses = [];
-			for ( const response of responses ) {
-				statuses.push( response.status() );
-				if ( response.status() === 503 ) {
-					assert.equal( mode, 'blocked' );
-					assert.equal( await response.text(), 'WD disposable public producer unavailable' );
-					sources.push( 'unavailable' );
-				} else {
+			if ( mode === 'cold' ) {
+				for ( const response of responses ) {
 					assert.equal( response.status(), 200 );
-					const data = await response.json();
+					const data = await bounded( response.json(), 'successful response body' );
 					sources.push( data.wikidebatesreading.source );
 				}
 			}
+			// In the blocked case the actual origin's sanitized wire facts,
+			// response statuses and settled private consumer prove recovery.
+			// Do not await DevTools extra-info or error-body retrieval.
 			assert.ok( transport.every( ( r ) => r.method === 'GET' && !r.authorization ) );
 			assert.ok( result.reading.html.includes( 'WD graph readable summary' ) );
 			assert.ok( Number.isSafeInteger( result.reading.revid ) && result.reading.revid > 0 );
@@ -165,7 +166,7 @@ async function main() {
 			assert.equal( cold.transport[ 2 ].cookie, true );
 			assert.equal( cold.transport[ 2 ].publicfill, null );
 			assert.equal( cold.transport[ 2 ].skin, 'minerva' );
-			assert.deepEqual( cold.sources, [ 'public-render-required', 'unavailable', 'parser' ] );
+			assert.deepEqual( cold.transport.map( ( r ) => r.blocked ), [ false, true, false ] );
 			assert.ok( cold.result.html.includes( 'PRIVATE_FIXTURE_MARKER' ), 'Private fallback remains private' );
 		}
 		assert.equal( ( await who() ).id, user.id, 'Original browser session survives credential-free GET' );
