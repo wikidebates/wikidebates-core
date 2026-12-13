@@ -123,6 +123,7 @@ final class LiteralArgumentFilePublication {
 				$proof = $entry['metadata']['_graph_html'] ?? null;
 				if (!is_array($proof) || isset($entry['metadata']['_graph_cache']) ||
 					isset($proof['profile']) || $i['graphContract'] !== $this->identity['contract'] ||
+					(string)$i['sourceEpoch'] !== $this->identity['epoch'] ||
 					$entry['expires'] > $this->derived['expires']) { return null; }
 				unset($proof['fragment_sha256']);
 				if ($proof !== $this->derived) { return null; }

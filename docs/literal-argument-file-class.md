@@ -50,3 +50,43 @@ any new class approval.
 
 No production change or approval is part of this draft. English and
 indirect retention remain separate, unapproved scopes.
+
+## Candidate class publication and replay (disabled by default)
+
+The independent class review is false by default. It contains exactly an
+administrative security_epoch seed and a publication descriptor (or false
+to freeze new class publications). The V3 envelope authenticates a
+domain-separated class epoch, not the pilot seed. The descriptor identifies
+the current reviewed graph contract, renderer environment, independent
+review digest, original Argument model identity and exact public model
+SHA256. Changing or freezing a valid publication descriptor does not revoke
+already signed compatible files. Explicitly rotate the administrative
+epoch to revoke the class. No global, indirect, shared-profile or legacy
+approval is inferred. The class review and a valid exact pilot can coexist.
+
+The actual output hook runs after MediaWiki applies onLanguageLinks.
+Capture only one actual ParserOutput, its exact historical model witness,
+its saved public source revision, reviewed model bytes and empty language
+links in the ParserOutput and actual OutputPage. Check the latter again
+at the final HTML output boundary. Unknown modules/styles and additional
+sources are refused. Never turn a later database query into a witness.
+Only exact HTML variants are classified. Background Reading can inherit
+class evidence only from a strictly current authenticated original class
+HTML file, same source proof, identity and deadline; direct ApiParse is
+not yet class-certified. Unsupported publications follow the previous
+strict policy. No source text or classification on a class HIT; existing
+MAC, visibility, graph, generation, subject, variant and expiry checks
+remain required.
+
+The reviewed main-namespace reconstruction signature now binds normalized
+read authority (base/scope, indirect and class epoch); changing only
+publication approval does not reset it. Legacy all-scope signature stays
+unchanged. No queue acknowledgement, cursor reset or automatic activation.
+
+The class is a candidate, NOT a completed renderer review. Before installing
+an approval, obtain real HTTP/SQL evidence for both HTML skins, original
+language links including supplemental links, final hooks/messages/skin
+sources, direct and derived Reading behavior, epoch revocation, actual
+software changes and security events. The initial grammar is deliberately
+narrow and its population coverage is not measured. Keep the existing
+pilot and no class approval in production until these checks are complete.

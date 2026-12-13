@@ -76,12 +76,20 @@ final class GraphHtmlCache {
 			$state->blocked = $reason;
 			return;
 		}
-		if (FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
-			MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG),
-			$state->page, $state->identity)) !== null) {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$base = FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG), $state->page, $state->identity);
+		$classCandidate = !$state->seen && $state->classExact && $base === false &&
+			LiteralFileReplayReview::readBase($config) !== null;
+		if (FileReplayPolicy::epoch($base) !== null || $classCandidate) {
 			$sources = FileTransclusionWitness::capture($output);
 			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
+			if ($classCandidate) {
+				$state->classPublication = LiteralArgumentFilePublication::capture($config, $out, $output,
+					$state->page, $state->identity, $sources);
+			}
 		}
+		// First class covers one actual ParserOutput only. Do not mix witnesses.
+		if ($state->seen) { $state->classPublication = null; }
 		$state->seen = true;
 		$state->stamp = $proof;
 		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
@@ -121,9 +129,7 @@ final class GraphHtmlCache {
 		bool $retain = true): ?array {
 		if ($entry !== null || !$retain || !method_exists($store, 'readSealedCandidate')) { return $entry; }
 		$config = MediaWikiServices::getInstance()->getMainConfig();
-		return $config->get(GraphFileRetention::CONFIG) === true &&
-			FileReplayPolicy::epoch(FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG),
-				$page, $identity)) !== null
+		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
 			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
@@ -283,7 +289,9 @@ final class GraphHtmlCache {
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
 					'_expires' => $entry['expires'], '_graph_html' => $proof,
 					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
-						$entry['retention']['transclusions'] : null];
+						$entry['retention']['transclusions'] : null,
+					'_file_class_publication' => LiteralArgumentFilePublication::fromStrictHtml(
+						$config, $title, $entry, $proof, $exact)];
 			}
 		} catch (\Throwable $error) {
 			FragmentService::log($error);
@@ -451,7 +459,7 @@ final class GraphHtmlCache {
 			}
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
-				'transclusions' => null];
+				'transclusions' => null, 'classExact' => $profile === null, 'classPublication' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -509,8 +517,13 @@ final class GraphHtmlCache {
 					// entries. Seal only here, after the strict render proof.
 					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
 						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
+						$classPublication = $state->classPublication;
+						if ($classPublication !== null && !$classPublication->matchesFinalOutput($out)) {
+							$classPublication = null;
+						}
 						$args[] = static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant, $state->transclusions);
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant,
+								$state->transclusions, $classPublication);
 					}
 					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');

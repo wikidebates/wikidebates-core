@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
 use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile;
+use MediaWiki\Extension\Wikidebates\Reading\LiteralFileReplayReview;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -1515,6 +1516,10 @@ class PrepareParallelCaches extends Maintenance {
 				throw new \RuntimeException('Unusable reviewed historical scan scope');
 			}
 			$values['historicalScope'] = $historicalScope;
+			// Admission changes require new coverage evidence and a compatible
+			// frontier. Publication-only changes do not discard prior work.
+			$admission = LiteralFileReplayReview::admissionState($config);
+			if ($admission !== []) { $values['fileReplayAdmission'] = $admission; }
 		}
 		return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR));
 	}

@@ -29,9 +29,7 @@ class FragmentService {
 		array $identity, ?array $entry, bool $reviewed): ?array {
 		if ($entry !== null || !$reviewed || $store === null) { return $entry; }
 		$config = MediaWikiServices::getInstance()->getMainConfig();
-		return $config->get(GraphFileRetention::CONFIG) === true &&
-			FileReplayPolicy::epoch(FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG),
-				$page, $identity)) !== null
+		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
 			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
@@ -282,7 +280,8 @@ class FragmentService {
 			// Only the actual ParserOutput or strictly admitted original HTML
 			// may supply the historical witness. Never expose it via the API.
 			$transclusions = $result['_file_transclusions'] ?? null;
-			unset($result['_file_transclusions']);
+			$classPublication = $result['_file_class_publication'] ?? null;
+			unset($result['_file_transclusions'], $result['_file_class_publication']);
 			if (isset($result['html']) && is_string($result['html'])) {
 				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
 			}
@@ -306,7 +305,8 @@ class FragmentService {
 						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 						['_static_tooltips' => 1], $result['_expires'],
 						$reviewed ? static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant, $transclusions) : null);
+							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant,
+								$transclusions, $classPublication) : null);
 				} catch (\Throwable $e) { self::log($e); }
 			}
 			if ($preparation !== null) {

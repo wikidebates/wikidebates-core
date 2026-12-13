@@ -33,13 +33,16 @@ final class ReviewedCacheCoverage {
 				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
 			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '7858c4fb49b705f4a35072275ca3311200d8e539',
+			GraphHtmlCache::class => '582a48d1ec5cafe7208a52c999ff8d4e87d3dd5c',
 			GraphHtmlProfile::class => 'a40a3115ef95013644d29ed1a116baa7fc529e7c',
-			GraphFileRetention::class => 'c79672ba135bf8261befb659418d07b888638e8f',
-			FragmentService::class => '4d074673edd67e121ce8b35e9ac84be9e5715fd2',
+			GraphFileRetention::class => 'a719a4bbef3c41590756d91a0c2747aa0809ba38',
+			FragmentService::class => 'd819244478f06fd73c5f343984cc59d2d55d23f4',
 			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
 			FileTransclusionWitness::class => 'fc5b9af76f45beadf8eb562df3000122e365c365',
 			FileReplayPolicy::class => 'cf88c24601adc4115b04a01213cc94213bacafd6',
+			LiteralFileReplayReview::class => '2d0c96ef61cb4d42deb0bf3f503f9b4b05750cc9',
+			LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
+			LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
 			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
 			FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
 			VectorCacheEligibility::class => 'e903b427bac6d1c507d2e82afaa494f7cf7f16c8',
@@ -91,9 +94,7 @@ final class ReviewedCacheCoverage {
 			// Decode once under the same existing lock. Exact and sealed
 			// candidate checks are the real Store validators, not copies.
 			$config = MediaWikiServices::getInstance()->getMainConfig();
-			$replay = $config->get(GraphFileRetention::CONFIG) === true &&
-				FileReplayPolicy::epoch(FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG),
-					$page, $identity)) !== null;
+			$replay = GraphFileRetention::mayReplayCandidate($config, $page, $identity);
 			$retained = FileReplayPolicy::indirectEnabled()
 				? self::invoke($class, 'retainedGeneration', $store, $dir, $generation) : null;
 			$entry = self::invoke($class, 'decode', $store, $path);
@@ -200,7 +201,9 @@ final class ReviewedCacheCoverage {
 			throw new \InvalidArgumentException('Invalid bounded coverage sample');
 		}
 		self::verifyRelease();
-		if (FileReplayPolicy::configured(MediaWikiServices::getInstance()->getMainConfig()->get(FileReplayPolicy::CONFIG)) &&
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		if ((FileReplayPolicy::configured($config->get(FileReplayPolicy::CONFIG)) ||
+			LiteralFileReplayReview::readBase($config) !== null) &&
 			!method_exists(HtmlStore::class, 'validatedSealedCandidate')) {
 			throw new \RuntimeException('Cross-release coverage requires the reviewed companion HTML Store');
 		}

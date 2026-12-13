@@ -38,7 +38,7 @@ final class GraphFileRetention {
 	 * An installation without an adequate key stays strict-only.
 	 */
 	public static function publicationSeal( array $entry, string $kind, string $page,
-		string $variant, ?array $sources = null ): ?array {
+		string $variant, ?array $sources = null, ?LiteralArgumentFilePublication $classPublication = null ): ?array {
 		try {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
 			$stamp = self::entryStamp( $entry, $kind );
@@ -50,6 +50,11 @@ final class GraphFileRetention {
 			$review = FileReplayPolicy::forSubject( $config->get( FileReplayPolicy::CONFIG ),
 				$page, $entry['identity'] ?? [] );
 			$securityEpoch = FileReplayPolicy::epoch( $review );
+			// A class proof is a new publication authority only outside the
+			// existing pilot/global policy. An unsupported output stays strict.
+			if ( $review === false && $classPublication !== null ) {
+				$securityEpoch = $classPublication->epochForEntry( $config, $entry, $kind, $page, $sources );
+			}
 			if ( $review !== false && $securityEpoch === null ) { return null; }
 			if ( $securityEpoch !== null && $kind === 'html' &&
 				( !defined( \MediaWiki\Extension\MinervaFileCache\Store::class . '::REPLAY_SEAL_VERSION' ) ||
@@ -87,6 +92,26 @@ final class GraphFileRetention {
 		}
 	}
 
+	/** Candidate lookup only; no source read, SQL, or hit authorization. */
+	public static function mayReplayCandidate($config, string $page, array $identity): bool {
+		return $config->get(self::CONFIG) === true &&
+			(FileReplayPolicy::epoch(FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG),
+				$page, $identity)) !== null || LiteralFileReplayReview::readBase($config) !== null);
+	}
+
+	/** Authenticate once, then choose the independently approved original epoch. */
+	private static function authenticatedReview($config, array $entry, Title $title, array $identity,
+		string $kind, string $variant): ?array {
+		$page = $title->getPrefixedDBkey();
+		if (!FilePublicationSeal::verifies($entry, $kind, WikiMap::getCurrentWikiId(),
+			$page, $variant, $config->get('SecretKey'))) { return null; }
+		$class = LiteralFileReplayReview::forAuthenticatedEntry($config, $entry, $kind, $title->getNamespace());
+		if ($class !== null) { return ['review' => $class, 'class' => true]; }
+		$configured = $config->get(FileReplayPolicy::CONFIG);
+		return FileReplayPolicy::acceptsSubjectSeal($configured, $entry, $kind, $page, $identity)
+			? ['review' => FileReplayPolicy::forSubject($configured, $page, $identity), 'class' => false] : null;
+	}
+
 	/** The seal is in the atomic entry, never in the parser proof itself. */
 	private static function entryStamp( array $entry, string $kind ): mixed {
 		if ( $kind === 'html' ) {
@@ -116,14 +141,10 @@ final class GraphFileRetention {
 				return false;
 			}
 			$sealed = array_key_exists( 'retention', $entry );
-			$configuredReview = $config->get( FileReplayPolicy::CONFIG );
-			$review = FileReplayPolicy::forSubject( $configuredReview, $title->getPrefixedDBkey(), $identity );
-			if ( $sealed && ( !FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
-				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) ||
-				!FileReplayPolicy::acceptsSubjectSeal( $configuredReview, $entry, $kind,
-					$title->getPrefixedDBkey(), $identity ) ) ) {
-				return false;
-			}
+			$authorization = $sealed ? self::authenticatedReview($config, $entry, $title, $identity, $kind, $variant) : null;
+			if ($sealed && $authorization === null) { return false; }
+			$review = $authorization['review'] ?? false;
+			$class = $authorization['class'] ?? false;
 			$sources = null;
 			if ( $sealed && ( $entry['retention']['version'] ?? null ) === 3 ) {
 				$sources = $entry['retention']['transclusions'] ?? null;
@@ -133,7 +154,7 @@ final class GraphFileRetention {
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
 					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
-						( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
+						!$class && ( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
 				$field = $kind === 'html' ? 'contract' : 'graphContract';
@@ -181,20 +202,16 @@ final class GraphFileRetention {
 		string $kind, string $variant): bool {
 		try {
 			$config = MediaWikiServices::getInstance()->getMainConfig();
-			$configuredReview = $config->get( FileReplayPolicy::CONFIG );
-			$review = FileReplayPolicy::forSubject( $configuredReview, $title->getPrefixedDBkey(), $identity );
-			if ( $entry === null || $config->get( self::CONFIG ) !== true ||
-				FileReplayPolicy::epoch( $review ) === null ||
-				!is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
-				!is_array( $entry['identity'] ?? null ) ||
-				!FileReplayPolicy::permitsIdentityChange( $review, $entry['identity'], $identity, $kind,
-					( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
+			if ($entry === null || !self::mayReplayCandidate($config, $title->getPrefixedDBkey(), $identity) ||
+				!is_int($entry['expires'] ?? null) || $entry['expires'] <= time() ||
+				!is_array($entry['identity'] ?? null)) {
 				return false;
 			}
-			return FilePublicationSeal::verifies( $entry, $kind, WikiMap::getCurrentWikiId(),
-				$title->getPrefixedDBkey(), $variant, $config->get( 'SecretKey' ) ) &&
-				FileReplayPolicy::acceptsSubjectSeal( $configuredReview, $entry, $kind,
-					$title->getPrefixedDBkey(), $identity );
+			$authorization = self::authenticatedReview($config, $entry, $title, $identity, $kind, $variant);
+			return $authorization !== null &&
+				FileReplayPolicy::permitsIdentityChange($authorization['review'], $entry['identity'], $identity, $kind,
+					!$authorization['class'] && ($entry['retention']['version'] ?? null) === 3 &&
+					$title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled());
 		} catch ( \Throwable $error ) {
 			return false;
 		}
