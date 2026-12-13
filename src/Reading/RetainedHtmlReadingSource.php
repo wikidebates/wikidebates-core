@@ -96,6 +96,7 @@ final class RetainedHtmlReadingSource {
 			$p = $proof['retained_html'] ?? null;
 			$seal = $entry['retention'] ?? null;
 			if (!FileReplayPolicy::indirectEnabled() || $config->get(GraphFileRetention::CONFIG) !== true ||
+				$config->get(GraphHtmlCache::CONFIG) !== true ||
 				$epoch === null || ($seal['version'] ?? null) !== 3 ||
 				($seal['security_epoch'] ?? null) !== $epoch ||
 				!is_array($p) || count($p) !== 7 || ($p['version'] ?? null) !== 1 ||
