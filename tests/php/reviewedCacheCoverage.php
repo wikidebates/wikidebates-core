@@ -23,4 +23,16 @@ foreach ($cases as [$result, $argument, $expected]) {
 		throw new RuntimeException('Unexpected paired coverage classification');
 	}
 }
+$standard = ['vector' => 'admitted', 'minerva' => 'admitted', 'reading' => 'admitted'];
+foreach ([
+	[$standard, true, true, 'all-admitted'],
+	[array_replace($standard, ['minerva' => 'missing']), true, true, 'some-admitted'],
+	[array_diff_key($standard, ['reading' => true]), false, true, 'all-admitted'],
+	[$standard, true, false, 'uncertain'],
+	[$all, true, true, 'uncertain'],
+] as [$result, $argument, $profile, $expected]) {
+	if (ReviewedCacheCoverage::jointState($result, $argument, $profile) !== $expected) {
+		throw new RuntimeException('Unexpected standard-profile paired coverage classification');
+	}
+}
 echo "OK: " . count($cases) . " reviewed paired coverage classifications\n";

@@ -43,11 +43,40 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		if (in_array($event, ['subject-delete', 'subject-undelete', 'subject-move'], true)) {
 			return $this->subjectLifecycle($services, $actor, $id, $event);
 		}
+		if (in_array($event, ['message-delete', 'message-delete-blocked', 'media-setup',
+			'media-old-delete', 'media-old-delete-blocked', 'media-delete', 'media-delete-blocked'], true)) {
+			if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' || getenv('GITHUB_ACTIONS') !== 'true' ||
+				getenv('CI') !== 'true' || !$title || !$actor->getId() ||
+				$title->getNamespace() !== NS_MEDIAWIKI || $title->getDBkey() !== 'Wd-durable-source-fixture') {
+				throw new RuntimeException('Invalid disposable native source deletion');
+			}
+			return $this->sourceDeletion($services, $actor, $title, $event);
+		}
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
-		if (!$title || !$actor->getId() || ($templateEvent
+		$parentVisibilityEvent = in_array($event, ['parent-hide', 'parent-restore'], true);
+		$messageEvent = in_array($event, ['message-edit', 'message-hide', 'message-hide-blocked'], true);
+		$messageVisibility = $messageEvent && $event !== 'message-edit';
+		$messageFixture = $messageEvent && getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_MEDIAWIKI && $title->getDBkey() === 'Wd-durable-source-fixture';
+		if ($messageEvent && !$messageFixture) {
+			throw new RuntimeException('Invalid disposable interface-source event target');
+		}
+		$parentFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_MAIN && $title->getDBkey() === 'WD_native_recent_A_parent' &&
+			in_array($event, ['parent-edit', 'parent-hide', 'parent-restore'], true);
+		$projectFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
+			in_array($event, ['purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
+		if (($parentVisibilityEvent || $event === 'parent-edit') && !$parentFixture) {
+			throw new RuntimeException('Invalid disposable parent event target');
+		}
+		if (!$title || !$actor->getId() || (!$projectFixture && !$parentFixture && !$messageFixture && ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
-			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child')) {
+			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child'))) {
 			throw new RuntimeException('Not the exact disposable subject or source');
 		}
 		if ($event === 'repair') {
@@ -74,7 +103,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
 		$historical = null;
-		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent) {
+		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent || $parentVisibilityEvent || $messageVisibility) {
 			$latest = $services->getRevisionLookup()->getRevisionById($before['revision']);
 			$historical = $latest ? $latest->getParentId() : 0;
 			$old = $historical ? $services->getRevisionLookup()->getRevisionById($historical) : null;
@@ -82,17 +111,24 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				throw new RuntimeException('Unexpected historical fixture');
 			}
 			$source = $latest->getContent(SlotRecord::MAIN)->serialize();
-			if ($subjectVisibilityEvent ? !str_contains($source, 'WD graph readable summary after own save') :
-				$source !== 'WD successor public template bytes') {
+			if ($messageVisibility ? $source !== 'WD successor public interface source' :
+				($parentVisibilityEvent ? !str_contains($source, 'WD successor public parent summary') : ($subjectVisibilityEvent ?
+				($projectFixture ? $source !== 'WD revised ordinary public content' :
+					!str_contains($source, 'WD graph readable summary after own save')) :
+				$source !== 'WD successor public template bytes'))) {
 				throw new RuntimeException('Unexpected current fixture source');
 			}
 			$context = \MediaWiki\Context\RequestContext::getMain();
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide'], true) ? 1 : 0,
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide', 'message-hide', 'message-hide-blocked'], true) ? 1 : 0,
 			], 'comment' => 'Disposable retained file visibility']);
-			if (!$status->isOK() || $status->successCount !== 1) {
+			if ($event === 'message-hide-blocked') {
+				if ($status->successCount !== 0 || !$status->hasMessage('wikidebates-file-security-fence-unavailable')) {
+					throw new RuntimeException('Native RevDel did not refuse at the security fence');
+				}
+			} elseif (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}
 		} elseif ($event === 'purge') {
@@ -102,16 +138,33 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				usleep(20000);
 			}
 			if (!$page->doPurge()) { throw new RuntimeException('Native purge failed'); }
-		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit') {
+		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit' || $event === 'parent-edit' || $event === 'message-edit') {
 			$content = $page->getContent();
 			if (!$content || $content->getModel() !== CONTENT_MODEL_WIKITEXT) {
 				throw new RuntimeException('Unexpected fixture content');
 			}
-			if ($event === 'template-edit') {
+			if ($event === 'message-edit') {
+				if ($content->serialize() !== 'WD original public interface source') {
+					throw new RuntimeException('Unexpected original interface-source fixture');
+				}
+				$content = ContentHandler::makeContent('WD successor public interface source', $title);
+			} elseif ($event === 'template-edit') {
 				if ($content->serialize() !== 'WD updated public template bytes') {
 					throw new RuntimeException('Unexpected original template fixture');
 				}
 				$content = ContentHandler::makeContent('WD successor public template bytes', $title);
+			} elseif ($event === 'parent-edit') {
+				$source = $content->serialize();
+				if (substr_count($source, 'Robot edit') !== 1) {
+					throw new RuntimeException('Unexpected original graph parent fixture');
+				}
+				$content = ContentHandler::makeContent(str_replace('Robot edit',
+					'WD successor public parent summary', $source), $title);
+			} elseif ($event === 'save' && $projectFixture) {
+				if ($content->serialize() !== 'Ordinary content independent of the graph') {
+					throw new RuntimeException('Unexpected project fixture source');
+				}
+				$content = ContentHandler::makeContent('WD revised ordinary public content', $title);
 			} elseif ($event === 'save') {
 				$source = $content->serialize();
 				$needle = 'WD graph readable summary changed';
@@ -137,12 +190,135 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		Title::clearCaches();
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		if (in_array($event, ['save', 'template-edit'], true) === ($after['revision'] === $before['revision']) ||
+		if (in_array($event, ['save', 'template-edit', 'parent-edit', 'message-edit'], true) === ($after['revision'] === $before['revision']) ||
 			($event === 'purge' && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
-		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical],
-			JSON_THROW_ON_ERROR) . "\n");
+		$observed = [];
+		if ($messageVisibility) {
+			$bits = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+				->select('rev_deleted')->from('revision')->where(['rev_id' => $historical, 'rev_page' => $id])
+				->caller(__METHOD__)->fetchField();
+			$expected = $event === 'message-hide-blocked' ? 0 : \MediaWiki\Revision\RevisionRecord::DELETED_TEXT;
+			if ($bits === false || (int)$bits !== $expected) {
+				throw new RuntimeException('Unexpected native historical interface-source visibility');
+			}
+			$observed['historical_visibility'] = (int)$bits;
+			$factory->commitPrimaryChanges(__METHOD__);
+		}
+		if ($projectFixture || $parentFixture) {
+			$pending = GraphChangeJournal::pending(GraphStore::database());
+			$observed = ['graph_pending' => count($pending),
+				'global_pending' => in_array(-2, array_column($pending, 'namespace'), true)];
+			$factory->commitPrimaryChanges(__METHOD__);
+		}
+		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical] +
+			$observed, JSON_THROW_ON_ERROR) . "\n");
+		return true;
+	}
+	/** Real native deletion, restricted to the exact disposable source fixtures. */
+	private function sourceDeletion($services, $actor, Title $title, string $event): bool {
+		global $state;
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$factory = $services->getDBLoadBalancerFactory();
+		$flush = static function () use ($factory): void {
+			$factory->commitPrimaryChanges(__METHOD__);
+			DeferredUpdates::doUpdates();
+			$factory->commitPrimaryChanges(__METHOD__);
+		};
+		$blocked = str_ends_with($event, '-blocked');
+		$assertStatus = static function ($status) use ($blocked, $event): void {
+			if ($blocked ? ($status->isOK() || !$status->hasMessage('wikidebates-file-security-fence-unavailable')) :
+				!$status->isOK()) {
+				throw new RuntimeException('Unexpected native source deletion status: ' . $event);
+			}
+		};
+		if (str_starts_with($event, 'message-')) {
+			$id = $title->getArticleID();
+			$page = $services->getWikiPageFactory()->newFromTitle($title);
+			$revision = (int)$page->getLatest();
+			$source = $page->getContent()?->serialize();
+			if ($id < 1 || $revision < 1 || $source !== 'WD successor public interface source') {
+				throw new RuntimeException('Unexpected disposable message source');
+			}
+			$factory->commitPrimaryChanges(__METHOD__);
+			$status = $services->getDeletePageFactory()->newDeletePage($page, $actor)
+				->forceImmediate(true)->deleteUnsafe('Disposable interface-source deletion');
+			$assertStatus($status);
+			$flush();
+			$live = $db->newSelectQueryBuilder()->select('page_latest')->from('page')
+				->where(['page_id' => $id])->caller(__METHOD__)->fetchField();
+			$archive = $db->newSelectQueryBuilder()->select('ar_rev_id')->from('archive')
+				->where(['ar_page_id' => $id, 'ar_rev_id' => $revision])->caller(__METHOD__)->fetchField();
+			if ($blocked ? ((int)$live !== $revision || $archive !== false) :
+				($live !== false || (int)$archive !== $revision)) {
+				throw new RuntimeException('Native message deletion identity mismatch');
+			}
+			$result = ['live' => $live !== false, 'archived' => $archive !== false];
+		} else {
+			$media = Title::makeTitle(NS_FILE, 'Wd-durable-source-fixture.png');
+			$repo = $services->getRepoGroup()->getLocalRepo();
+			$name = $media->getDBkey();
+			$observe = static function () use ($db, $name): array {
+				$current = $db->newSelectQueryBuilder()->select('img_timestamp')->from('image')
+					->where(['img_name' => $name])->caller(__METHOD__)->fetchField();
+				$old = $db->newSelectQueryBuilder()->select('oi_archive_name')->from('oldimage')
+					->where(['oi_name' => $name])->caller(__METHOD__)->fetchField();
+				$archived = $db->newSelectQueryBuilder()->select('COUNT(*)')->from('filearchive')
+					->where(['fa_name' => $name])->caller(__METHOD__)->fetchField();
+				return ['current' => $current, 'old' => $old, 'archived' => (int)$archived];
+			};
+			$before = $observe();
+			if ($event === 'media-setup') {
+				if ($before !== ['current' => false, 'old' => false, 'archived' => 0] ||
+					$services->getMainConfig()->get('UploadDirectory') !== $state . '/source-uploads' ||
+					!is_dir($state . '/source-uploads')) {
+					throw new RuntimeException('Unexpected disposable upload repository');
+				}
+				$context = \MediaWiki\Context\RequestContext::getMain();
+				$context->setUser($actor);
+				$chunk = static fn(string $type, string $data): string =>
+					pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
+				foreach ([0, 255] as $i => $pixel) {
+					$bytes = "\x89PNG\r\n\x1a\n" . $chunk('IHDR', pack('NNCCCCC', 1, 1, 8, 2, 0, 0, 0)) .
+						$chunk('IDAT', gzcompress("\0" . chr($pixel) . "\0\0")) . $chunk('IEND', '');
+					$src = tempnam($state, 'source-media-');
+					if ($src === false) { throw new RuntimeException('Cannot create disposable PNG'); }
+					try {
+						if (file_put_contents($src, $bytes) !== strlen($bytes)) {
+							throw new RuntimeException('Cannot write disposable PNG');
+						}
+						$status = $repo->newFile($media)->upload($src, 'Disposable source upload', 'Disposable media source',
+							0, false, wfTimestamp(TS_MW, time() - 10 + $i), $context->getAuthority());
+						if (!$status->isOK()) { throw new RuntimeException('Native media upload failed'); }
+						$flush();
+					} finally { if (is_file($src)) { unlink($src); } }
+				}
+				$result = $observe();
+				if ($result['current'] === false || $result['old'] === false || $result['archived'] !== 0) {
+					throw new RuntimeException('Expected current and old native media versions');
+				}
+			} else {
+				$oldOnly = str_starts_with($event, 'media-old-');
+				if ($before['current'] === false || ($oldOnly ? $before['old'] === false : $before['old'] !== false)) {
+					throw new RuntimeException('Unexpected native media source state');
+				}
+				$factory->commitPrimaryChanges(__METHOD__);
+				$file = $repo->newFile($media);
+				$status = $oldOnly ? $file->deleteOldFile($before['old'], 'Disposable old media deletion', $actor) :
+					$file->deleteFile('Disposable current media deletion', $actor);
+				$assertStatus($status);
+				$flush();
+				$result = $observe();
+				$expected = $blocked ? $before : ['current' => $oldOnly ? $before['current'] : false,
+					'old' => false, 'archived' => $before['archived'] + 1];
+				if ($result !== $expected) {
+					throw new RuntimeException('Native media deletion identity mismatch: ' . $event);
+				}
+			}
+		}
+		$factory->commitPrimaryChanges(__METHOD__);
+		$this->output(json_encode(['event' => $event] + $result, JSON_THROW_ON_ERROR) . "\n");
 		return true;
 	}
 	/** Only the exact disposable subject, with fixed destination and archive identity. */

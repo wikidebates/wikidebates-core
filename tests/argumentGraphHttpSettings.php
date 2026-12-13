@@ -3,6 +3,12 @@
 /** Shared settings for the guarded, disposable HTTP and CLI fixtures. */
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
+	$sourceGeneration = $cfg['fixture_native_cache_generation'] ?? null;
+	if ($sourceGeneration !== null && (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' ||
+		getenv('GITHUB_ACTIONS') !== 'true' || getenv('CI') !== 'true' ||
+		!in_array($sourceGeneration, ['before', 'after'], true))) {
+		throw new RuntimeException('Invalid disposable native cache generation');
+	}
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
@@ -12,9 +18,18 @@ function wdGraphHttpSettings( $settings ): void {
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
 		'CacheDirectory' => $state . '/cache',
-		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
+		...(getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' && ($cfg['fixture_source_uploads'] ?? false) === true ?
+			['UploadDirectory' => $state . '/source-uploads', 'DeletedDirectory' => $state . '/source-uploads/deleted',
+				'UploadPath' => '/fixture-source-uploads', 'EnableUploads' => true] : []),
+		...(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
+			isset($cfg['fixture_short_parser_ttl']) ? ['ParserCacheExpireTime' => $cfg['fixture_short_parser_ttl']] : []),
+		'MainCacheType' => $sourceGeneration === null ? CACHE_NONE : CACHE_DB,
+		'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
+		...($sourceGeneration !== null ? ['EnableSidebarCache' => true] : []),
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
-			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),
+			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
+			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : '') .
+			($sourceGeneration === null ? '' : '-native-source-' . $sourceGeneration),
 		// Request-local non-SQL stash only for this single-primary diagnostic.
 		// It exercises native cookie emission, not cross-request replication consistency.
 		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,
@@ -43,10 +58,16 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,
 		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
+		'WikidebatesNativeGraphIndependentFileDeadline' => getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' ?
+			($cfg['fixture_independent_file_deadline'] ?? false) : false,
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
+		'WikidebatesNativeGraphStandardProfileTransition' => getenv('WD_TEST_STANDARD_PROFILE_TRANSITION') === '1' ?
+			($cfg['fixture_standard_profile_transition'] ?? false) : false,
+		'WikidebatesNativeGraphStandardVectorProfile' => getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1' &&
+			is_file($state . '/standard-vector-profile'),
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
@@ -60,11 +81,18 @@ function wdGraphHttpSettings( $settings ): void {
 		'CacheVaryCookies' => is_file( $state . '/vary-reading-cookie' ) ? [ '_ga' ] :
 			( is_file( $state . '/vary-chronology-cookie' ) ? [ 'cpPosIndex' ] : [] ),
 		'MinervaFileCacheEnabled' => true, 'MinervaFileCacheDirectory' => $state . '/html',
+		'MinervaFileCacheSharedMobileProfile' => getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1' &&
+			is_file($state . '/standard-mobile-profile'),
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
 			// Actual output-stage dependencies in the disposable class fixture.
-			'LanguageLinks' => [ static function ($title, &$links, &$flags) {
+			'LanguageLinks' => [ static function ($title, &$links, &$flags) use ($state) {
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-language-target') &&
+					$title->getPrefixedDBkey() === file_get_contents($state . '/durable-language-target')) {
+					$links[] = 'en:WD supplemental durable fixture';
+				}
 				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
 					$title->getPrefixedDBkey() === 'WD_literal_class_language') {
 					$links[] = 'en:WD supplemental fixture';
@@ -122,7 +150,8 @@ function wdGraphHttpSettings( $settings ): void {
 					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
 					try {
 						$source = null;
-						if ( $reading === 'prepare' && is_file( $state . '/profile-review.json' ) ) {
+						if ($reading === 'prepare' && (is_file($state . '/profile-review.json') ||
+							(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' && isset($cfg['fixture_independent_file_deadline'])))) {
 							$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
 							if ( $identity !== null ) {
 								$entry = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::readingSource(
@@ -164,11 +193,17 @@ function wdGraphHttpSettings( $settings ): void {
 					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
 					'cacheable' => $po->isCacheable(), 'proof' => $proof,
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
-					...(getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ? [
+					...((getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ||
+						getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') ? [
 						'title' => $out->getTitle()?->getPrefixedDBkey(),
 						'modules' => $po->getModules(), 'styles' => $po->getModuleStyles(),
 						'sources' => \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($po),
 						'language_links' => $out->getLanguageLinks(),
+						'media_count' => count($po->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::MEDIA)),
+						'template_sources' => array_map(static fn($item) => [
+							'pageid' => $item['pageid'] ?? null, 'revision' => $item['revid'] ?? null,
+							'namespace' => $item['link']->getNamespace(), 'title' => $item['link']->getDBkey(),
+						], $po->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE)),
 					] : []),
 				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
 			} ],
@@ -176,6 +211,18 @@ function wdGraphHttpSettings( $settings ): void {
 				return is_file( $state . '/veto-eligibility' ) ? false : null;
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-message-target') &&
+					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-message-target')) {
+					$out->addHTML('<div class="wd-durable-interface-source">' .
+						htmlspecialchars(wfMessage('wd-durable-source-fixture')->inContentLanguage()->plain(),
+							ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>');
+				}
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-late-language-target') &&
+					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-late-language-target')) {
+					$out->addLanguageLinks(['en:WD late durable fixture']);
+				}
 				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
 					$out->getTitle()?->getPrefixedDBkey() === 'WD_literal_class_late') {
 					$out->addLanguageLinks(['en:WD late fixture']);
@@ -203,6 +250,10 @@ function wdGraphHttpSettings( $settings ): void {
 							throw new RuntimeException('Disposable parallel render barrier timed out');
 						}
 					}
+				}
+				if (getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1' &&
+					is_file($state . '/late-vector-profile-device')) {
+					$_SERVER['AMF_DEVICE_TEST'] = 'fixture';
 				}
 				// Simulate a late, unsupported request dimension appearing after
 				// profile admission. This flag exists only in the fixture.
@@ -237,6 +288,8 @@ function wdGraphHttpSettings( $settings ): void {
 			'WikidebatesNativeGraphCacheReuse' => false,
 			'WikidebatesNativeGraphHtmlCacheReuse' => false,
 			'WikidebatesNativeGraphHtmlProfileReview' => false,
+			'WikidebatesNativeGraphStandardVectorProfile' => false,
+			'WikidebatesNativeGraphStandardProfileTransition' => false,
 		]);
 	}
 	wfLoadSkin( 'Vector' );

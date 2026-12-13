@@ -10,6 +10,7 @@ final class WDGraphHttpLab {
 	private $process;
 	private array $measurements = [];
 	private array $readingMeasurements = [];
+	private ?string $fixtureSecurityEpoch = null;
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
 		string $language, array $review, string $deniedTitle ) {
@@ -52,6 +53,15 @@ final class WDGraphHttpLab {
 			'origin' => $this->origin,
 		], JSON_THROW_ON_ERROR ) );
 		$this->startServer();
+	}
+
+	/** The disposable database has no prefix; use the actual native wiki ID. */
+	private function fixtureSecurityEpoch(string $next): void {
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		check(\MediaWiki\Extension\Wikidebates\Reading\FileSecurityFence::rotate(
+			$this->state . '/html', $wiki, $this->fixtureSecurityEpoch, $next),
+			'Independent private fixture security rotation');
+		$this->fixtureSecurityEpoch = $next;
 	}
 
 	/** Reopen the same origin and caches, as with a real PHP worker reload. */
@@ -769,6 +779,705 @@ final class WDGraphHttpLab {
 	}
 
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
+	/** New extension-owned profile, actual reviewed HTML/Reading and CLI paths. */
+	public function probeStandardMobileProfile(string $argument, string $legacy, string $ordinary): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1', 'Explicit disposable standard mobile fixture');
+		// The controller does not load MinervaFileCache; the actual HTTP/CLI workers do.
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$firefox = 'Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0';
+		$regional = $this->language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+		$flag = $this->state . '/standard-mobile-profile';
+		$files = function (string $title): array {
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$result = [];
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $path) {
+				clearstatcache(true, $path);
+				$result[$path] = [hash_file('sha256', $path), fileinode($path), filemtime($path), filesize($path)];
+			}
+			ksort($result);
+			return $result;
+		};
+		// Old keys are untouched, and toggling the new mode is not a purge.
+		$oldAndroid = $this->request($legacy, 'minerva', [], [], $android);
+		$oldIphone = $this->request($legacy, 'minerva', [], [], $iphone);
+		same('MISS', $oldAndroid['cache'], 'Disabled: exact Android publication');
+		same('MISS', $oldIphone['cache'], 'Disabled: exact iPhone publication');
+		$original = $files($legacy);
+		same(2, count($original), 'Old exact payloads distinct');
+		check(touch($flag), 'Enable only the disposable shared profile');
+		try {
+			foreach ([$argument, $ordinary] as $title) {
+				$before = $this->renderCount();
+				$cold = $this->request($title, 'minerva', [], [], $android);
+				same('MISS', $cold['cache'], 'New standard profile publishes one file');
+				$this->transport($cold);
+				$snapshot = $files($title);
+				same(1, count($snapshot), 'Exactly one mobile payload');
+				foreach ([[$iphone, $this->language], [$firefox, $regional], [$android, $regional]] as [$ua, $accept]) {
+					$r = $this->request($title, 'minerva', [], [], $ua, $accept);
+					same('HIT', $r['cache'], 'Different phone/browser/language preference uses same profile');
+					same($cold['body'], $r['body'], 'Shared origin body unchanged');
+					$this->transport($r);
+				}
+				$id = \MediaWiki\Title\Title::newFromText($title)->getArticleID();
+				foreach (['android', 'iphone'] as $device) {
+					$r = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id,
+						'--device=' . $device, '--skip-valid']);
+					check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $r), 'Actual standard CLI hit: ' . $r);
+				}
+				same($before + 1, $this->renderCount(), 'Exactly one skin render');
+				same($snapshot, $files($title), 'No writes on cross-browser and CLI hits');
+				foreach ([['Cookie: wd_test_preference=private'], ['X-Device-Type: tablet'],
+					['Cache-Control: no-cache']] as $headers) {
+					$r = $this->request($title, 'minerva', $headers, [], $iphone);
+					check(!in_array($r['cache'], ['HIT', 'MISS'], true), 'Nonstandard or private request bypasses');
+					same($snapshot, $files($title), 'Bypass does not write shared or duplicate payload');
+				}
+			}
+			$this->clearReading($argument);
+			$this->assertReading($argument, 'created', 'minerva-file');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$this->warmSkin($argument, 'vector', [], []);
+			$this->warmSkin($ordinary, 'vector', [], []);
+			$stable = $this->parentRetentionSnapshot($argument, false, 2);
+			same($stable['android'], $stable['iphone'], 'Same reviewed HTML for both phones');
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check($coverage['complete'] === true, 'Complete passive coverage');
+			foreach (['arguments', 'other'] as $group) {
+				$g = $coverage['groups'][$group];
+				check(isset($g['variants']['minerva']) &&
+					!isset($g['variants']['minerva_android'], $g['variants']['minerva_iphone']),
+					'Coverage counts one mobile profile');
+				check(($g['joint']['all-admitted'] ?? 0) >= 1, 'Real complete page observed: ' . $group);
+				same($g['checked'], array_sum($g['variants']['minerva']), 'One mobile observation per page');
+			}
+			same($stable, $this->parentRetentionSnapshot($argument, false, 2), 'Coverage preserves original files');
+			same($original, $files($legacy), 'Old keys not overwritten or purged');
+		} finally {
+			unlink($flag);
+		}
+		// Revoking the standard profile must not authorize its derived Reading
+		// bytes. The exact Vector source already exists independently.
+		$this->assertReading($argument, 'created', 'vector-file');
+		same($oldAndroid['body'], $this->request($legacy, 'minerva', [], [], $android)['body'], 'Rollback Android original');
+		same($oldIphone['body'], $this->request($legacy, 'minerva', [], [], $iphone)['body'], 'Rollback iPhone original');
+		same($original, $files($legacy), 'Original exact files survive toggle');
+		echo "WD_STANDARD_MOBILE_GRAPH_HTTP=PASS\n";
+	}
+
+	/** All public page namespaces use the same explicitly approved durable policy. */
+	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor,
+		callable $quarantine, string $legacy): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1', 'Explicit disposable durable scope fixture');
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-public-scope'),
+			'legacy_sources' => []];
+		$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		$this->fixtureSecurityEpoch($cfg['fixture_file_replay']['security_epoch']);
+		$flag = $this->state . '/standard-mobile-profile';
+		$vectorFlag = $this->state . '/standard-vector-profile';
+		$standardVector = getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1';
+		$transition = $standardVector && getenv('WD_TEST_STANDARD_PROFILE_TRANSITION') === '1';
+		$independentDeadline = getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1';
+		$legacyFiles = static function (string $title, string $state): array {
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$result = [];
+			foreach (glob($state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $file) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'] ?? null, 'Original exact V3 file');
+				$result[$file] = [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']];
+			}
+			ksort($result);
+			return $result;
+		};
+		$write = static function (array $config) use ($path): void {
+			check(file_put_contents($path, json_encode($config, JSON_THROW_ON_ERROR)) !== false,
+				'Disposable reviewed global policy');
+		};
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+		$snapshot = function (string $title) use ($iphone): array {
+			$body = $this->targetedHtmlSnapshot($title);
+			$r = $this->request($title, 'minerva', [], [], $iphone);
+			same('HIT', $r['cache'], 'Same durable mobile profile on iPhone');
+			same($body['minerva'], hash('sha256', $r['body']), 'Original mobile bytes');
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$files = [];
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $f) {
+				clearstatcache(true, $f);
+				$entry = json_decode(gzdecode(file_get_contents($f)), true, 512, JSON_THROW_ON_ERROR);
+				if (($entry['retention']['version'] ?? null) !== 3) {
+					$stamp = $entry['reviewed_proof']['stamp'] ?? [];
+					echo 'WD_DURABLE_PUBLIC_SCOPE_UNSEALED=' . json_encode([
+						'skin' => $entry['identity']['skin'],
+						'proof_version' => $stamp['version'] ?? null,
+						'proof_reason' => $stamp['reason'] ?? null,
+						'graph_dependent' => isset($stamp['epoch']),
+						'recent_sample' => isset($stamp['recent_sample']),
+						'node_count' => count($stamp['nodes'] ?? []),
+					], JSON_THROW_ON_ERROR) . "\n";
+				}
+				same(3, $entry['retention']['version'] ?? null,
+					'Actual original V3 publication, no lexical class: ' . $title . ' / ' . $entry['identity']['skin']);
+				$files[$f] = [hash_file('sha256', $f), fileinode($f), filemtime($f), $entry['expires']];
+			}
+			same(2, count($files), 'Exactly one Vector and one Minerva payload');
+			ksort($files);
+			return ['body' => $body, 'files' => $files];
+		};
+		$event = function (string $name) use ($project, $actor): array {
+			$id = \MediaWiki\Title\Title::newFromText($project)->getArticleID();
+			$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+				'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			same($name, $r['event'], 'Actual native project event');
+			return $r;
+		};
+		$write($cfg);
+		check(touch($flag), 'Use the actual shared mobile profile in disposable lab');
+		try {
+			if ($standardVector) {
+				$this->warmSkin($legacy, 'vector', [], []);
+				$legacyBody = $this->request($legacy, 'vector')['body'];
+				if ($transition) {
+					check(unlink($flag), 'Disable shared mobile profile before exact publication');
+					$androidOriginal = $this->request($legacy, 'minerva');
+					$iphoneOriginal = $this->request($legacy, 'minerva', [], [], $iphone);
+					same('MISS', $androidOriginal['cache'], 'Original exact Android publication');
+					same('MISS', $iphoneOriginal['cache'], 'Original exact iPhone publication');
+					check(touch($flag), 'Restore shared mobile profile');
+				}
+				$legacyOriginal = $legacyFiles($legacy, $this->state);
+				same($transition ? 3 : 1, count($legacyOriginal), 'Old exact originals are distinct');
+				check(touch($vectorFlag), 'Enable only the disposable standard Vector profile');
+				if ($transition) {
+					$sources = [];
+					foreach (array_keys($legacyOriginal) as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						$source = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::legacySource($entry['identity'], 'html');
+						check(is_string($source), 'Exact original runtime source digest');
+						$sources[$entry['identity']['skin']][] = $source;
+					}
+					foreach ($sources as &$values) { $values = array_values(array_unique($values)); }
+					unset($values);
+					$approved = ['security_epoch' => $cfg['fixture_file_replay']['security_epoch'], 'sources' => $sources];
+					$reject = function () use ($legacy, $legacyOriginal, $legacyFiles): void {
+						foreach (['vector', 'minerva'] as $skin) {
+							$probe = $this->state . '/local-probe.json';
+							if (is_file($probe)) { unlink($probe); }
+							$this->request($legacy, $skin, ['Cache-Control: no-cache', 'X-WD-Test-Local-Probe: ' . $skin]);
+							check(is_file($probe), 'Actual predecessor eligibility probe');
+							same(false, json_decode(file_get_contents($probe), true), 'Unapproved predecessor does not acknowledge prewarm');
+						}
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Refusal neither writes nor removes originals');
+					};
+					$reject();
+					$wrong = $cfg;
+					$wrong['fixture_standard_profile_transition'] = $approved;
+					$wrong['fixture_standard_profile_transition']['security_epoch'] = str_repeat('0', 64);
+					$write($wrong);
+					$reject();
+					$wrong = $cfg;
+					$wrong['fixture_standard_profile_transition'] = $approved;
+					foreach ($wrong['fixture_standard_profile_transition']['sources'] as &$values) { $values = [str_repeat('0', 64)]; }
+					unset($values);
+					$write($wrong);
+					$reject();
+					$cfg['fixture_standard_profile_transition'] = $approved;
+					$write($cfg);
+					$before = $this->renderCount();
+					$assertTransition = function () use ($legacy, $legacyBody, $androidOriginal, $iphone, $legacyOriginal, $legacyFiles): void {
+						foreach ([['vector', null, $legacyBody], ['vector',
+							'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0', $legacyBody],
+							['minerva', null, $androidOriginal['body']], ['minerva', $iphone, $androidOriginal['body']]] as [$skin, $ua, $body]) {
+							$r = $this->request($legacy, $skin, [], [], $ua);
+							same('HIT', $r['cache'], 'Shared profile reuses exact original in place');
+							same($body, $r['body'], 'Original canonical bytes served, no rewriting');
+							$this->transport($r);
+						}
+						$id = \MediaWiki\Title\Title::newFromText($legacy)->getArticleID();
+						$cli = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+						check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $cli), 'Vector predecessor prewarm local hit: ' . $cli);
+						$cli = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id, '--device=android', '--skip-valid']);
+						check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $cli), 'Mobile predecessor prewarm local hit: ' . $cli);
+						$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+						check($coverage['complete'] === true && $coverage['groups']['other']['joint']['all-admitted'] > 0,
+							'Passive coverage counts the canonical predecessors as admitted');
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'All three original bytes, inodes, timestamps and deadlines preserved');
+					};
+					$assertTransition();
+					$rotatedTransition = $cfg;
+					$rotatedTransition['fixture_replay_cache_epoch'] = '20230101000000';
+					$write($rotatedTransition);
+					$assertTransition();
+					same($before, $this->renderCount(), 'Original transition survives epoch rotation without rendering');
+					$write($cfg);
+					echo "WD_STANDARD_PROFILE_TRANSITION=PASS\n";
+				}
+			}
+			if ($independentDeadline) {
+				$cfg['fixture_independent_file_deadline'] = $cfg['fixture_file_replay']['security_epoch'];
+				$cfg['fixture_short_parser_ttl'] = 35;
+				$write($cfg);
+			}
+			$original = [];
+			foreach ([$argument, $project] as $title) {
+				$this->warm($title, []);
+				$original[$title] = $snapshot($title);
+			}
+			if ($standardVector) {
+				$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+				$safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+				$regional = $this->language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+				$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+				$before = $this->renderCount();
+				foreach ([$argument, $project] as $title) {
+					foreach ([[$firefox, []], [$safari, []], [$desktop, ['Sec-CH-UA: "Chromium";v="130"',
+						'Sec-CH-UA-Mobile: ?0', 'Sec-CH-UA-Platform: "Linux"']]] as [$ua, $headers]) {
+						$response = $this->request($title, 'vector', $headers, [], $ua, $regional);
+						same('HIT', $response['cache'], 'Standard Vector cross-browser hit');
+						same($original[$title]['body']['vector'], hash('sha256', $response['body']),
+							'One original standard desktop body');
+						$this->transport($response);
+					}
+				}
+				$id = \MediaWiki\Title\Title::newFromText($argument)->getArticleID();
+				$cli = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+				check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $cli), 'Canonical Vector CLI local hit: ' . $cli);
+				same($before, $this->renderCount(), 'Cross-browser and actual CLI hits require no render');
+				foreach ([$argument, $project] as $title) {
+					foreach ([['Cookie: wd_test_preference=private'], ['X-Device-Type: tablet'],
+						['Sec-CH-UA-Mobile: ?1'], ['Cache-Control: no-cache']] as $headers) {
+						$r = $this->request($title, 'vector', $headers, [], $firefox, $regional);
+						check(!in_array($r['cache'], ['HIT', 'MISS'], true), 'Nonstandard desktop request bypasses');
+					}
+					same($original[$title], $snapshot($title), 'No duplicate or modified payload after bypass');
+				}
+				// Independently render the same effective context rather than
+				// proving equivalence only by replaying the chosen file.
+				$normalize = static fn(string $html): string => preg_replace([
+					'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/',
+					'/"wgBackendResponseTime"\s*:\s*[0-9]+(?=[,}])/',
+				], ['"wgRequestId":"FIXTURE_REQUEST_ID"', '"wgBackendResponseTime":0'], $html);
+				$canonical = $this->request($argument, 'vector')['body'];
+				foreach ([$firefox, $safari] as $ua) {
+					$fresh = $this->request($argument, 'vector', ['Cache-Control: no-cache'], [], $ua, $regional);
+					same($normalize($canonical), $normalize($fresh['body']), 'Independent desktop render equivalence');
+				}
+				check(unlink($vectorFlag), 'Disable standard profile for exact rollback');
+				$rollback = $this->request($legacy, 'vector');
+				same('HIT', $rollback['cache'], 'Rollback admits old exact Vector original');
+				same($legacyBody, $rollback['body'], 'Original exact body retained');
+				if ($transition) {
+					check(unlink($flag), 'Return to original exact mobile profile');
+					$rollbackMobile = $this->request($legacy, 'minerva', [], [], $iphone);
+					same('HIT', $rollbackMobile['cache'], 'Rollback admits the original distinct iPhone file');
+					same($iphoneOriginal['body'], $rollbackMobile['body'], 'Original iPhone bytes retained');
+					check(touch($flag), 'Restore standard mobile profile');
+				}
+				same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Exact original not rewritten');
+				check(touch($vectorFlag), 'Restore standard Vector profile');
+				same($original[$argument], $snapshot($argument), 'Shared original survives profile toggle');
+				echo "WD_STANDARD_VECTOR_GRAPH_HTTP=PASS\n";
+			}
+			$this->assertReading($argument, 'created', 'vector-file');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$reading = $this->targetedFragmentFiles($argument);
+			if ($standardVector) {
+				$count = 0;
+				foreach (array_keys($reading) as $file) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same('vector', $entry['metadata']['_graph_html']['profile']['skin'] ?? null,
+						'Reading binds original standard Vector profile');
+					same(3, $entry['retention']['version'] ?? null, 'Derived Reading is original V3');
+					$count++;
+				}
+				same(1, $count, 'One derived Reading payload');
+				$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+				check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+					'Passive coverage observes both standard profiles and Reading');
+				same($original[$argument], $snapshot($argument), 'Coverage preserves original standard files');
+				echo "WD_STANDARD_VECTOR_READING_COVERAGE=PASS\n";
+			}
+			if ($independentDeadline) {
+				$sourceDeadlines = [];
+				foreach (array_keys($original[$argument]['files']) as $file) {
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(PHP_INT_MAX, $entry['expires'], 'HTML file TTL zero is independent of ParserOutput');
+					check(is_int($entry['publication_source_expires'] ?? null), 'Original HTML source expiry recorded');
+					$sourceDeadlines[] = $entry['publication_source_expires'];
+				}
+				foreach (array_keys($reading) as $file) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(PHP_INT_MAX, $entry['expires'], 'Reading file TTL zero independent of original parser expiry');
+					same($entry['metadata']['_graph_html']['expires'], $entry['publication_source_expires'],
+						'Original derived source expiry remains authenticated');
+					$sourceDeadlines[] = $entry['publication_source_expires'];
+				}
+				// Real time expiry in the guarded disposable CI wiki. Never
+				// alter original timestamps, entry bytes, MAC or parser clock.
+				$last = max($sourceDeadlines);
+				check($last <= time() + 40, 'Bounded source expiry in disposable test');
+				while (time() <= $last) { usleep(100000); }
+				$before = $this->renderCount();
+				same($original[$argument], $snapshot($argument), 'HTML replays after actual source expiration');
+				$this->assertReading($argument, 'already-valid', 'fragment-cache');
+				$probe = json_decode(file_get_contents($this->state . '/reading-probe.json'), true, 32, JSON_THROW_ON_ERROR);
+				same(null, $probe['profile_source_sha256'], 'Expired source cannot derive a new Reading file');
+				same($reading, $this->targetedFragmentFiles($argument), 'Original Reading survives actual source expiration');
+				same($before, $this->renderCount(), 'No new render after source expiration');
+				echo "WD_INDEPENDENT_FILE_DEADLINE_HTTP=PASS\n";
+				// Restore normal ParserCache policy for the remaining scenarios.
+				unset($cfg['fixture_short_parser_ttl']);
+				$write($cfg);
+			}
+			$rotated = $cfg;
+			$rotated['fixture_replay_cache_epoch'] = '20230101000000';
+			$write($rotated);
+			foreach ($original as $title => $facts) {
+				same($facts, $snapshot($title), 'Runtime epoch is not editorial revision: ' . $title);
+			}
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Reading original survives runtime rotation');
+			$purge = $event('purge');
+			same($purge['before']['revision'], $purge['after']['revision'], 'Project purge has no own edit');
+			check($purge['before']['touched'] < $purge['after']['touched'], 'Real indirect touch');
+			same($original[$project], $snapshot($project), 'Project original survives native purge');
+			$null = $event('null-save');
+			same($null['before']['revision'], $null['after']['revision'], 'Project null-save has no new revision');
+			same($original[$project], $snapshot($project), 'Project original survives null-save');
+			$save = $event('save');
+			check($save['before']['revision'] !== $save['after']['revision'], 'Actual own revision changes');
+			foreach (array_keys($original[$project]['files']) as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Actual project save hard-invalidates old payload');
+			}
+			check($save['graph_pending'] > 0 && !$save['global_pending'],
+				'An actual ordinary edit leaves a dirty, non-quarantined graph');
+			same($original[$argument], $snapshot($argument), 'Unrelated argument originals usable during editorial repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Historical Reading survives unrelated editorial repair');
+			// With ordinary pending work, verify the historical graph parent
+			// remains public, then revoke permissions and the actual original
+			// revision independently. Never repair between the edit and refusal.
+			$parent = \MediaWiki\Title\Title::newFromText('WD native recent A parent');
+			$parentId = $parent->getArticleID();
+			$parentEvent = function (string $name) use ($parentId, $actor): array {
+				$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $parentId,
+					'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+				same($name, $r['event'], 'Actual native graph parent event');
+				check($r['graph_pending'] > 0 && !$r['global_pending'], 'Ordinary pending, not quarantine');
+				return $r;
+			};
+			$refuse = function (string $label) use ($argument, $original, $reading, $iphone): void {
+				foreach ([
+					['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+					['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+					['minerva', $iphone],
+				] as [$skin, $ua]) {
+					$probe = $this->state . '/local-probe.json';
+					if (is_file($probe)) { unlink($probe); }
+					$r = $this->request($argument, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
+					same('BYPASS; reason=retained-file', $r['cache'], 'Historical graph file refused: ' . $label);
+					check(is_file($probe), 'Actual local prewarm refusal probe');
+					same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+						'Local prewarm refusal: ' . $label);
+				}
+				$this->readApi($argument, 'vector', 'parser', $label);
+				foreach ($original[$argument]['files'] as $file => $facts) {
+					clearstatcache(true, $file);
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+						'Refusal preserves original HTML: ' . $label);
+				}
+				same($reading, $this->targetedFragmentFiles($argument), 'Refusal preserves original Reading: ' . $label);
+			};
+			$edited = $parentEvent('parent-edit');
+			check($edited['before']['revision'] !== $edited['after']['revision'], 'Actual parent edit');
+			foreach (array_keys($original[$argument]['files']) as $file) {
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				$nodes = array_column($entry['reviewed_proof']['stamp']['nodes'], null, 'id');
+				same($edited['before']['revision'], $nodes[$parentId]['revision'] ?? null,
+					'Exact original incorporated parent revision');
+			}
+			same($original[$argument], $snapshot($argument), 'Parent edit retains original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$this->parentRetentionDeniedTitle($parent->getPrefixedText());
+			try {
+				$refuse('durable-source-permission');
+			} finally {
+				$this->parentRetentionDeniedTitle(null);
+			}
+			same($original[$argument], $snapshot($argument), 'Restored permission readmits original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$masked = $parentEvent('parent-hide');
+			try {
+				same($edited['before']['revision'], $masked['historical'], 'Real RevDel masks exactly the original parent');
+				$refuse('durable-source-revision-hidden');
+			} finally {
+				$parentEvent('parent-restore');
+			}
+			same($original[$argument], $snapshot($argument), 'Restored revision readmits original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Restoration preserves Reading bytes');
+			echo "WD_DURABLE_PUBLIC_SCOPE_SOURCE_REVOCATION=PASS\n";
+			$this->warm($project, ['WD revised ordinary public content']);
+			$new = $snapshot($project);
+			$hidden = $event('subject-hide');
+			same($hidden['before']['revision'], $hidden['after']['revision'], 'Historical project RevDel leaves own latest revision');
+			try {
+				foreach (array_keys($new['files']) as $file) {
+					clearstatcache(true, $file);
+					check(!is_file($file), 'Project RevDel hard-invalidates old payload');
+				}
+			} finally {
+				$event('subject-restore');
+			}
+			// New publications still need a clean graph. Repair through the
+			// independent native worker, never fabricate a checkpoint.
+			$id = \MediaWiki\Title\Title::newFromText($argument)->getArticleID();
+			$repair = json_decode($this->profileMaintenance(['native-file-event',
+				'--page-id=' . $id, '--event=repair', '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			check(in_array($repair['status'], ['empty', 'reconciled-candidates'], true),
+				'Independent native repair before new debate publication');
+			same($original[$argument], $snapshot($argument), 'Unrelated originals preserved after security event and repair');
+			echo "WD_DURABLE_PUBLIC_SCOPE_PROJECT=PASS\n";
+			if ($standardVector) {
+				$late = $this->state . '/late-vector-profile-device';
+				check(touch($late), 'Arm disposable late device override');
+				try {
+					$r = $this->request($debate, 'vector');
+					same('BYPASS; reason=profile-changed', $r['cache'], 'Late device override refuses publication');
+				} finally { unlink($late); }
+			}
+			$messageTitle = \MediaWiki\Title\Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture');
+			$messageId = $messageTitle->getArticleID();
+			check($messageId > 0, 'Actual native interface message fixture');
+			$messageEvent = function (string $name) use ($messageId, $actor): array {
+				$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $messageId,
+					'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+				same($name, $r['event'], 'Actual native interface-source event');
+				return $r;
+			};
+			$messageMarker = $this->state . '/durable-message-target';
+			check(file_put_contents($messageMarker, \MediaWiki\Title\Title::newFromText($debate)->getPrefixedDBkey()) !== false,
+				'Read actual interface message in an output-stage hook');
+			$this->warm($debate, ['WD original public interface source']);
+			$debateOriginal = $snapshot($debate);
+			foreach (['vector', 'minerva'] as $skin) {
+				check(str_contains($this->request($debate, $skin)['body'], 'WD original public interface source'),
+					'Historical message bytes actually incorporated in ' . $skin);
+			}
+			$write($cfg);
+			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
+			echo "WD_DURABLE_PUBLIC_SCOPE_DEBATE=PASS\n";
+
+			// The cold Project fixture has been hard-invalidated. Exercise
+			// the actual LanguageLinks hook and the late skin output hook
+			// separately. Keep ordinary strict caching; deny V3 and long TTL.
+			$projectKey = \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey();
+			$digest = hash('sha256', $projectKey);
+			$projectGlob = $this->state . '/html/*/' . substr($digest, 0, 2) . '/' . $digest . '/*.reviewed.cache';
+			same([], glob($projectGlob), 'No old Project payload before untracked source tests');
+			foreach (['durable-language-target', 'durable-late-language-target'] as $name) {
+				$marker = $this->state . '/' . $name;
+				check(file_put_contents($marker, $projectKey) !== false, 'Arm only the disposable foreign-link source');
+				try {
+					foreach (['vector', 'minerva'] as $skin) {
+						$response = $this->request($project, $skin);
+						same('MISS', $response['cache'], 'Ordinary strict HTML still publishes: ' . $name);
+					}
+					$files = glob($projectGlob);
+					same(2, count($files), 'Both actual skins emitted strict files');
+					foreach ($files as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						check(!isset($entry['retention']) && !isset($entry['publication_source_expires']) &&
+							$entry['expires'] < PHP_INT_MAX, 'Untracked output source cannot acquire V3 or independent expiry');
+					}
+				} finally {
+					unlink($marker);
+					// Only the synthetic Project payloads are cleared to
+					// exercise the next independent cold source producer.
+					foreach (glob($projectGlob) as $file) {
+						check(is_file($file) && !is_link($file) && unlink($file), 'Remove disposable strict fixture');
+					}
+				}
+			}
+			echo "WD_DURABLE_OUTPUT_BOUNDARY=PASS\n";
+			// A temporary contested live marker must refuse both HTML and
+			// Reading with a clean graph, without changing the original files.
+			$fencePath = $this->state . '/html/.wd-file-security-' .
+				hash('sha256', \MediaWiki\WikiMap\WikiMap::getCurrentWikiId()) . '.lock';
+			$originalMarker = file_get_contents($fencePath);
+			$editedMessage = $messageEvent('message-edit');
+			check($editedMessage['before']['revision'] !== $editedMessage['after']['revision'], 'Actual ordinary message edit');
+			same($originalMarker, file_get_contents($fencePath), 'Ordinary interface-source edit keeps global approval');
+			same($debateOriginal, $snapshot($debate), 'Ordinary interface-source edit keeps the original durable files');
+			$exclusive = fopen($fencePath, 'r+b');
+			check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator fence held');
+			try {
+				$refuse('durable-live-security-fence');
+				$blockedMessage = $messageEvent('message-hide-blocked');
+				same($editedMessage['before']['revision'], $blockedMessage['historical'], 'Refused RevDel targets exact incorporated revision');
+				same(0, $blockedMessage['historical_visibility'], 'Contested guard leaves historical message public');
+			} finally { fclose($exclusive); }
+			same($originalMarker, file_get_contents($fencePath), 'Refused native operation cannot rotate marker');
+			same($original[$argument], $snapshot($argument), 'Temporary security lock preserves originals');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			// Use the real journal quarantine, not a dirty editorial entry.
+			// This is the last operation in the disposable database: no
+			// artificial acknowledgement or checkpoint clears the quarantine.
+			$quarantine();
+			$refuse('durable-quarantine');
+			same($debateOriginal, $snapshot($debate), 'Independent debate remains admissible in graph quarantine');
+			echo "WD_DURABLE_PUBLIC_SCOPE_QUARANTINE=PASS\n";
+
+			// Cold independent Project render, already past initial file
+			// eligibility, paused in the actual HTTP worker. Rotate from the
+			// parent CLI while the worker still has its original config.
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$glob = $this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache';
+			same([], glob($glob), 'Project has no prior payload after security invalidation');
+			$target = $this->state . '/parallel-render-target';
+			$entered = $this->state . '/parallel-render-entered';
+			$release = $this->state . '/parallel-render-release';
+			$log = $this->state . '/security-inflight.log';
+			file_put_contents($target, \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$url = $this->origin . '/index.php?title=' . wfUrlencode(
+				\MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$script = '$body = file_get_contents($argv[1], false, stream_context_create(["http" => [' .
+				'"timeout" => 25, "ignore_errors" => true, "follow_location" => 0, "header" => [' .
+				'"User-Agent: " . $argv[2], "Accept-Language: " . $argv[3], "Accept-Encoding: identity"]]]));' .
+				'if ($body === false) { exit(2); } echo json_encode($http_response_header, JSON_THROW_ON_ERROR);';
+			$child = proc_open([PHP_BINARY, '-r', $script, $url, VectorCacheEligibility::REVIEWED_DESKTOP_UA, $this->language],
+				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $pipes);
+			check(is_resource($child), 'Actual in-flight independent renderer');
+			try {
+				$until = hrtime(true) + 10000000000;
+				do {
+					clearstatcache(true, $entered);
+					if (is_file($entered) || !proc_get_status($child)['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $until);
+				check(is_file($entered), 'Actual renderer reached the late publication barrier');
+				$maskedMessage = $messageEvent('message-hide');
+				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel masks the exact historical interface source');
+				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
+					'Actual native visibility reduction committed');
+				same("revoked\n", file_get_contents($fencePath), 'Native pre-mutation guard withdrew global approval');
+				$this->fixtureSecurityEpoch = 'revoked';
+				touch($release);
+				$until = hrtime(true) + 12000000000;
+				do {
+					$status = proc_get_status($child);
+					if (!$status['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $until);
+				check(!$status['running'] && $status['exitcode'] === 0, 'In-flight response completed');
+				check(str_contains(file_get_contents($log), 'BYPASS; reason=security-fence'),
+					'Old worker cannot publish after independent security withdrawal');
+				same([], glob($glob), 'No late payload publication with old approval');
+			} finally {
+				touch($release);
+				if (proc_get_status($child)['running']) { proc_terminate($child); }
+				proc_close($child);
+				foreach ([$target, $entered, $release] as $file) {
+					if (is_file($file)) { unlink($file); }
+				}
+			}
+			// Deliberately keep old runtime configuration. The independent
+			// debate is admissible under SQL quarantine but not revocation.
+			foreach (['vector', 'minerva'] as $skin) {
+				$probe = $this->state . '/local-probe.json';
+				if (is_file($probe)) { unlink($probe); }
+				$r = $this->request($debate, $skin, ['X-WD-Test-Local-Probe: ' . $skin]);
+				same('BYPASS; reason=retained-file', $r['cache'], 'Old global approval withdrawn for neutral debate');
+				check(is_file($probe), 'Actual stale-config local probe');
+				same(false, json_decode(file_get_contents($probe), true), 'Stale config cannot acknowledge prewarm');
+			}
+			foreach ($debateOriginal['files'] as $file => $facts) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+					'Independent revocation preserves old physical payload');
+			}
+			echo "WD_NATIVE_INTERFACE_SOURCE_REVOCATION=PASS\n";
+			// Independently exercise every native deletion under a distinct,
+			// synthetic epoch. No HTTP/cache admission under these epochs:
+			// this is NOT a production reactivation or native-cache safety proof.
+			check(mkdir($this->state . '/source-uploads', 0700), 'Isolated disposable media repository');
+			$deleteCfg = $cfg;
+			$deleteCfg['fixture_source_uploads'] = true;
+			unset($deleteCfg['fixture_independent_file_deadline'], $deleteCfg['fixture_standard_profile_transition']);
+			$sourceCache = function (string $mode) use ($actor): array {
+				return json_decode($this->profileMaintenance(['native-source-cache-probe', '--mode=' . $mode,
+					'--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			};
+			foreach (['media-old-delete', 'media-delete', 'message-delete'] as $name) {
+				$epoch = hash('sha256', 'fixture-source-deletion-' . $name);
+				$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+				$deleteCfg['fixture_indirect_file_retention'] = $epoch;
+				$this->fixtureSecurityEpoch($epoch);
+				$write($deleteCfg);
+				if ($name === 'media-old-delete') {
+					$messageEvent('media-setup');
+					same($epoch . "\n", file_get_contents($fencePath), 'Ordinary media uploads preserve approval');
+				}
+				if ($name === 'message-delete') {
+					$deleteCfg['fixture_native_cache_generation'] = 'before';
+					$write($deleteCfg);
+					$sourceCache('warm');
+					$oldNative = $sourceCache('inspect');
+					check($oldNative['parser_hit'] && $oldNative['message_present'] &&
+						$oldNative['sidebar_hit'] === ['vector' => true, 'minerva' => true],
+						'All three native caches hold the public source across real processes');
+				}
+				$exclusive = fopen($fencePath, 'r+b');
+				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested deletion guard');
+				try { $messageEvent($name . '-blocked'); } finally { fclose($exclusive); }
+				same($epoch . "\n", file_get_contents($fencePath), 'Refused deletion keeps distinct live marker');
+				$messageEvent($name);
+				same("revoked\n", file_get_contents($fencePath), 'Native deletion independently withdraws approval: ' . $name);
+				$this->fixtureSecurityEpoch = 'revoked';
+			}
+			foreach ($debateOriginal['files'] as $file => $facts) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+					'Native deletions preserve original payloads');
+			}
+			echo "WD_NATIVE_SOURCE_DELETION=PASS\n";
+			// All deletion processes have returned and committed; no HTTP
+			// request or security reapproval is allowed in this experiment.
+			$deleteCfg['fixture_native_cache_generation'] = 'after';
+			$write($deleteCfg);
+			$newNative = $sourceCache('cold');
+			same($oldNative['revision'], $newNative['revision'], 'Same dependent page revision across generations');
+			same($oldNative['cache_epoch'], $newNative['cache_epoch'], 'No CacheEpoch change to manufacture a miss');
+			check($oldNative['keys'] !== $newNative['keys'] && !$newNative['parser_hit'] &&
+				!$newNative['message_present'] && $newNative['sidebar_hit'] === ['vector' => false, 'minerva' => false],
+				'New native cache namespace is cold and contains no removed message');
+			same("revoked\n", file_get_contents($fencePath), 'Cache isolation does not reapprove durable files');
+			echo "WD_NATIVE_SOURCE_CACHE_GENERATION=PASS\n";
+			echo "WD_LIVE_FILE_SECURITY_FENCE_HTTP=PASS\n";
+			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
+		} finally {
+			if (isset($messageMarker) && is_file($messageMarker)) { unlink($messageMarker); }
+			if (is_file($vectorFlag)) { unlink($vectorFlag); }
+			unlink($flag);
+			file_put_contents($path, $raw);
+		}
+	}
+
 	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
@@ -2241,6 +2950,7 @@ final class WDGraphHttpLab {
 		$indirect = getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1';
 		if ($indirect) {
 			$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+			$this->fixtureSecurityEpoch($cfg['fixture_file_replay']['security_epoch']);
 		}
 		// Old files are disposable fixtures only. Do not copy or re-sign them.
 		$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());

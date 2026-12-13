@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 use MediaWiki\Config\Config;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Extension\MinervaFileCache\MobileProfile;
 use MediaWiki\Extension\MinervaFileCache\Prewarm;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Registration\ExtensionRegistry;
@@ -19,10 +20,122 @@ use MobileFrontend\Devices\DeviceDetectorService;
  */
 final class GraphHtmlProfile {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlProfileReview';
+	public const STANDARD_VECTOR_CONFIG = 'WikidebatesNativeGraphStandardVectorProfile';
+	public const TRANSITION_CONFIG = 'WikidebatesNativeGraphStandardProfileTransition';
+	private const STANDARD_VECTOR_DOMAIN = 'wikidebates-standard-vector-v1';
 	private const DOMAIN = 'wikidebates-reviewed-html-profile-v1';
 	private const DURABLE_DOMAIN = 'wikidebates-reviewed-html-profile-v2';
 	private const MAX_PAIRS = 256;
 	private const MAX_PILOT_PAGES = 256;
+
+	/** The Farm extension owns the standard mobile key and context. */
+	public static function standardMobileEnabled($config): bool {
+		return class_exists(MobileProfile::class) && MobileProfile::enabled($config);
+	}
+
+	/** Explicit opt-in; never an automatic production equivalence approval. */
+	public static function standardVectorEnabled($config): bool {
+		return $config->get(self::STANDARD_VECTOR_CONFIG) === true;
+	}
+
+	public static function standardRequired($config, string $skin): bool {
+		return $skin === 'minerva' ? self::standardMobileEnabled($config) :
+			(in_array($skin, ['vector', 'vector-2022'], true) && self::standardVectorEnabled($config));
+	}
+
+	/**
+	 * Preserve the exact canonical URL, origin, effective wiki/page language,
+	 * and actual default Vector skin. Only the two browser preference fields
+	 * are replaced. This is a key, not a publication or replay proof.
+	 */
+	private static function standardVectorCandidate(Config $config, Title $title, string $skin,
+		string $exact, bool $prewarm = false): ?array {
+		$lang = $config->get('LanguageCode');
+		if (!in_array($skin, ['vector', 'vector-2022'], true) ||
+			$skin !== $config->get('DefaultSkin') || !in_array($lang, ['fr', 'en'], true) ||
+			!$title->canExist() || $title->isExternal() ||
+			$title->getPageLanguage()->getCode() !== $lang ||
+			MediaWikiServices::getInstance()->getLanguageConverterFactory()
+				->getLanguageConverter($title->getPageLanguage())->hasVariants()) {
+			return null;
+		}
+		$parts = json_decode($exact, true, 16, JSON_THROW_ON_ERROR);
+		if (!is_array($parts) || !array_is_list($parts) || count($parts) !== 10 ||
+			!is_string($parts[7]) || !preg_match('/\A[\x20-\x7e]{1,512}\z/D', $parts[7]) ||
+			(!is_string($parts[8]) && $parts[8] !== false) ||
+			($prewarm && ($parts[7] !== VectorCacheEligibility::REVIEWED_DESKTOP_UA || $parts[8] !== $lang))) {
+			return null;
+		}
+		$canonical = GraphHtmlCache::prewarmVariant($title->getFullURL(), (string)$config->get('Server'),
+			$lang, $skin, $parts[7]);
+		if ($canonical === null) { return null; }
+		$expected = json_decode($canonical, true, 16, JSON_THROW_ON_ERROR);
+		$expected[8] = $parts[8];
+		if ($expected !== $parts) { return null; }
+		$parts[7] = [self::STANDARD_VECTOR_DOMAIN];
+		$parts[8] = ['effective-language', $lang];
+		return ['variant' => json_encode($parts, JSON_THROW_ON_ERROR), 'cohort' => 'desktop'];
+	}
+
+	/**
+	 * Explicit, separately reviewed equivalence of original canonical exact
+	 * publications and the standard profile. Never discover arbitrary old
+	 * variants or approve a source by inspecting its current page content.
+	 * The ordinary V3 seal/identity/live-source checks remain mandatory.
+	 */
+	public static function transitionApproval(Config $config, Title $title, string $skin,
+		string $contract, ?string $profile, array $identity): ?array {
+		try {
+			if ($profile === null || !self::standardRequired($config, $skin) ||
+				$config->get(GraphFileRetention::CONFIG) !== true) { return null; }
+			$review = $config->get(self::TRANSITION_CONFIG);
+			$epoch = FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
+				$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity));
+			if ($epoch === null || !is_array($review) || count($review) !== 2 ||
+				($review['security_epoch'] ?? null) !== $epoch || !is_array($review['sources'] ?? null) ||
+				$review['sources'] === [] ||
+				array_diff_key($review['sources'], ['vector' => true, 'vector-2022' => true, 'minerva' => true])) {
+				return null;
+			}
+			foreach ($review['sources'] as $sources) {
+				if (!is_array($sources) || !array_is_list($sources) || !$sources || count($sources) > 128) {
+					return null;
+				}
+				foreach ($sources as $source) {
+					if (!is_string($source) || !preg_match('/\A[a-f0-9]{64}\z/D', $source)) { return null; }
+				}
+				if (count(array_unique($sources)) !== count($sources)) { return null; }
+			}
+			if (!isset($review['sources'][$skin])) { return null; }
+			$ua = $skin === 'minerva' ? Prewarm::userAgent('android') : VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+			$exact = GraphHtmlCache::prewarmVariant($title->getFullURL(), (string)$config->get('Server'),
+				$config->get('LanguageCode'), $skin, $ua);
+			if ($exact === null || $exact === $profile ||
+				self::forPrewarm($config, $title, $skin, $contract, $exact, $identity) !== $profile) {
+				return null;
+			}
+			return ['variant' => $exact, 'skin' => $skin, 'security_epoch' => $epoch,
+				'sources' => $review['sources'][$skin]];
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/** Structural selection only. Authenticate the original variant, never the new key. */
+	public static function transitionMatches(array $approval, ?array $entry): bool {
+		if (($entry['variant'] ?? null) !== $approval['variant'] ||
+			($entry['retention']['version'] ?? null) !== 3 ||
+			($entry['retention']['security_epoch'] ?? null) !== $approval['security_epoch'] ||
+			!is_array($entry['identity'] ?? null) || ($entry['identity']['skin'] ?? null) !== $approval['skin']) {
+			return false;
+		}
+		$source = FileReplayPolicy::legacySource($entry['identity'], 'html');
+		return $source !== null && in_array($source, $approval['sources'], true);
+	}
+
+	public static function mobileDevices($config, array $devices): array {
+		return self::standardMobileEnabled($config) ? ['android'] : $devices;
+	}
 
 	/**
 	 * Bounded renderer settings and registered component inventory.
@@ -211,18 +324,28 @@ final class GraphHtmlProfile {
 		string $contract, string $exact, array $identity): ?string {
 		try {
 			$config = $context->getConfig();
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
+			if ($skin === 'minerva' && self::standardMobileEnabled($config)) {
+				return MobileProfile::forRequest($context, $exact);
+			}
+			$standard = self::standardRequired($config, $skin);
+			$candidate = $standard ? self::standardVectorCandidate($config, $title, $skin, $exact) :
+				self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			if ($candidate === null || $context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
 				return null;
 			}
 			$request = $context->getRequest();
 			foreach ($_SERVER as $name => $unused) {
-				if (str_starts_with($name, 'HTTP_SEC_CH_') || str_starts_with($name, 'AMF_DEVICE_')) {
+				if ((!$standard && str_starts_with($name, 'HTTP_SEC_CH_')) || str_starts_with($name, 'AMF_DEVICE_')) {
 					return null;
 				}
 			}
-			foreach (['Sec-CH-UA', 'Sec-CH-UA-Mobile', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Model',
-				'X-Subdomain', 'X-Device', 'X-Device-Type', 'X-WAP-Profile', 'Profile'] as $header) {
+			$headers = ['X-Subdomain', 'X-Device', 'X-Device-Type', 'X-WAP-Profile', 'Profile'];
+			if (!$standard) {
+				$headers = [...$headers, 'Sec-CH-UA', 'Sec-CH-UA-Mobile', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Model'];
+			} elseif (!in_array($request->getHeader('Sec-CH-UA-Mobile'), [false, '?0'], true)) {
+				return null;
+			}
+			foreach ($headers as $header) {
 				if ($request->getHeader($header) !== false) { return null; }
 			}
 			$custom = $config->get('MFMobileHeader');
@@ -288,7 +411,18 @@ final class GraphHtmlProfile {
 	public static function forPrewarm(Config $config, Title $title, string $skin,
 		string $contract, string $exact, array $identity): ?string {
 		try {
-			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
+			if ($skin === 'minerva' && self::standardMobileEnabled($config)) {
+				$language = $title->getPageLanguage();
+				if ($language->getCode() !== $config->get('LanguageCode') ||
+					MediaWikiServices::getInstance()->getLanguageConverterFactory()
+						->getLanguageConverter($language)->hasVariants()) {
+					return null;
+				}
+				return MobileProfile::forPrewarm($config, $exact);
+			}
+			$candidate = self::standardRequired($config, $skin) ?
+				self::standardVectorCandidate($config, $title, $skin, $exact, true) :
+				self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			return $candidate['variant'] ?? null;
 		} catch (\Throwable $error) {
 			return null;

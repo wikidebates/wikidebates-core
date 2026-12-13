@@ -16,6 +16,20 @@ if ($inventory && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true
 	throw new RuntimeException('Invalid disposable literal source inventory');
 }
 $fileEvent = ($argv[1] ?? null) === 'native-file-event';
+$parentEvent = getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+	in_array($argv[3] ?? null, ['--event=parent-edit', '--event=parent-hide', '--event=parent-restore',
+		'--event=message-edit', '--event=message-hide', '--event=message-hide-blocked',
+		'--event=message-delete', '--event=message-delete-blocked', '--event=media-setup',
+		'--event=media-old-delete', '--event=media-old-delete-blocked', '--event=media-delete',
+		'--event=media-delete-blocked'], true);
+$sourceCacheProbe = ($argv[1] ?? null) === 'native-source-cache-probe';
+if ($sourceCacheProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
+	getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' || count($argv) !== 4 ||
+	!in_array($argv[2], ['--mode=warm', '--mode=inspect', '--mode=cold'], true) ||
+	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[3]))) {
+	throw new RuntimeException('Invalid disposable native source cache probe');
+}
 $parserProbe = ($argv[1] ?? null) === 'parser-config-probe';
 if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
 	getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') !== '1' || count($argv) !== 3 ||
@@ -24,10 +38,10 @@ if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'tr
 }
 if ($fileEvent && (getenv('WD_TEST_INDIRECT_FILE_RETENTION') !== '1' ||
 	count($argv) !== 5 || !preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]) ||
-	!in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
+	(!$parentEvent && !in_array($argv[3], ['--event=purge', '--event=null-save', '--event=save', '--event=template-edit',
 		'--event=template-hide', '--event=template-restore', '--event=subject-hide',
 		'--event=subject-restore', '--event=subject-delete', '--event=subject-undelete',
-		'--event=subject-move', '--event=repair'], true) ||
+		'--event=subject-move', '--event=repair'], true)) ||
 	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[4]))) {
 	throw new RuntimeException('Invalid native file event fixture');
 }
@@ -39,13 +53,13 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	( !$coverage && !$fileEvent && !$parserProbe && !$inventory && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && !$fileEvent && !$parserProbe && !$inventory && !$sourceCacheProbe && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
 		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
-foreach ( ($fileEvent || $parserProbe || $inventory) ? [] : array_slice( $argv, 3 ) as $arg ) {
+foreach ( ($fileEvent || $parserProbe || $inventory || $sourceCacheProbe) ? [] : array_slice( $argv, 3 ) as $arg ) {
 	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
 		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
 	if ( !$mobilePacingOption &&
@@ -69,6 +83,9 @@ if ( $coverage ) {
 } elseif ($parserProbe) {
 	define('WD_TEST_HTTP_PARSER_CONFIG_ENTRYPOINT', true);
 	$argv[1] = __DIR__ . '/argumentGraphHttpParserConfig.php';
+} elseif ($sourceCacheProbe) {
+	define('WD_TEST_HTTP_SOURCE_CACHE_ENTRYPOINT', true);
+	$argv[1] = __DIR__ . '/argumentGraphHttpSourceCache.php';
 } elseif ($fileEvent) {
 	define('WD_TEST_HTTP_FILE_EVENT_ENTRYPOINT', true);
 	$argv[1] = __DIR__ . '/argumentGraphHttpFileEvent.php';
