@@ -45,11 +45,16 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		}
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
+		$parentVisibilityEvent = in_array($event, ['parent-hide', 'parent-restore'], true);
+		$parentFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_MAIN && $title->getDBkey() === 'WD_native_recent_A_parent' &&
+			in_array($event, ['parent-edit', 'parent-hide', 'parent-restore'], true);
 		$projectFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
 			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
 			in_array($event, ['purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
-		if (!$title || !$actor->getId() || (!$projectFixture && ($templateEvent
+		if (!$title || !$actor->getId() || (!$projectFixture && !$parentFixture && ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
 			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child'))) {
 			throw new RuntimeException('Not the exact disposable subject or source');
@@ -78,7 +83,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
 		$historical = null;
-		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent) {
+		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent || $parentVisibilityEvent) {
 			$latest = $services->getRevisionLookup()->getRevisionById($before['revision']);
 			$historical = $latest ? $latest->getParentId() : 0;
 			$old = $historical ? $services->getRevisionLookup()->getRevisionById($historical) : null;
@@ -86,17 +91,17 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				throw new RuntimeException('Unexpected historical fixture');
 			}
 			$source = $latest->getContent(SlotRecord::MAIN)->serialize();
-			if ($subjectVisibilityEvent ?
+			if ($parentVisibilityEvent ? !str_contains($source, 'WD successor public parent summary') : ($subjectVisibilityEvent ?
 				($projectFixture ? $source !== 'WD revised ordinary public content' :
 					!str_contains($source, 'WD graph readable summary after own save')) :
-				$source !== 'WD successor public template bytes') {
+				$source !== 'WD successor public template bytes')) {
 				throw new RuntimeException('Unexpected current fixture source');
 			}
 			$context = \MediaWiki\Context\RequestContext::getMain();
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide'], true) ? 1 : 0,
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide'], true) ? 1 : 0,
 			], 'comment' => 'Disposable retained file visibility']);
 			if (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
@@ -108,7 +113,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				usleep(20000);
 			}
 			if (!$page->doPurge()) { throw new RuntimeException('Native purge failed'); }
-		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit') {
+		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit' || $event === 'parent-edit') {
 			$content = $page->getContent();
 			if (!$content || $content->getModel() !== CONTENT_MODEL_WIKITEXT) {
 				throw new RuntimeException('Unexpected fixture content');
@@ -118,6 +123,13 @@ final class WDGraphHttpFileEvent extends Maintenance {
 					throw new RuntimeException('Unexpected original template fixture');
 				}
 				$content = ContentHandler::makeContent('WD successor public template bytes', $title);
+			} elseif ($event === 'parent-edit') {
+				$source = $content->serialize();
+				if (substr_count($source, 'Robot edit') !== 1) {
+					throw new RuntimeException('Unexpected original graph parent fixture');
+				}
+				$content = ContentHandler::makeContent(str_replace('Robot edit',
+					'WD successor public parent summary', $source), $title);
 			} elseif ($event === 'save' && $projectFixture) {
 				if ($content->serialize() !== 'Ordinary content independent of the graph') {
 					throw new RuntimeException('Unexpected project fixture source');
@@ -148,12 +160,12 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		Title::clearCaches();
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		if (in_array($event, ['save', 'template-edit'], true) === ($after['revision'] === $before['revision']) ||
+		if (in_array($event, ['save', 'template-edit', 'parent-edit'], true) === ($after['revision'] === $before['revision']) ||
 			($event === 'purge' && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
 		$observed = [];
-		if ($projectFixture) {
+		if ($projectFixture || $parentFixture) {
 			$pending = GraphChangeJournal::pending(GraphStore::database());
 			$observed = ['graph_pending' => count($pending),
 				'global_pending' => in_array(-2, array_column($pending, 'namespace'), true)];

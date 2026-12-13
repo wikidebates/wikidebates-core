@@ -950,6 +950,70 @@ final class WDGraphHttpLab {
 			same($original[$argument], $snapshot($argument), 'Unrelated argument originals usable during editorial repair');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			same($reading, $this->targetedFragmentFiles($argument), 'Historical Reading survives unrelated editorial repair');
+			// With ordinary pending work, verify the historical graph parent
+			// remains public, then revoke permissions and the actual original
+			// revision independently. Never repair between the edit and refusal.
+			$parent = \MediaWiki\Title\Title::newFromText('WD native recent A parent');
+			$parentId = $parent->getArticleID();
+			$parentEvent = function (string $name) use ($parentId, $actor): array {
+				$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $parentId,
+					'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+				same($name, $r['event'], 'Actual native graph parent event');
+				check($r['graph_pending'] > 0 && !$r['global_pending'], 'Ordinary pending, not quarantine');
+				return $r;
+			};
+			$refuse = function (string $label) use ($argument, $original, $reading, $iphone): void {
+				foreach ([
+					['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+					['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+					['minerva', $iphone],
+				] as [$skin, $ua]) {
+					$probe = $this->state . '/local-probe.json';
+					if (is_file($probe)) { unlink($probe); }
+					$r = $this->request($argument, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
+					same('BYPASS; reason=retained-file', $r['cache'], 'Historical graph file refused: ' . $label);
+					check(is_file($probe), 'Actual local prewarm refusal probe');
+					same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+						'Local prewarm refusal: ' . $label);
+				}
+				$this->readApi($argument, 'vector', 'parser', $label);
+				foreach ($original[$argument]['files'] as $file => $facts) {
+					clearstatcache(true, $file);
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+						'Refusal preserves original HTML: ' . $label);
+				}
+				same($reading, $this->targetedFragmentFiles($argument), 'Refusal preserves original Reading: ' . $label);
+			};
+			$edited = $parentEvent('parent-edit');
+			check($edited['before']['revision'] !== $edited['after']['revision'], 'Actual parent edit');
+			foreach (array_keys($original[$argument]['files']) as $file) {
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				$nodes = array_column($entry['reviewed_proof']['stamp']['nodes'], null, 'id');
+				same($edited['before']['revision'], $nodes[$parentId]['revision'] ?? null,
+					'Exact original incorporated parent revision');
+			}
+			same($original[$argument], $snapshot($argument), 'Parent edit retains original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$this->parentRetentionDeniedTitle($parent->getPrefixedText());
+			try {
+				$refuse('durable-source-permission');
+			} finally {
+				$this->parentRetentionDeniedTitle(null);
+			}
+			same($original[$argument], $snapshot($argument), 'Restored permission readmits original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$masked = $parentEvent('parent-hide');
+			try {
+				same($edited['before']['revision'], $masked['historical'], 'Real RevDel masks exactly the original parent');
+				$refuse('durable-source-revision-hidden');
+			} finally {
+				$parentEvent('parent-restore');
+			}
+			same($original[$argument], $snapshot($argument), 'Restored revision readmits original before repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Restoration preserves Reading bytes');
+			echo "WD_DURABLE_PUBLIC_SCOPE_SOURCE_REVOCATION=PASS\n";
 			$this->warm($project, ['WD revised ordinary public content']);
 			$new = $snapshot($project);
 			$hidden = $event('subject-hide');
@@ -980,27 +1044,7 @@ final class WDGraphHttpLab {
 			// This is the last operation in the disposable database: no
 			// artificial acknowledgement or checkpoint clears the quarantine.
 			$quarantine();
-			foreach ([
-				['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
-				['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
-				['minerva', $iphone],
-			] as [$skin, $ua]) {
-				$probe = $this->state . '/local-probe.json';
-				if (is_file($probe)) { unlink($probe); }
-				$r = $this->request($argument, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
-				same('BYPASS; reason=retained-file', $r['cache'], 'Quarantine vetoes historical graph HTML');
-				check(is_file($probe), 'Actual local prewarm quarantine probe');
-				same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
-					'Quarantine vetoes local prewarm');
-			}
-			$this->readApi($argument, 'vector', 'parser', 'durable-quarantine');
-			foreach ($original[$argument]['files'] as $file => $facts) {
-				clearstatcache(true, $file);
-				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
-				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
-					'Quarantine refuses without overwriting original HTML');
-			}
-			same($reading, $this->targetedFragmentFiles($argument), 'Quarantine refuses without overwriting Reading');
+			$refuse('durable-quarantine');
 			same($debateOriginal, $snapshot($debate), 'Independent debate remains admissible in graph quarantine');
 			echo "WD_DURABLE_PUBLIC_SCOPE_QUARANTINE=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
