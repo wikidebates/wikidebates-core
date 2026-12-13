@@ -88,7 +88,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'shared-reading', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -1984,6 +1984,66 @@ final class WDGraphHttpLab {
 			}
 		}
 		return $result;
+	}
+
+	/** Exercise real authenticated GETs; no mock user or simulated fragment hit. */
+	public function assertSharedRegisteredReading( string $title, string $reader, string $password ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $reader,
+			'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable Reading account authenticated' );
+		$who = $this->editorialRequest( '/api.php?action=query&meta=userinfo&format=json', $cookies );
+		$info = json_decode( $who['body'], true, 512, JSON_THROW_ON_ERROR )['query']['userinfo'];
+		check( $info['id'] > 0 && $info['name'] === $reader && $cookies !== [],
+			'Native userinfo confirms the registered session' );
+		$headers = [ 'Cookie: ' . self::cookieHeader( $cookies ) ];
+		$parseCount = function (): int {
+			$path = $this->state . '/reading-parses.log';
+			clearstatcache( true, $path );
+			return is_file( $path ) ? count( file( $path ) ) : 0;
+		};
+		$this->clearReading( $title );
+		try {
+			$public = $this->readApi( $title, 'vector', 'parser', 'registered-fixture-public' );
+			$warm = $this->readingSnapshot( $title );
+			$this->readApi( $title, 'vector', 'parser', 'registered-disabled-warm', $headers );
+			same( $warm, $this->readingSnapshot( $title ), 'Default registered path does not modify public files' );
+			$this->setFlag( 'shared-reading', true );
+			$assertHit = function ( array $expected, string $label ) use ( $title, $headers, $parseCount, $reader ): void {
+				$files = $this->readingSnapshot( $title );
+				$before = $parseCount();
+				foreach ( [ 'vector', 'minerva' ] as $skin ) {
+					$hit = $this->readApi( $title, $skin, 'fragment-cache', $label . '-' . $skin, $headers );
+					same( $expected['html'], $hit['html'], 'Registered reader receives the canonical public bytes' );
+					same( $expected['revid'], $hit['revid'], 'Registered reader receives the saved revision' );
+					check( !str_contains( $hit['html'], 'id="Parent_debates"' ) &&
+						!str_contains( $hit['html'], 'mw-editsection' ) && !str_contains( $hit['html'], $reader ),
+						'No parent section, edit controls or fixture username in shared fragment' );
+				}
+				same( $before, $parseCount(), 'Registered file HIT does not invoke the parser' );
+				same( $files, $this->readingSnapshot( $title ), 'Registered HIT does not replace or extend files' );
+			};
+			$assertHit( $public, 'registered-direct' );
+			$before = $parseCount();
+			$this->readApi( $title, 'vector', 'parser', 'registered-no-cache', [ ...$headers, 'Cache-Control: no-cache' ] );
+			check( $parseCount() > $before, 'The parse counter observes actual fallback' );
+			same( $warm, $this->readingSnapshot( $title ), 'Registered bypass does not publish' );
+			$this->clearReading( $title );
+			$cold = $this->readingSnapshot( $title );
+			$this->readApi( $title, 'minerva', 'parser', 'registered-cold', $headers );
+			same( $cold, $this->readingSnapshot( $title ), 'Stage-one registered miss is private and does not publish' );
+			$derived = $this->assertReading( $title, 'created', 'vector-file' );
+			$assertHit( $derived, 'registered-derived' );
+			echo "WD_REGISTERED_READING_REPLAY=PASS\n";
+		} finally {
+			$this->setFlag( 'shared-reading', false );
+			$this->clearReading( $title );
+		}
 	}
 
 	/** Test actual API replay with inert synthetic cookie names, not a proxy challenge. */
