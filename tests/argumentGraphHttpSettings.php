@@ -88,7 +88,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
 			'ParserAfterParse' => [ static function ( $parser, &$text, $stripState ) use ( $state ) {
-				if ( PHP_SAPI === 'cli-server' && is_file( $state . '/shared-reading' ) ) {
+				if ( PHP_SAPI === 'cli-server' && is_file( $state . '/shared-reading' ) &&
+					$parser->getTitle()?->getPrefixedDBkey() === file_get_contents( $state . '/shared-reading' ) ) {
 					file_put_contents( $state . '/reading-parses.log', "parse\n", FILE_APPEND );
 				}
 			} ],
