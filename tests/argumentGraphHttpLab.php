@@ -1988,6 +1988,91 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** Real independent file lifetime on a ParserCache-only source. */
+	public function assertReadingParserDeadline(string $title): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_READING_PARSER_DEADLINE') === '1' &&
+			getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1', 'Explicit disposable deadline fixture');
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$epoch = hash('sha256', 'fixture-reading-parser-independent-deadline');
+		$cfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+		$cfg['fixture_indirect_file_retention'] = $epoch;
+		$cfg['fixture_independent_file_deadline'] = $epoch;
+		$cfg['fixture_short_parser_ttl'] = 35;
+		$this->fixtureSecurityEpoch($epoch);
+		$write = static function (array $config) use ($path): void {
+			check(file_put_contents($path, json_encode($config, JSON_THROW_ON_ERROR)) !== false,
+				'Disposable config only');
+		};
+		$name = \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey();
+		$flag = $this->state . '/shared-reading';
+		check(file_put_contents($flag, $name) !== false, 'Observe the actual subject parser only');
+		$key = hash('sha256', $name);
+		$files = function (string $store) use ($key): array {
+			return glob($this->state . '/' . $store . '/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache');
+		};
+		$parses = function (): int {
+			$log = $this->state . '/reading-parses.log';
+			clearstatcache(true, $log);
+			return is_file($log) ? count(file($log)) : 0;
+		};
+		$probe = function (): array {
+			$p = $this->state . '/reading-parser-probe.json';
+			if (is_file($p)) { unlink($p); }
+			$blank = \MediaWiki\SpecialPage\SpecialPage::getTitleFor('Blankpage')->getPrefixedDBkey();
+			$this->request($blank, 'vector', ['X-WD-Test-Reading-Parser: inspect']);
+			check(is_file($p), 'Native cache observation on unrelated special page');
+			return json_decode(file_get_contents($p), true, 32, JSON_THROW_ON_ERROR);
+		};
+		try {
+			foreach ([120, 0] as $ttl) {
+				$cfg['fixture_reading_file_ttl'] = $ttl;
+				$write($cfg);
+				$this->clearReading($title);
+				same([], $files('html'), 'No full HTML cache source in deadline-only fixture');
+				// Real normal view with file-cache bypass, leaving native
+				// ParserCache admission and native expiry completely unchanged.
+				$this->request($title, 'vector', ['Cache-Control: no-cache']);
+				$native = $probe();
+				check($native['hit'] && $native['expires'] > time() && $native['expires'] <= time() + 40,
+					'Genuine bounded native ParserCache HIT');
+				$before = $parses();
+				$fragment = $this->readApi($title, 'minerva', 'parser-cache', 'deadline-native-' . $ttl);
+				same($before, $parses(), 'Derivation did not parse');
+				$paths = $files('reading');
+				same(1, count($paths), 'One Reading file');
+				$entry = json_decode(gzdecode(file_get_contents($paths[0])), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'] ?? null, 'Independent deadline requires original V3 evidence');
+				same($native['expires'], $entry['publication_source_expires'] ?? null,
+					'Actual source expiry is preserved, not re-signed as current');
+				same($native['sha256'], $entry['metadata']['_graph_html']['source_sha256'], 'Original native bytes bound');
+				same($ttl === 0 ? PHP_INT_MAX : $entry['created'] + $ttl, $entry['expires'],
+					'Exact configured Reading file TTL, not native parser TTL');
+				$original = $this->readingSnapshot($title);
+				// Wait for the real cache to expire. No forged timestamp, no
+				// manual modification of the immutable file or native cache.
+				while (time() <= $native['expires']) { usleep(100000); }
+				check(!$probe()['hit'], 'Native ParserCache genuinely expired');
+				$hit = $this->readApi($title, 'vector', 'fragment-cache', 'deadline-after-native-expiry-' . $ttl);
+				same($fragment['html'], $hit['html'], 'Reading survives native expiry');
+				same($before, $parses(), 'Expired native source does not cause a parse on Reading HIT');
+				same($original, $this->readingSnapshot($title), 'Original bytes, inode and deadlines unchanged');
+				echo 'WD_READING_PARSER_DEADLINE ' . json_encode([
+					'file_ttl' => $ttl, 'native_expires' => $native['expires'],
+					'file_expires' => $entry['expires'], 'source' => $hit['source']
+				], JSON_THROW_ON_ERROR) . "\n";
+			}
+			echo "WD_READING_PARSER_DEADLINE=PASS\n";
+		} finally {
+			$this->clearReading($title);
+			$this->setFlag('shared-reading', false);
+			file_put_contents($path, $raw);
+		}
+	}
+
 	/** Exercise real authenticated GETs; no mock user or simulated fragment hit. */
 	public function assertSharedRegisteredReading( string $title, string $reader, string $password ): void {
 		$cookies = [];
