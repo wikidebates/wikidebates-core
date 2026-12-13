@@ -2354,8 +2354,49 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** Real browser on the same isolated native wiki; no mocked JS or API. */
+	private function readingBrowser(string $title, string $neutral, string $reader, string $password,
+		string $mode): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_READING_REAL_BROWSER') === '1' &&
+			in_array($mode, ['cold', 'blocked'], true), 'Explicit disposable real browser fixture');
+		$log = $this->state . '/reading-browser-' . $mode . '.log';
+		$process = proc_open(['node', __DIR__ . '/readingRealBrowser.cjs'],
+			[['pipe', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $pipes, null, getenv());
+		check(is_resource($process), 'Start actual Chromium integration');
+		try {
+			// Ephemeral disposable account only; never include password on the
+			// command line, in logs, artifacts or GitHub Actions variables.
+			$input = json_encode(['origin' => $this->origin, 'language' => $this->language,
+				'title' => $title, 'neutral' => $neutral, 'reader' => $reader,
+				'password' => $password, 'mode' => $mode], JSON_THROW_ON_ERROR);
+			check(fwrite($pipes[0], $input) === strlen($input), 'Private browser input');
+			fclose($pipes[0]);
+			$deadline = hrtime(true) + 90000000000;
+			do {
+				$status = proc_get_status($process);
+				if (!$status['running']) { break; }
+				usleep(50000);
+			} while (hrtime(true) < $deadline);
+			if ($status['running']) {
+				proc_terminate($process, 9);
+				throw new RuntimeException('Disposable browser exceeded 90 seconds');
+			}
+			$result = file_get_contents($log);
+			echo $result;
+			check($status['exitcode'] === 0 &&
+				str_contains($result, 'WD_READING_REAL_BROWSER_' . strtoupper($mode) . '=PASS'),
+				'Actual Chromium checks: ' . $mode);
+		} finally {
+			if (is_resource($pipes[0])) { fclose($pipes[0]); }
+			proc_close($process);
+		}
+	}
+
 	/** Exercise real authenticated GETs; no mock user or simulated fragment hit. */
-	public function assertSharedRegisteredReading( string $title, string $reader, string $password ): void {
+	public function assertSharedRegisteredReading( string $title, string $reader, string $password,
+		?string $browserNeutral = null ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -2538,6 +2579,30 @@ final class WDGraphHttpLab {
 					'Original registered session remains logged in after the public fill' );
 				echo "WD_READING_PUBLIC_COLD_FILL=PASS\n";
 				$this->clearReading( $title );
+				if (getenv('WD_TEST_READING_REAL_BROWSER') === '1') {
+					check($browserNeutral !== null, 'Neutral real browser page supplied');
+					foreach (['cold', 'blocked'] as $mode) {
+						$this->clearReading($title);
+						if ($parserProbe('inspect')['hit']) { $parserProbe('evict'); }
+						check(!$parserProbe('inspect')['hit'], 'Actual native cache empty before browser');
+						$before = $parseCount();
+						$empty = $this->readingSnapshot($title);
+						$this->setFlag('reading-private-transform', true);
+						try {
+							$this->readingBrowser($title, $browserNeutral, $reader, $password, $mode);
+						} finally { $this->setFlag('reading-private-transform', false); }
+						same($before + 1, $parseCount(), 'Exactly one real subject parse for browser ' . $mode);
+						if ($mode === 'cold') {
+							$hit = $this->readApi($title, 'minerva', 'fragment-cache', 'browser-published-anonymous-hit');
+							check(!str_contains($hit['html'], 'PRIVATE_FIXTURE_MARKER'), 'Browser produced genuinely shared public file');
+							$assertHit($hit, 'browser-published-shared-hit');
+						} else {
+							same($empty, $this->readingSnapshot($title), 'Failed public browser request never stores private fallback');
+						}
+					}
+					$this->clearReading($title);
+					echo "WD_READING_REAL_BROWSER=PASS\n";
+				}
 				echo "WD_READING_NATIVE_PARSER_CACHE=PASS\n";
 			} finally {
 				$restore();
