@@ -774,8 +774,9 @@ final class WDGraphHttpLab {
 		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
 			getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1', 'Explicit disposable standard mobile fixture');
-		$android = \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent('android');
-		$iphone = \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent('iphone');
+		// The controller does not load MinervaFileCache; the actual HTTP/CLI workers do.
+		$android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+		$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
 		$firefox = 'Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0';
 		$regional = $this->language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
 		$flag = $this->state . '/standard-mobile-profile';
