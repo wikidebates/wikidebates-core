@@ -11,13 +11,15 @@ class ApiReadingFragment extends ApiBase {
 		$params = $this->extractRequestParams();
 		$this->getMain()->setCacheMode('private');
 		if (GraphReadReview::enabled()) { $this->getMain()->setCacheMaxAge(0); }
-		try { $result = FragmentService::read($this->getContext(), $params['page'], $params['useskin']); }
+		$preparation = null;
+		try { $result = FragmentService::read($this->getContext(), $params['page'], $params['useskin'], null, $preparation, true, $params['publicfill']); }
 		catch (\InvalidArgumentException $e) { $this->dieWithError('apierror-invalidtitle', 'invalidtitle'); }
 		unset($result['_expires']);
 		$this->getResult()->addValue(null, $this->getModuleName(), $result);
 	}
 	public function getAllowedParams() {
 		return ['page' => [ParamValidator::PARAM_TYPE => 'string', ParamValidator::PARAM_REQUIRED => true],
-			'useskin' => [ParamValidator::PARAM_TYPE => ['vector', 'minerva'], ParamValidator::PARAM_DEFAULT => 'vector']];
+			'useskin' => [ParamValidator::PARAM_TYPE => ['vector', 'minerva'], ParamValidator::PARAM_DEFAULT => 'vector'],
+			'publicfill' => [ParamValidator::PARAM_TYPE => 'boolean', ParamValidator::PARAM_DEFAULT => false]];
 	}
 }
