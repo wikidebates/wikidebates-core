@@ -302,13 +302,34 @@ final class GraphHtmlCache {
 			}
 			$url = $title->getFullURL();
 			foreach ($variants as [$skin, $ua]) {
-				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true, $interactive);
+				$entry = null;
+				$retained = null;
+				// Use the very same canonical/approved-predecessor selection
+				// as ordinary durable HTML replay. This grants no new profile
+				// approval and does not change the original source deadline.
+				if ($config->get(FragmentService::SHARED_CONFIG) === true && RetainedHtmlReadingSource::enabled()) {
+					$candidate = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+					$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+					if ($candidate !== null && $contract !== null) {
+						$retained = RetainedHtmlReadingSource::capture($title, $candidate,
+							self::identity($config, $contract, $skin, $id, $revision, $touched));
+						if ($retained !== null) { $entry = $candidate; }
+					}
+				}
+				$entry ??= self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true, $interactive);
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
 				// The interactive path must not run a pending source renderer
 				// in the requesting user's context. Already rendered public
 				// markup is sufficient; otherwise try the next source.
-				if ($html === '' || ($interactive && str_contains($html, 'data-pf-info-pending'))) { continue; }
+				if ($html === '' || (($interactive || $retained !== null) &&
+					str_contains($html, 'data-pf-info-pending'))) { continue; }
+				if ($retained !== null) {
+					return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
+						'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
+						'_expires' => $entry['expires'], '_graph_html' => $retained->proof(),
+						'_file_transclusions' => $retained->sources(), '_retained_html' => $retained];
+				}
 				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
 				if ($sourceDeadline === null || $sourceDeadline <= time()) { continue; }
 				$proof = [
