@@ -1,5 +1,5 @@
 {
-	"name": "Native H2 edit controls HTTP (FR EN / Vector / upstream Minerva)",
+	"name": "Native H2 edit controls HTTP (FR EN / Vector / Wikidebates Minerva)",
 	"on": {
 		"pull_request": {
 			"paths": [
@@ -74,11 +74,12 @@
 					"uses": "actions/checkout@v7.0.1",
 					"if": "matrix.skin == 'minerva'",
 					"with": {
-						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
-						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"repository": "wikidebates/MinervaNeue",
+						"ref": "16bba70ec4c868f98bb55f9e6c3c8e1603848f30",
 						"path": ".native-search-lab/mediawiki/skins/MinervaNeue",
 						"persist-credentials": false
-					}
+					},
+					"name": "Exact Wikidebates Minerva pinned by the PageForms Farm snapshot"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",
@@ -111,7 +112,10 @@
 				},
 				{
 					"name": "Install isolated dependencies",
-					"run": "bash -n tests/nativeSearchHttp/run.sh\nnode --check tests/nativeSearchHttp/editControls.cjs\nmv .native-search-lab/farm/extensions/PageFormsWikidebates .native-search-lab/mediawiki/extensions/\ncomposer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "if [[ \"$WD_EDIT_SKIN\" == minerva ]]; then\n\ttest \"$(git -C .native-search-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .native-search-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\nfi\nbash -n tests/nativeSearchHttp/run.sh\nnode --check tests/nativeSearchHttp/editControls.cjs\nmv .native-search-lab/farm/extensions/PageFormsWikidebates .native-search-lab/mediawiki/extensions/\ncomposer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium",
+					"env": {
+						"WD_EDIT_SKIN": "${{ matrix.skin }}"
+					}
 				},
 				{
 					"name": "Real native-renderer H2 links, no JS and mobile section interactions",
