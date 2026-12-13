@@ -227,7 +227,9 @@ parsing. A dirty fence or a failed actual root-navigation render yields a privat
 non-cacheable 503 continuation, not the argument with missing parents. The browser
 rechecks the saved GET every two seconds for at most 120 seconds; afterward it
 shows a retry link without replaying the write. Only a successful actual article
-with the matching navigation stamp consumes the session target. Later revisions
+with the matching navigation stamp and a still-current epoch consumes the session
+target. The one post-mutation view uses a fresh render; ordinary ParserCache
+behavior is unchanged. Later revisions
 or replacements supersede the target. No worker is started by HTTP and no graph
 or cache policy is relaxed. Unrelated pages, ordinary readers, API and historical
 views are unchanged. The session keeps at most eight pending targets.

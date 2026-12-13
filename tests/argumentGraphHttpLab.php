@@ -2940,8 +2940,14 @@ PHP;
 		] ] ) );
 		$status = (int)( explode( ' ', $http_response_header[0] ?? 'HTTP/1.1 0' )[1] ?? 0 );
 		$location = '';
+		$cacheControl = '';
+		$retryAfter = '';
 		foreach ( $http_response_header ?? [] as $header ) {
-			if ( stripos( $header, 'Set-Cookie: ' ) === 0 ) {
+			if ( stripos( $header, 'Cache-Control: ' ) === 0 ) {
+				$cacheControl = substr( $header, 15 );
+			} elseif ( stripos( $header, 'Retry-After: ' ) === 0 ) {
+				$retryAfter = substr( $header, 13 );
+			} elseif ( stripos( $header, 'Set-Cookie: ' ) === 0 ) {
 				[ $pair ] = explode( ';', substr( $header, 12 ), 2 );
 				[ $name, $value ] = explode( '=', $pair, 2 );
 				if ( $value === '' || preg_match( '/;\s*Max-Age=0(?:;|$)/i', $header ) ) {
@@ -2954,7 +2960,8 @@ PHP;
 			}
 		}
 		check( is_string( $body ), 'Disposable editorial HTTP response' );
-		return [ 'status' => $status, 'body' => $body, 'location' => $location ];
+		return [ 'status' => $status, 'body' => $body, 'location' => $location,
+			'cache_control' => $cacheControl, 'retry_after' => $retryAfter ];
 	}
 
 	private static function cookieHeader( array $cookies ): string {
@@ -3020,6 +3027,8 @@ PHP;
 				'title' => $to, 'useskin' => $skin,
 			] ), $cookies );
 			same( 503, $pending['status'], 'Post-move continuation waits for the real graph' );
+			check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
+			same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
 			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
 				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		}
@@ -3042,6 +3051,8 @@ PHP;
 					'title' => $to, 'useskin' => $skin,
 				] ), $cookies );
 				same( 503, $pending['status'], 'Parent confirmation has a new continuation' );
+				check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
+				same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
 				$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
 					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 			}

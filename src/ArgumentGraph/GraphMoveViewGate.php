@@ -124,8 +124,9 @@ final class GraphMoveViewGate {
 				$db->getReferenceRole() === ILoadBalancer::DB_PRIMARY && !$db->trxLevel() &&
 				!$db->getFlag( IDatabase::DBO_TRX ) &&
 				GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-				// The actual article reader must still succeed, including its
-				// independent current revision and permission checks.
+				// Force a fresh actual render for this one continuation. Ordinary
+				// page views keep their normal ParserCache policy.
+				$useParserCache = false;
 				return;
 			}
 		} catch ( \Throwable $error ) {
@@ -136,7 +137,7 @@ final class GraphMoveViewGate {
 		$useParserCache = false;
 	}
 
-	/** Capture the actual ParserOutput, including a normally admitted cache hit. */
+	/** Capture the actual root-navigation stamp from the first render. */
 	public static function onOutputPageParserOutput( $out, $parserOutput ): void {
 		$record = $out->getProperty( self::TARGET );
 		if ( !is_array( $record ) ) {
@@ -146,7 +147,7 @@ final class GraphMoveViewGate {
 		if ( is_array( $stamp ) && ( $stamp['page_id'] ?? null ) === $record['id'] &&
 			( $stamp['title'] ?? null ) === $record['title'] &&
 			( $stamp['revision'] ?? null ) === $record['revision'] ) {
-			$out->setProperty( self::PROOF, true );
+			$out->setProperty( self::PROOF, $stamp );
 		}
 	}
 
@@ -160,7 +161,11 @@ final class GraphMoveViewGate {
 		if ( !is_array( $record ) || $out->getProperty( self::WAITING ) ) {
 			return;
 		}
-		if ( $out->getProperty( self::PROOF ) === true &&
+		$stamp = $out->getProperty( self::PROOF );
+		if ( is_array( $stamp ) &&
+			is_string( $stamp['contract'] ?? null ) && is_int( $stamp['epoch'] ?? null ) &&
+			is_int( $stamp['valid_until'] ?? null ) &&
+			GraphReadReview::currentEpochMatches( $stamp['contract'], $stamp['epoch'], $stamp['valid_until'] ) &&
 			(int)$out->getRevisionId() === $record['revision'] &&
 			!str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
 			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {
