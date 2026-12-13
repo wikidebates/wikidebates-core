@@ -1470,7 +1470,7 @@ final class WDGraphHttpLab {
 					check(isset($newNative['keys'][$name]) && $newNative['keys'][$name] !== $key,
 						'Changed native source key: ' . $name);
 				}
-				echo "WD_NATIVE_REDIS_SELECTIVE_GENERATION=PASS\\n";
+				echo "WD_NATIVE_REDIS_SELECTIVE_GENERATION=PASS\n";
 			}
 			check($oldNative['keys'] !== $newNative['keys'] && !$newNative['parser_hit'] &&
 				!$newNative['message_present'] && $newNative['sidebar_hit'] === ['vector' => false, 'minerva' => false],

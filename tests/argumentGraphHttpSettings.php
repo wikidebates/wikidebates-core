@@ -20,7 +20,7 @@ function wdGraphHttpSettings( $settings ): void {
 		}
 		$prefix = 'wd-graph-http-' . $cfg['database'] . '-native-source';
 		$store = static fn(string $space): array => [
-			'class' => \\Wikimedia\\ObjectCache\\RedisBagOStuff::class, 'servers' => [$redis],
+			'class' => \Wikimedia\ObjectCache\RedisBagOStuff::class, 'servers' => [$redis],
 			'keyspace' => $prefix . '-' . $space, 'persistent' => false
 		];
 		$redisOverrides = [
@@ -34,7 +34,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'SessionCacheType' => 'wd-fixture-session',
 			'MessageCacheType' => 'wd-fixture-message',
 			'ParserCacheType' => 'wd-fixture-parser',
-			'WANObjectCache' => ['cache' => new \\Wikimedia\\ObjectCache\\RedisBagOStuff(
+			'WANObjectCache' => ['cache' => new \Wikimedia\ObjectCache\RedisBagOStuff(
 				$store('wan-' . $sourceGeneration)
 			)],
 			'UseLocalMessageCache' => false

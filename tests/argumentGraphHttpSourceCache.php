@@ -120,7 +120,7 @@ final class WDGraphHttpSourceCache extends Maintenance {
 			foreach (['main' => 'MainCacheType', 'session' => 'SessionCacheType',
 				'message' => 'MessageCacheType', 'parser' => 'ParserCacheType'] as $name => $selector) {
 				$store = $factory->getInstance($config->get($selector));
-				if (!$store instanceof \\Wikimedia\\ObjectCache\\RedisBagOStuff) {
+				if (!$store instanceof \Wikimedia\ObjectCache\RedisBagOStuff) {
 					throw new RuntimeException('Expected real native Redis store');
 				}
 				$key = $store->makeKey('wd-disposable-source-cache-probe', $name);
