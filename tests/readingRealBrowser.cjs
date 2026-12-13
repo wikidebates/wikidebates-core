@@ -80,21 +80,6 @@ async function main() {
 		page.on( 'response', ( response ) => {
 			if ( isReading( response.request() ) ) responses.push( response );
 		} );
-		let blocked = 0;
-		if ( mode === 'blocked' ) {
-			// Only the failure path is deliberately injected. No successful
-			// response is mocked; all returned fragments come from the wiki.
-			await page.route( ( u ) => u.origin === origin && u.pathname === '/api.php' &&
-				u.searchParams.get( 'action' ) === 'wikidebatesreading', async ( route ) => {
-				const headers = await route.request().allHeaders();
-				if ( isReading( route.request() ) && !headers.cookie ) {
-					blocked++;
-					await route.abort( 'failed' );
-				} else {
-					await route.continue();
-				}
-			} );
-		}
 		const open = async ( skin, prefetch = false ) => {
 			requests = [];
 			responses = [];
@@ -125,22 +110,36 @@ async function main() {
 					publicfill: u.searchParams.get( 'publicfill' ),
 					skin: u.searchParams.get( 'useskin' ),
 					cookie: !!headers.cookie,
-					authorization: !!headers.authorization
+					authorization: !!headers.authorization,
+					noCache: /no-cache|no-store/i.test( headers[ 'cache-control' ] || '' )
 				};
 			} ) );
 			const sources = [];
+			const statuses = [];
 			for ( const response of responses ) {
-				assert.equal( response.status(), 200 );
-				const data = await response.json();
-				sources.push( data.wikidebatesreading.source );
+				statuses.push( response.status() );
+				if ( response.status() === 503 ) {
+					assert.equal( mode, 'blocked' );
+					assert.equal( await response.text(), 'WD disposable public producer unavailable' );
+					sources.push( 'unavailable' );
+				} else {
+					assert.equal( response.status(), 200 );
+					const data = await response.json();
+					sources.push( data.wikidebatesreading.source );
+				}
 			}
 			assert.ok( transport.every( ( r ) => r.method === 'GET' && !r.authorization ) );
 			assert.ok( result.reading.html.includes( 'WD graph readable summary' ) );
 			assert.ok( Number.isSafeInteger( result.reading.revid ) && result.reading.revid > 0 );
-			observations.push( { skin, elapsed_ms: result.elapsed, source: result.reading.source, transport, sources } );
-			return { result: result.reading, transport, sources };
+			const facts = { skin, elapsed_ms: result.elapsed, source: result.reading.source, transport, sources, statuses };
+			observations.push( facts );
+			// Log only bounded transport facts, including on assertion failure.
+			console.log( 'WD_READING_BROWSER_TRANSPORT ' + JSON.stringify( facts ) );
+			return { result: result.reading, transport, sources, statuses };
 		};
 		const cold = await open( 'minerva', true );
+		assert.equal( cold.transport.length, mode === 'cold' ? 2 : 3, 'Expected real request count' );
+		assert.equal( cold.transport[ 0 ].noCache, false, 'No test-induced cache bypass on negotiation' );
 		assert.equal( cold.transport[ 0 ].publicfill, '1', 'Actual mw.Api negotiates once' );
 		assert.equal( cold.transport[ 0 ].cookie, true, 'Authenticated first request' );
 		assert.equal( cold.transport[ 1 ].cookie, false, 'Actual Chromium sends no cookies on public producer' );
@@ -161,12 +160,12 @@ async function main() {
 				assert.deepEqual( hit.sources, [ 'fragment-cache' ] );
 			}
 		} else {
-			assert.equal( blocked, 1 );
+			assert.deepEqual( cold.statuses, [ 200, 503, 200 ], 'Only the public producer fails at the disposable origin' );
 			assert.equal( cold.transport.length, 3, 'One private fallback, no retry loop' );
 			assert.equal( cold.transport[ 2 ].cookie, true );
 			assert.equal( cold.transport[ 2 ].publicfill, null );
 			assert.equal( cold.transport[ 2 ].skin, 'minerva' );
-			assert.deepEqual( cold.sources, [ 'public-render-required', 'parser' ] );
+			assert.deepEqual( cold.sources, [ 'public-render-required', 'unavailable', 'parser' ] );
 			assert.ok( cold.result.html.includes( 'PRIVATE_FIXTURE_MARKER' ), 'Private fallback remains private' );
 		}
 		assert.equal( ( await who() ).id, user.id, 'Original browser session survives credential-free GET' );
