@@ -974,17 +974,35 @@ final class WDGraphHttpLab {
 					unset($values);
 					$inherited = ['security_epoch' => $cfg['fixture_file_replay']['security_epoch'], 'sources' => $sources];
 					$approved = $inherited + ['scope' => array_values(array_unique($scope))];
-					$reject = function () use ($legacy, $legacyOriginal, $legacyFiles): void {
+					$probeTransition = function (bool $expected) use ($legacy, $legacyOriginal, $legacyFiles): void {
 						foreach (['vector', 'minerva'] as $skin) {
 							$probe = $this->state . '/local-probe.json';
 							if (is_file($probe)) { unlink($probe); }
 							$this->request($legacy, $skin, ['Cache-Control: no-cache', 'X-WD-Test-Local-Probe: ' . $skin]);
 							check(is_file($probe), 'Actual predecessor eligibility probe');
-							same(false, json_decode(file_get_contents($probe), true), 'Unapproved predecessor does not acknowledge prewarm');
+							same($expected, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+								'Expected predecessor local admission: ' . $skin);
 						}
-						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Refusal neither writes nor removes originals');
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Probe neither writes nor removes originals');
 					};
+					$reject = static fn() => $probeTransition(false);
 					$reject();
+					// The production pilot uses the old two-field descriptor.
+					// Check the exact same original files before and after the
+					// inherited scope is removed, with no global opt-in yet.
+					$pilot = $cfg;
+					$pilot['fixture_file_replay']['scope'] = $approved['scope'];
+					$pilot['fixture_indirect_file_retention'] = false;
+					$pilot['fixture_standard_profile_transition'] = $inherited;
+					$write($pilot);
+					$probeTransition(true);
+					$excluded = $pilot;
+					$excluded['fixture_file_replay']['scope'] = [str_repeat('0', 64)];
+					$write($excluded);
+					$reject();
+					$write($pilot);
+					$probeTransition(true);
+					echo "WD_SCOPED_PREDECESSOR_COMPATIBILITY=PASS\n";
 					$wrong = $cfg;
 					$wrong['fixture_standard_profile_transition'] = $inherited;
 					$write($wrong);
