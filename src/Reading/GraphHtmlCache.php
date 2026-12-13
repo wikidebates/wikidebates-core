@@ -295,10 +295,12 @@ final class GraphHtmlCache {
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
 				if ($html === '') { continue; }
+				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
+				if ($sourceDeadline === null || $sourceDeadline <= time()) { continue; }
 				$proof = [
 					'stamp' => self::stampForEntry($entry),
 					'source_sha256' => $entry['reviewed_proof']['body_sha256'],
-					'expires' => $entry['expires']
+					'expires' => $sourceDeadline
 				];
 				$exact = self::prewarmVariant($url, (string)$config->get('Server'),
 					$config->get('LanguageCode'), $skin, $ua);
@@ -311,7 +313,7 @@ final class GraphHtmlCache {
 				}
 				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
-					'_expires' => $entry['expires'], '_graph_html' => $proof,
+					'_expires' => $sourceDeadline, '_graph_html' => $proof,
 					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
 						$entry['retention']['transclusions'] : null,
 					'_file_class_publication' => LiteralArgumentFilePublication::fromStrictHtml(
@@ -556,6 +558,10 @@ final class GraphHtmlCache {
 						$args[] = static fn(array $entry): ?array =>
 							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant,
 								$state->transclusions, $classPublication);
+						if (defined(Store::class . '::INDEPENDENT_DEADLINE_VERSION') &&
+							constant(Store::class . '::INDEPENDENT_DEADLINE_VERSION') === 1) {
+							$args[] = FileReplayPolicy::independentDeadlineEnabled();
+						}
 					}
 					if ($store->publish(...$args)) {
 						self::diagnostic($context, 'MISS');

@@ -1287,6 +1287,10 @@
 			"value": false,
 			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
 		},
+		"WikidebatesNativeGraphIndependentFileDeadline": {
+			"value": false,
+			"description": "Publication-only independent file TTL for new globally reviewed V3 entries, explicitly matching the current file security epoch. Fresh original source is mandatory. Does not extend or re-sign existing files."
+		},
 		"WikidebatesNativeGraphIndirectFileRetention": {
 			"value": false,
 			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."

@@ -50,17 +50,21 @@ class FragmentService {
 	/** A fragment derived from a page view never claims API parse provenance. */
 	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity,
 		?array $entry = null, ?string $variant = null): bool {
+		$sourceDeadline = is_array($proof) ? ($proof['expires'] ?? null) : null;
+		$separate = $entry !== null && ($entry['retention']['version'] ?? null) === 3 &&
+			array_key_exists('publication_source_expires', $entry) &&
+			$entry['publication_source_expires'] === $sourceDeadline;
 		return MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) === true &&
 			is_array($proof) && count($proof) === (array_key_exists('profile', $proof) ? 5 : 4) &&
 			(!array_key_exists('profile', $proof) || GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile'])) &&
-			is_int($proof['expires'] ?? null) && $proof['expires'] > time() &&
+			is_int($sourceDeadline) && ($separate || $sourceDeadline > time()) &&
 			is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
 			is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
 			($entry === null ? GraphRenderCache::admits($proof['stamp'] ?? null, $title, (int)$identity['pageid'],
 				(int)$identity['revision'], (string)$identity['touched'], 'page-view') :
 				($variant !== null && GraphFileRetention::fileAdmitted($entry, $proof['stamp'] ?? null,
 					$title, $identity, 'page-view', 'reading', $variant))) &&
-			$proof['expires'] > time();
+			($separate || $sourceDeadline > time());
 	}
 
 	/** PageForms owns #pfinfo and its renderer; keep old installs optional. */
@@ -306,7 +310,8 @@ class FragmentService {
 						['_static_tooltips' => 1], $result['_expires'],
 						$reviewed ? static fn(array $entry): ?array =>
 							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant,
-								$transclusions, $classPublication) : null);
+								$transclusions, $classPublication) : null,
+						$reviewed && FileReplayPolicy::independentDeadlineEnabled());
 				} catch (\Throwable $e) { self::log($e); }
 			}
 			if ($preparation !== null) {

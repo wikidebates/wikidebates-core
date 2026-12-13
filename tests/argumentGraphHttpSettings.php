@@ -43,6 +43,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,
 		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
+		'WikidebatesNativeGraphIndependentFileDeadline' => getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' ?
+			($cfg['fixture_independent_file_deadline'] ?? false) : false,
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',

@@ -15,6 +15,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 final class FileReplayPolicy {
 	public const CONFIG = 'WikidebatesNativeGraphFileReplayReview';
 	public const INDIRECT_CONFIG = 'WikidebatesNativeGraphIndirectFileRetention';
+	public const DEADLINE_CONFIG = 'WikidebatesNativeGraphIndependentFileDeadline';
 
 	/**
 	 * Independent explicit approval of ALL incorporated sources in the
@@ -36,6 +37,32 @@ final class FileReplayPolicy {
 		} catch (\Throwable $error) {
 			return false;
 		}
+	}
+
+	/**
+	 * Publication-only opt-in for the independently reviewed global policy.
+	 * An existing original deadline is immutable; security revocation still
+	 * withdraws the epoch and all affected original seals.
+	 */
+	public static function independentDeadlineEnabled(): bool {
+		try {
+			$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
+			$epoch = self::epoch($config->get(self::CONFIG));
+			return $epoch !== null && $config->get(self::DEADLINE_CONFIG) === $epoch &&
+				$config->get(GraphFileRetention::CONFIG) === true && self::indirectEnabled();
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** Original fresh-publication deadline, not the independent file TTL. */
+	public static function sourceDeadline(array $entry): ?int {
+		$expires = $entry['expires'] ?? null;
+		if (!is_int($expires)) { return null; }
+		if (!array_key_exists('publication_source_expires', $entry)) { return $expires; }
+		$source = $entry['publication_source_expires'];
+		return is_int($source) && is_int($entry['created'] ?? null) &&
+			$entry['created'] < $source && $source < $expires ? $source : null;
 	}
 
 	/**

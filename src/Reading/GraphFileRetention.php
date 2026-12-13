@@ -47,6 +47,11 @@ final class GraphFileRetention {
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
+			if (array_key_exists('publication_source_expires', $entry) &&
+				(!FileReplayPolicy::independentDeadlineEnabled() || $sources === null ||
+					(FileReplayPolicy::sourceDeadline($entry) ?? 0) <= time())) {
+				return null;
+			}
 			$review = FileReplayPolicy::forSubject( $config->get( FileReplayPolicy::CONFIG ),
 				$page, $entry['identity'] ?? [] );
 			$securityEpoch = FileReplayPolicy::epoch( $review );
@@ -184,6 +189,13 @@ final class GraphFileRetention {
 			// Scoped pilot and legacy readers keep their existing fences.
 			$durable = $direct && !$class && $sources !== null &&
 				FileReplayPolicy::indirectEnabled();
+			if (array_key_exists('publication_source_expires', $entry)) {
+				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
+				if ($sourceDeadline === null || !$sealed || ($entry['retention']['version'] ?? null) !== 3 ||
+					(!$durable && $sourceDeadline <= time())) {
+					return false;
+				}
+			}
 			$admitted = !$direct ?
 				( ( $sources === null || FileTransclusionWitness::stillPublic( $sources ) ) &&
 					GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ) :
