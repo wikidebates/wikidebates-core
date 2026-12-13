@@ -149,6 +149,27 @@ use Wikimedia\Rdbms\IDBAccessObject;
 	same( 'graph-unverified', ArgumentAttachment::prepare(
 		$context, $aId, $obj, $selection( $uncertain )
 	)['status'], 'Dynamic or unknown relation is not proof of safety' );
+	$wideList = '';
+	for ( $i = 0; $i < 251; $i++ ) {
+		$wideList .= '{{' . $config['types'][$just]['template'] . '|page=WD attachment wide missing ' . $i . '}}';
+	}
+	$wide = $save( 'WD attachment wide', '{{' . $argument . '|' . $config['types'][$just]['parameter']
+		. '=' . $wideList . '}}' );
+	$wideSelection = $selection( $wide );
+	$wideParent = $save( 'WD attachment wide parent', '{{' . $argument . '}}' );
+	$wideParentId = $record( $wideParent )->getPageId();
+	$wideProof = [];
+	$widePlan = ArgumentAttachment::prepare( $context, $wideParentId, $obj, $wideSelection, $wideProof );
+	same( 'insert', $widePlan['status'], 'Reuse beyond the former 250-title ceiling' );
+	check( count( $wideProof ) > 250, 'Wide reuse preserves its public revision read set' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$wideResult = ArgumentAttachment::attach( $context, $wideParentId, $obj, $wideSelection, $token );
+	check( $wideResult['status'] === 'attached', 'Wide reuse actually writes the parent revision: '
+		. $wideResult['status'] . ' ' . ( $wideResult['detail'] ?? '' ) );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	same( $widePlan['text'], $record( $wideParent )->getContent( SlotRecord::MAIN )->getText(),
+		'Wide reuse persists the expected parent text' );
+	same( $wideSelection, $selection( $wide ), 'Wide child revision is not changed' );
 	same( 'bad-token', ArgumentAttachment::attach( $context, $parentId, $pro, $childSelection, 'bad' )['status'],
 		'Invalid CSRF token is refused before editing' );
 	same( $parentText, $record( $parent )->getContent( SlotRecord::MAIN )->getText(), 'Invalid POST leaves parent untouched' );

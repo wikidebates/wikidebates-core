@@ -16,8 +16,6 @@ use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Attach one existing child, without modifying its content or revision. */
 final class ArgumentAttachment {
-	private const MAX_NODES = 250;
-	private const MAX_EDGES = 1500;
 	private static ?array $guardedEdit = null;
 
 	/** The scoped native edit filter already rechecks this exact plan. */
@@ -58,11 +56,13 @@ final class ArgumentAttachment {
 			return [ 'status' => 'invalid-child' ];
 		}
 		$config = $parent['config'];
-		$trace = $proof === null ? null : [];
+		$isArgument = $config['types'][$type]['order'] === 'argument';
+		$observed = $proof ?? [];
+		$trace = $isArgument || $proof !== null ? [] : null;
 		$child = ArgumentCandidates::resolveArgument(
 			$context, $page->getTitle(), $config, IDBAccessObject::READ_LATEST, $trace
 		);
-		if ( $proof !== null && !ArgumentCycleGuard::observeResolution( $proof, $child, $trace ) ) {
+		if ( $trace !== null && !ArgumentCycleGuard::observeResolution( $observed, $child, $trace ) ) {
 			return [ 'status' => 'graph-unverified' ];
 		}
 		if ( $child['status'] !== 'argument' || $child['revision']->getPageId() !== $childId ||
@@ -88,26 +88,36 @@ final class ArgumentAttachment {
 
 		// Memoize resolved titles within this validation, including redirection
 		// aliases and missing leaves. Limit work before making further DB reads.
-		$resolved = [];
+		[ $maxTitles, $maxEdges ] = ArgumentCycleGuard::limits();
+		$resolved = [ $child['title']->getDBkey() => $child ];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$edges, &$proof ): array {
+		$traceRequired = $isArgument || $proof !== null;
+		$resolve = static function ( string $name ) use ( $context, $config, $maxTitles, $maxEdges,
+			$traceRequired, &$resolved, &$edges, &$observed ): array {
 			$title = ArgumentCandidates::title( $name );
-			if ( !$title || ++$edges > self::MAX_EDGES ) {
+			if ( !$title || ++$edges > $maxEdges ) {
 				return [ 'status' => 'invalid' ];
 			}
 			$key = $title->getDBkey();
 			if ( !isset( $resolved[$key] ) ) {
-				if ( count( $resolved ) >= self::MAX_NODES ) {
+				if ( count( $resolved ) >= $maxTitles ) {
 					return [ 'status' => 'invalid' ];
 				}
-				$trace = $proof === null ? null : [];
+				$trace = $traceRequired ? [] : null;
 				$item = ArgumentCandidates::resolveArgument(
 					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
 				);
-				if ( $proof !== null && !ArgumentCycleGuard::observeResolution( $proof, $item, $trace ) ) {
+				if ( $trace !== null && ( !ArgumentCycleGuard::observeResolution( $observed, $item, $trace ) ||
+					count( $observed ) > $maxTitles ) ) {
 					return [ 'status' => 'invalid' ];
 				}
 				$resolved[$key] = $item;
+				if ( $trace !== null && in_array( $item['status'], [ 'argument', 'missing' ], true ) ) {
+					foreach ( $trace as $step ) {
+						$resolved[$step['title']] ??= $item;
+					}
+					$resolved[$item['title']->getDBkey()] ??= $item;
+				}
 			}
 			return $resolved[$key];
 		};
@@ -123,7 +133,7 @@ final class ArgumentAttachment {
 
 		// Only argument-to-argument relations can form a cycle in this schema.
 		// Walk both justification and objection edges, not just the chosen role.
-		if ( $config['types'][$type]['order'] === 'argument' ) {
+		if ( $isArgument ) {
 			$pending = [ $child ];
 			$seen = [];
 			while ( $pending ) {
@@ -136,7 +146,7 @@ final class ArgumentAttachment {
 					continue;
 				}
 				$seen[$id] = true;
-				if ( count( $seen ) > self::MAX_NODES ) {
+				if ( count( $seen ) > $maxTitles ) {
 					return [ 'status' => 'graph-unverified' ];
 				}
 				foreach ( $config['types'] as $role => $map ) {
@@ -157,6 +167,9 @@ final class ArgumentAttachment {
 					}
 				}
 			}
+		}
+		if ( $proof !== null ) {
+			$proof = $observed;
 		}
 		return [ 'status' => 'insert', 'text' => $plan['text'], 'parent' => $parent, 'child' => $child ];
 	}

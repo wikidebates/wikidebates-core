@@ -14,13 +14,21 @@ use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Check newly introduced literal argument edges, not unchanged editorial content. */
 final class ArgumentCycleGuard {
-	private const MAX_TITLES = 250;
-	private const MAX_EDGES = 1500;
-	// Redirecting an existing page can merge two large argument branches.
-	// Keep the ordinary-edit limits; allow a separate, bounded live proof
-	// for a redirect instead of trusting an uncertified SQL negative result.
-	private const MAX_REDIRECT_TITLES = 2000;
-	private const MAX_REDIRECT_EDGES = 12000;
+	// Ordinary attachment and redirect edits both inspect a destination's
+	// descendants. Use the same reviewed literal fallback for both paths.
+	public const MAX_TITLES = 2000;
+	public const MAX_EDGES = 12000;
+
+	/** Shared resource limits; invalid configuration retains the safe defaults. */
+	public static function limits(): array {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$titles = $config->get( 'WikidebatesArgumentRelationMaxTitles' );
+		$edges = $config->get( 'WikidebatesArgumentRelationMaxEdges' );
+		return [
+			is_int( $titles ) && $titles >= self::MAX_TITLES && $titles <= 10000 ? $titles : self::MAX_TITLES,
+			is_int( $edges ) && $edges >= self::MAX_EDGES && $edges <= 60000 ? $edges : self::MAX_EDGES,
+		];
+	}
 	private static array $pending = [];
 
 	private static function targets( string $text, array $config ): ?array {
@@ -188,12 +196,11 @@ final class ArgumentCycleGuard {
 		}
 
 		$isRedirect = $newShape['kind'] === 'redirect';
-		$maxTitles = $isRedirect ? self::MAX_REDIRECT_TITLES : self::MAX_TITLES;
-		$maxEdges = $isRedirect ? self::MAX_REDIRECT_EDGES : self::MAX_EDGES;
+		[ $maxTitles, $maxEdges ] = self::limits();
 		$resolved = [];
 		$observed = [];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $subject, $config, $isRedirect,
+		$resolve = static function ( string $name ) use ( $context, $subject, $config,
 			$maxTitles, $maxEdges, &$resolved, &$observed, &$edges ): array {
 			if ( ++$edges > $maxEdges ) {
 				return [ 'status' => 'budget' ];
@@ -227,13 +234,13 @@ final class ArgumentCycleGuard {
 				if ( !self::observeResolution( $observed, $item, $trace ) ) {
 					return [ 'status' => 'changed' ];
 				}
-				// Count the complete read set, including intermediate redirect
-				// names and missing terminals, for the larger redirect budget.
-				if ( $isRedirect && count( $observed ) > $maxTitles ) {
+				// Count the complete public read set, including aliases and
+				// missing terminals, in every literal edit path.
+				if ( count( $observed ) > $maxTitles ) {
 					return [ 'status' => 'budget' ];
 				}
 				$resolved[$key] = $item;
-				if ( $isRedirect && in_array( $item['status'], [ 'argument', 'nonargument', 'missing' ], true ) ) {
+				if ( in_array( $item['status'], [ 'argument', 'nonargument', 'missing' ], true ) ) {
 					// The suffix of a successfully resolved public chain has the
 					// same terminal and cannot exceed the resolver's hop limit.
 					// Reuse it only after recording every revision in the proof.

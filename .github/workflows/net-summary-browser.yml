@@ -90,10 +90,10 @@
 				},
 				{
 					"uses": "actions/checkout@v5",
-					"name": "Upstream Minerva (private Wikidebates fork unavailable in public CI)",
+					"name": "Exact Wikidebates Minerva pinned by the PageForms Farm snapshot",
 					"with": {
-						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
-						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
+						"repository": "wikidebates/MinervaNeue",
+						"ref": "16bba70ec4c868f98bb55f9e6c3c8e1603848f30",
 						"path": ".summary-lab/mediawiki/skins/MinervaNeue",
 						"persist-credentials": false
 					}
@@ -109,7 +109,7 @@
 				},
 				{
 					"name": "Install disposable dependencies",
-					"run": "test \"$(git -C .summary-lab/farm rev-parse HEAD)\" = '3a054e94f1c3d89c2deb929c91173107bf3a42d9'\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "set -euo pipefail\ntest \"$(git -C .summary-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\ntest \"$(git -C .summary-lab/farm rev-parse HEAD)\" = '3a054e94f1c3d89c2deb929c91173107bf3a42d9'\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
 					"name": "Test rule mapping and real bilingual FormEdit publication",
