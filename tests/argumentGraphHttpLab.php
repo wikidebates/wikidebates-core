@@ -1451,13 +1451,16 @@ final class WDGraphHttpLab {
 	private function fileReplayReleaseFixture(array $cfg): array {
 		$workspace = realpath((string)getenv('GITHUB_WORKSPACE'));
 		$root = realpath(dirname(__DIR__));
+		$farm = is_string($workspace) && getenv('GITHUB_REPOSITORY') === 'wikidebates/MinervaNeue'
+			? realpath($workspace . '/farm') : $workspace;
 		check(getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' &&
 			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
 			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' &&
-			is_string($workspace) && is_string($root) &&
-			$root === realpath($workspace . '/extensions/Wikidebates') &&
-			$root === realpath($cfg['install'] . '/extensions/Wikidebates') &&
-			!is_file($workspace . '/LocalSettings.php'),
+			is_string($workspace) && is_string($farm) && is_string($root) &&
+			($farm === $workspace || $farm === $workspace . '/farm') &&
+			$farm === realpath($cfg['install']) &&
+			$root === realpath($farm . '/extensions/Wikidebates') &&
+			!is_file($farm . '/LocalSettings.php'),
 			'Actual release experiment is restricted to the disposable CI clone');
 		same($root, $this->fileReplayGit($root, ['rev-parse', '--show-toplevel']), 'Exact Core clone');
 		same('', $this->fileReplayGit($root, ['status', '--porcelain', '--untracked-files=no']), 'Clean tracked files');

@@ -213,7 +213,8 @@ def read_queue_cursor(path):
 
 
 def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
-		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False):
+		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False,
+		settle_seconds=0):
 	"""Bounded recurring observer; retain unconfirmed changes across windows.
 
 	A successful shell exit is not evidence that the journal is clean.
@@ -232,27 +233,48 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 	identity, _ = snapshot()
 	probes = wakes = 0
 	last = "no-dirty-hint"
+	# A late dependent SQL mutation need not replace the editorial marker.
+	# Follow a real hint through a short settling interval after clean SQL.
+	# This is not a permanent poller: unchanged idle windows use no PHP.
+	settle_until = settle_next = 0
+	settle_interval = 1.0
+	settle_probes = 0
+	real_hint = False
 	while clock() < deadline:
 		current_identity, current = snapshot()
 		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
-		if current == previous:
+		changed = current != previous
+		tail = not changed and settle_seconds > 0 and clock() <= settle_until and \
+			settle_probes < 3 and probes < 8
+		if not changed and (not tail or clock() < settle_next):
 			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 			continue
 		if probes >= 12 or wakes >= 4:
 			return "service-budget", probes, wakes
 		if deadline - clock() < 3:
-			return "hint-deferred", probes, wakes
+			return "hint-deferred" if changed else last, probes, wakes
 		gate = eligible()
 		if gate != "ready":
 			last = gate
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		probes += 1
+		if changed and previous is not None:
+			real_hint = True
+		if tail:
+			settle_probes += 1
+			settle_next = clock() + settle_interval
 		status = probe(min(6, deadline - clock()), interval_ms, single=True)
 		if status == "idle":
-			save_cursor(current)
-			previous = current
+			if changed:
+				save_cursor(current)
+				previous = current
+			if real_hint and settle_seconds > 0:
+				settle_until = clock() + settle_seconds
+				settle_next = clock() + settle_interval
+				settle_probes = 0
+				real_hint = False
 			last = "service-clean" if wakes else "no-dirty-hint"
 			continue
 		if status == "dirty":
@@ -262,6 +284,14 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 				return "hint-deferred", probes, wakes
 			status = wake()
 			if status.startswith("runner-returned-"):
+				# After a tail detects real dirty SQL, confirm the runner
+				# again even with an unchanged hint. The bounded tail is
+				# renewed only after confirmed clean SQL, not on shell exit.
+				if tail:
+					real_hint = True
+					settle_until = clock() + settle_seconds
+					settle_next = clock()
+					settle_probes = 0
 				wakes += 1
 			if status == "runner-returned-zero":
 				last = status
@@ -473,7 +503,7 @@ def main():
 				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake, read_queue_cursor(cursor),
 					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible,
-					mutation_only=True)
+					mutation_only=True, settle_seconds=4)
 			else:
 				status, batches = observe_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake if args.wake else None)

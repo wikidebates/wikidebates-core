@@ -242,3 +242,17 @@ Anonymous and unrelated requests, quarantine, expired seals without pending work
 and repeated tokens cannot do so. No journal row, cache record or repair worker
 is written/started by the GET. This is a scheduling hint only; the worker's
 independent locks, authorization, repair and publication are unchanged.
+
+## Settle the SQL journal after an editorial wake
+
+The recurring production observer also performs up to three short follow-up
+SQL checks after a genuine changed editorial marker has reached a clean
+journal, during a four-second settling interval. If an ordinary pending
+mutation arrives without replacing the marker, the same authorized runner is
+woken again. The existing per-window twelve-probe/four-wake ceilings, deployment
+and launcher locks, quarantine behavior and confirmed idle watermark remain in
+force. Follow-up checks are skipped once eight probes have been spent, leaving
+capacity for new editorial markers; an entirely idle window still uses no PHP.
+No HTTP request needs to cause this follow-up. This mitigates late indirect
+SQL mutations; it does not guarantee service while the observer is absent,
+blocked by deployment, or after a window has exhausted its budget.
