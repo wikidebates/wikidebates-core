@@ -2986,7 +2986,8 @@ PHP;
 
 	/** Exercise both actual special-page POSTs, with independent graph maintenance between them. */
 	public function confirmRenameWithWorker( string $from, string $to, string $editor, string $password,
-		int $parentId, callable $repairAfterMove, callable $repairAfterConfirm, array $required ): void {
+		int $parentId, callable $repairAfterMove, callable $repairAfterConfirm, array $required,
+		bool $deferredConfirm = false ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -3028,6 +3029,32 @@ PHP;
 		] ), $cookies );
 		same( 200, $first['status'], 'First actual article after independent repair' );
 		$this->content( $first, $required, [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+
+		if ( $deferredConfirm ) {
+			// A second independent mutation after the first gate was
+			// consumed. No observer or repair may run before the first GET.
+			$saved = $this->editorialRequest( $action, $cookies, $fields );
+			same( 303, $saved['status'], 'Successful parent confirmation is not replayed' );
+			parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
+			same( $to, str_replace( '_', ' ', $query['title'] ?? '' ), 'Redirect preserves moved argument' );
+			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $to, 'useskin' => $skin,
+				] ), $cookies );
+				same( 503, $pending['status'], 'Parent confirmation has a new continuation' );
+				$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			}
+			$repairAfterConfirm();
+			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
+				$ready = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $to, 'useskin' => $skin,
+				] ), $cookies );
+				same( 200, $ready['status'], 'First real article after delayed parent confirmation' );
+				$this->content( $ready, $required, [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+			}
+			return;
+		}
 
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		$lockPath = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-wakeup-active.lock';

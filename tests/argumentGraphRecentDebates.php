@@ -1011,6 +1011,37 @@ try {
 				$repairForRename();
 			}, [ $alpha ] );
 		$commit();
+
+		// The production regression occurred when the fast worker did
+		// not finish before the return. Exercise that path too, retaining
+		// the active-worker case above and without any real public edits.
+		$slowName = 'WD native recent delayed parent';
+		Title::clearCaches();
+		$beforeSlow = $queue->current( $parentId );
+		$httpLab->confirmRenameWithWorker( $confirmedName, $slowName, $editorName, $password,
+			$parentId, $repairForRename, static function () use ( $queue, $parentId, $beforeSlow,
+				$slowName, $alpha, $label, $commit, $services, $repairForRename, $probeDb,
+				$movedId, $language, $contract ): void {
+				Title::clearCaches();
+				$record = $queue->current( $parentId );
+				check( is_array( $record ) && $record['revisionId'] > $beforeSlow['revisionId'] &&
+					$record['generation'] !== $beforeSlow['generation'], 'Delayed confirmation committed a new parent revision' );
+				$rev = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $alpha ), 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				$content = $rev?->getContent( \MediaWiki\Revision\SlotRecord::MAIN );
+				check( $content instanceof \MediaWiki\Content\WikitextContent &&
+					str_contains( $content->getText(), '|page=' . $slowName ) &&
+					str_contains( $content->getText(), '|' . $label . '=' . $slowName ), 'Delayed confirmation actually saves target and label' );
+				$child = Title::newFromText( $slowName );
+				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				$commit();
+				check( $revision !== null, 'Delayed move has the current child revision' );
+				same( 'pending', GraphMoveReadiness::observeOnPrimary( $probeDb, $child, $movedId,
+					$revision->getId(), $language, $contract ), 'Delayed confirmation remains dirty before real repair' );
+				$repairForRename();
+			}, [ $alpha ], true );
+		$commit();
 	}
 
 	// Real move without redirect, followed by the same delayed cache refresh.

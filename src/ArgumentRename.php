@@ -397,7 +397,10 @@ final class ArgumentRename {
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
 		DeferredUpdates::addCallableUpdate( static function () use ( $context, $proposal, &$result, &$sources, $finish ): void {
 			if ( $sources ) {
-				self::rememberMovedArgument( $context, ArgumentCandidates::title( $proposal['new'] ), $proposal['child'] );
+				$title = ArgumentCandidates::title( $proposal['new'] );
+				if ( $title ) {
+					self::rememberMovedArgument( $context, $title, $proposal['child'] );
+				}
 				ArgumentRelationRefresh::afterRename(
 					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
 				);
