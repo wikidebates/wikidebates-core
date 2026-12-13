@@ -1299,6 +1299,10 @@
 			"value": false,
 			"description": "Independent literal French argument file class review; disabled by default. Separate read epoch and exact new-publication approval. No global, indirect, legacy or shared-profile approval."
 		},
+		"WikidebatesNativeGraphStandardProfileTransition": {
+			"value": false,
+			"description": "Separately reviewed canonical exact V3 sources for standard-profile transition. Disabled by default. Exact original runtime source tuples and security epoch; no re-signing or page scope expansion."
+		},
 		"WikidebatesNativeGraphStandardVectorProfile": {
 			"value": false,
 			"description": "Explicitly reviewed standard anonymous default Vector profile for canonical FR/EN views. Disabled by default; incompatible requests render normally. Does not authorize historical file replay."

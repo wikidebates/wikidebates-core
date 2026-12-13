@@ -21,6 +21,7 @@ use MobileFrontend\Devices\DeviceDetectorService;
 final class GraphHtmlProfile {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlProfileReview';
 	public const STANDARD_VECTOR_CONFIG = 'WikidebatesNativeGraphStandardVectorProfile';
+	public const TRANSITION_CONFIG = 'WikidebatesNativeGraphStandardProfileTransition';
 	private const STANDARD_VECTOR_DOMAIN = 'wikidebates-standard-vector-v1';
 	private const DOMAIN = 'wikidebates-reviewed-html-profile-v1';
 	private const DURABLE_DOMAIN = 'wikidebates-reviewed-html-profile-v2';
@@ -74,6 +75,62 @@ final class GraphHtmlProfile {
 		$parts[7] = [self::STANDARD_VECTOR_DOMAIN];
 		$parts[8] = ['effective-language', $lang];
 		return ['variant' => json_encode($parts, JSON_THROW_ON_ERROR), 'cohort' => 'desktop'];
+	}
+
+	/**
+	 * Explicit, separately reviewed equivalence of original canonical exact
+	 * publications and the standard profile. Never discover arbitrary old
+	 * variants or approve a source by inspecting its current page content.
+	 * The ordinary V3 seal/identity/live-source checks remain mandatory.
+	 */
+	public static function transitionApproval(Config $config, Title $title, string $skin,
+		string $contract, ?string $profile, array $identity): ?array {
+		try {
+			if ($profile === null || !self::standardRequired($config, $skin) ||
+				$config->get(GraphFileRetention::CONFIG) !== true) { return null; }
+			$review = $config->get(self::TRANSITION_CONFIG);
+			$epoch = FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
+				$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity));
+			if ($epoch === null || !is_array($review) || count($review) !== 2 ||
+				($review['security_epoch'] ?? null) !== $epoch || !is_array($review['sources'] ?? null) ||
+				$review['sources'] === [] ||
+				array_diff_key($review['sources'], ['vector' => true, 'vector-2022' => true, 'minerva' => true])) {
+				return null;
+			}
+			foreach ($review['sources'] as $sources) {
+				if (!is_array($sources) || !array_is_list($sources) || !$sources || count($sources) > 128) {
+					return null;
+				}
+				foreach ($sources as $source) {
+					if (!is_string($source) || !preg_match('/\A[a-f0-9]{64}\z/D', $source)) { return null; }
+				}
+				if (count(array_unique($sources)) !== count($sources)) { return null; }
+			}
+			if (!isset($review['sources'][$skin])) { return null; }
+			$ua = $skin === 'minerva' ? Prewarm::userAgent('android') : VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+			$exact = GraphHtmlCache::prewarmVariant($title->getFullURL(), (string)$config->get('Server'),
+				$config->get('LanguageCode'), $skin, $ua);
+			if ($exact === null || $exact === $profile ||
+				self::forPrewarm($config, $title, $skin, $contract, $exact, $identity) !== $profile) {
+				return null;
+			}
+			return ['variant' => $exact, 'skin' => $skin, 'security_epoch' => $epoch,
+				'sources' => $review['sources'][$skin]];
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/** Structural selection only. Authenticate the original variant, never the new key. */
+	public static function transitionMatches(array $approval, ?array $entry): bool {
+		if (($entry['variant'] ?? null) !== $approval['variant'] ||
+			($entry['retention']['version'] ?? null) !== 3 ||
+			($entry['retention']['security_epoch'] ?? null) !== $approval['security_epoch'] ||
+			!is_array($entry['identity'] ?? null) || ($entry['identity']['skin'] ?? null) !== $approval['skin']) {
+			return false;
+		}
+		$source = FileReplayPolicy::legacySource($entry['identity'], 'html');
+		return $source !== null && in_array($source, $approval['sources'], true);
 	}
 
 	public static function mobileDevices($config, array $devices): array {

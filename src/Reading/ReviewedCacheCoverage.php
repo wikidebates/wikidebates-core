@@ -160,6 +160,16 @@ final class ReviewedCacheCoverage {
 			}
 			$variant = $profile ?? $variant;
 			[$state, $entry] = self::snapshot($html, $key, $variant, $identity);
+			if (in_array($state, ['missing', 'invalid'], true)) {
+				$approval = GraphHtmlProfile::transitionApproval($config, $title, $actualSkin, $contract, $profile, $identity);
+				if ($approval !== null) {
+					[$oldState, $oldEntry] = self::snapshot($html, $key, $approval['variant'], $identity);
+					if ($oldState === 'candidate' && GraphHtmlProfile::transitionMatches($approval, $oldEntry)) {
+						$state = $oldState;
+						$entry = $oldEntry;
+					}
+				}
+			}
 			$result[$name] = $state === 'candidate' ?
 				(self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
 				: $state;

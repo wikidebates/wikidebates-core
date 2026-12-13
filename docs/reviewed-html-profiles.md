@@ -122,3 +122,32 @@ or rewrite is performed. Migration/reuse of historical exact keys is a separate
 step requiring original authenticated provenance and equivalence evidence.
 The setting must remain disabled in production pending integrated FR/EN,
 actual fork, renderer and source review, and coordinated delivery.
+
+## Transition from original canonical exact V3 keys
+
+`$wgWikidebatesNativeGraphStandardProfileTransition` defaults to false. It is
+a separate explicit review, not inferred from enabling a standard profile.
+It contains exactly a `security_epoch` (the current effective file replay
+epoch, including existing scoped approval where applicable) and `sources`,
+a nonempty map keyed by actual skin name (vector, vector-2022 or minerva).
+Each value is a nonempty list of at most 128 distinct original runtime
+source digests, computed by `FileReplayPolicy::legacySource($identity, 'html')`.
+Approve only source tuples whose historical canonical desktop or Android
+render has been independently reviewed for equivalence to the enabled standard
+profile, including the deployed skin, renderer, settings and other sources.
+This approval cannot expand subject scope or replace source/visibility checks.
+
+When the eligible shared key has no structural candidate, inspect at most
+one exact canonical predecessor for that skin (desktop or Android). Never
+scan a directory or choose an arbitrary browser variant. Only original V3
+files with the approved epoch, source tuple and original key can qualify.
+The existing store generation, deadline, original MAC, current subject and
+live source admission are mandatory. A present refused shared candidate
+never falls back to a predecessor. The original is served in place, not
+renamed, copied, re-keyed or re-signed. CLI and passive coverage use the same
+transition selection; strict new Reading publication does not gain authority
+from a historical alias. Existing Reading files retain independent admission.
+Disabling the transition withdraws the alias, without deleting files. Original
+iPhone files remain untouched for rollback; Android is the sole canonical
+mobile predecessor. Do not populate production approval before independent
+historical source review and integration tests.

@@ -133,6 +133,21 @@ final class GraphHtmlCache {
 			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
 	}
 
+	/**
+	 * Only if the new standard key has no candidate. The original exact
+	 * file keeps its key, MAC, generation, bytes and deadline. This helper
+	 * never returns a source for strict new Reading publication.
+	 */
+	private static function transitionEntry(Store $store, $title, string $skin, string $contract,
+		?string $profile, array $identity): ?array {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$approval = GraphHtmlProfile::transitionApproval($config, $title, $skin, $contract, $profile, $identity);
+		if ($approval === null || !method_exists($store, 'readSealedCandidate')) { return null; }
+		$entry = $store->readSealedCandidate($title->getPrefixedDBkey(), $approval['variant'],
+			FileReplayPolicy::indirectEnabled());
+		return GraphHtmlProfile::transitionMatches($approval, $entry) ? $entry : null;
+	}
+
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
 	private static function identity($config, string $contract, string $skin,
 		int $id, int $revision, string $touched): array {
@@ -222,13 +237,19 @@ final class GraphHtmlCache {
 			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
 				return null;
 			}
-			// An old exact file must not acknowledge preparation of a new
-			// profile. Reading may still use an admitted exact source.
+			// Only separately approved original V3 transition sources can
+			// acknowledge the new profile. Strict Reading remains independent.
 			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
 				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $lookup, $identity,
 					$store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'], !$allowExactSource);
+				if (!$allowExactSource && $profile !== null && $entry === null) {
+					$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+					if ($entry !== null) {
+						return self::admits($entry, $title, $identity) ? $entry : null;
+					}
+				}
 				// A retained file may satisfy its own prewarm, but a new
 				// Reading fragment still needs a strictly current source.
 				if (($entry['variant'] ?? null) === $lookup &&
@@ -434,7 +455,12 @@ final class GraphHtmlCache {
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
 			$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-			if (($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)) {
+			$lookup = $variant;
+			if ($entry === null && $profile !== null) {
+				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+				$lookup = $entry['variant'] ?? $variant;
+			}
+			if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
 					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
@@ -448,7 +474,7 @@ final class GraphHtmlCache {
 				echo $entry['body'];
 				return true;
 			}
-			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
 				// A temporary refusal is a fresh ordinary view, not a fill.
 				return self::bypass($context, 'retained-file');
 			}
