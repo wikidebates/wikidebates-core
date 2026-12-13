@@ -73,7 +73,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
 		'WikidebatesReadingSharedFragments' => is_file( $state . '/shared-reading' ),
 		'WikidebatesReadingCacheDirectory' => $state . '/reading',
-		...(getenv('WD_TEST_READING_PARSER_DEADLINE') === '1' ?
+		...((getenv('WD_TEST_READING_PARSER_DEADLINE') === '1' || getenv('WD_TEST_READING_RETAINED_HTML') === '1') ?
 			['WikidebatesReadingCacheTTL' => (int)($cfg['fixture_reading_file_ttl'] ?? 0)] : []),
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesCachePreparationFarmDirectory' => ($cfg['dual_wiki'] ?? false) === true ?
@@ -87,7 +87,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheSharedMobileProfile' => getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1' &&
 			is_file($state . '/standard-mobile-profile'),
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
-		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
+		'MinervaFileCacheTTL' => getenv('WD_TEST_READING_RETAINED_HTML') === '1' ?
+			(int)($cfg['fixture_html_file_ttl'] ?? 0) : 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
 			...(is_file( $state . '/reading-private-transform' ) ? [
 				'ParserOutputPostCacheTransform' => [ static function ( $po, &$text, &$options ): void {
