@@ -34,13 +34,16 @@ final class WDGraphHttpSourceCache extends Maintenance {
 		$config = $services->getMainConfig();
 		$mode = $this->getOption('mode');
 		$generation = $mode === 'cold' ? 'after' : 'before';
+		$redis = getenv('WD_TEST_NATIVE_SOURCE_REDIS');
+		$redisMode = is_string($redis) && $redis !== '';
 		if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 			WikiMap::getCurrentWikiId() !== $cfg['database'] ||
 			$config->get('LanguageCode') !== $cfg['language'] ||
 			!in_array($mode, ['warm', 'inspect', 'cold'], true) ||
 			($cfg['fixture_native_cache_generation'] ?? null) !== $generation ||
-			!str_ends_with($config->get('CachePrefix'), '-native-source-' . $generation) ||
-			$config->get('MainCacheType') !== CACHE_DB || !$config->get('EnableSidebarCache')) {
+			!str_ends_with($config->get('CachePrefix'), '-native-source-' . ($redisMode ? 'fixed' : $generation)) ||
+			$config->get('MainCacheType') !== ($redisMode ? 'wd-fixture-main' : CACHE_DB) ||
+			!$config->get('EnableSidebarCache')) {
 			throw new RuntimeException('Invalid native cache generation');
 		}
 		$actor = $services->getUserFactory()->newFromId((int)$this->getOption('actor-id'));
@@ -111,6 +114,39 @@ final class WDGraphHttpSourceCache extends Maintenance {
 			throw new RuntimeException('Unexpected native ParserCache generation result');
 		}
 		$keys = ['message' => $msgCache->getCheckKey($language)];
+		$stableKeys = [];
+		if ($redisMode) {
+			$factory = $services->getObjectCacheFactory();
+			foreach (['main' => 'MainCacheType', 'session' => 'SessionCacheType',
+				'message' => 'MessageCacheType', 'parser' => 'ParserCacheType'] as $name => $selector) {
+				$store = $factory->getInstance($config->get($selector));
+				if (!$store instanceof \\Wikimedia\\ObjectCache\\RedisBagOStuff) {
+					throw new RuntimeException('Expected real native Redis store');
+				}
+				$key = $store->makeKey('wd-disposable-source-cache-probe', $name);
+				if (in_array($name, ['main', 'session'], true)) {
+					if ($mode === 'warm' && !$store->set($key, 'preserve-' . $name, 600)) {
+						throw new RuntimeException('Cannot write disposable stable-store sentinel');
+					}
+					if ($store->get($key) !== 'preserve-' . $name) {
+						throw new RuntimeException('Main/session generation unexpectedly changed');
+					}
+					$stableKeys[$name] = $key;
+				} else {
+					$keys[$name . '-redis'] = $key;
+				}
+			}
+			$stash = $services->getMainObjectStash();
+			$key = $stash->makeKey('wd-disposable-source-cache-probe', 'stash');
+			if ($mode === 'warm' && !$stash->set($key, 'preserve-stash', 600)) {
+				throw new RuntimeException('Cannot write disposable stash sentinel');
+			}
+			if ($stash->get($key) !== 'preserve-stash') {
+				throw new RuntimeException('Main stash generation unexpectedly changed');
+			}
+			$stableKeys['stash'] = $key;
+			$stableKeys['prefix'] = $config->get('CachePrefix');
+		}
 		$sidebarHit = [];
 		$message = $msgCache->getMsgFromNamespace($source->getDBkey(), $language);
 		if ($mode === 'cold' ? $message !== false : $message !== $needle) {
@@ -138,7 +174,7 @@ final class WDGraphHttpSourceCache extends Maintenance {
 		$flush();
 		$this->output(json_encode([
 			'revision' => $page->getLatest(), 'cache_epoch' => $config->get('CacheEpoch'),
-			'keys' => $keys, 'parser_hit' => $hit instanceof ParserOutput,
+			'keys' => $keys, 'stable_keys' => $stableKeys, 'parser_hit' => $hit instanceof ParserOutput,
 			'message_present' => $message === $needle, 'sidebar_hit' => $sidebarHit,
 		], JSON_THROW_ON_ERROR) . "\n");
 		return true;

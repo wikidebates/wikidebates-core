@@ -9,6 +9,37 @@ function wdGraphHttpSettings( $settings ): void {
 		!in_array($sourceGeneration, ['before', 'after'], true))) {
 		throw new RuntimeException('Invalid disposable native cache generation');
 	}
+	$redis = getenv('WD_TEST_NATIVE_SOURCE_REDIS');
+	$sourceRedis = $sourceGeneration !== null && is_string($redis) && $redis !== '';
+	$redisOverrides = [];
+	if ($sourceRedis) {
+		if (getenv('WD_TEST_DISPOSABLE_MARIADB') !== '1' ||
+			!preg_match('~\\A/tmp/wikidebates-lab-[A-Za-z0-9]+/redis\\.sock\\z~D', $redis) ||
+			filetype($redis) !== 'socket') {
+			throw new RuntimeException('Invalid disposable Redis source-cache socket');
+		}
+		$prefix = 'wd-graph-http-' . $cfg['database'] . '-native-source';
+		$store = static fn(string $space): array => [
+			'class' => \\Wikimedia\\ObjectCache\\RedisBagOStuff::class, 'servers' => [$redis],
+			'keyspace' => $prefix . '-' . $space, 'persistent' => false
+		];
+		$redisOverrides = [
+			'ObjectCaches' => [
+				'wd-fixture-main' => $store('main'),
+				'wd-fixture-session' => $store('session'),
+				'wd-fixture-message' => $store('message-' . $sourceGeneration),
+				'wd-fixture-parser' => $store('parser-' . $sourceGeneration)
+			],
+			'MainCacheType' => 'wd-fixture-main',
+			'SessionCacheType' => 'wd-fixture-session',
+			'MessageCacheType' => 'wd-fixture-message',
+			'ParserCacheType' => 'wd-fixture-parser',
+			'WANObjectCache' => ['cache' => new \\Wikimedia\\ObjectCache\\RedisBagOStuff(
+				$store('wan-' . $sourceGeneration)
+			)],
+			'UseLocalMessageCache' => false
+		];
+	}
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
@@ -29,7 +60,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
 			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : '') .
-			($sourceGeneration === null ? '' : '-native-source-' . $sourceGeneration),
+			($sourceGeneration === null ? '' : '-native-source-' . ($sourceRedis ? 'fixed' : $sourceGeneration)),
+		...$redisOverrides,
 		// Request-local non-SQL stash only for this single-primary diagnostic.
 		// It exercises native cookie emission, not cross-request replication consistency.
 		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,

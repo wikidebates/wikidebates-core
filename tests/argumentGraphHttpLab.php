@@ -1463,6 +1463,15 @@ final class WDGraphHttpLab {
 			$newNative = $sourceCache('cold');
 			same($oldNative['revision'], $newNative['revision'], 'Same dependent page revision across generations');
 			same($oldNative['cache_epoch'], $newNative['cache_epoch'], 'No CacheEpoch change to manufacture a miss');
+			if (getenv('WD_TEST_NATIVE_SOURCE_REDIS')) {
+				check(count($oldNative['stable_keys']) === 4, 'Main, session, stash and prefix checked');
+				same($oldNative['stable_keys'], $newNative['stable_keys'], 'No main/session/stash keyspace rotation');
+				foreach ($oldNative['keys'] as $name => $key) {
+					check(isset($newNative['keys'][$name]) && $newNative['keys'][$name] !== $key,
+						'Changed native source key: ' . $name);
+				}
+				echo "WD_NATIVE_REDIS_SELECTIVE_GENERATION=PASS\\n";
+			}
 			check($oldNative['keys'] !== $newNative['keys'] && !$newNative['parser_hit'] &&
 				!$newNative['message_present'] && $newNative['sidebar_hit'] === ['vector' => false, 'minerva' => false],
 				'New native cache namespace is cold and contains no removed message');
