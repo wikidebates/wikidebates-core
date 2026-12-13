@@ -2108,6 +2108,112 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	/** Actual class publications with original output evidence and independent pilot. */
+	public function literalClassPublication(array $pages, array $model, string $modelHash): void {
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::readerContract($cfg['review'], 'fr');
+		check(is_string($contract), 'Exact disposable class contract');
+		$this->request($pages['class'], 'vector', ['Cache-Control: no-cache', 'X-WD-Test-Profile-Environment: yes']);
+		$environment = json_decode(file_get_contents($this->state . '/profile-environment.json'), true, 16, JSON_THROW_ON_ERROR);
+		check(is_string($environment) && preg_match('/\A[a-f0-9]{64}\z/D', $environment), 'Actual renderer environment');
+		$review = ['security_epoch' => hash('sha256','disposable-literal-class-epoch'), 'publication' => [
+			'graph_contract' => $contract, 'environment_sha256' => $environment,
+			'review_sha256' => hash('sha256','disposable-class-renderer-review'),
+			'model' => $model, 'model_sha256' => $modelHash,
+		]];
+		$pilot = \MediaWiki\Title\Title::newFromText($pages['pilot']);
+		$i = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle($pilot);
+		check(is_array($i), 'Independent pilot subject');
+		$scope = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::scopeDigest($pilot->getPrefixedDBkey(),
+			['pageid'=>$i['pageId'],'revision'=>$i['revisionId'],'touched'=>$i['touched']]);
+		check(is_string($scope), 'Exact pilot digest');
+		$cfg['fixture_file_replay'] = ['security_epoch'=>hash('sha256','disposable-class-pilot'),
+			'legacy_sources'=>[], 'scope'=>[$scope]];
+		$cfg['fixture_literal_class'] = $review;
+		$policy = \MediaWiki\Extension\Wikidebates\Reading\LiteralFileReplayReview::validated($review, 'fr',
+			$cfg['fixture_file_replay'], false);
+		check(is_array($policy), 'Distinct disposable class approval');
+		$epoch = $policy['epoch'];
+		$write = static function (array $values) use ($path): void {
+			check(file_put_contents($path,json_encode($values, JSON_THROW_ON_ERROR)) !== false,'Disposable config updated');
+		};
+		$seals = function (array $files, ?string $expectedEpoch, int $count, string $label) use ($model): void {
+			$seen = 0;
+			foreach ($files as $file=>$facts) {
+				if (!str_ends_with($file,'.cache')) { continue; }
+				$entry = json_decode(gzdecode(file_get_contents($file)),true,512,JSON_THROW_ON_ERROR);
+				if ($expectedEpoch === null) {
+					check(!in_array($entry['retention']['version'] ?? null,[2,3],true),$label . ': not independent V3');
+				} else {
+					// The guarded disposable fixture proof log contains only synthetic data.
+					if (($entry['retention']['version'] ?? null) !== 3) {
+						$debug = file($this->state . '/proof-debug.log', FILE_IGNORE_NEW_LINES);
+						echo 'WD_LITERAL_FIXTURE_OUTPUT ' . json_encode(array_slice($debug ?: [],-5),JSON_THROW_ON_ERROR) . "\n";
+					}
+					same(3,$entry['retention']['version'] ?? null,$label . ': actual V3');
+					same($expectedEpoch,$entry['retention']['security_epoch'],$label . ': exact class or pilot epoch');
+					same([$model],$entry['retention']['transclusions'],$label . ': original template');
+				}
+				check(!array_key_exists('_file_class_publication',$entry['metadata'] ?? []),'Request-local proof not serialized');
+				$seen++;
+			}
+			same($count,$seen,$label . ': exact file count');
+		};
+		try {
+			$write($cfg);
+			$this->warm($pages['class'],['WD graph readable summary']);
+			$snapshot = $this->parentRetentionSnapshot($pages['class'],true);
+			$seals($snapshot['files'],$epoch,3,'Class HTML');
+			$this->clearReading($pages['class']);
+			$derived = $this->assertReading($pages['class'],'created','vector-file');
+			check(!isset($derived['_file_class_publication']),'Request-local proof not exported');
+			$reading = $this->targetedFragmentFiles($pages['class']);
+			$seals($reading,$epoch,1,'Strictly derived class Reading');
+			same($snapshot,$this->parentRetentionSnapshot($pages['class']),'Class originals unchanged after replays');
+			$this->warm($pages['pilot'],['WD graph readable summary']);
+			$pilotFiles = $this->parentRetentionSnapshot($pages['pilot'],true);
+			$seals($pilotFiles['files'],$cfg['fixture_file_replay']['security_epoch'],3,'Existing pilot independent');
+			$this->readApi($pages['pilot'],'vector','parser','literal-pilot-direct');
+			$pilotReading = $this->targetedFragmentFiles($pages['pilot']);
+			$seals($pilotReading,$cfg['fixture_file_replay']['security_epoch'],1,'Pilot direct Reading');
+			foreach (['syntax','language','late'] as $label) {
+				$this->warm($pages[$label],['WD graph readable summary']);
+				$other = $this->parentRetentionSnapshot($pages[$label],true);
+				$seals($other['files'],null,3,'Unsupported ' . $label);
+			}
+			// Direct parser fallback is deliberately not a class publication.
+			$this->readApi($pages['direct'],'vector','parser','literal-direct-api');
+			$seals($this->targetedFragmentFiles($pages['direct']),null,1,'Unsupported direct class Reading');
+			$frozen = $cfg;
+			$frozen['fixture_literal_class']['publication'] = false;
+			$frozen['fixture_replay_cache_epoch'] = '20230101000000';
+			$write($frozen);
+			same($snapshot,$this->parentRetentionSnapshot($pages['class']),'Freeze and CacheEpoch change preserve actual class HTML');
+			$this->readApi($pages['class'],'minerva','fragment-cache','literal-frozen-reading');
+			same($reading,$this->targetedFragmentFiles($pages['class']),'Freeze preserves original Reading bytes');
+			same($pilotFiles,$this->parentRetentionSnapshot($pages['pilot']),'Class freeze preserves pilot');
+			$this->readApi($pages['pilot'],'minerva','fragment-cache','literal-frozen-pilot');
+			same($pilotReading,$this->targetedFragmentFiles($pages['pilot']),'Pilot Reading independent');
+			$this->warm($pages['frozen'],['WD graph readable summary']);
+			$noNew = $this->parentRetentionSnapshot($pages['frozen'],true);
+			$seals($noNew['files'],null,3,'Freeze prevents new class publications');
+			$before = $this->renderCount();
+			$coverage = json_decode($this->profileMaintenance(['coverage']),true,32,JSON_THROW_ON_ERROR);
+			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] >= 2,
+				'Passive coverage observes both independently approved classes');
+			same($before,$this->renderCount(),'Coverage does not render');
+			same($snapshot,$this->parentRetentionSnapshot($pages['class']),'Coverage leaves originals unchanged');
+			$frozen['fixture_literal_class']['security_epoch'] = hash('sha256','disposable-class-revoked');
+			$write($frozen);
+			check($this->request($pages['class'],'vector')['cache'] !== 'HIT','Explicit class revocation refuses original');
+			$this->readApi($pages['class'],'minerva','parser','literal-revoked-reading');
+			same($pilotFiles,$this->parentRetentionSnapshot($pages['pilot']),'Class revocation cannot revoke pilot');
+			echo "WD_LITERAL_CLASS_HTTP=PASS\n";
+		} finally { file_put_contents($path,$raw); }
+	}
+
 	/** New real files carry their own immutable source witness, not a migrated V1 list. */
 	public function parentRetentionSourcePublication(string $title, int $actorId, callable $afterEvent): void {
 		$path = $this->state . '/config.json';
