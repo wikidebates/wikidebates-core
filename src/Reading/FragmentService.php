@@ -391,7 +391,12 @@ class FragmentService {
 								}
 								return $seal;
 							} : null,
-							$reviewed && !$interactiveDerived && FileReplayPolicy::independentDeadlineEnabled());
+							// A currently admitted native ParserOutput is fresh publication
+							// evidence, not the lifetime of the resulting Reading file.
+							// Use the existing independent V3 deadline policy; HTML-derived
+							// fragments still inherit their original file deadline.
+							$reviewed && (!$interactiveDerived || $parserDerived) &&
+								FileReplayPolicy::independentDeadlineEnabled());
 					}
 				} catch (\Throwable $e) { self::log($e); }
 				finally { FileSecurityFence::release($fence); }
