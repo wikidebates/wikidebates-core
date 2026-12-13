@@ -945,9 +945,17 @@ final class WDGraphHttpLab {
 			} finally {
 				$event('subject-restore');
 			}
-			same($original[$argument], $snapshot($argument), 'Unrelated argument originals preserved');
+			same($original[$argument], $snapshot($argument), 'Unrelated argument originals usable even during editorial repair');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($reading, $this->targetedFragmentFiles($argument), 'Historical Reading survives unrelated editorial repair');
 			echo "WD_DURABLE_PUBLIC_SCOPE_PROJECT=PASS\n";
-			// Keep the debate requirement independent of the namespace lifecycle.
+			// New publications still need a clean graph. Repair through the
+			// independent native worker, never fabricate a checkpoint.
+			$id = \MediaWiki\Title\Title::newFromText($argument)->getArticleID();
+			$repair = json_decode($this->profileMaintenance(['native-file-event',
+				'--page-id=' . $id, '--event=repair', '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			check(in_array($repair['status'], ['empty', 'reconciled-candidates'], true),
+				'Independent native repair before new debate publication');
 			$this->warm($debate, []);
 			$debateOriginal = $snapshot($debate);
 			$write($cfg);

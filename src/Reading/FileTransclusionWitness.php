@@ -136,7 +136,7 @@ final class FileTransclusionWitness {
 	 * Recent V2 supplies its complete signed manifest instead.
 	 */
 	public static function admitsFile(array $sources, Title $title, int $id, int $revision,
-		string $touched, string $contract, ?int $minimumEpoch, array $nodes = []): bool {
+		string $touched, string $contract, ?int $minimumEpoch, array $nodes = [], bool $durable = false): bool {
 		if (!self::valid($sources) || !$title->canExist() || $title->isExternal() ||
 			$id < 1 || $revision < 1 || !preg_match('/\A[0-9]{14}\z/D', $touched) ||
 			!preg_match('/\A[a-f0-9]{64}\z/D', $contract) ||
@@ -163,12 +163,12 @@ final class FileTransclusionWitness {
 			'namespace' => $title->getNamespace(), 'title' => $title->getDBkey()];
 		if (!$add($subject)) { return false; }
 		ksort($byRevision, SORT_NUMERIC);
-		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch);
+		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch, $durable);
 	}
 
 	/** One before/after permission boundary; no permission cache across calls. */
 	private static function verify(array $sources, ?array $subject = null, array $nodes = [],
-		?string $contract = null, ?int $minimumEpoch = null): bool {
+		?string $contract = null, ?int $minimumEpoch = null, bool $durable = false): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$db = $services->getDBLoadBalancer()->getConnection(
@@ -177,7 +177,7 @@ final class FileTransclusionWitness {
 				$db->trxLevel() || $db->getFlag(IDatabase::DBO_TRX)) {
 				return false;
 			}
-			$before = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch);
+			$before = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			if ($before === null) { return false; }
 			$permission = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
@@ -195,7 +195,7 @@ final class FileTransclusionWitness {
 					$checked[$key] = true;
 				}
 			}
-			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch);
+			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			return $after !== null && $after['rows'] === $before['rows'] &&
 				$after['epoch'] === $before['epoch'] && $after['until'] > time() &&
 				!$db->trxLevel() && !$db->getFlag(IDatabase::DBO_TRX);
@@ -205,7 +205,7 @@ final class FileTransclusionWitness {
 	}
 
 	private static function observe(IDatabase $db, array $sources, ?array $subject, array $nodes,
-		?string $contract, ?int $minimumEpoch): ?array {
+		?string $contract, ?int $minimumEpoch, bool $durable): ?array {
 		$result = $pages = [];
 		$epoch = null;
 		$until = PHP_INT_MAX;
@@ -221,8 +221,17 @@ final class FileTransclusionWitness {
 			if ($minimumEpoch !== null) {
 				$query->join(GraphChangeJournal::TABLE, 'c',
 					"c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0")
-					->select(['c.wagc_generation', 'c.wagc_valid_until'])
-					->andWhere(GraphChangeJournal::fencePredicate($db, $contract, time(), $epoch));
+					->select(['c.wagc_generation', 'c.wagc_valid_until']);
+				if ($durable) {
+					// The authenticated historical manifest and live revision/permission
+					// checks are independent of graph freshness. A global quarantine
+					// remains a veto; ordinary pending edits and lease expiry do not.
+					$table = $db->tableName(GraphChangeJournal::TABLE);
+					$query->andWhere("NOT EXISTS (SELECT 1 FROM $table AS file_quarantine
+						WHERE file_quarantine.wagc_namespace < -1)");
+				} else {
+					$query->andWhere(GraphChangeJournal::fencePredicate($db, $contract, time(), $epoch));
+				}
 			}
 			foreach ($query->caller(__METHOD__)->fetchResultSet() as $row) {
 				$rev = (int)$row->rev_id;
@@ -245,7 +254,7 @@ final class FileTransclusionWitness {
 				}
 				if ($minimumEpoch !== null) {
 					$generation = (int)$row->wagc_generation;
-					$deadline = (int)$row->wagc_valid_until;
+					$deadline = $durable ? PHP_INT_MAX : (int)$row->wagc_valid_until;
 					if ($generation < $minimumEpoch || ($epoch !== null && $epoch !== $generation) ||
 						$deadline <= time()) {
 						return null;
