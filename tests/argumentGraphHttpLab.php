@@ -859,7 +859,8 @@ final class WDGraphHttpLab {
 	}
 
 	/** All public page namespaces use the same explicitly approved durable policy. */
-	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor): void {
+	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor,
+		callable $quarantine): void {
 		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 			getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1' &&
@@ -974,6 +975,34 @@ final class WDGraphHttpLab {
 			$debateOriginal = $snapshot($debate);
 			$write($cfg);
 			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
+			echo "WD_DURABLE_PUBLIC_SCOPE_DEBATE=PASS\n";
+			// Use the real journal quarantine, not a dirty editorial entry.
+			// This is the last operation in the disposable database: no
+			// artificial acknowledgement or checkpoint clears the quarantine.
+			$quarantine();
+			foreach ([
+				['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+				['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+				['minerva', $iphone],
+			] as [$skin, $ua]) {
+				$probe = $this->state . '/local-probe.json';
+				if (is_file($probe)) { unlink($probe); }
+				$r = $this->request($argument, $skin, ['X-WD-Test-Local-Probe: ' . $skin], [], $ua);
+				same('BYPASS; reason=retained-file', $r['cache'], 'Quarantine vetoes historical graph HTML');
+				check(is_file($probe), 'Actual local prewarm quarantine probe');
+				same(false, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+					'Quarantine vetoes local prewarm');
+			}
+			$this->readApi($argument, 'vector', 'parser', 'durable-quarantine');
+			foreach ($original[$argument]['files'] as $file => $facts) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+					'Quarantine refuses without overwriting original HTML');
+			}
+			same($reading, $this->targetedFragmentFiles($argument), 'Quarantine refuses without overwriting Reading');
+			same($debateOriginal, $snapshot($debate), 'Independent debate remains admissible in graph quarantine');
+			echo "WD_DURABLE_PUBLIC_SCOPE_QUARANTINE=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {
 			unlink($flag);
