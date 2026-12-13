@@ -181,6 +181,10 @@ if ( $reuse ) {
 	if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
 		fsSave(Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture')->getPrefixedText(),
 			'WD original public interface source');
+		if (getenv('WD_TEST_OFFMAIN_CACHE_DIAGNOSIS') === '1') {
+			fsSave(Title::makeTitle(NS_MEDIAWIKI, 'Wd-cache-diagnostic.css')->getPrefixedText(),
+				'/* WD synthetic CSS */');
+		}
 	}
 	fsFlush();
 	$commit();
@@ -538,6 +542,16 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_OFFMAIN_CACHE_DIAGNOSIS') === '1') {
+			$publish();
+			$httpLab->probeOffMainCacheDiagnosis($human->getId(),
+				static function () use ($commit, $db, $publish): void {
+					$commit();
+					same([], Journal::pending($db), 'Non-MAIN fixture must not invalidate graph rows');
+					$publish();
+				});
+			return;
+		}
 		if (getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1') {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Disposable standard mobile CI only');

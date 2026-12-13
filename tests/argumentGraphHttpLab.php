@@ -868,6 +868,80 @@ final class WDGraphHttpLab {
 		echo "WD_STANDARD_MOBILE_GRAPH_HTTP=PASS\n";
 	}
 
+	/** Observe native off-MAIN refusal paths without changing admission. CI only. */
+	public function probeOffMainCacheDiagnosis(int $actor, callable $renew): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_OFFMAIN_CACHE_DIAGNOSIS') === '1' &&
+			getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1', 'Explicit disposable off-MAIN fixture');
+		$path = $this->state . '/config.json';
+		$raw = file_get_contents($path);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$write = static function (array $data) use ($path): void {
+			check(file_put_contents($path, json_encode($data, JSON_THROW_ON_ERROR)) !== false, 'Write disposable configuration');
+		};
+		$message = \MediaWiki\Title\Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture');
+		$media = \MediaWiki\Title\Title::makeTitle(NS_FILE, 'Wd-durable-source-fixture.png');
+		$css = \MediaWiki\Title\Title::makeTitle(NS_MEDIAWIKI, 'Wd-cache-diagnostic.css');
+		$epoch = hash('sha256', 'fixture-off-main-upload-only');
+		try {
+			// Reuse the exact native upload fixture. Its synthetic approval is
+			// withdrawn before any page view in this diagnosis.
+			check(mkdir($this->state . '/source-uploads', 0700), 'Isolated upload fixture');
+			$cfg['fixture_source_uploads'] = true;
+			$cfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+			$cfg['fixture_indirect_file_retention'] = $epoch;
+			$this->fixtureSecurityEpoch($epoch);
+			$write($cfg);
+			$id = $message->getArticleID();
+			check($id > 0, 'Actual disposable interface message');
+			$setup = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+				'--event=media-setup', '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			same('media-setup', $setup['event'], 'Actual native upload');
+			$this->fixtureSecurityEpoch('revoked');
+			unset($cfg['fixture_file_replay'], $cfg['fixture_indirect_file_retention']);
+			$write($cfg);
+			$renew();
+			$services = \MediaWiki\MediaWikiServices::getInstance();
+			$log = $this->state . '/proof-debug.log';
+			$report = [];
+			foreach (['file' => [$media, 'Disposable media source'],
+				'message' => [$message, 'WD original public interface source'],
+				'css' => [$css, 'WD synthetic CSS']] as $type => [$title, $needle]) {
+				$page = $services->getPageStore()->getPageByName($title->getNamespace(), $title->getDBkey(),
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST);
+				check($page && $page->getLatest() > 0, 'Exact existing fixture revision: ' . $type);
+				foreach (['vector', 'minerva'] as $skin) {
+					$cases = [];
+					for ($round = 0; $round < 2; $round++) {
+						$before = is_file($log) ? count(file($log, FILE_IGNORE_NEW_LINES)) : 0;
+						$r = $this->request($title->getPrefixedText(), $skin);
+						check(str_contains($r['body'], $needle), 'Real rendered synthetic content: ' . $type . '/' . $skin);
+						$lines = is_file($log) ? array_slice(file($log, FILE_IGNORE_NEW_LINES), $before) : [];
+						$outputs = [];
+						foreach ($lines as $line) {
+							$po = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+							if (($po['title'] ?? null) !== $title->getPrefixedDBkey()) { continue; }
+							$outputs[] = [
+								'cache_revision' => $po['revision'], 'cacheable' => $po['cacheable'],
+								'candidate' => $po['candidate'], 'proof_present' => is_array($po['proof']),
+								'proof_revision' => $po['proof']['revision'] ?? null,
+								'calls' => $po['offmain_calls'] ?? []
+							];
+						}
+						$cases[] = ['cache' => $r['cache'], 'outputs' => $outputs];
+					}
+					$report[$type][$skin] = ['subject_revision' => $page->getLatest(), 'requests' => $cases];
+				}
+			}
+			echo 'WD_OFFMAIN_NATIVE_OBSERVATION ' . json_encode($report, JSON_THROW_ON_ERROR) . "\n";
+			echo "WD_OFFMAIN_NATIVE_DIAGNOSIS=COMPLETE\n";
+		} finally {
+			file_put_contents($path, $raw);
+		}
+	}
+
 	/** All public page namespaces use the same explicitly approved durable policy. */
 	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor,
 		callable $quarantine, string $legacy): void {

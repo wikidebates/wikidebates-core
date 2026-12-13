@@ -192,6 +192,12 @@ function wdGraphHttpSettings( $settings ): void {
 				file_put_contents( $state . '/proof-debug.log', json_encode( [
 					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
 					'cacheable' => $po->isCacheable(), 'proof' => $proof,
+					...(getenv('WD_TEST_OFFMAIN_CACHE_DIAGNOSIS') === '1' ? [
+						// No arguments or object state; fixed disposable diagnostic.
+						'offmain_calls' => array_map(static fn(array $frame): string =>
+							($frame['class'] ?? '') . '::' . ($frame['function'] ?? ''),
+							debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 24))
+					] : []),
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
 					...((getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ||
 						getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') ? [
