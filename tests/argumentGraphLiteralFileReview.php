@@ -53,6 +53,24 @@ $derived = $entry + ['metadata'=>['_graph_html'=>['stamp'=>['reason'=>'page-view
 same($base,Review::forAuthenticatedEntry($enabled,$derived,'reading',0),'Only original page-view-derived Reading');
 $derived['metadata']['_graph_html']['profile'] = [];
 same(null,Review::forAuthenticatedEntry($enabled,$derived,'reading',0),'No shared profile authorization');
+// Standalone contract/environment doubles. Real HTTP/SQL checks are separate.
+final class ClassGraphContract {
+	public static string $contract;
+	public static int $calls = 0;
+	public static function configuredContract(string $language): ?string { self::$calls++; return self::$contract; }
+}
+final class ClassEnvironment {
+	public const STANDARD_VECTOR_CONFIG = 'WikidebatesNativeGraphStandardVectorProfile';
+	public const TRANSITION_CONFIG = 'WikidebatesNativeGraphStandardProfileTransition';
+	public static function standardVectorEnabled($config): bool {
+		return $config->get(self::STANDARD_VECTOR_CONFIG) === true;
+	}
+	public static string $digest;
+	public static int $calls = 0;
+	public static function environmentDigest($config): ?string { self::$calls++; return self::$digest; }
+}
+class_alias(ClassGraphContract::class,'MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview');
+class_alias(ClassEnvironment::class,'MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile');
 same([],Review::admissionState($config(false)),'Legacy no-review signature unchanged');
 $state = Review::admissionState($enabled);
 same($state,Review::admissionState($config($review,array_replace($scope,['scope'=>array_reverse($scope['scope'])]))),'Scope order not semantic');
@@ -122,19 +140,6 @@ $changed = $original;
 $changed['retention']['security_epoch'] = $pilotEpoch;
 check(!Seal::verifies($changed,'html','frwikidebates','Test','exact',$key),'Class cannot be relabeled as pilot');
 
-// Standalone contract/environment doubles. Real HTTP/SQL checks are separate.
-final class ClassGraphContract {
-	public static string $contract;
-	public static int $calls = 0;
-	public static function configuredContract(string $language): ?string { self::$calls++; return self::$contract; }
-}
-final class ClassEnvironment {
-	public static string $digest;
-	public static int $calls = 0;
-	public static function environmentDigest($config): ?string { self::$calls++; return self::$digest; }
-}
-class_alias(ClassGraphContract::class,'MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview');
-class_alias(ClassEnvironment::class,'MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile');
 ClassGraphContract::$contract = $p['graph_contract'];
 ClassEnvironment::$digest = $p['environment_sha256'];
 same($base,Review::forAuthenticatedEntry($enabled,$original,'html',0),'Read does not need new renderer review');
