@@ -82,6 +82,12 @@ final class GraphHtmlCache {
 			LiteralFileReplayReview::readBase($config) !== null;
 		if (FileReplayPolicy::epoch($base) !== null || $classCandidate) {
 			$sources = FileTransclusionWitness::capture($output);
+			$links = FileTransclusionWitness::languageLinks($output);
+			if (!FileTransclusionWitness::matchesOutputBoundary($out, $links) ||
+				($state->seen && $state->languageLinks !== $links)) {
+				$sources = null;
+			}
+			$state->languageLinks = !$state->seen ? $links : $state->languageLinks;
 			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
 			if ($classCandidate) {
 				$state->classPublication = LiteralArgumentFilePublication::capture($config, $out, $output,
@@ -493,7 +499,8 @@ final class GraphHtmlCache {
 			}
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
-				'transclusions' => null, 'classExact' => $profile === null, 'classPublication' => null];
+				'transclusions' => null, 'languageLinks' => null,
+				'classExact' => $profile === null, 'classPublication' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -552,6 +559,11 @@ final class GraphHtmlCache {
 					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
 						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
 						$classPublication = $state->classPublication;
+						if ($state->transclusions !== null &&
+							!FileTransclusionWitness::matchesOutputBoundary($out, $state->languageLinks)) {
+							$state->transclusions = null;
+							$classPublication = null;
+						}
 						if ($classPublication !== null && !$classPublication->matchesFinalOutput($out)) {
 							$classPublication = null;
 						}

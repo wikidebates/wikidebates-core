@@ -75,7 +75,12 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
 			// Actual output-stage dependencies in the disposable class fixture.
-			'LanguageLinks' => [ static function ($title, &$links, &$flags) {
+			'LanguageLinks' => [ static function ($title, &$links, &$flags) use ($state) {
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-language-target') &&
+					$title->getPrefixedDBkey() === file_get_contents($state . '/durable-language-target')) {
+					$links[] = 'en:WD supplemental durable fixture';
+				}
 				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
 					$title->getPrefixedDBkey() === 'WD_literal_class_language') {
 					$links[] = 'en:WD supplemental fixture';
@@ -194,6 +199,11 @@ function wdGraphHttpSettings( $settings ): void {
 				return is_file( $state . '/veto-eligibility' ) ? false : null;
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-late-language-target') &&
+					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-late-language-target')) {
+					$out->addLanguageLinks(['en:WD late durable fixture']);
+				}
 				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
 					$out->getTitle()?->getPrefixedDBkey() === 'WD_literal_class_late') {
 					$out->addLanguageLinks(['en:WD late fixture']);

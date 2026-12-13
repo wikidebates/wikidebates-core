@@ -53,6 +53,38 @@ final class FileTransclusionWitness {
 		return array_values($byRevision);
 	}
 
+	/** Refuse a known untracked producer, including at the final output boundary. */
+	private static function supportedModules(object $output): bool {
+		return !in_array('ext.categoryTree', $output->getModules(), true) &&
+			!in_array('ext.Interlanguage', $output->getModules(), true) &&
+			!in_array('ext.categoryTree.styles', $output->getModuleStyles(), true);
+	}
+
+	/**
+	 * Native language-link metadata belongs to the original ParserOutput.
+	 * LanguageLinks and skin/extension hooks may add foreign DB/API data
+	 * later. No local historical revision list can attest such additions.
+	 * Keep the exact native list; never recover it from a later page parse.
+	 */
+	public static function languageLinks(object $output): ?array {
+		try {
+			$links = $output->getLanguageLinks();
+			if (!is_array($links) || !array_is_list($links)) { return null; }
+			foreach ($links as $link) {
+				if (!is_string($link) || $link === '') { return null; }
+			}
+			return $links;
+		} catch (\Throwable $error) { return null; }
+	}
+
+	/** Source-boundary veto, not an exhaustive renderer source inventory. */
+	public static function matchesOutputBoundary(object $out, ?array $originalLinks): bool {
+		try {
+			return $originalLinks !== null && self::languageLinks($out) === $originalLinks &&
+				self::supportedModules($out);
+		} catch (\Throwable $error) { return false; }
+	}
+
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
 		try {
@@ -64,9 +96,7 @@ final class FileTransclusionWitness {
 			// local revision manifest. Never infer absence from langlinks.
 			// These vetoes are not an exhaustive source inventory.
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
-				in_array('ext.categoryTree', $output->getModules(), true) ||
-				in_array('ext.Interlanguage', $output->getModules(), true) ||
-				in_array('ext.categoryTree.styles', $output->getModuleStyles(), true)) {
+				!self::supportedModules($output)) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);

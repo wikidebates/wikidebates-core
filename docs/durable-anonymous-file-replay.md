@@ -191,3 +191,18 @@ revision visibility checks, security procedures or source-cache invalidation.
 The ordinary non-global policy and old binaries are not retroactively
 fenced: coordinate the initial rollout and any policy rollback with worker
 drain and never treat that as a security withdrawal.
+
+## Additional output-stage language-link boundary
+
+Original local ParserOutput language-link metadata is captured at the actual
+OutputPageParserOutput hook, after MediaWiki has invoked LanguageLinks.
+The original list must match the effective OutputPage list at that point
+and again at final HTML publication; mixed/unknown observations and late
+known CategoryTree/Interlanguage producer modules veto the V3 witness.
+Native authored links which remain unchanged are not themselves a reason
+to refuse. A different list may be innocuous, but cannot prove the identity
+of a foreign DB/API source. The existing ordinary strict file path remains
+available without a durable seal or independent file deadline. The veto
+applies to the original output, not current langlinks queried at HIT time.
+It does not retroactively certify older files or supply foreign revision
+provenance, nor prove MessageCache, sidebar or arbitrary extension hooks.

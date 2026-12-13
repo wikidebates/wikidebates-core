@@ -30,7 +30,8 @@ foreach ([['pageid', 0], ['revision', 0], ['revision', '20'], ['namespace', -1],
 // visibility are covered by the separate MediaWiki HTTP lab.
 final class WitnessTestOutput {
 	public function __construct(private array $modules = [], private array $styles = [],
-		private array $media = [], private array $templates = []) {}
+		private array $media = [], private array $templates = [], private array $languageLinks = []) {}
+	public function getLanguageLinks(): array { return $this->languageLinks; }
 	public function getModules(): array { return $this->modules; }
 	public function getModuleStyles(): array { return $this->styles; }
 	public function getLinkList(string $kind): array { return $kind === 'media' ? $this->media : $this->templates; }
@@ -52,6 +53,23 @@ check(Witness::capture(new WitnessTestOutput([], ['ext.categoryTree.styles'])) =
 check(Witness::capture(new WitnessTestOutput(['ext.Interlanguage'])) === null, 'Foreign Interlanguage output refuses local-only witness');
 check(Witness::capture(new WitnessTestOutput(['other.module'])) === [], 'Unrelated module does not trigger this targeted veto');
 check(Witness::capture(new WitnessTestOutput([], [], ['media'])) === null, 'Media remains unsupported');
+$nativeLinks = ['en:Original authored link'];
+check(Witness::languageLinks(new WitnessTestOutput([], [], [], [], $nativeLinks)) === $nativeLinks,
+	'Original native language metadata');
+check(Witness::matchesOutputBoundary(new WitnessTestOutput(), []), 'Ordinary output remains eligible');
+check(Witness::matchesOutputBoundary(new WitnessTestOutput([], [], [], [], $nativeLinks), $nativeLinks),
+	'Unchanged authored interlanguage metadata is not a new foreign producer');
+check(!Witness::matchesOutputBoundary(new WitnessTestOutput([], [], [], [], ['en:Injected link']), $nativeLinks),
+	'Foreign replacement after native parse refused');
+check(!Witness::matchesOutputBoundary(new WitnessTestOutput([], [], [], [], $nativeLinks), []),
+	'Foreign addition after native parse refused');
+check(!Witness::matchesOutputBoundary(new WitnessTestOutput(['ext.Interlanguage']), []),
+	'Late foreign producer module refused even with no link');
+check(!Witness::matchesOutputBoundary(new WitnessTestOutput([], ['ext.categoryTree.styles']), []),
+	'Late CategoryTree producer refused');
+check(!Witness::matchesOutputBoundary(new WitnessTestOutput(), null), 'Unknown original links refused');
+check(Witness::languageLinks(new WitnessTestOutput([], [], [], [], [new stdClass()])) === null,
+	'Unknown native language metadata refused');
 // Native missing-template sentinel versus an unknown revision of an
 // existing page. Preserve exact historical sources when both occur.
 if (!defined('NS_MEDIAWIKI')) { define('NS_MEDIAWIKI', 8); }

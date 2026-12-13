@@ -1264,6 +1264,39 @@ final class WDGraphHttpLab {
 			$write($cfg);
 			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
 			echo "WD_DURABLE_PUBLIC_SCOPE_DEBATE=PASS\n";
+
+			// The cold Project fixture has been hard-invalidated. Exercise
+			// the actual LanguageLinks hook and the late skin output hook
+			// separately. Keep ordinary strict caching; deny V3 and long TTL.
+			$projectKey = \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey();
+			$digest = hash('sha256', $projectKey);
+			$projectGlob = $this->state . '/html/*/' . substr($digest, 0, 2) . '/' . $digest . '/*.reviewed.cache';
+			same([], glob($projectGlob), 'No old Project payload before untracked source tests');
+			foreach (['durable-language-target', 'durable-late-language-target'] as $name) {
+				$marker = $this->state . '/' . $name;
+				check(file_put_contents($marker, $projectKey) !== false, 'Arm only the disposable foreign-link source');
+				try {
+					foreach (['vector', 'minerva'] as $skin) {
+						$response = $this->request($project, $skin);
+						same('MISS', $response['cache'], 'Ordinary strict HTML still publishes: ' . $name);
+					}
+					$files = glob($projectGlob);
+					same(2, count($files), 'Both actual skins emitted strict files');
+					foreach ($files as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						check(!isset($entry['retention']) && !isset($entry['publication_source_expires']) &&
+							$entry['expires'] < PHP_INT_MAX, 'Untracked output source cannot acquire V3 or independent expiry');
+					}
+				} finally {
+					unlink($marker);
+					// Only the synthetic Project payloads are cleared to
+					// exercise the next independent cold source producer.
+					foreach (glob($projectGlob) as $file) {
+						check(is_file($file) && !is_link($file) && unlink($file), 'Remove disposable strict fixture');
+					}
+				}
+			}
+			echo "WD_DURABLE_OUTPUT_BOUNDARY=PASS\n";
 			// A temporary contested live marker must refuse both HTML and
 			// Reading with a clean graph, without changing the original files.
 			$fencePath = $this->state . '/html/.wd-file-security-' .
