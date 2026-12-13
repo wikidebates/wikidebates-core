@@ -158,7 +158,17 @@ $saveAt = static function ( string $name, string $source, string $timestamp ): v
 		MWTimestamp::setFakeTime( false );
 	}
 };
-$childSource = $argument( '|summary=WD graph readable summary' );
+$readingRetainedSecurity = getenv('WD_TEST_READING_RETAINED_SECURITY') === '1';
+if ($readingRetainedSecurity) {
+	check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+		getenv('WD_TEST_READING_RETAINED_HTML') === '1' &&
+		getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+		getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1', 'Explicit disposable retained Reading security fixture');
+	fsSave('Template:WD retained source witness', 'WD updated public template bytes');
+	fsFlush();
+	$commit();
+}
+$childSource = $argument( '|summary=WD graph readable summary' . ($readingRetainedSecurity ? ' changed' : '') );
 $saveAt( $b, $childSource, '20260105000000' );
 $saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000' );
 $saveAt( $alpha, $debate( $field( $roles[0], $a ) ), '20260101000000' );
