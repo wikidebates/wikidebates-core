@@ -1192,6 +1192,10 @@
 		"WikidebatesReadingFragments": {
 			"value": true
 		},
+		"WikidebatesReadingSharedFragments": {
+			"value": false,
+			"description": "Experimental read-only reuse of existing reviewed public Reading fragments by authenticated sessions. Never enables shared publication from registered requests."
+		},
 		"WikidebatesReadingReviewedCookieNames": {
 			"value": [],
 			"description": "Experimental exact external cookie names, independently reviewed, for replay of existing reviewed public reading fragments only. Empty denies all. Never permits cookie-bearing publication."
