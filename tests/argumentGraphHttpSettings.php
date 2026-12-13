@@ -166,11 +166,17 @@ function wdGraphHttpSettings( $settings ): void {
 					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
 					'cacheable' => $po->isCacheable(), 'proof' => $proof,
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
-					...(getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ? [
+					...((getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ||
+						getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') ? [
 						'title' => $out->getTitle()?->getPrefixedDBkey(),
 						'modules' => $po->getModules(), 'styles' => $po->getModuleStyles(),
 						'sources' => \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($po),
 						'language_links' => $out->getLanguageLinks(),
+						'media_count' => count($po->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::MEDIA)),
+						'template_sources' => array_map(static fn($item) => [
+							'pageid' => $item['pageid'] ?? null, 'revision' => $item['revid'] ?? null,
+							'namespace' => $item['link']->getNamespace(), 'title' => $item['link']->getDBkey(),
+						], $po->getLinkList(\MediaWiki\Parser\ParserOutputLinkTypes::TEMPLATE)),
 					] : []),
 				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
 			} ],

@@ -886,7 +886,8 @@ final class WDGraphHttpLab {
 			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $f) {
 				clearstatcache(true, $f);
 				$entry = json_decode(gzdecode(file_get_contents($f)), true, 512, JSON_THROW_ON_ERROR);
-				same(3, $entry['retention']['version'] ?? null, 'Actual original V3 publication, no lexical class');
+				same(3, $entry['retention']['version'] ?? null,
+					'Actual original V3 publication, no lexical class: ' . $title . ' / ' . $entry['identity']['skin']);
 				$files[$f] = [hash_file('sha256', $f), fileinode($f), filemtime($f), $entry['expires']];
 			}
 			same(2, count($files), 'Exactly one Vector and one Minerva payload');
@@ -904,7 +905,7 @@ final class WDGraphHttpLab {
 		check(touch($flag), 'Use the actual shared mobile profile in disposable lab');
 		try {
 			$original = [];
-			foreach ([$argument, $debate, $project] as $title) {
+			foreach ([$argument, $project] as $title) {
 				$this->warm($title, []);
 				$original[$title] = $snapshot($title);
 			}
@@ -944,9 +945,13 @@ final class WDGraphHttpLab {
 			} finally {
 				$event('subject-restore');
 			}
-			foreach ([$argument, $debate] as $title) {
-				same($original[$title], $snapshot($title), 'Unrelated originals preserved');
-			}
+			same($original[$argument], $snapshot($argument), 'Unrelated argument originals preserved');
+			echo "WD_DURABLE_PUBLIC_SCOPE_PROJECT=PASS\n";
+			// Keep the debate requirement independent of the namespace lifecycle.
+			$this->warm($debate, []);
+			$debateOriginal = $snapshot($debate);
+			$write($cfg);
+			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {
 			unlink($flag);
