@@ -1906,7 +1906,7 @@ final class WDGraphHttpLab {
 
 	/** Real ApiEntryPoint, without the FauxRequest preparation hook. */
 	public function readApi( string $title, string $skin, string $expected, string $label,
-		array $extra = [] ): array {
+		array $extra = [], bool $publicFill = false ): array {
 		$path = $this->state . '/api-resources.json';
 		if ( is_file( $path ) ) { unlink( $path ); }
 		$ua = $skin === 'minerva'
@@ -1915,6 +1915,7 @@ final class WDGraphHttpLab {
 		$query = http_build_query( [
 			'action' => 'wikidebatesreading', 'page' => $title, 'useskin' => $skin,
 			'uselang' => $this->language, 'format' => 'json', 'formatversion' => 2,
+			...( $publicFill ? [ 'publicfill' => 1 ] : [] ),
 		], '', '&', PHP_QUERY_RFC3986 );
 		$start = hrtime( true );
 		$body = file_get_contents( $this->origin . '/api.php?' . $query, false,
@@ -1934,7 +1935,8 @@ final class WDGraphHttpLab {
 		$control = implode( ', ', $cacheControl );
 		check( is_string( $body ) && $status === 200, 'Real reading API HTTP 200: ' . $label );
 		$data = json_decode( $body, true, 512, JSON_THROW_ON_ERROR )['wikidebatesreading'] ?? null;
-		check( is_array( $data ) && is_string( $data['html'] ?? null ), 'Real API fragment: ' . $label );
+		check( is_array( $data ) && ( $expected === 'public-render-required' ?
+			!isset( $data['html'] ) : is_string( $data['html'] ?? null ) ), 'Real API fragment: ' . $label );
 		check( is_file( $path ), 'Real reading API resource observation completed' );
 		$resource = json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
 		$this->readingMeasurements[] = [
@@ -1945,7 +1947,7 @@ final class WDGraphHttpLab {
 			'response_bytes' => strlen( $body ),
 		];
 		same( $expected, $data['source'] ?? null, 'Real reading API source: ' . $label );
-		check( str_contains( $data['html'], 'WD graph readable summary' ) &&
+		check( ( $expected === 'public-render-required' || str_contains( $data['html'], 'WD graph readable summary' ) ) &&
 			!isset( $data['_graph_html'] ) && !isset( $data['_graph_cache'] ) && !isset( $data['_expires'] ),
 			'Real API preserves readable summary and does not expose internal proofs' );
 		check( preg_match( '/(?:^|,\\s*)(?:private|no-store)(?:,|$)/', $control ) &&
@@ -2021,7 +2023,7 @@ final class WDGraphHttpLab {
 				$files = $this->readingSnapshot( $title );
 				$before = $parseCount();
 				foreach ( [ 'vector', 'minerva' ] as $skin ) {
-					$hit = $this->readApi( $title, $skin, 'fragment-cache', $label . '-' . $skin, $headers );
+					$hit = $this->readApi( $title, $skin, 'fragment-cache', $label . '-' . $skin, $headers, true );
 					same( $expected['html'], $hit['html'], 'Registered reader receives the canonical public bytes' );
 					same( $expected['revid'], $hit['revid'], 'Registered reader receives the saved revision' );
 					check( !str_contains( $hit['html'], 'id="Parent_debates"' ) &&
@@ -2077,7 +2079,7 @@ final class WDGraphHttpLab {
 					foreach ( [ [ 'anonymous', [] ], [ 'registered', $headers ] ] as [ $audience, $extra ] ) {
 						$this->clearReading( $title );
 						$before = $parseCount();
-						$derived = $this->readApi( $title, 'minerva', $source, $label . '-' . $audience, $extra );
+						$derived = $this->readApi( $title, 'minerva', $source, $label . '-' . $audience, $extra, $audience === 'registered' );
 						same( $before, $parseCount(), 'File-first derivation never parses the subject' );
 						same( $public['revid'], $derived['revid'], 'File-first derivation uses the saved revision' );
 						$assertHit( $derived, $label . '-' . $audience . '-hit' );
@@ -2106,7 +2108,8 @@ final class WDGraphHttpLab {
 				foreach ( [ [ 'anonymous', [] ], [ 'registered', $headers ] ] as [ $audience, $extra ] ) {
 					$this->clearReading( $title );
 					$before = $parseCount();
-					$fromParser = $this->readApi( $title, 'minerva', 'parser-cache', 'parser-cache-only-' . $audience, $extra );
+					$fromParser = $this->readApi( $title, 'minerva', 'parser-cache', 'parser-cache-only-' . $audience, $extra,
+						$audience === 'registered' );
 					same( $before, $parseCount(), 'Native ParserCache-only source did not parse the argument' );
 					same( $public['revid'], $fromParser['revid'], 'ParserCache derivation uses the current revision' );
 					// The witness belongs to the actual warm cache, not a new
@@ -2148,9 +2151,26 @@ final class WDGraphHttpLab {
 				same( $cold, $this->readingSnapshot( $title ), 'Registered cold fallback still does not publish private output' );
 				check( !$parserProbe( 'inspect' )['hit'], 'Private API fallback did not repopulate public ParserCache' );
 				$before = $parseCount();
-				$fresh = $this->readApi( $title, 'vector', 'parser', 'anonymous-all-caches-cold' );
-				check( $parseCount() > $before, 'Actual new public render on complete cache miss' );
+				$required = $this->readApi( $title, 'minerva', 'public-render-required', 'registered-negotiate-cold', $headers, true );
+				same( $before, $parseCount(), 'Registered negotiation performs no unnecessary private parse' );
+				same( $cold, $this->readingSnapshot( $title ), 'Negotiation does not publish private output' );
+				same( $public['pageid'], $required['pageid'], 'Requested public subject is bound to the authorized argument' );
+				same( $public['revid'], $required['revid'], 'Requested public subject is bound to its current revision' );
+				// Same real cookie-free GET as the browser, with a deliberately
+				// user-sensitive hook still enabled in the separate HTTP worker.
+				$this->setFlag( 'reading-private-transform', true );
+				try {
+					$fresh = $this->readApi( $title, 'vector', 'parser', 'public-cold-negotiated' );
+				} finally { $this->setFlag( 'reading-private-transform', false ); }
+				same( $before + 1, $parseCount(), 'Exactly one new subject parse on negotiated complete miss' );
+				check( !str_contains( $fresh['html'], 'PRIVATE_FIXTURE_MARKER' ), 'Public request never runs as the reader' );
+				same( $required['pageid'], $fresh['pageid'], 'Public result matches authorized subject' );
+				same( $required['revid'], $fresh['revid'], 'Public result matches authorized revision' );
 				$assertHit( $fresh, 'fresh-public-hit' );
+				$who = $this->editorialRequest( '/api.php?action=query&meta=userinfo&format=json', $cookies );
+				same( $reader, json_decode( $who['body'], true, 512, JSON_THROW_ON_ERROR )['query']['userinfo']['name'],
+					'Original registered session remains logged in after the public fill' );
+				echo "WD_READING_PUBLIC_COLD_FILL=PASS\n";
 				$this->clearReading( $title );
 				echo "WD_READING_NATIVE_PARSER_CACHE=PASS\n";
 			} finally {
