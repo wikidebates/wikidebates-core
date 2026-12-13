@@ -22,19 +22,35 @@ if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
 // Cache-Control: no-cache to the authenticated negotiation itself. Inject
 // the failure at the disposable origin instead, leaving Chromium's actual
 // successful request headers and native MediaWiki behavior unchanged.
-if ($path === '/api.php' && getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+$observeReading = $path === '/api.php' && getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 	getenv('WD_TEST_READING_REAL_BROWSER') === '1' &&
-	is_file($state . '/reading-browser-public-blocked') &&
+	is_file($state . '/reading-browser-observe') &&
 	($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' &&
 	($_GET['action'] ?? null) === 'wikidebatesreading' &&
-	($_GET['page'] ?? null) === 'WD native recent B child' &&
-	($_GET['useskin'] ?? null) === 'vector' &&
-	!isset($_GET['publicfill']) && empty($_SERVER['HTTP_COOKIE']) &&
-	empty($_SERVER['HTTP_AUTHORIZATION'])) {
+	($_GET['page'] ?? null) === 'WD native recent B child';
+$blockPublic = $observeReading && is_file($state . '/reading-browser-public-blocked') &&
+	($_GET['useskin'] ?? null) === 'vector' && !isset($_GET['publicfill']) &&
+	empty($_SERVER['HTTP_COOKIE']) && empty($_SERVER['HTTP_AUTHORIZATION']);
+if ($observeReading) {
+	// Observe the actual wire headers at the origin, not DevTools'
+	// asynchronous extra-info event. Never record cookie values or HTML.
+	$facts = [
+		'method' => 'GET', 'publicfill' => $_GET['publicfill'] ?? null,
+		'skin' => $_GET['useskin'] ?? null, 'cookie' => !empty($_SERVER['HTTP_COOKIE']),
+		'authorization' => !empty($_SERVER['HTTP_AUTHORIZATION']),
+		'noCache' => preg_match('/no-cache|no-store/i', $_SERVER['HTTP_CACHE_CONTROL'] ?? '') === 1,
+		'blocked' => $blockPublic
+	];
+	file_put_contents($state . '/reading-browser-transport.jsonl', json_encode($facts, JSON_THROW_ON_ERROR) . "\n",
+		FILE_APPEND | LOCK_EX);
+}
+if ($blockPublic) {
+	$body = 'WD disposable public producer unavailable';
 	http_response_code(503);
 	header('Cache-Control: private, no-store');
 	header('Content-Type: text/plain; charset=UTF-8');
-	echo 'WD disposable public producer unavailable';
+	header('Content-Length: ' . strlen($body));
+	echo $body;
 	return;
 }
 // ResourceLoader is needed only for the actual Chromium test. Use the
