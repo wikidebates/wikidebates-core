@@ -966,7 +966,9 @@ try {
 		$commit();
 		$repairForRename = static function () use ( $db, $commit, $publish ): void {
 			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
-			same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker reconciles rename' );
+			same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker reconciles rename: ' .
+				json_encode( array_intersect_key( $repair, array_flip( [ 'status', 'reason', 'source_id', 'parser_limit_issues' ] ) ),
+					JSON_THROW_ON_ERROR ) );
 			same( [], Journal::pending( $db ), 'Combined rename journal drained' );
 			$commit();
 			$publish();
@@ -1044,13 +1046,29 @@ try {
 				// Real page_touched trigger, without an editorial hook or new
 				// revision, reproduces a late indirect invalidation after seal.
 				$commit();
-				$row = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
-					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->fetchField();
-				check( is_string( $row ), 'Late touch has an exact existing source' );
-				$next = wfTimestamp( TS_MW, (int)wfTimestamp( TS_UNIX, $row ) + 1 );
-				$db->newUpdateQueryBuilder()->update( 'page' )->set( [ 'page_touched' => $next ] )
-					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->execute();
+				$row = $db->newSelectQueryBuilder()->select( [ 'page_touched', 'page_latest' ] )->from( 'page' )
+					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->fetchRow();
+				check( $row && (int)$row->page_latest > 0, 'Late touch has an exact existing source' );
 				$commit();
+				// CacheTime::expired rejects a parse older than page_touched.
+				// Wait for a genuine new second instead of putting the
+				// disposable source in the future relative to the worker.
+				$deadline = hrtime( true ) + 5000000000;
+				do {
+					$next = wfTimestampNow();
+					if ( $next > $row->page_touched ) {
+						break;
+					}
+					usleep( 20000 );
+				} while ( hrtime( true ) < $deadline );
+				check( $next > $row->page_touched && $next <= wfTimestamp( TS_MW, time() ),
+					'Late touch is strictly newer, never ahead of the real clock' );
+				$db->newUpdateQueryBuilder()->update( 'page' )->set( [ 'page_touched' => $next ] )
+					->where( [ 'page_id' => $parentId, 'page_latest' => $row->page_latest,
+						'page_touched' => $row->page_touched ] )->caller( __METHOD__ )->execute();
+				same( 1, $db->affectedRows(), 'Exact current source touched without saving a revision' );
+				$commit();
+				Title::clearCaches();
 				check( Journal::pending( $db, 1 ) !== [], 'Real SQL capture records the unannounced late touch' );
 				$commit();
 			} );
