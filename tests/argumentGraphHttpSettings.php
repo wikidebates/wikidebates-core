@@ -116,7 +116,7 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
-		'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
 				// Native cache observation and eviction on a guarded, disposable
 				// Special:Blankpage request; it cannot rewarm the subject.
 				$readingParser = $request->getHeader( 'X-WD-Test-Reading-Parser' );
@@ -141,6 +141,19 @@ function wdGraphHttpSettings( $settings ): void {
 						$facts += [ 'revision' => $before->getCacheRevisionId(),
 							'sha256' => hash( 'sha256', $before->getRawText() ),
 							'expires' => (int)wfTimestamp( TS_UNIX, $before->getCacheTime() ) + $before->getCacheExpiry() ];
+						$hooks = $services->getHookContainer();
+						$sources = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture( $before );
+						$diagnostic = [
+							'post_cache' => $hooks->getHandlerDescriptions( 'ParserOutputPostCacheTransform' ),
+							'before_html' => $hooks->getHandlerDescriptions( 'OutputPageBeforeHTML' ),
+							'parser_options' => $hooks->getHandlerDescriptions( 'ArticleParserOptions' ),
+							'mobile_provider' => $hooks->isRegistered( 'MobileFrontendContentProvider' ),
+							'pipeline_stages' => count( $services->getMainConfig()->get( 'OutputPipelineStages' ) ),
+							'source_count' => $sources === null ? null : count( $sources ),
+							'sources_public' => $sources !== null &&
+								\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic( $sources )
+						];
+						file_put_contents( $state . '/reading-parser-diagnostic.json', json_encode( $diagnostic, JSON_THROW_ON_ERROR ) );
 					}
 					if ( $readingParser === 'evict' ) {
 						$cache->deleteOptionsKey( $page );
