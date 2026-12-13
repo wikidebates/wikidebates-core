@@ -2098,6 +2098,9 @@ final class WDGraphHttpLab {
 					return json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
 				};
 				$native = $parserProbe( 'inspect' );
+				if ( is_file( $this->state . '/reading-parser-diagnostic.json' ) ) {
+					echo 'WD_READING_PARSER_DIAGNOSTIC ' . file_get_contents( $this->state . '/reading-parser-diagnostic.json' ) . "\n";
+				}
 				check( $native['hit'] && $native['revision'] === $public['revid'] &&
 					$native['expires'] > time(), 'Native page-view ParserCache is really warm' );
 				foreach ( [ [ 'anonymous', [] ], [ 'registered', $headers ] ] as [ $audience, $extra ] ) {
