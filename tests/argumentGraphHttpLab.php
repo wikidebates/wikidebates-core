@@ -2073,8 +2073,8 @@ final class WDGraphHttpLab {
 			}
 			$native = $probe();
 			check($native['hit'], 'Native page-view cache is genuinely warm');
-			$last = max($native['expires'], ...array_map(
-				static fn(array $e): int => $e['entry']['publication_source_expires'], $entries));
+			$last = max([$native['expires'], ...array_values(array_map(
+				static fn(array $e): int => $e['entry']['publication_source_expires'], $entries))]);
 			check($last <= time() + 40, 'Real bounded native expiration');
 			while (time() <= $last) { usleep(100000); }
 			check(!$probe()['hit'], 'Native cache expired without editing any payload or clock');
