@@ -2362,6 +2362,9 @@ final class WDGraphHttpLab {
 			getenv('WD_TEST_READING_REAL_BROWSER') === '1' &&
 			in_array($mode, ['cold', 'blocked'], true), 'Explicit disposable real browser fixture');
 		$log = $this->state . '/reading-browser-' . $mode . '.log';
+		$transport = $this->state . '/reading-browser-transport.jsonl';
+		$observe = $this->state . '/reading-browser-observe';
+		check(file_put_contents($transport, '') === 0 && touch($observe), 'Observe actual browser wire facts');
 		$process = proc_open(['node', __DIR__ . '/readingRealBrowser.cjs'],
 			[['pipe', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $pipes, null, getenv());
 		check(is_resource($process), 'Start actual Chromium integration');
@@ -2370,7 +2373,7 @@ final class WDGraphHttpLab {
 			// command line, in logs, artifacts or GitHub Actions variables.
 			$input = json_encode(['origin' => $this->origin, 'language' => $this->language,
 				'title' => $title, 'neutral' => $neutral, 'reader' => $reader,
-				'password' => $password, 'mode' => $mode], JSON_THROW_ON_ERROR);
+				'password' => $password, 'mode' => $mode, 'transportFile' => $transport], JSON_THROW_ON_ERROR);
 			check(fwrite($pipes[0], $input) === strlen($input), 'Private browser input');
 			fclose($pipes[0]);
 			$deadline = hrtime(true) + 90000000000;
@@ -2381,16 +2384,22 @@ final class WDGraphHttpLab {
 			} while (hrtime(true) < $deadline);
 			if ($status['running']) {
 				proc_terminate($process, 9);
+				echo file_get_contents($log);
+				echo 'WD_READING_BROWSER_ORIGIN ' . file_get_contents($transport) . "\n";
 				throw new RuntimeException('Disposable browser exceeded 90 seconds');
 			}
 			$result = file_get_contents($log);
 			echo $result;
+			if ($status['exitcode'] !== 0) {
+				echo 'WD_READING_BROWSER_ORIGIN ' . file_get_contents($transport) . "\n";
+			}
 			check($status['exitcode'] === 0 &&
 				str_contains($result, 'WD_READING_REAL_BROWSER_' . strtoupper($mode) . '=PASS'),
 				'Actual Chromium checks: ' . $mode);
 		} finally {
 			if (is_resource($pipes[0])) { fclose($pipes[0]); }
 			proc_close($process);
+			if (is_file($observe)) { unlink($observe); }
 		}
 	}
 
