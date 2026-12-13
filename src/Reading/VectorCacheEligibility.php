@@ -95,6 +95,7 @@ final class VectorCacheEligibility {
 			'BYPASS; reason=parser-proof-missing', 'BYPASS; reason=parser-proof-mixed',
 			'BYPASS; reason=parser-revision', 'BYPASS; reason=parser-output-missing' => 'RETRY_REVIEWED_PARSER_PROOF',
 			'BYPASS; reason=parser-expiry' => 'RETRY_REVIEWED_PARSER_EXPIRY',
+			'BYPASS; reason=parser-deadline-elapsed' => 'RETRY_REVIEWED_PARSER_DEADLINE',
 			'BYPASS; reason=not-stored', 'BYPASS; reason=storage-error',
 			'BYPASS; reason=busy' => 'RETRY_REVIEWED_NOT_STORED',
 			default => str_starts_with($diagnostic, 'BYPASS;') ?
