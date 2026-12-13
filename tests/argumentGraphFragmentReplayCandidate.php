@@ -132,6 +132,46 @@ try {
 	file_put_contents($sourcePath, $sourceBytes);
 	check($store->readSealedCandidate($page, $sourceKey, true) === null, 'Hard invalidation rejects original even if copied back');
 	echo "FRAGMENT_INDIRECT_GENERATION=PASS\n";
+
+	// Independent deadlines are authenticated as part of the original
+	// envelope. Do not extend an existing V1/V2/V3 publication.
+	$separateStore = new Store($root, 'deadline-wiki', 0, 16384);
+	$sourceDeadline = time() + 120;
+	$g = $separateStore->generation($page);
+	foreach (['direct-long' => ['_graph_cache' => $stamp],
+		'derived-long' => ['_graph_html' => ['stamp' => $stamp, 'expires' => $sourceDeadline]]] as $key => $meta) {
+		$seal = static fn(array $entry): ?array => Seal::create($entry, 'reading', 'deadline-wiki', $page, $key,
+			$secret, $sourceEpoch, $sourceList);
+		check($separateStore->publish($page, $key, $old, $g, $body, $meta, $sourceDeadline, $seal, true),
+			'Independent V3 fragment publication');
+		$entry = $separateStore->readSealedCandidate($page, $key);
+		check($entry['expires'] === PHP_INT_MAX && $entry['publication_source_expires'] === $sourceDeadline,
+			'Both original deadlines retained');
+		check(Seal::verifies($entry, 'reading', 'deadline-wiki', $page, $key, $secret), 'Actual MAC binds both deadlines');
+		$bad = $entry;
+		$bad['publication_source_expires']++;
+		check(!Seal::verifies($bad, 'reading', 'deadline-wiki', $page, $key, $secret), 'Source deadline tampering refused');
+		$bad = $entry;
+		$bad['expires']--;
+		check(!Seal::verifies($bad, 'reading', 'deadline-wiki', $page, $key, $secret), 'File deadline tampering refused');
+	}
+	$strictSeal = static fn(array $entry): ?array => Seal::create($entry, 'reading', 'deadline-wiki', $page, 'strict',
+		$secret, $sourceEpoch, $sourceList);
+	check($separateStore->publish($page, 'strict', $old, $g, $body, $metadata, $sourceDeadline, $strictSeal),
+		'Default V3 remains source-bound');
+	$strict = $separateStore->readExisting($page, 'strict', $old);
+	check($strict['expires'] === $sourceDeadline && !isset($strict['publication_source_expires']), 'No implicit extension');
+	check($separateStore->publish($page, 'unsealed', $old, $g, $body, $metadata, $sourceDeadline,
+		static fn(array $entry) => null, true), 'Refused seal falls back to strict expiry');
+	$strict = $separateStore->readExisting($page, 'unsealed', $old);
+	check($strict['expires'] === $sourceDeadline && !isset($strict['publication_source_expires']) &&
+		!isset($strict['retention']), 'Unsealed fragment cannot gain independent deadline');
+	$v2 = static fn(array $entry): ?array => Seal::create($entry, 'reading', 'deadline-wiki', $page, 'v2', $secret, $sourceEpoch);
+	check(!$separateStore->publish($page, 'v2', $old, $g, $body, $metadata, $sourceDeadline, $v2, true), 'V2 extension refused');
+	check(!$separateStore->publish($page, 'expired', $old, $g, $body, $metadata, time() - 1, $strictSeal, true),
+		'Expired source cannot publish');
+	check($separateStore->prune(true) === 0, 'Live independently sealed and strict fragments survive cleanup');
+	echo "FRAGMENT_INDEPENDENT_DEADLINE=PASS\n";
 	echo "FRAGMENT_SEALED_CANDIDATE=PASS\n";
 } finally {
 	$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
