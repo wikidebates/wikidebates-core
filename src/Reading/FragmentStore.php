@@ -175,11 +175,21 @@ class FragmentStore {
 
 	/** All reviewed API proof formats and derived HTML retain source expiry. */
 	private static function sourceBound(array $metadata): bool {
-		// V3 only extends graph-generation admission, not parser lifetime.
+		// Strict reviewed entries retain their original source deadline.
 		// Preserve legacy v1/unreviewed TTL semantics; future reviewed proof
 		// versions must not silently lose their independent source deadline.
 		$version = is_array($metadata['_graph_cache'] ?? null) ? ($metadata['_graph_cache']['version'] ?? null) : null;
 		return isset($metadata['_graph_html']) || (is_int($version) && $version >= 2);
+	}
+
+	/** A separate original deadline is structural only; Core authenticates it. */
+	private static function validSourceDeadline(array $entry): bool {
+		if (!array_key_exists('publication_source_expires', $entry)) { return true; }
+		$source = $entry['publication_source_expires'];
+		return self::hasPublicationDeadline($entry) && ($entry['retention']['version'] ?? null) === 3 &&
+			is_int($source) && is_int($entry['created'] ?? null) && is_int($entry['expires'] ?? null) &&
+			$entry['created'] < $source && $source < $entry['expires'] &&
+			(!isset($entry['metadata']['_graph_html']) || $entry['metadata']['_graph_html']['expires'] === $source);
 	}
 
 	/** Structural disk classification only; FragmentService authenticates the seal. */
@@ -196,7 +206,7 @@ class FragmentStore {
 	}
 
 	private function validatedDecodedEntry(?array $entry, string $generation, array $identity): ?array {
-		if (!$entry || ($entry['generation'] ?? null) !== $generation ||
+		if (!$entry || !self::validSourceDeadline($entry) || ($entry['generation'] ?? null) !== $generation ||
 			($entry['identity'] ?? null) !== $identity ||
 			(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
 				(!self::hasPublicationDeadline($entry) && $this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
@@ -224,28 +234,33 @@ class FragmentStore {
 	}
 
 	public function publish(string $page, string $variant, array $identity, string $generation,
-		string $body, array $metadata, int $expires, ?callable $sealRetention = null): bool {
+		string $body, array $metadata, int $expires, ?callable $sealRetention = null, bool $independentDeadline = false): bool {
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
-		// Reviewed API parses and derived fragments must not outlive
-		// independent parser/source expiry after removing the lease clamp.
-		// Legacy unlimited fragments retain their historical TTL behavior.
-		$deadline = self::sourceBound($metadata) ? min($expires, $this->expiresAt($created)) : $this->expiresAt($created);
+		$fileExpires = $this->expiresAt($created);
+		$sourceBound = self::sourceBound($metadata);
+		$deadline = $sourceBound ? min($expires, $fileExpires) : $fileExpires;
+		$separate = $sourceBound && $independentDeadline && $sealRetention !== null && $fileExpires > $expires;
 		$entry = ['generation' => $generation, 'identity' => $identity, 'created' => $created,
-			'expires' => $deadline, 'body' => $body, 'metadata' => $metadata];
+			'expires' => $separate ? $fileExpires : $deadline, 'body' => $body, 'metadata' => $metadata];
+		if ($separate) { $entry['publication_source_expires'] = $expires; }
 		$dir = $this->pageDirectory($page);
 		$retainedGeneration = $this->retainedGeneration($dir, $generation);
 		if ($sealRetention !== null) {
 			if ($retainedGeneration !== $generation) {
 				$entry['retained_generation'] = $retainedGeneration;
 			}
-			// Bind the actual clamped entry, not a pre-clamp source deadline.
+			// Bind both actual original deadlines. No second signature.
 			$seal = $sealRetention($entry);
 			if ($seal !== null) {
 				if (!is_array($seal) || !self::sourceBound($metadata)) { return false; }
 				$entry['retention'] = $seal;
+			} elseif ($separate) {
+				unset($entry['publication_source_expires']);
+				$entry['expires'] = $deadline;
 			}
 		}
+		if (!self::validSourceDeadline($entry)) { return false; }
 		// Serialization, compression and the private temporary write must not
 		// block readers. Recheck generation and expiry under the publication lock.
 		$json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -264,7 +279,8 @@ class FragmentStore {
 			}
 			$lock = $this->lock($dir, 'page.lock', LOCK_EX);
 			if (!$lock || @file_get_contents($dir . '/generation') !== $generation ||
-				$this->retainedGeneration($dir, $generation) !== $retainedGeneration || $entry['expires'] <= time()) { return false; }
+				$this->retainedGeneration($dir, $generation) !== $retainedGeneration || $entry['expires'] <= time() ||
+				($sourceBound && $expires <= time())) { return false; }
 			$published = @rename($temp, $dir . '/' . hash('sha256', $variant) . '.cache');
 			if ($published) { @touch($dir . '/known'); }
 			return $published;
@@ -375,7 +391,9 @@ class FragmentStore {
 						$expires = is_int($entry['expires'] ?? null) && $expires !== 0
 							? (self::hasPublicationDeadline($entry) ? $entry['expires'] : min($expires, $entry['expires'])) : 0;
 					}
-					if ($derived) {
+					if (is_array($entry) && !self::validSourceDeadline($entry)) {
+						$expires = 0;
+					} elseif ($derived && !isset($entry['publication_source_expires'])) {
 						$sourceExpiry = $entry['metadata']['_graph_html']['expires'] ?? null;
 						$expires = is_int($sourceExpiry) && is_int($entry['expires'] ?? null)
 							? min($expires, $sourceExpiry, $entry['expires']) : 0;

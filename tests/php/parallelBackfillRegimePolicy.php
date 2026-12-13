@@ -40,6 +40,24 @@ $expect = static function (array $rows, string $reason, string $regime = 'mainte
 };
 $rows = $sample();
 $expect($rows, 'large-observed-gap', 'massive');
+$standard = $rows;
+foreach ($standard as &$row) {
+	$row['mobile_profile'] = 'standard';
+	foreach ($row['groups'] as &$group) {
+		$group['variants']['minerva'] = $group['variants']['minerva_android'];
+		unset($group['variants']['minerva_android'], $group['variants']['minerva_iphone']);
+	}
+	unset($group);
+}
+unset($row);
+$expect($standard, 'large-observed-gap', 'massive');
+$expect([$standard[0], $rows[1]], 'invalid-stale-or-repeated-observation');
+$bad = $standard;
+$bad[1]['mobile_profile'] = 'unknown';
+$expect($bad, 'invalid-stale-or-repeated-observation');
+$bad = $standard;
+$bad[1]['groups']['arguments']['variants']['minerva_iphone'] = ['missing' => 200];
+$expect($bad, 'invalid-stale-or-repeated-observation');
 $check($run($rows)['observations'][0]['estimated_candidate_gaps_lower'] > 24000,
 	'Gap estimate must weight populations, not average stratum percentages');
 $expect($sample(100), 'hysteresis');

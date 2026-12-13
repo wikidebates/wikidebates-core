@@ -22,7 +22,8 @@ if ( $httpEnabled && !$reuse ) {
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
-	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' ) {
+	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' &&
+	getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -177,6 +178,10 @@ $neutralName = 'Project:WD reviewed ordinary page';
 if ( $reuse ) {
 	fsSave( $portalName, $portalSource );
 	fsSave( $neutralName, 'Ordinary content independent of the graph' );
+	if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
+		fsSave(Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture')->getPrefixedText(),
+			'WD original public interface source');
+	}
 	fsFlush();
 	$commit();
 }
@@ -533,6 +538,24 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1') {
+			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
+				'Disposable standard mobile CI only');
+			$publish();
+			if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
+				$httpLab->probeDurablePublicScope($b, $alpha, $neutralName, $human->getId(),
+					static function () use ($db, $commit, $probeDb): void {
+						$commit();
+						$db->doAtomicSection(__METHOD__, static fn () => Journal::invalidateAll($db));
+						$commit();
+						same('quarantined', ArgumentGraphJournalProbe::observe($probeDb),
+							'Native journal records global quarantine');
+					}, $beta);
+			} else {
+				$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
+			}
+			return;
+		}
 		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
 			$publish();
 			$httpLab->probeReviewedParallel($b, $neutralName, $alpha, $beta, $publish,

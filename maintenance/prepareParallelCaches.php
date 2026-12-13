@@ -330,7 +330,8 @@ class PrepareParallelCaches extends Maintenance {
 		if (!in_array($devices, [['android'], ['iphone'], ['android', 'iphone']], true)) {
 			$this->fatalError('Invalid --minerva-devices.');
 		}
-		if ($scheduled && $devices !== ['android', 'iphone']) {
+		$devices = GraphHtmlProfile::mobileDevices($config, $devices);
+		if ($scheduled && !GraphHtmlProfile::standardMobileEnabled($config) && $devices !== ['android', 'iphone']) {
 			$this->fatalError('Scheduled reconstruction requires both reviewed mobile variants.');
 		}
 		$minervaDelay = $this->number('minerva-delay-ms', 250, 250, 60000);
@@ -1465,6 +1466,9 @@ class PrepareParallelCaches extends Maintenance {
 							'finished_at' => $finished, 'seed' => $sample['seed'],
 							'mode' => 'html', 'complete' => true, 'profile_aware' => true,
 							'groups' => $sample['groups'], 'queues' => $queues];
+						if (isset($sample['mobile_profile'])) {
+							$observation['mobile_profile'] = $sample['mobile_profile'];
+						}
 						$reason = 'observed';
 					}
 				}
@@ -1492,6 +1496,10 @@ class PrepareParallelCaches extends Maintenance {
 			'DefaultSkin', 'LanguageCode', 'Server'
 		];
 		$values = [];
+		if (GraphHtmlProfile::standardMobileEnabled($config)) {
+			$values['mobileProfile'] = 'standard';
+			$devices = GraphHtmlProfile::mobileDevices($config, $devices);
+		}
 		if ($config->get(ParallelBackfillFarmGate::CONFIG) !== false) {
 			$values['farmGate'] = $config->get(ParallelBackfillFarmGate::CONFIG);
 		}
