@@ -1114,6 +1114,68 @@ try {
 
 	if ( $httpLab ) {
 		require __DIR__ . '/argumentGraphLinkHttp.php';
+		// A separate graph with two actual argument parents. No existing
+		// ranking or reuse expectation is changed by the additional move.
+		$parentViewChild = 'WD direct parent view child';
+		$parentViewNew = 'WD direct parent view renamed child';
+		$parentViewA = 'WD direct parent view first';
+		$parentViewB = 'WD direct parent view second';
+		$parentViewRoot = 'WD direct parent view debate';
+		$customLabel = 'WD distinct custom label';
+		$map = $config['types']['Justification'];
+		$label = $config['childDisplayTitleParam'];
+		$parentViewSource = static fn ( string $display ): string => $argument(
+			'|' . $map['parameter'] . '={{' . $map['template'] . '|page=' . $parentViewChild .
+			'|' . $label . '=' . $display . '}}' );
+		fsSave( $parentViewChild, $argument( '|summary=WD parent-view regression child' ) );
+		fsSave( $parentViewA, $parentViewSource( $parentViewChild ) );
+		fsSave( $parentViewB, $parentViewSource( $customLabel ) );
+		fsSave( $parentViewRoot, $debate( $field( $roles[0], $parentViewA ) . $field( $roles[1], $parentViewB ) ) );
+		fsFlush();
+		$commit();
+		$repairForRename();
+		Title::clearCaches();
+		$viewParentId = Title::newFromText( $parentViewA )->getArticleID();
+		$beforeA = $linkSnapshot( $parentViewA );
+		$beforeB = $linkSnapshot( $parentViewB );
+		check( $beforeA !== null && $beforeB !== null && $beforeA['id'] === $viewParentId, 'Exact real parent sources' );
+		$httpLab->parentViewsAfterMove( $parentViewChild, $parentViewNew, $editorName, $password,
+			$viewParentId, [ $parentViewA, $parentViewB ], $parentViewRoot, $customLabel, $orphan,
+			$repairForRename, static function () use ( $linkSnapshot, $parentViewA, $parentViewB, $beforeA, $beforeB,
+				$parentViewNew, $label, $db, $commit ): void {
+				$after = $linkSnapshot( $parentViewA );
+				check( $after !== null && $after['id'] === $beforeA['id'] &&
+					$after['revision'] > $beforeA['revision'] &&
+					str_contains( $after['text'], '|page=' . $parentViewNew ) &&
+					str_contains( $after['text'], '|' . $label . '=' . $parentViewNew ),
+					'Exact selected parent revision really committed' );
+				same( $beforeB, $linkSnapshot( $parentViewB ), 'Customized parent was not edited' );
+				check( Journal::pending( $db, 1 ) !== [], 'Real confirmation closes the native graph before parent view' );
+				$commit();
+			}, static function () use ( $db, $viewParentId, $commit ): void {
+				$commit();
+				$row = $db->newSelectQueryBuilder()->select( [ 'page_touched', 'page_latest' ] )->from( 'page' )
+					->where( [ 'page_id' => $viewParentId ] )->caller( __METHOD__ )->fetchRow();
+				check( $row && (int)$row->page_latest > 0, 'Exact source for late parent touch' );
+				$commit();
+				$deadline = hrtime( true ) + 5000000000;
+				do {
+					$next = wfTimestampNow();
+					if ( $next > $row->page_touched ) { break; }
+					usleep( 20000 );
+				} while ( hrtime( true ) < $deadline );
+				check( $next > $row->page_touched && $next <= wfTimestamp( TS_MW, time() ),
+					'Real elapsed parent timestamp' );
+				$db->newUpdateQueryBuilder()->update( 'page' )->set( [ 'page_touched' => $next ] )
+					->where( [ 'page_id' => $viewParentId, 'page_latest' => $row->page_latest,
+						'page_touched' => $row->page_touched ] )->caller( __METHOD__ )->execute();
+				same( 1, $db->affectedRows(), 'Genuine late parent touch' );
+				$commit();
+				Title::clearCaches();
+				check( Journal::pending( $db, 1 ) !== [], 'Native capture records late parent touch' );
+				$commit();
+			} );
+		$commit();
 	}
 
 	// Destructive operations must not turn a closed or quarantined graph

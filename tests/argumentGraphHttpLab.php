@@ -3187,6 +3187,105 @@ PHP;
 		}
 	}
 
+	/**
+	 * Actual direct argument parents, not just the moved child's return.
+	 * One parent is rewritten and the other keeps a customized label.
+	 * Both must survive the independent second mutation and a late touch.
+	 */
+	public function parentViewsAfterMove( string $from, string $to, string $editor, string $password,
+		int $selectedId, array $parents, string $root, string $customLabel, string $unrelated,
+		callable $repair, callable $inspectSaved, callable $lateTouch ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable parent-view editor authenticated' );
+		$move = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $move['status'], [ 302, 303 ], true ) ) {
+			$move = $this->editorialRequest( $move['location'], $cookies );
+		}
+		same( 200, $move['status'], 'Actual parent-view move form' );
+		[ $action, $fields ] = self::editorialForm( $move['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable direct parent navigation regression';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual parent-view move success' );
+		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
+		same( [ $selectedId ], array_map( 'intval', $fields['parents'] ?? [] ),
+			'Only the exact displayed label is offered, not the customized parent' );
+
+		$view = function ( string $title, string $skin ) use ( &$cookies ): array {
+			return $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'useskin' => $skin,
+			] ), $cookies );
+		};
+		$pending = function ( string $title, string $skin ) use ( $view ): void {
+			$result = $view( $title, $skin );
+			same( 503, $result['status'], 'Related first article waits for actual repair: ' . $title );
+			check( str_contains( $result['cache_control'], 'no-store' ), 'Parent wait is private and not cacheable' );
+			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+		$ready = function ( string $title, string $skin, array $required ) use ( $view ): void {
+			$result = $view( $title, $skin );
+			same( 200, $result['status'], 'First complete related article: ' . $title );
+			$this->content( $result, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+		$hint = $this->moveHintStamp();
+		$pending( $parents[0], 'vector-2022' );
+		$next = $this->moveHintStamp();
+		check( $next !== $hint, 'Opening the affected parent re-notifies the existing worker' );
+		$pending( $parents[1], 'minerva' );
+		$pending( $to, 'vector-2022' );
+		same( $next, $this->moveHintStamp(), 'Related parent and child share one pending-token hint' );
+		$this->content( $view( $unrelated, 'vector-2022' ), [], [ 'wk-graph-post-move-wait' ] );
+		// A root debate must not be asked for an argument-navigation stamp.
+		$this->content( $view( $root, 'minerva' ), [], [ 'wk-graph-post-move-wait' ] );
+		same( $next, $this->moveHintStamp(), 'Unrelated and debate views do not re-notify this continuation' );
+
+		$repair();
+		$ready( $to, 'vector-2022', [ ...$parents, $root ] );
+		$ready( $parents[0], 'minerva', [ $root ] );
+		$ready( $parents[1], 'vector-2022', [ $root, $customLabel ] );
+
+		$saved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 303, $saved['status'], 'Actual selected parent confirmation commits once' );
+		$inspectSaved();
+		$hint = $this->moveHintStamp();
+		$pending( $parents[0], 'minerva' );
+		$next = $this->moveHintStamp();
+		check( $next !== $hint, 'Confirmed parent has a fresh view target for its committed revision' );
+		$pending( $parents[1], 'vector-2022' );
+		$pending( $to, 'minerva' );
+		same( $next, $this->moveHintStamp(), 'All related views share the new confirmation budget' );
+		$repair();
+
+		// Reproduce the report exactly: the child is already complete,
+		// then a real dependent SQL mutation occurs before a parent visit.
+		$ready( $to, 'minerva', [ ...$parents, $root ] );
+		$lateTouch();
+		same( $next, $this->moveHintStamp(), 'Late native touch has no editorial hint of its own' );
+		$pending( $parents[0], 'vector-2022' );
+		$lateHint = $this->moveHintStamp();
+		check( $lateHint !== $next, 'Parent still owns its continuation after the child is shown' );
+		$pending( $parents[1], 'minerva' );
+		same( $lateHint, $this->moveHintStamp(), 'Same late token does not churn across parents' );
+		$repair();
+		$ready( $parents[0], 'vector-2022', [ $root, $to ] );
+		$ready( $parents[1], 'minerva', [ $root, $customLabel ] );
+		same( $lateHint, $this->moveHintStamp(), 'Actual complete parent views do not notify again' );
+		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
+	}
+
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */
 	public function prepareArgumentLinkEditor( string $editor, string $password, array $config ): array {
 		$this->setFlag( 'editorial-links', true );
