@@ -205,9 +205,34 @@ class FragmentService {
 		$host = $request->getHeader('Host') ?: (($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : ''));
 		$variant = json_encode([$context->getLanguage()->getCode(),
 			$config->get('Server'), $request->getProtocol(), strtolower($host), $request->getHeader('X-Subdomain') ?: '']);
-		if ($eligible && $cookieReplay) {
+		// Registered sessions may consume the same verified public fragment,
+		// but never initialize the store, derive or publish through this branch.
+		// The outer API response remains private; no authenticated HTML is
+		// admitted as a shared source. Keep all existing anonymous paths intact.
+		$registeredReplay = !$capturing && $allowParserFallback && !ReadingHooks::$warming &&
+			$context->getUser()->isRegistered() && $reviewed && $graphContract !== null &&
+			$config->get('WikidebatesReadingFragments') &&
+			$config->get('WikidebatesReadingSharedFragments') === true &&
+			$title->getNamespace() === NS_MAIN && $request->getMethod() === 'GET' &&
+			$request->getVal('action') === 'wikidebatesreading' &&
+			$request->getSession()->isPersistent() && !$cookieFree &&
+			!$request->getHeader('Authorization') && !$request->getHeader('Range') &&
+			empty($_SERVER['REMOTE_USER']) && empty($_SERVER['PHP_AUTH_USER']) &&
+			!$request->getHeader('X-Subdomain') &&
+			$context->getLanguage()->getCode() === $config->get('LanguageCode') &&
+			$request->getProtocol() === ($server['scheme'] ?? null) &&
+			strcasecmp($host, ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '')) === 0 &&
+			!array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin',
+				'uselang', 'format', 'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin']) &&
+			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
+		if (($eligible && $cookieReplay) || $registeredReplay) {
 			try {
-				$existingStore = self::openStore(false);
+				// The redirect-chain authority checks above are not a public
+				// visibility proof. Repeat the same PRIMARY guard used by
+				// anonymous fragment replay before accessing any shared file.
+				$existingStore = !$registeredReplay || AnonymousCacheSafety::matchesView(
+					$title, (int)$identity['revision'], (string)$identity['touched']
+				) ? self::openStore(false) : null;
 				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant, $identity,
 					$existingStore?->readExisting($title->getPrefixedDBkey(), $variant, $identity), true);
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
@@ -215,7 +240,7 @@ class FragmentService {
 				}
 			} catch (\Throwable $e) { self::log($e); }
 			// Keep the original request and skin on a miss. In particular do
-			// not collect a new shared proof from a cookie-bearing request.
+			// not collect a new shared proof from a cookie-bearing or registered request.
 			$eligible = false;
 		}
 		$store = null; $snapshot = null; $fill = false;
