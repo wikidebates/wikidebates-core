@@ -47,6 +47,11 @@ final class GraphFileRetention {
 				array_key_exists( 'retention', $entry ) ) {
 				return null;
 			}
+			if (array_key_exists('publication_source_expires', $entry) &&
+				(!FileReplayPolicy::independentDeadlineEnabled() || $sources === null ||
+					(FileReplayPolicy::sourceDeadline($entry) ?? 0) <= time())) {
+				return null;
+			}
 			$review = FileReplayPolicy::forSubject( $config->get( FileReplayPolicy::CONFIG ),
 				$page, $entry['identity'] ?? [] );
 			$securityEpoch = FileReplayPolicy::epoch( $review );
@@ -132,9 +137,12 @@ final class GraphFileRetention {
 	 */
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
 		string $reason, string $kind, string $variant, bool $retain = true ): bool {
+		$fence = false;
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
+			$fence = FileSecurityFence::acquireForConfig($config);
+			if ($fence === false) { return false; }
 			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
@@ -154,7 +162,7 @@ final class GraphFileRetention {
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
 					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
-						!$class && ( $entry['retention']['version'] ?? null ) === 3 && $title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled() ) ) {
+						!$class && ( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
 				$field = $kind === 'html' ? 'contract' : 'graphContract';
@@ -179,16 +187,28 @@ final class GraphFileRetention {
 			$recent = ( $entry['retention']['version'] ?? null ) === 3 &&
 				self::recentStamp( $stamp, $reason, $entry['retention']['transclusions'] ?? null ) &&
 				( $kind === 'reading' || ( $kind === 'html' && $reason === 'page-view' ) );
+			// Only the explicitly reviewed global, source-bearing policy can
+			// replay historical graph bytes independently of editorial repair.
+			// Scoped pilot and legacy readers keep their existing fences.
+			$durable = $direct && !$class && $sources !== null &&
+				FileReplayPolicy::indirectEnabled();
+			if (array_key_exists('publication_source_expires', $entry)) {
+				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
+				if ($sourceDeadline === null || !$sealed || ($entry['retention']['version'] ?? null) !== 3 ||
+					(!$durable && $sourceDeadline <= time())) {
+					return false;
+				}
+			}
 			$admitted = !$direct ?
 				( ( $sources === null || FileTransclusionWitness::stillPublic( $sources ) ) &&
 					GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ) :
 				( $neutral || $recent ? self::admitsSourceSubject( $stamp, $title, $id, $revision, $touched,
-					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources ) :
-					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract, $sources ) );
+					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources, $durable ) :
+					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract, $sources, $durable ) );
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
-		}
+		} finally { FileSecurityFence::release($fence); }
 	}
 
 	/**
@@ -211,7 +231,7 @@ final class GraphFileRetention {
 			return $authorization !== null &&
 				FileReplayPolicy::permitsIdentityChange($authorization['review'], $entry['identity'], $identity, $kind,
 					!$authorization['class'] && ($entry['retention']['version'] ?? null) === 3 &&
-					$title->getNamespace() === NS_MAIN && FileReplayPolicy::indirectEnabled());
+					FileReplayPolicy::indirectEnabled());
 		} catch ( \Throwable $error ) {
 			return false;
 		}
@@ -263,7 +283,7 @@ final class GraphFileRetention {
 	 * current clean certified fence, but not a recomputation of the ranking.
 	 */
 	private static function admitsSourceSubject( array $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources ): bool {
+		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources, bool $durable = false ): bool {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
@@ -278,13 +298,13 @@ final class GraphFileRetention {
 			return false;
 		}
 		return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
-			$contract, $minimumEpoch ) &&
+			$contract, $minimumEpoch, [], $durable ) &&
 			GraphReadReview::configuredContract( $language ) === $contract;
 	}
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null ): bool {
+		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null, bool $durable = false ): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -318,7 +338,7 @@ final class GraphFileRetention {
 			}
 			if ( $sources !== null ) {
 				return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
-					$contract, $stamp['epoch'], $nodes ) &&
+					$contract, $stamp['epoch'], $nodes, $durable ) &&
 					GraphReadReview::configuredContract( $language ) === $contract;
 			}
 			$db = $services->getDBLoadBalancer()->getConnection(

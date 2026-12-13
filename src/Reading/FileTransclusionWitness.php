@@ -53,6 +53,38 @@ final class FileTransclusionWitness {
 		return array_values($byRevision);
 	}
 
+	/** Refuse a known untracked producer, including at the final output boundary. */
+	private static function supportedModules(object $output): bool {
+		return !in_array('ext.categoryTree', $output->getModules(), true) &&
+			!in_array('ext.Interlanguage', $output->getModules(), true) &&
+			!in_array('ext.categoryTree.styles', $output->getModuleStyles(), true);
+	}
+
+	/**
+	 * Native language-link metadata belongs to the original ParserOutput.
+	 * LanguageLinks and skin/extension hooks may add foreign DB/API data
+	 * later. No local historical revision list can attest such additions.
+	 * Keep the exact native list; never recover it from a later page parse.
+	 */
+	public static function languageLinks(object $output): ?array {
+		try {
+			$links = $output->getLanguageLinks();
+			if (!is_array($links) || !array_is_list($links)) { return null; }
+			foreach ($links as $link) {
+				if (!is_string($link) || $link === '') { return null; }
+			}
+			return $links;
+		} catch (\Throwable $error) { return null; }
+	}
+
+	/** Source-boundary veto, not an exhaustive renderer source inventory. */
+	public static function matchesOutputBoundary(object $out, ?array $originalLinks): bool {
+		try {
+			return $originalLinks !== null && self::languageLinks($out) === $originalLinks &&
+				self::supportedModules($out);
+		} catch (\Throwable $error) { return false; }
+	}
+
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
 		try {
@@ -64,9 +96,7 @@ final class FileTransclusionWitness {
 			// local revision manifest. Never infer absence from langlinks.
 			// These vetoes are not an exhaustive source inventory.
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
-				in_array('ext.categoryTree', $output->getModules(), true) ||
-				in_array('ext.Interlanguage', $output->getModules(), true) ||
-				in_array('ext.categoryTree.styles', $output->getModuleStyles(), true)) {
+				!self::supportedModules($output)) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);
@@ -80,11 +110,19 @@ final class FileTransclusionWitness {
 				$link = $item['link'];
 				$id = $item['pageid'] ?? null;
 				$revision = $item['revid'] ?? null;
-				if (!is_int($id) || !is_int($revision) || $link->isExternal()) {
+				if (!is_int($id) || $link->isExternal() || !array_key_exists('revid', $item)) {
 					return null;
 				}
-				// A genuinely missing transclusion incorporates no revision.
-				if ($id === 0 && $revision === 0) { continue; }
+				// MW 1.43 statelessFetchTemplate records a missing local page
+				// as page_id=0, rev_id=null. Older producers may use zero.
+				// Neither represents incorporated historical revision bytes.
+				// MediaWiki namespace can fall back to MessageCache even
+				// without a page revision; do not infer its source absence.
+				if ($id === 0 && ($revision === null || $revision === 0) &&
+					$link->getNamespace() >= 0 && $link->getNamespace() !== NS_MEDIAWIKI) {
+					continue;
+				}
+				if (!is_int($revision)) { return null; }
 				$sources[] = ['pageid' => $id, 'revision' => $revision,
 					'namespace' => $link->getNamespace(), 'title' => $link->getDBkey()];
 				if (count($sources) > self::MAX_SOURCES) { return null; }
@@ -136,7 +174,7 @@ final class FileTransclusionWitness {
 	 * Recent V2 supplies its complete signed manifest instead.
 	 */
 	public static function admitsFile(array $sources, Title $title, int $id, int $revision,
-		string $touched, string $contract, ?int $minimumEpoch, array $nodes = []): bool {
+		string $touched, string $contract, ?int $minimumEpoch, array $nodes = [], bool $durable = false): bool {
 		if (!self::valid($sources) || !$title->canExist() || $title->isExternal() ||
 			$id < 1 || $revision < 1 || !preg_match('/\A[0-9]{14}\z/D', $touched) ||
 			!preg_match('/\A[a-f0-9]{64}\z/D', $contract) ||
@@ -163,12 +201,12 @@ final class FileTransclusionWitness {
 			'namespace' => $title->getNamespace(), 'title' => $title->getDBkey()];
 		if (!$add($subject)) { return false; }
 		ksort($byRevision, SORT_NUMERIC);
-		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch);
+		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch, $durable);
 	}
 
 	/** One before/after permission boundary; no permission cache across calls. */
 	private static function verify(array $sources, ?array $subject = null, array $nodes = [],
-		?string $contract = null, ?int $minimumEpoch = null): bool {
+		?string $contract = null, ?int $minimumEpoch = null, bool $durable = false): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$db = $services->getDBLoadBalancer()->getConnection(
@@ -177,7 +215,7 @@ final class FileTransclusionWitness {
 				$db->trxLevel() || $db->getFlag(IDatabase::DBO_TRX)) {
 				return false;
 			}
-			$before = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch);
+			$before = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			if ($before === null) { return false; }
 			$permission = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
@@ -195,7 +233,7 @@ final class FileTransclusionWitness {
 					$checked[$key] = true;
 				}
 			}
-			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch);
+			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			return $after !== null && $after['rows'] === $before['rows'] &&
 				$after['epoch'] === $before['epoch'] && $after['until'] > time() &&
 				!$db->trxLevel() && !$db->getFlag(IDatabase::DBO_TRX);
@@ -205,7 +243,7 @@ final class FileTransclusionWitness {
 	}
 
 	private static function observe(IDatabase $db, array $sources, ?array $subject, array $nodes,
-		?string $contract, ?int $minimumEpoch): ?array {
+		?string $contract, ?int $minimumEpoch, bool $durable): ?array {
 		$result = $pages = [];
 		$epoch = null;
 		$until = PHP_INT_MAX;
@@ -221,8 +259,17 @@ final class FileTransclusionWitness {
 			if ($minimumEpoch !== null) {
 				$query->join(GraphChangeJournal::TABLE, 'c',
 					"c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0")
-					->select(['c.wagc_generation', 'c.wagc_valid_until'])
-					->andWhere(GraphChangeJournal::fencePredicate($db, $contract, time(), $epoch));
+					->select(['c.wagc_generation', 'c.wagc_valid_until']);
+				if ($durable) {
+					// The authenticated historical manifest and live revision/permission
+					// checks are independent of graph freshness. A global quarantine
+					// remains a veto; ordinary pending edits and lease expiry do not.
+					$table = $db->tableName(GraphChangeJournal::TABLE);
+					$query->andWhere("NOT EXISTS (SELECT 1 FROM $table AS file_quarantine
+						WHERE file_quarantine.wagc_namespace < -1)");
+				} else {
+					$query->andWhere(GraphChangeJournal::fencePredicate($db, $contract, time(), $epoch));
+				}
 			}
 			foreach ($query->caller(__METHOD__)->fetchResultSet() as $row) {
 				$rev = (int)$row->rev_id;
@@ -245,7 +292,7 @@ final class FileTransclusionWitness {
 				}
 				if ($minimumEpoch !== null) {
 					$generation = (int)$row->wagc_generation;
-					$deadline = (int)$row->wagc_valid_until;
+					$deadline = $durable ? PHP_INT_MAX : (int)$row->wagc_valid_until;
 					if ($generation < $minimumEpoch || ($epoch !== null && $epoch !== $generation) ||
 						$deadline <= time()) {
 						return null;

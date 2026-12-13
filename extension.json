@@ -52,6 +52,7 @@
 		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
+		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
@@ -1289,6 +1290,10 @@
 			"value": false,
 			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
 		},
+		"WikidebatesNativeGraphIndependentFileDeadline": {
+			"value": false,
+			"description": "Publication-only independent file TTL for new globally reviewed V3 entries, explicitly matching the current file security epoch. Fresh original source is mandatory. Does not extend or re-sign existing files."
+		},
 		"WikidebatesNativeGraphIndirectFileRetention": {
 			"value": false,
 			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."
@@ -1300,6 +1305,14 @@
 		"WikidebatesNativeGraphLiteralFileClassReview": {
 			"value": false,
 			"description": "Independent literal French argument file class review; disabled by default. Separate read epoch and exact new-publication approval. No global, indirect, legacy or shared-profile approval."
+		},
+		"WikidebatesNativeGraphStandardProfileTransition": {
+			"value": false,
+			"description": "Separately reviewed canonical exact V3 sources for standard-profile transition. Disabled by default. Exact original runtime source tuples and security epoch; no re-signing or page scope expansion."
+		},
+		"WikidebatesNativeGraphStandardVectorProfile": {
+			"value": false,
+			"description": "Explicitly reviewed standard anonymous default Vector profile for canonical FR/EN views. Disabled by default; incompatible requests render normally. Does not authorize historical file replay."
 		},
 		"WikidebatesNativeGraphHtmlProfileReview": {
 			"value": false,

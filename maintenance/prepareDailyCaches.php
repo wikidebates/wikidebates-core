@@ -74,6 +74,7 @@ class PrepareDailyCaches extends Maintenance {
 
 		$services = $this->getServiceContainer();
 		$config = $services->getMainConfig();
+		$devices = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::mobileDevices($config, $devices);
 		$directory = $config->get('WikidebatesCachePreparationDirectory');
 		if (!is_string($directory) || $directory === '') {
 			$this->fatalError('The private direct-edit cache queue is not configured.');

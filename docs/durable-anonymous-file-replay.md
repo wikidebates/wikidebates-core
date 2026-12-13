@@ -131,3 +131,108 @@ HTML/Reading snapshots, run the exact passive coverage diagnostic, then
 restore the original epoch and verify scope withdrawal. This is an actual
 runtime configuration identity change, not a second software checkout or
 a proof of native ParserCache freshness.
+
+## Independent deadline for new global V3 publications
+
+The optional `WikidebatesNativeGraphIndependentFileDeadline` setting defaults
+to false. A matching current global file security epoch explicitly approves
+the new publication policy, only alongside the global indirect retention
+approval. Old files are never extended, copied or re-signed. A new V3 file
+may use its configured file TTL (0 = no time-driven expiration) after a
+fresh strict parser/source observation. If that TTL exceeds the original
+source deadline, the original MAC authenticates both `expires` and
+`publication_source_expires`. Both source and write generation must still
+be valid at atomic publication. Incomplete seals fall back to strict
+expiry; V1/V2 cannot authorize extension. New Reading extraction from
+HTML must use the still-fresh original source deadline, not the longer
+file deadline. Only admitted global V3 replay may outlive that source.
+Live source visibility, subject revision, generation and revocation checks
+remain mandatory. Cleanup respects the original authenticated envelope's
+file deadline; no old deadline is recomputed. The new setting controls
+publication, not retroactive revocation: rotate the security epoch for
+withdrawal of the original review. Coordinate the Farm/Core versions
+and validate actual source expiry before activation.
+
+## Live independent security fence (global indirect policy)
+
+The globally approved indirect policy additionally requires a private stable
+per-wiki epoch marker in the existing HTML cache directory. It is not created
+by requests, not a cache payload and not tied to parser/graph/software expiry.
+The existing scoped pilot is unaffected. Initialize explicitly only after
+the new Core/Farm code is installed and old web/CLI workers have drained.
+Use the normal maintenance entry point `Wikidebates:rotateFileSecurityFence`
+with `--expected=absent --next=<approved-epoch> --confirm=rotate-file-security-fence`
+for initialization. The marker must be readable by the PHP worker and reside
+in the trusted private cache directory shared by all workers for that wiki.
+A missing, invalid, contested or mismatched marker refuses reviewed replay
+and publication in the global indirect context. Indirect write-generation
+invalidation remains active. No payload is removed.
+
+For a security withdrawal, use the same command with the actual expected
+epoch and `--next=revoked` before making a security-sensitive change to
+unwitnessed renderer sources or enabling a new security configuration.
+The operation obtains a nonblocking exclusive lock on the stable inode;
+a busy result is NOT success. After successful withdrawal, requests with
+the old global config cannot admit or atomically publish reviewed files.
+The shared publication lock is taken after rendering, through atomic store
+publication, not across the whole page render. Admission linearizes at
+its shared lock, and cannot retract a response already admitted before
+revocation. Never replace or unlink the control inode or reuse a revoked
+epoch. For crash/malformed marker recovery, drain all affected workers
+and inspect/repair under exclusive administrative control.
+
+Keep the marker revoked until the underlying native renderer, message
+and other source caches are made safe and independently reviewed. Only
+then rotate to a fresh epoch and install the matching global review,
+indirect/deadline and transition settings. Merely changing PHP config
+does not safely fence older workers. The marker does not itself prove
+MessageCache/sidebar/media/interlanguage provenance, nor replace native
+revision visibility checks, security procedures or source-cache invalidation.
+The ordinary non-global policy and old binaries are not retroactively
+fenced: coordinate the initial rollout and any policy rollback with worker
+drain and never treat that as a security withdrawal.
+
+## Additional output-stage language-link boundary
+
+Original local ParserOutput language-link metadata is captured at the actual
+OutputPageParserOutput hook, after MediaWiki has invoked LanguageLinks.
+The original list must match the effective OutputPage list at that point
+and again at final HTML publication; mixed/unknown observations and late
+known CategoryTree/Interlanguage producer modules veto the V3 witness.
+Native authored links which remain unchanged are not themselves a reason
+to refuse. A different list may be innocuous, but cannot prove the identity
+of a foreign DB/API source. The existing ordinary strict file path remains
+available without a durable seal or independent file deadline. The veto
+applies to the original output, not current langlinks queried at HIT time.
+It does not retroactively certify older files or supply foreign revision
+provenance, nor prove MessageCache, sidebar or arbitrary extension hooks.
+
+## Native security-event withdrawal for untracked interface sources
+
+The paired Farm adds a pre-mutation hook to RevDelList for additional
+visibility bits on MediaWiki or File namespace sources, to DeletePage's
+actual backend (including batched jobs), and to LocalFile's current and
+historical deletion entrypoints. In the approved global indirect context,
+the handler changes the existing stable marker to revoked under an exclusive
+lock before the operation can modify visibility or remove the source. It
+never creates a marker or approves an epoch. A busy, missing, malformed or
+mismatched marker refuses the operation with an explicit administrator
+message; already revoked is an idempotent success. If a later native step
+fails, the withdrawal is deliberately not undone. Ordinary message edits,
+restorations and ordinary witnessed parent/template revisions do not rotate
+the global marker. No payload is removed by the withdrawal. The older scoped
+pilot remains outside this new global policy.
+
+The companion advertises SOURCE_VISIBILITY_GUARD_VERSION=1. Global replay and
+publication refuse on a mismatched older companion. The native hooks do not
+claim historical provenance for message/sidebar caches. This is a conservative
+whole-wiki security withdrawal only for the known untracked source domains.
+It does not cover every arbitrary extension callback, foreign source, direct
+SQL/file operation or external permissions change. Such security operations
+still require explicit advance withdrawal and a complete source review.
+After withdrawal, do not approve a fresh epoch until the operation and its
+jobs have completed, native MessageCache/sidebar/ParserCache and other source
+caches have been made safe, and old workers have drained. A new review must
+not re-authorize the revoked epoch. Ordinary software/editorial updates do
+not require this procedure. The native protection and global policy remain
+unapproved for production pending the paired integrated tests and review.

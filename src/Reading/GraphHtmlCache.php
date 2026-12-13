@@ -82,6 +82,12 @@ final class GraphHtmlCache {
 			LiteralFileReplayReview::readBase($config) !== null;
 		if (FileReplayPolicy::epoch($base) !== null || $classCandidate) {
 			$sources = FileTransclusionWitness::capture($output);
+			$links = FileTransclusionWitness::languageLinks($output);
+			if (!FileTransclusionWitness::matchesOutputBoundary($out, $links) ||
+				($state->seen && $state->languageLinks !== $links)) {
+				$sources = null;
+			}
+			$state->languageLinks = !$state->seen ? $links : $state->languageLinks;
 			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
 			if ($classCandidate) {
 				$state->classPublication = LiteralArgumentFilePublication::capture($config, $out, $output,
@@ -131,6 +137,21 @@ final class GraphHtmlCache {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
 			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+	}
+
+	/**
+	 * Only if the new standard key has no candidate. The original exact
+	 * file keeps its key, MAC, generation, bytes and deadline. This helper
+	 * never returns a source for strict new Reading publication.
+	 */
+	private static function transitionEntry(Store $store, $title, string $skin, string $contract,
+		?string $profile, array $identity): ?array {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$approval = GraphHtmlProfile::transitionApproval($config, $title, $skin, $contract, $profile, $identity);
+		if ($approval === null || !method_exists($store, 'readSealedCandidate')) { return null; }
+		$entry = $store->readSealedCandidate($title->getPrefixedDBkey(), $approval['variant'],
+			FileReplayPolicy::indirectEnabled());
+		return GraphHtmlProfile::transitionMatches($approval, $entry) ? $entry : null;
 	}
 
 	/** The identity is shared with the web renderer; do not normalize its types/order. */
@@ -219,13 +240,22 @@ final class GraphHtmlCache {
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
 			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant, $identity);
-			// An old exact file must not acknowledge preparation of a new
-			// profile. Reading may still use an admitted exact source.
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
+				return null;
+			}
+			// Only separately approved original V3 transition sources can
+			// acknowledge the new profile. Strict Reading remains independent.
 			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
 				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $lookup, $identity,
 					$store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'], !$allowExactSource);
+				if (!$allowExactSource && $profile !== null && $entry === null) {
+					$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+					if ($entry !== null) {
+						return self::admits($entry, $title, $identity) ? $entry : null;
+					}
+				}
 				// A retained file may satisfy its own prewarm, but a new
 				// Reading fragment still needs a strictly current source.
 				if (($entry['variant'] ?? null) === $lookup &&
@@ -261,7 +291,7 @@ final class GraphHtmlCache {
 				[(string)$config->get('DefaultSkin'), VectorCacheEligibility::REVIEWED_DESKTOP_UA]
 			];
 			if (class_exists(\MediaWiki\Extension\MinervaFileCache\Prewarm::class)) {
-				foreach (['android', 'iphone'] as $device) {
+				foreach (GraphHtmlProfile::mobileDevices($config, ['android', 'iphone']) as $device) {
 					$variants[] = ['minerva', \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device)];
 				}
 			}
@@ -271,10 +301,12 @@ final class GraphHtmlCache {
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
 				if ($html === '') { continue; }
+				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
+				if ($sourceDeadline === null || $sourceDeadline <= time()) { continue; }
 				$proof = [
 					'stamp' => self::stampForEntry($entry),
 					'source_sha256' => $entry['reviewed_proof']['body_sha256'],
-					'expires' => $entry['expires']
+					'expires' => $sourceDeadline
 				];
 				$exact = self::prewarmVariant($url, (string)$config->get('Server'),
 					$config->get('LanguageCode'), $skin, $ua);
@@ -287,7 +319,7 @@ final class GraphHtmlCache {
 				}
 				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
 					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
-					'_expires' => $entry['expires'], '_graph_html' => $proof,
+					'_expires' => $sourceDeadline, '_graph_html' => $proof,
 					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
 						$entry['retention']['transclusions'] : null,
 					'_file_class_publication' => LiteralArgumentFilePublication::fromStrictHtml(
@@ -423,12 +455,20 @@ final class GraphHtmlCache {
 			// Gzip is negotiated after replay of the plaintext bytes.
 			$exact = self::requestVariant($context, $skin);
 			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity);
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
+				return self::bypass($context, $skin === 'minerva' ? 'mobile-profile' : 'vector-profile');
+			}
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
 			$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-			if (($entry['variant'] ?? null) === $variant && self::admits($entry, $title, $identity)) {
+			$lookup = $variant;
+			if ($entry === null && $profile !== null) {
+				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+				$lookup = $entry['variant'] ?? $variant;
+			}
+			if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
 					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
@@ -442,7 +482,7 @@ final class GraphHtmlCache {
 				echo $entry['body'];
 				return true;
 			}
-			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
 				// A temporary refusal is a fresh ordinary view, not a fill.
 				return self::bypass($context, 'retained-file');
 			}
@@ -459,7 +499,8 @@ final class GraphHtmlCache {
 			}
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
-				'transclusions' => null, 'classExact' => $profile === null, 'classPublication' => null];
+				'transclusions' => null, 'languageLinks' => null,
+				'classExact' => $profile === null, 'classPublication' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -518,18 +559,34 @@ final class GraphHtmlCache {
 					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
 						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
 						$classPublication = $state->classPublication;
+						if ($state->transclusions !== null &&
+							!FileTransclusionWitness::matchesOutputBoundary($out, $state->languageLinks)) {
+							$state->transclusions = null;
+							$classPublication = null;
+						}
 						if ($classPublication !== null && !$classPublication->matchesFinalOutput($out)) {
 							$classPublication = null;
 						}
 						$args[] = static fn(array $entry): ?array =>
 							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant,
 								$state->transclusions, $classPublication);
+						if (defined(Store::class . '::INDEPENDENT_DEADLINE_VERSION') &&
+							constant(Store::class . '::INDEPENDENT_DEADLINE_VERSION') === 1) {
+							$args[] = FileReplayPolicy::independentDeadlineEnabled();
+						}
 					}
-					if ($store->publish(...$args)) {
-						self::diagnostic($context, 'MISS');
-					} else {
-						self::bypass($context, 'not-stored');
+					$fence = FileSecurityFence::acquireForConfig($context->getConfig());
+					if ($fence === false) {
+						self::bypass($context, 'security-fence');
+						return $html;
 					}
+					try {
+						if ($store->publish(...$args)) {
+							self::diagnostic($context, 'MISS');
+						} else {
+							self::bypass($context, 'not-stored');
+						}
+					} finally { FileSecurityFence::release($fence); }
 				} catch (\Throwable $error) {
 					self::diagnostic($context, 'BYPASS; reason=storage-error');
 					FragmentService::log($error);
