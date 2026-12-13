@@ -539,7 +539,14 @@ try {
 				'Disposable standard mobile CI only');
 			$publish();
 			if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
-				$httpLab->probeDurablePublicScope($b, $alpha, $neutralName, $human->getId());
+				$httpLab->probeDurablePublicScope($b, $alpha, $neutralName, $human->getId(),
+					static function () use ($db, $commit, $probeDb): void {
+						$commit();
+						$db->doAtomicSection(__METHOD__, static fn () => Journal::invalidateAll($db));
+						$commit();
+						same('quarantined', ArgumentGraphJournalProbe::observe($probeDb),
+							'Native journal records global quarantine');
+					});
 			} else {
 				$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
 			}
