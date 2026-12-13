@@ -222,7 +222,7 @@ final class GraphHtmlCache {
 
 	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
 		int $revision, string $touched, string $skin, string $url, string $userAgent,
-		bool $allowExactSource = false): ?array {
+		bool $allowExactSource = false, bool $canonicalOnly = false): ?array {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -245,7 +245,8 @@ final class GraphHtmlCache {
 			}
 			// Only separately approved original V3 transition sources can
 			// acknowledge the new profile. Strict Reading remains independent.
-			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
+			$variants = $profile === null ? [$variant] :
+				($allowExactSource && !$canonicalOnly ? [$profile, $variant] : [$profile]);
 			$store = FileHooks::store($config);
 			foreach ($variants as $lookup) {
 				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $lookup, $identity,
@@ -270,17 +271,21 @@ final class GraphHtmlCache {
 	}
 
 	/**
-	 * Background-only fragment source. Use the original admitted page-view
-	 * witness, never an API parse witness invented from HTML.
+	 * Public fragment source, strict or independently reviewed durable.
+	 * Preserve the original page-view witness, never invent a fresh stamp.
+	 * Interactive callers must explicitly opt in; no personalized variant.
 	 */
 	public static function readingSource(\MediaWiki\Context\IContextSource $context,
-		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched): ?array {
+		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false): ?array {
 		try {
 			$config = $context->getConfig();
 			$request = $context->getRequest();
 			$server = parse_url($config->get('Server'));
 			$host = ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '');
-			if (!ReadingHooks::$warming || !$config->get('UseFileCache') || $title->getNamespace() !== NS_MAIN ||
+			if ((!ReadingHooks::$warming && (!$interactive ||
+				$config->get(FragmentService::SHARED_CONFIG) !== true ||
+				$request->getMethod() !== 'GET' || $request->getVal('action') !== 'wikidebatesreading')) ||
+				!$config->get('UseFileCache') || $title->getNamespace() !== NS_MAIN ||
 				$context->getLanguage()->getCode() !== $config->get('LanguageCode') ||
 				$request->getProtocol() !== ($server['scheme'] ?? null) ||
 				($request->getHeader('Host') && strcasecmp($request->getHeader('Host'), $host) !== 0) ||
@@ -297,10 +302,34 @@ final class GraphHtmlCache {
 			}
 			$url = $title->getFullURL();
 			foreach ($variants as [$skin, $ua]) {
-				$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true);
+				$entry = null;
+				$retained = null;
+				// Use the very same canonical/approved-predecessor selection
+				// as ordinary durable HTML replay. This grants no new profile
+				// approval and does not change the original source deadline.
+				if ($config->get(FragmentService::SHARED_CONFIG) === true && RetainedHtmlReadingSource::enabled()) {
+					$candidate = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+					$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+					if ($candidate !== null && $contract !== null) {
+						$retained = RetainedHtmlReadingSource::capture($title, $candidate,
+							self::identity($config, $contract, $skin, $id, $revision, $touched));
+						if ($retained !== null) { $entry = $candidate; }
+					}
+				}
+				$entry ??= self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true, $interactive);
 				if ($entry === null) { continue; }
 				$html = FragmentExtractor::fromReviewedPage($entry['body']);
-				if ($html === '') { continue; }
+				// The interactive path must not run a pending source renderer
+				// in the requesting user's context. Already rendered public
+				// markup is sufficient; otherwise try the next source.
+				if ($html === '' || (($interactive || $retained !== null) &&
+					str_contains($html, 'data-pf-info-pending'))) { continue; }
+				if ($retained !== null) {
+					return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
+						'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
+						'_expires' => $entry['expires'], '_graph_html' => $retained->proof(),
+						'_file_transclusions' => $retained->sources(), '_retained_html' => $retained];
+				}
 				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
 				if ($sourceDeadline === null || $sourceDeadline <= time()) { continue; }
 				$proof = [

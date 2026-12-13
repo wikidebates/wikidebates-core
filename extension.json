@@ -1192,6 +1192,10 @@
 		"WikidebatesReadingFragments": {
 			"value": true
 		},
+		"WikidebatesReadingSharedFragments": {
+			"value": false,
+			"description": "Experimental public Reading file-first path, including authenticated readers. May derive from strictly admitted canonical public HTML, never publish a personalized render."
+		},
 		"WikidebatesReadingReviewedCookieNames": {
 			"value": [],
 			"description": "Experimental exact external cookie names, independently reviewed, for replay of existing reviewed public reading fragments only. Empty denies all. Never permits cookie-bearing publication."

@@ -71,7 +71,10 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphHtmlProfileReview' => is_file( $state . '/profile-review.json' ) ?
 			json_decode( file_get_contents( $state . '/profile-review.json' ), true, 32, JSON_THROW_ON_ERROR ) : false,
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
+		'WikidebatesReadingSharedFragments' => is_file( $state . '/shared-reading' ),
 		'WikidebatesReadingCacheDirectory' => $state . '/reading',
+		...((getenv('WD_TEST_READING_PARSER_DEADLINE') === '1' || getenv('WD_TEST_READING_RETAINED_HTML') === '1') ?
+			['WikidebatesReadingCacheTTL' => (int)($cfg['fixture_reading_file_ttl'] ?? 0)] : []),
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesCachePreparationFarmDirectory' => ($cfg['dual_wiki'] ?? false) === true ?
 			dirname($state) . (($cfg['fixture_peer'] ?? false) && is_file($state . '/peer-gate-mismatch') ?
@@ -84,8 +87,29 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheSharedMobileProfile' => getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1' &&
 			is_file($state . '/standard-mobile-profile'),
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
-		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
+		'MinervaFileCacheTTL' => getenv('WD_TEST_READING_RETAINED_HTML') === '1' ?
+			(int)($cfg['fixture_html_file_ttl'] ?? 0) : 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			...(is_file( $state . '/reading-private-transform' ) ? [
+				'ParserOutputPostCacheTransform' => [ static function ( $po, &$text, &$options ): void {
+					$user = \MediaWiki\Context\RequestContext::getMain()->getUser();
+					if ( $user->isRegistered() ) {
+						$text = preg_replace( '/WD graph readable summary/', 'WD graph readable summary PRIVATE_FIXTURE_MARKER',
+							$text, 1 );
+					}
+				} ],
+			] : []),
+			'ParserAfterParse' => [ static function ( $parser, &$text, $stripState ) use ( $state ) {
+				// Include the independent maintenance process for this fixture.
+				// Otherwise the CLI no-parse assertion only observes web parsings.
+				$readingCli = PHP_SAPI === 'cli' && getenv('CI') === 'true' &&
+					getenv('GITHUB_ACTIONS') === 'true' && getenv('WD_TEST_READING_RETAINED_HTML') === '1' &&
+					getenv('WD_TEST_DISPOSABLE_MARIADB') === '1';
+				if ( ( PHP_SAPI === 'cli-server' || $readingCli ) && is_file( $state . '/shared-reading' ) &&
+					$parser->getTitle()?->getPrefixedDBkey() === file_get_contents( $state . '/shared-reading' ) ) {
+					file_put_contents( $state . '/reading-parses.log', "parse\n", FILE_APPEND | LOCK_EX );
+				}
+			} ],
 			// Actual output-stage dependencies in the disposable class fixture.
 			'LanguageLinks' => [ static function ($title, &$links, &$flags) use ($state) {
 				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
@@ -101,6 +125,51 @@ function wdGraphHttpSettings( $settings ): void {
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
 			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				// Native cache observation and eviction on a guarded, disposable
+				// Special:Blankpage request; it cannot rewarm the subject.
+				$readingParser = $request->getHeader( 'X-WD-Test-Reading-Parser' );
+				if ( $readingParser ) {
+					if ( getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+						!is_file( $state . '/shared-reading' ) || !$title->isSpecial( 'Blankpage' ) ||
+						!in_array( $readingParser, [ 'inspect', 'evict' ], true ) ) {
+						throw new RuntimeException( 'Invalid disposable Reading ParserCache probe' );
+					}
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$subject = \MediaWiki\Title\Title::newFromText( file_get_contents( $state . '/shared-reading' ) );
+					if ( !$subject || $subject->getNamespace() !== NS_MAIN || !$subject->exists() ) {
+						throw new RuntimeException( 'Invalid disposable Reading subject' );
+					}
+					$page = $services->getWikiPageFactory()->newFromTitle( $subject );
+					$options = $page->makeParserOptions( 'canonical' );
+					$options->setRenderReason( 'page-view' );
+					$cache = $services->getParserCache();
+					$before = $cache->get( $page, $options );
+					$facts = [ 'hit' => (bool)$before ];
+					if ( $before ) {
+						$facts += [ 'revision' => $before->getCacheRevisionId(),
+							'sha256' => hash( 'sha256', $before->getRawText() ),
+							'expires' => (int)wfTimestamp( TS_UNIX, $before->getCacheTime() ) + $before->getCacheExpiry() ];
+						$hooks = $services->getHookContainer();
+						$sources = \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture( $before );
+						$diagnostic = [
+							'post_cache' => $hooks->getHandlerDescriptions( 'ParserOutputPostCacheTransform' ),
+							'before_html' => $hooks->getHandlerDescriptions( 'OutputPageBeforeHTML' ),
+							'parser_options' => $hooks->getHandlerDescriptions( 'ArticleParserOptions' ),
+							'mobile_provider' => $hooks->isRegistered( 'MobileFrontendContentProvider' ),
+							'pipeline_stages' => count( $services->getMainConfig()->get( 'OutputPipelineStages' ) ),
+							'source_count' => $sources === null ? null : count( $sources ),
+							'sources_public' => $sources !== null &&
+								\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::stillPublic( $sources )
+						];
+						file_put_contents( $state . '/reading-parser-diagnostic.json', json_encode( $diagnostic, JSON_THROW_ON_ERROR ) );
+					}
+					if ( $readingParser === 'evict' ) {
+						$cache->deleteOptionsKey( $page );
+						$facts['after'] = (bool)$cache->get( $page, $options );
+					}
+					file_put_contents( $state . '/reading-parser-probe.json', json_encode( $facts, JSON_THROW_ON_ERROR ) );
+					return;
+				}
 				// Exercise the real MovePage hook in an actual web response.
 				// This route exists only on the guarded loopback disposable
 				// fixture above; no production test action or authorization.

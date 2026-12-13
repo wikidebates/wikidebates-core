@@ -15,6 +15,8 @@ class Hooks {
 		ArgumentGraph\GraphMoveViewGate::finishView( $out );
 		$out->addJsConfigVars('wgWikidebatesReadingFragments',
 			(bool)MediaWikiServices::getInstance()->getMainConfig()->get('WikidebatesReadingFragments'));
+		$out->addJsConfigVars('wgWikidebatesReadingSharedFragments',
+			(bool)$out->getConfig()->get(Reading\FragmentService::SHARED_CONFIG));
 		$out->addJsConfigVars( 'wgWikidebatesWikiNames', MessageCatalog::siteNames(
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
 		) );

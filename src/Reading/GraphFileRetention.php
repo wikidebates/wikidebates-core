@@ -33,8 +33,10 @@ final class GraphFileRetention {
 	private const MAX_NODES = 2000;
 
 	/**
-	 * Called only by strict publication, after the store has computed its
-	 * final deadline. Never call this on an existing or retained entry.
+	 * Called only for a NEW publication, after the store has computed its
+	 * final deadline. Fresh publication needs strict provenance; the separately
+	 * authenticated RetainedHtmlReadingSource may seal a new derived fragment.
+	 * Never renew or re-sign the existing source entry.
 	 * An installation without an adequate key stays strict-only.
 	 */
 	public static function publicationSeal( array $entry, string $kind, string $page,

@@ -17,6 +17,7 @@ use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 
 class FragmentService {
+	public const SHARED_CONFIG = 'WikidebatesReadingSharedFragments';
 	/** Only the synchronous internal saved-page ApiParse may supply a proof. */
 	private static bool $collectGraphProof = false;
 
@@ -47,16 +48,44 @@ class FragmentService {
 			$stamp === null && !array_key_exists('retention', $entry);
 	}
 
-	/** A fragment derived from a page view never claims API parse provenance. */
+	/** A fragment derived from page-view HTML or ParserOutput never claims API parse provenance. */
 	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity,
-		?array $entry = null, ?string $variant = null): bool {
+		?array $entry = null, ?string $variant = null, ?RetainedHtmlReadingSource $retained = null): bool {
 		$sourceDeadline = is_array($proof) ? ($proof['expires'] ?? null) : null;
 		$separate = $entry !== null && ($entry['retention']['version'] ?? null) === 3 &&
 			array_key_exists('publication_source_expires', $entry) &&
 			$entry['publication_source_expires'] === $sourceDeadline;
-		return MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) === true &&
-			is_array($proof) && count($proof) === (array_key_exists('profile', $proof) ? 5 : 4) &&
-			(!array_key_exists('profile', $proof) || GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile'])) &&
+		if (!is_array($proof)) { return false; }
+		if (array_key_exists('retained_html', $proof)) {
+			return count($proof) === 5 && !array_key_exists('profile', $proof) &&
+				!array_key_exists('parser_output', $proof) &&
+				is_int($sourceDeadline) && $sourceDeadline > time() &&
+				is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
+				is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
+				($entry === null ? ($retained !== null && $retained->matches($proof, $identity)) :
+					($variant !== null && RetainedHtmlReadingSource::admitsProof($proof, $entry, $identity) &&
+						GraphFileRetention::fileAdmitted($entry, $proof['stamp'] ?? null, $title, $identity,
+							'page-view', 'reading', $variant)));
+		}
+		$parserSource = array_key_exists('parser_output', $proof);
+		if ($parserSource) {
+			$parser = $proof['parser_output'];
+			if (count($proof) !== 5 || array_key_exists('profile', $proof) ||
+				!is_array($parser) || count($parser) !== 2 || ($parser['version'] ?? null) !== 1 ||
+				!FileTransclusionWitness::valid($parser['sources'] ?? null)) {
+				return false;
+			}
+			// An admitted V3 already verifies the same original sources.
+			// Strict-only files still retain their own source list and verify it.
+			if (($entry['retention']['version'] ?? null) === 3) {
+				if ($entry['retention']['transclusions'] !== $parser['sources']) { return false; }
+			} elseif (!FileTransclusionWitness::stillPublic($parser['sources'])) { return false; }
+		} elseif (MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) !== true ||
+			count($proof) !== (array_key_exists('profile', $proof) ? 5 : 4) ||
+			(array_key_exists('profile', $proof) && !GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile']))) {
+			return false;
+		}
+		return
 			is_int($sourceDeadline) && ($separate || $sourceDeadline > time()) &&
 			is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
 			is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
@@ -114,7 +143,7 @@ class FragmentService {
 
 	/** $prepared contains a raw page-output capture, not an API response. */
 	public static function read(IContextSource $context, string $pageName, string $skin, ?array $prepared = null,
-		?array &$preparation = null, bool $allowParserFallback = true): array {
+		?array &$preparation = null, bool $allowParserFallback = true, bool $requestPublicFill = false): array {
 		$capturing = $prepared !== null;
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
@@ -164,9 +193,9 @@ class FragmentService {
 		$eligible = $eligible && !array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin',
 			'uselang', 'format', 'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin']) &&
 			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
-		// An explicitly reviewed external cookie may permit only replay of an
-		// already certified fragment. Neither a cold parse nor HTML extraction,
-		// generation creation or publication can occur through this branch.
+		// An explicitly reviewed external cookie may replay an already
+		// certified fragment. Only the separate shared-fragment opt-in below
+		// can also permit derivation from independently certified public HTML.
 		$cookieReplay = false;
 		if ($eligible && !$cookieFree) {
 			try {
@@ -205,18 +234,45 @@ class FragmentService {
 		$host = $request->getHeader('Host') ?: (($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : ''));
 		$variant = json_encode([$context->getLanguage()->getCode(),
 			$config->get('Server'), $request->getProtocol(), strtolower($host), $request->getHeader('X-Subdomain') ?: '']);
-		if ($eligible && $cookieReplay) {
+		// Interactive file-first requests use only the site's canonical public
+		// representation. Registered sessions and reviewed external cookies
+		// may trigger extraction from certified public bytes, never storage
+		// of their own rendering. The outer API response remains private.
+		$interactiveFiles = !$capturing && $allowParserFallback && !ReadingHooks::$warming &&
+			$reviewed && $graphContract !== null &&
+			$config->get('WikidebatesReadingFragments') && $config->get(self::SHARED_CONFIG) === true &&
+			$title->getNamespace() === NS_MAIN && $request->getMethod() === 'GET' &&
+			$request->getVal('action') === 'wikidebatesreading' &&
+			!$request->getHeader('Authorization') && !$request->getHeader('Range') &&
+			empty($_SERVER['REMOTE_USER']) && empty($_SERVER['PHP_AUTH_USER']) &&
+			!$request->getHeader('X-Subdomain') &&
+			$context->getLanguage()->getCode() === $config->get('LanguageCode') &&
+			$request->getProtocol() === ($server['scheme'] ?? null) &&
+			strcasecmp($host, ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '')) === 0 &&
+			!array_diff(array_keys($request->getValues()), ['action', 'page', 'useskin', 'publicfill',
+				'uselang', 'format', 'formatversion', 'maxlag', 'requestid', 'errorformat', 'errorlang', 'errorsuselocal', 'origin']) &&
+			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
+		$registeredReplay = $interactiveFiles && $context->getUser()->isRegistered() &&
+			$request->getSession()->isPersistent() && !$cookieFree;
+		$fileOnly = false;
+		if (($eligible && $cookieReplay) || $registeredReplay) {
 			try {
-				$existingStore = self::openStore(false);
+				// The redirect-chain authority checks above are not a public
+				// visibility proof. Repeat the same PRIMARY guard used by
+				// anonymous fragment replay before accessing any shared file.
+				$public = !$registeredReplay || AnonymousCacheSafety::matchesView(
+					$title, (int)$identity['revision'], (string)$identity['touched']);
+				$existingStore = $public ? self::openStore(false) : null;
 				$entry = self::existingReplayCandidate($existingStore, $title->getPrefixedDBkey(), $variant, $identity,
 					$existingStore?->readExisting($title->getPrefixedDBkey(), $variant, $identity), true);
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
 					return self::cachedResult($entry);
 				}
+				$fileOnly = $public && $interactiveFiles;
 			} catch (\Throwable $e) { self::log($e); }
-			// Keep the original request and skin on a miss. In particular do
-			// not collect a new shared proof from a cookie-bearing request.
-			$eligible = false;
+			// Without the opt-in the old cookie path remains replay-only.
+			// With it, this request may fill solely from a strict public file.
+			$eligible = $fileOnly;
 		}
 		$store = null; $snapshot = null; $fill = false;
 		if ($eligible) {
@@ -270,14 +326,38 @@ class FragmentService {
 				if ($result['html'] === '') { return []; }
 			} else {
 				$result = $eligible && !$reviewed ? FileSources::read($context, $title, $page) : null;
-				if ($eligible && $reviewed && !$allowParserFallback && $fill) {
+				if ($eligible && $reviewed && (!$allowParserFallback || $interactiveFiles) && $fill) {
 					$result = GraphHtmlCache::readingSource($context, $title, (int)$identity['pageid'],
-						(int)$identity['revision'], (string)$identity['touched']);
+						(int)$identity['revision'], (string)$identity['touched'], $interactiveFiles);
+				}
+				// Fourth level, strictly a cache-only lookup. A miss does not
+				// trigger a parse or change native ParserCache admission rules.
+				if (!$result && $eligible && $interactiveFiles && $fill) {
+					$result = ParserCacheReadingSource::read($title, $page, $identity);
 				}
 			}
 			// The cron must not parse an extra page solely to build a fragment.
 			// Real API reads keep the direct parser fallback (default true).
 			if (!$result && !$allowParserFallback) { return $defer(); }
+			if (!$result && $fileOnly) {
+				// An opted-in browser can issue a real credential-free public GET.
+				// This is only after the actual registered authority and all four
+				// cache levels were checked. No server-to-server loopback, no
+				// impersonation, and no private render that is immediately discarded.
+				// The finally block releases the fill lock before the second GET.
+				if ($fill && $registeredReplay && $requestPublicFill &&
+					AnonymousCacheSafety::matchesView($title, (int)$identity['revision'], (string)$identity['touched'])) {
+					return ['source' => 'public-render-required', 'title' => $title->getPrefixedText(),
+						'pageid' => (int)$identity['pageid'], 'revid' => (int)$identity['revision']];
+				}
+				// Do not let the shared fill lock or collection flag survive into
+				// a personalized fallback. A separate public producer is needed.
+				if (is_resource($fill)) { fclose($fill); }
+				$fill = false;
+				$eligible = false;
+			}
+			$interactiveDerived = $interactiveFiles && isset($result['_graph_html']);
+			$parserDerived = $interactiveDerived && isset($result['_graph_html']['parser_output']);
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed, FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
 					$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity)) !== null);
@@ -285,16 +365,18 @@ class FragmentService {
 			// may supply the historical witness. Never expose it via the API.
 			$transclusions = $result['_file_transclusions'] ?? null;
 			$classPublication = $result['_file_class_publication'] ?? null;
-			unset($result['_file_transclusions'], $result['_file_class_publication']);
+			$retained = $result['_retained_html'] ?? null;
+			unset($result['_file_transclusions'], $result['_file_class_publication'], $result['_retained_html']);
 			if (isset($result['html']) && is_string($result['html'])) {
-				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
+				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']),
+					($interactiveDerived || $retained !== null) ? $config->get('LanguageCode') : null);
 			}
 			if (isset($result['_graph_html'])) {
 				$result['_graph_html']['fragment_sha256'] = hash('sha256', $result['html']);
 				if (!$reviewed || ($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
 					($result['revid'] ?? null) !== (int)$identity['revision'] ||
-					!self::htmlProofAdmits($result['_graph_html'], $result['html'], $title, $identity)) {
-					return $defer();
+					!self::htmlProofAdmits($result['_graph_html'], $result['html'], $title, $identity, null, null, $retained)) {
+					return $interactiveDerived ? self::uncachedRender($context, $title->getPrefixedText(), $skin) : $defer();
 				}
 			} elseif ($reviewed && (($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
 				($result['revid'] ?? null) !== (int)$identity['revision'] ||
@@ -306,17 +388,41 @@ class FragmentService {
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
 				$fence = $reviewed ? FileSecurityFence::acquireForConfig($config) : true;
 				try {
-					if ($fence !== false) {
-						$published = $store->publish($title->getPrefixedDBkey(), $variant, $identity, $snapshot['generation'],
+					if ($fence !== false && ((!$interactiveDerived && $retained === null) ||
+						(AnonymousCacheSafety::matchesView($title, (int)$identity['revision'], (string)$identity['touched']) &&
+							($transclusions === null || FileTransclusionWitness::stillPublic($transclusions))))) {
+						$publicationIdentity = $retained === null ? $identity : $retained->identity($identity);
+						$published = $store->publish($title->getPrefixedDBkey(), $variant, $publicationIdentity, $snapshot['generation'],
 							$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 							['_static_tooltips' => 1], $result['_expires'],
-							$reviewed ? static fn(array $entry): ?array =>
-								GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant,
-									$transclusions, $classPublication) : null,
-							$reviewed && FileReplayPolicy::independentDeadlineEnabled());
+							$reviewed ? static function (array $entry) use ($title, $variant, $transclusions,
+								$classPublication, $interactiveDerived, $parserDerived, $retained, $identity): ?array {
+								if ($retained !== null) {
+									$seal = $retained->seal($entry, $title, $identity, $variant);
+									if ($seal === null) { throw new \RuntimeException('Retained HTML derivation lost its original authority'); }
+									return $seal;
+								}
+								$seal = GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(),
+									$variant, $transclusions, $classPublication);
+								if ($interactiveDerived && !$parserDerived && $transclusions !== null && $seal === null) {
+									throw new \RuntimeException('Cannot preserve original public source witness');
+								}
+								return $seal;
+							} : null,
+							// A currently admitted native ParserOutput is fresh publication
+							// evidence, not the lifetime of the resulting Reading file.
+							// Use the existing independent V3 deadline policy; HTML-derived
+							// fragments still inherit their original file deadline.
+							$reviewed && $retained === null && (!$interactiveDerived || $parserDerived) &&
+								FileReplayPolicy::independentDeadlineEnabled());
 					}
 				} catch (\Throwable $e) { self::log($e); }
 				finally { FileSecurityFence::release($fence); }
+			}
+			// A failed interactive publication may indicate an intervening hard
+			// invalidation or a revoked source. Do not send its uncommitted bytes.
+			if (($interactiveDerived || $retained !== null) && !$published) {
+				return $allowParserFallback ? self::uncachedRender($context, $title->getPrefixedText(), $skin) : $defer();
 			}
 			if ($preparation !== null) {
 				$preparation = [
@@ -327,6 +433,13 @@ class FragmentService {
 			unset($result['_graph_cache'], $result['_graph_html']);
 			return $result;
 		} finally { if (is_resource($fill)) { fclose($fill); } }
+	}
+
+	/** Safe fallback after a failed interactive public-file derivation. */
+	private static function uncachedRender(IContextSource $context, string $page, string $skin): array {
+		$result = self::render($context, $page, $skin);
+		$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']));
+		return $result;
 	}
 
 	/** Cold fallback: preserve ApiParse transforms without consulting SMW's ParserCache validator. */

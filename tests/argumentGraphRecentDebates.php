@@ -23,7 +23,7 @@ if ( $httpEnabled && !$reuse ) {
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
 	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' &&
-	getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' ) {
+	getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' && getenv('WD_TEST_SHARED_READING') !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -158,7 +158,17 @@ $saveAt = static function ( string $name, string $source, string $timestamp ): v
 		MWTimestamp::setFakeTime( false );
 	}
 };
-$childSource = $argument( '|summary=WD graph readable summary' );
+$readingRetainedSecurity = getenv('WD_TEST_READING_RETAINED_SECURITY') === '1';
+if ($readingRetainedSecurity) {
+	check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+		getenv('WD_TEST_READING_RETAINED_HTML') === '1' &&
+		getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+		getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1', 'Explicit disposable retained Reading security fixture');
+	fsSave('Template:WD retained source witness', 'WD updated public template bytes');
+	fsFlush();
+	$commit();
+}
+$childSource = $argument( '|summary=WD graph readable summary' . ($readingRetainedSecurity ? ' changed' : '') );
 $saveAt( $b, $childSource, '20260105000000' );
 $saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000' );
 $saveAt( $alpha, $debate( $field( $roles[0], $a ) ), '20260101000000' );
@@ -538,6 +548,35 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_SHARED_READING') === '1') {
+			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
+				'Isolated shared Reading HTTP fixture only');
+			$publish();
+			if (getenv('WD_TEST_READING_PARSER_DEADLINE') === '1') {
+				$httpLab->assertReadingParserDeadline($b);
+				return;
+			}
+			if (getenv('WD_TEST_READING_RETAINED_HTML') !== '1') {
+				$httpLab->warmGroup( [ [ $b, [ $alpha, $beta ], [] ] ] );
+			}
+			$readerName = 'WD graph reading reader';
+			$reader = $services->getUserFactory()->newFromName( $readerName );
+			check( $reader !== null && !$reader->isRegistered(), 'New disposable Reading account' );
+			$reader->addToDatabase();
+			$readerPassword = 'Reading-' . bin2hex( random_bytes( 20 ) ) . '!';
+			$readingAuth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+			$readingAuth->username = $readerName;
+			$readingAuth->password = $readingAuth->retype = $readerPassword;
+			$readingAuth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+			$services->getAuthManager()->changeAuthenticationData( $readingAuth );
+			$commit();
+			if (getenv('WD_TEST_READING_RETAINED_HTML') === '1') {
+				$httpLab->assertReadingRetainedHtml($b, $a, $human->getId(), $readerName, $readerPassword);
+				return;
+			}
+			$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword, $neutralName );
+			return;
+		}
 		if (getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1') {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Disposable standard mobile CI only');
@@ -664,6 +703,18 @@ try {
 		$httpLab->assertLocal( $b, true );
 		$httpLab->benchmarkReadingApi( $b );
 		$httpLab->assertReviewedCookieReplay( $b );
+		$readerName = 'WD graph reading reader';
+		$reader = $services->getUserFactory()->newFromName( $readerName );
+		check( $reader !== null && !$reader->isRegistered(), 'New disposable Reading account' );
+		$reader->addToDatabase();
+		$readerPassword = 'Reading-' . bin2hex( random_bytes( 20 ) ) . '!';
+		$readingAuth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+		$readingAuth->username = $readerName;
+		$readingAuth->password = $readingAuth->retype = $readerPassword;
+		$readingAuth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+		$services->getAuthManager()->changeAuthenticationData( $readingAuth );
+		$commit();
+		$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword );
 		$preparedReading = $httpLab->assertReading( $b, 'created', 'vector-file' );
 		$cachedReading = $httpLab->assertReading( $b, 'already-valid', 'fragment-cache', 'read' );
 		same( $preparedReading['html'], $cachedReading['html'], 'Derived reading bytes replay unchanged' );
