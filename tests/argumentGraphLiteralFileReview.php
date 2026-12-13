@@ -118,6 +118,20 @@ same($aliased, Review::admissionState($profileConfig($profileWithTransition +
 check($aliased !== Review::admissionState($profileConfig(array_replace($profileWithTransition,
 	[GraphHtmlProfile::STANDARD_VECTOR_CONFIG => false]))), 'Disabling Vector changes frontier even with alias review');
 
+// An independently bounded predecessor scope must be part of the same
+// reconstruction identity, regardless of descriptor/list ordering.
+$bounded = $transition + ['scope' => [str_repeat('a', 64), str_repeat('b', 64)]];
+$boundedState = Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => $bounded])));
+check($boundedState !== $aliased, 'Adding predecessor scope changes frontier evidence');
+$boundedReordered = $reordered + ['scope' => array_reverse($bounded['scope'])];
+same($boundedState, Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => $boundedReordered]))), 'Predecessor scope order not semantic');
+$boundedWithdrawn = $bounded;
+array_pop($boundedWithdrawn['scope']);
+check($boundedState !== Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => $boundedWithdrawn]))), 'Predecessor scope withdrawal changes frontier evidence');
+
 final class ObservedLanguageLinks {
 	public function __construct(private array $links) {}
 	public function getLanguageLinks(): array { return $this->links; }
