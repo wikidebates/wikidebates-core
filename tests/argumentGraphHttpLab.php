@@ -10,6 +10,7 @@ final class WDGraphHttpLab {
 	private $process;
 	private array $measurements = [];
 	private array $readingMeasurements = [];
+	private ?string $fixtureSecurityEpoch = null;
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
 		string $language, array $review, string $deniedTitle ) {
@@ -52,6 +53,15 @@ final class WDGraphHttpLab {
 			'origin' => $this->origin,
 		], JSON_THROW_ON_ERROR ) );
 		$this->startServer();
+	}
+
+	/** The disposable database has no prefix; use the actual native wiki ID. */
+	private function fixtureSecurityEpoch(string $next): void {
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		check(\MediaWiki\Extension\Wikidebates\Reading\FileSecurityFence::rotate(
+			$this->state . '/html', $wiki, $this->fixtureSecurityEpoch, $next),
+			'Independent private fixture security rotation');
+		$this->fixtureSecurityEpoch = $next;
 	}
 
 	/** Reopen the same origin and caches, as with a real PHP worker reload. */
@@ -871,6 +881,7 @@ final class WDGraphHttpLab {
 		$cfg['fixture_file_replay'] = ['security_epoch' => hash('sha256', 'fixture-public-scope'),
 			'legacy_sources' => []];
 		$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+		$this->fixtureSecurityEpoch($cfg['fixture_file_replay']['security_epoch']);
 		$flag = $this->state . '/standard-mobile-profile';
 		$vectorFlag = $this->state . '/standard-vector-profile';
 		$standardVector = getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1';
@@ -1253,6 +1264,17 @@ final class WDGraphHttpLab {
 			$write($cfg);
 			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
 			echo "WD_DURABLE_PUBLIC_SCOPE_DEBATE=PASS\n";
+			// A temporary contested live marker must refuse both HTML and
+			// Reading with a clean graph, without changing the original files.
+			$fencePath = $this->state . '/html/.wd-file-security-' .
+				hash('sha256', \MediaWiki\WikiMap\WikiMap::getCurrentWikiId()) . '.lock';
+			$exclusive = fopen($fencePath, 'r+b');
+			check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator fence held');
+			try {
+				$refuse('durable-live-security-fence');
+			} finally { fclose($exclusive); }
+			same($original[$argument], $snapshot($argument), 'Temporary security lock preserves originals');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			// Use the real journal quarantine, not a dirty editorial entry.
 			// This is the last operation in the disposable database: no
 			// artificial acknowledgement or checkpoint clears the quarantine.
@@ -1260,6 +1282,72 @@ final class WDGraphHttpLab {
 			$refuse('durable-quarantine');
 			same($debateOriginal, $snapshot($debate), 'Independent debate remains admissible in graph quarantine');
 			echo "WD_DURABLE_PUBLIC_SCOPE_QUARANTINE=PASS\n";
+
+			// Cold independent Project render, already past initial file
+			// eligibility, paused in the actual HTTP worker. Rotate from the
+			// parent CLI while the worker still has its original config.
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$glob = $this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache';
+			same([], glob($glob), 'Project has no prior payload after security invalidation');
+			$target = $this->state . '/parallel-render-target';
+			$entered = $this->state . '/parallel-render-entered';
+			$release = $this->state . '/parallel-render-release';
+			$log = $this->state . '/security-inflight.log';
+			file_put_contents($target, \MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$url = $this->origin . '/index.php?title=' . wfUrlencode(
+				\MediaWiki\Title\Title::newFromText($project)->getPrefixedDBkey());
+			$script = '$body = file_get_contents($argv[1], false, stream_context_create(["http" => [' .
+				'"timeout" => 25, "ignore_errors" => true, "follow_location" => 0, "header" => [' .
+				'"User-Agent: " . $argv[2], "Accept-Language: " . $argv[3], "Accept-Encoding: identity"]]]));' .
+				'if ($body === false) { exit(2); } echo json_encode($http_response_header, JSON_THROW_ON_ERROR);';
+			$child = proc_open([PHP_BINARY, '-r', $script, $url, VectorCacheEligibility::REVIEWED_DESKTOP_UA, $this->language],
+				[['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $pipes);
+			check(is_resource($child), 'Actual in-flight independent renderer');
+			try {
+				$until = hrtime(true) + 10000000000;
+				do {
+					clearstatcache(true, $entered);
+					if (is_file($entered) || !proc_get_status($child)['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $until);
+				check(is_file($entered), 'Actual renderer reached the late publication barrier');
+				$this->fixtureSecurityEpoch('revoked');
+				touch($release);
+				$until = hrtime(true) + 12000000000;
+				do {
+					$status = proc_get_status($child);
+					if (!$status['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $until);
+				check(!$status['running'] && $status['exitcode'] === 0, 'In-flight response completed');
+				check(str_contains(file_get_contents($log), 'BYPASS; reason=security-fence'),
+					'Old worker cannot publish after independent security withdrawal');
+				same([], glob($glob), 'No late payload publication with old approval');
+			} finally {
+				touch($release);
+				if (proc_get_status($child)['running']) { proc_terminate($child); }
+				proc_close($child);
+				foreach ([$target, $entered, $release] as $file) {
+					if (is_file($file)) { unlink($file); }
+				}
+			}
+			// Deliberately keep old runtime configuration. The independent
+			// debate is admissible under SQL quarantine but not revocation.
+			foreach (['vector', 'minerva'] as $skin) {
+				$probe = $this->state . '/local-probe.json';
+				if (is_file($probe)) { unlink($probe); }
+				$r = $this->request($debate, $skin, ['X-WD-Test-Local-Probe: ' . $skin]);
+				same('BYPASS; reason=retained-file', $r['cache'], 'Old global approval withdrawn for neutral debate');
+				check(is_file($probe), 'Actual stale-config local probe');
+				same(false, json_decode(file_get_contents($probe), true), 'Stale config cannot acknowledge prewarm');
+			}
+			foreach ($debateOriginal['files'] as $file => $facts) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
+					'Independent revocation preserves old physical payload');
+			}
+			echo "WD_LIVE_FILE_SECURITY_FENCE_HTTP=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {
 			if (is_file($vectorFlag)) { unlink($vectorFlag); }
@@ -2737,6 +2825,7 @@ final class WDGraphHttpLab {
 		$indirect = getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1';
 		if ($indirect) {
 			$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
+			$this->fixtureSecurityEpoch($cfg['fixture_file_replay']['security_epoch']);
 		}
 		// Old files are disposable fixtures only. Do not copy or re-sign them.
 		$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
