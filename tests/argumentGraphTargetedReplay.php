@@ -87,6 +87,14 @@ $robotEdit = static function ( string $source ) use ( $bot, $human, $robotOnly )
 		$fsUser = $human;
 	}
 };
+if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1') {
+	if (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
+		!$httpEnabled || $language !== 'fr' || getenv('WD_TEST_PARENT_FILE_RETENTION') !== '1') {
+		throw new RuntimeException('Explicit disposable French literal class fixture required');
+	}
+	require __DIR__ . '/argumentGraphLiteralFileClassHttp.php';
+	return;
+}
 if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
 	require __DIR__ . '/argumentGraphParentFileRetention.php';
 	return;

@@ -1295,6 +1295,10 @@
 			"value": false,
 			"description": "Independent anonymous file replay security epoch and explicit legacy source approvals. Disabled by default. Ordinary software releases preserve the epoch; security revocation rotates it and withdraws predecessor approvals. Not a graph or parser certification."
 		},
+		"WikidebatesNativeGraphLiteralFileClassReview": {
+			"value": false,
+			"description": "Independent literal French argument file class review; disabled by default. Separate read epoch and exact new-publication approval. No global, indirect, legacy or shared-profile approval."
+		},
 		"WikidebatesNativeGraphHtmlProfileReview": {
 			"value": false,
 			"description": "Independent finite anonymous HTML request-cohort approval bound to the current reviewed graph contract and renderer environment. Disabled by default; unknown requests retain exact variants."

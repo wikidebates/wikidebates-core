@@ -41,6 +41,7 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
+		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,
 		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
 		'WikidebatesNativeGraphCacheReuse' => true,
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
@@ -62,6 +63,13 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			// Actual output-stage dependencies in the disposable class fixture.
+			'LanguageLinks' => [ static function ($title, &$links, &$flags) {
+				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
+					$title->getPrefixedDBkey() === 'WD_literal_class_language') {
+					$links[] = 'en:WD supplemental fixture';
+				}
+			} ],
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
 			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
@@ -156,12 +164,23 @@ function wdGraphHttpSettings( $settings ): void {
 					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
 					'cacheable' => $po->isCacheable(), 'proof' => $proof,
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
+					...(getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ? [
+						'title' => $out->getTitle()?->getPrefixedDBkey(),
+						'modules' => $po->getModules(), 'styles' => $po->getModuleStyles(),
+						'sources' => \MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($po),
+						'language_links' => $out->getLanguageLinks(),
+					] : []),
 				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
 			} ],
 			'IsFileCacheable' => [ static function ( $article ) use ( $state ) {
 				return is_file( $state . '/veto-eligibility' ) ? false : null;
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
+				if (getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' &&
+					$out->getTitle()?->getPrefixedDBkey() === 'WD_literal_class_late') {
+					$out->addLanguageLinks(['en:WD late fixture']);
+				}
+
 				// One actual anonymous HTTP render is held at a deterministic
 				// barrier while the independent fixture parent commits an edit.
 				// This hook is loaded only by the guarded disposable lab.

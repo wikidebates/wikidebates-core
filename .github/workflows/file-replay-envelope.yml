@@ -12,7 +12,17 @@
 				"tests/argumentGraphFragmentReplayCandidate.php",
 				"src/Reading/FileReplayPolicy.php",
 				"src/Reading/FileTransclusionWitness.php",
-				"tests/argumentGraphFileTransclusionWitness.php"
+				"tests/argumentGraphFileTransclusionWitness.php",
+				"src/Reading/LiteralArgumentFileClass.php",
+				"tests/argumentGraphLiteralFileClass.php",
+				"maintenance/inspectLiteralArgumentFileClass.php",
+				"src/Reading/LiteralFileReplayReview.php",
+				"src/Reading/LiteralArgumentFilePublication.php",
+				"tests/argumentGraphLiteralFileReview.php",
+				"maintenance/prepareParallelCaches.php",
+				"src/Reading/ReviewedCacheCoverage.php",
+				"extension.json",
+				"src/Reading/LiteralArgumentSourceInventory.php"
 			]
 		},
 		"pull_request": {
@@ -26,7 +36,17 @@
 				"tests/argumentGraphFragmentReplayCandidate.php",
 				"src/Reading/FileReplayPolicy.php",
 				"src/Reading/FileTransclusionWitness.php",
-				"tests/argumentGraphFileTransclusionWitness.php"
+				"tests/argumentGraphFileTransclusionWitness.php",
+				"src/Reading/LiteralArgumentFileClass.php",
+				"tests/argumentGraphLiteralFileClass.php",
+				"maintenance/inspectLiteralArgumentFileClass.php",
+				"src/Reading/LiteralFileReplayReview.php",
+				"src/Reading/LiteralArgumentFilePublication.php",
+				"tests/argumentGraphLiteralFileReview.php",
+				"maintenance/prepareParallelCaches.php",
+				"src/Reading/ReviewedCacheCoverage.php",
+				"extension.json",
+				"src/Reading/LiteralArgumentSourceInventory.php"
 			]
 		}
 	},
@@ -50,7 +70,7 @@
 				},
 				{
 					"name": "Lint and verify original v1 bytes and candidate subject",
-					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php\nphp -l src/Reading/FileTransclusionWitness.php\nphp tests/argumentGraphFileTransclusionWitness.php"
+					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php\nphp -l src/Reading/FileTransclusionWitness.php\nphp tests/argumentGraphFileTransclusionWitness.php\nphp -l src/Reading/LiteralArgumentFileClass.php\nphp -l maintenance/inspectLiteralArgumentFileClass.php\nphp tests/argumentGraphLiteralFileClass.php\nphp -l src/Reading/LiteralFileReplayReview.php\nphp -l src/Reading/LiteralArgumentFilePublication.php\nphp -l src/Reading/ReviewedCacheCoverage.php\nphp -l maintenance/prepareParallelCaches.php\nphp tests/argumentGraphLiteralFileReview.php\nphp -l src/Reading/LiteralArgumentSourceInventory.php\nphp -l tests/argumentGraphHttpMaintenance.php\nphp -l tests/argumentGraphHttpLab.php"
 				}
 			]
 		}
