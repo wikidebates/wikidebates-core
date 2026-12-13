@@ -25,6 +25,7 @@ function wdGraphHttpSettings( $settings ): void {
 		];
 		$redisOverrides = [
 			'ObjectCaches' => [
+				CACHE_DB => ['class' => \SqlBagOStuff::class, 'loggroup' => 'SQLBagOStuff'],
 				'wd-fixture-main' => $store('main'),
 				'wd-fixture-session' => $store('session'),
 				'wd-fixture-message' => $store('message-' . $sourceGeneration),
@@ -32,6 +33,7 @@ function wdGraphHttpSettings( $settings ): void {
 			],
 			'MainCacheType' => 'wd-fixture-main',
 			'SessionCacheType' => 'wd-fixture-session',
+			'MainStash' => CACHE_DB,
 			'MessageCacheType' => 'wd-fixture-message',
 			'ParserCacheType' => 'wd-fixture-parser',
 			'WANObjectCache' => ['cache' => new \Wikimedia\ObjectCache\RedisBagOStuff(
