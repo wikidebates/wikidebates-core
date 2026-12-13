@@ -1,0 +1,53 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\Reading\FileSecurityFence as Fence;
+
+require_once __DIR__ . '/../src/Reading/FileSecurityFence.php';
+
+function check(bool $ok, string $message): void {
+	if (!$ok) { throw new RuntimeException($message); }
+}
+
+$root = sys_get_temp_dir() . '/wd-file-security-' . bin2hex(random_bytes(8));
+mkdir($root, 0700);
+try {
+	$wiki = 'frwikidebates';
+	$old = str_repeat('a', 64);
+	$new = str_repeat('b', 64);
+	check(Fence::acquire($root, $wiki, $old) === false && scandir($root) === ['.', '..'],
+		'Missing marker refuses without writing');
+	check(Fence::rotate($root, $wiki, null, $old), 'Explicit initialization');
+	$path = $root . '/.wd-file-security-' . hash('sha256', $wiki) . '.lock';
+	$inode = fileinode($path);
+	check(!Fence::rotate($root, $wiki, null, $new), 'No implicit adoption');
+	check(Fence::acquire($root, 'enwikidebates', $old) === false, 'Wiki isolation');
+	check(Fence::acquire($root, $wiki, $new) === false, 'Wrong config refuses');
+	$a = Fence::acquire($root, $wiki, $old);
+	$b = Fence::acquire($root, $wiki, $old);
+	check(is_resource($a) && is_resource($b), 'Parallel readers/publications share the fence');
+	check(!Fence::rotate($root, $wiki, $old, 'revoked'), 'Rotation cannot pass an active publication');
+	Fence::release($a);
+	Fence::release($b);
+	check(!Fence::rotate($root, $wiki, $new, 'revoked'), 'Wrong expected epoch refuses');
+	check(Fence::rotate($root, $wiki, $old, 'revoked'), 'Independent revocation');
+	check(Fence::acquire($root, $wiki, $old) === false, 'Old config immediately refused');
+	check(Fence::rotate($root, $wiki, 'revoked', $new), 'New distinct review approved');
+	check(Fence::acquire($root, $wiki, $old) === false, 'Old worker cannot regain admission');
+	$guard = Fence::acquire($root, $wiki, $new);
+	check(is_resource($guard), 'New config admitted');
+	Fence::release($guard);
+	clearstatcache(true, $path);
+	check(fileinode($path) === $inode, 'All rotations preserve stable inode');
+	$exclusive = fopen($path, 'r+b');
+	check(flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator exclusive lock');
+	check(Fence::acquire($root, $wiki, $new) === false, 'Contested marker refuses, does not wait');
+	ftruncate($exclusive, 0);
+	fflush($exclusive);
+	fclose($exclusive);
+	check(Fence::acquire($root, $wiki, $new) === false, 'Interrupted rotation fails closed');
+	check(!Fence::rotate($root, $wiki, $new, 'revoked'), 'Malformed marker is never implicitly repaired');
+	echo "FILE_SECURITY_FENCE=PASS\n";
+} finally {
+	foreach (glob($root . '/.*.lock') as $path) { unlink($path); }
+	rmdir($root);
+}

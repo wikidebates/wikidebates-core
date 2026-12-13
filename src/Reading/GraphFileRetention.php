@@ -137,9 +137,12 @@ final class GraphFileRetention {
 	 */
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
 		string $reason, string $kind, string $variant, bool $retain = true ): bool {
+		$fence = false;
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
+			$fence = FileSecurityFence::acquireForConfig($config);
+			if ($fence === false) { return false; }
 			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
@@ -205,7 +208,7 @@ final class GraphFileRetention {
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
-		}
+		} finally { FileSecurityFence::release($fence); }
 	}
 
 	/**

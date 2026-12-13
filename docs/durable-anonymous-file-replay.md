@@ -152,3 +152,42 @@ file deadline; no old deadline is recomputed. The new setting controls
 publication, not retroactive revocation: rotate the security epoch for
 withdrawal of the original review. Coordinate the Farm/Core versions
 and validate actual source expiry before activation.
+
+## Live independent security fence (global indirect policy)
+
+The globally approved indirect policy additionally requires a private stable
+per-wiki epoch marker in the existing HTML cache directory. It is not created
+by requests, not a cache payload and not tied to parser/graph/software expiry.
+The existing scoped pilot is unaffected. Initialize explicitly only after
+the new Core/Farm code is installed and old web/CLI workers have drained.
+Use the normal maintenance entry point `Wikidebates:rotateFileSecurityFence`
+with `--expected=absent --next=<approved-epoch> --confirm=rotate-file-security-fence`
+for initialization. The marker must be readable by the PHP worker and reside
+in the trusted private cache directory shared by all workers for that wiki.
+A missing, invalid, contested or mismatched marker refuses reviewed replay
+and publication in the global indirect context. Indirect write-generation
+invalidation remains active. No payload is removed.
+
+For a security withdrawal, use the same command with the actual expected
+epoch and `--next=revoked` before making a security-sensitive change to
+unwitnessed renderer sources or enabling a new security configuration.
+The operation obtains a nonblocking exclusive lock on the stable inode;
+a busy result is NOT success. After successful withdrawal, requests with
+the old global config cannot admit or atomically publish reviewed files.
+The shared publication lock is taken after rendering, through atomic store
+publication, not across the whole page render. Admission linearizes at
+its shared lock, and cannot retract a response already admitted before
+revocation. Never replace or unlink the control inode or reuse a revoked
+epoch. For crash/malformed marker recovery, drain all affected workers
+and inspect/repair under exclusive administrative control.
+
+Keep the marker revoked until the underlying native renderer, message
+and other source caches are made safe and independently reviewed. Only
+then rotate to a fresh epoch and install the matching global review,
+indirect/deadline and transition settings. Merely changing PHP config
+does not safely fence older workers. The marker does not itself prove
+MessageCache/sidebar/media/interlanguage provenance, nor replace native
+revision visibility checks, security procedures or source-cache invalidation.
+The ordinary non-global policy and old binaries are not retroactively
+fenced: coordinate the initial rollout and any policy rollback with worker
+drain and never treat that as a security withdrawal.

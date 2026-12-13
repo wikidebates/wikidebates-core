@@ -563,11 +563,18 @@ final class GraphHtmlCache {
 							$args[] = FileReplayPolicy::independentDeadlineEnabled();
 						}
 					}
-					if ($store->publish(...$args)) {
-						self::diagnostic($context, 'MISS');
-					} else {
-						self::bypass($context, 'not-stored');
+					$fence = FileSecurityFence::acquireForConfig($context->getConfig());
+					if ($fence === false) {
+						self::bypass($context, 'security-fence');
+						return $html;
 					}
+					try {
+						if ($store->publish(...$args)) {
+							self::diagnostic($context, 'MISS');
+						} else {
+							self::bypass($context, 'not-stored');
+						}
+					} finally { FileSecurityFence::release($fence); }
 				} catch (\Throwable $error) {
 					self::diagnostic($context, 'BYPASS; reason=storage-error');
 					FragmentService::log($error);

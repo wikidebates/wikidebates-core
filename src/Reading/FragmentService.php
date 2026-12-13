@@ -304,15 +304,19 @@ class FragmentService {
 			}
 			$published = false;
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
+				$fence = $reviewed ? FileSecurityFence::acquireForConfig($config) : true;
 				try {
-					$published = $store->publish($title->getPrefixedDBkey(), $variant, $identity, $snapshot['generation'],
-						$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
-						['_static_tooltips' => 1], $result['_expires'],
-						$reviewed ? static fn(array $entry): ?array =>
-							GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant,
-								$transclusions, $classPublication) : null,
-						$reviewed && FileReplayPolicy::independentDeadlineEnabled());
+					if ($fence !== false) {
+						$published = $store->publish($title->getPrefixedDBkey(), $variant, $identity, $snapshot['generation'],
+							$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
+							['_static_tooltips' => 1], $result['_expires'],
+							$reviewed ? static fn(array $entry): ?array =>
+								GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(), $variant,
+									$transclusions, $classPublication) : null,
+							$reviewed && FileReplayPolicy::independentDeadlineEnabled());
+					}
 				} catch (\Throwable $e) { self::log($e); }
+				finally { FileSecurityFence::release($fence); }
 			}
 			if ($preparation !== null) {
 				$preparation = [
