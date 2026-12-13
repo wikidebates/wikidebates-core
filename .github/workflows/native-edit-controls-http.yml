@@ -112,7 +112,7 @@
 				},
 				{
 					"name": "Install isolated dependencies",
-					"run": "if [[ \"$WD_EDIT_SKIN\" == minerva ]]; then\n\ttest \"$(git -C .native-search-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .native-search-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\nfi\nbash -n tests/nativeSearchHttp/run.sh\nnode --check tests/nativeSearchHttp/editControls.cjs\nmv .native-search-lab/farm/extensions/PageFormsWikidebates .native-search-lab/mediawiki/extensions/\ncomposer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium",
+					"run": "set -euo pipefail\nif [[ \"$WD_EDIT_SKIN\" == minerva ]]; then\n\ttest \"$(git -C .native-search-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .native-search-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\nfi\nbash -n tests/nativeSearchHttp/run.sh\nnode --check tests/nativeSearchHttp/editControls.cjs\nmv .native-search-lab/farm/extensions/PageFormsWikidebates .native-search-lab/mediawiki/extensions/\ncomposer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium",
 					"env": {
 						"WD_EDIT_SKIN": "${{ matrix.skin }}"
 					}
