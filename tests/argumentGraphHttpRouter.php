@@ -18,6 +18,25 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 }
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
+// A browser route interceptor disables the HTTP cache and can add
+// Cache-Control: no-cache to the authenticated negotiation itself. Inject
+// the failure at the disposable origin instead, leaving Chromium's actual
+// successful request headers and native MediaWiki behavior unchanged.
+if ($path === '/api.php' && getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_READING_REAL_BROWSER') === '1' &&
+	is_file($state . '/reading-browser-public-blocked') &&
+	($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' &&
+	($_GET['action'] ?? null) === 'wikidebatesreading' &&
+	($_GET['page'] ?? null) === 'WD native recent B child' &&
+	($_GET['useskin'] ?? null) === 'vector' &&
+	!isset($_GET['publicfill']) && empty($_SERVER['HTTP_COOKIE']) &&
+	empty($_SERVER['HTTP_AUTHORIZATION'])) {
+	http_response_code(503);
+	header('Cache-Control: private, no-store');
+	header('Content-Type: text/plain; charset=UTF-8');
+	echo 'WD disposable public producer unavailable';
+	return;
+}
 // ResourceLoader is needed only for the actual Chromium test. Use the
 // native fixed load.php entrypoint, not arbitrary source paths or fixtures.
 $entrypoints = [ '/index.php', '/api.php' ];
