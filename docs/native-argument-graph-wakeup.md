@@ -258,3 +258,17 @@ capacity for new editorial markers; an entirely idle window still uses no PHP.
 No HTTP request needs to cause this follow-up. This mitigates late indirect
 SQL mutations; it does not guarantee service while the observer is absent,
 blocked by deployment, or after a window has exhausted its budget.
+
+## Direct parent argument continuations
+
+The first-view gate also tracks real, readable direct parent arguments found
+by the existing bounded literal relation scan. A customized or missing label
+or an unselected parent does not remove its dependency on the rename. After
+confirmation, committed parent revisions replace their earlier view targets;
+unchanged related parents and the moved child are rearmed as one operation.
+Up to 200 parents and the child share the same nonce and three pending-token
+notification budget. Unused parent targets expire after the retry window; no
+ordinary anonymous read, unrelated page, debate root (which has no argument
+navigation stamp), historical view, or additional editorial save is introduced.
+The parent must still produce its own exact current navigation stamp before its
+article is released. The underlying SQL fence and cache policy are unchanged.

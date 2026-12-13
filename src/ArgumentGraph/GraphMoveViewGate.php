@@ -27,7 +27,8 @@ final class GraphMoveViewGate {
 	private const WAITING = 'wikidebates-post-move-waiting';
 	private const RETRY_SECONDS = 120;
 	private const INTERVAL_SECONDS = 2;
-	private const MAX_TARGETS = 8;
+	// The native move proposal accepts at most 200 direct parents.
+	private const MAX_TARGETS = 201;
 	private const MAX_WAKE_HINTS = 3;
 
 	public static function enabled(): bool {
@@ -38,10 +39,16 @@ final class GraphMoveViewGate {
 		return hash( 'sha256', WikiMap::getCurrentWikiId() . "\n" . $title->getDBkey() );
 	}
 
-	/** Remember only a successful interactive move or committed parent rewrite. */
+	/** One committed editorial operation, with a shared notification budget. */
 	public static function remember( IContextSource $context, Title $title, int $id, int $revision ): void {
-		if ( !self::enabled() || !$context->getUser()->isRegistered() ||
-			$title->getNamespace() !== NS_MAIN || $title->isExternal() || $id < 1 || $revision < 1 ) {
+		self::rememberMany( $context, [ [
+			'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => false,
+		] ] );
+	}
+
+	/** @param array $subjects Exact server-observed argument identities, never request input. */
+	public static function rememberMany( IContextSource $context, array $subjects ): void {
+		if ( !self::enabled() || !$context->getUser()->isRegistered() ) {
 			return;
 		}
 		$session = $context->getRequest()->getSession();
@@ -51,14 +58,30 @@ final class GraphMoveViewGate {
 		}
 		$targets = $session->get( self::SESSION );
 		$targets = is_array( $targets ) ? $targets : [];
-		$key = self::key( $title );
-		unset( $targets[$key] );
-		$targets[$key] = [
-			'wiki' => WikiMap::getCurrentWikiId(), 'user' => $user,
-			'title' => $title->getDBkey(), 'id' => $id, 'revision' => $revision,
-			'nonce' => bin2hex( random_bytes( 16 ) ), 'retry_until' => time() + self::RETRY_SECONDS,
-			'wake_tokens' => [],
-		];
+		$now = time();
+		// Do not accumulate unused historical parent continuations.
+		foreach ( $targets as $key => $record ) {
+			if ( !is_array( $record ) || ( !empty( $record['parent'] ) && $record['retry_until'] <= $now ) ) {
+				unset( $targets[$key] );
+			}
+		}
+		$nonce = bin2hex( random_bytes( 16 ) );
+		foreach ( $subjects as $subject ) {
+			$title = $subject['title'];
+			$id = $subject['id'];
+			$revision = $subject['revision'];
+			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() || $id < 1 || $revision < 1 ) {
+				continue;
+			}
+			$key = self::key( $title );
+			unset( $targets[$key] );
+			$targets[$key] = [
+				'wiki' => WikiMap::getCurrentWikiId(), 'user' => $user,
+				'title' => $title->getDBkey(), 'id' => $id, 'revision' => $revision,
+				'nonce' => $nonce, 'retry_until' => $now + self::RETRY_SECONDS,
+				'wake_tokens' => [], 'parent' => (bool)$subject['parent'],
+			];
+		}
 		$session->set( self::SESSION, array_slice( $targets, -self::MAX_TARGETS, null, true ) );
 	}
 
@@ -88,6 +111,16 @@ final class GraphMoveViewGate {
 		if ( !is_array( $record ) || ( $record['wiki'] ?? null ) !== WikiMap::getCurrentWikiId() ||
 			( $record['user'] ?? null ) !== $user || ( $record['title'] ?? null ) !== $title->getDBkey() ) {
 			return null;
+		}
+		if ( !empty( $record['parent'] ) && empty( $record['started'] ) ) {
+			if ( $record['retry_until'] <= time() ) {
+				unset( $targets[self::key( $title )] );
+				$session->set( self::SESSION, $targets ?: null );
+				return null;
+			}
+			$record['started'] = true;
+			$targets[self::key( $title )] = $record;
+			$session->set( self::SESSION, $targets );
 		}
 		return $record;
 	}
@@ -177,6 +210,13 @@ final class GraphMoveViewGate {
 		// Consume the bounded attempt even if notification fails. A new
 		// continuation or independent dirty token can still request service.
 		$record['wake_tokens'] = [ ...$seen, $token ];
+		// Opening a different parent of the same move is not a new
+		// editorial mutation. Share the original three-token budget.
+		foreach ( $targets as $targetKey => $target ) {
+			if ( is_array( $target ) && ( $target['nonce'] ?? null ) === $record['nonce'] ) {
+				$targets[$targetKey]['wake_tokens'] = $record['wake_tokens'];
+			}
+		}
 		$targets[$key] = $record;
 		$session->set( self::SESSION, $targets );
 		$out->setProperty( self::TARGET, $record );
