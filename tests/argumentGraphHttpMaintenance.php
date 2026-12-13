@@ -23,6 +23,13 @@ $parentEvent = getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 		'--event=message-delete', '--event=message-delete-blocked', '--event=media-setup',
 		'--event=media-old-delete', '--event=media-old-delete-blocked', '--event=media-delete',
 		'--event=media-delete-blocked'], true);
+$sourceCacheProbe = ($argv[1] ?? null) === 'native-source-cache-probe';
+if ($sourceCacheProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
+	getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' || count($argv) !== 4 ||
+	!in_array($argv[2], ['--mode=warm', '--mode=inspect', '--mode=cold'], true) ||
+	!preg_match('/\A--actor-id=[1-9][0-9]*\z/D', $argv[3]))) {
+	throw new RuntimeException('Invalid disposable native source cache probe');
+}
 $parserProbe = ($argv[1] ?? null) === 'parser-config-probe';
 if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
 	getenv('WD_TEST_RENDER_CONFIG_FRESHNESS') !== '1' || count($argv) !== 3 ||
@@ -46,13 +53,13 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	( !$coverage && !$fileEvent && !$parserProbe && !$inventory && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && !$fileEvent && !$parserProbe && !$inventory && !$sourceCacheProbe && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
 		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
-foreach ( ($fileEvent || $parserProbe || $inventory) ? [] : array_slice( $argv, 3 ) as $arg ) {
+foreach ( ($fileEvent || $parserProbe || $inventory || $sourceCacheProbe) ? [] : array_slice( $argv, 3 ) as $arg ) {
 	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
 		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
 	if ( !$mobilePacingOption &&
@@ -76,6 +83,9 @@ if ( $coverage ) {
 } elseif ($parserProbe) {
 	define('WD_TEST_HTTP_PARSER_CONFIG_ENTRYPOINT', true);
 	$argv[1] = __DIR__ . '/argumentGraphHttpParserConfig.php';
+} elseif ($sourceCacheProbe) {
+	define('WD_TEST_HTTP_SOURCE_CACHE_ENTRYPOINT', true);
+	$argv[1] = __DIR__ . '/argumentGraphHttpSourceCache.php';
 } elseif ($fileEvent) {
 	define('WD_TEST_HTTP_FILE_EVENT_ENTRYPOINT', true);
 	$argv[1] = __DIR__ . '/argumentGraphHttpFileEvent.php';

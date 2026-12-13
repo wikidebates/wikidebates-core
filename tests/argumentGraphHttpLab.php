@@ -1418,6 +1418,10 @@ final class WDGraphHttpLab {
 			$deleteCfg = $cfg;
 			$deleteCfg['fixture_source_uploads'] = true;
 			unset($deleteCfg['fixture_independent_file_deadline'], $deleteCfg['fixture_standard_profile_transition']);
+			$sourceCache = function (string $mode) use ($actor): array {
+				return json_decode($this->profileMaintenance(['native-source-cache-probe', '--mode=' . $mode,
+					'--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			};
 			foreach (['media-old-delete', 'media-delete', 'message-delete'] as $name) {
 				$epoch = hash('sha256', 'fixture-source-deletion-' . $name);
 				$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
@@ -1427,6 +1431,15 @@ final class WDGraphHttpLab {
 				if ($name === 'media-old-delete') {
 					$messageEvent('media-setup');
 					same($epoch . "\n", file_get_contents($fencePath), 'Ordinary media uploads preserve approval');
+				}
+				if ($name === 'message-delete') {
+					$deleteCfg['fixture_native_cache_generation'] = 'before';
+					$write($deleteCfg);
+					$sourceCache('warm');
+					$oldNative = $sourceCache('inspect');
+					check($oldNative['parser_hit'] && $oldNative['message_present'] &&
+						$oldNative['sidebar_hit'] === ['vector' => true, 'minerva' => true],
+						'All three native caches hold the public source across real processes');
 				}
 				$exclusive = fopen($fencePath, 'r+b');
 				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested deletion guard');
@@ -1443,6 +1456,18 @@ final class WDGraphHttpLab {
 					'Native deletions preserve original payloads');
 			}
 			echo "WD_NATIVE_SOURCE_DELETION=PASS\n";
+			// All deletion processes have returned and committed; no HTTP
+			// request or security reapproval is allowed in this experiment.
+			$deleteCfg['fixture_native_cache_generation'] = 'after';
+			$write($deleteCfg);
+			$newNative = $sourceCache('cold');
+			same($oldNative['revision'], $newNative['revision'], 'Same dependent page revision across generations');
+			same($oldNative['cache_epoch'], $newNative['cache_epoch'], 'No CacheEpoch change to manufacture a miss');
+			check($oldNative['keys'] !== $newNative['keys'] && !$newNative['parser_hit'] &&
+				!$newNative['message_present'] && $newNative['sidebar_hit'] === ['vector' => false, 'minerva' => false],
+				'New native cache namespace is cold and contains no removed message');
+			same("revoked\n", file_get_contents($fencePath), 'Cache isolation does not reapprove durable files');
+			echo "WD_NATIVE_SOURCE_CACHE_GENERATION=PASS\n";
 			echo "WD_LIVE_FILE_SECURITY_FENCE_HTTP=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {

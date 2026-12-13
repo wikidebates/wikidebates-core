@@ -3,6 +3,12 @@
 /** Shared settings for the guarded, disposable HTTP and CLI fixtures. */
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
+	$sourceGeneration = $cfg['fixture_native_cache_generation'] ?? null;
+	if ($sourceGeneration !== null && (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' ||
+		getenv('GITHUB_ACTIONS') !== 'true' || getenv('CI') !== 'true' ||
+		!in_array($sourceGeneration, ['before', 'after'], true))) {
+		throw new RuntimeException('Invalid disposable native cache generation');
+	}
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
@@ -17,10 +23,13 @@ function wdGraphHttpSettings( $settings ): void {
 				'UploadPath' => '/fixture-source-uploads', 'EnableUploads' => true] : []),
 		...(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
 			isset($cfg['fixture_short_parser_ttl']) ? ['ParserCacheExpireTime' => $cfg['fixture_short_parser_ttl']] : []),
-		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
+		'MainCacheType' => $sourceGeneration === null ? CACHE_NONE : CACHE_DB,
+		'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
+		...($sourceGeneration !== null ? ['EnableSidebarCache' => true] : []),
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
-			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : ''),
+			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : '') .
+			($sourceGeneration === null ? '' : '-native-source-' . $sourceGeneration),
 		// Request-local non-SQL stash only for this single-primary diagnostic.
 		// It exercises native cookie emission, not cross-request replication consistency.
 		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,
