@@ -12,9 +12,12 @@ function wdGraphHttpSettings( $settings ): void {
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
 		'CacheDirectory' => $state . '/cache',
+		...(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
+			isset($cfg['fixture_short_parser_ttl']) ? ['ParserCacheExpireTime' => $cfg['fixture_short_parser_ttl']] : []),
 		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
-			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ),
+			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
+			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : ''),
 		// Request-local non-SQL stash only for this single-primary diagnostic.
 		// It exercises native cookie emission, not cross-request replication consistency.
 		'MicroStashType' => is_file( $state . '/chronology-cold' ) ? CACHE_HASH : CACHE_ANYTHING,
@@ -130,7 +133,8 @@ function wdGraphHttpSettings( $settings ): void {
 					\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::$warming = $reading === 'prepare';
 					try {
 						$source = null;
-						if ( $reading === 'prepare' && is_file( $state . '/profile-review.json' ) ) {
+						if ($reading === 'prepare' && (is_file($state . '/profile-review.json') ||
+							(getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' && isset($cfg['fixture_independent_file_deadline'])))) {
 							$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $title );
 							if ( $identity !== null ) {
 								$entry = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::readingSource(

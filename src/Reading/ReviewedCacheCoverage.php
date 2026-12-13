@@ -31,17 +31,17 @@ final class ReviewedCacheCoverage {
 			// Only the two exact released/reviewed companion pairs. The
 			// intermediate lab Store versions are not deployment candidates.
 			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
+				'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce'],
 			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 				'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '233ab8eec0aeba8e65d6de5c3b4c8afee1c164b9',
+			GraphHtmlCache::class => '76cbaaefbed5924c6a633fe77e873d86023e53ac',
 			GraphHtmlProfile::class => '6384f055d4e5b5bb405bdd8edb7dd58a402c8bab',
-			GraphFileRetention::class => 'bea626114976ffcd3861ce9002fde051bd1dacca',
-			FragmentService::class => 'd819244478f06fd73c5f343984cc59d2d55d23f4',
-			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
+			GraphFileRetention::class => '1bfbd2c8fe5964a049e14f49c4c25ffc03cabf86',
+			FragmentService::class => '2dc5aa115b9bd23db896e7462910ce183281b7df',
+			FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
 			FileTransclusionWitness::class => '3ec90344332fa65306220e2993307d93eb5d3d61',
-			FileReplayPolicy::class => 'b8338527a7bfd99229ca383e8da68e4a8dae7b73',
+			FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 			LiteralFileReplayReview::class => '2d0c96ef61cb4d42deb0bf3f503f9b4b05750cc9',
 			LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
 			LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
@@ -73,6 +73,7 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][0], $blobs[FileHooks::class][0]],
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][1]],
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][2], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}

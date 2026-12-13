@@ -131,3 +131,24 @@ HTML/Reading snapshots, run the exact passive coverage diagnostic, then
 restore the original epoch and verify scope withdrawal. This is an actual
 runtime configuration identity change, not a second software checkout or
 a proof of native ParserCache freshness.
+
+## Independent deadline for new global V3 publications
+
+The optional `WikidebatesNativeGraphIndependentFileDeadline` setting defaults
+to false. A matching current global file security epoch explicitly approves
+the new publication policy, only alongside the global indirect retention
+approval. Old files are never extended, copied or re-signed. A new V3 file
+may use its configured file TTL (0 = no time-driven expiration) after a
+fresh strict parser/source observation. If that TTL exceeds the original
+source deadline, the original MAC authenticates both `expires` and
+`publication_source_expires`. Both source and write generation must still
+be valid at atomic publication. Incomplete seals fall back to strict
+expiry; V1/V2 cannot authorize extension. New Reading extraction from
+HTML must use the still-fresh original source deadline, not the longer
+file deadline. Only admitted global V3 replay may outlive that source.
+Live source visibility, subject revision, generation and revocation checks
+remain mandatory. Cleanup respects the original authenticated envelope's
+file deadline; no old deadline is recomputed. The new setting controls
+publication, not retroactive revocation: rotate the security epoch for
+withdrawal of the original review. Coordinate the Farm/Core versions
+and validate actual source expiry before activation.

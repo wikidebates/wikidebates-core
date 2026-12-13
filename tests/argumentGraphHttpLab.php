@@ -875,6 +875,7 @@ final class WDGraphHttpLab {
 		$vectorFlag = $this->state . '/standard-vector-profile';
 		$standardVector = getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1';
 		$transition = $standardVector && getenv('WD_TEST_STANDARD_PROFILE_TRANSITION') === '1';
+		$independentDeadline = getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1';
 		$legacyFiles = static function (string $title, string $state): array {
 			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
 			$result = [];
@@ -1010,6 +1011,11 @@ final class WDGraphHttpLab {
 					echo "WD_STANDARD_PROFILE_TRANSITION=PASS\n";
 				}
 			}
+			if ($independentDeadline) {
+				$cfg['fixture_independent_file_deadline'] = $cfg['fixture_file_replay']['security_epoch'];
+				$cfg['fixture_short_parser_ttl'] = 35;
+				$write($cfg);
+			}
 			$original = [];
 			foreach ([$argument, $project] as $title) {
 				$this->warm($title, []);
@@ -1089,6 +1095,39 @@ final class WDGraphHttpLab {
 					'Passive coverage observes both standard profiles and Reading');
 				same($original[$argument], $snapshot($argument), 'Coverage preserves original standard files');
 				echo "WD_STANDARD_VECTOR_READING_COVERAGE=PASS\n";
+			}
+			if ($independentDeadline) {
+				$sourceDeadlines = [];
+				foreach (array_keys($original[$argument]['files']) as $file) {
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(PHP_INT_MAX, $entry['expires'], 'HTML file TTL zero is independent of ParserOutput');
+					check(is_int($entry['publication_source_expires'] ?? null), 'Original HTML source expiry recorded');
+					$sourceDeadlines[] = $entry['publication_source_expires'];
+				}
+				foreach (array_keys($reading) as $file) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same(PHP_INT_MAX, $entry['expires'], 'Reading file TTL zero independent of original parser expiry');
+					same($entry['metadata']['_graph_html']['expires'], $entry['publication_source_expires'],
+						'Original derived source expiry remains authenticated');
+					$sourceDeadlines[] = $entry['publication_source_expires'];
+				}
+				// Real time expiry in the guarded disposable CI wiki. Never
+				// alter original timestamps, entry bytes, MAC or parser clock.
+				$last = max($sourceDeadlines);
+				check($last <= time() + 40, 'Bounded source expiry in disposable test');
+				while (time() <= $last) { usleep(100000); }
+				$before = $this->renderCount();
+				same($original[$argument], $snapshot($argument), 'HTML replays after actual source expiration');
+				$this->assertReading($argument, 'already-valid', 'fragment-cache');
+				$probe = json_decode(file_get_contents($this->state . '/reading-probe.json'), true, 32, JSON_THROW_ON_ERROR);
+				same(null, $probe['profile_source_sha256'], 'Expired source cannot derive a new Reading file');
+				same($reading, $this->targetedFragmentFiles($argument), 'Original Reading survives actual source expiration');
+				same($before, $this->renderCount(), 'No new render after source expiration');
+				echo "WD_INDEPENDENT_FILE_DEADLINE_HTTP=PASS\n";
+				// Restore normal ParserCache policy for the remaining scenarios.
+				unset($cfg['fixture_short_parser_ttl']);
+				$write($cfg);
 			}
 			$rotated = $cfg;
 			$rotated['fixture_replay_cache_epoch'] = '20230101000000';
