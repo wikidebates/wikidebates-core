@@ -966,7 +966,9 @@ try {
 		$commit();
 		$repairForRename = static function () use ( $db, $commit, $publish ): void {
 			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
-			same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker reconciles rename' );
+			same( 'reconciled-candidates', $repair['status'], 'Independent fixture worker reconciles rename: ' .
+				json_encode( array_intersect_key( $repair, array_flip( [ 'status', 'reason', 'source_id', 'parser_limit_issues' ] ) ),
+					JSON_THROW_ON_ERROR ) );
 			same( [], Journal::pending( $db ), 'Combined rename journal drained' );
 			$commit();
 			$publish();
@@ -1011,6 +1013,69 @@ try {
 				$repairForRename();
 			}, [ $alpha ] );
 		$commit();
+
+		// The production regression occurred when the fast worker did
+		// not finish before the return. Exercise that path too, retaining
+		// the active-worker case above and without any real public edits.
+		$slowName = 'WD native recent delayed parent';
+		Title::clearCaches();
+		$beforeSlow = $queue->current( $parentId );
+		$httpLab->confirmRenameWithWorker( $confirmedName, $slowName, $editorName, $password,
+			$parentId, $repairForRename, static function () use ( $queue, $parentId, $beforeSlow,
+				$slowName, $alpha, $label, $commit, $services, $repairForRename, $probeDb,
+				$movedId, $language, $contract ): void {
+				Title::clearCaches();
+				$record = $queue->current( $parentId );
+				check( is_array( $record ) && $record['revisionId'] > $beforeSlow['revisionId'] &&
+					$record['generation'] !== $beforeSlow['generation'], 'Delayed confirmation committed a new parent revision' );
+				$rev = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $alpha ), 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				$content = $rev?->getContent( \MediaWiki\Revision\SlotRecord::MAIN );
+				check( $content instanceof \MediaWiki\Content\WikitextContent &&
+					str_contains( $content->getText(), '|page=' . $slowName ) &&
+					str_contains( $content->getText(), '|' . $label . '=' . $slowName ), 'Delayed confirmation actually saves target and label' );
+				$child = Title::newFromText( $slowName );
+				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0,
+					\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+				$commit();
+				check( $revision !== null, 'Delayed move has the current child revision' );
+				same( 'pending', GraphMoveReadiness::observeOnPrimary( $probeDb, $child, $movedId,
+					$revision->getId(), $language, $contract ), 'Delayed confirmation remains dirty before real repair' );
+				$repairForRename();
+			}, [ $alpha ], true, static function () use ( $db, $parentId, $commit ): void {
+				// Real page_touched trigger, without an editorial hook or new
+				// revision, reproduces a late indirect invalidation after seal.
+				$commit();
+				$row = $db->newSelectQueryBuilder()->select( [ 'page_touched', 'page_latest' ] )->from( 'page' )
+					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->fetchRow();
+				check( $row && (int)$row->page_latest > 0, 'Late touch has an exact existing source' );
+				$commit();
+				// CacheTime::expired rejects a parse older than page_touched.
+				// Wait for a genuine new second instead of putting the
+				// disposable source in the future relative to the worker.
+				$deadline = hrtime( true ) + 5000000000;
+				do {
+					$next = wfTimestampNow();
+					if ( $next > $row->page_touched ) {
+						break;
+					}
+					usleep( 20000 );
+				} while ( hrtime( true ) < $deadline );
+				check( $next > $row->page_touched && $next <= wfTimestamp( TS_MW, time() ),
+					'Late touch is strictly newer, never ahead of the real clock' );
+				$db->newUpdateQueryBuilder()->update( 'page' )->set( [ 'page_touched' => $next ] )
+					->where( [ 'page_id' => $parentId, 'page_latest' => $row->page_latest,
+						'page_touched' => $row->page_touched ] )->caller( __METHOD__ )->execute();
+				same( 1, $db->affectedRows(), 'Exact current source touched without saving a revision' );
+				$commit();
+				Title::clearCaches();
+				check( Journal::pending( $db, 1 ) !== [], 'Real SQL capture records the unannounced late touch' );
+				$commit();
+			} );
+		$commit();
+		// The subsequent reuse fixture must use the current canonical title,
+		// never the redirect left by the additional real rename above.
+		$confirmedName = $slowName;
 	}
 
 	// Real move without redirect, followed by the same delayed cache refresh.

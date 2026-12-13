@@ -213,7 +213,8 @@ def read_queue_cursor(path):
 
 
 def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
-		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False):
+		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False,
+		settle_seconds=0):
 	"""Bounded recurring observer; retain unconfirmed changes across windows.
 
 	A successful shell exit is not evidence that the journal is clean.
@@ -232,11 +233,23 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 	identity, _ = snapshot()
 	probes = wakes = 0
 	last = "no-dirty-hint"
+	# Keep the durable watermark behind a real changed marker until the
+	# follow-up SQL checks also succeed. If a tail is interrupted or busy,
+	# the next minute window sees the original unconfirmed editorial hint.
+	settling = None
+	settle_started = settle_next = 0
+	settle_checks = 0
 	while clock() < deadline:
 		current_identity, current = snapshot()
 		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
 		if current == previous:
+			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+			continue
+		if settling is not None and current != settling:
+			# New editorial work gets priority over a settling check.
+			settling = None
+		if settling is not None and (clock() < settle_next or probes >= 8):
 			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 			continue
 		if probes >= 12 or wakes >= 4:
@@ -251,13 +264,27 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 		probes += 1
 		status = probe(min(6, deadline - clock()), interval_ms, single=True)
 		if status == "idle":
+			last = "service-clean" if wakes else "no-dirty-hint"
+			if settle_seconds > 0 and previous is not None:
+				if settling is None:
+					settling = current
+					settle_started = clock()
+					settle_next = clock() + min(1.0, settle_seconds)
+					settle_checks = 0
+					continue
+				settle_checks += 1
+				if settle_checks < 2:
+					settle_next = max(clock() + 0.25, settle_started + settle_seconds)
+					continue
 			save_cursor(current)
 			previous = current
-			last = "service-clean" if wakes else "no-dirty-hint"
+			settling = None
 			continue
 		if status == "dirty":
-			# The original runner retains all its own authorization and
-			# locking; once started it is never interrupted by our deadline.
+			# A tail found real late SQL work even without a new marker.
+			# Restart settling after its next clean probe; no watermark
+			# advancement on a successful (possibly skipped) shell exit.
+			settling = None
 			if deadline - clock() < 3:
 				return "hint-deferred", probes, wakes
 			status = wake()
@@ -265,8 +292,6 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 				wakes += 1
 			if status == "runner-returned-zero":
 				last = status
-				# A skipped runner can also exit zero. Avoid spinning on
-				# an unchanged dirty observation or transient contention.
 				sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 				continue
 		if status in ("wake-paused", "wake-deferred", "maintenance-busy", "deployment-busy", "deployment-hold"):
@@ -274,6 +299,8 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		return status, probes, wakes
+	if settling is not None:
+		return "hint-deferred", probes, wakes
 	return last, probes, wakes
 
 
@@ -473,7 +500,7 @@ def main():
 				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake, read_queue_cursor(cursor),
 					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible,
-					mutation_only=True)
+					mutation_only=True, settle_seconds=4)
 			else:
 				status, batches = observe_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake if args.wake else None)

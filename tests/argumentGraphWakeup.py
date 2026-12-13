@@ -305,6 +305,99 @@ class WakeupTest(unittest.TestCase):
 			with self.assertRaises(ValueError):
 				M["mutation_stamp"](directories[0], web)
 
+	def test_editorial_settling_repairs_unannounced_late_sql(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			web = root / "web"
+			stamps = lambda: tuple(M["mutation_stamp"](path, web)[1] for path in directories)
+			before = stamps()
+			clock = Clock()
+			saved = []
+			calls = []
+			wakes = []
+			dirty = False
+			late = False
+
+			def edit(seconds):
+				nonlocal dirty, late
+				clock.sleep(seconds)
+				if 1 <= clock.now < 1.25:
+					(directories[0] / "locks/graph-mutation-hint").touch(mode=0o600)
+					dirty = True
+				if clock.now >= 1.5 and not late:
+					# SQL capture sees a dependent mutation after the
+					# first runner and idle probe, with no new marker.
+					dirty = True
+					late = True
+
+			def probe(*args, **kwargs):
+				calls.append((clock.now, dirty))
+				return "dirty" if dirty else "idle"
+
+			def wake():
+				nonlocal dirty
+				wakes.append(clock.now)
+				dirty = False
+				return "runner-returned-zero"
+
+			result = M["serve_queue_hints"](15, 250, directories, web, probe, wake,
+				before, saved.append, lambda: "ready", clock.clock, edit,
+				mutation_only=True, settle_seconds=4)
+			self.assertEqual(result[0], "service-clean")
+			self.assertEqual(len(wakes), 2)
+			self.assertLess(wakes[1] - 1.5, 1.5)
+			self.assertLessEqual(len(calls), 8)
+			self.assertEqual(saved, [stamps()])
+			self.assertFalse(dirty)
+			# The next truly idle window must not bootstrap SQL again.
+			clock = Clock()
+			calls.clear()
+			result = M["serve_queue_hints"](10, 250, directories, web, probe,
+				lambda: self.fail("Idle window cannot wake"), saved[0], saved.append,
+				lambda: "ready", clock.clock, clock.sleep, mutation_only=True, settle_seconds=4)
+			self.assertEqual(result, ("no-dirty-hint", 0, 0))
+
+	def test_interrupted_settling_keeps_durable_hint(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			web = root / "web"
+			stamps = lambda: tuple(M["mutation_stamp"](path, web)[1] for path in directories)
+			before = stamps()
+			(directories[0] / "locks/graph-mutation-hint").touch(mode=0o600)
+			saved = []
+			clock = Clock()
+			result = M["serve_queue_hints"](5, 250, directories, web,
+				lambda *a, **k: "idle", lambda: self.fail("No dirty work yet"),
+				before, saved.append, lambda: "ready", clock.clock, clock.sleep,
+				mutation_only=True, settle_seconds=4)
+			self.assertEqual(result[0], "hint-deferred")
+			self.assertEqual(saved, [], "Interrupted settling cannot consume the editorial hint")
+			clock = Clock()
+			wakes = []
+			dirty = True
+
+			def wake():
+				nonlocal dirty
+				dirty = False
+				wakes.append(True)
+				return "runner-returned-zero"
+
+			result = M["serve_queue_hints"](15, 250, directories, web,
+				lambda *a, **k: "dirty" if dirty else "idle", wake,
+				before, saved.append, lambda: "ready", clock.clock, clock.sleep,
+				mutation_only=True, settle_seconds=4)
+			self.assertEqual(result[0], "service-clean")
+			self.assertEqual(wakes, [True])
+			self.assertEqual(saved, [stamps()])
+
 	def test_private_service_cursor_and_liveness(self):
 		import os
 		with tempfile.TemporaryDirectory() as directory:

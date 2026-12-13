@@ -216,3 +216,45 @@ it does not guarantee immediate graph readiness for every edit.
 Validate actual FR/EN service windows and move/confirmation latency after
 the normal coordinated deployment. No production timings have been
 established for this candidate.
+
+## Editorial first-view continuation after a move
+
+The three-second PRESEND wait remains the fast path, not a correctness barrier.
+For an interactive successful argument move and its committed parent-label
+rewrite, the editor's session retains the exact wiki, title, page and revision.
+A matching normal article GET checks the current reviewed primary fence before
+parsing. A dirty fence or a failed actual root-navigation render yields a private,
+non-cacheable 503 continuation, not the argument with missing parents. The browser
+rechecks the saved GET every two seconds for at most 120 seconds; afterward it
+shows a retry link without replaying the write. Only a successful actual article
+with the matching navigation stamp and a still-current epoch consumes the session
+target. The one post-mutation view uses a fresh render; ordinary ParserCache
+behavior is unchanged. Later revisions
+or replacements supersede the target. No worker is started by HTTP and no graph
+or cache policy is relaxed. Unrelated pages, ordinary readers, API and historical
+views are unchanged. The session keeps at most eight pending targets.
+
+A pending continuation can re-notify the same private observer if its exact
+current revision is authorized and a fresh primary observation finds ordinary
+pending work. At most three distinct observed tokens per continuation, within
+the existing retry deadline, can replace the existing empty mutation hint.
+Anonymous and unrelated requests, quarantine, expired seals without pending work,
+and repeated tokens cannot do so. No journal row, cache record or repair worker
+is written/started by the GET. This is a scheduling hint only; the worker's
+independent locks, authorization, repair and publication are unchanged.
+
+## Settle the SQL journal after an editorial wake
+
+The recurring production observer also performs two short follow-up
+SQL checks after a genuine changed editorial marker has reached a clean
+journal, during a four-second settling interval. The durable marker watermark is not
+advanced until those checks also confirm clean SQL. If settling is interrupted,
+its original marker remains due in the next window. If an ordinary pending
+mutation arrives without replacing the marker, the same authorized runner is
+woken again. The existing per-window twelve-probe/four-wake ceilings, deployment
+and launcher locks, quarantine behavior and confirmed idle watermark remain in
+force. Follow-up checks are skipped once eight probes have been spent, leaving
+capacity for new editorial markers; an entirely idle window still uses no PHP.
+No HTTP request needs to cause this follow-up. This mitigates late indirect
+SQL mutations; it does not guarantee service while the observer is absent,
+blocked by deployment, or after a window has exhausted its budget.

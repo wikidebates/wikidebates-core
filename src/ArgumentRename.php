@@ -66,6 +66,7 @@ final class ArgumentRename {
 			return;
 		}
 		try {
+			self::rememberMovedArgument( $context, $newTitle );
 			$proposal = self::prepare( $context, $oldTitle->getText(), $newTitle->getText() );
 			if ( $proposal === null || !$proposal['parents'] ) {
 				return;
@@ -88,6 +89,21 @@ final class ArgumentRename {
 			wfDebugLog( 'Wikidebates', 'Argument rename proposal failed: ' . $e->getMessage() );
 			$context->getOutput()->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
 				$context->msg( 'wikidebates-rename-title-unavailable' )->text() ) );
+		}
+	}
+
+	/** A continuation can never turn an already committed move into a failed write. */
+	private static function rememberMovedArgument( IContextSource $context, Title $title, int $id = 0 ): void {
+		try {
+			$config = self::config();
+			if ( $config === null || !ArgumentGraph\GraphMoveViewGate::enabled() ||
+				!( $child = self::movedArgument( $context, $title->getText(), $config, $id ) ) ) {
+				return;
+			}
+			ArgumentGraph\GraphMoveViewGate::remember( $context, $child['title'],
+				$child['revision']->getPageId(), $child['revision']->getId() );
+		} catch ( \Throwable $error ) {
+			wfDebugLog( 'WikidebatesGraphMove', 'Could not record the post-move view continuation' );
 		}
 	}
 
@@ -379,8 +395,12 @@ final class ArgumentRename {
 			self::scheduleSave( $context, $id, $snapshot, $proposal, $config, $result, $sources );
 		}
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $proposal, &$result, &$sources, $finish ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $context, $proposal, &$result, &$sources, $finish ): void {
 			if ( $sources ) {
+				$title = ArgumentCandidates::title( $proposal['new'] );
+				if ( $title ) {
+					self::rememberMovedArgument( $context, $title, $proposal['child'] );
+				}
 				ArgumentRelationRefresh::afterRename(
 					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
 				);
