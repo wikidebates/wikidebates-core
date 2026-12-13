@@ -88,7 +88,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'shared-reading', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -2089,13 +2089,73 @@ final class WDGraphHttpLab {
 				}
 				$this->clearReading( $title );
 				$hide( 'all' );
+				$parserProbe = function ( string $mode ): array {
+					$path = $this->state . '/reading-parser-probe.json';
+					if ( is_file( $path ) ) { unlink( $path ); }
+					$blank = \MediaWiki\SpecialPage\SpecialPage::getTitleFor( 'Blankpage' )->getPrefixedDBkey();
+					$this->request( $blank, 'vector', [ 'X-WD-Test-Reading-Parser: ' . $mode ] );
+					check( is_file( $path ), 'Native disposable ParserCache probe executed' );
+					return json_decode( file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR );
+				};
+				$native = $parserProbe( 'inspect' );
+				check( $native['hit'] && $native['revision'] === $public['revid'] &&
+					$native['expires'] > time(), 'Native page-view ParserCache is really warm' );
+				foreach ( [ [ 'anonymous', [] ], [ 'registered', $headers ] ] as [ $audience, $extra ] ) {
+					$this->clearReading( $title );
+					$before = $parseCount();
+					$fromParser = $this->readApi( $title, 'minerva', 'parser-cache', 'parser-cache-only-' . $audience, $extra );
+					same( $before, $parseCount(), 'Native ParserCache-only source did not parse the argument' );
+					same( $public['revid'], $fromParser['revid'], 'ParserCache derivation uses the current revision' );
+					// The witness belongs to the actual warm cache, not a new
+					// render that merely happens to use the same revision.
+					$files = array_filter( array_keys( $this->readingSnapshot( $title ) ),
+						static fn ( $path ) => str_ends_with( $path, '.cache' ) );
+					same( 1, count( $files ), 'Exactly one canonical Reading payload from ParserCache' );
+					$entry = json_decode( gzdecode( file_get_contents( reset( $files ) ) ), true, 512, JSON_THROW_ON_ERROR );
+					$proof = $entry['metadata']['_graph_html'];
+					same( 'page-view', $proof['stamp']['reason'], 'Preserve original native reason' );
+					same( $native['sha256'], $proof['source_sha256'], 'Bind original cached ParserOutput bytes' );
+					same( $native['expires'], $proof['expires'], 'Preserve original parser source deadline' );
+					check( $entry['expires'] <= $native['expires'] &&
+						$proof['parser_output']['version'] === 1, 'Strict new source cannot extend deadline' );
+					$assertHit( $fromParser, 'parser-cache-' . $audience . '-hit' );
+					$anonymousHit = $this->readApi( $title, 'vector', 'fragment-cache', 'parser-cache-anonymous-hit' );
+					same( $fromParser['html'], $anonymousHit['html'], 'Common ParserCache-derived public fragment' );
+				}
+				same( $native, $parserProbe( 'inspect' ), 'Native ParserCache itself is untouched' );
+
+				// A user-sensitive transform must not be used by the public
+				// ParserCache projection or publish any personalized bytes.
+				$this->clearReading( $title );
 				$cold = $this->readingSnapshot( $title );
-				$this->readApi( $title, 'minerva', 'parser', 'registered-no-source', $headers );
-				same( $cold, $this->readingSnapshot( $title ), 'Private fallback without an admissible source never publishes' );
+				$this->setFlag( 'reading-private-transform', true );
+				try {
+					$private = $this->readApi( $title, 'vector', 'parser', 'unreviewed-post-cache-transform', $headers );
+					check( str_contains( $private['html'], 'PRIVATE_FIXTURE_MARKER' ),
+						'The actual private transform ran only on the private fallback' );
+					same( $cold, $this->readingSnapshot( $title ), 'Private transformed bytes never enter shared files' );
+				} finally { $this->setFlag( 'reading-private-transform', false ); }
+
+				$evicted = $parserProbe( 'evict' );
+				check( $evicted['hit'] && $evicted['after'] === false && !$parserProbe( 'inspect' )['hit'],
+					'Actual native ParserCache miss, without a fake rejection hook' );
+				$before = $parseCount();
+				$this->readApi( $title, 'minerva', 'parser', 'registered-all-caches-cold', $headers );
+				check( $parseCount() > $before, 'Only after the real cache miss is the subject parsed' );
+				same( $cold, $this->readingSnapshot( $title ), 'Registered cold fallback still does not publish private output' );
+				check( !$parserProbe( 'inspect' )['hit'], 'Private API fallback did not repopulate public ParserCache' );
+				$before = $parseCount();
+				$fresh = $this->readApi( $title, 'vector', 'parser', 'anonymous-all-caches-cold' );
+				check( $parseCount() > $before, 'Actual new public render on complete cache miss' );
+				$assertHit( $fresh, 'fresh-public-hit' );
+				$this->clearReading( $title );
+				echo "WD_READING_NATIVE_PARSER_CACHE=PASS\n";
 			} finally {
 				$restore();
 			}
 			same( $original, $sourceFiles(), 'All source files retain their original bytes, inode and deadline' );
+			// Rewarm native ParserCache for later independent regression cases.
+			$this->request( $title, 'vector', [ 'Cache-Control: no-cache' ] );
 			$derived = $this->assertReading( $title, 'created', 'vector-file' );
 			$assertHit( $derived, 'registered-background-derived' );
 			echo "WD_REGISTERED_READING_REPLAY=PASS\n";
