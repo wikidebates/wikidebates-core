@@ -1274,6 +1274,14 @@
 			"value": false,
 			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		},
+		"WikidebatesArgumentRelationMaxTitles": {
+			"value": 2000,
+			"description": "Maximum public title observations in a live cycle proof, shared by ordinary edits, attachments and redirects (2000-10000)."
+		},
+		"WikidebatesArgumentRelationMaxEdges": {
+			"value": 12000,
+			"description": "Maximum relation visits in a live cycle proof (12000-60000)."
+		},
 		"WikidebatesNativeGraphCycleReview": {
 			"value": false,
 			"description": "Separate exact-epoch approval for SQL negative cycle proofs on existing argument-to-redirect edits. Disabled by default; reader approval alone is insufficient."
