@@ -9,6 +9,12 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
 $coverage = $argv === [ $argv[0], 'coverage' ];
+$inventory = ($argv[1] ?? null) === 'literal-class-inventory';
+if ($inventory && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
+	getenv('WD_TEST_LITERAL_FILE_CLASS') !== '1' || $cfg['language'] !== 'fr' || count($argv) !== 3 ||
+	!preg_match('/\A--model-sha256=[a-f0-9]{64}\z/D', $argv[2]))) {
+	throw new RuntimeException('Invalid disposable literal source inventory');
+}
 $fileEvent = ($argv[1] ?? null) === 'native-file-event';
 $parserProbe = ($argv[1] ?? null) === 'parser-config-probe';
 if ($parserProbe && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
@@ -33,13 +39,13 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	( !$coverage && !$fileEvent && !$parserProbe && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && !$fileEvent && !$parserProbe && !$inventory && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
 		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
 }
 // No caller-controlled settings, wiki selection, or arbitrary scripts.
-foreach ( ($fileEvent || $parserProbe) ? [] : array_slice( $argv, 3 ) as $arg ) {
+foreach ( ($fileEvent || $parserProbe || $inventory) ? [] : array_slice( $argv, 3 ) as $arg ) {
 	$mobilePacingOption = $argv[1] === 'MinervaFileCache:prewarm' &&
 		in_array( $arg, ['--delay-ms=1500', '--pace-before-http'], true );
 	if ( !$mobilePacingOption &&
@@ -57,6 +63,9 @@ if ( $coverage ) {
 	// Fixed test entrypoint, never a caller-controlled path or script.
 	define( 'WD_TEST_HTTP_COVERAGE_ENTRYPOINT', true );
 	$argv[1] = __DIR__ . '/argumentGraphHttpCoverage.php';
+} elseif ($inventory) {
+	$argv[1] = dirname(__DIR__) . '/maintenance/inspectLiteralArgumentFileClass.php';
+	$argv[] = '--seed=literal-inventory-fixture';
 } elseif ($parserProbe) {
 	define('WD_TEST_HTTP_PARSER_CONFIG_ENTRYPOINT', true);
 	$argv[1] = __DIR__ . '/argumentGraphHttpParserConfig.php';

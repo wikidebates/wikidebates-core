@@ -90,3 +90,7 @@ sources, direct and derived Reading behavior, epoch revocation, actual
 software changes and security events. The initial grammar is deliberately
 narrow and its population coverage is not measured. Keep the existing
 pilot and no class approval in production until these checks are complete.
+
+## Diagnostic v2: independent coverage and overlapping source families
+
+The passive sample now batches category membership, page identity and public permission observations before and after the scan. Existing ParserCache admission and original witness compatibility are counted independently of lexical class eligibility. Overlapping feature counts (including excluded-only counts) identify the largest opportunities for expanding the grammar; they do not sum to a population percentage. No unknown field name or source text is emitted. Missing supplemental table, unavailable source, changed page and missing ParserCache are not positive evidence. The report still grants no publication or replay authority. Do not select subsequent pilot pages from this sample.

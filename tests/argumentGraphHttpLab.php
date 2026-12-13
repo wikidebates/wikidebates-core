@@ -2200,6 +2200,20 @@ final class WDGraphHttpLab {
 			$noNew = $this->parentRetentionSnapshot($pages['frozen'],true);
 			$seals($noNew['files'],null,3,'Freeze prevents new class publications');
 			$before = $this->renderCount();
+			$inventory = json_decode($this->profileMaintenance(['literal-class-inventory',
+				'--model-sha256=' . $modelHash]), true, 32, JSON_THROW_ON_ERROR);
+			check($inventory['complete'] === true && $inventory['uncertain'] === 0 &&
+				$inventory['selected'] === $inventory['checked'] &&
+				array_sum($inventory['source_status']) === $inventory['checked'] &&
+				array_sum($inventory['parser_status']) === $inventory['checked'] &&
+				$inventory['publication_authorized'] === false && $inventory['replay_authorized'] === false &&
+				$inventory['features']['link-markup'] >= 1 && $inventory['excluded_features']['link-markup'] >= 1,
+				'Real passive source inventory accounts for all selected subjects');
+			if (!$inventory['supplemental_table_present']) {
+				same(0, $inventory['compatible_observations'], 'Missing supplemental table never implies complete source evidence');
+			}
+			echo 'WD_LITERAL_CLASS_INVENTORY ' . json_encode($inventory, JSON_THROW_ON_ERROR) . "\n";
+			echo "WD_LITERAL_CLASS_INVENTORY=PASS\n";
 			$coverage = json_decode($this->profileMaintenance(['coverage']),true,32,JSON_THROW_ON_ERROR);
 			check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] >= 2,
 				'Passive coverage observes both independently approved classes');

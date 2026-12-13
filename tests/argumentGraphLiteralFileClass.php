@@ -61,4 +61,13 @@ try {
 	SourceClass::sampleIds([0], 'invalid');
 	throw new LogicException('Invalid ID accepted');
 } catch (RuntimeException $expected) {}
+$inventory = \MediaWiki\Extension\Wikidebates\Reading\LiteralArgumentSourceInventory::class;
+$profile = $inventory::profile('fr', '{{Argument|résumé=Texte [[Lien]]|rubriques=Politique|références-sitographiques={{Référence|lien=https://example.org}}|justifications=}}');
+same('root-or-nested-syntax', $profile['status'], 'Inventory never broadens class admission');
+same(['link-markup','nested-syntax','references','sections','summary','url'], $profile['features'], 'All overlapping source families counted');
+check($profile['literal_relations'], 'Relation projection remains independently literal');
+$profile = $inventory::profile('fr', '{{Argument|résumé=Texte|résumé=Autre|paramètre-inconnu=secret}}');
+same(['duplicate-field','summary','unknown-field'], $profile['features'], 'Unknown names never emitted');
+same(['unknown-root'], $inventory::profile('fr', 'outside') ['features'], 'Unknown root counted');
+same([], $inventory::profile('fr', str_repeat('x', 65537))['features'], 'Bounded source profile');
 echo "LITERAL_FILE_CLASS_EVIDENCE=PASS\n";
