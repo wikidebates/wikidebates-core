@@ -18,7 +18,14 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 }
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
-if ( !in_array( $path, [ '/index.php', '/api.php' ], true ) ) { http_response_code( 404 ); return; }
+// ResourceLoader is needed only for the actual Chromium test. Use the
+// native fixed load.php entrypoint, not arbitrary source paths or fixtures.
+$entrypoints = [ '/index.php', '/api.php' ];
+if (getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_READING_REAL_BROWSER') === '1') {
+	$entrypoints[] = '/load.php';
+}
+if (!in_array($path, $entrypoints, true)) { http_response_code(404); return; }
 define( 'MW_INSTALL_PATH', $cfg['install'] );
 // Use the very same readable configuration file as maintenance --conf.
 // MediaWiki derives CacheEpoch from its mtime when invalidation on settings
