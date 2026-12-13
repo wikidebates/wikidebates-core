@@ -2166,6 +2166,100 @@ final class WDGraphHttpLab {
 					'Denied original creates no new Reading payload');
 				same($files, $original(), 'Permission refusal preserves source payloads');
 			} finally { $this->parentRetentionDeniedTitle(null); }
+			if (getenv('WD_TEST_READING_RETAINED_SECURITY') === '1') {
+				// Separate destructive phase, using only the already guarded
+				// native event worker and the exact disposable subject.
+				$cfg['fixture_reading_file_ttl'] = 0;
+				$write($cfg);
+				$securityFragment = $this->readApi($title, 'vector', 'vector-file', 'security-original');
+				$verify('vector', $securityFragment, 0);
+				$payloads = function () use ($title): array {
+					return array_filter($this->readingSnapshot($title),
+						static fn(string $p): bool => str_ends_with($p, '.cache'), ARRAY_FILTER_USE_KEY);
+				};
+				$payload = $payloads();
+				same(1, count($payload), 'Original signed derived payload before security events');
+				$path = array_key_first($payload);
+				$sealed = $read($path);
+				// A modified descriptor is not authoritative, even if the body
+				// is unchanged. Hold only the disposable Reading fill lock to
+				// distinguish refusal from legitimate replacement.
+				$temporary = $path . '.retained-security-original';
+				$lock = fopen(dirname($path) . '/fill.lock', 'c');
+				check(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'Disposable fill fence');
+				try {
+					check(!file_exists($temporary) && rename($path, $temporary), 'Preserve exact original for corruption test');
+					try {
+						$forged = $sealed;
+						$forged['metadata']['_graph_html']['retained_html']['source_mac'] = str_repeat('0', 64);
+						check(file_put_contents($path, gzencode(json_encode($forged, JSON_THROW_ON_ERROR), 3)) !== false &&
+							chmod($path, 0600), 'Only disposable derived envelope is corrupted');
+						$this->readApi($title, 'minerva', 'parser', 'tampered-retained-provenance', $headers);
+					} finally {
+						if (is_file($path)) { unlink($path); }
+						check(rename($temporary, $path), 'Restore original authenticated payload exactly');
+					}
+				} finally { fclose($lock); }
+				same($payload, $payloads(), 'Corruption refusal restores the original inode and bytes');
+				$hit = $this->readApi($title, 'minerva', 'fragment-cache', 'restored-after-tamper', $headers, true);
+				same($securityFragment['html'], $hit['html'], 'Original admitted again after restoring exact bytes');
+
+				$event = function (string $name, int $pageId) use ($actor): array {
+					$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $pageId,
+						'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+					same($name, $r['event'], 'Actual native event');
+					return $r;
+				};
+				$parentId = \MediaWiki\Title\Title::newFromText($parent)->getArticleID();
+				$edited = $event('parent-edit', $parentId);
+				check($edited['before']['revision'] !== $edited['after']['revision'], 'Actual parent edit has new revision');
+				$nodes = array_column($sealed['metadata']['_graph_html']['stamp']['nodes'], null, 'id');
+				same($edited['before']['revision'], $nodes[$parentId]['revision'] ?? null,
+					'Original derived fragment binds the historical parent revision');
+				$before = $parses();
+				$hit = $this->readApi($title, 'vector', 'fragment-cache', 'after-ordinary-parent-save', $headers, true);
+				same($securityFragment['html'], $hit['html'], 'Ordinary parent save preserves the derived content');
+				same($payload, $payloads(), 'Ordinary parent save does not rewrite derived payload');
+				same($before, $parses(), 'Parent save does not cause a new parse for the Reading HIT');
+				$this->parentRetentionDeniedTitle($parent);
+				try {
+					$this->readApi($title, 'minerva', 'parser', 'retained-hit-permission-refusal', $headers);
+					same($payload, $payloads(), 'Permission refusal does not replace original derived file');
+				} finally { $this->parentRetentionDeniedTitle(null); }
+				$hidden = $event('parent-hide', $parentId);
+				try {
+					same($edited['before']['revision'], $hidden['historical'], 'Real RevDel hides exactly the incorporated revision');
+					$this->readApi($title, 'vector', 'parser', 'retained-hit-revdel-refusal', $headers);
+					same($payload, $payloads(), 'A real historical visibility reduction refuses replay without rewriting');
+					// The same historical revocation must also prevent new
+					// publication from either still-present HTML source.
+					check(rename($path, $temporary), 'Hide disposable Reading payload only');
+					try {
+						$report = json_decode($this->profileMaintenance(['Wikidebates:prepareReadingCache',
+							'--page-id=' . $id, '--json']), true, 32, JSON_THROW_ON_ERROR);
+						same(1, $report['statuses']['deferred-reviewed-html'], 'RevDel also blocks new background derivation');
+						same([], $payloads(), 'No new payload from hidden historical revision');
+					} finally {
+						check(!file_exists($path) && rename($temporary, $path), 'Restore original derived payload');
+					}
+				} finally { $event('parent-restore', $parentId); }
+				$hit = $this->readApi($title, 'minerva', 'fragment-cache', 'restored-historical-revision', $headers, true);
+				same($securityFragment['html'], $hit['html'], 'Restored public revision readmits original');
+				same($payload, $payloads(), 'RevDel restoration does not change original payload');
+				same($files, $original(), 'Original HTML files untouched throughout source security events');
+
+				$event('repair', $id);
+				$saved = $event('save', $id);
+				check($saved['before']['revision'] !== $saved['after']['revision'], 'Actual own editorial save');
+				same([], $payloads(), 'Own revision change hard-invalidates derived Reading payload');
+				same([], $original(), 'Own revision change hard-invalidates both HTML files');
+				$event('repair', $id);
+				$new = $this->readApi($title, 'vector', 'parser', 'after-own-revision-save', $headers);
+				same($saved['after']['revision'], $new['revid'], 'Current saved revision is returned after own edit');
+				check(str_contains($new['html'], 'WD graph readable summary after own save'),
+					'New content is visible rather than the old derived fragment');
+				echo "WD_READING_RETAINED_SECURITY=PASS\n";
+			}
 			echo "WD_READING_RETAINED_HTML=PASS\n";
 		} finally {
 			$restore();
