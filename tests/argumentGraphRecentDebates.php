@@ -547,7 +547,16 @@ try {
 			$httpLab->probeOffMainCacheDiagnosis($human->getId(),
 				static function () use ($commit, $db, $publish): void {
 					$commit();
-					same([], Journal::pending($db), 'Non-MAIN fixture must not invalidate graph rows');
+					$pending = Journal::pending($db);
+					check(count($pending) === 1 && $pending[0]['namespace'] === NS_FILE &&
+						$pending[0]['title'] === 'Wd-durable-source-fixture.png',
+						'Only the real synthetic upload has pending graph work');
+					$commit();
+					$result = GraphRepairBatch::runCampaign(100, 10, false, 50, null, true, true, true);
+					check(in_array($result['status'], ['empty', 'reconciled-candidates'], true),
+						'Actual native upload repair: ' . json_encode($result, JSON_THROW_ON_ERROR));
+					$commit();
+					same([], Journal::pending($db), 'Native upload graph work drained');
 					$publish();
 				});
 			return;
