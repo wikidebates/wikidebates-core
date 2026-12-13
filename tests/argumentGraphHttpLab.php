@@ -874,6 +874,7 @@ final class WDGraphHttpLab {
 		$flag = $this->state . '/standard-mobile-profile';
 		$vectorFlag = $this->state . '/standard-vector-profile';
 		$standardVector = getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1';
+		$transition = $standardVector && getenv('WD_TEST_STANDARD_PROFILE_TRANSITION') === '1';
 		$legacyFiles = static function (string $title, string $state): array {
 			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
 			$result = [];
@@ -933,9 +934,81 @@ final class WDGraphHttpLab {
 			if ($standardVector) {
 				$this->warmSkin($legacy, 'vector', [], []);
 				$legacyBody = $this->request($legacy, 'vector')['body'];
+				if ($transition) {
+					check(unlink($flag), 'Disable shared mobile profile before exact publication');
+					$androidOriginal = $this->request($legacy, 'minerva');
+					$iphoneOriginal = $this->request($legacy, 'minerva', [], [], $iphone);
+					same('MISS', $androidOriginal['cache'], 'Original exact Android publication');
+					same('MISS', $iphoneOriginal['cache'], 'Original exact iPhone publication');
+					check(touch($flag), 'Restore shared mobile profile');
+				}
 				$legacyOriginal = $legacyFiles($legacy, $this->state);
-				same(1, count($legacyOriginal), 'Old exact Vector original is distinct');
+				same($transition ? 3 : 1, count($legacyOriginal), 'Old exact originals are distinct');
 				check(touch($vectorFlag), 'Enable only the disposable standard Vector profile');
+				if ($transition) {
+					$sources = [];
+					foreach (array_keys($legacyOriginal) as $file) {
+						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+						$source = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::legacySource($entry['identity'], 'html');
+						check(is_string($source), 'Exact original runtime source digest');
+						$sources[$entry['identity']['skin']][] = $source;
+					}
+					foreach ($sources as &$values) { $values = array_values(array_unique($values)); }
+					unset($values);
+					$approved = ['security_epoch' => $cfg['fixture_file_replay']['security_epoch'], 'sources' => $sources];
+					$reject = function () use ($legacy, $legacyOriginal, $legacyFiles): void {
+						foreach (['vector', 'minerva'] as $skin) {
+							$probe = $this->state . '/local-probe.json';
+							if (is_file($probe)) { unlink($probe); }
+							$this->request($legacy, $skin, ['Cache-Control: no-cache', 'X-WD-Test-Local-Probe: ' . $skin]);
+							check(is_file($probe), 'Actual predecessor eligibility probe');
+							same(false, json_decode(file_get_contents($probe), true), 'Unapproved predecessor does not acknowledge prewarm');
+						}
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Refusal neither writes nor removes originals');
+					};
+					$reject();
+					$wrong = $cfg;
+					$wrong['fixture_standard_profile_transition'] = $approved;
+					$wrong['fixture_standard_profile_transition']['security_epoch'] = str_repeat('0', 64);
+					$write($wrong);
+					$reject();
+					$wrong = $cfg;
+					$wrong['fixture_standard_profile_transition'] = $approved;
+					foreach ($wrong['fixture_standard_profile_transition']['sources'] as &$values) { $values = [str_repeat('0', 64)]; }
+					unset($values);
+					$write($wrong);
+					$reject();
+					$cfg['fixture_standard_profile_transition'] = $approved;
+					$write($cfg);
+					$before = $this->renderCount();
+					$assertTransition = function () use ($legacy, $legacyBody, $androidOriginal, $iphone, $legacyOriginal, $legacyFiles): void {
+						foreach ([['vector', null, $legacyBody], ['vector',
+							'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0', $legacyBody],
+							['minerva', null, $androidOriginal['body']], ['minerva', $iphone, $androidOriginal['body']]] as [$skin, $ua, $body]) {
+							$r = $this->request($legacy, $skin, [], [], $ua);
+							same('HIT', $r['cache'], 'Shared profile reuses exact original in place');
+							same($body, $r['body'], 'Original canonical bytes served, no rewriting');
+							$this->transport($r);
+						}
+						$id = \MediaWiki\Title\Title::newFromText($legacy)->getArticleID();
+						$cli = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+						check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $cli), 'Vector predecessor prewarm local hit: ' . $cli);
+						$cli = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id, '--device=android', '--skip-valid']);
+						check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $cli), 'Mobile predecessor prewarm local hit: ' . $cli);
+						$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+						check($coverage['complete'] === true && $coverage['groups']['other']['joint']['all-admitted'] > 0,
+							'Passive coverage counts the canonical predecessors as admitted');
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'All three original bytes, inodes, timestamps and deadlines preserved');
+					};
+					$assertTransition();
+					$rotatedTransition = $cfg;
+					$rotatedTransition['fixture_replay_cache_epoch'] = '20230101000000';
+					$write($rotatedTransition);
+					$assertTransition();
+					same($before, $this->renderCount(), 'Original transition survives epoch rotation without rendering');
+					$write($cfg);
+					echo "WD_STANDARD_PROFILE_TRANSITION=PASS\n";
+				}
 			}
 			$original = [];
 			foreach ([$argument, $project] as $title) {
@@ -985,6 +1058,13 @@ final class WDGraphHttpLab {
 				$rollback = $this->request($legacy, 'vector');
 				same('HIT', $rollback['cache'], 'Rollback admits old exact Vector original');
 				same($legacyBody, $rollback['body'], 'Original exact body retained');
+				if ($transition) {
+					check(unlink($flag), 'Return to original exact mobile profile');
+					$rollbackMobile = $this->request($legacy, 'minerva', [], [], $iphone);
+					same('HIT', $rollbackMobile['cache'], 'Rollback admits the original distinct iPhone file');
+					same($iphoneOriginal['body'], $rollbackMobile['body'], 'Original iPhone bytes retained');
+					check(touch($flag), 'Restore standard mobile profile');
+				}
 				same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Exact original not rewritten');
 				check(touch($vectorFlag), 'Restore standard Vector profile');
 				same($original[$argument], $snapshot($argument), 'Shared original survives profile toggle');
