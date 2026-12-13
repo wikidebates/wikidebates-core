@@ -574,7 +574,7 @@ try {
 				$httpLab->assertReadingRetainedHtml($b, $a, $human->getId(), $readerName, $readerPassword);
 				return;
 			}
-			$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword );
+			$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword, $neutralName );
 			return;
 		}
 		if (getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1') {
