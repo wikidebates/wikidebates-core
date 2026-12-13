@@ -73,6 +73,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesReadingFragments' => true, 'WikidebatesReadingPrewarm' => true,
 		'WikidebatesReadingSharedFragments' => is_file( $state . '/shared-reading' ),
 		'WikidebatesReadingCacheDirectory' => $state . '/reading',
+		...(getenv('WD_TEST_READING_PARSER_DEADLINE') === '1' ?
+			['WikidebatesReadingCacheTTL' => (int)($cfg['fixture_reading_file_ttl'] ?? 0)] : []),
 		'WikidebatesCachePreparationDirectory' => dirname( $state ),
 		'WikidebatesCachePreparationFarmDirectory' => ($cfg['dual_wiki'] ?? false) === true ?
 			dirname($state) . (($cfg['fixture_peer'] ?? false) && is_file($state . '/peer-gate-mismatch') ?
