@@ -214,6 +214,10 @@ function wdGraphHttpSettings( $settings ): void {
 						}
 					}
 				}
+				if (getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1' &&
+					is_file($state . '/late-vector-profile-device')) {
+					$_SERVER['AMF_DEVICE_TEST'] = 'fixture';
+				}
 				// Simulate a late, unsupported request dimension appearing after
 				// profile admission. This flag exists only in the fixture.
 				if ( is_file( $state . '/late-profile-hint' ) ) {

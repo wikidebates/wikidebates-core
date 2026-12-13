@@ -860,7 +860,7 @@ final class WDGraphHttpLab {
 
 	/** All public page namespaces use the same explicitly approved durable policy. */
 	public function probeDurablePublicScope(string $argument, string $debate, string $project, int $actor,
-		callable $quarantine): void {
+		callable $quarantine, string $legacy): void {
 		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
 			getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('WD_TEST_INDIRECT_FILE_RETENTION') === '1' &&
@@ -872,6 +872,20 @@ final class WDGraphHttpLab {
 			'legacy_sources' => []];
 		$cfg['fixture_indirect_file_retention'] = $cfg['fixture_file_replay']['security_epoch'];
 		$flag = $this->state . '/standard-mobile-profile';
+		$vectorFlag = $this->state . '/standard-vector-profile';
+		$standardVector = getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1';
+		$legacyFiles = static function (string $title, string $state): array {
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$result = [];
+			foreach (glob($state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $file) {
+				clearstatcache(true, $file);
+				$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+				same(3, $entry['retention']['version'] ?? null, 'Original exact V3 file');
+				$result[$file] = [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']];
+			}
+			ksort($result);
+			return $result;
+		};
 		$write = static function (array $config) use ($path): void {
 			check(file_put_contents($path, json_encode($config, JSON_THROW_ON_ERROR)) !== false,
 				'Disposable reviewed global policy');
@@ -916,14 +930,86 @@ final class WDGraphHttpLab {
 		$write($cfg);
 		check(touch($flag), 'Use the actual shared mobile profile in disposable lab');
 		try {
+			if ($standardVector) {
+				$this->warmSkin($legacy, 'vector', [], []);
+				$legacyBody = $this->request($legacy, 'vector')['body'];
+				$legacyOriginal = $legacyFiles($legacy, $this->state);
+				same(1, count($legacyOriginal), 'Old exact Vector original is distinct');
+				check(touch($vectorFlag), 'Enable only the disposable standard Vector profile');
+			}
 			$original = [];
 			foreach ([$argument, $project] as $title) {
 				$this->warm($title, []);
 				$original[$title] = $snapshot($title);
 			}
+			if ($standardVector) {
+				$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+				$safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+				$regional = $this->language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+				$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+				$before = $this->renderCount();
+				foreach ([$argument, $project] as $title) {
+					foreach ([[$firefox, []], [$safari, []], [$desktop, ['Sec-CH-UA: "Chromium";v="130"',
+						'Sec-CH-UA-Mobile: ?0', 'Sec-CH-UA-Platform: "Linux"']]] as [$ua, $headers]) {
+						$response = $this->request($title, 'vector', $headers, [], $ua, $regional);
+						same('HIT', $response['cache'], 'Standard Vector cross-browser hit');
+						same($original[$title]['body']['vector'], hash('sha256', $response['body']),
+							'One original standard desktop body');
+						$this->transport($response);
+					}
+				}
+				$id = \MediaWiki\Title\Title::newFromText($argument)->getArticleID();
+				$cli = $this->profileMaintenance(['Wikidebates:prepareVectorViewCache', '--page-id=' . $id, '--json']);
+				check(preg_match('/"state"\s*:\s*"LOCAL_HIT"/', $cli), 'Canonical Vector CLI local hit: ' . $cli);
+				same($before, $this->renderCount(), 'Cross-browser and actual CLI hits require no render');
+				foreach ([$argument, $project] as $title) {
+					foreach ([['Cookie: wd_test_preference=private'], ['X-Device-Type: tablet'],
+						['Sec-CH-UA-Mobile: ?1'], ['Cache-Control: no-cache']] as $headers) {
+						$r = $this->request($title, 'vector', $headers, [], $firefox, $regional);
+						check(!in_array($r['cache'], ['HIT', 'MISS'], true), 'Nonstandard desktop request bypasses');
+					}
+					same($original[$title], $snapshot($title), 'No duplicate or modified payload after bypass');
+				}
+				// Independently render the same effective context rather than
+				// proving equivalence only by replaying the chosen file.
+				$normalize = static fn(string $html): string => preg_replace([
+					'/"wgRequestId"\s*:\s*"[A-Za-z0-9._:-]+"/',
+					'/"wgBackendResponseTime"\s*:\s*[0-9]+(?=[,}])/',
+				], ['"wgRequestId":"FIXTURE_REQUEST_ID"', '"wgBackendResponseTime":0'], $html);
+				$canonical = $this->request($argument, 'vector')['body'];
+				foreach ([$firefox, $safari] as $ua) {
+					$fresh = $this->request($argument, 'vector', ['Cache-Control: no-cache'], [], $ua, $regional);
+					same($normalize($canonical), $normalize($fresh['body']), 'Independent desktop render equivalence');
+				}
+				check(unlink($vectorFlag), 'Disable standard profile for exact rollback');
+				$rollback = $this->request($legacy, 'vector');
+				same('HIT', $rollback['cache'], 'Rollback admits old exact Vector original');
+				same($legacyBody, $rollback['body'], 'Original exact body retained');
+				same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Exact original not rewritten');
+				check(touch($vectorFlag), 'Restore standard Vector profile');
+				same($original[$argument], $snapshot($argument), 'Shared original survives profile toggle');
+				echo "WD_STANDARD_VECTOR_GRAPH_HTTP=PASS\n";
+			}
 			$this->assertReading($argument, 'created', 'vector-file');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			$reading = $this->targetedFragmentFiles($argument);
+			if ($standardVector) {
+				$count = 0;
+				foreach (array_keys($reading) as $file) {
+					if (!str_ends_with($file, '.cache')) { continue; }
+					$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
+					same('vector', $entry['metadata']['_graph_html']['profile']['skin'] ?? null,
+						'Reading binds original standard Vector profile');
+					same(3, $entry['retention']['version'] ?? null, 'Derived Reading is original V3');
+					$count++;
+				}
+				same(1, $count, 'One derived Reading payload');
+				$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+				check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
+					'Passive coverage observes both standard profiles and Reading');
+				same($original[$argument], $snapshot($argument), 'Coverage preserves original standard files');
+				echo "WD_STANDARD_VECTOR_READING_COVERAGE=PASS\n";
+			}
 			$rotated = $cfg;
 			$rotated['fixture_replay_cache_epoch'] = '20230101000000';
 			$write($rotated);
@@ -1035,6 +1121,14 @@ final class WDGraphHttpLab {
 				'Independent native repair before new debate publication');
 			same($original[$argument], $snapshot($argument), 'Unrelated originals preserved after security event and repair');
 			echo "WD_DURABLE_PUBLIC_SCOPE_PROJECT=PASS\n";
+			if ($standardVector) {
+				$late = $this->state . '/late-vector-profile-device';
+				check(touch($late), 'Arm disposable late device override');
+				try {
+					$r = $this->request($debate, 'vector');
+					same('BYPASS; reason=profile-changed', $r['cache'], 'Late device override refuses publication');
+				} finally { unlink($late); }
+			}
 			$this->warm($debate, []);
 			$debateOriginal = $snapshot($debate);
 			$write($cfg);
@@ -1049,6 +1143,7 @@ final class WDGraphHttpLab {
 			echo "WD_DURABLE_PUBLIC_SCOPE_QUARANTINE=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {
+			if (is_file($vectorFlag)) { unlink($vectorFlag); }
 			unlink($flag);
 			file_put_contents($path, $raw);
 		}

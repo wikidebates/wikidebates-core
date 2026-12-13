@@ -546,7 +546,7 @@ try {
 						$commit();
 						same('quarantined', ArgumentGraphJournalProbe::observe($probeDb),
 							'Native journal records global quarantine');
-					});
+					}, $beta);
 			} else {
 				$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
 			}
