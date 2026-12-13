@@ -1988,6 +1988,193 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** New derivation from original durable HTML, even after its native source expired. */
+	public function assertReadingRetainedHtml(string $title, string $parent, int $actor,
+		string $reader, string $password): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_READING_RETAINED_HTML') === '1' &&
+			getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' &&
+			getenv('WD_TEST_PARENT_FILE_RETENTION') === '1', 'Explicit disposable retained derivation fixture');
+		$configPath = $this->state . '/config.json';
+		$raw = file_get_contents($configPath);
+		$cfg = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+		$epoch = hash('sha256', 'fixture-reading-retained-html');
+		$cfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+		$cfg['fixture_indirect_file_retention'] = $epoch;
+		$cfg['fixture_independent_file_deadline'] = $epoch;
+		$cfg['fixture_short_parser_ttl'] = 35;
+		$cfg['fixture_html_file_ttl'] = 240;
+		$cfg['fixture_reading_file_ttl'] = 0;
+		$this->fixtureSecurityEpoch($epoch);
+		$write = static function (array $config) use ($configPath): void {
+			check(file_put_contents($configPath, json_encode($config, JSON_THROW_ON_ERROR)) !== false,
+				'Disposable config only');
+		};
+		$write($cfg);
+		$subject = \MediaWiki\Title\Title::newFromText($title);
+		$key = hash('sha256', $subject->getPrefixedDBkey());
+		$id = $subject->getArticleID();
+		check(file_put_contents($this->state . '/shared-reading', $subject->getPrefixedDBkey()) !== false,
+			'Count actual target argument parses');
+		$paths = [];
+		$read = static fn(string $p): array =>
+			json_decode(gzdecode(file_get_contents($p)), true, 512, JSON_THROW_ON_ERROR);
+		$original = function () use ($key, $read): array {
+			$files = [];
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $p) {
+				clearstatcache(true, $p);
+				$e = $read($p);
+				$files[$p] = [hash_file('sha256', $p), fileinode($p), filemtime($p), $e['expires']];
+			}
+			ksort($files);
+			return $files;
+		};
+		$parses = function (): int {
+			$log = $this->state . '/reading-parses.log';
+			clearstatcache(true, $log);
+			return is_file($log) ? count(file($log)) : 0;
+		};
+		$probe = function (): array {
+			$p = $this->state . '/reading-parser-probe.json';
+			if (is_file($p)) { unlink($p); }
+			$blank = \MediaWiki\SpecialPage\SpecialPage::getTitleFor('Blankpage')->getPrefixedDBkey();
+			$this->request($blank, 'vector', ['X-WD-Test-Reading-Parser: inspect']);
+			check(is_file($p), 'Actual native cache observation');
+			return json_decode(file_get_contents($p), true, 32, JSON_THROW_ON_ERROR);
+		};
+		$restore = function () use (&$paths): void {
+			foreach ($paths as $p => $temporary) {
+				check(!file_exists($p) && rename($temporary, $p), 'Restore exact original disposable payload');
+				unset($paths[$p]);
+			}
+		};
+		try {
+			$cookies = [];
+			$token = $this->editorialRequest('/api.php?action=query&meta=tokens&type=login&format=json', $cookies);
+			$loginToken = json_decode($token['body'], true, 512, JSON_THROW_ON_ERROR)['query']['tokens']['logintoken'];
+			$login = $this->editorialRequest('/api.php', $cookies, [
+				'action' => 'login', 'format' => 'json', 'lgname' => $reader,
+				'lgpassword' => $password, 'lgtoken' => $loginToken
+			]);
+			same('Success', json_decode($login['body'], true, 512, JSON_THROW_ON_ERROR)['login']['result'],
+				'Real registered session');
+			$headers = ['Cookie: ' . self::cookieHeader($cookies)];
+			$this->warm($title, []);
+			$this->clearReading($title);
+			$files = $original();
+			same(2, count($files), 'Both actual HTML source files');
+			$entries = [];
+			foreach (array_keys($files) as $p) {
+				$e = $read($p);
+				same(3, $e['retention']['version'] ?? null, 'Original HTML V3 sealed at actual publication');
+				same($e['created'] + 240, $e['expires'], 'Original finite HTML file deadline');
+				check(is_int($e['publication_source_expires'] ?? null), 'Original native expiry preserved');
+				$entries[$e['identity']['skin']] = ['entry' => $e, 'path' => $p];
+			}
+			$native = $probe();
+			check($native['hit'], 'Native page-view cache is genuinely warm');
+			$last = max($native['expires'], ...array_map(
+				static fn(array $e): int => $e['entry']['publication_source_expires'], $entries));
+			check($last <= time() + 40, 'Real bounded native expiration');
+			while (time() <= $last) { usleep(100000); }
+			check(!$probe()['hit'], 'Native cache expired without editing any payload or clock');
+			$event = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $id,
+				'--event=purge', '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+			same($event['before']['revision'], $event['after']['revision'], 'Real indirect purge, no editorial change');
+			check($event['before']['touched'] < $event['after']['touched'], 'Native touch has changed');
+			$cfg['fixture_replay_cache_epoch'] = '20230101000000';
+			$write($cfg);
+			$before = $parses();
+			$this->assertHit($title);
+			same($files, $original(), 'Original HTML survives native expiry, purge and runtime epoch rotation');
+
+			$verify = function (string $skin, array $response, int $ttl) use ($key, $read, $entries, $epoch): void {
+				$paths = glob($this->state . '/reading/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache');
+				same(1, count($paths), 'One derived Reading payload');
+				$derived = $read($paths[0]);
+				$source = $entries[$skin]['entry'];
+				$proof = $derived['metadata']['_graph_html'];
+				$p = $proof['retained_html'];
+				same(3, $derived['retention']['version'] ?? null, 'New independently authenticated V3 fragment');
+				same($epoch, $derived['retention']['security_epoch'], 'Current approved security epoch');
+				same($source['retention']['transclusions'], $derived['retention']['transclusions'],
+					'Original source revisions, never inferred current ones');
+				same($source['reviewed_proof']['stamp'], $proof['stamp'], 'Exact original page-view stamp');
+				same($source['reviewed_proof']['body_sha256'], $proof['source_sha256'], 'Original HTML bytes bound');
+				same($source['retention']['mac'], $p['source_mac'], 'Original source authentication retained');
+				same($source['identity'], $p['identity'], 'Original render identity retained');
+				same($source['publication_source_expires'], $p['source_expires'], 'Historical native expiry remains expired');
+				same($source['expires'], $proof['expires'], 'Actual original file deadline');
+				same($ttl === 0 ? $source['expires'] : min($source['expires'], $derived['created'] + $ttl),
+					$derived['expires'], 'Never extend either source file or configured Reading lifetime');
+				same($response['html'], $derived['body'], 'Stored bytes equal displayed bytes');
+				check(!isset($response['_retained_html']), 'Request-local source never exposed');
+			};
+
+			$fragment = $this->readApi($title, 'minerva', 'vector-file', 'expired-native-vector');
+			$verify('vector', $fragment, 0);
+			$warm = $this->readingSnapshot($title);
+			$hit = $this->readApi($title, 'vector', 'fragment-cache', 'expired-native-registered-hit', $headers, true);
+			same($fragment['html'], $hit['html'], 'Registered reader shares retained Vector derivation');
+			same($warm, $this->readingSnapshot($title), 'HIT leaves original fragment intact');
+			$this->clearReading($title);
+			$cfg['fixture_reading_file_ttl'] = 60;
+			$write($cfg);
+			// Temporarily remove just the original Vector file, preserving
+			// its inode, bytes, original deadline and native generation.
+			$p = $entries['vector']['path'];
+			$tmp = $p . '.retained-reading-hidden';
+			check(!file_exists($tmp) && rename($p, $tmp), 'Hide only disposable Vector source');
+			$paths[$p] = $tmp;
+			$fragment = $this->readApi($title, 'vector', 'minerva-file', 'expired-native-minerva', $headers, true);
+			$verify('minerva', $fragment, 60);
+			// The derived file does not depend on continued physical presence
+			// of either HTML source (only its own signed security witness).
+			$p = $entries['minerva']['path'];
+			$tmp = $p . '.retained-reading-hidden';
+			check(!file_exists($tmp) && rename($p, $tmp), 'Hide disposable Minerva source');
+			$paths[$p] = $tmp;
+			$warm = $this->readingSnapshot($title);
+			$hit = $this->readApi($title, 'minerva', 'fragment-cache', 'expired-native-no-html-source');
+			same($fragment['html'], $hit['html'], 'Derived file is independent of physical source file');
+			same($warm, $this->readingSnapshot($title), 'No replacement on HIT');
+			$restore();
+			same($files, $original(), 'Exact original HTML bytes, inodes and deadlines unchanged');
+			same($before, $parses(), 'All interactive derivations and hits skipped subject parsing');
+
+			// Exercise the real background maintenance entry point, not just
+			// the web path. It must not reparse or fetch a full page.
+			$this->clearReading($title);
+			$report = json_decode($this->profileMaintenance(['Wikidebates:prepareReadingCache',
+				'--page-id=' . $id, '--json']), true, 32, JSON_THROW_ON_ERROR);
+			same(1, $report['statuses']['created'], 'Background creates from retained HTML');
+			same(1, $report['sources']['vector-file'], 'Background observes same source priority');
+			$hit = $this->readApi($title, 'vector', 'fragment-cache', 'retained-background-hit');
+			$verify('vector', $hit, 60);
+			same($before, $parses(), 'No subject parsing in HTTP or background path');
+			same($files, $original(), 'Background leaves all source files intact');
+
+			// The existing historical graph/source permissions remain active.
+			// An authentic but denied original cannot authorize a new file.
+			$this->clearReading($title);
+			$this->parentRetentionDeniedTitle($parent);
+			try {
+				$report = json_decode($this->profileMaintenance(['Wikidebates:prepareReadingCache',
+					'--page-id=' . $id, '--json']), true, 32, JSON_THROW_ON_ERROR);
+				same(1, $report['statuses']['deferred-reviewed-html'], 'Denied original cannot derive');
+				same([], glob($this->state . '/reading/*/' . substr($key, 0, 2) . '/' . $key . '/*.cache'),
+					'Denied original creates no new Reading payload');
+				same($files, $original(), 'Permission refusal preserves source payloads');
+			} finally { $this->parentRetentionDeniedTitle(null); }
+			echo "WD_READING_RETAINED_HTML=PASS\n";
+		} finally {
+			$restore();
+			$this->clearReading($title);
+			$this->setFlag('shared-reading', false);
+			file_put_contents($configPath, $raw);
+		}
+	}
+
 	/** Real independent file lifetime on a ParserCache-only source. */
 	public function assertReadingParserDeadline(string $title): void {
 		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
