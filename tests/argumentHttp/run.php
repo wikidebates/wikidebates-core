@@ -403,6 +403,10 @@ try {
 				$banner->textContent === $prefixes[$index] . $parentName . '.' &&
 				$startDoc->query( './/a[@title="' . $parentName . '"]', $banner )->length === 1,
 				'Correct localized prospective parent banner for ' . $role . ' in ' . $skinName );
+			$hover = $startDoc->query( './/span[@class="hover-map" and not(@data-argument) and not(@data-debate)]' .
+				'/a[@href and @title="' . $parentName . '"]', $banner );
+			ensure( $hover->length === 1,
+				'Parent banner uses the existing full map hover without a current argument: ' . $role . ' in ' . $skinName );
 			// reviewed represents the explicit choice to create after searching.
 			$handoff = redirectParams( request( $entry + [
 				'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
