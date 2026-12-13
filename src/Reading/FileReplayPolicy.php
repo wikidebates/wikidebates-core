@@ -38,6 +38,14 @@ final class FileReplayPolicy {
 		}
 	}
 
+	/**
+	 * Shared scope for indirect purges and mandatory hard event handlers.
+	 * The old companion's main-only behavior remains safe during transition.
+	 */
+	public static function indirectForTitle($title): bool {
+		return $title && $title->canExist() && self::indirectEnabled();
+	}
+
 	private static function digest(mixed $value): bool {
 		return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1;
 	}

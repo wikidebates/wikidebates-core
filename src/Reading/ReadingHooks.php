@@ -54,12 +54,12 @@ class ReadingHooks {
 
 	public static function onTitleSquidURLs($title, &$urls): void {
 		if (!$title->canExist()) { return; }
-		FragmentService::invalidate($title, FileReplayPolicy::indirectEnabled());
+		FragmentService::invalidate($title, FileReplayPolicy::indirectForTitle($title));
 	}
 
 	/** Native direct and security events must not depend on CDN URL enumeration. */
 	private static function hardInvalidate($title): void {
-		if (!$title || !$title->canExist() || !FileReplayPolicy::indirectEnabled()) { return; }
+		if (!FileReplayPolicy::indirectForTitle($title)) { return; }
 		FragmentService::invalidate($title);
 		\MediaWiki\Extension\MinervaFileCache\Hooks::invalidateTitle($title);
 	}
