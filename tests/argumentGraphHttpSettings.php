@@ -100,9 +100,14 @@ function wdGraphHttpSettings( $settings ): void {
 				} ],
 			] : []),
 			'ParserAfterParse' => [ static function ( $parser, &$text, $stripState ) use ( $state ) {
-				if ( PHP_SAPI === 'cli-server' && is_file( $state . '/shared-reading' ) &&
+				// Include the independent maintenance process for this fixture.
+				// Otherwise the CLI no-parse assertion only observes web parsings.
+				$readingCli = PHP_SAPI === 'cli' && getenv('CI') === 'true' &&
+					getenv('GITHUB_ACTIONS') === 'true' && getenv('WD_TEST_READING_RETAINED_HTML') === '1' &&
+					getenv('WD_TEST_DISPOSABLE_MARIADB') === '1';
+				if ( ( PHP_SAPI === 'cli-server' || $readingCli ) && is_file( $state . '/shared-reading' ) &&
 					$parser->getTitle()?->getPrefixedDBkey() === file_get_contents( $state . '/shared-reading' ) ) {
-					file_put_contents( $state . '/reading-parses.log', "parse\n", FILE_APPEND );
+					file_put_contents( $state . '/reading-parses.log', "parse\n", FILE_APPEND | LOCK_EX );
 				}
 			} ],
 			// Actual output-stage dependencies in the disposable class fixture.
