@@ -2014,6 +2014,9 @@ final class WDGraphHttpLab {
 			$this->readApi( $title, 'vector', 'parser', 'registered-disabled-warm', $headers );
 			same( $warm, $this->readingSnapshot( $title ), 'Default registered path does not modify public files' );
 			$this->setFlag( 'shared-reading', true );
+			check( file_put_contents( $this->state . '/shared-reading',
+				\MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() ) !== false,
+				'Observe actual parser activity only for the target argument' );
 			$assertHit = function ( array $expected, string $label ) use ( $title, $headers, $parseCount, $reader ): void {
 				$files = $this->readingSnapshot( $title );
 				$before = $parseCount();
@@ -2033,13 +2036,70 @@ final class WDGraphHttpLab {
 			$this->readApi( $title, 'vector', 'parser', 'registered-no-cache', [ ...$headers, 'Cache-Control: no-cache' ] );
 			check( $parseCount() > $before, 'The parse counter observes actual fallback' );
 			same( $warm, $this->readingSnapshot( $title ), 'Registered bypass does not publish' );
-			$this->clearReading( $title );
-			$cold = $this->readingSnapshot( $title );
-			$this->readApi( $title, 'minerva', 'parser', 'registered-cold', $headers );
-			same( $cold, $this->readingSnapshot( $title ), 'Stage-one registered miss is private and does not publish' );
+			// Temporarily hide only exact disposable fixture payloads; keep
+			// their generations, inodes, deadlines and bytes intact.
+			$key = hash( 'sha256', \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey() );
+			$paths = [];
+			$sourceFiles = function () use ( $key ): array {
+				$files = [];
+				foreach ( glob( $this->state . '/html/*/' . substr( $key, 0, 2 ) . '/' . $key . '/*.reviewed.cache' ) as $path ) {
+					clearstatcache( true, $path );
+					check( is_file( $path ) && !is_link( $path ), 'Disposable reviewed source' );
+					$entry = json_decode( gzdecode( file_get_contents( $path ) ), true, 512, JSON_THROW_ON_ERROR );
+					$files[$path] = [ $entry['identity']['skin'], hash_file( 'sha256', $path ), fileinode( $path ),
+						filemtime( $path ), $entry['expires'] ];
+				}
+				ksort( $files );
+				return $files;
+			};
+			$original = $sourceFiles();
+			check( count( $original ) >= 2 && in_array( 'minerva', array_column( $original, 0 ), true ) &&
+				in_array( 'vector', array_column( $original, 0 ), true ), 'Both actual source skins exist' );
+			$hide = function ( string $skin ) use ( $original, &$paths ): void {
+				foreach ( $original as $path => $facts ) {
+					if ( $skin !== 'all' && $facts[0] !== $skin ) { continue; }
+					$temporary = $path . '.shared-reading-hidden';
+					check( !file_exists( $temporary ) && rename( $path, $temporary ), 'Hide only disposable source payload' );
+					$paths[$path] = $temporary;
+				}
+			};
+			$restore = function () use ( &$paths ): void {
+				foreach ( $paths as $path => $temporary ) {
+					check( !file_exists( $path ) && rename( $temporary, $path ), 'Restore exact disposable source payload' );
+					unset( $paths[$path] );
+				}
+			};
+			try {
+				foreach ( [ [ 'both', null, 'vector-file' ], [ 'vector-only', 'minerva', 'vector-file' ],
+					[ 'minerva-only', 'vector', 'minerva-file' ] ] as [ $label, $hiddenSkin, $source ] ) {
+					if ( $hiddenSkin !== null ) { $hide( $hiddenSkin ); }
+					$available = $sourceFiles();
+					foreach ( [ [ 'anonymous', [] ], [ 'registered', $headers ] ] as [ $audience, $extra ] ) {
+						$this->clearReading( $title );
+						$before = $parseCount();
+						$derived = $this->readApi( $title, 'minerva', $source, $label . '-' . $audience, $extra );
+						same( $before, $parseCount(), 'File-first derivation never parses the subject' );
+						same( $public['revid'], $derived['revid'], 'File-first derivation uses the saved revision' );
+						$assertHit( $derived, $label . '-' . $audience . '-hit' );
+						$warmAnonymous = $this->readApi( $title, 'vector', 'fragment-cache', $label . '-anonymous-hit' );
+						same( $derived['html'], $warmAnonymous['html'], 'One public fragment for both audiences' );
+						same( $available, $sourceFiles(), 'No full source file is modified by Reading' );
+					}
+					$restore();
+				}
+				$this->clearReading( $title );
+				$hide( 'all' );
+				$cold = $this->readingSnapshot( $title );
+				$this->readApi( $title, 'minerva', 'parser', 'registered-no-source', $headers );
+				same( $cold, $this->readingSnapshot( $title ), 'Private fallback without an admissible source never publishes' );
+			} finally {
+				$restore();
+			}
+			same( $original, $sourceFiles(), 'All source files retain their original bytes, inode and deadline' );
 			$derived = $this->assertReading( $title, 'created', 'vector-file' );
-			$assertHit( $derived, 'registered-derived' );
+			$assertHit( $derived, 'registered-background-derived' );
 			echo "WD_REGISTERED_READING_REPLAY=PASS\n";
+			echo "WD_READING_FILE_FIRST=PASS\n";
 		} finally {
 			$this->setFlag( 'shared-reading', false );
 			$this->clearReading( $title );
