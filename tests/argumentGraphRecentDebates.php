@@ -546,7 +546,9 @@ try {
 				$httpLab->assertReadingParserDeadline($b);
 				return;
 			}
-			$httpLab->warmGroup( [ [ $b, [ $alpha, $beta ], [] ] ] );
+			if (getenv('WD_TEST_READING_RETAINED_HTML') !== '1') {
+				$httpLab->warmGroup( [ [ $b, [ $alpha, $beta ], [] ] ] );
+			}
 			$readerName = 'WD graph reading reader';
 			$reader = $services->getUserFactory()->newFromName( $readerName );
 			check( $reader !== null && !$reader->isRegistered(), 'New disposable Reading account' );
@@ -558,6 +560,10 @@ try {
 			$readingAuth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
 			$services->getAuthManager()->changeAuthenticationData( $readingAuth );
 			$commit();
+			if (getenv('WD_TEST_READING_RETAINED_HTML') === '1') {
+				$httpLab->assertReadingRetainedHtml($b, $a, $human->getId(), $readerName, $readerPassword);
+				return;
+			}
 			$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword );
 			return;
 		}
