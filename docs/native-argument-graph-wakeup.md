@@ -233,3 +233,12 @@ behavior is unchanged. Later revisions
 or replacements supersede the target. No worker is started by HTTP and no graph
 or cache policy is relaxed. Unrelated pages, ordinary readers, API and historical
 views are unchanged. The session keeps at most eight pending targets.
+
+A pending continuation can re-notify the same private observer if its exact
+current revision is authorized and a fresh primary observation finds ordinary
+pending work. At most three distinct observed tokens per continuation, within
+the existing retry deadline, can replace the existing empty mutation hint.
+Anonymous and unrelated requests, quarantine, expired seals without pending work,
+and repeated tokens cannot do so. No journal row, cache record or repair worker
+is written/started by the GET. This is a scheduling hint only; the worker's
+independent locks, authorization, repair and publication are unchanged.

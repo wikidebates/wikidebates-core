@@ -2991,10 +2991,21 @@ PHP;
 		return [ $form->getAttribute( 'action' ), $values ];
 	}
 
+	/** Read only the metadata of the existing disposable mutation hint. */
+	private function moveHintStamp(): array {
+		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+		$path = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-mutation-hint';
+		clearstatcache( true, $path );
+		$info = lstat( $path );
+		check( is_array( $info ) && $info['size'] === 0 && ( $info['mode'] & 0170777 ) === 0100600,
+			'Existing private editorial hint is an empty regular file' );
+		return [ $info['dev'], $info['ino'] ];
+	}
+
 	/** Exercise both actual special-page POSTs, with independent graph maintenance between them. */
 	public function confirmRenameWithWorker( string $from, string $to, string $editor, string $password,
 		int $parentId, callable $repairAfterMove, callable $repairAfterConfirm, array $required,
-		bool $deferredConfirm = false ): void {
+		bool $deferredConfirm = false, ?callable $lateMutation = null ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -3022,6 +3033,13 @@ PHP;
 		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
 		// The observer is absent and no worker has repaired this committed
 		// move yet. Both actual editor visits must withhold article content.
+		$hint = $this->moveHintStamp();
+		$anonCookies = [];
+		$anonymous = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $to, 'useskin' => 'vector-2022',
+		] ), $anonCookies );
+		$this->content( $anonymous, [], [ 'wk-graph-post-move-wait' ] );
+		same( $hint, $this->moveHintStamp(), 'Anonymous request cannot re-notify the observer' );
 		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => $skin,
@@ -3031,6 +3049,13 @@ PHP;
 			same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
 			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
 				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$next = $this->moveHintStamp();
+			if ( $skin === 'vector-2022' ) {
+				check( $next !== $hint, 'First matching pending GET re-notifies the private observer' );
+			} else {
+				same( $hint, $next, 'Repeated GET with the same pending token does not churn the hint' );
+			}
+			$hint = $next;
 		}
 		$repairAfterMove();
 		$first = $this->editorialRequest( '/index.php?' . http_build_query( [
@@ -3046,6 +3071,7 @@ PHP;
 			same( 303, $saved['status'], 'Successful parent confirmation is not replayed' );
 			parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
 			same( $to, str_replace( '_', ' ', $query['title'] ?? '' ), 'Redirect preserves moved argument' );
+			$hint = $this->moveHintStamp();
 			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
 				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
@@ -3055,8 +3081,31 @@ PHP;
 				same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
 				$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
 					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				$next = $this->moveHintStamp();
+				if ( $skin === 'vector-2022' ) {
+					check( $next !== $hint, 'Parent rewrite has its own new notification budget' );
+				} else {
+					same( $hint, $next, 'Repeated parent rewrite GET does not churn the hint' );
+				}
+				$hint = $next;
 			}
 			$repairAfterConfirm();
+			check( $lateMutation !== null, 'Delayed fixture requires a genuine second SQL mutation' );
+			$lateMutation();
+			same( $hint, $this->moveHintStamp(), 'Late SQL touch did not publish an editorial hint' );
+			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $to, 'useskin' => 'minerva',
+			] ), $cookies );
+			same( 503, $pending['status'], 'A later dirty token after real repair still withholds the article' );
+			$this->content( $pending, [ 'wk-graph-post-move-wait' ], [ 'wk-graph-navigation-unavailable' ] );
+			$next = $this->moveHintStamp();
+			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
+			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $to, 'useskin' => 'vector-2022',
+			] ), $cookies );
+			same( 503, $pending['status'], 'Late mutation is not bypassed by a repeated GET' );
+			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
+			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
 				$ready = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
@@ -3064,6 +3113,8 @@ PHP;
 				same( 200, $ready['status'], 'First real article after delayed parent confirmation' );
 				$this->content( $ready, $required, [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
 			}
+			same( $next, $this->moveHintStamp(), 'Ready article does not publish an extra hint' );
+			echo "WD_POST_MOVE_RENOTIFY_HTTP=PASS\n";
 			return;
 		}
 

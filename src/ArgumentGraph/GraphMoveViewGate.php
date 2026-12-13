@@ -4,11 +4,13 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 use OutputPage;
+use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\ILoadBalancer;
@@ -26,6 +28,7 @@ final class GraphMoveViewGate {
 	private const RETRY_SECONDS = 120;
 	private const INTERVAL_SECONDS = 2;
 	private const MAX_TARGETS = 8;
+	private const MAX_WAKE_HINTS = 3;
 
 	public static function enabled(): bool {
 		return GraphReadReview::enabled() && !NativeSemanticApi::available();
@@ -54,6 +57,7 @@ final class GraphMoveViewGate {
 			'wiki' => WikiMap::getCurrentWikiId(), 'user' => $user,
 			'title' => $title->getDBkey(), 'id' => $id, 'revision' => $revision,
 			'nonce' => bin2hex( random_bytes( 16 ) ), 'retry_until' => time() + self::RETRY_SECONDS,
+			'wake_tokens' => [],
 		];
 		$session->set( self::SESSION, array_slice( $targets, -self::MAX_TARGETS, null, true ) );
 	}
@@ -122,12 +126,14 @@ final class GraphMoveViewGate {
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
 			if ( $contract !== null && $db->getType() === 'mysql' &&
 				$db->getReferenceRole() === ILoadBalancer::DB_PRIMARY && !$db->trxLevel() &&
-				!$db->getFlag( IDatabase::DBO_TRX ) &&
-				GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-				// Force a fresh actual render for this one continuation. Ordinary
-				// page views keep their normal ParserCache policy.
-				$useParserCache = false;
-				return;
+				!$db->getFlag( IDatabase::DBO_TRX ) ) {
+				if ( GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+					// Force a fresh actual render for this one continuation. Ordinary
+					// page views keep their normal ParserCache policy.
+					$useParserCache = false;
+					return;
+				}
+				self::renotifyPending( $out, $record, $db );
 			}
 		} catch ( \Throwable $error ) {
 			// A temporary failure is not completion of this editorial continuation.
@@ -135,6 +141,48 @@ final class GraphMoveViewGate {
 		self::showWait( $out, $record );
 		$outputDone = true;
 		$useParserCache = false;
+	}
+
+	/**
+	 * A late SQL touch can arrive after the initial post-commit hint was
+	 * consumed. For this exact authorized editorial continuation only,
+	 * re-notify the existing private observer about actual ordinary pending
+	 * work. Neither repair nor journal mutation is permitted from this GET.
+	 */
+	private static function renotifyPending( OutputPage $out, array $record, DBConnRef $db ): void {
+		$seen = $record['wake_tokens'] ?? [];
+		if ( time() >= $record['retry_until'] || !is_array( $seen ) || count( $seen ) >= self::MAX_WAKE_HINTS ) {
+			return;
+		}
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		// Global quarantine sorts first. An expired seal without a real
+		// pending row is not a request for targeted maintenance either.
+		if ( !$pending || $pending[0]['namespace'] < 0 ) {
+			return;
+		}
+		$token = $pending[0]['token'];
+		if ( in_array( $token, $seen, true ) ) {
+			return;
+		}
+		$directory = MediaWikiServices::getInstance()->getMainConfig()->get( 'WikidebatesCachePreparationDirectory' );
+		if ( !is_string( $directory ) || $directory === '' ) {
+			return;
+		}
+		$session = $out->getRequest()->getSession();
+		$targets = $session->get( self::SESSION );
+		$key = self::key( $out->getTitle() );
+		if ( !is_array( $targets ) || ( $targets[$key] ?? null ) !== $record ) {
+			return;
+		}
+		// Consume the bounded attempt even if notification fails. A new
+		// continuation or independent dirty token can still request service.
+		$record['wake_tokens'] = [ ...$seen, $token ];
+		$targets[$key] = $record;
+		$session->set( self::SESSION, $targets );
+		$out->setProperty( self::TARGET, $record );
+		$queue = new CachePreparationQueue( $directory, WikiMap::getCurrentWikiId() );
+		$queue->signalGraphMutation();
+		wfDebugLog( 'WikidebatesGraphMove', 'Post-move pending graph re-notified' );
 	}
 
 	/** Capture the actual root-navigation stamp from the first render. */

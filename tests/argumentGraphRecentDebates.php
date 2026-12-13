@@ -1040,8 +1040,24 @@ try {
 				same( 'pending', GraphMoveReadiness::observeOnPrimary( $probeDb, $child, $movedId,
 					$revision->getId(), $language, $contract ), 'Delayed confirmation remains dirty before real repair' );
 				$repairForRename();
-			}, [ $alpha ], true );
+			}, [ $alpha ], true, static function () use ( $db, $parentId, $commit ): void {
+				// Real page_touched trigger, without an editorial hook or new
+				// revision, reproduces a late indirect invalidation after seal.
+				$commit();
+				$row = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->fetchField();
+				check( is_string( $row ), 'Late touch has an exact existing source' );
+				$next = wfTimestamp( TS_MW, (int)wfTimestamp( TS_UNIX, $row ) + 1 );
+				$db->newUpdateQueryBuilder()->update( 'page' )->set( [ 'page_touched' => $next ] )
+					->where( [ 'page_id' => $parentId ] )->caller( __METHOD__ )->execute();
+				$commit();
+				check( Journal::pending( $db, 1 ) !== [], 'Real SQL capture records the unannounced late touch' );
+				$commit();
+			} );
 		$commit();
+		// The subsequent reuse fixture must use the current canonical title,
+		// never the redirect left by the additional real rename above.
+		$confirmedName = $slowName;
 	}
 
 	// Real move without redirect, followed by the same delayed cache refresh.
