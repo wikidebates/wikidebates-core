@@ -538,7 +538,7 @@ try {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Disposable standard mobile CI only');
 			$publish();
-			$httpLab->probeStandardMobileProfile($b, $orphan, $neutralName);
+			$httpLab->probeStandardMobileProfile($b, $orphan, $alpha);
 			return;
 		}
 		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
