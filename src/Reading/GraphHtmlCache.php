@@ -271,9 +271,9 @@ final class GraphHtmlCache {
 	}
 
 	/**
-	 * Strict public fragment source. Use the original admitted page-view
-	 * witness, never an API parse witness invented from HTML. Interactive
-	 * callers must explicitly opt in; they cannot supply a personalized variant.
+	 * Public fragment source, strict or independently reviewed durable.
+	 * Preserve the original page-view witness, never invent a fresh stamp.
+	 * Interactive callers must explicitly opt in; no personalized variant.
 	 */
 	public static function readingSource(\MediaWiki\Context\IContextSource $context,
 		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false): ?array {
