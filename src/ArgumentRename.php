@@ -67,7 +67,14 @@ final class ArgumentRename {
 		}
 		try {
 			self::rememberMovedArgument( $context, $newTitle );
-			$proposal = self::prepare( $context, $oldTitle->getText(), $newTitle->getText() );
+			$proposal = self::prepare( $context, $oldTitle->getText(), $newTitle->getText(),
+				ArgumentGraph\GraphMoveViewGate::enabled() );
+			// A real parent can have a customized or absent display label,
+			// or be read-only for this editor. Its navigation still depends
+			// on the move, even when no editorial confirmation is offered.
+			if ( $proposal && !empty( $proposal['viewParents'] ) ) {
+				self::rememberMovedArgument( $context, $newTitle, $proposal['child'], $proposal['viewParents'] );
+			}
 			if ( $proposal === null || !$proposal['parents'] ) {
 				return;
 			}
@@ -93,15 +100,28 @@ final class ArgumentRename {
 	}
 
 	/** A continuation can never turn an already committed move into a failed write. */
-	private static function rememberMovedArgument( IContextSource $context, Title $title, int $id = 0 ): void {
+	private static function rememberMovedArgument( IContextSource $context, Title $title, int $id = 0,
+		array $parents = [] ): void {
 		try {
 			$config = self::config();
 			if ( $config === null || !ArgumentGraph\GraphMoveViewGate::enabled() ||
 				!( $child = self::movedArgument( $context, $title->getText(), $config, $id ) ) ) {
 				return;
 			}
-			ArgumentGraph\GraphMoveViewGate::remember( $context, $child['title'],
-				$child['revision']->getPageId(), $child['revision']->getId() );
+			$targets = [ [
+				'title' => $child['title'], 'id' => $child['revision']->getPageId(),
+				'revision' => $child['revision']->getId(), 'parent' => false,
+			] ];
+			foreach ( $parents as $parent ) {
+				$parentTitle = ArgumentCandidates::title( $parent['title'] );
+				if ( $parentTitle ) {
+					$targets[] = [
+						'title' => $parentTitle, 'id' => $parent['id'],
+						'revision' => $parent['revision'], 'parent' => true,
+					];
+				}
+			}
+			ArgumentGraph\GraphMoveViewGate::rememberMany( $context, $targets );
 		} catch ( \Throwable $error ) {
 			wfDebugLog( 'WikidebatesGraphMove', 'Could not record the post-move view continuation' );
 		}
@@ -188,7 +208,7 @@ final class ArgumentRename {
 
 	private static function parent(
 		IContextSource $context, int $id, string $old, string $new, array $config, callable $resolve,
-		?int $expectedRevision = null
+		?int $expectedRevision = null, ?callable $onRelated = null
 	): ?array {
 		$services = MediaWikiServices::getInstance();
 		$page = $services->getWikiPageFactory()->newFromID( $id, IDBAccessObject::READ_LATEST );
@@ -196,8 +216,11 @@ final class ArgumentRename {
 			return null;
 		}
 		$title = $page->getTitle();
-		if ( $title->getNamespace() !== NS_MAIN || !$context->getAuthority()->authorizeRead( 'read', $title ) ||
-			!$context->getAuthority()->authorizeWrite( 'edit', $title ) ) {
+		if ( $title->getNamespace() !== NS_MAIN || !$context->getAuthority()->authorizeRead( 'read', $title ) ) {
+			return null;
+		}
+		$canEdit = $context->getAuthority()->authorizeWrite( 'edit', $title );
+		if ( !$canEdit && $onRelated === null ) {
 			return null;
 		}
 		$revision = $services->getRevisionLookup()->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
@@ -212,13 +235,35 @@ final class ArgumentRename {
 		}
 		$text = $content->getText();
 		// A literal exact-match label necessarily contains the old title bytes.
-		if ( !str_contains( $text, $old ) ) {
+		$hasOld = str_contains( $text, $old );
+		if ( !$hasOld && $onRelated === null ) {
 			return null;
 		}
-		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $resolve, true );
-		// Only a real editorial change is offered here. Any remaining targets
-		// are canonicalized separately by maintenance, not by a page view.
-		return $plan['labelsChanged'] ? $plan + [ 'title' => $title, 'revision' => $revision->getId() ] : null;
+		$related = false;
+		$matches = $onRelated === null ? $resolve :
+			static function ( string $name ) use ( $resolve, &$related ): bool {
+				$match = $resolve( $name );
+				$related = $related || $match;
+				return $match;
+			};
+		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		if ( $related && $onRelated !== null && $revision->getVisibility() === 0 ) {
+			$root = TemplateSyntax::parse( $text );
+			// Only root arguments emit the parent-navigation banner and
+			// produce the required navigation stamp. A debate must not be
+			// held waiting for a stamp that its renderer never produces.
+			if ( $root && $root['start'] === 0 && $root['name'] === $config['argumentTemplate'] &&
+				$services->getPermissionManager()->userCan( 'read', $services->getUserFactory()->newAnonymous(), $title ) ) {
+				$onRelated( [
+					'title' => $title->getPrefixedText(), 'id' => $id,
+					'revision' => $revision->getId(),
+				] );
+			}
+		}
+		// Do not expand the set of writable proposals. Read-only related
+		// arguments are targets for navigation, never for a save.
+		return $canEdit && $hasOld && $plan['labelsChanged'] ?
+			$plan + [ 'title' => $title, 'revision' => $revision->getId() ] : null;
 	}
 
 	private static function snapshot( array $plan ): array {
@@ -231,7 +276,8 @@ final class ArgumentRename {
 	}
 
 	/** Read-only snapshot. Page identities and revisions, not client-supplied text, are authoritative. */
-	public static function prepare( IContextSource $context, string $old, string $new ): ?array {
+	public static function prepare( IContextSource $context, string $old, string $new,
+		bool $includeViewParents = false ): ?array {
 		$config = self::config();
 		if ( $config === null || $old === $new ||
 			!ArgumentTitleUpdate::safeLabel( $old ) || !ArgumentTitleUpdate::safeLabel( $new ) ) {
@@ -246,18 +292,22 @@ final class ArgumentRename {
 		$candidates = self::candidateIds( $oldTitle, $child['title'] );
 		$resolve = self::resolver( $context, $config, $id, $new, $candidates['targets'] );
 		$parents = [];
+		$viewParents = [];
+		$onRelated = $includeViewParents ? static function ( array $parent ) use ( &$viewParents ): void {
+			$viewParents[$parent['id']] = $parent;
+		} : null;
 		foreach ( $candidates['ids'] as $parentId ) {
 			if ( $parentId === $id ) {
 				continue;
 			}
-			$plan = self::parent( $context, $parentId, $old, $new, $config, $resolve );
+			$plan = self::parent( $context, $parentId, $old, $new, $config, $resolve, null, $onRelated );
 			if ( $plan && $plan['changed'] ) {
 				$parents[$parentId] = self::snapshot( $plan );
 			}
 		}
 		uasort( $parents, static fn ( array $a, array $b ): int => strcmp( $a['title'], $b['title'] ) );
 		return [ 'old' => $old, 'new' => $new, 'child' => $id, 'parents' => $parents,
-			'targets' => $candidates['targets'] ];
+			'targets' => $candidates['targets'] ] + ( $includeViewParents ? [ 'viewParents' => $viewParents ] : [] );
 	}
 
 	private static function form( IContextSource $context, array $proposal ): string {
@@ -399,7 +449,20 @@ final class ArgumentRename {
 			if ( $sources ) {
 				$title = ArgumentCandidates::title( $proposal['new'] );
 				if ( $title ) {
-					self::rememberMovedArgument( $context, $title, $proposal['child'] );
+					$parents = $proposal['viewParents'] ?? [];
+					foreach ( $sources as $source ) {
+						if ( isset( $parents[$source['id']] ) ) {
+							// Record only the revision that actually committed,
+							// not a proposal revision or a skipped edit.
+							$parents[$source['id']] = [
+								'title' => $source['title']->getPrefixedText(), 'id' => $source['id'],
+								'revision' => $source['revision'],
+							];
+						}
+					}
+					// Even a parent viewed after the move needs a new
+					// continuation when confirmation makes the graph dirty.
+					self::rememberMovedArgument( $context, $title, $proposal['child'], $parents );
 				}
 				ArgumentRelationRefresh::afterRename(
 					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
