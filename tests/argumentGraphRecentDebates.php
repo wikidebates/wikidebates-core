@@ -23,7 +23,7 @@ if ( $httpEnabled && !$reuse ) {
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
 	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' &&
-	getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' ) {
+	getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' && getenv('WD_TEST_SHARED_READING') !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -538,6 +538,25 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_SHARED_READING') === '1') {
+			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
+				'Isolated shared Reading HTTP fixture only');
+			$publish();
+			$httpLab->warmGroup( [ [ $b, [ $alpha, $beta ], [] ] ] );
+			$readerName = 'WD graph reading reader';
+			$reader = $services->getUserFactory()->newFromName( $readerName );
+			check( $reader !== null && !$reader->isRegistered(), 'New disposable Reading account' );
+			$reader->addToDatabase();
+			$readerPassword = 'Reading-' . bin2hex( random_bytes( 20 ) ) . '!';
+			$readingAuth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+			$readingAuth->username = $readerName;
+			$readingAuth->password = $readingAuth->retype = $readerPassword;
+			$readingAuth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+			$services->getAuthManager()->changeAuthenticationData( $readingAuth );
+			$commit();
+			$httpLab->assertSharedRegisteredReading( $b, $readerName, $readerPassword );
+			return;
+		}
 		if (getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1') {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Disposable standard mobile CI only');
