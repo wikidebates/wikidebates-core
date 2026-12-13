@@ -56,7 +56,7 @@ async function main() {
 		await page.waitForFunction( () => window.mw && mw.loader && mw.config &&
 			typeof mw.loader.using === 'function' && mw.config.get( 'wgUserName' ) );
 		await page.evaluate( () => new Promise( ( resolve, reject ) => {
-			mw.loader.using( 'ext.wikidebates.common.pageParse' ).then( resolve, reject );
+			mw.loader.using( 'ext.wikidebates.common.pageParse' ).then( () => resolve(), reject );
 		} ) );
 		assert.deepEqual( await page.evaluate( () => ( {
 			user: mw.config.get( 'wgUserName' ),
