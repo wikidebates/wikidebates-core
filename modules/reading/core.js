@@ -787,7 +787,7 @@
 		var meta = data && data.reading;
 		if ( meta && meta.source === 'deferred-no-html' ) return 'cache-miss';
 		if ( !meta ) return 'cache-api-unavailable';
-		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
+		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser-cache', 'parser' ].indexOf( meta.source ) === -1 ||
 			typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
 			typeof meta.title !== 'string' || !meta.title.trim() ||
 			!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
