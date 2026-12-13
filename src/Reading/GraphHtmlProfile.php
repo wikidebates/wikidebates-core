@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 use MediaWiki\Config\Config;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Extension\MinervaFileCache\MobileProfile;
 use MediaWiki\Extension\MinervaFileCache\Prewarm;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Registration\ExtensionRegistry;
@@ -23,6 +24,15 @@ final class GraphHtmlProfile {
 	private const DURABLE_DOMAIN = 'wikidebates-reviewed-html-profile-v2';
 	private const MAX_PAIRS = 256;
 	private const MAX_PILOT_PAGES = 256;
+
+	/** The Farm extension owns the standard mobile key and context. */
+	public static function standardMobileEnabled($config): bool {
+		return class_exists(MobileProfile::class) && MobileProfile::enabled($config);
+	}
+
+	public static function mobileDevices($config, array $devices): array {
+		return self::standardMobileEnabled($config) ? ['android'] : $devices;
+	}
 
 	/**
 	 * Bounded renderer settings and registered component inventory.
@@ -211,6 +221,9 @@ final class GraphHtmlProfile {
 		string $contract, string $exact, array $identity): ?string {
 		try {
 			$config = $context->getConfig();
+			if ($skin === 'minerva' && self::standardMobileEnabled($config)) {
+				return MobileProfile::forRequest($context, $exact);
+			}
 			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			if ($candidate === null || $context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
 				return null;
@@ -288,6 +301,15 @@ final class GraphHtmlProfile {
 	public static function forPrewarm(Config $config, Title $title, string $skin,
 		string $contract, string $exact, array $identity): ?string {
 		try {
+			if ($skin === 'minerva' && self::standardMobileEnabled($config)) {
+				$language = $title->getPageLanguage();
+				if ($language->getCode() !== $config->get('LanguageCode') ||
+					MediaWikiServices::getInstance()->getLanguageConverterFactory()
+						->getLanguageConverter($language)->hasVariants()) {
+					return null;
+				}
+				return MobileProfile::forPrewarm($config, $exact);
+			}
 			$candidate = self::candidate($config, $title, $skin, $contract, $exact, $identity);
 			return $candidate['variant'] ?? null;
 		} catch (\Throwable $error) {

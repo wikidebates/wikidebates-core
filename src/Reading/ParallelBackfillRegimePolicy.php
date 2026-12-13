@@ -38,6 +38,7 @@ final class ParallelBackfillRegimePolicy {
 		$a = self::observe($first, $context, $now);
 		$b = self::observe($last, $context, $now);
 		if ($a === null || $b === null ||
+			($first['mobile_profile'] ?? 'exact') !== ($last['mobile_profile'] ?? 'exact') ||
 			$last['started_at'] < $first['finished_at'] + 60 ||
 			$now - $last['finished_at'] > 300 || $first['seed'] === $last['seed']) {
 			return $fallback('invalid-stale-or-repeated-observation');
@@ -117,12 +118,15 @@ final class ParallelBackfillRegimePolicy {
 				return null;
 			}
 		}
+		$mobileProfile = $row['mobile_profile'] ?? 'exact';
+		if (!in_array($mobileProfile, ['exact', 'standard'], true)) { return null; }
 		$population = 0;
 		$admitted = 0.0;
 		$gaps = 0.0;
 		$uncertain = 0.0;
 		foreach (['arguments', 'other'] as $group) {
-			$variants = ['vector', 'minerva_android', 'minerva_iphone'];
+			$variants = $mobileProfile === 'standard' ? ['vector', 'minerva'] :
+				['vector', 'minerva_android', 'minerva_iphone'];
 			if ($group === 'arguments') { $variants[] = 'reading'; }
 			$data = $row['groups'][$group] ?? null;
 			$sample = is_array($data) ? self::stratum($data, $variants) : null;

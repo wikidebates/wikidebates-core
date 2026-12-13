@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 use MediaWiki\Context\RequestContext;
 use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Extension\MinervaFileCache\Hooks as FileHooks;
+use MediaWiki\Extension\MinervaFileCache\MobileProfile;
 use MediaWiki\Extension\MinervaFileCache\Prewarm;
 use MediaWiki\Extension\MinervaFileCache\Store as HtmlStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
@@ -33,8 +34,8 @@ final class ReviewedCacheCoverage {
 				'f0d034b5669467e98216e49c16d5887cc0e2857a'],
 			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-			GraphHtmlCache::class => '582a48d1ec5cafe7208a52c999ff8d4e87d3dd5c',
-			GraphHtmlProfile::class => 'a40a3115ef95013644d29ed1a116baa7fc529e7c',
+			GraphHtmlCache::class => '6c898f8ddb934fb572cd158c6054a9e960dbb6f9',
+			GraphHtmlProfile::class => '6ef15b379d0a1706519399c1dddda6f9427a5f8e',
 			GraphFileRetention::class => 'a719a4bbef3c41590756d91a0c2747aa0809ba38',
 			FragmentService::class => 'd819244478f06fd73c5f343984cc59d2d55d23f4',
 			FragmentStore::class => '363cfd5ff1b087238472d486a5b6323c6c307592',
@@ -50,6 +51,9 @@ final class ReviewedCacheCoverage {
 			ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 			GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		];
+		if (GraphHtmlProfile::standardMobileEnabled(MediaWikiServices::getInstance()->getMainConfig())) {
+			$blobs[MobileProfile::class] = '3d2fdcb37092d8c34feceb1d12e9019e3587c78e';
+		}
 		$observed = [];
 		foreach ($blobs as $class => $hash) {
 			if (!class_exists($class)) {
@@ -136,16 +140,23 @@ final class ReviewedCacheCoverage {
 		$url = $title->getFullURL();
 		$html = FileHooks::store($config);
 		$result = [];
-		foreach ([
-			'vector' => [$skin, VectorCacheEligibility::REVIEWED_DESKTOP_UA],
-			'minerva_android' => ['minerva', Prewarm::userAgent('android')],
-			'minerva_iphone' => ['minerva', Prewarm::userAgent('iphone')],
-		] as $name => [$actualSkin, $ua]) {
+		$standard = GraphHtmlProfile::standardMobileEnabled($config);
+		$targets = ['vector' => [$skin, VectorCacheEligibility::REVIEWED_DESKTOP_UA]] +
+			($standard ? ['minerva' => ['minerva', Prewarm::userAgent('android')]] : [
+				'minerva_android' => ['minerva', Prewarm::userAgent('android')],
+				'minerva_iphone' => ['minerva', Prewarm::userAgent('iphone')],
+			]);
+		foreach ($targets as $name => [$actualSkin, $ua]) {
 			$variant = GraphHtmlCache::prewarmVariant($url, $server, $lang, $actualSkin, $ua);
 			if ($variant === null) { $result[$name] = 'unavailable'; continue; }
 			$identity = self::invoke(GraphHtmlCache::class, 'identity', null, $config, $contract,
 				$actualSkin, $id, $rev, $touched);
-			$variant = GraphHtmlProfile::forPrewarm($config, $title, $actualSkin, $contract, $variant, $identity) ?? $variant;
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $actualSkin, $contract, $variant, $identity);
+			if ($standard && $actualSkin === 'minerva' && $profile === null) {
+				$result[$name] = 'unavailable';
+				continue;
+			}
+			$variant = $profile ?? $variant;
 			[$state, $entry] = self::snapshot($html, $key, $variant, $identity);
 			$result[$name] = $state === 'candidate' ?
 				(self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
@@ -174,8 +185,8 @@ final class ReviewedCacheCoverage {
 	}
 
 	/** Classify actual paired page admission, never infer it from marginals. */
-	public static function jointState(array $result, bool $argument): string {
-		$required = ['vector', 'minerva_android', 'minerva_iphone'];
+	public static function jointState(array $result, bool $argument, bool $standard = false): string {
+		$required = $standard ? ['vector', 'minerva'] : ['vector', 'minerva_android', 'minerva_iphone'];
 		if ($argument) { $required[] = 'reading'; }
 		if (count($result) !== count($required)) { return 'uncertain'; }
 		$admitted = 0;
@@ -207,6 +218,7 @@ final class ReviewedCacheCoverage {
 			!method_exists(HtmlStore::class, 'validatedSealedCandidate')) {
 			throw new \RuntimeException('Cross-release coverage requires the reviewed companion HTML Store');
 		}
+		$standard = GraphHtmlProfile::standardMobileEnabled($config);
 		$size = 200;
 		$started = microtime(true);
 		$services = MediaWikiServices::getInstance();
@@ -265,13 +277,14 @@ final class ReviewedCacheCoverage {
 				continue;
 			}
 			$report[$group]['checked']++;
-			$report[$group]['joint'][self::jointState($result, $group === 'arguments')]++;
+			$report[$group]['joint'][self::jointState($result, $group === 'arguments', $standard)]++;
 			foreach ($result as $variant => $state) {
 				$report[$group]['variants'][$variant][$state] =
 					($report[$group]['variants'][$variant][$state] ?? 0) + 1;
 			}
 		}
 		return ['seed' => $seed, 'complete' => $complete, 'groups' => $report,
-			'duration_seconds' => round(microtime(true) - $started, 3)];
+			'duration_seconds' => round(microtime(true) - $started, 3)] +
+			($standard ? ['mobile_profile' => 'standard'] : []);
 	}
 }

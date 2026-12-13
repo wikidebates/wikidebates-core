@@ -219,6 +219,9 @@ final class GraphHtmlCache {
 			}
 			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
 			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant, $identity);
+			if ($skin === 'minerva' && GraphHtmlProfile::standardMobileEnabled($config) && $profile === null) {
+				return null;
+			}
 			// An old exact file must not acknowledge preparation of a new
 			// profile. Reading may still use an admitted exact source.
 			$variants = $profile === null ? [$variant] : ($allowExactSource ? [$profile, $variant] : [$profile]);
@@ -261,7 +264,7 @@ final class GraphHtmlCache {
 				[(string)$config->get('DefaultSkin'), VectorCacheEligibility::REVIEWED_DESKTOP_UA]
 			];
 			if (class_exists(\MediaWiki\Extension\MinervaFileCache\Prewarm::class)) {
-				foreach (['android', 'iphone'] as $device) {
+				foreach (GraphHtmlProfile::mobileDevices($config, ['android', 'iphone']) as $device) {
 					$variants[] = ['minerva', \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device)];
 				}
 			}
@@ -423,6 +426,9 @@ final class GraphHtmlCache {
 			// Gzip is negotiated after replay of the plaintext bytes.
 			$exact = self::requestVariant($context, $skin);
 			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity);
+			if ($skin === 'minerva' && GraphHtmlProfile::standardMobileEnabled($config) && $profile === null) {
+				return self::bypass($context, 'mobile-profile');
+			}
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
