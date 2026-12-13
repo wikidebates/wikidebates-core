@@ -48,16 +48,33 @@ class FragmentService {
 			$stamp === null && !array_key_exists('retention', $entry);
 	}
 
-	/** A fragment derived from a page view never claims API parse provenance. */
+	/** A fragment derived from page-view HTML or ParserOutput never claims API parse provenance. */
 	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity,
 		?array $entry = null, ?string $variant = null): bool {
 		$sourceDeadline = is_array($proof) ? ($proof['expires'] ?? null) : null;
 		$separate = $entry !== null && ($entry['retention']['version'] ?? null) === 3 &&
 			array_key_exists('publication_source_expires', $entry) &&
 			$entry['publication_source_expires'] === $sourceDeadline;
-		return MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) === true &&
-			is_array($proof) && count($proof) === (array_key_exists('profile', $proof) ? 5 : 4) &&
-			(!array_key_exists('profile', $proof) || GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile'])) &&
+		if (!is_array($proof)) { return false; }
+		$parserSource = array_key_exists('parser_output', $proof);
+		if ($parserSource) {
+			$parser = $proof['parser_output'];
+			if (count($proof) !== 5 || array_key_exists('profile', $proof) ||
+				!is_array($parser) || count($parser) !== 2 || ($parser['version'] ?? null) !== 1 ||
+				!FileTransclusionWitness::valid($parser['sources'] ?? null)) {
+				return false;
+			}
+			// An admitted V3 already verifies the same original sources.
+			// Strict-only files still retain their own source list and verify it.
+			if (($entry['retention']['version'] ?? null) === 3) {
+				if ($entry['retention']['transclusions'] !== $parser['sources']) { return false; }
+			} elseif (!FileTransclusionWitness::stillPublic($parser['sources'])) { return false; }
+		} elseif (MediaWikiServices::getInstance()->getMainConfig()->get(GraphHtmlCache::CONFIG) !== true ||
+			count($proof) !== (array_key_exists('profile', $proof) ? 5 : 4) ||
+			(array_key_exists('profile', $proof) && !GraphHtmlProfile::admitsReadingSource($title, $identity, $proof['profile']))) {
+			return false;
+		}
+		return
 			is_int($sourceDeadline) && ($separate || $sourceDeadline > time()) &&
 			is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
 			is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
@@ -302,6 +319,11 @@ class FragmentService {
 					$result = GraphHtmlCache::readingSource($context, $title, (int)$identity['pageid'],
 						(int)$identity['revision'], (string)$identity['touched'], $interactiveFiles);
 				}
+				// Fourth level, strictly a cache-only lookup. A miss does not
+				// trigger a parse or change native ParserCache admission rules.
+				if (!$result && $eligible && $interactiveFiles && $fill) {
+					$result = ParserCacheReadingSource::read($title, $page, $identity);
+				}
 			}
 			// The cron must not parse an extra page solely to build a fragment.
 			// Real API reads keep the direct parser fallback (default true).
@@ -314,6 +336,7 @@ class FragmentService {
 				$eligible = false;
 			}
 			$interactiveDerived = $interactiveFiles && isset($result['_graph_html']);
+			$parserDerived = $interactiveDerived && isset($result['_graph_html']['parser_output']);
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed, FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
 					$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity)) !== null);
@@ -350,10 +373,10 @@ class FragmentService {
 							$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 							['_static_tooltips' => 1], $result['_expires'],
 							$reviewed ? static function (array $entry) use ($title, $variant, $transclusions,
-								$classPublication, $interactiveDerived): ?array {
+								$classPublication, $interactiveDerived, $parserDerived): ?array {
 								$seal = GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(),
 									$variant, $transclusions, $classPublication);
-								if ($interactiveDerived && $transclusions !== null && $seal === null) {
+								if ($interactiveDerived && !$parserDerived && $transclusions !== null && $seal === null) {
 									throw new \RuntimeException('Cannot preserve original public source witness');
 								}
 								return $seal;
