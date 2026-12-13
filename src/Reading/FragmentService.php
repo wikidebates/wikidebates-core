@@ -50,12 +50,23 @@ class FragmentService {
 
 	/** A fragment derived from page-view HTML or ParserOutput never claims API parse provenance. */
 	private static function htmlProofAdmits(mixed $proof, string $body, Title $title, array $identity,
-		?array $entry = null, ?string $variant = null): bool {
+		?array $entry = null, ?string $variant = null, ?RetainedHtmlReadingSource $retained = null): bool {
 		$sourceDeadline = is_array($proof) ? ($proof['expires'] ?? null) : null;
 		$separate = $entry !== null && ($entry['retention']['version'] ?? null) === 3 &&
 			array_key_exists('publication_source_expires', $entry) &&
 			$entry['publication_source_expires'] === $sourceDeadline;
 		if (!is_array($proof)) { return false; }
+		if (array_key_exists('retained_html', $proof)) {
+			return count($proof) === 5 && !array_key_exists('profile', $proof) &&
+				!array_key_exists('parser_output', $proof) &&
+				is_int($sourceDeadline) && $sourceDeadline > time() &&
+				is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
+				is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
+				($entry === null ? ($retained !== null && $retained->matches($proof, $identity)) :
+					($variant !== null && RetainedHtmlReadingSource::admitsProof($proof, $entry, $identity) &&
+						GraphFileRetention::fileAdmitted($entry, $proof['stamp'] ?? null, $title, $identity,
+							'page-view', 'reading', $variant)));
+		}
 		$parserSource = array_key_exists('parser_output', $proof);
 		if ($parserSource) {
 			$parser = $proof['parser_output'];
@@ -354,16 +365,17 @@ class FragmentService {
 			// may supply the historical witness. Never expose it via the API.
 			$transclusions = $result['_file_transclusions'] ?? null;
 			$classPublication = $result['_file_class_publication'] ?? null;
-			unset($result['_file_transclusions'], $result['_file_class_publication']);
+			$retained = $result['_retained_html'] ?? null;
+			unset($result['_file_transclusions'], $result['_file_class_publication'], $result['_retained_html']);
 			if (isset($result['html']) && is_string($result['html'])) {
 				$result['html'] = StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($result['html']),
-					$interactiveDerived ? $config->get('LanguageCode') : null);
+					($interactiveDerived || $retained !== null) ? $config->get('LanguageCode') : null);
 			}
 			if (isset($result['_graph_html'])) {
 				$result['_graph_html']['fragment_sha256'] = hash('sha256', $result['html']);
 				if (!$reviewed || ($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
 					($result['revid'] ?? null) !== (int)$identity['revision'] ||
-					!self::htmlProofAdmits($result['_graph_html'], $result['html'], $title, $identity)) {
+					!self::htmlProofAdmits($result['_graph_html'], $result['html'], $title, $identity, null, null, $retained)) {
 					return $interactiveDerived ? self::uncachedRender($context, $title->getPrefixedText(), $skin) : $defer();
 				}
 			} elseif ($reviewed && (($result['pageid'] ?? null) !== (int)$identity['pageid'] ||
@@ -376,14 +388,20 @@ class FragmentService {
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
 				$fence = $reviewed ? FileSecurityFence::acquireForConfig($config) : true;
 				try {
-					if ($fence !== false && (!$interactiveDerived ||
+					if ($fence !== false && ((!$interactiveDerived && $retained === null) ||
 						(AnonymousCacheSafety::matchesView($title, (int)$identity['revision'], (string)$identity['touched']) &&
 							($transclusions === null || FileTransclusionWitness::stillPublic($transclusions))))) {
-						$published = $store->publish($title->getPrefixedDBkey(), $variant, $identity, $snapshot['generation'],
+						$publicationIdentity = $retained === null ? $identity : $retained->identity($identity);
+						$published = $store->publish($title->getPrefixedDBkey(), $variant, $publicationIdentity, $snapshot['generation'],
 							$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 							['_static_tooltips' => 1], $result['_expires'],
 							$reviewed ? static function (array $entry) use ($title, $variant, $transclusions,
-								$classPublication, $interactiveDerived, $parserDerived): ?array {
+								$classPublication, $interactiveDerived, $parserDerived, $retained, $identity): ?array {
+								if ($retained !== null) {
+									$seal = $retained->seal($entry, $title, $identity, $variant);
+									if ($seal === null) { throw new \RuntimeException('Retained HTML derivation lost its original authority'); }
+									return $seal;
+								}
 								$seal = GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(),
 									$variant, $transclusions, $classPublication);
 								if ($interactiveDerived && !$parserDerived && $transclusions !== null && $seal === null) {
@@ -395,7 +413,7 @@ class FragmentService {
 							// evidence, not the lifetime of the resulting Reading file.
 							// Use the existing independent V3 deadline policy; HTML-derived
 							// fragments still inherit their original file deadline.
-							$reviewed && (!$interactiveDerived || $parserDerived) &&
+							$reviewed && $retained === null && (!$interactiveDerived || $parserDerived) &&
 								FileReplayPolicy::independentDeadlineEnabled());
 					}
 				} catch (\Throwable $e) { self::log($e); }
@@ -403,8 +421,8 @@ class FragmentService {
 			}
 			// A failed interactive publication may indicate an intervening hard
 			// invalidation or a revoked source. Do not send its uncommitted bytes.
-			if ($interactiveDerived && !$published) {
-				return self::uncachedRender($context, $title->getPrefixedText(), $skin);
+			if (($interactiveDerived || $retained !== null) && !$published) {
+				return $allowParserFallback ? self::uncachedRender($context, $title->getPrefixedText(), $skin) : $defer();
 			}
 			if ($preparation !== null) {
 				$preparation = [
