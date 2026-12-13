@@ -152,8 +152,15 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			($event === 'purge' && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
-		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical],
-			JSON_THROW_ON_ERROR) . "\n");
+		$observed = [];
+		if ($projectFixture) {
+			$pending = GraphChangeJournal::pending(GraphStore::database());
+			$observed = ['graph_pending' => count($pending),
+				'global_pending' => in_array(-2, array_column($pending, 'namespace'), true)];
+			$factory->commitPrimaryChanges(__METHOD__);
+		}
+		$this->output(json_encode(['event' => $event, 'before' => $before, 'after' => $after, 'historical' => $historical] +
+			$observed, JSON_THROW_ON_ERROR) . "\n");
 		return true;
 	}
 	/** Only the exact disposable subject, with fixed destination and archive identity. */
