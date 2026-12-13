@@ -22,7 +22,7 @@ if ( $httpEnabled && !$reuse ) {
 // separate disposable databases and no changes to production commands.
 if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	getenv( 'WD_TEST_CHRONOLOGY_COLD' ) !== '1' && getenv( 'WD_TEST_PROFILE_REUSE' ) !== '1' &&
-	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' ) {
+	getenv( 'WD_TEST_REVIEWED_PARALLEL' ) !== '1' && getenv('WD_TEST_DISK_REFUSAL_SIGNALS') !== '1' ) {
 	$process = proc_open( [ PHP_BINARY, __FILE__, $language ], [ STDIN, STDOUT, STDERR ],
 		$pipes, null, array_merge( getenv(), [ 'WD_TEST_TARGETED_REPLAY' => '1' ] ) );
 	checkTargetedReplayProcess( $process );
@@ -533,6 +533,13 @@ try {
 		$commit();
 		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase, $language,
 			WD_TEST_GRAPH_READ_REVIEW, Title::newFromText( $a )->getDBkey() );
+		if (getenv('WD_TEST_DISK_REFUSAL_SIGNALS') === '1') {
+			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
+				'Disposable disk refusal CI only');
+			$publish();
+			$httpLab->probeDiskRefusalSignals($b, [$alpha, $beta]);
+			return;
+		}
 		if (getenv('WD_TEST_REVIEWED_PARALLEL') === '1') {
 			$publish();
 			$httpLab->probeReviewedParallel($b, $neutralName, $alpha, $beta, $publish,

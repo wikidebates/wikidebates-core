@@ -8,7 +8,12 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 	throw new RuntimeException( 'Not a guarded disposable CLI fixture' );
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
-$coverage = $argv === [ $argv[0], 'coverage' ];
+$explainCoverage = $argv === [ $argv[0], 'coverage-explain' ];
+if ($explainCoverage && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
+	getenv('WD_TEST_DISK_REFUSAL_SIGNALS') !== '1')) {
+	throw new RuntimeException('Invalid disposable disk coverage explanation');
+}
+$coverage = $argv === [ $argv[0], 'coverage' ] || $explainCoverage;
 $inventory = ($argv[1] ?? null) === 'literal-class-inventory';
 if ($inventory && (getenv('CI') !== 'true' || getenv('GITHUB_ACTIONS') !== 'true' ||
 	getenv('WD_TEST_LITERAL_FILE_CLASS') !== '1' || $cfg['language'] !== 'fr' || count($argv) !== 3 ||
@@ -62,6 +67,7 @@ require_once __DIR__ . '/argumentGraphHttpSettings.php';
 if ( $coverage ) {
 	// Fixed test entrypoint, never a caller-controlled path or script.
 	define( 'WD_TEST_HTTP_COVERAGE_ENTRYPOINT', true );
+	define('WD_TEST_HTTP_COVERAGE_EXPLAIN', $explainCoverage);
 	$argv[1] = __DIR__ . '/argumentGraphHttpCoverage.php';
 } elseif ($inventory) {
 	$argv[1] = dirname(__DIR__) . '/maintenance/inspectLiteralArgumentFileClass.php';

@@ -25,7 +25,8 @@ final class WDGraphHttpCoverage extends Maintenance {
 			throw new RuntimeException('Coverage fixture requires a clean graph');
 		}
 		$this->getServiceContainer()->getReadOnlyMode()->setReason('Disposable coverage observation');
-		$sample = ReviewedCacheCoverage::sampleHtml('http-lab-' . $config->get('LanguageCode'));
+		$sample = ReviewedCacheCoverage::sampleHtml('http-lab-' . $config->get('LanguageCode'), 20,
+			defined('WD_TEST_HTTP_COVERAGE_EXPLAIN') && WD_TEST_HTTP_COVERAGE_EXPLAIN);
 		if ($fence !== GraphPreparationWindow::capture()) {
 			throw new RuntimeException('Coverage fixture graph changed during observation');
 		}

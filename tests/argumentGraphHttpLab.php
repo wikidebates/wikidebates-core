@@ -1429,6 +1429,127 @@ final class WDGraphHttpLab {
 		return $result;
 	}
 
+	/** Compare passive admission and optional disk observations on exact disposable files. */
+	public function probeDiskRefusalSignals(string $title, array $parents): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' && getenv('WD_TEST_DISK_REFUSAL_SIGNALS') === '1',
+			'Explicit disposable disk refusal fixture');
+		$this->warm($title, $parents);
+		$html = $this->parentRetentionSnapshot($title, true);
+		$this->clearReading($title);
+		$this->assertReading($title, 'created', 'vector-file');
+		$reading = $this->readingSnapshot($title);
+		$files = array_filter($html['files'] + $reading, static fn($path) =>
+			str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
+		same(4, count($files), 'Three real HTML variants and one Reading payload');
+		$facts = static function (array $paths): array {
+			$out = [];
+			foreach ($paths as $path) {
+				clearstatcache(true, $path);
+				$out[$path] = [hash_file('sha256', $path), fileinode($path), filemtime($path), filesize($path)];
+			}
+			return $out;
+		};
+		$paths = array_keys($html['files'] + $reading);
+		$original = $facts($paths);
+		$renderBefore = $this->renderCount();
+		$sample = function (bool $explain): array {
+			$r = json_decode($this->profileMaintenance([$explain ? 'coverage-explain' : 'coverage']),
+				true, 32, JSON_THROW_ON_ERROR);
+			check($r['complete'] === true, 'Complete passive sample');
+			foreach ($r['groups'] as $g) {
+				same($g['selected'], $g['checked'] + $g['excluded_or_changed'], 'Selected accounted for');
+				same($g['checked'], array_sum($g['joint']), 'Checked accounted for');
+			}
+			return $r;
+		};
+		$plain = static function(array $r): array {
+			unset($r['duration_seconds']);
+			foreach ($r['groups'] as &$g) { unset($g['disk_refusal_signals']); }
+			unset($g);
+			return $r;
+		};
+		$before = $sample(true);
+		same($plain($sample(false)), $plain($before), 'Optional observation leaves baseline decisions identical');
+		check($before['groups']['arguments']['joint']['all-admitted'] > 0, 'Actual admitted subject');
+		same($original, $facts($paths), 'Baseline diagnostics preserve all original facts');
+		$saved = [];
+		$locks = [];
+		try {
+			// Only the freshly created fixture files are changed. This creates
+			// independently observable overlapping disk reasons without a render.
+			foreach (array_keys($files) as $path) {
+				check(str_starts_with($path, $this->state . '/') && !is_link($path) && is_file($path),
+					'Exact disposable payload');
+				$lockPath = dirname($path) . '/page.lock';
+				if (!isset($locks[$lockPath])) {
+					$handle = fopen($lockPath, 'r+');
+					check(is_resource($handle) && flock($handle, LOCK_EX | LOCK_NB), 'Fixture writer lock');
+					$locks[$lockPath] = $handle;
+				}
+				$raw = file_get_contents($path);
+				check(is_string($raw), 'Read original fixture payload');
+				$entry = json_decode(gzdecode($raw), true, 512, JSON_THROW_ON_ERROR);
+				$saved[$path] = [$raw, filemtime($path)];
+				$entry['identity']['epoch'] = 'fixture-refused-epoch';
+				$entry['identity']['revision']++;
+				$entry['generation'] = str_repeat('f', 32);
+				$entry['expires'] = time() - 10;
+				$bytes = gzencode(json_encode($entry, JSON_THROW_ON_ERROR), 3);
+				check(is_string($bytes) && file_put_contents($path, $bytes) === strlen($bytes), 'Refused fixture');
+			}
+			foreach ($locks as $handle) { fclose($handle); }
+			$locks = [];
+			$invalidFacts = $facts($paths);
+			$normal = $sample(false);
+			$explained = $sample(true);
+			same($plain($normal), $plain($explained), 'Same admission decisions for invalid files');
+			$b = $before['groups']['arguments'];
+			$a = $explained['groups']['arguments'];
+			foreach (['vector', 'minerva_android', 'minerva_iphone', 'reading'] as $variant) {
+				same(($b['variants'][$variant]['invalid'] ?? 0) + 1,
+					$a['variants'][$variant]['invalid'] ?? 0, 'New refused disk payload: ' . $variant);
+				same($b['variants'][$variant]['admitted'] - 1, $a['variants'][$variant]['admitted'] ?? 0,
+					'Lost exact admitted payload: ' . $variant);
+				foreach (['identity-subject','identity-render-epoch','write-generation-mismatch',
+					'stored-deadline-elapsed','replay-candidate-disabled'] as $signal) {
+					same(($b['disk_refusal_signals'][$variant][$signal] ?? 0) + 1,
+						$a['disk_refusal_signals'][$variant][$signal] ?? 0, $variant . ' / ' . $signal);
+				}
+			}
+			same($invalidFacts, $facts($paths), 'Neither observer changes refused payloads or locks');
+			// A lock-contended snapshot remains uncertain, not a decoded
+			// invalid file. No diagnostic retry should wait or create a file.
+			$lockPath = dirname(array_key_first($files)) . '/page.lock';
+			$handle = fopen($lockPath, 'r+');
+			check(is_resource($handle) && flock($handle, LOCK_EX | LOCK_NB), 'Fixture busy lock');
+			$locks[$lockPath] = $handle;
+			$busy = $sample(true);
+			check(($busy['groups']['arguments']['variants']['vector']['busy'] ?? 0) >= 1,
+				'Existing HTML page lock refuses non-blocking read');
+			foreach ($locks as $handle) { fclose($handle); }
+			$locks = [];
+		} finally {
+			foreach ($saved as $path => [$raw, $mtime]) {
+				$lockPath = dirname($path) . '/page.lock';
+				if (!isset($locks[$lockPath])) {
+					$handle = fopen($lockPath, 'r+');
+					check(is_resource($handle) && flock($handle, LOCK_EX | LOCK_NB), 'Fixture restoration lock');
+					$locks[$lockPath] = $handle;
+				}
+				check(file_put_contents($path, $raw) === strlen($raw) && touch($path, $mtime),
+					'Restore disposable bytes and deadline');
+			}
+			foreach ($locks as $handle) { fclose($handle); }
+		}
+		same($original, $facts($paths), 'All original payloads and generation facts restored');
+		$after = $sample(true);
+		unset($before['duration_seconds'], $after['duration_seconds']);
+		same($before, $after, 'Exact admission and diagnostic counts restored');
+		same($renderBefore, $this->renderCount(), 'No diagnostic HTTP render');
+		echo 'WD_DISK_REFUSAL_HTTP=PASS' . "\n";
+	}
+
 	/** Only an exact, clean, disposable CI checkout can run the local release fixture. */
 	private function fileReplayGit(string $root, array $args): string {
 		$process = proc_open(['git', '-C', $root, ...$args],
