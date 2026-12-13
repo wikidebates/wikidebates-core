@@ -7,7 +7,7 @@ use MediaWiki\WikiMap\WikiMap;
 /**
  * Live, private, per-wiki security fence for the explicitly approved global
  * indirect-retention policy. The ordinary parser and graph epochs are not
- * revocation tokens. No request initializes or modifies this file.
+ * revocation tokens. Ordinary requests never initialize or modify this file.
  *
  * The inode is stable: the operator changes its contents under LOCK_EX,
  * NEVER by rename/unlink. A short shared lock spans admission or atomic
@@ -76,6 +76,11 @@ final class FileSecurityFence {
 			if ($epoch === null || $config->get(FileReplayPolicy::INDIRECT_CONFIG) !== $epoch) {
 				return true;
 			}
+			$store = \MediaWiki\Extension\MinervaFileCache\Store::class;
+			if (!defined($store . '::SOURCE_VISIBILITY_GUARD_VERSION') ||
+				constant($store . '::SOURCE_VISIBILITY_GUARD_VERSION') !== 1) {
+				return false;
+			}
 			$root = $config->get('MinervaFileCacheDirectory');
 			return is_string($root) ? self::acquire($root, WikiMap::getCurrentWikiId(), $epoch) : false;
 		} catch (\Throwable $error) {
@@ -85,6 +90,48 @@ final class FileSecurityFence {
 
 	public static function release(mixed $handle): void {
 		if (is_resource($handle)) { fclose($handle); }
+	}
+
+	/**
+	 * Native administrative event only. Ordinary saves, reads and
+	 * restorations never withdraw the shared approval. An explicit
+	 * approval remains required after the native caches are made safe.
+	 */
+	public static function onBeforeSourceVisibilityReduction(int $namespace): bool {
+		if (!in_array($namespace, [NS_MEDIAWIKI, NS_FILE], true)) { return true; }
+		try {
+			$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
+			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			if ($epoch === null || $config->get(FileReplayPolicy::INDIRECT_CONFIG) !== $epoch) {
+				return true;
+			}
+			$root = $config->get('MinervaFileCacheDirectory');
+			return is_string($root) && self::withdraw($root, WikiMap::getCurrentWikiId(), $epoch);
+		} catch (\Throwable $error) { return false; }
+	}
+
+	/**
+	 * A native visibility reduction may only withdraw, never initialize
+	 * or approve an epoch. Already revoked is an idempotent success.
+	 * Contention or an inconsistent marker aborts the administrative
+	 * operation before the source becomes less public.
+	 */
+	public static function withdraw(string $root, string $wiki, string $expected): bool {
+		$path = self::path($root, $wiki);
+		if ($path === null || !self::epoch($expected) || is_link($path)) { return false; }
+		$handle = @fopen($path, 'r+b');
+		if (!$handle) { return false; }
+		try {
+			if (!@flock($handle, LOCK_EX | LOCK_NB) || !self::stable($handle, $path)) { return false; }
+			$state = self::read($handle);
+			return $state === 'revoked' || ($state === $expected && self::writeState($handle, 'revoked'));
+		} finally { fclose($handle); }
+	}
+
+	private static function writeState($handle, string $state): bool {
+		$bytes = $state . "\n";
+		if (!rewind($handle) || !ftruncate($handle, 0)) { return false; }
+		return fwrite($handle, $bytes) === strlen($bytes) && fflush($handle) && fsync($handle);
 	}
 
 	/**
@@ -107,9 +154,7 @@ final class FileSecurityFence {
 			if ($expected === null && !@chmod($path, 0600)) { return false; }
 			if (!self::stable($handle, $path) ||
 				($expected !== null && self::read($handle) !== $expected)) { return false; }
-			$bytes = $next . "\n";
-			if (!rewind($handle) || !ftruncate($handle, 0)) { return false; }
-			return fwrite($handle, $bytes) === strlen($bytes) && fflush($handle) && fsync($handle);
+			return self::writeState($handle, $next);
 		} finally { fclose($handle); }
 	}
 }

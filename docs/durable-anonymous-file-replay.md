@@ -206,3 +206,33 @@ available without a durable seal or independent file deadline. The veto
 applies to the original output, not current langlinks queried at HIT time.
 It does not retroactively certify older files or supply foreign revision
 provenance, nor prove MessageCache, sidebar or arbitrary extension hooks.
+
+## Native security-event withdrawal for untracked interface sources
+
+The paired Farm adds a pre-mutation hook to RevDelList for additional
+visibility bits on MediaWiki or File namespace sources, to DeletePage's
+actual backend (including batched jobs), and to LocalFile's current and
+historical deletion entrypoints. In the approved global indirect context,
+the handler changes the existing stable marker to revoked under an exclusive
+lock before the operation can modify visibility or remove the source. It
+never creates a marker or approves an epoch. A busy, missing, malformed or
+mismatched marker refuses the operation with an explicit administrator
+message; already revoked is an idempotent success. If a later native step
+fails, the withdrawal is deliberately not undone. Ordinary message edits,
+restorations and ordinary witnessed parent/template revisions do not rotate
+the global marker. No payload is removed by the withdrawal. The older scoped
+pilot remains outside this new global policy.
+
+The companion advertises SOURCE_VISIBILITY_GUARD_VERSION=1. Global replay and
+publication refuse on a mismatched older companion. The native hooks do not
+claim historical provenance for message/sidebar caches. This is a conservative
+whole-wiki security withdrawal only for the known untracked source domains.
+It does not cover every arbitrary extension callback, foreign source, direct
+SQL/file operation or external permissions change. Such security operations
+still require explicit advance withdrawal and a complete source review.
+After withdrawal, do not approve a fresh epoch until the operation and its
+jobs have completed, native MessageCache/sidebar/ParserCache and other source
+caches have been made safe, and old workers have drained. A new review must
+not re-authorize the revoked epoch. Ordinary software/editorial updates do
+not require this procedure. The native protection and global policy remain
+unapproved for production pending the paired integrated tests and review.

@@ -35,7 +35,16 @@ try {
 	check(Fence::acquire($root, $wiki, $old) === false, 'Old worker cannot regain admission');
 	$guard = Fence::acquire($root, $wiki, $new);
 	check(is_resource($guard), 'New config admitted');
+	check(!Fence::withdraw($root, $wiki, $new), 'Native withdrawal cannot pass an active reader/publication');
 	Fence::release($guard);
+	check(!Fence::withdraw($root, $wiki, $old), 'Stale config cannot modify the new approval');
+	check(!Fence::withdraw($root, 'enwikidebates', $new), 'Native withdrawal does not initialize another wiki');
+	check(Fence::withdraw($root, $wiki, $new), 'Native withdrawal before reducing visibility');
+	check(Fence::withdraw($root, $wiki, $new), 'Repeated native withdrawal is idempotent');
+	check(Fence::acquire($root, $wiki, $new) === false, 'Native withdrawal blocks the old approval');
+	$fresh = str_repeat('c', 64);
+	check(Fence::rotate($root, $wiki, 'revoked', $fresh), 'Only explicit CLI approval reopens the marker');
+	$new = $fresh;
 	clearstatcache(true, $path);
 	check(fileinode($path) === $inode, 'All rotations preserve stable inode');
 	$exclusive = fopen($path, 'r+b');
@@ -46,6 +55,7 @@ try {
 	fclose($exclusive);
 	check(Fence::acquire($root, $wiki, $new) === false, 'Interrupted rotation fails closed');
 	check(!Fence::rotate($root, $wiki, $new, 'revoked'), 'Malformed marker is never implicitly repaired');
+	check(!Fence::withdraw($root, $wiki, $new), 'Native event refuses on malformed marker');
 	echo "FILE_SECURITY_FENCE=PASS\n";
 } finally {
 	foreach (glob($root . '/.*.lock') as $path) { unlink($path); }
