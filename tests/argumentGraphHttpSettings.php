@@ -87,6 +87,15 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			...(is_file( $state . '/reading-private-transform' ) ? [
+				'ParserOutputPostCacheTransform' => [ static function ( $po, &$text, &$options ): void {
+					$user = \MediaWiki\Context\RequestContext::getMain()->getUser();
+					if ( $user->isRegistered() ) {
+						$text = preg_replace( '/WD graph readable summary/', 'WD graph readable summary PRIVATE_FIXTURE_MARKER',
+							$text, 1 );
+					}
+				} ],
+			] : []),
 			'ParserAfterParse' => [ static function ( $parser, &$text, $stripState ) use ( $state ) {
 				if ( PHP_SAPI === 'cli-server' && is_file( $state . '/shared-reading' ) &&
 					$parser->getTitle()?->getPrefixedDBkey() === file_get_contents( $state . '/shared-reading' ) ) {
@@ -107,7 +116,39 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
-			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+		'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				// Native cache observation and eviction on a guarded, disposable
+				// Special:Blankpage request; it cannot rewarm the subject.
+				$readingParser = $request->getHeader( 'X-WD-Test-Reading-Parser' );
+				if ( $readingParser ) {
+					if ( getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+						!is_file( $state . '/shared-reading' ) || !$title->isSpecial( 'Blankpage' ) ||
+						!in_array( $readingParser, [ 'inspect', 'evict' ], true ) ) {
+						throw new RuntimeException( 'Invalid disposable Reading ParserCache probe' );
+					}
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$subject = \MediaWiki\Title\Title::newFromText( file_get_contents( $state . '/shared-reading' ) );
+					if ( !$subject || $subject->getNamespace() !== NS_MAIN || !$subject->exists() ) {
+						throw new RuntimeException( 'Invalid disposable Reading subject' );
+					}
+					$page = $services->getWikiPageFactory()->newFromTitle( $subject );
+					$options = $page->makeParserOptions( 'canonical' );
+					$options->setRenderReason( 'page-view' );
+					$cache = $services->getParserCache();
+					$before = $cache->get( $page, $options );
+					$facts = [ 'hit' => (bool)$before ];
+					if ( $before ) {
+						$facts += [ 'revision' => $before->getCacheRevisionId(),
+							'sha256' => hash( 'sha256', $before->getRawText() ),
+							'expires' => (int)wfTimestamp( TS_UNIX, $before->getCacheTime() ) + $before->getCacheExpiry() ];
+					}
+					if ( $readingParser === 'evict' ) {
+						$cache->deleteOptionsKey( $page );
+						$facts['after'] = (bool)$cache->get( $page, $options );
+					}
+					file_put_contents( $state . '/reading-parser-probe.json', json_encode( $facts, JSON_THROW_ON_ERROR ) );
+					return;
+				}
 				// Exercise the real MovePage hook in an actual web response.
 				// This route exists only on the guarded loopback disposable
 				// fixture above; no production test action or authorization.
