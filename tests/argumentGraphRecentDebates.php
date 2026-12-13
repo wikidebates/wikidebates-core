@@ -542,6 +542,10 @@ try {
 			check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true',
 				'Isolated shared Reading HTTP fixture only');
 			$publish();
+			if (getenv('WD_TEST_READING_PARSER_DEADLINE') === '1') {
+				$httpLab->assertReadingParserDeadline($b);
+				return;
+			}
 			$httpLab->warmGroup( [ [ $b, [ $alpha, $beta ], [] ] ] );
 			$readerName = 'WD graph reading reader';
 			$reader = $services->getUserFactory()->newFromName( $readerName );
