@@ -3,7 +3,7 @@
 require __DIR__ . '/bootstrap.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\{FileReplayPolicy as Base, LiteralFileReplayReview as Review,
-	LiteralArgumentFilePublication as Publication, FilePublicationSeal as Seal, GraphFileRetention};
+	LiteralArgumentFilePublication as Publication, FilePublicationSeal as Seal, GraphFileRetention, GraphHtmlProfile};
 
 final class ClassReviewConfig {
 	public function __construct(private array $settings) {}
@@ -61,6 +61,44 @@ check($state !== Review::admissionState($config($review,array_replace($scope,['s
 check($state !== Review::admissionState($config(array_replace($review,['security_epoch'=>str_repeat('9',64)]),$scope)),'Class revocation changes frontier evidence');
 check($state !== Review::admissionState($config(false,$scope)),'Class disable changes frontier evidence');
 rejects(static fn()=>Review::admissionState($config(['unknown'=>true],$scope)),'Malformed review not a resumable frontier');
+
+$profileConfig = static fn(array $overrides = []) => new ClassReviewConfig(array_replace([
+	Review::CONFIG => false, Base::CONFIG => false, Base::INDIRECT_CONFIG => false,
+	GraphFileRetention::CONFIG => true, GraphHtmlProfile::STANDARD_VECTOR_CONFIG => false,
+	GraphHtmlProfile::TRANSITION_CONFIG => false
+], $overrides));
+$exact = Review::admissionState($profileConfig());
+$standard = Review::admissionState($profileConfig([GraphHtmlProfile::STANDARD_VECTOR_CONFIG => true]));
+same([], $exact, 'Inactive profiles preserve legacy signature');
+check($standard !== $exact, 'Vector-only standard profile changes frontier without replay review');
+same(true, $standard['standard_vector'], 'Standard Vector bound explicitly');
+$transition = ['security_epoch' => $pilotEpoch, 'sources' => [
+	'vector-2022' => [str_repeat('8', 64), str_repeat('7', 64)],
+	'minerva' => [str_repeat('6', 64)]
+]];
+$profileWithTransition = [
+	GraphHtmlProfile::STANDARD_VECTOR_CONFIG => true,
+	GraphHtmlProfile::TRANSITION_CONFIG => $transition
+];
+$aliased = Review::admissionState($profileConfig($profileWithTransition));
+check($aliased !== $standard, 'Alias approval changes frontier evidence');
+$reordered = ['sources' => array_reverse($transition['sources'], true), 'security_epoch' => $pilotEpoch];
+$reordered['sources']['vector-2022'] = array_reverse($reordered['sources']['vector-2022']);
+same($aliased, Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => $reordered]))), 'Transition source order not semantic');
+$withdrawn = $transition;
+array_pop($withdrawn['sources']['vector-2022']);
+check($aliased !== Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => $withdrawn]))), 'Alias source withdrawal changes frontier evidence');
+check($aliased !== Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => array_replace($transition, ['security_epoch' => $epoch])]))),
+	'Alias epoch rotation changes frontier evidence');
+same($standard, Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::TRANSITION_CONFIG => false]))), 'Disabling transition restores unaliased signature');
+same($aliased, Review::admissionState($profileConfig($profileWithTransition +
+	[Base::DEADLINE_CONFIG => $pilotEpoch])), 'Publication-only deadline does not reset frontier');
+check($aliased !== Review::admissionState($profileConfig(array_replace($profileWithTransition,
+	[GraphHtmlProfile::STANDARD_VECTOR_CONFIG => false]))), 'Disabling Vector changes frontier even with alias review');
 
 final class ObservedLanguageLinks {
 	public function __construct(private array $links) {}

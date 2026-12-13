@@ -112,7 +112,10 @@ final class LiteralFileReplayReview {
 		$base = $config->get(FileReplayPolicy::CONFIG);
 		$indirect = $config->get(FileReplayPolicy::INDIRECT_CONFIG);
 		$class = $config->get(self::CONFIG);
-		if ($base === false && $indirect === false && $class === false) { return []; }
+		$vector = GraphHtmlProfile::standardVectorEnabled($config);
+		$transition = $config->get(GraphHtmlProfile::TRANSITION_CONFIG);
+		if ($base === false && $indirect === false && $class === false &&
+			!$vector && $transition === false) { return []; }
 		if ($base !== false && !FileReplayPolicy::configured($base)) {
 			throw new \RuntimeException('Invalid file replay review');
 		}
@@ -128,8 +131,29 @@ final class LiteralFileReplayReview {
 		if ($class !== false && $classBase === null) {
 			throw new \RuntimeException('Invalid literal file class review');
 		}
-		return ['base' => $base, 'indirect' => $indirect,
+		$state = ['base' => $base, 'indirect' => $indirect,
 			'class_epoch' => $classBase['security_epoch'] ?? false,
 			'retention' => $config->get(GraphFileRetention::CONFIG) === true];
+		// These settings change the effective canonical key or which original
+		// file may be admitted. Bind them even when the graph contract is unchanged.
+		// Preserve historical signatures when both settings are disabled.
+		if ($vector) { $state['standard_vector'] = true; }
+		if ($transition !== false) {
+			// Source lists are sets. Normalize their order without repairing
+			// malformed descriptors or treating this signature as authorization.
+			if (is_array($transition) && is_array($transition['sources'] ?? null)) {
+				foreach ($transition['sources'] as $skin => $sources) {
+					if (is_array($sources) && array_is_list($sources) &&
+						count(array_filter($sources, 'is_string')) === count($sources)) {
+						sort($sources, SORT_STRING);
+						$transition['sources'][$skin] = $sources;
+					}
+				}
+				ksort($transition['sources'], SORT_STRING);
+				ksort($transition, SORT_STRING);
+			}
+			$state['profile_transition'] = $transition;
+		}
+		return $state;
 	}
 }

@@ -151,3 +151,15 @@ Disabling the transition withdraws the alias, without deleting files. Original
 iPhone files remain untouched for rollback; Android is the sole canonical
 mobile predecessor. Do not populate production approval before independent
 historical source review and integration tests.
+
+## Reviewed reconstruction and coverage identity
+
+The existing main-namespace reconstruction and regime observation signature
+binds the standard Vector selector and the predecessor transition descriptor,
+including original source approval changes. The standard Minerva selector was
+already part of the signature. Disabled settings keep historical signatures;
+reordering the same transition source set does not change it. This prevents
+resuming an incompatible frontier or reusing coverage advice across profile
+activation or withdrawal even with an unchanged graph contract. It does not
+change file keys, admission, publication, expiry, or existing payloads. The
+ordinary all-namespace historical signature is unchanged by this increment.

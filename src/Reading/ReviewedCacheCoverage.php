@@ -43,7 +43,7 @@ final class ReviewedCacheCoverage {
 			FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
 			FileSecurityFence::class => '78ddee8627a48fdf31636fd733100491d704142e',
 			FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
-			LiteralFileReplayReview::class => '2d0c96ef61cb4d42deb0bf3f503f9b4b05750cc9',
+			LiteralFileReplayReview::class => '088f7cdb695211721ed51cd73dee289f88d9e361',
 			LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
 			LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
 			FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
