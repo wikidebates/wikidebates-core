@@ -886,6 +886,17 @@ final class WDGraphHttpLab {
 			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $f) {
 				clearstatcache(true, $f);
 				$entry = json_decode(gzdecode(file_get_contents($f)), true, 512, JSON_THROW_ON_ERROR);
+				if (($entry['retention']['version'] ?? null) !== 3) {
+					$stamp = $entry['reviewed_proof']['stamp'] ?? [];
+					echo 'WD_DURABLE_PUBLIC_SCOPE_UNSEALED=' . json_encode([
+						'skin' => $entry['identity']['skin'],
+						'proof_version' => $stamp['version'] ?? null,
+						'proof_reason' => $stamp['reason'] ?? null,
+						'graph_dependent' => isset($stamp['epoch']),
+						'recent_sample' => isset($stamp['recent_sample']),
+						'node_count' => count($stamp['nodes'] ?? []),
+					], JSON_THROW_ON_ERROR) . "\n";
+				}
 				same(3, $entry['retention']['version'] ?? null,
 					'Actual original V3 publication, no lexical class: ' . $title . ' / ' . $entry['identity']['skin']);
 				$files[$f] = [hash_file('sha256', $f), fileinode($f), filemtime($f), $entry['expires']];
