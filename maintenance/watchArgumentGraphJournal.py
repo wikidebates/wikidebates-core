@@ -233,70 +233,65 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 	identity, _ = snapshot()
 	probes = wakes = 0
 	last = "no-dirty-hint"
-	# A late dependent SQL mutation need not replace the editorial marker.
-	# Follow a real hint through a short settling interval after clean SQL.
-	# This is not a permanent poller: unchanged idle windows use no PHP.
-	settle_until = settle_next = 0
-	settle_interval = 1.0
-	settle_probes = 0
-	real_hint = False
+	# Keep the durable watermark behind a real changed marker until the
+	# follow-up SQL checks also succeed. If a tail is interrupted or busy,
+	# the next minute window sees the original unconfirmed editorial hint.
+	settling = None
+	settle_started = settle_next = 0
+	settle_checks = 0
 	while clock() < deadline:
 		current_identity, current = snapshot()
 		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
-		changed = current != previous
-		tail = not changed and settle_seconds > 0 and clock() <= settle_until and \
-			settle_probes < 3 and probes < 8
-		if not changed and (not tail or clock() < settle_next):
+		if current == previous:
+			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+			continue
+		if settling is not None and current != settling:
+			# New editorial work gets priority over a settling check.
+			settling = None
+		if settling is not None and (clock() < settle_next or probes >= 8):
 			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 			continue
 		if probes >= 12 or wakes >= 4:
 			return "service-budget", probes, wakes
 		if deadline - clock() < 3:
-			return "hint-deferred" if changed else last, probes, wakes
+			return "hint-deferred", probes, wakes
 		gate = eligible()
 		if gate != "ready":
 			last = gate
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		probes += 1
-		if changed and previous is not None:
-			real_hint = True
-		if tail:
-			settle_probes += 1
-			settle_next = clock() + settle_interval
 		status = probe(min(6, deadline - clock()), interval_ms, single=True)
 		if status == "idle":
-			if changed:
-				save_cursor(current)
-				previous = current
-			if real_hint and settle_seconds > 0:
-				settle_until = clock() + settle_seconds
-				settle_next = clock() + settle_interval
-				settle_probes = 0
-				real_hint = False
 			last = "service-clean" if wakes else "no-dirty-hint"
+			if settle_seconds > 0 and previous is not None:
+				if settling is None:
+					settling = current
+					settle_started = clock()
+					settle_next = clock() + min(1.0, settle_seconds)
+					settle_checks = 0
+					continue
+				settle_checks += 1
+				if settle_checks < 2:
+					settle_next = max(clock() + 0.25, settle_started + settle_seconds)
+					continue
+			save_cursor(current)
+			previous = current
+			settling = None
 			continue
 		if status == "dirty":
-			# The original runner retains all its own authorization and
-			# locking; once started it is never interrupted by our deadline.
+			# A tail found real late SQL work even without a new marker.
+			# Restart settling after its next clean probe; no watermark
+			# advancement on a successful (possibly skipped) shell exit.
+			settling = None
 			if deadline - clock() < 3:
 				return "hint-deferred", probes, wakes
 			status = wake()
 			if status.startswith("runner-returned-"):
-				# After a tail detects real dirty SQL, confirm the runner
-				# again even with an unchanged hint. The bounded tail is
-				# renewed only after confirmed clean SQL, not on shell exit.
-				if tail:
-					real_hint = True
-					settle_until = clock() + settle_seconds
-					settle_next = clock()
-					settle_probes = 0
 				wakes += 1
 			if status == "runner-returned-zero":
 				last = status
-				# A skipped runner can also exit zero. Avoid spinning on
-				# an unchanged dirty observation or transient contention.
 				sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 				continue
 		if status in ("wake-paused", "wake-deferred", "maintenance-busy", "deployment-busy", "deployment-hold"):
@@ -304,6 +299,8 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		return status, probes, wakes
+	if settling is not None:
+		return "hint-deferred", probes, wakes
 	return last, probes, wakes
 
 

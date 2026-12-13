@@ -245,9 +245,11 @@ independent locks, authorization, repair and publication are unchanged.
 
 ## Settle the SQL journal after an editorial wake
 
-The recurring production observer also performs up to three short follow-up
+The recurring production observer also performs two short follow-up
 SQL checks after a genuine changed editorial marker has reached a clean
-journal, during a four-second settling interval. If an ordinary pending
+journal, during a four-second settling interval. The durable marker watermark is not
+advanced until those checks also confirm clean SQL. If settling is interrupted,
+its original marker remains due in the next window. If an ordinary pending
 mutation arrives without replacing the marker, the same authorized runner is
 woken again. The existing per-window twelve-probe/four-wake ceilings, deployment
 and launcher locks, quarantine behavior and confirmed idle watermark remain in
