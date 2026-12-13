@@ -2588,9 +2588,16 @@ final class WDGraphHttpLab {
 						$before = $parseCount();
 						$empty = $this->readingSnapshot($title);
 						$this->setFlag('reading-private-transform', true);
+						$blocked = $this->state . '/reading-browser-public-blocked';
 						try {
+							if ($mode === 'blocked') {
+								check(touch($blocked), 'Fail only the disposable public HTTP producer');
+							}
 							$this->readingBrowser($title, $browserNeutral, $reader, $password, $mode);
-						} finally { $this->setFlag('reading-private-transform', false); }
+						} finally {
+							if (is_file($blocked)) { unlink($blocked); }
+							$this->setFlag('reading-private-transform', false);
+						}
 						same($before + 1, $parseCount(), 'Exactly one real subject parse for browser ' . $mode);
 						if ($mode === 'cold') {
 							$hit = $this->readApi($title, 'minerva', 'fragment-cache', 'browser-published-anonymous-hit');
