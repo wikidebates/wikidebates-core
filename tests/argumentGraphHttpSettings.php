@@ -60,6 +60,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'CacheVaryCookies' => is_file( $state . '/vary-reading-cookie' ) ? [ '_ga' ] :
 			( is_file( $state . '/vary-chronology-cookie' ) ? [ 'cpPosIndex' ] : [] ),
 		'MinervaFileCacheEnabled' => true, 'MinervaFileCacheDirectory' => $state . '/html',
+		'MinervaFileCacheSharedMobileProfile' => getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1' &&
+			is_file($state . '/standard-mobile-profile'),
 		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
 		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [

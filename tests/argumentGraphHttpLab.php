@@ -769,6 +769,94 @@ final class WDGraphHttpLab {
 	}
 
 	/** Real HTTP replay, canonical maintenance lookup, and Reading source. */
+	/** New extension-owned profile, actual reviewed HTML/Reading and CLI paths. */
+	public function probeStandardMobileProfile(string $argument, string $legacy, string $ordinary): void {
+		check(getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+			getenv('WD_TEST_DISPOSABLE_MARIADB') === '1' &&
+			getenv('WD_TEST_STANDARD_MOBILE_PROFILE') === '1', 'Explicit disposable standard mobile fixture');
+		$android = \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent('android');
+		$iphone = \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent('iphone');
+		$firefox = 'Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0';
+		$regional = $this->language === 'fr' ? 'fr-FR,fr;q=0.9,en;q=0.5' : 'en-US,en;q=0.9,fr;q=0.5';
+		$flag = $this->state . '/standard-mobile-profile';
+		$files = function (string $title): array {
+			$key = hash('sha256', \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey());
+			$result = [];
+			foreach (glob($this->state . '/html/*/' . substr($key, 0, 2) . '/' . $key . '/*.reviewed.cache') as $path) {
+				clearstatcache(true, $path);
+				$result[$path] = [hash_file('sha256', $path), fileinode($path), filemtime($path), filesize($path)];
+			}
+			ksort($result);
+			return $result;
+		};
+		// Old keys are untouched, and toggling the new mode is not a purge.
+		$oldAndroid = $this->request($legacy, 'minerva', [], [], $android);
+		$oldIphone = $this->request($legacy, 'minerva', [], [], $iphone);
+		same('MISS', $oldAndroid['cache'], 'Disabled: exact Android publication');
+		same('MISS', $oldIphone['cache'], 'Disabled: exact iPhone publication');
+		$original = $files($legacy);
+		same(2, count($original), 'Old exact payloads distinct');
+		check(touch($flag), 'Enable only the disposable shared profile');
+		try {
+			foreach ([$argument, $ordinary] as $title) {
+				$before = $this->renderCount();
+				$cold = $this->request($title, 'minerva', [], [], $android);
+				same('MISS', $cold['cache'], 'New standard profile publishes one file');
+				$this->transport($cold);
+				$snapshot = $files($title);
+				same(1, count($snapshot), 'Exactly one mobile payload');
+				foreach ([[$iphone, $this->language], [$firefox, $regional], [$android, $regional]] as [$ua, $accept]) {
+					$r = $this->request($title, 'minerva', [], [], $ua, $accept);
+					same('HIT', $r['cache'], 'Different phone/browser/language preference uses same profile');
+					same($cold['body'], $r['body'], 'Shared origin body unchanged');
+					$this->transport($r);
+				}
+				$id = \MediaWiki\Title\Title::newFromText($title)->getArticleID();
+				foreach (['android', 'iphone'] as $device) {
+					$r = $this->profileMaintenance(['MinervaFileCache:prewarm', '--page-id=' . $id,
+						'--device=' . $device, '--skip-valid']);
+					check(preg_match('/"LOCAL_HIT"\s*:\s*1\b/', $r), 'Actual standard CLI hit: ' . $r);
+				}
+				same($before + 1, $this->renderCount(), 'Exactly one skin render');
+				same($snapshot, $files($title), 'No writes on cross-browser and CLI hits');
+				foreach ([['Cookie: wd_test_preference=private'], ['X-Device-Type: tablet'],
+					['Cache-Control: no-cache']] as $headers) {
+					$r = $this->request($title, 'minerva', $headers, [], $iphone);
+					check(!in_array($r['cache'], ['HIT', 'MISS'], true), 'Nonstandard or private request bypasses');
+					same($snapshot, $files($title), 'Bypass does not write shared or duplicate payload');
+				}
+			}
+			$this->clearReading($argument);
+			$this->assertReading($argument, 'created', 'minerva-file');
+			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			$this->warmSkin($argument, 'vector', [], []);
+			$this->warmSkin($ordinary, 'vector', [], []);
+			$stable = $this->parentRetentionSnapshot($argument, false, 2);
+			same($stable['android'], $stable['iphone'], 'Same reviewed HTML for both phones');
+			$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+			check($coverage['complete'] === true, 'Complete passive coverage');
+			foreach (['arguments', 'other'] as $group) {
+				$g = $coverage['groups'][$group];
+				check(isset($g['variants']['minerva']) &&
+					!isset($g['variants']['minerva_android'], $g['variants']['minerva_iphone']),
+					'Coverage counts one mobile profile');
+				check(($g['joint']['all-admitted'] ?? 0) >= 1, 'Real complete page observed: ' . $group);
+				same($g['checked'], array_sum($g['variants']['minerva']), 'One mobile observation per page');
+			}
+			same($stable, $this->parentRetentionSnapshot($argument, false, 2), 'Coverage preserves original files');
+			same($original, $files($legacy), 'Old keys not overwritten or purged');
+		} finally {
+			unlink($flag);
+		}
+		// Revoking the standard profile must not authorize its derived Reading
+		// bytes. The exact Vector source already exists independently.
+		$this->assertReading($argument, 'created', 'vector-file');
+		same($oldAndroid['body'], $this->request($legacy, 'minerva', [], [], $android)['body'], 'Rollback Android original');
+		same($oldIphone['body'], $this->request($legacy, 'minerva', [], [], $iphone)['body'], 'Rollback iPhone original');
+		same($original, $files($legacy), 'Original exact files survive toggle');
+		echo "WD_STANDARD_MOBILE_GRAPH_HTTP=PASS\n";
+	}
+
 	public function probeReviewedProfile( string $argument, string $outsideMain, string $otherMain ): void {
 		$desktop = VectorCacheEligibility::REVIEWED_DESKTOP_UA;
 		$firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
