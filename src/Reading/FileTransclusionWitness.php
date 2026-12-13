@@ -80,11 +80,19 @@ final class FileTransclusionWitness {
 				$link = $item['link'];
 				$id = $item['pageid'] ?? null;
 				$revision = $item['revid'] ?? null;
-				if (!is_int($id) || !is_int($revision) || $link->isExternal()) {
+				if (!is_int($id) || $link->isExternal() || !array_key_exists('revid', $item)) {
 					return null;
 				}
-				// A genuinely missing transclusion incorporates no revision.
-				if ($id === 0 && $revision === 0) { continue; }
+				// MW 1.43 statelessFetchTemplate records a missing local page
+				// as page_id=0, rev_id=null. Older producers may use zero.
+				// Neither represents incorporated historical revision bytes.
+				// MediaWiki namespace can fall back to MessageCache even
+				// without a page revision; do not infer its source absence.
+				if ($id === 0 && ($revision === null || $revision === 0) &&
+					$link->getNamespace() >= 0 && $link->getNamespace() !== NS_MEDIAWIKI) {
+					continue;
+				}
+				if (!is_int($revision)) { return null; }
 				$sources[] = ['pageid' => $id, 'revision' => $revision,
 					'namespace' => $link->getNamespace(), 'title' => $link->getDBkey()];
 				if (count($sources) > self::MAX_SOURCES) { return null; }
