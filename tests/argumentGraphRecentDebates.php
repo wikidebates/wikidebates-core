@@ -178,6 +178,10 @@ $neutralName = 'Project:WD reviewed ordinary page';
 if ( $reuse ) {
 	fsSave( $portalName, $portalSource );
 	fsSave( $neutralName, 'Ordinary content independent of the graph' );
+	if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') {
+		fsSave(Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture')->getPrefixedText(),
+			'WD original public interface source');
+	}
 	fsFlush();
 	$commit();
 }

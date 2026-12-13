@@ -200,6 +200,13 @@ function wdGraphHttpSettings( $settings ): void {
 			} ],
 			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
 				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+					is_file($state . '/durable-message-target') &&
+					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-message-target')) {
+					$out->addHTML('<div class="wd-durable-interface-source">' .
+						htmlspecialchars(wfMessage('wd-durable-source-fixture')->inContentLanguage()->plain(),
+							ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>');
+				}
+				if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 					is_file($state . '/durable-late-language-target') &&
 					$out->getTitle()?->getPrefixedDBkey() === file_get_contents($state . '/durable-late-language-target')) {
 					$out->addLanguageLinks(['en:WD late durable fixture']);

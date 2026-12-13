@@ -1259,8 +1259,24 @@ final class WDGraphHttpLab {
 					same('BYPASS; reason=profile-changed', $r['cache'], 'Late device override refuses publication');
 				} finally { unlink($late); }
 			}
-			$this->warm($debate, []);
+			$messageTitle = \MediaWiki\Title\Title::makeTitle(NS_MEDIAWIKI, 'Wd-durable-source-fixture');
+			$messageId = $messageTitle->getArticleID();
+			check($messageId > 0, 'Actual native interface message fixture');
+			$messageEvent = function (string $name) use ($messageId, $actor): array {
+				$r = json_decode($this->profileMaintenance(['native-file-event', '--page-id=' . $messageId,
+					'--event=' . $name, '--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
+				same($name, $r['event'], 'Actual native interface-source event');
+				return $r;
+			};
+			$messageMarker = $this->state . '/durable-message-target';
+			check(file_put_contents($messageMarker, \MediaWiki\Title\Title::newFromText($debate)->getPrefixedDBkey()) !== false,
+				'Read actual interface message in an output-stage hook');
+			$this->warm($debate, ['WD original public interface source']);
 			$debateOriginal = $snapshot($debate);
+			foreach (['vector', 'minerva'] as $skin) {
+				check(str_contains($this->request($debate, $skin)['body'], 'WD original public interface source'),
+					'Historical message bytes actually incorporated in ' . $skin);
+			}
 			$write($cfg);
 			same($debateOriginal, $snapshot($debate), 'Durable debate survives another runtime change');
 			echo "WD_DURABLE_PUBLIC_SCOPE_DEBATE=PASS\n";
@@ -1301,11 +1317,20 @@ final class WDGraphHttpLab {
 			// Reading with a clean graph, without changing the original files.
 			$fencePath = $this->state . '/html/.wd-file-security-' .
 				hash('sha256', \MediaWiki\WikiMap\WikiMap::getCurrentWikiId()) . '.lock';
+			$originalMarker = file_get_contents($fencePath);
+			$editedMessage = $messageEvent('message-edit');
+			check($editedMessage['before']['revision'] !== $editedMessage['after']['revision'], 'Actual ordinary message edit');
+			same($originalMarker, file_get_contents($fencePath), 'Ordinary interface-source edit keeps global approval');
+			same($debateOriginal, $snapshot($debate), 'Ordinary interface-source edit keeps the original durable files');
 			$exclusive = fopen($fencePath, 'r+b');
 			check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator fence held');
 			try {
 				$refuse('durable-live-security-fence');
+				$blockedMessage = $messageEvent('message-hide-blocked');
+				same($editedMessage['before']['revision'], $blockedMessage['historical'], 'Refused RevDel targets exact incorporated revision');
+				same(0, $blockedMessage['historical_visibility'], 'Contested guard leaves historical message public');
 			} finally { fclose($exclusive); }
+			same($originalMarker, file_get_contents($fencePath), 'Refused native operation cannot rotate marker');
 			same($original[$argument], $snapshot($argument), 'Temporary security lock preserves originals');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			// Use the real journal quarantine, not a dirty editorial entry.
@@ -1344,7 +1369,12 @@ final class WDGraphHttpLab {
 					usleep(20000);
 				} while (hrtime(true) < $until);
 				check(is_file($entered), 'Actual renderer reached the late publication barrier');
-				$this->fixtureSecurityEpoch('revoked');
+				$maskedMessage = $messageEvent('message-hide');
+				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel masks the exact historical interface source');
+				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
+					'Actual native visibility reduction committed');
+				same("revoked\n", file_get_contents($fencePath), 'Native pre-mutation guard withdrew global approval');
+				$this->fixtureSecurityEpoch = 'revoked';
 				touch($release);
 				$until = hrtime(true) + 12000000000;
 				do {
@@ -1380,9 +1410,11 @@ final class WDGraphHttpLab {
 				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
 					'Independent revocation preserves old physical payload');
 			}
+			echo "WD_NATIVE_INTERFACE_SOURCE_REVOCATION=PASS\n";
 			echo "WD_LIVE_FILE_SECURITY_FENCE_HTTP=PASS\n";
 			echo "WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS\n";
 		} finally {
+			if (isset($messageMarker) && is_file($messageMarker)) { unlink($messageMarker); }
 			if (is_file($vectorFlag)) { unlink($vectorFlag); }
 			unlink($flag);
 			file_put_contents($path, $raw);

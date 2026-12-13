@@ -46,6 +46,14 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
 		$parentVisibilityEvent = in_array($event, ['parent-hide', 'parent-restore'], true);
+		$messageEvent = in_array($event, ['message-edit', 'message-hide', 'message-hide-blocked'], true);
+		$messageVisibility = $messageEvent && $event !== 'message-edit';
+		$messageFixture = $messageEvent && getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
+			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
+			$title->getNamespace() === NS_MEDIAWIKI && $title->getDBkey() === 'Wd-durable-source-fixture';
+		if ($messageEvent && !$messageFixture) {
+			throw new RuntimeException('Invalid disposable interface-source event target');
+		}
 		$parentFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
 			$title->getNamespace() === NS_MAIN && $title->getDBkey() === 'WD_native_recent_A_parent' &&
@@ -57,7 +65,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		if (($parentVisibilityEvent || $event === 'parent-edit') && !$parentFixture) {
 			throw new RuntimeException('Invalid disposable parent event target');
 		}
-		if (!$title || !$actor->getId() || (!$projectFixture && !$parentFixture && ($templateEvent
+		if (!$title || !$actor->getId() || (!$projectFixture && !$parentFixture && !$messageFixture && ($templateEvent
 			? $title->getNamespace() !== NS_TEMPLATE || $title->getDBkey() !== 'WD_retained_source_witness'
 			: $title->getNamespace() !== NS_MAIN || $title->getDBkey() !== 'WD_native_recent_B_child'))) {
 			throw new RuntimeException('Not the exact disposable subject or source');
@@ -86,7 +94,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$page = $services->getWikiPageFactory()->newFromTitle($title);
 		$before = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
 		$historical = null;
-		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent || $parentVisibilityEvent) {
+		if ($event === 'template-hide' || $event === 'template-restore' || $subjectVisibilityEvent || $parentVisibilityEvent || $messageVisibility) {
 			$latest = $services->getRevisionLookup()->getRevisionById($before['revision']);
 			$historical = $latest ? $latest->getParentId() : 0;
 			$old = $historical ? $services->getRevisionLookup()->getRevisionById($historical) : null;
@@ -94,19 +102,24 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				throw new RuntimeException('Unexpected historical fixture');
 			}
 			$source = $latest->getContent(SlotRecord::MAIN)->serialize();
-			if ($parentVisibilityEvent ? !str_contains($source, 'WD successor public parent summary') : ($subjectVisibilityEvent ?
+			if ($messageVisibility ? $source !== 'WD successor public interface source' :
+				($parentVisibilityEvent ? !str_contains($source, 'WD successor public parent summary') : ($subjectVisibilityEvent ?
 				($projectFixture ? $source !== 'WD revised ordinary public content' :
 					!str_contains($source, 'WD graph readable summary after own save')) :
-				$source !== 'WD successor public template bytes')) {
+				$source !== 'WD successor public template bytes'))) {
 				throw new RuntimeException('Unexpected current fixture source');
 			}
 			$context = \MediaWiki\Context\RequestContext::getMain();
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide'], true) ? 1 : 0,
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide', 'message-hide', 'message-hide-blocked'], true) ? 1 : 0,
 			], 'comment' => 'Disposable retained file visibility']);
-			if (!$status->isOK() || $status->successCount !== 1) {
+			if ($event === 'message-hide-blocked') {
+				if ($status->successCount !== 0 || !$status->hasMessage('wikidebates-file-security-fence-unavailable')) {
+					throw new RuntimeException('Native RevDel did not refuse at the security fence');
+				}
+			} elseif (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}
 		} elseif ($event === 'purge') {
@@ -116,12 +129,17 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				usleep(20000);
 			}
 			if (!$page->doPurge()) { throw new RuntimeException('Native purge failed'); }
-		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit' || $event === 'parent-edit') {
+		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit' || $event === 'parent-edit' || $event === 'message-edit') {
 			$content = $page->getContent();
 			if (!$content || $content->getModel() !== CONTENT_MODEL_WIKITEXT) {
 				throw new RuntimeException('Unexpected fixture content');
 			}
-			if ($event === 'template-edit') {
+			if ($event === 'message-edit') {
+				if ($content->serialize() !== 'WD original public interface source') {
+					throw new RuntimeException('Unexpected original interface-source fixture');
+				}
+				$content = ContentHandler::makeContent('WD successor public interface source', $title);
+			} elseif ($event === 'template-edit') {
 				if ($content->serialize() !== 'WD updated public template bytes') {
 					throw new RuntimeException('Unexpected original template fixture');
 				}
@@ -163,11 +181,22 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		Title::clearCaches();
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		if (in_array($event, ['save', 'template-edit', 'parent-edit'], true) === ($after['revision'] === $before['revision']) ||
+		if (in_array($event, ['save', 'template-edit', 'parent-edit', 'message-edit'], true) === ($after['revision'] === $before['revision']) ||
 			($event === 'purge' && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
 		$observed = [];
+		if ($messageVisibility) {
+			$bits = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+				->select('rev_deleted')->from('revision')->where(['rev_id' => $historical, 'rev_page' => $id])
+				->caller(__METHOD__)->fetchField();
+			$expected = $event === 'message-hide-blocked' ? 0 : \MediaWiki\Revision\RevisionRecord::DELETED_TEXT;
+			if ($bits === false || (int)$bits !== $expected) {
+				throw new RuntimeException('Unexpected native historical interface-source visibility');
+			}
+			$observed['historical_visibility'] = (int)$bits;
+			$factory->commitPrimaryChanges(__METHOD__);
+		}
 		if ($projectFixture || $parentFixture) {
 			$pending = GraphChangeJournal::pending(GraphStore::database());
 			$observed = ['graph_pending' => count($pending),

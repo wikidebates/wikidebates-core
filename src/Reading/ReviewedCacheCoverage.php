@@ -31,7 +31,7 @@ final class ReviewedCacheCoverage {
 			// Only the two exact released/reviewed companion pairs. The
 			// intermediate lab Store versions are not deployment candidates.
 			HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-				'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce'],
+				'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
 			FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 				'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 			Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
@@ -41,7 +41,7 @@ final class ReviewedCacheCoverage {
 			FragmentService::class => '8775352ccfc93c734ba421191315ebee93e3e313',
 			FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
 			FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
-			FileSecurityFence::class => '1b2fbd3dd5af4069f7b24f11a8eef98c946f7772',
+			FileSecurityFence::class => '78ddee8627a48fdf31636fd733100491d704142e',
 			FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 			LiteralFileReplayReview::class => '2d0c96ef61cb4d42deb0bf3f503f9b4b05750cc9',
 			LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
@@ -75,6 +75,7 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][1]],
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][2], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][3], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
