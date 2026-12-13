@@ -72,8 +72,91 @@ final class ReviewedCacheCoverage {
 		}
 	}
 
+	/**
+	 * Diagnostic observations of a refused disk snapshot, not an admission
+	 * predicate. Multiple signals can apply. Use the reviewed store helpers
+	 * for format-specific checks, and never output identity values or bytes.
+	 * Called only by the optional passive CLI coverage report.
+	 */
+	private static function diskSignals(object $store, ?array $entry, string $generation,
+		string $variant, array $identity, bool $replay): array {
+		if ($entry === null) { return ['decode-failed']; }
+		$class = get_class($store);
+		$html = $store instanceof HtmlStore;
+		$signals = [];
+		$old = $entry['identity'] ?? null;
+		if (!is_array($old)) {
+			$signals[] = 'identity-malformed';
+		} elseif ($old !== $identity) {
+			$start = count($signals);
+			foreach ([
+				'identity-format' => ['format'],
+				'identity-subject' => ['pageid', 'revision'],
+				'identity-touched' => ['touched'],
+				'identity-render-epoch' => ['epoch', 'coreEpoch', 'sourceEpoch'],
+				'identity-graph-contract' => ['contract', 'graphContract'],
+				'identity-skin' => ['skin'],
+			] as $signal => $fields) {
+				foreach ($fields as $field) {
+					if (array_key_exists($field, $old) !== array_key_exists($field, $identity) ||
+						($old[$field] ?? null) !== ($identity[$field] ?? null)) {
+						$signals[] = $signal;
+						break;
+					}
+				}
+			}
+			if (count($signals) === $start || array_diff_key($old, $identity) ||
+				array_diff_key($identity, $old)) {
+				$signals[] = 'identity-other';
+			}
+		}
+		if (($entry['generation'] ?? null) !== $generation) {
+			$signals[] = 'write-generation-mismatch';
+		}
+		$metadata = $entry['metadata'] ?? null;
+		$sourceBound = $html || (is_array($metadata) &&
+			self::invoke($class, 'sourceBound', null, $metadata));
+		$created = $entry['created'] ?? null;
+		$expires = $entry['expires'] ?? null;
+		$now = time();
+		if (!is_int($created) || !is_int($expires)) {
+			$signals[] = 'deadline-malformed';
+		} else {
+			if ($sourceBound && $expires <= $now) {
+				$signals[] = 'stored-deadline-elapsed';
+			}
+			if (!self::invoke($class, 'hasPublicationDeadline', null, $entry) &&
+				self::invoke($class, 'expiresAt', $store, $created) <= $now) {
+				$signals[] = 'configured-ttl-elapsed';
+			}
+		}
+		if (!is_string($entry['body'] ?? null) ||
+			!is_array($html ? ($entry['headers'] ?? null) : $metadata)) {
+			$signals[] = 'payload-shape-refused';
+		}
+		if ($html) {
+			if (($entry['variant'] ?? null) !== $variant) {
+				$signals[] = 'variant-mismatch';
+			}
+			$proof = $entry['reviewed_proof'] ?? null;
+			if (!is_array($proof) || !self::invoke($class, 'proofMatches', null, $proof, $entry['body'] ?? null)) {
+				$signals[] = 'html-proof-shape-or-digest';
+			}
+		}
+		if (!array_key_exists('retention', $entry)) {
+			$signals[] = 'seal-absent';
+		} elseif (!self::invoke($class, 'supportedSeal', null, $entry['retention'])) {
+			$signals[] = 'seal-shape-refused';
+		}
+		// This is an observation of the candidate route, not proof that
+		// permitting replay would admit the entry.
+		$signals[] = $replay ? 'sealed-candidate-refused' : 'replay-candidate-disabled';
+		return $signals;
+	}
+
 	/** The caller releases this lock before any SQL proof validation. */
-	private static function snapshot(object $store, string $page, string $variant, array $identity): array {
+	private static function snapshot(object $store, string $page, string $variant, array $identity,
+		?array &$signals = null): array {
 		$class = get_class($store);
 		$dir = self::invoke($class, 'pageDirectory', $store, $page, false);
 		$path = $store instanceof HtmlStore
@@ -89,6 +172,7 @@ final class ReviewedCacheCoverage {
 			if (!flock($lock, LOCK_SH | LOCK_NB)) { return ['busy', null]; }
 			$generation = @file_get_contents($dir . '/generation');
 			if (!is_string($generation) || !preg_match('/\A[a-f0-9]{32}\z/D', $generation)) {
+				if ($signals !== null) { $signals = ['generation-unavailable']; }
 				return ['invalid', null];
 			}
 			// Decode once under the same existing lock. Exact and sealed
@@ -98,6 +182,7 @@ final class ReviewedCacheCoverage {
 			$retained = FileReplayPolicy::indirectEnabled()
 				? self::invoke($class, 'retainedGeneration', $store, $dir, $generation) : null;
 			$entry = self::invoke($class, 'decode', $store, $path);
+			$original = $signals !== null ? $entry : null;
 			if ($store instanceof HtmlStore) {
 				if (self::invoke($class, 'validEntry', $store, $entry, $generation, $identity) &&
 					($entry['variant'] ?? null) === $variant) {
@@ -110,12 +195,15 @@ final class ReviewedCacheCoverage {
 				if ($strict !== null) { return ['candidate', $strict]; }
 				$entry = $replay ? self::invoke($class, 'validatedSealedCandidate', $store, $entry, $generation, $retained) : null;
 			}
+			if ($entry === null && $signals !== null) {
+				$signals = self::diskSignals($store, $original, $generation, $variant, $identity, $replay);
+			}
 			return $entry !== null ? ['candidate', $entry] : ['invalid', null];
 		} finally { fclose($lock); }
 	}
 
 	/** Observes canonical prewarm variants, not request-level cache eligibility. */
-	private static function observe(Title $title, array $page, bool $argument): array {
+	private static function observe(Title $title, array $page, bool $argument, ?array &$diagnostics = null): array {
 		$services = MediaWikiServices::getInstance();
 		$config = $services->getMainConfig();
 		$lang = $config->get('LanguageCode');
@@ -146,7 +234,9 @@ final class ReviewedCacheCoverage {
 			$identity = self::invoke(GraphHtmlCache::class, 'identity', null, $config, $contract,
 				$actualSkin, $id, $rev, $touched);
 			$variant = GraphHtmlProfile::forPrewarm($config, $title, $actualSkin, $contract, $variant, $identity) ?? $variant;
-			[$state, $entry] = self::snapshot($html, $key, $variant, $identity);
+			$signals = $diagnostics !== null ? [] : null;
+			[$state, $entry] = self::snapshot($html, $key, $variant, $identity, $signals);
+			if ($diagnostics !== null && $signals) { $diagnostics[$name] = $signals; }
 			$result[$name] = $state === 'candidate' ?
 				(self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
 				: $state;
@@ -165,7 +255,9 @@ final class ReviewedCacheCoverage {
 				'epoch' => $config->get('WikidebatesReadingCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
 				'format' => 5, 'sourceEpoch' => $config->get('MinervaFileCacheEpoch'), 'graphContract' => $contract];
 			$store = self::invoke(FragmentService::class, 'openStore', null, false);
-			[$state, $entry] = $store ? self::snapshot($store, $key, $variant, $identity) : ['missing', null];
+			$signals = $diagnostics !== null ? [] : null;
+			[$state, $entry] = $store ? self::snapshot($store, $key, $variant, $identity, $signals) : ['missing', null];
+			if ($diagnostics !== null && $signals) { $diagnostics['reading'] = $signals; }
 			$result['reading'] = $state === 'candidate' ?
 				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity, $variant) ?
 					'admitted' : 'proof-refused') : $state;
@@ -195,7 +287,7 @@ final class ReviewedCacheCoverage {
 	 * publish a file, or advance a checkpoint. Call under the Farm shared
 	 * deployment lock, with the reviewed graph context checked before/after.
 	 */
-	public static function sampleHtml(string $seed, int $budget = 20): array {
+	public static function sampleHtml(string $seed, int $budget = 20, bool $explainDisk = false): array {
 		if (PHP_SAPI !== 'cli' || $budget < 1 || $budget > 60 ||
 			!preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/D', $seed)) {
 			throw new \InvalidArgumentException('Invalid bounded coverage sample');
@@ -240,6 +332,7 @@ final class ReviewedCacheCoverage {
 			$report[$group] = ['population' => $population[$group], 'selected' => count($items),
 				'checked' => 0, 'excluded_or_changed' => 0, 'variants' => [],
 				'joint' => ['all-admitted' => 0, 'some-admitted' => 0, 'none-admitted' => 0, 'uncertain' => 0]];
+			if ($explainDisk) { $report[$group]['disk_refusal_signals'] = []; }
 			foreach ($items as $rank => $id) { $work[$rank] = [$group, $id]; }
 		}
 		ksort($work, SORT_STRING);
@@ -258,7 +351,8 @@ final class ReviewedCacheCoverage {
 				$report[$group]['excluded_or_changed']++;
 				continue;
 			}
-			$result = self::observe($title, $page, $group === 'arguments');
+			$diagnostics = $explainDisk ? [] : null;
+			$result = self::observe($title, $page, $group === 'arguments', $diagnostics);
 			if (AnonymousCacheSafety::forTitle($title) !== $page ||
 				ArgumentCategory::containsPage($db, $id, $category) !== ($group === 'arguments')) {
 				$report[$group]['excluded_or_changed']++;
@@ -266,6 +360,14 @@ final class ReviewedCacheCoverage {
 			}
 			$report[$group]['checked']++;
 			$report[$group]['joint'][self::jointState($result, $group === 'arguments')]++;
+			if ($diagnostics !== null) {
+				foreach ($diagnostics as $variant => $signals) {
+					foreach ($signals as $signal) {
+						$report[$group]['disk_refusal_signals'][$variant][$signal] =
+							($report[$group]['disk_refusal_signals'][$variant][$signal] ?? 0) + 1;
+					}
+				}
+			}
 			foreach ($result as $variant => $state) {
 				$report[$group]['variants'][$variant][$state] =
 					($report[$group]['variants'][$variant][$state] ?? 0) + 1;
