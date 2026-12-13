@@ -106,6 +106,7 @@ try {
 		['BYPASS; reason=graph-proof', [], 'RETRY_REVIEWED_GRAPH_PROOF'],
 		['BYPASS; reason=parser-proof-mixed', [], 'RETRY_REVIEWED_PARSER_PROOF'],
 		['BYPASS; reason=parser-expiry', [], 'RETRY_REVIEWED_PARSER_EXPIRY'],
+		['BYPASS; reason=parser-deadline-elapsed', [], 'RETRY_REVIEWED_PARSER_DEADLINE'],
 		['BYPASS; reason=not-stored', [], 'RETRY_REVIEWED_NOT_STORED'],
 		['', [], 'RETRY_REVIEWED_NO_HEADER'],
 		['BYPASS; reason=DO_NOT_LOG_FIXTURE', [], 'RETRY_REVIEWED_BYPASS'],
@@ -619,6 +620,20 @@ try {
 		($scanCookie['phases']['minerva'] ?? null) === 'BYPASS-header-set-cookie' &&
 		$scanCookieCalls === CachePreparationCoordinator::PHASES,
 		'The scan can advance past an uncachable cookie-setting response without saving Minerva HTML');
+	$deadline = CachePreparationResults::interpret('minerva', 17, 0,
+		$minerva(['BYPASS' => 1, 'bypassReasons' => ['parser-deadline-elapsed' => 1]]));
+	$check($deadline === ['ok' => false, 'status' => 'BYPASS-parser-deadline-elapsed'],
+		'An elapsed deadline must preserve the pending queue, not be acknowledged as a no-cache policy');
+	$check(!CachePreparationCoordinator::hasExplicitNoCachePolicy([
+		'vector' => 'SKIPPED_CACHE_POLICY', 'minerva' => $deadline['status']
+	]), 'A transient mobile deadline cannot complete a no-cache race');
+	$check(!CachePreparationCoordinator::hasExplicitNoCachePolicy([
+		'vector' => 'SKIPPED_CACHE_POLICY',
+		'minerva' => 'android=BYPASS-parser-expiry;iphone=BYPASS-parser-deadline-elapsed'
+	]), 'Mixed mobile outcomes cannot prove an explicit no-cache policy');
+	$check(CachePreparationCoordinator::hasExplicitNoCachePolicy([
+		'vector' => 'SKIPPED_CACHE_POLICY', 'minerva' => 'BYPASS-parser-expiry'
+	]), 'Existing explicit legacy no-cache classification is preserved');
 	$check(CachePreparationResults::interpret('minerva', 17, 0,
 		$minerva(['BYPASS' => 1, 'bypassReasons' => ['storage-error' => 1]])) ===
 		['ok' => false, 'status' => 'BYPASS-storage-error'],

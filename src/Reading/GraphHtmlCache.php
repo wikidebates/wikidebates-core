@@ -549,7 +549,8 @@ final class GraphHtmlCache {
 						$state->blocked !== null => $state->blocked,
 						!$state->complete => 'output-incomplete',
 						!$state->seen => 'parser-output-missing',
-						$state->expires <= time() => 'parser-expiry',
+						// A cacheable output whose deadline elapsed is a retry, not an explicit no-cache policy.
+						$state->expires <= time() => 'parser-deadline-elapsed',
 						headers_sent() => 'headers-sent',
 						http_response_code() !== 200 => 'http-status',
 						$out->getRedirect() !== '' => 'redirect',
