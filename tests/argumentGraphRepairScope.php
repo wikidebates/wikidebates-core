@@ -181,11 +181,40 @@ same( 'backfill-row-mismatch', $step()['reason'], 'Verification rejects equal-co
 $notReady();
 $discard();
 
-// Final build restarts from zero, then resumes over many committed
-// fill and verification chunks. Only the terminal transaction creates
-// a completed generation. No single chunk scans the full inventory.
+// Final build continues even as explicitly indexed writers commit.
+// Synthetic writer uses exactly the graph writer's epoch + source contract.
+$writeIndexed = static function ( array $ids, callable $mutate ) use ( $db, $commit ): void {
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $ids, $mutate ): void {
+		$before = Journal::epoch( $db, true );
+		$mutate();
+		Journal::advance( $db, $before );
+		ArgumentGraphDependencyIndex::synchronize( $db, $before, $before + 1, $ids );
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+};
 $start();
-$steps = $fillSteps = $auditSteps = 0;
+$first = $step( 3 );
+same( 'building', $first['status'], 'New build has a durable prefix' );
+same( 20, $first['after'], 'Includes source inserted during abandoned build' );
+$writeIndexed( [ 12, 15, 9001 ], static function () use ( $db, $source ): void {
+	$source( 12, 'Indexed_behind_fill', [] );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => 15 ], __METHOD__ );
+	$source( 9001, 'Indexed_beyond_upper_bound', [] );
+} );
+$notReady();
+$rowsFor = static function ( int $id ) use ( $db, $index, $commit ): int {
+	$count = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $index )
+		->where( [ 'wdi_source' => $id ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	return $count;
+};
+same( 1, $rowsFor( 12 ), 'New source behind fill cursor indexed immediately' );
+same( 0, $rowsFor( 15 ), 'Removed source behind fill cursor has no obsolete rows' );
+same( 0, $rowsFor( 9001 ), 'Future source remains for bounded scan' );
+$steps = 1;
+$fillSteps = 1;
+$auditSteps = 0;
+$mutatedAudit = false;
 for ( $i = 0; $i < 100; $i++ ) {
 	$built = $step();
 	$steps++;
@@ -198,10 +227,34 @@ for ( $i = 0; $i < 100; $i++ ) {
 		$fillSteps++;
 	} else {
 		$auditSteps++;
+		if ( !$mutatedAudit && ( $built['after'] ?? 0 ) > 30 ) {
+			// Remove an already verified source, add one behind the
+			// cursor, change an already checked dependency set, and
+			// extend the as-yet-unchecked inventory. No cursor reset.
+			$beforeCursor = $built['after'];
+			$writeIndexed( [ 10, 11, 12, 9002 ], static function () use ( $db, $source ): void {
+				$db->delete( GraphStore::PAGES, [ 'wagp_page' => 12 ], __METHOD__ );
+				$source( 11, 'Indexed_behind_audit', [] );
+				$source( 9002, 'Indexed_beyond_audit_bound', [] );
+				$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => '[]' ], [ 'wagp_page' => 10 ], __METHOD__ );
+			} );
+			same( 0, $rowsFor( 12 ), 'Verified deleted source removed' );
+			same( 1, $rowsFor( 11 ), 'New source behind audit cursor checked immediately' );
+			same( 1, $rowsFor( 10 ), 'Obsolete verified transclusion rows removed' );
+			same( 1, $rowsFor( 9002 ), 'New source above audit bound indexed' );
+			$control = $db->newSelectQueryBuilder()->select( [ 'wdb_after', 'wdb_through' ] )
+				->from( ArgumentGraphDependencyIndex::BUILD )->where( [ 'wdb_id' => 1 ] )
+				->caller( __METHOD__ )->fetchRow();
+			$commit();
+			same( $beforeCursor, (int)$control->wdb_after, 'Concurrent writer preserves audit cursor' );
+			same( 9002, (int)$control->wdb_through, 'Concurrent writer extends audit upper bound' );
+			$mutatedAudit = true;
+		}
 	}
 	$notReady();
 }
 same( 'complete', $built['status'], 'Completed two-pass shadow generation' );
+check( $mutatedAudit, 'Concurrent audit mutation actually exercised' );
 same( false, $built['authoritative'], 'Backfill does not authorize graph reads' );
 check( $fillSteps > 1 && $auditSteps > 1, 'Both phases use multiple transactions' );
 check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Terminal generation matches actual epoch' );
@@ -212,6 +265,18 @@ same( false, $expected['authoritative'], 'No authority from normalized rows' );
 same( count( $expected['rows'] ), $built['rows'], 'Generation row count independently checked' );
 check( in_array( 9000, array_column( $expected['rows'], 'source' ), true ), 'Edge-only source included' );
 $commit();
+// Restore the original two transclusion observations for the unchanged
+// scope parity tests, through the completed generation writer.
+$writeIndexed( [ 10 ], static function () use ( $db ): void {
+	$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => json_encode( [
+		[ 'namespace' => NS_TEMPLATE, 'title' => '123', 'page' => 0, 'revision' => 0, 'fingerprint' => 'missing' ],
+		[ 'namespace' => NS_TEMPLATE, 'title' => 'Old_template', 'page' => 70, 'revision' => 71,
+			'fingerprint' => str_repeat( 'c', 64 ) ],
+	], JSON_THROW_ON_ERROR ) ], [ 'wagp_page' => 10 ], __METHOD__ );
+} );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Completed generation catches up exactly' );
+$commit();
+echo 'WD_DEPENDENCY_INDEX_LIVE_BUILD=PASS ' . $db->getType() . "\n";
 same( 'generation-already-exists', ArgumentGraphDependencyIndex::discardBackfillFixtureStep( $db )['reason'],
 	'Completed generation cannot be discarded by incomplete-build path' );
 $commit();

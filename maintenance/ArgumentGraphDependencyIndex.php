@@ -289,10 +289,10 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
-	 * Resume a bounded build or verification chunk. An ordinary writer
-	 * is free to commit BETWEEN chunks. If it advances the epoch, the
-	 * entire incomplete build is stale; never adopt the new epoch or
-	 * skip over a newly inserted ID behind the saved cursor.
+	 * Resume a bounded build or verification chunk. Indexed writers can
+	 * advance the build epoch atomically with their exact changed sources.
+	 * An UNINDEXED epoch advance still makes the build stale. Never adopt
+	 * an epoch or cursor without the corresponding maintained rows.
 	 * The second pass walks the union of graph AND index sources and
 	 * checks exact row keys, catching missing/extra rows at equal counts.
 	 * The only completed-generation insert occurs after that pass, under
@@ -424,6 +424,100 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
+	 * Read back the exact changed rows under the writer's existing lock.
+	 * This also rechecks replacements in the already verified audit prefix.
+	 */
+	private static function matchesSourceRows( IDatabase $db, array $sources, array $expected ): bool {
+		$wanted = array_fill_keys( array_map( [ self::class, 'key' ], $expected ), true );
+		$count = 0;
+		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
+			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
+			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$key = self::key( self::fromRow( $row ) );
+			if ( ++$count > self::MAX_BATCH_ROWS || !isset( $wanted[$key] ) ) {
+				return false;
+			}
+			unset( $wanted[$key] );
+		}
+		return !$wanted;
+	}
+
+	/**
+	 * Keep a live incomplete build coherent with an explicit indexed
+	 * writer, without resetting either cursor. During fill only the
+	 * prefix already visited is maintained; future IDs will be scanned.
+	 * During audit every changed source is replaced, and rows behind the
+	 * audit cursor are checked again before their count is credited.
+	 * Both the upper bound and epoch advance atomically. No generation
+	 * is published by this method. Its input must be the exact source
+	 * set of the owning graph write (the existing lab writer contract).
+	 */
+	private static function synchronizeBuild( IDatabase $db, object $build, int $before,
+		int $after, array $sources ): void {
+		$phase = $build->wdb_phase;
+		$cursor = (int)$build->wdb_after;
+		$through = (int)$build->wdb_through;
+		$rows = (int)$build->wdb_rows;
+		$checked = (int)$build->wdb_checked;
+		if ( (int)$build->wdb_epoch !== $before || !in_array( $phase, [ 'build', 'audit' ], true ) ||
+			!self::validId( $cursor, true ) || !self::validId( $through, true ) || $cursor > $through ||
+			$rows < 0 || $rows > self::MAX_ROWS || $checked < 0 || $checked > $rows ||
+			( $phase === 'build' && $checked !== 0 ) ) {
+			throw new RuntimeException( 'fixture-index-stale-build' );
+		}
+		$maintain = $phase === 'audit' ? $sources :
+			array_values( array_filter( $sources, static fn ( int $id ): bool => $id <= $cursor ) );
+		$through = max( $through, max( $sources ) );
+		$old = $oldPrefix = 0;
+		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
+			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$id = (int)$row->wdi_source;
+			if ( ++$old > self::MAX_BATCH_ROWS || ( $phase === 'build' && $id > $cursor ) ) {
+				throw new RuntimeException( 'fixture-index-build-write-budget-or-prefix' );
+			}
+			$oldPrefix += $id <= $cursor ? 1 : 0;
+		}
+		$replacement = [];
+		if ( $maintain ) {
+			$expected = self::expected( $db, $maintain, true );
+			if ( $expected['status'] !== 'candidate' ) {
+				throw new RuntimeException( 'fixture-index-projection-unavailable' );
+			}
+			$replacement = $expected['rows'];
+		}
+		$newPrefix = 0;
+		foreach ( $replacement as $row ) {
+			$newPrefix += $row['source'] <= $cursor ? 1 : 0;
+		}
+		$count = $rows - $old + count( $replacement );
+		$newChecked = $phase === 'audit' ? $checked - $oldPrefix + $newPrefix : 0;
+		if ( $old > $rows || $count < 0 || $count > self::MAX_ROWS ||
+			( $phase === 'audit' && $oldPrefix > $checked ) ||
+			$newChecked < 0 || $newChecked > $count ) {
+			throw new RuntimeException( 'fixture-index-build-row-budget' );
+		}
+		if ( $maintain ) {
+			$db->delete( self::TABLE, [ 'wdi_source' => $maintain ], __METHOD__ );
+			if ( $db->affectedRows() !== $old ) {
+				throw new RuntimeException( 'fixture-index-delete-mismatch' );
+			}
+			self::insertRows( $db, $replacement );
+			if ( !self::matchesSourceRows( $db, $maintain, $replacement ) ) {
+				throw new RuntimeException( 'fixture-index-build-row-mismatch' );
+			}
+		}
+		$db->update( self::BUILD, [
+			'wdb_epoch' => $after, 'wdb_through' => $through, 'wdb_rows' => $count,
+			'wdb_checked' => $newChecked,
+		], [ 'wdb_id' => 1, 'wdb_epoch' => $before, 'wdb_phase' => $phase,
+			'wdb_after' => $cursor ], __METHOD__ );
+		if ( $db->affectedRows() !== 1 ) {
+			throw new RuntimeException( 'fixture-index-build-generation-mismatch' );
+		}
+	}
+
+	/**
 	 * Called only by explicit experimental direct writers or batches,
 	 * after graph writes and any exact journal acknowledgements but
 	 * BEFORE their owning commit. Sources come from the actual writes,
@@ -436,10 +530,24 @@ final class ArgumentGraphDependencyIndex {
 			Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'fixture-index-invalid-boundary' );
 		}
+		if ( !$sources || !array_is_list( $sources ) || count( $sources ) > 100 ||
+			count( array_unique( $sources ) ) !== count( $sources ) ) {
+			throw new RuntimeException( 'fixture-index-invalid-sources' );
+		}
+		foreach ( $sources as $id ) {
+			if ( !self::validId( $id ) ) {
+				throw new RuntimeException( 'fixture-index-invalid-sources' );
+			}
+		}
 		$control = $db->newSelectQueryBuilder()->select( [ 'wdg_epoch', 'wdg_rows' ] )
 			->from( self::GENERATION )->where( [ 'wdg_id' => 1 ] )
 			->forUpdate()->caller( __METHOD__ )->fetchRow();
-		if ( !$control || (int)$control->wdg_epoch !== $before ||
+		$build = self::buildControl( $db );
+		if ( !$control && $build ) {
+			self::synchronizeBuild( $db, $build, $before, $after, $sources );
+			return;
+		}
+		if ( !$control || $build || (int)$control->wdg_epoch !== $before ||
 			(int)$control->wdg_rows < 0 || (int)$control->wdg_rows > self::MAX_ROWS ) {
 			throw new RuntimeException( 'fixture-index-stale-generation' );
 		}

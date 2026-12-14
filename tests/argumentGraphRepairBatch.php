@@ -436,17 +436,63 @@ same( [], Journal::pending( $db ), 'Only completed campaign drains original toke
 $commit();
 
 // The ordinary campaigns above deliberately invalidated the previous
-// lab generation. Build a fresh SMALL fixture index, never reuse the
-// stale generation. This is not a production online backfill.
+// lab generation. Start a fresh bounded build, then interleave real
+// indexed repair campaigns during its fill and verification phases.
 $db->delete( ArgumentGraphDependencyIndex::TABLE, '*', __METHOD__ );
 $db->delete( ArgumentGraphDependencyIndex::GENERATION, '*', __METHOD__ );
 $commit();
-ArgumentGraphDependencyIndex::initializeFixture( $db );
+same( 'building', ArgumentGraphDependencyIndex::startBackfillFixture( $db )['status'],
+	'Start fresh live shadow build' );
 $commit();
 $indexedCampaign = static fn ( int $maxChunks = 100, ?callable $progress = null,
 	?callable $synchronize = null ): array =>
 	GraphRepairBatch::runCampaign( 100, 3, true, $maxChunks, $progress,
 		false, false, false, $synchronize ?? $syncIndex );
+$buildStep = static function () use ( $db, $commit ): array {
+	$result = ArgumentGraphDependencyIndex::backfillFixtureStep( $db, 2 );
+	$commit();
+	return $result;
+};
+$first = $buildStep();
+same( 'building', $first['status'], 'Real graph fill starts' );
+$save( $list, $oldList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+same( 'reconciled-candidates', $indexedCampaign()['status'], 'Real multi-chunk repair while filling shadow index' );
+same( 7, $fanoutCount( 'argument' ), 'Real graph updates during shadow build' );
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Repair during fill does not publish generation' );
+$commit();
+for ( $i = 0; $i < 100; $i++ ) {
+	$filled = $buildStep();
+	if ( $filled['status'] === 'auditing' ) {
+		break;
+	}
+	same( 'building', $filled['status'], 'Fill resumes after actual indexed repair' );
+}
+same( 'auditing', $filled['status'], 'Fill completed without restart' );
+same( 'auditing', $buildStep()['status'], 'First real audit chunk committed' );
+$save( $list, $newList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+same( 'reconciled-candidates', $indexedCampaign()['status'], 'Real multi-chunk repair during verification' );
+same( 7, $fanoutCount( 'missing' ), 'Real graph restored during verification' );
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Repair during audit does not publish generation' );
+$commit();
+for ( $i = 0; $i < 100; $i++ ) {
+	$finished = $buildStep();
+	if ( $finished['status'] === 'complete' ) {
+		break;
+	}
+	same( 'auditing', $finished['status'], 'Verification continues without restart' );
+}
+same( 'complete', $finished['status'], 'Real live build publishes only after verification' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Live build epoch matches after real repairs' );
+$checkIndexCount();
+$commit();
+echo 'WD_DEPENDENCY_INDEX_LIVE_REPAIR=PASS ' . $language . ' ' . $db->getType() . "\n";
+
 $checkCommittedIndex = static function () use ( $db, $checkIndexCount, $commit ): void {
 	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Every committed chunk has matching index generation' );
 	$checkIndexCount();

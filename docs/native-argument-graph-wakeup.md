@@ -485,3 +485,26 @@ capture/dual-write or catch-up protocol and access/permission controls,
 plus a measured lock/latency budget. This is not a production schema or
 a proof against unauthorized same-epoch mutation of already verified
 chunks. Normal maintenance and readers do not use these tables.
+
+### Maintaining an incomplete backfill during indexed graph writes
+
+The explicit lab synchronizer now also maintains a live build. During
+fill, it replaces only the already visited source prefix and extends
+the upper bound for new IDs. During verification, it replaces all
+affected sources, reads back their exact row sets, adjusts the verified
+prefix row count, and extends the bound without resetting the cursor.
+The build epoch advances in the same graph transaction, including
+acknowledgements; a nonparticipating writer still invalidates the build.
+No completed generation is inserted by a repair transaction during
+backfill. The final bounded verification step remains the only publisher.
+
+Tests interleave synthetic source creation, deletion and dependency
+replacement on both sides of both cursors, including IDs above the
+original upper bound, plus real multi-chunk MediaWiki repairs during
+fill and audit. Full exact row parity and generation counts are checked
+after completion. This is conditional on complete participation of all
+graph writers and protection of the private tables; it is not yet a
+production migration. A corrupt cursor, undisclosed changed source,
+unindexed epoch transition, or unexpected same-epoch mutation is not
+made safe simply by the generation matching. Sustained write load and
+measured latency/lock budgets still need review.
