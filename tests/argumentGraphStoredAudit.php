@@ -147,7 +147,30 @@ $partial = $db->doAtomicSection( __METHOD__, static function () use ( $parentPre
 }, IDatabase::ATOMIC_CANCELABLE );
 same( 2, $partial['deferred_terminal_occurrences'], 'Both direct and redirected terminal checks deferred' );
 $commit();
-$pendingTerminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+// Compare the actual compact checkpoint algorithm to the independent
+// original reference in exactly the same database snapshot and clock.
+$terminalCompare = static function ( ?int $clock = null ) use ( $db, $language, $commit ): array {
+	$commit();
+	$now = $clock ?? time();
+	$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $language, $now ): array {
+		$reference = GraphStoredAudit::terminalCoverage( $db, $language, $now );
+		$compact = GraphStoredAudit::terminalCoverageCompact( $db, $language, $now );
+		same( $reference, array_intersect_key( $compact, $reference ),
+			'Compact terminal coverage matches every reference field' );
+		if ( $db->getType() === 'mysql' ) {
+			same( 'compact', $compact['method'], 'Real MariaDB SQL discharge used' );
+			same( $compact['checked_occurrences'],
+				$compact['sql_direct_matches'] + $compact['php_reviewed_occurrences'],
+				'All occurrences checked by exactly one path' );
+		} else {
+			same( 'reference', $compact['method'], 'SQLite preserves reference algorithm' );
+		}
+		return $compact;
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	return $result;
+};
+$pendingTerminals = $terminalCompare();
 same( 'discrepancies', $pendingTerminals['status'], 'Final check cannot pass during mixed v2/v3' );
 same( 2, $pendingTerminals['mismatch_occurrences'], 'Both references to unrefreshed child detected' );
 same( [ $parentId ], $pendingTerminals['source_sample'], 'Numeric parent diagnostic' );
@@ -171,10 +194,14 @@ same( 3, $verified['template_witnessed_sources'], 'Actual template fetches witne
 same( 2, $verified['literal']['agrees'], 'All argumentative sources independently witnessed' );
 same( false, $verified['coverage_certified'], 'One verified refresh does not certify coverage' );
 $commit();
-$terminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+$terminals = $terminalCompare();
 same( 'observations-match', $terminals['status'], 'All terminal states agree after both lots' );
 same( 2, $terminals['checked_occurrences'], 'Direct and redirected arguments checked, not missing target' );
 same( 0, $terminals['mismatch_occurrences'], 'No terminal mismatch after migration' );
+if ( $db->getType() === 'mysql' ) {
+	same( 1, $terminals['sql_direct_matches'], 'Healthy direct occurrence checked entirely in SQL' );
+	same( 1, $terminals['php_reviewed_occurrences'], 'Real redirect still independently checked in PHP' );
+}
 $commit();
 // Exercise the actual periodic worker on a complete real native fixture.
 $progress = [];
@@ -609,7 +636,7 @@ $update( GraphStore::PAGES, [
 	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
 ], [ 'wagp_page' => $childId ] );
 $expectIssue( $parentId, 'terminal-state-mismatch' );
-same( 'discrepancies', GraphStoredAudit::terminalCoverage( $db, $language, time() )['status'],
+same( 'discrepancies', $terminalCompare()['status'],
 	'Global final check also rejects corrupted terminal kind' );
 $commit();
 $update( GraphStore::PAGES, [
@@ -617,6 +644,41 @@ $update( GraphStore::PAGES, [
 ], [ 'wagp_page' => $childId ] );
 
 $first = [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 1 ];
+$direct = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( $first )->caller( __METHOD__ )->fetchRow();
+$commit();
+foreach ( [
+	[ 'wage_child' => null ],
+	[ 'wage_child' => $plainRevision->getPageId() ],
+	[ 'wage_target_title' => '' ],
+	[ 'wage_target_title' => $direct['wage_target_title'] . ' ' ],
+	[ 'wage_target_page' => null ],
+	[ 'wage_target_revision' => 0 ],
+	[ 'wage_trace' => '{' ],
+	[ 'wage_trace' => '[]' ],
+	[ 'wage_resolution' => 'wrong-kind', 'wage_child' => null ],
+] as $damage ) {
+	$update( GraphStore::EDGES, $damage, $first );
+	same( 'discrepancies', $terminalCompare()['status'], 'Compact audit refuses malformed or mismatched direct claim' );
+	$update( GraphStore::EDGES, array_intersect_key( $direct, $damage ), $first );
+}
+// Wrong-kind is a real resolved terminal, not an omitted occurrence.
+// Use an existing valid target state with the debate kind in this
+// isolated terminal-contract fixture; restore every altered field.
+$update( GraphStore::PAGES, [ 'wagp_kind' => RelationRows::DEBATE ], [ 'wagp_page' => $childId ] );
+$update( GraphStore::EDGES, [ 'wage_resolution' => 'wrong-kind', 'wage_child' => null ], $first );
+$wrongKind = $terminalCompare();
+same( 1, $wrongKind['mismatch_occurrences'], 'Valid wrong-kind direct claim passes; old redirected argument fails' );
+if ( $db->getType() === 'mysql' ) {
+	same( 1, $wrongKind['sql_direct_matches'], 'Valid direct wrong-kind checked in SQL' );
+}
+$update( GraphStore::EDGES, array_intersect_key( $direct, [ 'wage_resolution' => true, 'wage_child' => true ] ), $first );
+$update( GraphStore::PAGES, [ 'wagp_kind' => $childState['wagp_kind'] ], [ 'wagp_page' => $childId ] );
+same( 'observations-match', $terminalCompare()['status'], 'Terminal bytes restored exactly' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => time() ], [ 'wagp_page' => $childId ] );
+same( 'discrepancies', $terminalCompare()['status'], 'Expired direct and redirected terminal cannot pass' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => $childState['wagp_valid_until'] ], [ 'wagp_page' => $childId ] );
+echo "WD_COMPACT_TERMINAL_COVERAGE=PASS $language {$db->getType()}\n";
 $update( GraphStore::EDGES, [ 'wage_child' => $plainRevision->getPageId() ], $first );
 $expectIssue( $parentId, 'edge-digest-mismatch' );
 $expectIssue( $parentId, 'invalid-edge-contract' );

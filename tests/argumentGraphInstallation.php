@@ -109,6 +109,11 @@ try {
 	$assessment = ArgumentGraphCheckpointAssessment::observe( $db, $language, 120 );
 	$commit();
 	same( 'observed-clean', $assessment['status'], 'Compact assessment of actual installed graph' );
+	same( 'compact', $assessment['terminal_coverage']['method'], 'Actual installed checkpoint path uses compact terminal audit' );
+	foreach ( [ 'expiry', 'structural', 'unresolved', 'terminal' ] as $phase ) {
+		check( isset( $assessment['assessment_phases_ms'][$phase] ) &&
+			$assessment['assessment_phases_ms'][$phase] >= 0, 'Actual checkpoint phase measured: ' . $phase );
+	}
 	same( 1, $assessment['expiry']['sources'], 'Negative source counts towards lifetime' );
 	same( false, $assessment['checkpoint_written'], 'Assessment writes no checkpoint' );
 	check( $assessment['potential_valid_until'] <= $assessment['expiry']['min_valid_until'] &&
