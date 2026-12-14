@@ -6,6 +6,9 @@ require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 
@@ -98,16 +101,125 @@ for ( $i = 1000; $i < 3000; $i++ ) {
 }
 $db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
 $index = ArgumentGraphDependencyIndex::TABLE;
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
+Journal::initialize( $db );
+$commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$commit();
+// Add an edge-only source beyond the largest state. Keyset enumeration
+// must include it, not just existing page states.
+$db->insert( GraphStore::EDGES, [
+	'wage_parent' => 9000, 'wage_type' => 3, 'wage_position' => 1,
+	'wage_target_raw' => 'Orphan target', 'wage_target_title' => 'Orphan_target',
+	'wage_target_page' => null, 'wage_target_revision' => null, 'wage_child' => null,
+	'wage_resolution' => 'missing', 'wage_trace' => null,
+], __METHOD__ );
+$commit();
+$start = static function () use ( $db, $commit ): void {
+	same( 'building', ArgumentGraphDependencyIndex::startBackfillFixture( $db )['status'], 'Start empty shadow build' );
+	$commit();
+};
+$step = static function ( int $limit = 100 ) use ( $db, $commit ): array {
+	$result = ArgumentGraphDependencyIndex::backfillFixtureStep( $db, $limit );
+	$commit();
+	return $result;
+};
+$notReady = static function () use ( $db, $commit ): void {
+	check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Incomplete index is never a completed generation' );
+	$commit();
+};
+$discard = static function () use ( $db, $commit, $notReady ): void {
+	for ( $i = 0; $i < 100; $i++ ) {
+		$result = ArgumentGraphDependencyIndex::discardBackfillFixtureStep( $db );
+		$commit();
+		$notReady();
+		if ( $result['status'] === 'discarded' ) {
+			return;
+		}
+		same( 'discarding', $result['status'], 'Bounded discard progresses' );
+		check( $result['rows'] <= 5000, 'Discard row budget' );
+	}
+	throw new RuntimeException( 'Discard did not finish in test budget' );
+};
+$start();
+same( 'building', $step( 3 )['status'], 'First bounded fill commits' );
+$notReady();
+$first = $db->newSelectQueryBuilder()->select( 'wdb_after' )->from( ArgumentGraphDependencyIndex::BUILD )
+	->where( [ 'wdb_id' => 1 ] )->caller( __METHOD__ )->fetchField();
+$commit();
+same( 30, (int)$first, 'Durable keyset cursor after three sources' );
+// A competing graph writer inserts a source BEHIND the saved cursor
+// and advances the epoch in its transaction. The old build must refuse.
+$db->doAtomicSection( __METHOD__, static function () use ( $db, $source ): void {
+	$epoch = Journal::epoch( $db, true );
+	$source( 15, 'Inserted_behind_cursor', [] );
+	Journal::advance( $db, $epoch );
+}, IDatabase::ATOMIC_CANCELABLE );
+$commit();
+same( 'backfill-stale-epoch', $step()['reason'], 'Changed graph epoch cannot reuse old cursor' );
+$notReady();
+$discard();
+
+// Fill again with a stable epoch, then corrupt a required row before
+// verification. A preserved row count must not allow publication.
+$start();
+for ( $i = 0; $i < 100; $i++ ) {
+	$filled = $step();
+	$notReady();
+	if ( $filled['status'] === 'auditing' ) {
+		break;
+	}
+	same( 'building', $filled['status'], 'Stable build progresses' );
+}
+same( 'auditing', $filled['status'], 'Fill phase finished within budget' );
+$badKey = [ 'wdi_source' => 20, 'wdi_namespace' => NS_MAIN, 'wdi_title' => 'Intermediate',
+	'wdi_page' => 82, 'wdi_reason' => 'redirect-chain' ];
+$db->delete( $index, $badKey, __METHOD__ );
+same( 1, $db->affectedRows(), 'Remove one necessary observation before second pass' );
+$db->insert( $index, array_replace( $badKey, [ 'wdi_title' => 'Wrong', 'wdi_page' => 83 ] ), __METHOD__ );
+$commit();
+same( 'backfill-row-mismatch', $step()['reason'], 'Verification rejects equal-count corruption' );
+$notReady();
+$discard();
+
+// Final build restarts from zero, then resumes over many committed
+// fill and verification chunks. Only the terminal transaction creates
+// a completed generation. No single chunk scans the full inventory.
+$start();
+$steps = $fillSteps = $auditSteps = 0;
+for ( $i = 0; $i < 100; $i++ ) {
+	$built = $step();
+	$steps++;
+	if ( $built['status'] === 'complete' ) {
+		break;
+	}
+	check( in_array( $built['status'], [ 'building', 'auditing' ], true ), 'Bounded fill or audit step succeeds' );
+	check( ( $built['sources'] ?? 0 ) <= 100, 'Per-chunk source budget' );
+	if ( $built['status'] === 'building' ) {
+		$fillSteps++;
+	} else {
+		$auditSteps++;
+	}
+	$notReady();
+}
+same( 'complete', $built['status'], 'Completed two-pass shadow generation' );
+same( false, $built['authoritative'], 'Backfill does not authorize graph reads' );
+check( $fillSteps > 1 && $auditSteps > 1, 'Both phases use multiple transactions' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Terminal generation matches actual epoch' );
+$commit();
 $expected = ArgumentGraphDependencyIndex::expected( $db );
 same( 'candidate', $expected['status'], 'Complete shadow index proposal' );
 same( false, $expected['authoritative'], 'No authority from normalized rows' );
-foreach ( array_chunk( $expected['rows'], 100 ) as $chunk ) {
-	$rows = array_map( static fn ( array $row ): array => [
-		'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'], 'wdi_title' => $row['title'],
-		'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
-	], $chunk );
-	$db->insert( $index, $rows, __METHOD__ );
-}
+same( count( $expected['rows'] ), $built['rows'], 'Generation row count independently checked' );
+check( in_array( 9000, array_column( $expected['rows'], 'source' ), true ), 'Edge-only source included' );
+$commit();
+same( 'generation-already-exists', ArgumentGraphDependencyIndex::discardBackfillFixtureStep( $db )['reason'],
+	'Completed generation cannot be discarded by incomplete-build path' );
+$commit();
+same( 'generation-already-exists', ArgumentGraphDependencyIndex::startBackfillFixture( $db )['reason'],
+	'Completed generation cannot be implicitly replaced' );
+$commit();
+echo 'WD_DEPENDENCY_INDEX_BACKFILL=PASS ' . $db->getType() .
+	' steps=' . $steps . ' rows=' . $built['rows'] . "\n";
 $audit = ArgumentGraphDependencyIndex::audit( $db );
 same( 'matching', $audit['status'], 'Exact independently normalized rows match' );
 same( false, $audit['authoritative'], 'Index audit not a certificate' );

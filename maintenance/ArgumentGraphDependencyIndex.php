@@ -14,6 +14,7 @@ use Wikimedia\Rdbms\IDatabase;
 final class ArgumentGraphDependencyIndex {
 	public const TABLE = 'wd_lab_graph_dependency_index';
 	public const GENERATION = 'wd_lab_graph_dependency_generation';
+	public const BUILD = 'wd_lab_graph_dependency_build';
 	private const MAX_BATCH_ROWS = 5000;
 	private const MAX_STATES = 100000;
 	private const MAX_EDGES = 250000;
@@ -184,7 +185,7 @@ final class ArgumentGraphDependencyIndex {
 	public static function initializeFixture( IDatabase $db ): array {
 		return $db->doAtomicSection( __METHOD__, static function () use ( $db ): array {
 			$epoch = Journal::epoch( $db, true );
-			foreach ( [ self::TABLE => 'wdi_source', self::GENERATION => 'wdg_id' ] as $table => $column ) {
+			foreach ( [ self::TABLE => 'wdi_source', self::GENERATION => 'wdg_id', self::BUILD => 'wdb_id' ] as $table => $column ) {
 				if ( $db->newSelectQueryBuilder()->select( $column )->from( $table )
 					->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField() !== false ) {
 					throw new RuntimeException( 'fixture-index-not-empty' );
@@ -200,6 +201,226 @@ final class ArgumentGraphDependencyIndex {
 			], __METHOD__ );
 			return [ 'epoch' => $epoch, 'rows' => count( $expected['rows'] ), 'authoritative' => false ];
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/** All backfill steps own a short primary transaction, never a caller snapshot. */
+	private static function backfillTransaction( IDatabase $db, callable $step ): array {
+		if ( $db->trxLevel() ) {
+			throw new LogicException( 'Backfill requires a fresh dedicated primary transaction' );
+		}
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $step ): array {
+			$epoch = Journal::epoch( $db, true );
+			// A completed generation is never implicitly replaced or deleted.
+			if ( $db->newSelectQueryBuilder()->select( 'wdg_id' )->from( self::GENERATION )
+				->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField() !== false ) {
+				return self::unavailable( 'generation-already-exists' );
+			}
+			return $step( $epoch );
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	private static function buildControl( IDatabase $db ): ?object {
+		$row = $db->newSelectQueryBuilder()->select( '*' )->from( self::BUILD )
+			->where( [ 'wdb_id' => 1 ] )->forUpdate()->caller( __METHOD__ )->fetchRow();
+		return $row ?: null;
+	}
+
+	/** Stored graph rows only, including orphaned edges. Not page inventory. */
+	private static function inventoryTables( bool $includeIndex ): array {
+		$tables = [ GraphStore::PAGES => 'wagp_page', GraphStore::EDGES => 'wage_parent' ];
+		return $includeIndex ? $tables + [ self::TABLE => 'wdi_source' ] : $tables;
+	}
+
+	private static function upperBound( IDatabase $db, bool $includeIndex ): int {
+		$upper = 0;
+		foreach ( self::inventoryTables( $includeIndex ) as $table => $column ) {
+			if ( $db->newSelectQueryBuilder()->select( $column )->from( $table )
+				->where( $db->expr( $column, '<', 1 ) )->limit( 1 )
+				->caller( __METHOD__ )->fetchField() !== false ) {
+				throw new RuntimeException( 'backfill-invalid-source' );
+			}
+			$id = (int)$db->newSelectQueryBuilder()->select( $column )->from( $table )
+				->orderBy( $column, 'DESC' )->limit( 1 )->caller( __METHOD__ )->fetchField();
+			if ( !self::validId( $id, true ) ) {
+				throw new RuntimeException( 'backfill-invalid-source' );
+			}
+			$upper = max( $upper, $id );
+		}
+		return $upper;
+	}
+
+	/** Keyset union; at most 100 distinct source IDs, not a whole-graph scan. */
+	private static function nextSources( IDatabase $db, int $after, int $through,
+		int $limit, bool $includeIndex ): array {
+		$ids = [];
+		foreach ( self::inventoryTables( $includeIndex ) as $table => $column ) {
+			$query = $db->newSelectQueryBuilder()->select( $column )->from( $table )->where( [
+				$db->expr( $column, '>', $after ), $db->expr( $column, '<=', $through ),
+			] )->groupBy( $column )->orderBy( $column )->limit( $limit )->caller( __METHOD__ );
+			foreach ( $query->fetchFieldValues() as $id ) {
+				$ids[(int)$id] = true;
+			}
+		}
+		$ids = array_keys( $ids );
+		sort( $ids, SORT_NUMERIC );
+		return array_slice( $ids, 0, $limit );
+	}
+
+	/**
+	 * Start only an empty disposable shadow build. No reader generation
+	 * exists while filling or auditing. The control row binds the cursor
+	 * to the exact graph epoch. Caller commits EACH returned step.
+	 */
+	public static function startBackfillFixture( IDatabase $db ): array {
+		return self::backfillTransaction( $db, static function ( int $epoch ) use ( $db ): array {
+			if ( self::buildControl( $db ) ||
+				$db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+					->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField() !== false ) {
+				return self::unavailable( 'backfill-not-empty' );
+			}
+			$through = self::upperBound( $db, false );
+			$db->insert( self::BUILD, [
+				'wdb_id' => 1, 'wdb_epoch' => $epoch, 'wdb_phase' => 'build',
+				'wdb_after' => 0, 'wdb_through' => $through, 'wdb_rows' => 0,
+				'wdb_checked' => 0,
+			], __METHOD__ );
+			return [ 'status' => 'building', 'epoch' => $epoch, 'authoritative' => false ];
+		} );
+	}
+
+	/**
+	 * Resume a bounded build or verification chunk. An ordinary writer
+	 * is free to commit BETWEEN chunks. If it advances the epoch, the
+	 * entire incomplete build is stale; never adopt the new epoch or
+	 * skip over a newly inserted ID behind the saved cursor.
+	 * The second pass walks the union of graph AND index sources and
+	 * checks exact row keys, catching missing/extra rows at equal counts.
+	 * The only completed-generation insert occurs after that pass, under
+	 * the same control lock as the final cursor/epoch check.
+	 *
+	 * This assumes the reviewed graph writers advance the epoch and only
+	 * this lab protocol writes its shadow tables. Same-epoch corruption
+	 * after an already verified chunk is not an authenticated proof.
+	 */
+	public static function backfillFixtureStep( IDatabase $db, int $limit = 50 ): array {
+		if ( $limit < 1 || $limit > 100 ) {
+			throw new InvalidArgumentException( 'Invalid backfill source budget' );
+		}
+		return self::backfillTransaction( $db, static function ( int $epoch ) use ( $db, $limit ): array {
+			$build = self::buildControl( $db );
+			if ( !$build || !in_array( $build->wdb_phase, [ 'build', 'audit' ], true ) ) {
+				return self::unavailable( 'no-active-backfill' );
+			}
+			if ( (int)$build->wdb_epoch !== $epoch ) {
+				return self::unavailable( 'backfill-stale-epoch' );
+			}
+			$phase = $build->wdb_phase;
+			$after = (int)$build->wdb_after;
+			$through = (int)$build->wdb_through;
+			$rows = (int)$build->wdb_rows;
+			$checked = (int)$build->wdb_checked;
+			if ( !self::validId( $after, true ) || !self::validId( $through, true ) ||
+				$after > $through || $rows < 0 || $rows > self::MAX_ROWS ||
+				$checked < 0 || $checked > $rows || ( $phase === 'build' && $checked !== 0 ) ||
+				self::upperBound( $db, true ) > $through ) {
+				return self::unavailable( 'backfill-invalid-boundary' );
+			}
+			$ids = self::nextSources( $db, $after, $through, $limit, $phase === 'audit' );
+			if ( !$ids ) {
+				if ( $phase === 'build' ) {
+					$db->update( self::BUILD, [ 'wdb_phase' => 'audit', 'wdb_after' => 0 ],
+						[ 'wdb_id' => 1 ], __METHOD__ );
+					return [ 'status' => 'auditing', 'rows' => $rows, 'authoritative' => false ];
+				}
+				if ( $checked !== $rows ) {
+					return self::unavailable( 'backfill-count-mismatch' );
+				}
+				$db->insert( self::GENERATION, [
+					'wdg_id' => 1, 'wdg_epoch' => $epoch, 'wdg_rows' => $rows,
+				], __METHOD__ );
+				$db->delete( self::BUILD, [ 'wdb_id' => 1 ], __METHOD__ );
+				return [ 'status' => 'complete', 'epoch' => $epoch, 'rows' => $rows, 'authoritative' => false ];
+			}
+			$expected = self::expected( $db, $ids, true );
+			if ( $expected['status'] !== 'candidate' ) {
+				return self::unavailable( $expected['reason'] );
+			}
+			if ( $phase === 'build' ) {
+				$count = count( $expected['rows'] );
+				if ( !$count || $rows + $count > self::MAX_ROWS ) {
+					return self::unavailable( 'backfill-row-budget' );
+				}
+				// Duplicate source rows are an error, not an upsert that
+				// could silently reuse rows from a different build.
+				self::insertRows( $db, $expected['rows'] );
+				$rows += $count;
+			} else {
+				$wanted = array_fill_keys( array_map( [ self::class, 'key' ], $expected['rows'] ), true );
+				$count = 0;
+				foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
+					->where( [ 'wdi_source' => $ids ] )->limit( self::MAX_BATCH_ROWS + 1 )
+					->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+					$key = self::key( self::fromRow( $row ) );
+					if ( ++$count > self::MAX_BATCH_ROWS || !isset( $wanted[$key] ) ) {
+						return self::unavailable( 'backfill-row-mismatch' );
+					}
+					unset( $wanted[$key] );
+				}
+				if ( $wanted || $checked + $count > $rows ) {
+					return self::unavailable( 'backfill-row-mismatch' );
+				}
+				$checked += $count;
+			}
+			$after = end( $ids );
+			$db->update( self::BUILD, [
+				'wdb_after' => $after, 'wdb_rows' => $rows, 'wdb_checked' => $checked,
+			], [ 'wdb_id' => 1 ], __METHOD__ );
+			return [ 'status' => $phase === 'build' ? 'building' : 'auditing',
+				'sources' => count( $ids ), 'after' => $after, 'rows' => $rows,
+				'checked' => $checked, 'authoritative' => false ];
+		} );
+	}
+
+	/**
+	 * Abandon only an unfinished lab build, in bounded deletes. A completed
+	 * generation is never eligible. Once discard begins, no fill/audit
+	 * resumes. A failed/interrupted discard can resume the same operation.
+	 */
+	public static function discardBackfillFixtureStep( IDatabase $db ): array {
+		return self::backfillTransaction( $db, static function () use ( $db ): array {
+			if ( !self::buildControl( $db ) ) {
+				return self::unavailable( 'no-active-backfill' );
+			}
+			$db->update( self::BUILD, [ 'wdb_phase' => 'discard' ], [ 'wdb_id' => 1 ], __METHOD__ );
+			$counts = [];
+			$count = 0;
+			$last = null;
+			foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+				->orderBy( 'wdi_source' )->limit( self::MAX_BATCH_ROWS + 1 )
+				->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+				$last = (int)$row->wdi_source;
+				$counts[$last] = ( $counts[$last] ?? 0 ) + 1;
+				$count++;
+			}
+			if ( !$counts ) {
+				$db->delete( self::BUILD, [ 'wdb_id' => 1 ], __METHOD__ );
+				return [ 'status' => 'discarded', 'authoritative' => false ];
+			}
+			// If the row limit truncated the last source, do not delete
+			// it in this step. Every prior source is fully observed.
+			if ( $count > self::MAX_BATCH_ROWS ) {
+				unset( $counts[$last] );
+			}
+			$counts = array_slice( $counts, 0, 100, true );
+			if ( !$counts ) {
+				return self::unavailable( 'discard-row-budget' );
+			}
+			$db->delete( self::TABLE, [ 'wdi_source' => array_keys( $counts ) ], __METHOD__ );
+			if ( $db->affectedRows() !== array_sum( $counts ) ) {
+				throw new RuntimeException( 'backfill-discard-mismatch' );
+			}
+			return [ 'status' => 'discarding', 'rows' => array_sum( $counts ), 'authoritative' => false ];
+		} );
 	}
 
 	/**

@@ -458,3 +458,30 @@ Any unindexed graph writer or other repair-epoch transition still makes
 the lab generation stale. This is intentional fail-closed behavior,
 not proof that all production writers are already integrated. There is
 still no production table installation, publication or reader consumer.
+
+### Bounded restartable backfill trial
+
+The lab shadow index has a separate durable build-control row, and no
+completed generation during fill or verification. Each short transaction
+locks the real repair epoch, enumerates at most 100 distinct stored source
+IDs by keyset (including edge-only sources), and writes only the bounded
+normalized rows for those IDs. A second pass enumerates both the stored
+graph and shadow index and compares exact per-chunk row sets, not just
+counts. The final transaction creates the generation and removes the
+build cursor atomically. Between chunks ordinary graph writers remain free
+to advance the epoch; a changed epoch refuses the incomplete build rather
+than adopting a cursor that might have skipped a new source behind it.
+The incomplete build can be discarded in bounded committed deletes.
+The completed generation cannot be implicitly discarded or replaced.
+
+Disposable fixtures with more than 2000 stored sources test durable
+cursor resumption, a concurrent epoch advance and insertion behind that
+cursor, equal-cardinality corruption before verification, bounded discard
+and restart, exact full audit after completion, and edge-only coverage.
+The entire process remains non-authoritative. A continuous stream of
+graph repairs can starve this conservative restart-on-epoch-change
+approach. A scalable production migration still needs a reviewed
+capture/dual-write or catch-up protocol and access/permission controls,
+plus a measured lock/latency budget. This is not a production schema or
+a proof against unauthorized same-epoch mutation of already verified
+chunks. Normal maintenance and readers do not use these tables.

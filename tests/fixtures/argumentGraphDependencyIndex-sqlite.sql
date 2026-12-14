@@ -14,3 +14,13 @@ CREATE TABLE /*_*/wd_lab_graph_dependency_generation (
 	wdg_rows INTEGER NOT NULL,
 	PRIMARY KEY (wdg_id)
 );
+CREATE TABLE /*_*/wd_lab_graph_dependency_build (
+	wdb_id INTEGER NOT NULL,
+	wdb_epoch INTEGER NOT NULL,
+	wdb_phase TEXT NOT NULL,
+	wdb_after INTEGER NOT NULL,
+	wdb_through INTEGER NOT NULL,
+	wdb_rows INTEGER NOT NULL,
+	wdb_checked INTEGER NOT NULL,
+	PRIMARY KEY (wdb_id)
+);
