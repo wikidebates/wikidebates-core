@@ -5,22 +5,31 @@ const fs = require( 'node:fs' );
 const path = require( 'node:path' );
 const moduleName = 'ext.wikidebates.authNavigation';
 const configName = 'wgWikidebatesAuthNavigationTargets';
-const ids = [ 'login', 'signup', 'minerva-login', 'mobile' ];
+const ids = [ 'login', 'signup', 'minerva-login', 'mobile', 'watch' ];
 const selector = keys => keys.map( id => 'a.wd-auth-return-' + id + '[href], .wd-auth-return-' + id + ' a[href]' ).join( ', ' );
 
 async function links( page ) {
 	return page.locator( 'a[href]' ).evaluateAll( ( anchors, keys ) => anchors.map( a => ( {
-		href: a.getAttribute( 'href' ), ids: keys.filter( id => a.closest( '.wd-auth-return-' + id ) )
+		href: a.getAttribute( 'href' ),
+		nodeId: a.id, ids: keys.filter( id => a.closest( '.wd-auth-return-' + id ) )
 	} ) ), ids );
 }
 
 async function checkAuthNavigation( browser, origin, language, skin, root ) {
+	await checkAuthNavigationCase( browser, origin, language, skin, root, 'Zebralab home', false );
+	if ( skin === 'minerva' ) {
+		const portal = language === 'fr' ? 'Portail' : 'Portal';
+		await checkAuthNavigationCase( browser, origin, language, skin, root, portal + ':Zebralab watch', true );
+	}
+}
+
+async function checkAuthNavigationCase( browser, origin, language, skin, root, article, visibleWatch ) {
 	assert.equal( origin, 'http://127.0.0.1:8767' );
 	assert.ok( root && path.basename( root ).startsWith( 'wd-native-search-http.' ) &&
 		fs.readFileSync( path.join( root, '.disposable' ), 'utf8' ) === 'native-search-http' );
 	const flag = path.join( root, 'generic-auth-navigation' );
 	const mobile = skin === 'minerva';
-	const view = ( title = 'Zebralab home', extra = {} ) => origin + '/index.php?' + new URLSearchParams( {
+	const view = ( title = article, extra = {} ) => origin + '/index.php?' + new URLSearchParams( {
 		title, useskin: skin, ...( mobile ? { useformat: 'mobile' } : {} ), ...extra
 	} );
 	const absolute = href => new URL( href, origin ).href;
@@ -64,6 +73,12 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 			await page.waitForFunction( name => window.mw?.loader?.getState( name ) === 'ready', moduleName );
 			const targets = await page.evaluate( name => mw.config.get( name ), configName );
 			assert.ok( targets?.login );
+			if ( mobile ) {
+				const star = baseline.filter( a => a.nodeId === 'ca-watch' );
+				assert.equal( star.length, 1, 'Native anonymous watchstar required' );
+				assert.ok( targets.watch, 'Independent watch fallback target required' );
+				assert.equal( absolute( star[ 0 ].href ), absolute( targets.watch.path + '?' + targets.watch.query ) );
+			}
 			const groups = new Map();
 			for ( const id of ids ) {
 				const t = targets[id];
@@ -80,14 +95,55 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 				original, keys, count: baseline.filter( a => absolute( a.href ) === original ).length
 			} ) ).filter( group => group.count );
 			assert.ok( expected.some( g => g.keys.includes( 'login' ) || g.keys.includes( 'minerva-login' ) ), 'Native baseline login required' );
+			// Check other variable URLs of these authentication families, not
+			// just copies of a URL already described by the config.
+			const titleOf = url => ( url.searchParams.get( 'title' ) ||
+				decodeURIComponent( url.pathname.split( '/' ).pop() ) ).replace( /_/g, ' ' ).toLowerCase();
+			const titles = new Set( Object.values( targets ).map( t => titleOf( new URL( t.href, origin ) ) ) );
+			const isVariableAuth = a => {
+				const url = new URL( a.href, origin );
+				return url.origin === origin && titles.has( titleOf( url ) ) &&
+					( url.searchParams.has( 'returnto' ) || url.searchParams.has( 'returntoquery' ) );
+			};
+			assert.ok( baseline.filter( isVariableAuth ).every( a => groups.has( absolute( a.href ) ) ),
+				'Every initial variable authentication URL needs a reviewed target' );
 			const checkLinks = async p => {
 				const actual = await links( p );
+				assert.deepEqual( actual.filter( isVariableAuth ), [], 'No remaining variable authentication links before interaction' );
+				if ( mobile ) {
+					const star = actual.filter( a => a.nodeId === 'ca-watch' );
+					assert.equal( star.length, 1 );
+					assert.equal( star[ 0 ].href, targets.watch.href );
+					assert.ok( star[ 0 ].ids.includes( 'watch' ) );
+				}
 				for ( const g of expected ) {
 					assert.equal( actual.filter( a => absolute( a.href ) === g.original ).length, 0, 'Unchanged native URL: ' + g.original );
 					assert.equal( actual.filter( a => g.keys.some( id => a.ids.includes( id ) && a.href === targets[id].href ) ).length, g.count, 'All native copies rewritten' );
 				}
 			};
 			await checkLinks( page );
+			// Keep the initial DOM inventory on ordinary articles, including
+			// hidden links. Test a real visible watchstar on the portal,
+			// without overriding the skin's CSS or forcing the click.
+			if ( visibleWatch ) {
+				assert.equal( await page.locator( 'body.ns-3000.skin-minerva' ).count(), 1 );
+				await page.waitForFunction( () => window.mw?.loader?.getState( 'skins.minerva.scripts' ) === 'ready' &&
+					window.jQuery?.isReady );
+				const originalPage = page.url();
+				await page.locator( '#ca-watch' ).waitFor( { state: 'visible' } );
+				await page.locator( '#ca-watch' ).click();
+				await page.locator( '.cta-drawer__anchors' ).waitFor( { state: 'visible' } );
+				assert.equal( page.url(), originalPage, 'Native watch CTA still intercepts navigation' );
+				await page.waitForFunction( href => document.querySelector( '#ca-watch' )?.getAttribute( 'href' ) === href,
+					targets.watch.href );
+				const prompts = ( await links( page ) ).map( a => new URL( a.href, origin ).searchParams )
+					.filter( p => p.get( 'campaign' ) === 'mobile_watchPageActionCta' );
+				assert.ok( prompts.some( p => p.get( 'returntoquery' ) === 'article_action=watch' &&
+					p.get( 'notice' ) === 'mobile-frontend-watchlist-purpose' && p.get( 'returnto' ) ),
+					'Watch login CTA keeps its native continuation' );
+				assert.ok( prompts.some( p => p.get( 'returntoquery' ) === 'article_action=watch' &&
+					p.get( 'type' ) === 'signup' && p.get( 'returnto' ) ), 'Watch signup CTA preserved' );
+			}
 			for ( const keyboard of [ false, true ] ) {
 				await go( page );
 				await page.waitForFunction( name => window.mw?.loader?.getState( name ) === 'ready', moduleName );
@@ -121,7 +177,7 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 				const fallback = await noJs.newPage();
 				await go( fallback );
 				await checkLinks( fallback );
-				await go( fallback, absolute( targets.login.href ) );
+				await go( fallback, absolute( mobile ? targets.watch.href : targets.login.href ) );
 				assert.ok( !new URL( fallback.url() ).searchParams.has( 'returnto' ) );
 				assert.ok( await fallback.locator( 'input[name="wpName"]' ).count() > 0, 'Native login form without JS' );
 			} finally {
@@ -130,7 +186,32 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 		} finally {
 			await c.close();
 		}
-		console.log( 'PASS native generic auth navigation', language, skin );
+		if ( mobile ) {
+			const registered = await makeContext( true );
+			try {
+				// Only the isolated wiki above, using its disposable Admin account.
+				const token = await registered.request.get( origin + '/api.php', {
+					params: { action: 'query', meta: 'tokens', type: 'login', format: 'json' }
+				} );
+				assert.equal( token.status(), 200 );
+				const response = await registered.request.post( origin + '/api.php', {
+					form: { action: 'login', lgname: 'Admin', lgpassword: 'Disposable-search-lab-only-2026!',
+						lgtoken: ( await token.json() ).query.tokens.logintoken, format: 'json' }
+				} );
+				assert.equal( ( await response.json() ).login.result, 'Success' );
+				const page = await registered.newPage();
+				await go( page );
+				await absent( page );
+				const star = page.locator( '#ca-watch' );
+				assert.equal( await star.count(), 1 );
+				assert.ok( [ 'watch', 'unwatch' ].includes(
+					new URL( await star.getAttribute( 'href' ), origin ).searchParams.get( 'action' ) ) );
+				assert.equal( await star.getAttribute( 'data-mw' ), 'interface' );
+			} finally {
+				await registered.close();
+			}
+		}
+		console.log( 'PASS native generic auth navigation', language, skin, article );
 	} finally {
 		fs.unlinkSync( flag );
 	}

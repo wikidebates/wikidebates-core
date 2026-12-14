@@ -88,6 +88,9 @@ final class GenericAuthNavigation {
 				$minervaParams['returntoquery'] = $params['returntoquery'];
 			}
 			$targets['minerva-login'] = self::target( $login->getLocalURL(), $login->getLocalURL( $minervaParams ) );
+			// Match Minerva ToolbarBuilder's anonymous watchstar fallback exactly.
+			$targets['watch'] = self::target( $login->getLocalURL(),
+				$login->getLocalURL( [ 'returnto' => $title ] ) );
 			$options = SpecialPage::getTitleFor( 'MobileOptions' );
 			$targets['mobile'] = self::target( $options->getLocalURL(),
 				$options->getLocalURL( [ 'returnto' => $title->getPrefixedText() ] ) );
@@ -136,6 +139,53 @@ final class GenericAuthNavigation {
 
 	public static function forMinervaMenu( array $menu, Skin $skin ): array {
 		return self::rewriteMinervaMenu( $menu, self::targets( $skin ) );
+	}
+
+	/** The toolbar is generated separately from the main and user menus. */
+	public static function forMinervaPageActions( array $menu, Skin $skin ): array {
+		if ( $skin->getSkinName() !== 'minerva' ) {
+			return $menu;
+		}
+		return self::rewriteMinervaPageActions( $menu, self::targets( $skin ) );
+	}
+
+	public static function rewriteMinervaPageActions( array $menu, array $targets ): array {
+		$target = $targets['watch'] ?? null;
+		if ( $target === null || !is_array( $menu['toolbar'] ?? null ) ) {
+			return $menu;
+		}
+		foreach ( $menu['toolbar'] as &$item ) {
+			if ( ( $item['name'] ?? '' ) !== 'page-actions-watch' || !is_array( $item['components'] ?? null ) ) {
+				continue;
+			}
+			foreach ( $item['components'] as &$component ) {
+				if ( ( $component['tag-name'] ?? '' ) !== 'a' || !is_string( $component['classes'] ?? null )
+					|| !is_array( $component['array-attributes'] ?? null ) ) {
+					continue;
+				}
+				$attrs = array_column( $component['array-attributes'], 'value', 'key' );
+				// The native fallback is not a real watch/unwatch action. In
+				// particular, never attach the core watchstar interface handler.
+				if ( count( $attrs ) !== count( $component['array-attributes'] )
+					|| ( $attrs['id'] ?? null ) !== 'ca-watch'
+					|| ( $attrs['data-event-name'] ?? null ) !== 'menu.watch'
+					|| array_key_exists( 'data-mw', $attrs )
+					|| ( $attrs['href'] ?? null ) !== $target['original'] ) {
+					continue;
+				}
+				foreach ( $component['array-attributes'] as &$attr ) {
+					if ( $attr['key'] === 'href' ) {
+						$attr['value'] = $target['href'];
+						$component['classes'] .= ' ' . self::CLASS_PREFIX . 'watch';
+						break;
+					}
+				}
+				unset( $attr );
+			}
+			unset( $component );
+		}
+		unset( $item );
+		return $menu;
 	}
 
 	public static function rewriteMinervaMenu( array $menu, array $targets ): array {
