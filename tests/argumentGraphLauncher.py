@@ -184,6 +184,23 @@ if mode == 'dependency-observation':
 			rows = 300000 if outcome == 'capacity' else 300001
 			event['detail'].update(status='auditing', rows=rows)
 			event['build']['rows'] = rows
+	if action.startswith('seal-'):
+		outcome = os.environ.get('FAKE_DEPENDENCY_SEAL_RESULT', 'ok') if language == 'fr' else 'ok'
+		status = {{'seal-install': 'installed', 'seal-audit': 'sealed', 'seal-rollback': 'removed'}}[action]
+		event['detail'] = dict(status=status, rows=7)
+		event['seal'] = dict(storage='absent' if status == 'removed' else 'owned',
+			ready=status != 'removed', conflict=False, matched_triggers=0 if status == 'removed' else 15,
+			planner_current=status == 'sealed')
+		if outcome == 'unavailable':
+			event['detail']['status'] = 'unavailable'
+		elif outcome == 'missing':
+			del event['seal']
+		elif outcome == 'conflict':
+			event['seal']['conflict'] = True
+		elif outcome == 'not-current':
+			event['seal']['planner_current'] = False
+		elif outcome == 'missing-trigger':
+			event['seal']['matched_triggers'] = 14
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -521,6 +538,28 @@ with tempfile.TemporaryDirectory() as temporary:
 			assert summary["wikis"]["en"]["recheck_accepted"] is True
 			assert summary["wikis"]["fr"]["recheck_accepted"] == ok
 		observation_archives.update(new_archives)
+	for action in ("seal-install", "seal-audit", "seal-rollback"):
+		seal_args = ("--mode", "dependency-observation", "--dependency-observation-action", action,
+			"--confirm", "dependency-observation-" + action, *review_args)
+		outcomes = ("ok", "unavailable", "missing", "conflict")
+		if action == "seal-audit":
+			outcomes += ("not-current", "missing-trigger")
+		for outcome in outcomes:
+			previous_archives = set(directory.glob("report-*.zip"))
+			ok = outcome == "ok"
+			result = invoke(directory, *seal_args, launcher=observation_launcher,
+				extra=observation_extra | {"FAKE_OBSERVATION_ACTION": action, "FAKE_DEPENDENCY_SEAL_RESULT": outcome}, ok=ok)
+			assert result.returncode == (0 if ok else 1)
+			assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+			new_archives = set(directory.glob("report-*.zip")) - previous_archives
+			assert len(new_archives) == 1
+			with zipfile.ZipFile(next(iter(new_archives))) as report:
+				summary = json.loads(report.read("summary.json"))
+				assert summary["status"] == ("complete" if ok else "blocked")
+				assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+				assert summary["wikis"]["en"]["dependency_seal_accepted"] is True
+				assert summary["wikis"]["fr"]["dependency_seal_accepted"] == ok
+			observation_archives.update(new_archives)
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
 	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=observation_launcher, ok=False)
