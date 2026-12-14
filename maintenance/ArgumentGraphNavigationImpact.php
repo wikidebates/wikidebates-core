@@ -2,7 +2,8 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -10,13 +11,31 @@ use Wikimedia\Rdbms\IDatabase;
  * Diagnostic only. Compute a conservative reverse-navigation impact from
  * a complete transition proposal and its OLD graph, not from old incoming
  * edges alone. This is not a certificate, a reader fence or a cache stamp.
- * No HTTP caller, journal acknowledgement, graph SQL write or schema change.
+ * No HTTP caller or production schema change. The explicit fixture
+ * continuation uses the existing independently verified repair writer.
  */
 final class ArgumentGraphNavigationImpact {
 	private const MAX_SOURCES = 100;
 	private const MAX_NODES = 10000;
 	private const MAX_ROWS = 50000;
 	private const CHUNK = 200;
+	private const MAX_REFERENCE_AGE = Publication::MAX_AGE;
+
+	// An in-process diagnostic witness, never a serializable capability,
+	// persisted certificate, or caller-selected scope.
+	private ?array $published = null;
+
+	private function __construct( private readonly IDatabase $connection, private readonly array $witness,
+		private readonly GraphRepairBatch $batch, private readonly array $sourceIds ) {
+	}
+
+	public function __serialize(): array {
+		throw new LogicException( 'Diagnostic scope cannot be serialized' );
+	}
+
+	public function __unserialize( array $data ): void {
+		throw new LogicException( 'Diagnostic scope cannot be deserialized' );
+	}
 
 	private static function unavailable( string $reason ): array {
 		return [ 'status' => 'unavailable', 'reason' => $reason, 'authoritative' => false ];
@@ -128,10 +147,209 @@ final class ArgumentGraphNavigationImpact {
 		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-observation-context' );
 		}
-		// MW 1.43 can return different DBConnRef wrapper objects for the
-		// same tracked primary connection. Obtain the official primary
-		// here, rather than accepting arbitrary caller connections.
+		$witness = $shared = null;
 		$db = GraphStore::database();
+		return $db->trxLevel() ? self::inspectReference( $db, $contract, $witness, $shared ) :
+			$db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared ): array {
+				return self::inspectReference( $db, $contract, $witness, $shared );
+			}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Explicit CLI fixture reference. The preparation and consuming check
+	 * own their primary transaction boundaries. Never pass a request
+	 * connection or mix arbitrary caller writes into these methods.
+	 * The ordinary observe() API continues to return aggregates only.
+	 */
+	public static function prepareFreshnessReference( string $contract ): array {
+		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return self::unavailable( 'invalid-observation-context' );
+		}
+		$db = GraphStore::database();
+		if ( $db->trxLevel() || !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'fresh-preparation-required' );
+		}
+		$started = time();
+		$witness = $shared = null;
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared ): array {
+			return self::inspectReference( $db, $contract, $witness, $shared );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( $result['status'] !== 'candidate' ) {
+			return $result;
+		}
+		$witness['valid_until'] = min( $witness['valid_until'], $started + self::MAX_REFERENCE_AGE );
+		if ( $witness['valid_until'] <= time() ) {
+			return self::unavailable( 'expired-preparation' );
+		}
+		foreach ( $witness['entries'] as $entry ) {
+			if ( !in_array( $entry['page'], $witness['impact'], true ) ) {
+				return self::unavailable( 'uncovered-dirty-identity' );
+			}
+		}
+		return [ 'status' => 'prepared', 'authoritative' => false,
+			'impact_count' => count( $witness['impact'] ),
+			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ) ) ];
+	}
+
+	/**
+	 * A one-statement diagnostic on a fresh primary observation. Bind the
+	 * exact old seal, entire dirty identity/token set and current index
+	 * generation to the observed subject row. No graph navigation data
+	 * is returned. A subsequent statement MUST repeat its own guard.
+	 * The CLI test caller still needs the real installation, capture,
+	 * runtime, snapshot and permission contracts for any future reader.
+	 */
+	public function checkSubject( int $id ): array {
+		$db = $this->connection;
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || !self::validId( $id ) ) {
+			return self::unavailable( 'fresh-subject-observation-required' );
+		}
+		$now = time();
+		$w = $this->witness;
+		if ( $w['valid_until'] <= $now || in_array( $id, $w['impact'], true ) ) {
+			return self::unavailable( 'expired-or-impacted-subject' );
+		}
+		$guard = Publication::predicate( $db, $id, $w['contract'], $w, $now, false );
+		$row = $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+			->where( [ 'wagp_page' => $id, 'wagp_status' => 'candidate',
+				'wagp_valid_until>' . $db->addQuotes( $now ), $guard ] )->caller( __METHOD__ )->fetchField();
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( $row === false || $w['valid_until'] <= time() ) {
+			return self::unavailable( 'superseded-or-unavailable-subject' );
+		}
+		return [ 'status' => 'matched', 'authoritative' => false ];
+	}
+
+	/**
+	 * Publish only this independently prepared reference. The table exists
+	 * only in disposable fixtures. Fresh epoch lock, exact token/seal/index
+	 * checks, and one atomic singleton replacement. No graph/journal write.
+	 * Dirty enqueues do not lock the control row; a later commit invalidates
+	 * the consuming SELECT even if it races this publication.
+	 */
+	public function publishFixture(): array {
+		$db = $this->connection;
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
+			return self::unavailable( 'fresh-publication-required' );
+		}
+		$installed = $db->tableExists( Publication::TABLE, __METHOD__ );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( !$installed ) {
+			return self::unavailable( 'publication-table-unavailable' );
+		}
+		$w = $this->witness;
+		$published = null;
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $w, &$published ): array {
+			$epoch = Journal::epoch( $db, true );
+			$now = time();
+			$payload = Publication::payload( $w );
+			if ( $epoch !== $w['epoch'] || $payload === null || $w['valid_until'] <= $now ) {
+				return self::unavailable( 'superseded-preparation' );
+			}
+			$guard = Publication::predicate( $db, null, $w['contract'], $w, $now, false );
+			$matched = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( Journal::TABLE )
+				->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $guard ] )
+				->caller( __METHOD__ )->fetchField();
+			if ( $matched === false || (int)$matched !== $epoch || $w['valid_until'] <= time() ) {
+				return self::unavailable( 'superseded-preparation' );
+			}
+			$fields = self::publicationFields( $db, $w );
+			$db->upsert( Publication::TABLE, [ 'wsp_id' => 1 ] + $fields, [ [ 'wsp_id' ] ], $fields, __METHOD__ );
+			$published = self::publishedWitness( $w, $fields );
+			return [ 'status' => 'published', 'authoritative' => false, 'impact_count' => count( $w['impact'] ) ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$this->published = $published;
+		return $result;
+	}
+
+	private static function publicationFields( IDatabase $db, array $witness ): array {
+		$payload = Publication::payload( $witness );
+		if ( $payload === null ) {
+			throw new RuntimeException( 'invalid-scope-payload' );
+		}
+		return [ 'wsp_nonce' => bin2hex( random_bytes( 16 ) ), 'wsp_digest' => hash( 'sha256', $payload ),
+			'wsp_until' => $witness['valid_until'], 'wsp_payload' => $db->encodeBlob( $payload ) ];
+	}
+
+	private static function publishedWitness( array $witness, array $fields ): array {
+		return $witness + [ 'publication' => [ 'nonce' => $fields['wsp_nonce'],
+			'digest' => $fields['wsp_digest'], 'until' => $fields['wsp_until'] ] ];
+	}
+
+	/**
+	 * Consume only this object's own committed publication and its exact
+	 * prepared batch. Reuse the independently traced candidates, never a
+	 * new planner or caller-supplied source set. Keep the whole original
+	 * impact throughout intermediate chunks. The final chunk retires the
+	 * singleton; a new global seal still requires ordinary assessment.
+	 * A refusal cannot acknowledge the unfinished batch.
+	 */
+	public function runPublishedFixture( int $chunkSize, ?callable $progress = null ): array {
+		$db = $this->connection;
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || $this->published === null ) {
+			return self::unavailable( 'fresh-published-campaign-required' );
+		}
+		$current = $this->published;
+		$this->published = null;
+		$remaining = $this->sourceIds;
+		$next = null;
+		$nextRemaining = [];
+		$guard = static function ( IDatabase $connection, int $before, array $ids, bool $final ) use (
+			&$current, &$remaining
+		): bool {
+			if ( $current === null || $current['epoch'] !== $before ||
+				array_slice( $remaining, 0, count( $ids ) ) !== $ids ||
+				$final !== ( count( $ids ) === count( $remaining ) ) ) {
+				return false;
+			}
+			$predicate = Publication::predicate( $connection, null, $current['contract'], $current, time(), true );
+			$row = $connection->newSelectQueryBuilder()->select( 'wagc_generation' )->from( Journal::TABLE )
+				->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate ] )
+				->caller( __METHOD__ )->fetchField();
+			return $row !== false && (int)$row === $before && $current['valid_until'] > time();
+		};
+		$synchronize = function ( IDatabase $connection, int $before, int $after, array $ids ) use (
+			&$current, &$remaining, &$next, &$nextRemaining
+		): void {
+			ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+			$nextRemaining = array_slice( $remaining, count( $ids ) );
+			$previous = [
+				'wsp_id' => 1, 'wsp_nonce' => $current['publication']['nonce'],
+				'wsp_digest' => $current['publication']['digest'], 'wsp_until' => $current['valid_until'],
+				'wsp_payload' => $connection->encodeBlob( Publication::payload( $current ) ),
+			];
+			$next = null;
+			if ( !$nextRemaining || $this->witness['valid_until'] <= time() ||
+				Journal::pending( $connection, self::MAX_SOURCES + 1 ) !== $this->witness['entries'] ) {
+				$connection->delete( Publication::TABLE, $previous, __METHOD__ );
+			} else {
+				$witness = $this->witness;
+				$witness['epoch'] = $after;
+				$witness['continuation'] = [ 'origin_epoch' => $this->witness['epoch'], 'remaining' => $nextRemaining ];
+				$fields = self::publicationFields( $connection, $witness );
+				$connection->update( Publication::TABLE, $fields, $previous, __METHOD__ );
+				$next = self::publishedWitness( $witness, $fields );
+			}
+			if ( $connection->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'scope-publication-write-conflict' );
+			}
+		};
+		$committed = static function ( array $report ) use (
+			&$current, &$remaining, &$next, &$nextRemaining, $progress
+		): void {
+			$current = $next;
+			$remaining = $nextRemaining;
+			if ( $progress !== null ) {
+				$progress( $report );
+			}
+		};
+		return $this->batch->runPreparedReferenceCampaign( $chunkSize, $guard, $synchronize, $committed );
+	}
+
+	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared ): array {
+		$witness = $shared = null;
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
 		if ( !GraphStore::available( $db ) ) {
@@ -173,19 +391,21 @@ final class ArgumentGraphNavigationImpact {
 			ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) {
 			return self::unavailable( 'index-unavailable' );
 		}
-		$scope = GraphRepairScope::plan( $db, $changes );
-		if ( $scope['mode'] !== 'targeted' || !$scope['sources'] ||
-			count( $scope['sources'] ) > self::MAX_SOURCES ) {
-			return self::unavailable( $scope['mode'] !== 'targeted' ? $scope['reason'] : 'source-budget' );
+		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES );
+		if ( $shared['status'] !== 'prepared' ) {
+			return self::unavailable( $shared['reason'] ?? $shared['status'] );
+		}
+		if ( $shared['epoch'] !== $epoch || $shared['changes'] !== $changes ) {
+			return self::unavailable( 'superseded-observation' );
 		}
 		$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
-		if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $scope['sources'] ) {
+		if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $shared['source_reasons'] ) {
 			return self::unavailable( 'index-scope-mismatch' );
 		}
 		$prepared = [];
 		$proposed = [];
-		foreach ( array_keys( $scope['sources'] ) as $id ) {
-			$source = GraphStore::preparePage( $id, true, true, true );
+		foreach ( $shared['prepared'] as $source ) {
+			$id = $source['id'];
 			$candidate = $source['candidate'];
 			// A missing/deleted/hidden/redirect source is not equivalent
 			// to an independently verified positive literal source.
@@ -233,6 +453,11 @@ final class ArgumentGraphNavigationImpact {
 			!ArgumentGraphDependencyIndex::generationMatches( $db ) ) {
 			return self::unavailable( 'superseded-observation' );
 		}
+		$witness = [
+			'epoch' => $epoch, 'contract' => $contract, 'baseline_until' => $until,
+			'valid_until' => min( $until, $evidence['valid_until'] ),
+			'entries' => $changes, 'impact' => $result['ids'],
+		];
 		return $result + [
 			'observed_sources' => count( $prepared ), 'observed_tokens' => count( $changes ),
 			'preverified_sources' => $evidence['sources'], 'preverified_inputs' => $evidence['inputs'],

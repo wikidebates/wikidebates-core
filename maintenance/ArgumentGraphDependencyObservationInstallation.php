@@ -252,9 +252,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 	 * three optional tables. Neither invokes graph installation/rollback.
 	 * start/step/discard never change the journal, checkpoint or graph.
 	 */
-	public function runLocked( string $action, int $limit = 50 ): array {
+	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false ): array {
 		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback' ], true ) ||
-			$limit < 1 || $limit > 100 || $this->db->trxLevel() ) {
+			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
 		}
 		$this->guard();
@@ -316,7 +316,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 				$detail = ArgumentGraphDependencyIndex::recheckRetainedRows( $this->db );
 				break;
 			case 'step':
-				$detail = ArgumentGraphDependencyIndex::backfillFixtureStep( $this->db, $limit );
+				$detail = ArgumentGraphDependencyIndex::backfillFixtureStep( $this->db, $limit, $periodicStep );
 				break;
 			case 'discard':
 				$detail = ArgumentGraphDependencyIndex::discardBackfillFixtureStep( $this->db );
@@ -346,6 +346,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 		}
 		if ( $status['ready'] ) {
 			$status['generation_matches_observed'] = ArgumentGraphDependencyIndex::generationMatches( $this->db );
+			$status['retained_generation'] = $this->db->newSelectQueryBuilder()->select( 'wdg_id' )
+				->from( ArgumentGraphDependencyIndex::GENERATION )->where( [ 'wdg_id' => 1 ] )
+				->caller( __METHOD__ )->fetchField() !== false;
 			$build = $this->db->newSelectQueryBuilder()->select( [
 				'wdb_phase', 'wdb_epoch', 'wdb_rows', 'wdb_checked',
 			] )->from( ArgumentGraphDependencyIndex::BUILD )->where( [ 'wdb_id' => 1 ] )

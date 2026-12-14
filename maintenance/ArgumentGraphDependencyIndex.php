@@ -331,16 +331,16 @@ final class ArgumentGraphDependencyIndex {
 				$after = (int)$build->wdb_after;
 				$through = (int)$build->wdb_through;
 				if ( (int)$build->wdb_id !== 1 || $old < 1 || $old > $epoch ||
-					!in_array( $build->wdb_phase, [ 'build', 'audit' ], true ) ||
+					!in_array( $build->wdb_phase, [ 'build', 'audit', 'audit-failed' ], true ) ||
 					!self::validId( $after, true ) || !self::validId( $through, true ) || $after > $through ||
 					$rows < 0 || $rows > self::MAX_ROWS || $checked < 0 || $checked > $rows ||
 					( $build->wdb_phase === 'build' && $checked !== 0 ) ) {
 					return self::unavailable( 'recheck-invalid-build' );
 				}
-				if ( $old === $epoch ) {
+				if ( $old === $epoch && $build->wdb_phase !== 'audit-failed' ) {
 					return [ 'status' => 'active', 'rows' => $rows, 'checked' => $checked, 'authoritative' => false ];
 				}
-				if ( $build->wdb_phase !== 'audit' ) {
+				if ( !in_array( $build->wdb_phase, [ 'audit', 'audit-failed' ], true ) ) {
 					return self::unavailable( 'recheck-incomplete-fill' );
 				}
 			}
@@ -359,7 +359,7 @@ final class ArgumentGraphDependencyIndex {
 				$db->insert( self::BUILD, [ 'wdb_id' => 1 ] + $fields, __METHOD__ );
 			} else {
 				$db->update( self::BUILD, $fields, [ 'wdb_id' => 1, 'wdb_epoch' => $old,
-					'wdb_phase' => 'audit' ], __METHOD__ );
+					'wdb_phase' => $build->wdb_phase ], __METHOD__ );
 				if ( $db->affectedRows() !== 1 ) {
 					throw new RuntimeException( 'recheck-build-conflict' );
 				}
@@ -382,11 +382,11 @@ final class ArgumentGraphDependencyIndex {
 	 * this lab protocol writes its shadow tables. Same-epoch corruption
 	 * after an already verified chunk is not an authenticated proof.
 	 */
-	public static function backfillFixtureStep( IDatabase $db, int $limit = 50 ): array {
+	public static function backfillFixtureStep( IDatabase $db, int $limit = 50, bool $parkFailedAudit = false ): array {
 		if ( $limit < 1 || $limit > 100 ) {
 			throw new InvalidArgumentException( 'Invalid backfill source budget' );
 		}
-		return self::backfillTransaction( $db, static function ( int $epoch ) use ( $db, $limit ): array {
+		return self::backfillTransaction( $db, static function ( int $epoch ) use ( $db, $limit, $parkFailedAudit ): array {
 			$build = self::buildControl( $db );
 			if ( !$build || !in_array( $build->wdb_phase, [ 'build', 'audit' ], true ) ) {
 				return self::unavailable( 'no-active-backfill' );
@@ -395,6 +395,19 @@ final class ArgumentGraphDependencyIndex {
 				return self::unavailable( 'backfill-stale-epoch' );
 			}
 			$phase = $build->wdb_phase;
+			$refuse = static function ( string $reason ) use ( $db, $epoch, $phase, $parkFailedAudit ): array {
+				// Durable refusal for the periodic path only. Preserve every
+				// retained row and cursor for diagnosis; an explicit recheck
+				// may restart the exact audit from zero after correction.
+				if ( $phase === 'audit' && $parkFailedAudit ) {
+					$db->update( self::BUILD, [ 'wdb_phase' => 'audit-failed' ],
+						[ 'wdb_id' => 1, 'wdb_epoch' => $epoch, 'wdb_phase' => 'audit' ], __METHOD__ );
+					if ( $db->affectedRows() !== 1 ) {
+						throw new RuntimeException( 'backfill-park-conflict' );
+					}
+				}
+				return self::unavailable( $reason );
+			};
 			$after = (int)$build->wdb_after;
 			$through = (int)$build->wdb_through;
 			$rows = (int)$build->wdb_rows;
@@ -403,7 +416,7 @@ final class ArgumentGraphDependencyIndex {
 				$after > $through || $rows < 0 || $rows > self::MAX_ROWS ||
 				$checked < 0 || $checked > $rows || ( $phase === 'build' && $checked !== 0 ) ||
 				self::upperBound( $db, true ) > $through ) {
-				return self::unavailable( 'backfill-invalid-boundary' );
+				return $refuse( 'backfill-invalid-boundary' );
 			}
 			$ids = self::nextSources( $db, $after, $through, $limit, $phase === 'audit' );
 			if ( !$ids ) {
@@ -413,7 +426,7 @@ final class ArgumentGraphDependencyIndex {
 					return [ 'status' => 'auditing', 'rows' => $rows, 'authoritative' => false ];
 				}
 				if ( $checked !== $rows ) {
-					return self::unavailable( 'backfill-count-mismatch' );
+					return $refuse( 'backfill-count-mismatch' );
 				}
 				$db->insert( self::GENERATION, [
 					'wdg_id' => 1, 'wdg_epoch' => $epoch, 'wdg_rows' => $rows,
@@ -423,7 +436,7 @@ final class ArgumentGraphDependencyIndex {
 			}
 			$expected = self::expected( $db, $ids, true );
 			if ( $expected['status'] !== 'candidate' ) {
-				return self::unavailable( $expected['reason'] );
+				return $refuse( $expected['reason'] );
 			}
 			if ( $phase === 'build' ) {
 				$count = count( $expected['rows'] );
@@ -442,12 +455,12 @@ final class ArgumentGraphDependencyIndex {
 					->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
 					$key = self::key( self::fromRow( $row ) );
 					if ( ++$count > self::MAX_BATCH_ROWS || !isset( $wanted[$key] ) ) {
-						return self::unavailable( 'backfill-row-mismatch' );
+						return $refuse( 'backfill-row-mismatch' );
 					}
 					unset( $wanted[$key] );
 				}
 				if ( $wanted || $checked + $count > $rows ) {
-					return self::unavailable( 'backfill-row-mismatch' );
+					return $refuse( 'backfill-row-mismatch' );
 				}
 				$checked += $count;
 			}
