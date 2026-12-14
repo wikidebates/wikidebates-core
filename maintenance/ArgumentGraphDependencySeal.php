@@ -37,6 +37,25 @@ final class ArgumentGraphDependencySeal {
 		return [ ...array_values( Capture::WATCHED ), Capture::TABLE ];
 	}
 
+	public function resetPlan(): void {
+		$this->planned = null;
+		$this->locked = false;
+	}
+
+	private function sameConnection( IDatabase $db ): bool {
+		if ( !$db->trxLevel() || !$this->db->trxLevel() || $db->getDBname() !== $this->db->getDBname() ) {
+			return false;
+		}
+		if ( $db === $this->db ) {
+			return true;
+		}
+		// ConnectionProvider may return separate wrappers for the same
+		// physical primary. Never carry trust across database sessions.
+		$left = $db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchRow();
+		$right = $this->db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchRow();
+		return $left && $right && (string)$left->connection_id === (string)$right->connection_id;
+	}
+
 	private function inventory(): array {
 		$storage = Capture::storageState( $this->db, $this->owner );
 		$definitions = Capture::definitions();
@@ -95,7 +114,7 @@ final class ArgumentGraphDependencySeal {
 		if ( !$this->db->trxLevel() ) {
 			throw new LogicException( 'Dependency seal binding requires a transaction' );
 		}
-		if ( Capture::storageState( $this->db, $this->owner ) !== 'owned' ) {
+		if ( !$this->inventory()['ready'] ) {
 			return null;
 		}
 		foreach ( $this->tables() as $table ) {
@@ -312,10 +331,9 @@ final class ArgumentGraphDependencySeal {
 
 	/** Actual maintenance planner; null means use the ordinary scan. */
 	public function plan( IDatabase $db, int $epoch, array $changes ): ?array {
-		$this->planned = null;
-		$this->locked = false;
-		if ( $db !== $this->db || !$db->trxLevel() ) {
-			throw new LogicException( 'Dependency seal planner connection mismatch' );
+		$this->resetPlan();
+		if ( !$this->sameConnection( $db ) ) {
+			return null;
 		}
 		$binding = $this->binding();
 		if ( $binding === null ) {
@@ -338,7 +356,7 @@ final class ArgumentGraphDependencySeal {
 	/** Called under the real graph epoch lock BEFORE any chunk write. */
 	public function lockPlanned( IDatabase $db, int $epoch ): bool {
 		$this->locked = false;
-		if ( $db !== $this->db || !$db->trxLevel() || $this->planned === null ||
+		if ( !$this->sameConnection( $db ) || $this->planned === null ||
 			Journal::epoch( $db, true ) !== $epoch ) {
 			return false;
 		}
@@ -361,7 +379,7 @@ final class ArgumentGraphDependencySeal {
 		if ( !$locked || !$synchronized ) {
 			return;
 		}
-		if ( $db !== $this->db || !$db->trxLevel() || $planned === null ||
+		if ( !$this->sameConnection( $db ) || $planned === null ||
 			$planned['epoch'] !== $before || $after <= $before || Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'Dependency seal writer boundary mismatch' );
 		}
