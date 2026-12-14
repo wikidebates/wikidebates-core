@@ -808,11 +808,40 @@ final class WDGraphHttpLab {
 		$original = $files($legacy);
 		same(2, count($original), 'Old exact payloads distinct');
 		check(touch($flag), 'Enable only the disposable shared profile');
+		$nativeTarget = $this->state . '/native-rejection-subject';
+		$nativeProbe = function (string $mode): array {
+			$path = $this->state . '/native-rejection-probe.json';
+			if (is_file($path)) { unlink($path); }
+			$blank = \MediaWiki\SpecialPage\SpecialPage::getTitleFor('Blankpage')->getPrefixedDBkey();
+			$this->request($blank, 'vector', ['X-WD-Test-Native-Rejection: ' . $mode]);
+			check(is_file($path), 'Independent native rejection fixture probe');
+			return json_decode(file_get_contents($path), true, 32, JSON_THROW_ON_ERROR);
+		};
+		$rejections = function (): int {
+			$log = $this->state . '/native-rejection-parser.log';
+			clearstatcache(true, $log);
+			return is_file($log) ? substr_count(file_get_contents($log),
+				'key valid, but rejected by RejectParserCacheValue hook handler') : 0;
+		};
 		try {
 			foreach ([$argument, $ordinary] as $title) {
+				check(file_put_contents($nativeTarget, $title) === strlen($title), 'Select only disposable subject');
+				// Prime the actual mobile ParserCache without publishing full
+				// HTML. Seed the invalid proof in another HTTP request; neither
+				// the rejection hook nor its production policy is replaced.
+				$prime = $this->request($title, 'minerva', ['Cache-Control: no-cache'], [], $android);
+				check(!in_array($prime['cache'], ['HIT', 'MISS'], true), 'Prime bypasses full HTML');
+				same([], $files($title), 'No full HTML before native-rejection recovery');
+				$mode = $title === $argument ? 'seed-revision' : 'seed-missing';
+				$logBeforeSeed = $rejections();
+				$seed = $nativeProbe($mode);
+				same(true, $seed['rejected'], 'Real native admission refuses the deliberately invalid proof');
+				check($rejections() > $logBeforeSeed, 'Native rejection rather than a missing cache key');
+				$logBeforeCold = $rejections();
 				$before = $this->renderCount();
 				$cold = $this->request($title, 'minerva', [], [], $android);
 				same('MISS', $cold['cache'], 'New standard profile publishes one file');
+				check($rejections() > $logBeforeCold, 'Real mobile GET encountered a native validator rejection');
 				$this->transport($cold);
 				$snapshot = $files($title);
 				same(1, count($snapshot), 'Exactly one mobile payload');
@@ -830,6 +859,16 @@ final class WDGraphHttpLab {
 				}
 				same($before + 1, $this->renderCount(), 'Exactly one skin render');
 				same($snapshot, $files($title), 'No writes on cross-browser and CLI hits');
+				$recovered = $nativeProbe('inspect');
+				same($seed['revision'], $recovered['revision'], 'Recovery did not edit the fixture');
+				same(true, $recovered['proof_revision_matches'], 'Fresh native proof matches current revision');
+				same('page-view', $recovered['proof_reason'], 'Actual native page-view proof');
+				same($snapshot, $files($title), 'Native inspection leaves published bytes intact');
+				echo 'WD_NATIVE_PARSER_REJECTION_RECOVERY ' . json_encode([
+					'language' => $this->language, 'case' => $mode, 'native_rejected' => true,
+					'mobile_miss' => true, 'mobile_replay' => true, 'canonical_recovered' => true
+				], JSON_THROW_ON_ERROR) . "\n";
+				check(unlink($nativeTarget), 'End bounded native fixture observation');
 				foreach ([['Cookie: wd_test_preference=private'], ['X-Device-Type: tablet'],
 					['Cache-Control: no-cache']] as $headers) {
 					$r = $this->request($title, 'minerva', $headers, [], $iphone);
@@ -857,6 +896,7 @@ final class WDGraphHttpLab {
 			same($stable, $this->parentRetentionSnapshot($argument, false, 2), 'Coverage preserves original files');
 			same($original, $files($legacy), 'Old keys not overwritten or purged');
 		} finally {
+			if (is_file($nativeTarget)) { unlink($nativeTarget); }
 			unlink($flag);
 		}
 		// Revoking the standard profile must not authorize its derived Reading
