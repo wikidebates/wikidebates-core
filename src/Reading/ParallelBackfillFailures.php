@@ -119,7 +119,13 @@ final class ParallelBackfillFailures {
 	 * suppress any preparation; ordinary attempts replace the marker.
 	 */
 	public function cooldownCandidate(int $pageId): ?array {
-		$record = $this->read($pageId);
+		try {
+			$record = $this->read($pageId);
+		} catch (\Throwable $error) {
+			// Optional scheduling metadata must not introduce a new queue
+			// failure. The ordinary ledger read/write paths remain strict.
+			return null;
+		}
 		return $record !== null && $record['resolved_at'] === null &&
 			is_string($record['cooldown_key'] ?? null) &&
 			preg_match('/\A[a-f0-9]{64}\z/D', $record['cooldown_key']) ? $record : null;
