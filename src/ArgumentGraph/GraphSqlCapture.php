@@ -266,6 +266,7 @@ final class GraphSqlCapture {
 			}
 		}
 		$observed = [];
+		$optionalStorage = null;
 		foreach ( $db->query( "SELECT TRIGGER_NAME AS trigger_name,
 			EVENT_OBJECT_SCHEMA AS object_schema, EVENT_OBJECT_TABLE AS object_table,
 			EVENT_MANIPULATION AS event_name, ACTION_TIMING AS action_timing,
@@ -282,9 +283,11 @@ final class GraphSqlCapture {
 			// Keep the native editorial capture digest independent of the
 			// exact optional dependency-seal triggers. Unknown or altered
 			// definitions still fail the original native inspection.
-			if ( GraphDependencyMutationGuard::matchesOptionalGraphTrigger( $entry, $database ) &&
-				$db->tableExists( GraphDependencyMutationGuard::TABLE, __METHOD__ ) ) {
-				continue;
+			if ( GraphDependencyMutationGuard::matchesOptionalGraphTrigger( $entry, $database ) ) {
+				$optionalStorage ??= GraphDependencyMutationGuard::storageState( $db );
+				if ( $optionalStorage === 'owned' ) {
+					continue;
+				}
 			}
 			$observed[$row->trigger_name] = $entry;
 		}
