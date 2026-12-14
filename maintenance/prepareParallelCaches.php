@@ -927,7 +927,7 @@ class PrepareParallelCaches extends Maintenance {
 				if ($lane === null) {
 					// A private/deleted/superseded direct-edit record must not
 					// cause a tight loop that starves newer queued pages.
-					$pending = $queue->pending(100, true);
+					$pending = $queue->pending(100, true, true);
 					$attempts = 0;
 					foreach ($pending as $sample) {
 						if ($attempts >= 10 || $journal->snapshot()['stop_requested']) { break; }
@@ -1107,6 +1107,7 @@ class PrepareParallelCaches extends Maintenance {
 						'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged'
 					], true)) {
 						$reason = ParallelBackfillJournal::safeFailureReason($result);
+						$cooldown = $result['state'] === 'retry-cooldown';
 						// Do not confuse "continue" with accepting an incomplete
 						// cache: the latest revision MUST be queued durably
 						// before this lane may advance its checkpoint.
@@ -1125,14 +1126,14 @@ class PrepareParallelCaches extends Maintenance {
 							}
 							$queue->enqueue($id, $revision);
 							if (!$journal->deferred($session, $lane, $id, $reason, $queue,
-								static fn() => $failures->record($id, $revision, $reason))) {
+								$cooldown ? null : static fn() => $failures->record($id, $revision, $reason))) {
 								return true;
 							}
 						} finally {
 							fclose($build);
 						}
 						$this->reportTrialPage($snapshot, $id, 'deferred');
-						$consecutiveErrors++;
+						if (!$cooldown) { $consecutiveErrors++; }
 						$this->report(['mode' => 'scan-deferred', 'lane' => $lane,
 							'page_id' => $id, 'reason' => $reason,
 							'consecutive_errors' => $consecutiveErrors]);
