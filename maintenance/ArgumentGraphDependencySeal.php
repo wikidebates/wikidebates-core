@@ -288,8 +288,8 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Adopt exact retained rows once, in a consistent snapshot. */
-	public function auditAndSeal(): array {
-		return $this->db->doAtomicSection( __METHOD__, function (): array {
+	public function auditAndSeal( bool $automatic = false ): array {
+		return $this->db->doAtomicSection( __METHOD__, function () use ( $automatic ): array {
 			$binding = $this->binding();
 			if ( $binding === null ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-metadata-unavailable' ];
@@ -300,33 +300,53 @@ final class ArgumentGraphDependencySeal {
 			if ( $row === null || $count === null ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-generation-unavailable' ];
 			}
-			$audit = ArgumentGraphDependencyIndex::audit( $this->db );
-			if ( $audit['status'] !== 'matching' || $audit['actual'] !== $count ) {
-				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-mismatch' ] +
-					array_intersect_key( $audit, array_flip( [ 'expected', 'actual', 'missing', 'extra' ] ) );
+			if ( $automatic && self::matches( $row, $binding, $epoch, $count ) ) {
+				return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
 			}
+			if ( $automatic && self::parked( $row, $binding ) ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-parked' ];
+			}
+			$audit = ArgumentGraphDependencyIndex::audit( $this->db );
 			if ( Journal::epoch( $this->db, true ) !== $epoch || $this->row( true ) !== $row ||
 				$this->generation( $epoch, true ) !== $count ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-superseded' ];
+			}
+			if ( $audit['status'] !== 'matching' || $audit['actual'] !== $count ) {
+				// Record a refusal for these exact bytes/revision, NEVER a
+				// proof. Epoch zero also revokes a previously valid stamp.
+				// Do not repeat the same failed audit every idle minute.
+				$this->stamp( $row, $binding, 0, $count );
+				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-mismatch' ] +
+					array_intersect_key( $audit, array_flip( [ 'expected', 'actual', 'missing', 'extra' ] ) );
 			}
 			$this->stamp( $row, $binding, $epoch, $count );
 			return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
+	private static function parked( ?array $row, ?string $binding ): bool {
+		return $row !== null && $binding !== null && $row['epoch'] === 0 &&
+			$row['revision'] === $row['verified_revision'] && hash_equals( $row['binding'], $binding );
+	}
+
 	public function status(): array {
 		$inventory = $this->inventory();
 		$ready = $inventory['ready'];
-		$current = false;
+		$state = [ 'planner_current' => false, 'audit_parked' => false, 'binding_available' => false ];
 		if ( $ready ) {
-			$current = $this->db->doAtomicSection( __METHOD__, function (): bool {
+			$state = $this->db->doAtomicSection( __METHOD__, function (): array {
 				$binding = $this->binding();
 				$epoch = Journal::epoch( $this->db );
-				return self::matches( $this->row( false ), $binding, $epoch, $this->generation( $epoch, false ) );
+				$row = $this->row( false );
+				return [
+					'planner_current' => self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ),
+					'audit_parked' => self::parked( $row, $binding ),
+					'binding_available' => $binding !== null,
+				];
 			}, IDatabase::ATOMIC_CANCELABLE );
 		}
 		return [ 'storage' => $inventory['storage'], 'ready' => $ready, 'conflict' => $inventory['conflict'],
-			'matched_triggers' => count( $inventory['observed'] ), 'planner_current' => $current ];
+			'matched_triggers' => count( $inventory['observed'] ) ] + $state;
 	}
 
 	/** Actual maintenance planner; null means use the ordinary scan. */
