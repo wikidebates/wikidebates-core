@@ -8,6 +8,7 @@ require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphProductionCheckpoint.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyObservationInstallation.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -145,6 +146,68 @@ try {
 	$reject( static fn () => $owner->verifyInstalled(), 'Unexpected published checkpoint' );
 	$commit();
 	$owner->verifyInstalled( $contract );
+
+	// Separate observation schema, using the SAME actual campaign lock.
+	// Keep the existing live checkpoint and native capture untouched.
+	$observation = new ArgumentGraphDependencyObservationInstallation( $db, str_repeat( 'a', 32 ),
+		$installed['database_sha256'], $contract );
+	$wrongDatabase = new ArgumentGraphDependencyObservationInstallation( $db, str_repeat( 'a', 32 ),
+		str_repeat( 'f', 64 ), $contract );
+	$reject( static fn () => $wrongDatabase->runLocked( 'install' ), 'database mismatch' );
+	$commit();
+	same( [], $observation->runLocked( 'status' )['present'], 'Observation readiness is read-only' );
+	$indexTable = ArgumentGraphDependencyIndex::TABLE;
+	$buildTable = ArgumentGraphDependencyIndex::BUILD;
+	$observer->query( "CREATE TABLE $indexTable (fixture INT NOT NULL PRIMARY KEY) ENGINE=InnoDB" );
+	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Foreign table detected without adopting it' );
+	$reject( static fn () => $observation->runLocked( 'install' ), 'Conflicting dependency observation schema' );
+	$commit();
+	same( false, $db->tableExists( $buildTable, __METHOD__ ), 'Conflict prevents all further DDL' );
+	$commit();
+	$observer->query( "DROP TABLE $indexTable" );
+	$schema = $observation->runLocked( 'install' );
+	check( $schema['ready'] && !$schema['readers_enabled'], 'All three owned observation tables installed without readers' );
+	check( !$db->tableExists( 'wd_lab_graph_scope_publication', __METHOD__ ), 'No publication table installed' );
+	$commit();
+	same( $schema['present'], $observation->runLocked( 'install' )['present'], 'Idempotent installation' );
+	// Simulate a process interrupted after creating only a subset.
+	$observer->query( "DROP TABLE $buildTable" );
+	check( !$observation->runLocked( 'status' )['ready'], 'Partial owned installation not ready' );
+	$reject( static fn () => $observation->runLocked( 'start' ), 'Complete owned dependency observation schema' );
+	$commit();
+	check( $observation->runLocked( 'install' )['ready'], 'Resume exact owned partial schema' );
+	same( 'building', $observation->runLocked( 'start' )['detail']['status'], 'Start bounded observation build' );
+	$steps = 0;
+	do {
+		$built = $observation->runLocked( 'step', 1 );
+		$steps++;
+		check( $steps <= 10, 'Small fixture build finishes within step budget' );
+		if ( $built['detail']['status'] !== 'complete' ) {
+			check( !$built['generation_matches_observed'], 'Incomplete build has no matching generation' );
+		}
+	} while ( $built['detail']['status'] !== 'complete' );
+	check( $built['generation_matches_observed'], 'Completed shadow observation matches graph epoch' );
+	$audit = $observation->runLocked( 'audit' );
+	same( 'matching', $audit['detail']['status'], 'Exact observation audit agrees' );
+	check( $audit['detail']['actual'] > 0, 'Actual native graph source was indexed' );
+	$observer->query( "ALTER TABLE $indexTable ADD COLUMN fixture INT NOT NULL" );
+	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Owned but altered table not adopted' );
+	$reject( static fn () => $observation->runLocked( 'rollback' ), 'Conflicting dependency observation schema' );
+	$commit();
+	check( $db->tableExists( $buildTable, __METHOD__ ), 'Conflicting rollback removes nothing' );
+	$commit();
+	$observer->query( "ALTER TABLE $indexTable DROP COLUMN fixture" );
+	same( [], $observation->runLocked( 'rollback' )['present'], 'Rollback removes only exact observation tables' );
+	same( [], $observation->runLocked( 'rollback' )['present'], 'Observation rollback is idempotent' );
+	$verifiedBase = $owner->verifyInstalled( $contract );
+	same( $installed['schema_sha256'], $verifiedBase['schema_sha256'], 'Existing graph tables unchanged' );
+	same( $installed['capture']['metadata_sha256'], $verifiedBase['capture']['metadata_sha256'], 'Capture unchanged' );
+	same( $epoch, $verifiedBase['epoch'], 'Observation lifecycle never advances graph epoch' );
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Existing global checkpoint remains live' );
+	same( [], GraphChangeJournal::pending( $db ), 'Observation lifecycle acknowledges no journal token' );
+	$commit();
+	echo 'WD_DEPENDENCY_OBSERVATION_INSTALLATION=PASS mysql steps=' . $steps . "\n";
+
 	$reject( static fn () => ArgumentGraphCheckpointCycle::revoke( $db, str_repeat( 'f', 64 ) ), 'foreign' );
 	$commit();
 	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Wrong owner cannot revoke' );

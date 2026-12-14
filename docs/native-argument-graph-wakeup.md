@@ -756,3 +756,32 @@ publication: the exception propagates, no fallback masks it, and every
 dirty token and the graph epoch remain unchanged. After the publication
 tests, it removes only the disposable publication table and proves that
 the actual verified ordinary worker remains independent of that schema.
+
+### Versioned observation-only schema lifecycle
+
+The first migration candidate uses three separate MariaDB v1 DDL files
+under sql/mysql, for the already tested shadow-index, build and
+generation tables. Their existing lab names are intentional: no reader
+publication table is installed. ArgumentGraphDependencyObservationInstallation
+uses the existing GraphInstallation named lock and validates the selected
+database digest and existing owned graph/capture/contract before and
+after each operation. Each new table has a separate versioned owner
+comment. Exact columns, null/default/extra attributes, primary and
+secondary indexes, InnoDB engine, and visible constraints/triggers and
+partitions are checked. Partial matching installations can resume; a
+foreign or changed table refuses all DDL/build/rollback. DDL is separate
+and bounded by the existing short metadata lock timeout; it does not
+alter the native graph schema, journal, capture or checkpoints.
+Each bounded start/step/discard uses the existing backfill protocol;
+audit is explicitly a full historical reference observation, not a seal.
+
+The isolated actual MariaDB installation test checks foreign schema
+refusal, idempotency, interruption after partial creation, a complete
+keyset build and exact audit of real stored graph rows, conflicting
+rollback refusal and guarded removal of only the observation tables,
+while the original live checkpoint, epoch, capture and graph schema
+remain unchanged. The production CLI and scheduler still have no entry
+point to these actions. Before scheduling, they require a reviewed
+runtime/installation binding, bounded observation maintenance and
+measured performance. No reader authority follows from installing
+these tables; this is not a production deployment.
