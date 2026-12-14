@@ -1,6 +1,6 @@
 <?php
 
-/** Exercise the complete native corpus against real MediaWiki and SMW. */
+/** Exercise the complete renderer corpus; old SMW comparisons are archival only. */
 use MediaWiki\Extension\DebatePHP\I18n;
 use MediaWiki\Extension\DebatePHP\MediaWikiContext;
 use MediaWiki\MediaWikiServices;
@@ -28,28 +28,30 @@ foreach (['Débat' => 'Template-Debat.php.wikitext', 'Argument' => 'Template-Arg
 }
 fsFlush();
 
-// Real semantic parent graph, both languages, including a second level and a cycle.
-$i18n = I18n::bundled();
-foreach (['en', 'fr'] as $lang) {
-	// Set actual map fields explicitly in both laboratories, before any render.
-	foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
-		fsSave('Property:' . $i18n->message('ArgumentMap.props', $lang, $key), '[[Has type::Text]]');
+if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+	// Real semantic parent graph, both languages, including a second level and a cycle.
+	$i18n = I18n::bundled();
+	foreach (['en', 'fr'] as $lang) {
+		// Set actual map fields explicitly in both laboratories, before any render.
+		foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
+			fsSave('Property:' . $i18n->message('ArgumentMap.props', $lang, $key), '[[Has type::Text]]');
+		}
+		foreach (['arg_pro', 'arg_con', 'justif', 'obj', 'parent_debate'] as $key) {
+			fsSave('Property:' . $i18n->message('Argument.props', $lang, $key), '[[Has type::Page]]');
+		}
+		foreach (['breadcrumb', 'argument_map'] as $key) {
+			fsSave('Property:' . $i18n->message('Argument.props', $lang, $key), '[[Has type::Text]]');
+		}
+		$prop = static fn($key) => $i18n->message('Argument.props', $lang, $key);
+		fsSave('WD FS parent debate ' . $lang, '{{#set:' . $prop('arg_pro') . '=WD FS related argument|'
+			. $prop('arg_con') . '=WD FS related argument|' . $prop('breadcrumb') . '=WD FS parent debate ' . $lang . '}}');
+		fsSave('WD FS parent argument ' . $lang, '{{#set:' . $prop('justif') . '=WD FS related argument|'
+			. $prop('obj') . '=WD FS child argument|' . $prop('parent_debate') . '=WD FS parent debate ' . $lang
+			. '|' . $prop('breadcrumb') . '=WD FS parent debate ' . $lang . '⟭WD FS parent argument ' . $lang . '}}');
+		fsSave('WD FS child argument', '{{#set:' . $prop('obj') . '=WD FS related argument}}');
 	}
-	foreach (['arg_pro', 'arg_con', 'justif', 'obj', 'parent_debate'] as $key) {
-		fsSave('Property:' . $i18n->message('Argument.props', $lang, $key), '[[Has type::Page]]');
-	}
-	foreach (['breadcrumb', 'argument_map'] as $key) {
-		fsSave('Property:' . $i18n->message('Argument.props', $lang, $key), '[[Has type::Text]]');
-	}
-	$prop = static fn($key) => $i18n->message('Argument.props', $lang, $key);
-	fsSave('WD FS parent debate ' . $lang, '{{#set:' . $prop('arg_pro') . '=WD FS related argument|'
-		. $prop('arg_con') . '=WD FS related argument|' . $prop('breadcrumb') . '=WD FS parent debate ' . $lang . '}}');
-	fsSave('WD FS parent argument ' . $lang, '{{#set:' . $prop('justif') . '=WD FS related argument|'
-		. $prop('obj') . '=WD FS child argument|' . $prop('parent_debate') . '=WD FS parent debate ' . $lang
-		. '|' . $prop('breadcrumb') . '=WD FS parent debate ' . $lang . '⟭WD FS parent argument ' . $lang . '}}');
-	fsSave('WD FS child argument', '{{#set:' . $prop('obj') . '=WD FS related argument}}');
+	fsFlush();
 }
-fsFlush();
 
 function fsRender(string $title, string $source, string $mode, bool $profile = false, ?callable $parseObserver = null, ?int $seoRevision = null): array {
 	if (str_starts_with($mode, 'before-')) { $GLOBALS['wgDebatePHPMode'] = 'optimized'; }
@@ -79,9 +81,26 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 	if ($mode === 'optimized') {
 		$GLOBALS['wdMapProjectionObservation'] =
 			\MediaWiki\Extension\DebatePHP\ArgumentMapProjection::fromOutput($out);
+		$projection = $GLOBALS['wdMapProjectionObservation'];
+		$nativeTopic = $out->getPageProperty(MediaWikiContext::DEBATE_TOPIC_PROPERTY);
+		if ($projection['status'] === 'candidate' && $parser->getTitle()->getNamespace() === NS_MAIN) {
+			if ($projection['data']['kind'] === 'debate') {
+				check(is_string($nativeTopic), 'Native debate topic projection exists: ' . $title);
+			} else {
+				same(null, $nativeTopic, 'Argument has no native debate topic: ' . $title);
+			}
+		}
 	}
-	$data = $out->getExtensionData(\SMW\ParserData::DATA_ID);
-	check($data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode);
+	$semanticFields = [];
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+		$data = $out->getExtensionData( \SMW\ParserData::DATA_ID );
+		check( $data instanceof \SMW\SemanticData, 'Genuine SMW parser data: ' . $title . '/' . $mode );
+		$semanticFields['semantic_snapshot'] = fsSnapshot( $data );
+	} else {
+		foreach ( array_merge( $out->getModules(), $out->getModuleStyles() ) as $module ) {
+			check( !preg_match( '/^ext\.(?:smw|srf)(?:\.|$)/i', $module ), 'No retired module: ' . $module );
+		}
+	}
 	$context = new MediaWikiContext($parser, $parser->getPreprocessor()->newFrame(), []);
 	$templates = [];
 	foreach ($out->getLinkList(ParserOutputLinkTypes::TEMPLATE) as $entry) {
@@ -98,7 +117,7 @@ function fsRender(string $title, string $source, string $mode, bool $profile = f
 		'links' => array_map(static fn($entry) => [$entry['link']->getNamespace(), $entry['link']->getDBkey(), $entry['pageid']], $out->getLinkList(ParserOutputLinkTypes::LOCAL)),
 		'externalLinks' => $out->getExternalLinks(), 'languageLinks' => $out->getLanguageLinks(),
 		'modules' => $out->getModules(), 'flags' => $out->getAllFlags(), 'expiry' => $out->getCacheExpiry(),
-		'semantic_snapshot' => fsSnapshot($data), 'variables' => $variables, 'profiles' => $events,
+		...$semanticFields, 'variables' => $variables, 'profiles' => $events,
 		...($seoRevision !== null ? [
 			'native_seo' => $out->getExtensionData(\MediaWiki\Extension\Wikidebates\Seo\Metadata::DATA_KEY)
 		] : [])
@@ -192,18 +211,24 @@ foreach ($cases as $case) {
 			$nativeMapProjections[$row['name']] = $projection;
 			$status = $projection['status'];
 			$nativeMapProjectionStudy[$status] = ($nativeMapProjectionStudy[$status] ?? 0) + 1;
-			fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
-			fsAssertNoRetiredNumberFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
-			fsAssertNoRetiredSideAuthors($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+				fsAssertNoRetiredNumberFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+				fsAssertNoRetiredTitleFields($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+				fsAssertNoRetiredSideAuthors($row['variants'][$mode]['semantic_snapshot'], $row['name']);
+				fsAssertNoRetiredSections( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
+				fsAssertNoRetiredTopics( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
+				fsAssertNoRetiredMetadata( $row['variants'][$mode]['semantic_snapshot'], $row['name'] );
+			}
 		}
 	}
 	if (getenv('WD_OPTIMIZATION_BASELINE')) {
 		$before = $row['variants']['before-optimized']; $after = $row['variants']['optimized'];
 		unset($before['milliseconds'], $after['milliseconds']);
-		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys());
+		$before['semantic_snapshot']['properties'] = array_diff_key($before['semantic_snapshot']['properties'], fsRetiredMapKeys(), fsRetiredNumberKeys(), fsRetiredSideAuthorKeys(), fsRetiredSectionKeys(), fsRetiredTopicKeys(), fsRetiredTitleKeys(), fsRetiredMetadataKeys());
 		same($before, $after, 'Exact native before/after HTML, JSON-LD, semantics, variables and dependencies: ' . $row['name']);
 	}
-	if (str_contains($row['name'], 'semantic parent graph')) {
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) && str_contains($row['name'], 'semantic parent graph')) {
 		$props = $row['variants']['optimized']['semantic_snapshot']['properties'];
 		check(isset($props['Breadcrumb']) || isset($props["Fil_d'Ariane"]), 'Parent graph produces real breadcrumb properties');
 	}
@@ -239,14 +264,25 @@ foreach ($cases as $index => $case) {
 				\MediaWiki\Extension\DebatePHP\Hooks::onParserFirstCallInit($services->getParser());
 			}
 		}
-		$stored = fsStored($case['title']);
-		if (!$isBefore) {
-			fsAssertNoRetiredMapFields($stored, $name . '/persisted');
-			fsAssertNoRetiredNumberFields($stored, $name . '/persisted');
-			fsAssertNoRetiredSideAuthors($stored, $name . '/persisted');
+		if ( defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+			$title = Title::newFromText( $case['title'] );
+			$storedRevision = $services->getRevisionLookup()->getRevisionByTitle( $title, 0, \Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+			check( $storedRevision !== null, 'Stored native revision: ' . $name );
+			same( $source, $storedRevision->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText(), 'Exact persisted native source: ' . $name );
+		} else {
+			$stored = fsStored($case['title']);
+			if (!$isBefore) {
+				fsAssertNoRetiredMapFields($stored, $name . '/persisted');
+				fsAssertNoRetiredNumberFields($stored, $name . '/persisted');
+				fsAssertNoRetiredTitleFields($stored, $name . '/persisted');
+				fsAssertNoRetiredSideAuthors($stored, $name . '/persisted');
+				fsAssertNoRetiredSections( $stored, $name . '/persisted' );
+				fsAssertNoRetiredTopics( $stored, $name . '/persisted' );
+				fsAssertNoRetiredMetadata( $stored, $name . '/persisted' );
+			}
+			same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
+			$results[$index]['variants'][$mode]['stored_semantics'] = $stored;
 		}
-		same($results[$index]['variants'][$mode]['semantic_snapshot'], $stored, 'Rendered properties persist unchanged: ' . $name . '/' . $mode);
-		$results[$index]['variants'][$mode]['stored_semantics'] = $stored;
 		$persisted++;
 	}
 }

@@ -87,7 +87,7 @@ class PrepareReadingCache extends Maintenance {
 		$db = $pageId !== null ? $services->getConnectionProvider()->getPrimaryDatabase() :
 			$services->getDBLoadBalancer()->getConnection(DB_REPLICA);
 		$count = 0;
-		$statuses = array_fill_keys(['already-valid', 'created', 'not-cacheable', 'not-stored', 'busy', 'skipped', 'deferred-no-html', 'failed'], 0);
+		$statuses = array_fill_keys(['already-valid', 'created', 'not-cacheable', 'not-stored', 'busy', 'skipped', 'deferred-no-html', 'deferred-reviewed-html', 'failed'], 0);
 		$sources = array_fill_keys(['fragment-cache', 'vector-file', 'minerva-file', 'parser', 'page-output', 'other'], 0);
 		$stopReason = 'complete';
 		try {
@@ -120,6 +120,14 @@ class PrepareReadingCache extends Maintenance {
 						// page IDs are not necessarily contiguous.
 						$this->fatalError('Preparation failed for page ' . $row->page_id . '; retry with ' .
 							($pageId !== null ? '--page-id=' . $pageId : '--after=' . $after));
+					}
+					if ($pageId === null &&
+						\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled() &&
+						in_array($status, ['deferred-reviewed-html', 'not-stored', 'busy', 'failed'], true)) {
+						// A standalone reviewed scan must not move past a retry.
+						$count++;
+						$stopReason = 'reading-deferred';
+						break 2;
 					}
 					$after = (int)$row->page_id;
 					if ($resumeFile !== '') {

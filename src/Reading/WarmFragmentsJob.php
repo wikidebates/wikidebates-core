@@ -27,7 +27,11 @@ class WarmFragmentsJob extends \Job {
 		$main = RequestContext::getMain();
 		if ($main->getUser()->isRegistered() || $main->getRequest()->getHeader('Cookie')) { return true; }
 		try { FragmentService::store(); }
-		catch (\Throwable $e) { FragmentService::log($e); return true; }
+		catch (\Throwable $e) {
+			FragmentService::log($e);
+			$this->preparation = ['status' => 'not-stored', 'source' => null];
+			return true;
+		}
 		$context = new RequestContext();
 		$context->setRequest(new class(['action' => 'wikidebatesreading']) extends FauxRequest {
 			public function getProtocol() {

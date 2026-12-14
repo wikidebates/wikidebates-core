@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
@@ -90,7 +91,7 @@ class PreparePendingCaches extends Maintenance {
 			$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
 			$commands = new CachePreparationCommands($root, $wiki, $minervaDelay);
 			$categoryKey = ArgumentCategory::dbKey($config);
-			$coordinator = new CachePreparationCoordinator($queue);
+			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...));
 			foreach ($pending as $record) {
 				// Do not initiate a potentially slow subprocess near the budget.
 				if (microtime(true) - $started >= $maxSeconds - 120) {
@@ -104,6 +105,10 @@ class PreparePendingCaches extends Maintenance {
 							: $commands->prepare($phase, $pageId),
 					static fn(int $pageId): ?string => AnonymousCacheSafety::fingerprint($pageId));
 				$report['pages'][] = $result;
+				if ($result['state'] === 'graph-deferred') {
+					$report['stop_reason'] = 'graph-deferred';
+					break;
+				}
 				if ($result['state'] === 'acknowledged') {
 					$report['acknowledged']++;
 				} elseif ($result['state'] === 'discarded-deleted') {

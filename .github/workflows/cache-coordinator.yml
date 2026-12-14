@@ -10,6 +10,7 @@ on:
       - 'tests/readingFragments/publicSafetyMediawiki.php'
       - 'tests/readingFragments/publicVisibilityBenchmark.php'
       - 'tests/readingFragments/visibilityBenchmarkLab.php'
+      - 'tests/readingFragments/historicalCacheBoundaryBenchmark.php'
       - 'maintenance/preparePendingCaches.php'
       - 'maintenance/prepareDailyCaches.php'
       - 'src/Reading/DailyCacheDeferral.php'

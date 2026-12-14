@@ -9,6 +9,7 @@
 
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
+use MediaWiki\Extension\Wikidebates\ArgumentCandidatePolarity;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDBAccessObject;
@@ -16,11 +17,13 @@ use Wikimedia\Rdbms\IDBAccessObject;
 if ( PHP_SAPI !== 'cli' || !defined( 'MEDIAWIKI' ) ) {
 	throw new RuntimeException( 'Run only inside MediaWiki maintenance CLI' );
 }
-$source = dirname( __DIR__ ) . '/src/ArgumentCandidates.php';
-if ( !class_exists( ArgumentCandidates::class, false ) ) {
-	require_once $source;
-} elseif ( realpath( ( new ReflectionClass( ArgumentCandidates::class ) )->getFileName() ) !== realpath( $source ) ) {
-	throw new RuntimeException( 'A different ArgumentCandidates implementation has already been loaded' );
+foreach ( [ ArgumentCandidatePolarity::class, ArgumentCandidates::class ] as $class ) {
+	$source = dirname( __DIR__ ) . '/src/' . substr( $class, strrpos( $class, '\\' ) + 1 ) . '.php';
+	if ( !class_exists( $class, false ) ) {
+		require_once $source;
+	} elseif ( realpath( ( new ReflectionClass( $class ) )->getFileName() ) !== realpath( $source ) ) {
+		throw new RuntimeException( 'A different candidate implementation has already been loaded' );
+	}
 }
 
 $services = MediaWikiServices::getInstance();
@@ -94,7 +97,8 @@ $search = static function ( array $terms, int $limit, string $query ) use (
 		$argument = ArgumentCandidates::resolveArgument(
 			$context, $hit['title'], [ 'argumentTemplate' => 'Argument' ], IDBAccessObject::READ_NORMAL
 		);
-		if ( $argument['status'] !== 'argument' ) {
+		if ( $argument['status'] !== 'argument' ||
+			ArgumentCandidatePolarity::conflicts( $query, $argument['title']->getText(), $lang ) ) {
 			continue;
 		}
 		$valid[] = [

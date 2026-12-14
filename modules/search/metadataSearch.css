@@ -1,0 +1,37 @@
+.wk-metadata-results.mw-category {
+	column-count: 1;
+}
+
+.wk-metadata-cloud-svg {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+
+.wk-metadata-cloud-svg a {
+	cursor: pointer;
+}
+
+.wk-metadata-cloud-svg a:hover,
+.wk-metadata-cloud-svg a:focus {
+	text-decoration: underline;
+}
+
+.wk-metadata-cloud-fallback {
+	margin: 0.5em 0;
+}
+
+.wk-metadata-cloud-fallback summary {
+	cursor: pointer;
+}
+
+.wk-metadata-cloud-links {
+	list-style: none;
+	margin: 0.5em 0;
+}
+
+.wk-metadata-cloud-links > li {
+	display: inline-block;
+	margin: 0.15em 0.35em;
+	overflow-wrap: anywhere;
+}

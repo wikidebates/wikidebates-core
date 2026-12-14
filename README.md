@@ -26,15 +26,20 @@ Voir [le gestionnaire de contenu historique](docs/lua-archive.md).
 
 | Fonction tierce | Extensions nécessaires à cette fonction |
 | --- | --- |
-| Données et requêtes sémantiques | Semantic MediaWiki (API PHP native) |
+| Relations, navigation, métadonnées et portails | Lecteurs SQL et PHP natifs de Wikidebates |
 | Formulaires et boutons `#autoedit` | Page Forms |
 | Descriptions | ShortDescription |
 | Métadonnées SEO | WikiSEO |
 | Variables partagées | Variables |
 
 Le chargement unique ne remplace pas les extensions fonctionnelles du site.
-Les lectures sémantiques gardent leurs contrôles de validité et leur chemin
-PHP général lorsque la lecture directe n’est pas certifiée.
+Le profil de production FR/EN utilise MediaWiki 1.43 et PHP 8.4, sans Semantic
+MediaWiki (SMW) ni Semantic Result Formats (SRF). Ces extensions sont retirées :
+ne pas les installer, les charger ou les réintroduire dans les tests actifs.
+Les lecteurs du graphe SQL conservent leurs contrôles de certification,
+de visibilité et de fraîcheur. Une lecture non certifiée ne doit pas être
+présentée comme complète. La recherche sémantique E5 est indépendante de SMW
+et reste utilisée. Voir [le contrat CI natif](docs/native-ci-after-smw.md).
 
 ## Configuration
 
@@ -64,9 +69,12 @@ Les durées imbriquées ne doivent pas être additionnées.
 
 ## Cache sémantique historique
 
-Le cache HTML et les fragments Lecture appartiennent à leur page. Les modifications
-sémantiques d'autres pages ne déclenchent plus de purge de dépendances Wikidebates.
-L'ancien registre de révisions et le validateur de dépendances ont été retirés ;
+Cette section décrit uniquement le retrait de l'ancien suivi des dépendances SMW.
+Les caches HTML et Lecture restent soumis aux garanties natives de visibilité,
+d'identité, de conservation et de fraîcheur du graphe SQL. Les décisions actives
+sont suivies dans [Core #398](https://github.com/wikidebates/wikidebates-core/issues/398).
+Ne pas réactiver les anciens mécanismes de purge SMW.
+L'ancien registre de révisions et le validateur de dépendances SMW ont été retirés ;
 les anciennes études de `docs/smw-semantic-*` restent des documents historiques.
 La commande `CheckSemanticCache` constate désormais le retrait, et
 `InspectSemanticPurgeQueue` reste disponible en lecture seule. La commande
@@ -118,19 +126,25 @@ fin d’exécution. Il ne lit ni n’écrit `LocalSettings.php` et n’utilise a
 existante. PDO SQLite et les extensions PHP normales de MediaWiki sont requis.
 Sans `WD_TEST_EXTENSIONS`, il vérifie que seule Wikidebates est chargée.
 
-Avec les vraies extensions SMW, Variables, ParserFunctions, Cite, PageForms,
-ShortDescription et WikiSEO installées dans ce laboratoire, le contrat natif
-figé (144 rendus, 12 cartes et 8 lectures SMW) se vérifie sans Lua :
+Pour le corpus complet de rendu et les projections natives, utiliser le
+laboratoire jetable configuré par
+[`native-fullstack-modern.yml`](.github/workflows/native-fullstack-modern.yml),
+avec les dépendances épinglées par ce workflow (MediaWiki 1.43 / PHP 8.4).
+Avec ces dépendances déjà installées :
 
 ```sh
-MW_INSTALL_PATH=/path/to/mediawiki-1.43 WD_FULLSTACK_AUTOLOAD=/path/to/dependencies/vendor/autoload.php python3 tests/fullstack.py --php php --output /tmp/wikidebates-fullstack.json
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/fullstackNative.php
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/fullstackDebatePortalNative.php fr
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/fullstackDebatePortalNative.php en
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/metadataIndexMediaWiki.php fr
+MW_INSTALL_PATH=/path/to/mediawiki-1.43 php tests/metadataIndexMediaWiki.php en
 ```
 
-Versions testées, installation isolée reproductible, résultats, mesures et
-contrôles restant à effectuer figurent dans le
-[rapport de validation avec les extensions réelles](docs/debatephp-fullstack-validation.md).
-L'autoload supplémentaire est optionnel si les dépendances SMW sont déjà
-fournies par le `vendor/` du laboratoire.
+Le corpus de 144 rendus reste testé ; la carte d'arguments, les transactions
+PageForms FR/EN et le graphe SQL certifié disposent de workflows natifs séparés.
+Voir [le périmètre et les références CI actuels](docs/native-ci-after-smw.md).
+Les rapports anciens avec SMW, SRF, Lua et snapshots du store restent des
+archives de migration, non des instructions d'installation actuelles.
 
 La phase d'optimisation native et de fiabilisation SQL de la PR #3 est documentée
 dans [son rapport dédié](docs/native-php-optimizations.md), avec les comparaisons

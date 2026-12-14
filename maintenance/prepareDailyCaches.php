@@ -4,10 +4,12 @@ use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheDeferral;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
 use MediaWiki\WikiMap\WikiMap;
 
@@ -72,6 +74,7 @@ class PrepareDailyCaches extends Maintenance {
 
 		$services = $this->getServiceContainer();
 		$config = $services->getMainConfig();
+		$devices = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile::mobileDevices($config, $devices);
 		$directory = $config->get('WikidebatesCachePreparationDirectory');
 		if (!is_string($directory) || $directory === '') {
 			$this->fatalError('The private direct-edit cache queue is not configured.');
@@ -87,6 +90,7 @@ class PrepareDailyCaches extends Maintenance {
 		}
 
 		$lock = null;
+		$farmGuard = null;
 		$started = microtime(true);
 		$overloaded = static function () use ($maxLoad): bool {
 			if ($maxLoad === 0.0) { return false; }
@@ -105,6 +109,11 @@ class PrepareDailyCaches extends Maintenance {
 		];
 		try {
 			if ($execute) {
+				$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
+				$farmGuard = $gate?->tryDaily();
+				if ($farmGuard === false) {
+					$this->fatalError('Farm preparation gate busy; no daily cursor changed.');
+				}
 				$lock = $queue->tryLockWorker();
 				if (!$lock) {
 					$this->fatalError('Another preparation worker owns the wiki lock.');
@@ -114,9 +123,9 @@ class PrepareDailyCaches extends Maintenance {
 				// Queue-only recovery remains available after a parallel stop.
 				if (!$queueOnly) {
 					$parallel = (new ParallelBackfillJournal($queue, $wiki))->snapshot();
-					if ($parallel !== null && $parallel['state'] !== 'complete') {
+					if (ParallelBackfillJournal::blocksDailyScan($parallel)) {
 						$this->fatalError(
-							'An unfinished parallel backfill exists; resume it or use --queue-only.'
+							'An unfinished parallel backfill exists; resume or explicitly retire it, or use --queue-only.'
 						);
 					}
 				}
@@ -140,7 +149,7 @@ class PrepareDailyCaches extends Maintenance {
 					'isRedirect' => (bool)$row->page_is_redirect
 				] : null;
 			};
-			$coordinator = new CachePreparationCoordinator($queue);
+			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...));
 			$failures = $execute ? new ParallelBackfillFailures($queue) : null;
 			$deferral = $execute ? new DailyCacheDeferral($queue, $failures) : null;
 			$commands = null;
@@ -160,7 +169,7 @@ class PrepareDailyCaches extends Maintenance {
 				foreach ($result['phases'] ?? [] as $status) {
 					// An explicit policy BYPASS still made an HTTP request. Space
 					// such requests just like MISS/HIT, without pacing LOCAL_HIT.
-					if (preg_match('/(?:\A|[=;])(CREATED|MISS|HIT|created|BYPASS-[a-z0-9-]+)(?:;|\z)/D', $status)) {
+					if (preg_match('/(?:\A|[=;])(CREATED|MISS|HIT|HTTP_HIT|created|BYPASS-[a-z0-9-]+)(?:;|\z)/D', $status)) {
 						return true;
 					}
 				}
@@ -183,6 +192,10 @@ class PrepareDailyCaches extends Maintenance {
 					['pageId' => $id, 'revisionId' => $record['revisionId'], 'state' => 'preview-queue'];
 				$report['pages'][] = $result;
 				$report['queue_processed']++;
+				if ($result['state'] === 'graph-deferred') {
+					$report['stop_reason'] = 'graph-deferred';
+					break;
+				}
 				if ($result['state'] === 'acknowledged') {
 					$report['queue_acknowledged']++;
 					$failures->resolved($id);
@@ -236,8 +249,16 @@ class PrepareDailyCaches extends Maintenance {
 							$report['scan_skipped_queue']++;
 						} elseif ($execute) {
 							$result = $coordinator->processUnqueued(
-								$id, (int)$row->page_latest, $latest, $prepare, $identity
+								$id, (int)$row->page_latest, $latest, $prepare, $identity,
+								AnonymousCacheSafety::matchesFingerprint(...)
 							);
+							if ($result['state'] === 'graph-deferred') {
+								// No page failure or extra queue entry: the
+								// current cursor is retained for a later pass.
+								$report['stop_reason'] = 'graph-deferred';
+								$report['pages'][] = $result;
+								break 2;
+							}
 							if (CachePreparationCoordinator::isExplicitNoCacheRace($result)) {
 								$build = $queue->lockBuildPage($id);
 								try {
@@ -307,6 +328,7 @@ class PrepareDailyCaches extends Maintenance {
 			$report['last_page_id'] = $cursor;
 		} finally {
 			if (is_resource($lock)) { fclose($lock); }
+			if (is_resource($farmGuard)) { fclose($farmGuard); }
 		}
 		$report['duration_seconds'] = round(microtime(true) - $started, 3);
 		if ($execute && !$queueOnly) {

@@ -7,6 +7,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
+use Wikimedia\Rdbms\IDatabase;
 
 /** Shared, public page identity checks and direct HTML links for the portals. */
 final class PortalPages {
@@ -21,11 +22,12 @@ final class PortalPages {
 	}
 
 	/** Read exact local, public, nonredirect pages, optionally in a direct category. */
-	public static function read( MediaWikiServices $services, array $keys, ?string $category = null, bool $byId = false ): array {
+	public static function read( MediaWikiServices $services, array $keys, ?string $category = null, bool $byId = false,
+		?IDatabase $db = null, bool $withRevision = false ): array {
 		if ( !$keys ) {
 			return [];
 		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$db ??= $services->getConnectionProvider()->getPrimaryDatabase();
 		$permissions = $services->getPermissionManager();
 		$anonymous = $services->getUserFactory()->newAnonymous();
 		$pages = [];
@@ -48,8 +50,11 @@ final class PortalPages {
 			foreach ( $query->fetchResultSet() as $row ) {
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
-					$pages[$byId ? (int)$row->page_id : $row->page_title] =
-						[ 'title' => $title, 'id' => (int)$row->page_id ];
+					$page = [ 'title' => $title, 'id' => (int)$row->page_id ];
+					if ( $withRevision ) {
+						$page['revision'] = (int)$row->page_latest;
+					}
+					$pages[$byId ? (int)$row->page_id : $row->page_title] = $page;
 				}
 			}
 		}
@@ -80,15 +85,15 @@ final class PortalPages {
 		return $rows;
 	}
 
-	public static function knownLink( Parser $parser, Title $title, int $id ): string {
-		$parser->getOutput()->addLink( $title, $id );
+	public static function knownLink( ?Parser $parser, Title $title, int $id ): string {
+		$parser?->getOutput()->addLink( $title, $id );
 		return Html::element( 'a', [ 'href' => $title->getLocalURL(), 'title' => $title->getPrefixedText() ],
 			$title->getText() );
 	}
 
 	/** User and footer links retain MediaWiki's normal known/missing-link behavior. */
-	public static function link( Parser $parser, Title $title, string $label ): string {
-		$parser->getOutput()->addLink( $title, $title->getArticleID() );
+	public static function link( ?Parser $parser, Title $title, string $label ): string {
+		$parser?->getOutput()->addLink( $title, $title->getArticleID() );
 		return MediaWikiServices::getInstance()->getLinkRenderer()->makeLink( $title, $label );
 	}
 }

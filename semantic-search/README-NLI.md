@@ -10,7 +10,12 @@ contenir uniquement les requêtes de benchmark, pas les saisies des contributeur
 réutilise le validateur historique et refuse les rapports incomplets, discordants,
 instables ou à un seuil différent de FR 0.90 / EN 0.88. Il conserve les suggestions
 hybrides réelles du premier passage, y compris les résultats lexicaux, et les
-cibles connues. Les cas de type `paraphrase` et `no_known_duplicate` sont retenus,
+cibles connues. Depuis #282, les deux listes (`items` et `additional_items`)
+sont conservées dans l'ordre réel, sans dépasser quinze candidats au total.
+Le laboratoire mémorise le nombre de candidats initialement visibles (au plus
+cinq) et refuse les doublons d'identité, les changements de titre, d'ordre ou de
+partition entre les tours. Les anciens rapports sans seconde liste restent
+lisibles, mais ne doivent pas être mélangés avec les rapports actuels. Les cas de type `paraphrase` et `no_known_duplicate` sont retenus,
 pas les redirections. Chaque relation est initialement null.
 
 Annoter les titres sans consulter les scores. Les classes, orientées du candidat
@@ -55,9 +60,18 @@ La précision est calculée sur les suggestions jugées. Le rappel jugé a pour
 dénominateur l'union des cibles connues (même absentes de la liste) et des autres
 doublons annotés. Il ne prétend pas mesurer le rappel sur l'ensemble du wiki.
 Rapports par langue et combinés, nombre de suggestions, classes affichées,
-Hit@1, Hit@5, MRR sur les cas positifs, listes vides et latences. Les variantes de
-reclassement seul ne suppriment aucun candidat. Aucun filtre de production ne
-doit être retenu sur ce seul corpus de calibration.
+Hit@1, Hit@5 (strictement cinq premiers), Hit-any, MRR sur les cas positifs,
+listes vides et latences. Les métriques principales portent sur le pool complet
+accessible ; `initial_visible_budget` mesure séparément les résultats retenus
+dans le même nombre de places que la liste initialement visible de chaque cas.
+Pour les variantes expérimentales, cette fenêtre est une simulation de promotion
+à budget constant, pas une implémentation du partitionnement PHP. Les variantes
+de reclassement seul ne suppriment aucun candidat. Une cible absente de la liste
+visible mais présente dans les compléments compte donc comme retrouvée dans le
+pool et non comme affichée immédiatement. Utiliser une nouvelle capture après
+#450/#454 pour évaluer la référence déjà filtrée en production, sans assimiler
+les anciens résultats à cette référence. Aucun filtre de production ne doit
+être retenu sur ce seul corpus de calibration.
 
 Pour la validation indépendante, préparer de nouveaux cas sans réutiliser les
 titres ou familles de doublons de calibration, y compris des recherches sans

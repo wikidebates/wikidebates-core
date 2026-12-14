@@ -15,18 +15,54 @@ NLI_REVISION = '8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c'
 NLI_SNAPSHOT = Path.home() / '.cache/huggingface/hub/models--MoritzLaurer--mDeBERTa-v3-base-mnli-xnli/snapshots' / NLI_REVISION
 
 
+def report_candidates(report):
+	"""Validate both real UI partitions, including title/order across rounds."""
+	modes = ('lexical', 'hybrid')
+	layouts = {'additional_items' in row[mode] for row in report['rows'] for mode in modes}
+	if len(layouts) != 1:
+		raise ValueError('mixed historical and partitioned report rows')
+	partitioned = layouts.pop()
+	observed = {}
+	for row in report['rows']:
+		for mode in modes:
+			result = row[mode]
+			primary, extra = result['items'], result.get('additional_items', [])
+			if not isinstance(primary, list) or not isinstance(extra, list):
+				raise ValueError('invalid candidate lists')
+			if len(primary) > 5 or len(extra) > 10 or len(primary) + len(extra) > 15:
+				raise ValueError('candidate pool exceeds production bounds')
+			if extra and (mode == 'lexical' or result['status'] != 'missing' or not primary):
+				raise ValueError('unexpected secondary candidates')
+			items = primary + extra
+			if any(not isinstance(v, dict) or type(v.get('page_id')) is not int or v['page_id'] < 1
+				or not isinstance(v.get('title'), str) or not v['title'].strip() for v in items):
+				raise ValueError('invalid candidate identity or title')
+			if len({v['page_id'] for v in items}) != len(items):
+				raise ValueError('duplicate candidate across partitions')
+			key = (row['input_index'], mode)
+			signature = tuple(tuple((v['page_id'], v['title']) for v in part) for part in (primary, extra))
+			if key in observed and observed[key] != signature:
+				raise ValueError('unstable candidate title, order or partition')
+			observed[key] = signature
+	return 'visible_and_additional' if partitioned else 'visible_only_legacy'
+
+
 def prepare(queries, reports):
 	from evaluate_hybrid import evaluate
 
 	if isinstance(queries, dict):
 		queries = queries['queries']
-	cases, seen = [], set()
+	cases, seen, pools = [], set(), set()
 	for report in reports:
 		summary, _ = evaluate(queries, report)
 		wiki = summary['wiki']
 		if wiki in seen or not math.isclose(summary['threshold'], THRESHOLDS[wiki]):
 			raise ValueError('duplicate wiki or unexpected production threshold')
 		seen.add(wiki)
+		pool = report_candidates(report)
+		pools.add(pool)
+		if len(pools) != 1:
+			raise ValueError('do not mix legacy and partitioned candidate pools')
 		if any(summary[k] for k in ('incomplete_case_indices', 'discordant_case_indices', 'unstable_case_indices')):
 			raise ValueError('incomplete or unstable report; inspect before scoring')
 		for row in report['rows']:
@@ -38,13 +74,13 @@ def prepare(queries, reports):
 			known = [case['pageid']] if case['kind'] == 'paraphrase' else []
 			lexical = {v['page_id'] for v in row['lexical']['items']}
 			items = []
-			for item in row['hybrid']['items']:
-				if not isinstance(item.get('title'), str) or not item['title'].strip():
-					raise ValueError('missing candidate title')
+			primary = row['hybrid']['items']
+			for item in primary + row['hybrid'].get('additional_items', []):
 				items.append({'page_id': item['page_id'], 'title': item['title'],
 					'lexical_top5': item['page_id'] in lexical, 'relation': None})
 			cases.append({'wiki': wiki, 'case_id': row['case_id'], 'kind': case['kind'],
-				'query': row['query'], 'known_targets': known, 'hybrid_ms': row['hybrid']['ms'], 'candidates': items})
+				'query': row['query'], 'known_targets': known, 'hybrid_ms': row['hybrid']['ms'],
+				'candidate_pool': pool, 'visible_count': len(primary), 'candidates': items})
 	if not cases or len({(c['wiki'], c['case_id']) for c in cases}) != len(cases):
 		raise ValueError('empty corpus or duplicate case ID')
 	return {'cases': cases}
@@ -97,17 +133,40 @@ def stats(values):
 	return {'median_ms': statistics.median(values), 'p95_ms': sorted(values)[math.ceil(len(values) * 0.95) - 1]}
 
 
+def visible_count(case):
+	items = case['candidates']
+	# Old saved reviews contained the visible list only. They are still
+	# readable, but cannot provide evidence about previously hidden items.
+	value = case.get('visible_count', len(items))
+	if type(value) is not int or not 0 <= value <= min(5, len(items)) or (items and not value):
+		raise ValueError('invalid initial visible count')
+	pool = case.get('candidate_pool', 'visible_only_legacy')
+	if pool not in ('visible_only_legacy', 'visible_and_additional') or (
+		pool == 'visible_only_legacy' and value != len(items)
+	):
+		raise ValueError('invalid candidate pool provenance')
+	if len(items) > 15 or len({v['page_id'] for v in items}) != len(items):
+		raise ValueError('invalid review candidate pool')
+	return value
+
+
 def compare(corpus):
 	cases = corpus['cases']
 	if not cases:
 		raise ValueError('empty corpus')
+	for case in cases:
+		visible_count(case)
+	if len({c.get('candidate_pool', 'visible_only_legacy') for c in cases}) != 1:
+		raise ValueError('mixed review candidate pools')
 	results = {}
 	for group in ('all', 'fr', 'en'):
 		rows = [c for c in cases if group == 'all' or c['wiki'] == group]
 		if not rows:
 			continue
 		counts = collections.defaultdict(collections.Counter)
+		visible_counts = collections.defaultdict(collections.Counter)
 		reciprocal = collections.Counter()
+		visible_reciprocal = collections.Counter()
 		for case in rows:
 			items = case['candidates']
 			if any(v['relation'] not in RELATIONS for v in items):
@@ -117,18 +176,26 @@ def compare(corpus):
 			if any(v['page_id'] in known and v['page_id'] not in annotated for v in items):
 				raise ValueError('known target and qualitative annotation disagree; adjudicate first')
 			gold = known | annotated
-			for name, displayed in strategies(case).items():
-				c = counts[name]
-				ids = [v['page_id'] for v in displayed]
-				hits = len(gold.intersection(ids))
-				c.update(cases=1, suggestions=len(ids), relevant=hits, gold=len(gold),
-					known_targets=len(known), known_hits=len(known.intersection(ids)),
-					positive_cases=bool(gold), hit1=bool(ids and ids[0] in gold), hit5=bool(hits),
-					non_duplicates=len(ids) - hits, contradictions=sum(v['relation'] == 'contradiction' for v in displayed),
-					empty=not ids, negative_cases=not gold, negative_empty=not gold and not ids)
-				for relation in RELATIONS:
-					c['displayed_' + relation] += sum(v['relation'] == relation for v in displayed)
-				reciprocal[name] += next((1 / i for i, v in enumerate(ids, 1) if v in gold), 0)
+			capacity = visible_count(case)
+			for name, ordered in strategies(case).items():
+				# Full pool measures removals; the fixed original visible budget
+				# measures promotion separately, without changing the UI contract.
+				for displayed, target, rr in (
+					(ordered, counts, reciprocal),
+					(ordered[:capacity], visible_counts, visible_reciprocal),
+				):
+					c = target[name]
+					ids = [v['page_id'] for v in displayed]
+					hits = len(gold.intersection(ids))
+					c.update(cases=1, suggestions=len(ids), relevant=hits, gold=len(gold),
+						known_targets=len(known), known_hits=len(known.intersection(ids)),
+						positive_cases=bool(gold), hit1=bool(ids and ids[0] in gold),
+						hit5=bool(gold.intersection(ids[:5])), hit_any=bool(hits),
+						non_duplicates=len(ids) - hits, contradictions=sum(v['relation'] == 'contradiction' for v in displayed),
+						empty=not ids, negative_cases=not gold, negative_empty=not gold and not ids)
+					for relation in RELATIONS:
+						c['displayed_' + relation] += sum(v['relation'] == relation for v in displayed)
+					rr[name] += next((1 / i for i, v in enumerate(ids, 1) if v in gold), 0)
 		def ratio(a, b):
 			return round(a / b, 4) if b else None
 		def latency(name):
@@ -138,12 +205,16 @@ def compare(corpus):
 				return {'calls': sum(v > 0 for v in values), 'all_cases': stats(values),
 					'active_cases': stats([v for v in values if v > 0])}
 			return None
-		results[group] = {name: dict(c) | {
-			'precision': ratio(c['relevant'], c['suggestions']),
-			'judged_recall': ratio(c['relevant'], c['gold']),
-			'known_target_recall': ratio(c['known_hits'], c['known_targets']),
-			'mrr': ratio(reciprocal[name], c['positive_cases']),
-			'mean_suggestions': ratio(c['suggestions'], c['cases']),
+		def metrics(c, rr):
+			return dict(c) | {
+				'precision': ratio(c['relevant'], c['suggestions']),
+				'judged_recall': ratio(c['relevant'], c['gold']),
+				'known_target_recall': ratio(c['known_hits'], c['known_targets']),
+				'mrr': ratio(rr, c['positive_cases']),
+				'mean_suggestions': ratio(c['suggestions'], c['cases']),
+			}
+		results[group] = {name: metrics(c, reciprocal[name]) | {
+			'initial_visible_budget': metrics(visible_counts[name], visible_reciprocal[name]),
 			'nli_latency': latency(name),
 		} for name, c in counts.items()}
 	return results
@@ -153,7 +224,9 @@ def apply_annotations(corpus, annotations):
 	# Review unscored titles separately to avoid model-score anchoring.
 	left, right = corpus['cases'], annotations['cases']
 	for a, b in zip(left, right, strict=True):
-		if any(a[k] != b[k] for k in ('wiki', 'case_id', 'query', 'known_targets', 'kind')):
+		if (any(a[k] != b[k] for k in ('wiki', 'case_id', 'query', 'known_targets', 'kind'))
+			or a.get('candidate_pool') != b.get('candidate_pool')
+			or a.get('visible_count') != b.get('visible_count')):
 			raise ValueError('annotation case mismatch')
 		for x, y in zip(a['candidates'], b['candidates'], strict=True):
 			if any(x[k] != y[k] for k in ('page_id', 'title')) or y['relation'] not in RELATIONS:
@@ -292,6 +365,8 @@ def main():
 		result = {'metrics': compare(data)}
 		if args.details:
 			result['details'] = [{'wiki': c['wiki'], 'case_id': c['case_id'],
+				'candidate_pool': c.get('candidate_pool', 'visible_only_legacy'),
+				'visible_count': visible_count(c),
 				'orders': {name: [v['page_id'] for v in items] for name, items in strategies(c).items()}} for c in data['cases']]
 		print(json.dumps(result, indent='\t', allow_nan=False))
 

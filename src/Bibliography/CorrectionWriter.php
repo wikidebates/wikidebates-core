@@ -57,6 +57,9 @@ final class CorrectionWriter {
 
 		$updater->setContent( SlotRecord::MAIN, new WikitextContent( $rewrite['text'] ) );
 		$flags = EDIT_UPDATE | EDIT_INTERNAL;
+		if ( $permissions->userHasRight( $actor, 'bot' ) ) {
+			$flags |= EDIT_FORCE_BOT;
+		}
 		// Native pre-save transformations can expand signatures/subst and
 		// change unrelated bytes. Refuse rather than publish any such change.
 		$prepared = $updater->prepareUpdate( $flags );
@@ -82,8 +85,9 @@ final class CorrectionWriter {
 			!$permissions->userCan( 'edit', $actor, $title ) ) {
 			return [ 'status' => 'stale_or_unavailable' ];
 		}
-		$summary = ( $language === 'fr' ? 'Rationalisation bibliographique validée' :
-			'Reviewed bibliography reconciliation' ) . ' (' . substr( $approval, 0, 12 ) . ')';
+		$summary = ReferenceFormatting::summary(
+			ReferenceExtractor::scan( $content->getText(), $language )['occurrences'], $action['rules'], $language
+		);
 		$new = $updater->saveRevision( CommentStoreComment::newUnsavedComment( $summary ), $flags );
 		if ( !$updater->wasSuccessful() || !$updater->wasRevisionCreated() || !$new ) {
 			return [ 'status' => 'save_refused' ];

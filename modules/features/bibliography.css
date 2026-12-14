@@ -54,3 +54,9 @@
 	color: var( --color-subtle, #54595d );
 	font-size: 0.9em;
 }
+
+.wk-bibliography-select2-result {
+	display: block;
+	overflow-wrap: anywhere;
+	padding: 0.25em 0;
+}

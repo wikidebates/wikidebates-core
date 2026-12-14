@@ -91,6 +91,69 @@ class ReviewTest(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			prepare(queries, [changed])
 
+	def partitioned_report(self):
+		queries = [{'id': 'p', 'lang': 'fr', 'kind': 'paraphrase', 'pageid': 42,
+			'query': 'A', 'title': 'B'}]
+		primary = [{'page_id': i, 'title': f'Title {i}'} for i in (1, 2)]
+		extra = [{'page_id': i, 'title': f'Title {i}'} for i in (3, 4, 5, 42)]
+		rows = [{'input_index': 0, 'case_id': 'p', 'query': 'A', 'round': turn,
+			'lexical': {'status': 'missing', 'complete': True, 'ms': 1,
+				'items': primary[:1], 'additional_items': []},
+			'hybrid': {'status': 'missing', 'complete': True, 'ms': 2,
+				'items': primary, 'additional_items': extra}} for turn in (1, 2)]
+		return queries, {'summary': {'wiki': 'fr', 'rounds': 2, 'cases': 1, 'threshold': .90},
+			'rows': copy.deepcopy(rows)}
+
+	def test_partitioned_review_preserves_secondary_targets(self):
+		queries, report = self.partitioned_report()
+		data = prepare(queries, [report])
+		case = data['cases'][0]
+		self.assertEqual(case['candidate_pool'], 'visible_and_additional')
+		self.assertEqual(case['visible_count'], 2)
+		self.assertEqual([x['page_id'] for x in case['candidates']], [1, 2, 3, 4, 5, 42])
+		for item in case['candidates']:
+			target = item['page_id'] == 42
+			item.update(relation='equivalent' if target else 'related', e5=.94,
+				nli={'equivalence': .99 if target else .1, 'contradiction': .01},
+				select_nli={'equivalence': .99 if target else .1, 'contradiction': .01})
+		case.update(nli_ms=100, select_ms=50)
+		metrics = compare(data)['fr']
+		h = metrics['hybrid']
+		self.assertEqual((h['hit1'], h['hit5'], h['hit_any']), (0, 0, 1))
+		self.assertEqual(h['known_target_recall'], 1)
+		self.assertEqual(h['initial_visible_budget']['known_target_recall'], 0)
+		self.assertEqual(h['initial_visible_budget']['suggestions'], 2)
+		self.assertEqual(metrics['nli_all']['initial_visible_budget']['hit1'], 1)
+		self.assertEqual(metrics['nli_all']['initial_visible_budget']['suggestions'], 2)
+
+	def test_partitioned_report_refuses_corruption(self):
+		queries, report = self.partitioned_report()
+		mutations = [
+			lambda r: r['rows'][1]['hybrid']['additional_items'].reverse(),
+			lambda r: r['rows'][1]['hybrid']['additional_items'][0].update(title='Changed'),
+			lambda r: r['rows'][1]['hybrid']['additional_items'].append({'page_id': 1, 'title': 'Title 1'}),
+			lambda r: r['rows'][1]['hybrid'].pop('additional_items'),
+			lambda r: r['rows'][1]['lexical']['additional_items'].append({'page_id': 99, 'title': 'Extra'}),
+		]
+		for mutate in mutations:
+			changed = copy.deepcopy(report)
+			# Ensure the mutation affects only the second round.
+			changed['rows'][1] = copy.deepcopy(changed['rows'][1])
+			mutate(changed)
+			with self.assertRaises(ValueError):
+				prepare(queries, [changed])
+
+	def test_partitioned_annotation_budget_is_bound(self):
+		queries, report = self.partitioned_report()
+		data = prepare(queries, [report])
+		labels = copy.deepcopy(data)
+		for item in labels['cases'][0]['candidates']:
+			item['relation'] = 'equivalent' if item['page_id'] == 42 else 'related'
+		apply_annotations(data, labels)
+		labels['cases'][0]['visible_count'] = 3
+		with self.assertRaises(ValueError):
+			apply_annotations(data, labels)
+
 
 if __name__ == '__main__':
 	unittest.main()

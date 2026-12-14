@@ -1,0 +1,45 @@
+{
+	"name": "Declarative edit summary rules (PHP 8.4)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"resources/edit-summary-rules.json",
+				"src/EditSummaryRules.php",
+				"src/Hooks.php",
+				"modules/features/editForm.js",
+				"i18n/**",
+				"tests/editSummaryRules.php",
+				"tests/fixtures/edit-summary-form-schema.json",
+				".github/workflows/edit-summary-rules.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"rules": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Lint and verify audited rules",
+					"run": "php -l src/EditSummaryRules.php\nphp -l src/Hooks.php\nphp tests/editSummaryRules.php\nnode --check modules/features/editForm.js"
+				}
+			]
+		}
+	}
+}

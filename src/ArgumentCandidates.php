@@ -14,6 +14,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** Bounded, read-only duplicate candidates. Only existing literal argument pages are suggested. */
 final class ArgumentCandidates {
 	private const LIMIT = 5;
+	private const SEMANTIC_LIMIT = 10;
 	private const SEARCH_LIMIT = 30;
 	private const MAX_SEARCH_WORDS = 8;
 	private const MIN_TITLE_SCORE = 0.35;
@@ -81,18 +82,37 @@ final class ArgumentCandidates {
 	 * pages; the latter cannot be treated as proof of an acyclic graph.
 	 */
 	public static function resolveArgument(
-		IContextSource $context, Title $title, array $config, int $flags
+		IContextSource $context, Title $title, array $config, int $flags, ?array &$trace = null,
+		bool $reportNonArgument = false
 	): array {
 		$visited = [];
+		// The maintenance writer requests a public, revision-bound trace of
+		// the entire chain. Ordinary candidate lookups need no extra reads.
+		$services = $trace === null ? null : MediaWikiServices::getInstance();
+		$anonymous = $services?->getUserFactory()->newAnonymous();
 		for ( $i = 0; $i < 6; $i++ ) {
 			if ( isset( $visited[$title->getDBkey()] ) ||
 				!$context->getAuthority()->authorizeRead( 'read', $title ) ) {
 				return [ 'status' => 'invalid' ];
 			}
 			$visited[$title->getDBkey()] = true;
+			if ( $services && !$services->getPermissionManager()->userCan( 'read', $anonymous, $title ) ) {
+				return [ 'status' => 'invalid' ];
+			}
 			$record = self::read( $context, $title, $flags );
 			if ( $record === null ) {
-				return [ 'status' => $title->getArticleID( $flags ) === 0 ? 'missing' : 'invalid' ];
+				return $title->getArticleID( $flags ) === 0
+					? [ 'status' => 'missing', 'title' => $title ] : [ 'status' => 'invalid' ];
+			}
+			if ( $trace !== null ) {
+				if ( $record['revision']->getVisibility() !== 0 ) {
+					return [ 'status' => 'invalid' ];
+				}
+				$trace[] = [
+					'title' => $title->getDBkey(),
+					'id' => (int)$record['revision']->getPageId(),
+					'revision' => (int)$record['revision']->getId(),
+				];
 			}
 			$target = $record['content']->getRedirectTarget();
 			if ( $target !== null ) {
@@ -104,6 +124,18 @@ final class ArgumentCandidates {
 			}
 			$template = TemplateSyntax::parse( $record['content']->getText() );
 			if ( !$template || $template['start'] !== 0 || $template['name'] !== $config['argumentTemplate'] ) {
+				// A redirect edit also needs to distinguish an ordinary
+				// public terminal from an unavailable or malformed argument.
+				// Keep every existing caller's literal argument contract.
+				$source = $record['content']->getText();
+				if ( $reportNonArgument && $trace !== null &&
+					( $template === null ? !str_contains( $source, '{{' ) :
+						$template['name'] !== $config['argumentTemplate'] &&
+						!str_contains( $template['name'], '{' ) ) &&
+					!preg_match( '/^\s*\{\{\s*' . preg_quote( $config['argumentTemplate'], '/' )
+						. '(?=[\s|}]|$)/u', $source ) ) {
+					return [ 'status' => 'nonargument', 'title' => $title ] + $record;
+				}
 				return [ 'status' => 'invalid' ];
 			}
 			return [ 'status' => 'argument', 'title' => $title ] + $record;
@@ -140,6 +172,29 @@ final class ArgumentCandidates {
 			if ( $exact['status'] === 'argument' && !$exact['title']->equals( $parent['title'] ) ) {
 				$result['exact'] = self::item( $exact );
 			}
+		}
+		return $result;
+	}
+
+	/** Only a proposed new title is editorially normalized; identity lookups stay literal. */
+	public static function creationTitle( string $query ): ?Title {
+		$title = self::title( EditorialTitle::normalize( $query ) );
+		return $title ? self::title( EditorialTitle::normalize( $title->getText() ) ) : null;
+	}
+
+	/** A historical final-period page is also an exact duplicate of a proposed title. */
+	public static function exactForCreation( IContextSource $context, string $query, array $parent ): array {
+		$title = self::creationTitle( $query );
+		$result = self::exact( $context, $title ? $title->getText() : '', $parent );
+		if ( $result['status'] !== 'missing' || !$title ) {
+			return $result;
+		}
+		$canonical = $title->getText();
+		$legacy = $canonical . '.';
+		if ( EditorialTitle::normalize( $legacy ) === $canonical && self::title( $legacy ) ) {
+			// Canonical wins when both exist. Preserve the actual legacy page
+			// ID/revision and permissions when only the old spelling exists.
+			return self::exact( $context, $legacy, $parent );
 		}
 		return $result;
 	}
@@ -217,6 +272,9 @@ final class ArgumentCandidates {
 	 * The Dice score also penalizes long, weakly related titles.
 	 */
 	public static function titleScore( string $query, string $title, string $language ): float {
+		if ( ArgumentCandidatePolarity::conflicts( $query, $title, $language ) ) {
+			return 0.0;
+		}
 		$a = self::comparisonWords( $query, $language );
 		$b = self::comparisonWords( $title, $language );
 		$shared = count( array_intersect( $a, $b ) );
@@ -235,7 +293,8 @@ final class ArgumentCandidates {
 	public static function find(
 		IContextSource $context, string $query, array $parent, ?array $settings = null
 	): array {
-		$result = self::exact( $context, $query, $parent );
+		$query = EditorialTitle::normalize( $query );
+		$result = self::exactForCreation( $context, $query, $parent );
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
 		}
@@ -262,7 +321,7 @@ final class ArgumentCandidates {
 			$result['cacheable'] = false;
 			return $result;
 		}
-		$result['similar'] = SemanticCandidateRanking::merge( $result['similar'], $semantic );
+		$result = array_replace( $result, SemanticCandidateRanking::partition( $result['similar'], $semantic ) );
 		if ( !$result['searchAvailable'] ) {
 			$result['cacheable'] = false;
 			// Partial positive results remain actionable. Do not turn an incomplete
@@ -293,7 +352,7 @@ final class ArgumentCandidates {
 			return null;
 		}
 		$client = new SemanticSearchClient( $socket, $timeout );
-		$response = $client->search( $language, trim( $query ), 10 );
+		$response = $client->search( $language, trim( $query ), self::SEMANTIC_LIMIT );
 		if ( $response['status'] !== 'ok' ) {
 			return null;
 		}
@@ -312,7 +371,8 @@ final class ArgumentCandidates {
 			}
 			$title = $page->getTitle();
 			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
-				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ) {
+				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ||
+				ArgumentCandidatePolarity::conflicts( $query, $title->getText(), $language ) ) {
 				continue;
 			}
 			$argument = self::resolveArgument( $context, $title, $parent['config'], IDBAccessObject::READ_LATEST );
@@ -321,8 +381,9 @@ final class ArgumentCandidates {
 				$argument['revision']->getVisibility() !== 0 ) {
 				continue;
 			}
-			$items[] = self::item( $argument );
-			if ( count( $items ) >= self::LIMIT ) {
+			// The score is internal to the partitioner, never part of a public item.
+			$items[] = self::item( $argument ) + [ 'score' => $candidate['score'] ];
+			if ( count( $items ) >= self::SEMANTIC_LIMIT ) {
 				break;
 			}
 		}
@@ -373,7 +434,8 @@ final class ArgumentCandidates {
 				}
 				$argument = self::resolveArgument( $context, $candidate['title'], $config, IDBAccessObject::READ_NORMAL );
 				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
-					isset( $seen[$argument['title']->getDBkey()] ) ) {
+					isset( $seen[$argument['title']->getDBkey()] ) ||
+					ArgumentCandidatePolarity::conflicts( $query, $argument['title']->getText(), $language ) ) {
 					continue;
 				}
 				$seen[$argument['title']->getDBkey()] = true;

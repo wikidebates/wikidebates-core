@@ -19,7 +19,7 @@ final class ApiReferenceSearch extends ApiBase {
 	public function getAllowedParams() {
 		return [
 			'q' => [ ParamValidator::PARAM_TYPE => 'string', ParamValidator::PARAM_REQUIRED => true ],
-			'field' => [ ParamValidator::PARAM_TYPE => [ 'work', 'article' ], ParamValidator::PARAM_DFLT => 'work' ],
+			'field' => [ ParamValidator::PARAM_TYPE => [ 'work', 'article' ], ParamValidator::PARAM_DEFAULT => 'work' ],
 		];
 	}
 }

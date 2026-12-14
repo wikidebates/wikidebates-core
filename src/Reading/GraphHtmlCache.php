@@ -1,0 +1,645 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\Reading;
+
+use MediaWiki\Extension\MinervaFileCache\Hooks as FileHooks;
+use MediaWiki\Extension\MinervaFileCache\ResponsePolicy;
+use MediaWiki\Extension\MinervaFileCache\Store;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\MediaWikiServices;
+
+/**
+ * Reviewed local HTML path, shared by Vector and Minerva. The old native
+ * file paths remain vetoed. A single atomic private snapshot contains the
+ * exact final HTML bytes, response headers, identity and parser witness.
+ * No sidecar/readfile race, no touching pages, no stale-on-outage fallback.
+ */
+final class GraphHtmlCache {
+	public const CONFIG = 'WikidebatesNativeGraphHtmlCacheReuse';
+	public const FORMAT = 'WikidebatesReviewedGraphHTML-1';
+	private static ?object $checking = null;
+	private static ?\WeakMap $candidates = null;
+
+	/** The exception to IsFileCacheable is strictly scoped to one check. */
+	public static function checking(object $article): bool {
+		return self::$checking === $article;
+	}
+
+	/**
+	 * The farm's native low-level HTMLFileCache predicate is otherwise
+	 * closed in reviewed mode, including before Article authorization.
+	 * Permit it only for the exact Article's scoped eligibility callback.
+	 */
+	public static function checkingContext(object $context): bool {
+		return self::$checking !== null && self::$checking->getContext() === $context;
+	}
+
+	public static function candidate(object $out): bool {
+		return self::$candidates !== null && isset(self::$candidates[$out]);
+	}
+
+	private static function supported(object $out): bool {
+		return GraphRenderCache::enabled() &&
+			MediaWikiServices::getInstance()->getMainConfig()->get(self::CONFIG) === true &&
+			method_exists($out, 'forcePrivateCacheResponse') &&
+			defined(Store::class . '::REVIEWED_PROOF_VERSION') &&
+			constant(Store::class . '::REVIEWED_PROOF_VERSION') === 1 &&
+			method_exists(ResponsePolicy::class, 'headersForReviewedStorage') &&
+			class_exists(FileHooks::class);
+	}
+
+	/**
+	 * ViewAction checks HTTP validators before Article::view starts a candidate.
+	 * Close that transport path without consuming the ordinary local-cache veto.
+	 * Never call enableClientCache(), even for an otherwise eligible request.
+	 */
+	public static function preparePrivateTransport(object $out): bool {
+		if (!self::supported($out)) { return false; }
+		$out->forcePrivateCacheResponse();
+		return true;
+	}
+
+	/** Track the actual ParserOutput added to the selected OutputPage. */
+	public static function observeOutput(object $out, object $output): void {
+		if (!self::candidate($out)) { return; }
+		$state = self::$candidates[$out];
+		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+		$reason = match (true) {
+			!$output->isCacheable() => 'parser-expiry',
+			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
+			!is_array($proof) => 'parser-proof-missing',
+			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
+			default => null,
+		};
+		if ($reason !== null) {
+			$state->blocked = $reason;
+			return;
+		}
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$base = FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG), $state->page, $state->identity);
+		$classCandidate = !$state->seen && $state->classExact && $base === false &&
+			LiteralFileReplayReview::readBase($config) !== null;
+		if (FileReplayPolicy::epoch($base) !== null || $classCandidate) {
+			$sources = FileTransclusionWitness::capture($output);
+			$links = FileTransclusionWitness::languageLinks($output);
+			if (!FileTransclusionWitness::matchesOutputBoundary($out, $links) ||
+				($state->seen && $state->languageLinks !== $links)) {
+				$sources = null;
+			}
+			$state->languageLinks = !$state->seen ? $links : $state->languageLinks;
+			$state->transclusions = !$state->seen || $state->transclusions === $sources ? $sources : null;
+			if ($classCandidate) {
+				$state->classPublication = LiteralArgumentFilePublication::capture($config, $out, $output,
+					$state->page, $state->identity, $sources);
+			}
+		}
+		// First class covers one actual ParserOutput only. Do not mix witnesses.
+		if ($state->seen) { $state->classPublication = null; }
+		$state->seen = true;
+		$state->stamp = $proof;
+		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
+		$state->expires = min($state->expires, $expires);
+	}
+
+	public static function completeOutput(object $out): void {
+		if (self::candidate($out)) { self::$candidates[$out]->complete = true; }
+	}
+
+	/** Integrity binding within the same decoded atomic snapshot. */
+	public static function proofForBody(string $body, array $stamp): array {
+		return ['stamp' => $stamp, 'body_sha256' => hash('sha256', $body)];
+	}
+
+	public static function stampForEntry(array $entry): ?array {
+		$proof = $entry['reviewed_proof'] ?? null;
+		if (!is_array($proof) || count($proof) !== 2 || !is_array($proof['stamp'] ?? null) ||
+			!is_string($proof['body_sha256'] ?? null) || !is_string($entry['body'] ?? null) ||
+			!hash_equals($proof['body_sha256'], hash('sha256', $entry['body']))) {
+			return null;
+		}
+		return $proof['stamp'];
+	}
+
+	private static function admits(?array $entry, $title, array $identity, bool $retain = true): bool {
+		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
+			return false;
+		}
+		return is_string($entry['variant'] ?? null) &&
+			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
+				'page-view', 'html', $entry['variant'], $retain);
+	}
+
+	/** Only actual replay callers, never a strict derivation/publication source. */
+	private static function existingReplayCandidate(Store $store, string $page, string $variant, array $identity, ?array $entry,
+		bool $retain = true): ?array {
+		if ($entry !== null || !$retain || !method_exists($store, 'readSealedCandidate')) { return $entry; }
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+	}
+
+	/**
+	 * Only if the new standard key has no candidate. The original exact
+	 * file keeps its key, MAC, generation, bytes and deadline. This helper
+	 * never returns a source for strict new Reading publication.
+	 */
+	private static function transitionEntry(Store $store, $title, string $skin, string $contract,
+		?string $profile, array $identity): ?array {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$approval = GraphHtmlProfile::transitionApproval($config, $title, $skin, $contract, $profile, $identity);
+		if ($approval === null || !method_exists($store, 'readSealedCandidate')) { return null; }
+		$entry = $store->readSealedCandidate($title->getPrefixedDBkey(), $approval['variant'],
+			FileReplayPolicy::indirectEnabled());
+		return GraphHtmlProfile::transitionMatches($approval, $entry) ? $entry : null;
+	}
+
+	/** The identity is shared with the web renderer; do not normalize its types/order. */
+	private static function identity($config, string $contract, string $skin,
+		int $id, int $revision, string $touched): array {
+		return ['format' => self::FORMAT, 'pageid' => $id,
+			'revision' => $revision, 'touched' => $touched,
+			'epoch' => (string)$config->get('MinervaFileCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
+			'contract' => $contract, 'skin' => $skin];
+	}
+
+	/** Read the same raw request dimensions at admission and publication. */
+	private static function requestVariant($context, string $skin): string {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return json_encode([self::FORMAT, $skin, $request->getRequestURL(),
+			$request->getProtocol(), $config->get('Server'), $config->get('LanguageCode'),
+			$request->getHeader('Host'), $request->getHeader('User-Agent'),
+			$request->getHeader('Accept-Language'), $request->getHeader('X-Subdomain')], JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * A shared key is a stronger promise than an exact key. Recheck the
+	 * effective renderer and request envelope at publication, after hooks
+	 * have run. Never re-key a response whose initial profile changed.
+	 */
+	private static function sameProfile($context, $out, $title, string $skin,
+		string $contract, string $exact, string $profile, array $identity): bool {
+		$request = $context->getRequest();
+		$config = $context->getConfig();
+		return $context->getOutput() === $out &&
+			$context->getTitle()->equals($title) &&
+			$context->getSkin()->getSkinName() === $skin &&
+			!$context->getUser()->isRegistered() && !$request->getSession()->isPersistent() &&
+			empty($_SERVER['REMOTE_USER']) && empty($_SERVER['PHP_AUTH_USER']) &&
+			!$request->getHeader('Authorization') && !$request->getHeader('Cookie') &&
+			$request->getMethod() === 'GET' &&
+			GraphReadReview::configuredContract($config->get('LanguageCode')) === $contract &&
+			self::requestVariant($context, $skin) === $exact &&
+			GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity) === $profile;
+	}
+
+	/** Exact variant for the canonical, cookie-free HTTP prewarm request. */
+	public static function prewarmVariant(string $url, string $server, string $language,
+		string $skin, string $userAgent): ?string {
+		if (!in_array($skin, ['vector', 'vector-2022', 'minerva'], true) ||
+			!VectorCacheEligibility::reviewedSameOrigin($server, $url)) {
+			return null;
+		}
+		$parts = parse_url($url);
+		$uri = $parts['path'] . (isset($parts['query']) ? '?' . $parts['query'] : '');
+		$host = $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+		return json_encode([self::FORMAT, $skin, $uri, $parts['scheme'], $server, $language,
+			$host, $userAgent, $language, false], JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * Background scheduling only. A matching private file can avoid a
+	 * redundant GET; this never emits HTML, admits a visitor, manufactures
+	 * a parser witness, or relaxes any of tryView's HTTP eligibility checks.
+	 * A missing variant, stale graph, changed permissions, or unsupported
+	 * storage format is a miss. The caller may use the normal HTTP path.
+	 */
+	public static function prewarmLocalHit(\MediaWiki\Title\Title $title, int $id,
+		int $revision, string $touched, string $skin, string $url, string $userAgent): bool {
+		return self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $userAgent) !== null;
+	}
+
+	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
+		int $revision, string $touched, string $skin, string $url, string $userAgent,
+		bool $allowExactSource = false, bool $canonicalOnly = false): ?array {
+		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			if (!self::supported(\MediaWiki\Context\RequestContext::getMain()->getOutput()) ||
+				!$config->get('MinervaFileCacheDirectory') ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled')) ||
+				($skin !== 'minerva' && $skin !== $config->get('DefaultSkin'))) {
+				return null;
+			}
+			$language = $config->get('LanguageCode');
+			$contract = GraphReadReview::configuredContract($language);
+			$variant = self::prewarmVariant($url, (string)$config->get('Server'), $language, $skin, $userAgent);
+			if ($contract === null || $variant === null || $title->getFullURL() !== $url) {
+				return null;
+			}
+			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $variant, $identity);
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
+				return null;
+			}
+			// Only separately approved original V3 transition sources can
+			// acknowledge the new profile. Strict Reading remains independent.
+			$variants = $profile === null ? [$variant] :
+				($allowExactSource && !$canonicalOnly ? [$profile, $variant] : [$profile]);
+			$store = FileHooks::store($config);
+			foreach ($variants as $lookup) {
+				$entry = self::existingReplayCandidate($store, $title->getPrefixedDBkey(), $lookup, $identity,
+					$store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'], !$allowExactSource);
+				if (!$allowExactSource && $profile !== null && $entry === null) {
+					$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+					if ($entry !== null) {
+						return self::admits($entry, $title, $identity) ? $entry : null;
+					}
+				}
+				// A retained file may satisfy its own prewarm, but a new
+				// Reading fragment still needs a strictly current source.
+				if (($entry['variant'] ?? null) === $lookup &&
+					self::admits($entry, $title, $identity, !$allowExactSource)) {
+					return $entry;
+				}
+			}
+			return null;
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/**
+	 * Public fragment source, strict or independently reviewed durable.
+	 * Preserve the original page-view witness, never invent a fresh stamp.
+	 * Interactive callers must explicitly opt in; no personalized variant.
+	 */
+	public static function readingSource(\MediaWiki\Context\IContextSource $context,
+		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false): ?array {
+		try {
+			$config = $context->getConfig();
+			$request = $context->getRequest();
+			$server = parse_url($config->get('Server'));
+			$host = ($server['host'] ?? '') . (isset($server['port']) ? ':' . $server['port'] : '');
+			if ((!ReadingHooks::$warming && (!$interactive ||
+				$config->get(FragmentService::SHARED_CONFIG) !== true ||
+				$request->getMethod() !== 'GET' || $request->getVal('action') !== 'wikidebatesreading')) ||
+				!$config->get('UseFileCache') || $title->getNamespace() !== NS_MAIN ||
+				$context->getLanguage()->getCode() !== $config->get('LanguageCode') ||
+				$request->getProtocol() !== ($server['scheme'] ?? null) ||
+				($request->getHeader('Host') && strcasecmp($request->getHeader('Host'), $host) !== 0) ||
+				$request->getHeader('X-Subdomain')) {
+				return null;
+			}
+			$variants = [
+				[(string)$config->get('DefaultSkin'), VectorCacheEligibility::REVIEWED_DESKTOP_UA]
+			];
+			if (class_exists(\MediaWiki\Extension\MinervaFileCache\Prewarm::class)) {
+				foreach (GraphHtmlProfile::mobileDevices($config, ['android', 'iphone']) as $device) {
+					$variants[] = ['minerva', \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device)];
+				}
+			}
+			$url = $title->getFullURL();
+			foreach ($variants as [$skin, $ua]) {
+				$entry = null;
+				$retained = null;
+				// Use the very same canonical/approved-predecessor selection
+				// as ordinary durable HTML replay. This grants no new profile
+				// approval and does not change the original source deadline.
+				if ($config->get(FragmentService::SHARED_CONFIG) === true && RetainedHtmlReadingSource::enabled()) {
+					$candidate = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
+					$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+					if ($candidate !== null && $contract !== null) {
+						$retained = RetainedHtmlReadingSource::capture($title, $candidate,
+							self::identity($config, $contract, $skin, $id, $revision, $touched));
+						if ($retained !== null) { $entry = $candidate; }
+					}
+				}
+				$entry ??= self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua, true, $interactive);
+				if ($entry === null) { continue; }
+				$html = FragmentExtractor::fromReviewedPage($entry['body']);
+				// The interactive path must not run a pending source renderer
+				// in the requesting user's context. Already rendered public
+				// markup is sufficient; otherwise try the next source.
+				if ($html === '' || (($interactive || $retained !== null) &&
+					str_contains($html, 'data-pf-info-pending'))) { continue; }
+				if ($retained !== null) {
+					return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
+						'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
+						'_expires' => $entry['expires'], '_graph_html' => $retained->proof(),
+						'_file_transclusions' => $retained->sources(), '_retained_html' => $retained];
+				}
+				$sourceDeadline = FileReplayPolicy::sourceDeadline($entry);
+				if ($sourceDeadline === null || $sourceDeadline <= time()) { continue; }
+				$proof = [
+					'stamp' => self::stampForEntry($entry),
+					'source_sha256' => $entry['reviewed_proof']['body_sha256'],
+					'expires' => $sourceDeadline
+				];
+				$exact = self::prewarmVariant($url, (string)$config->get('Server'),
+					$config->get('LanguageCode'), $skin, $ua);
+				if ($exact === null) { continue; }
+				if ($entry['variant'] !== $exact) {
+					// Only the approved shared key or the canonical exact key
+					// can come from prewarmEntry. Retain the former's approval
+					// in the fragment proof; never export the raw key or UA.
+					$proof['profile'] = ['skin' => $skin, 'variant_sha256' => hash('sha256', $entry['variant'])];
+				}
+				return ['html' => $html, 'title' => $title->getPrefixedText(), 'pageid' => $id,
+					'revid' => $revision, 'source' => $skin === 'minerva' ? 'minerva-file' : 'vector-file',
+					'_expires' => $sourceDeadline, '_graph_html' => $proof,
+					'_file_transclusions' => ($entry['retention']['version'] ?? null) === 3 ?
+						$entry['retention']['transclusions'] : null,
+					'_file_class_publication' => LiteralArgumentFilePublication::fromStrictHtml(
+						$config, $title, $entry, $proof, $exact)];
+			}
+		} catch (\Throwable $error) {
+			FragmentService::log($error);
+		}
+		return null;
+	}
+
+	/**
+	 * Native chronology is transport state, not reusable HTML, but only
+	 * discard its exact proven header from the in-memory storage input.
+	 * The actual HTTP response is unchanged. All unknown or additional
+	 * cookies still reach ResponsePolicy and are rejected.
+	 */
+	private static function storageHeaderLines(string $html, array $lines, $context): array {
+		if (!method_exists(\MediaWiki\MediaWikiEntryPoint::class, 'nativeChronologyResponseHeader')) {
+			return $lines;
+		}
+		$out = $context->getOutput();
+		$native = \MediaWiki\MediaWikiEntryPoint::nativeChronologyResponseHeader($out);
+		if ($native === null) { return $lines; }
+		$cookies = array_values(array_filter($lines,
+			static fn(string $line): bool => preg_match('/\ASet-Cookie\s*:/iD', $line) === 1));
+		if ($cookies !== [$native] ||
+			!preg_match('/\AcpPosIndex=[1-9][0-9]{0,18}(?:@|%40)[1-9][0-9]{0,18}(?:#|%23)([a-f0-9]{32});/D',
+				trim(substr($native, strpos($native, ':') + 1)), $match) ||
+			$context->getRequest()->getHeader('Cookie') || $context->getUser()->isRegistered() ||
+			$context->getRequest()->getSession()->isPersistent() ||
+			in_array('cpPosIndex', $out->getCacheVaryCookies(), true)) {
+			return $lines;
+		}
+		$services = MediaWikiServices::getInstance();
+		$factory = $services->getDBLoadBalancerFactory();
+		$lb = $services->getDBLoadBalancer();
+		// Reject unknown factory implementations and configured external
+		// clusters, including ones not yet used by this request.
+		if (get_class($factory) !== \Wikimedia\Rdbms\LBFactorySimple::class ||
+			$factory->getAllExternalLBs() !== [] ||
+			$lb->getServerCount() !== 1 || $lb->hasStreamingReplicaServers() ||
+			$factory->hasStreamingReplicaServers()) {
+			return $lines;
+		}
+		// Never retain the per-client marker in the reusable representation.
+		if (stripos($html, $match[1]) !== false) { return $lines; }
+		$filtered = array_values(array_filter($lines, static fn(string $line): bool => $line !== $native));
+		foreach ($filtered as $line) {
+			if (stripos($line, $match[1]) !== false) { return $lines; }
+		}
+		return $filtered;
+	}
+
+	private static function diagnostic($context, string $state): void {
+		if (!headers_sent() && $context->getConfig()->get('MinervaFileCacheDebugHeaders')) {
+			header('X-Wikidebates-Graph-HTML-Cache: ' . $state);
+		}
+	}
+
+	private static function bypass($context, string $reason): bool {
+		// Diagnostics contain fixed policy identifiers, not titles, graph data,
+		// header values, exception messages or other visitor information.
+		self::diagnostic($context, 'BYPASS; reason=' . $reason);
+		return false;
+	}
+
+	/**
+	 * Called only by the two reviewed farm Article file-cache boundaries.
+	 * The ordinary read authorization and current-revision check have
+	 * already run. The caller's eligibility callback still runs all its
+	 * original extension vetoes, with the single scoped exception above.
+	 */
+	public static function tryView($article, callable $ordinaryEligibility): bool {
+		$context = $article->getContext();
+		$out = $context->getOutput();
+		$fill = false;
+		try {
+			if (!self::supported($out) || headers_sent()) { return false; }
+			// A diagnostic MISS must mean a published file, not just an
+			// attempted render. Prewarm must never count a veto as a fill.
+			self::diagnostic($context, 'BYPASS; reason=not-stored');
+			$config = $context->getConfig();
+			$request = $context->getRequest();
+			$user = $context->getUser();
+			$title = $article->getTitle();
+			$skin = $context->getSkin()->getSkinName();
+			if (!$config->get('UseFileCache') || !$config->get('MinervaFileCacheDirectory') ||
+				!in_array($skin, ['vector', 'vector-2022', 'minerva'], true) ||
+				($skin === 'minerva' && !$config->get('MinervaFileCacheEnabled'))) {
+				return self::bypass($context, 'configuration');
+			}
+			if ($request->getMethod() !== 'GET') {
+				return self::bypass($context, 'method');
+			}
+			if ($user->isRegistered() || $request->getSession()->isPersistent() ||
+				!empty($_SERVER['REMOTE_USER']) || !empty($_SERVER['PHP_AUTH_USER']) ||
+				$request->getHeader('Authorization')) {
+				return self::bypass($context, 'session');
+			}
+			if ($request->getHeader('Cookie') || $request->getHeader('Range') ||
+				$request->getHeader('X-Requested-With') ||
+				preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'))) {
+				return self::bypass($context, 'request-headers');
+			}
+			if (array_diff(array_keys($request->getValues()), ['title', 'curid', 'action']) ||
+				$request->getVal('action', 'view') !== 'view') {
+				return self::bypass($context, 'query');
+			}
+			if ($context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
+				return self::bypass($context, 'language');
+			}
+			if (!$title->canExist() || $title->isExternal() || !$title->exists() || $title->isRedirect() ||
+				$article->getRedirectedFrom() || !$context->getTitle()->equals($title) ||
+				MediaWikiServices::getInstance()->getTalkPageNotificationManager()->userHasNewMessages($user)) {
+				return self::bypass($context, 'page');
+			}
+			// Keep every other extension's cache veto; never globally remove
+			// the legacy-file guard. No ordinary file IO in this callback.
+			$previous = self::$checking;
+			self::$checking = $article;
+			try {
+				if (!$ordinaryEligibility()) { return self::bypass($context, 'extension-veto'); }
+			} finally { self::$checking = $previous; }
+
+			$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+			if ($contract === null) { return self::bypass($context, 'contract'); }
+			$page = $article->getPage();
+			$identity = self::identity($config, $contract, $skin, (int)$page->getId(),
+				(int)$page->getLatest(), (string)$page->getTouched());
+			// Keep the full exact variant unless a separate, bounded profile
+			// review explicitly approves these request dimensions.
+			// Gzip is negotiated after replay of the plaintext bytes.
+			$exact = self::requestVariant($context, $skin);
+			$profile = GraphHtmlProfile::forRequest($context, $title, $skin, $contract, $exact, $identity);
+			if (GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) {
+				return self::bypass($context, $skin === 'minerva' ? 'mobile-profile' : 'vector-profile');
+			}
+			$variant = $profile ?? $exact;
+			$key = $title->getPrefixedDBkey();
+			$store = FileHooks::store($config);
+			$snapshot = $store->readIfPresent($key, $variant, $identity);
+			$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
+			$lookup = $variant;
+			if ($entry === null && $profile !== null) {
+				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
+				$lookup = $entry['variant'] ?? $variant;
+			}
+			if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+				$out->forcePrivateCacheResponse();
+				foreach ($entry['headers'] as $name => $values) {
+					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+				}
+				header_remove('ETag');
+				header_remove('Last-Modified');
+				header('Cache-Control: private, no-store, max-age=0');
+				header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+				self::diagnostic($context, 'HIT');
+				$out->disable();
+				echo $entry['body'];
+				return true;
+			}
+			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
+				// A temporary refusal is a fresh ordinary view, not a fill.
+				return self::bypass($context, 'retained-file');
+			}
+			if (!$snapshot['fresh']) {
+				$fill = $store->startFill($key);
+				if (!$fill) { return self::bypass($context, 'busy'); }
+				// Do not consume a later generation with an earlier render.
+				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
+				// Another filler may have published while we acquired its lock.
+				$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
+				if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+					return self::bypass($context, 'retained-file');
+				}
+			}
+			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
+				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
+				'transclusions' => null, 'languageLinks' => null,
+				'classExact' => $profile === null, 'classPublication' => null];
+			self::$candidates ??= new \WeakMap();
+			self::$candidates[$out] = $state;
+			$out->forcePrivateCacheResponse();
+			$capturedFill = $fill;
+			$started = ob_start(static function ($html, $phase) use (
+				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill,
+				$profile, $exact, $contract
+			) {
+				try {
+					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
+						$state->partial = true;
+						return $html;
+					}
+					$reason = match (true) {
+						(bool)($phase & PHP_OUTPUT_HANDLER_CLEAN) => 'buffer-cleaned',
+						$state->partial => 'buffer-partial',
+						$state->blocked !== null => $state->blocked,
+						!$state->complete => 'output-incomplete',
+						!$state->seen => 'parser-output-missing',
+						// A cacheable output whose deadline elapsed is a retry, not an explicit no-cache policy.
+						$state->expires <= time() => 'parser-deadline-elapsed',
+						headers_sent() => 'headers-sent',
+						http_response_code() !== 200 => 'http-status',
+						$out->getRedirect() !== '' => 'redirect',
+						!$out->couldBePublicCached() => 'not-public',
+						default => null,
+					};
+					if ($reason !== null) {
+						self::bypass($context, $reason);
+						return $html;
+					}
+					if ($profile !== null &&
+						!self::sameProfile($context, $out, $title, $skin, $contract, $exact, $profile, $identity)) {
+						self::bypass($context, 'profile-changed');
+						return $html;
+					}
+					$headers = ResponsePolicy::headersForReviewedStorage($html,
+						self::storageHeaderLines($html, headers_list(), $context), $skin, $reason);
+					if ($headers === null) {
+						// Only bounded policy identifiers can leave the renderer.
+						$reason = in_array($reason, ['html', 'nonce', 'cache-control', 'vary',
+							'csp-nonce', 'transport', 'content-type', 'header-set-cookie',
+							'header-x-response-substitute', 'header-x-database-lagged'], true)
+							? $reason : 'response-header';
+						self::bypass($context, $reason);
+						return $html;
+					}
+					if (!GraphRenderCache::admits($state->stamp, $title,
+						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
+						self::bypass($context, 'graph-proof');
+						return $html;
+					}
+					$args = [$key, $variant, $identity, $snapshot['generation'], $html, $headers,
+						$state->expires, $snapshot['fresh'], self::proofForBody($html, $state->stamp)];
+					// Older Farm stores remain compatible and publish strict-only
+					// entries. Seal only here, after the strict render proof.
+					if (defined(Store::class . '::RETENTION_SEAL_VERSION') &&
+						constant(Store::class . '::RETENTION_SEAL_VERSION') === 1) {
+						$classPublication = $state->classPublication;
+						if ($state->transclusions !== null &&
+							!FileTransclusionWitness::matchesOutputBoundary($out, $state->languageLinks)) {
+							$state->transclusions = null;
+							$classPublication = null;
+						}
+						if ($classPublication !== null && !$classPublication->matchesFinalOutput($out)) {
+							$classPublication = null;
+						}
+						$args[] = static fn(array $entry): ?array =>
+							GraphFileRetention::publicationSeal($entry, 'html', $key, $variant,
+								$state->transclusions, $classPublication);
+						if (defined(Store::class . '::INDEPENDENT_DEADLINE_VERSION') &&
+							constant(Store::class . '::INDEPENDENT_DEADLINE_VERSION') === 1) {
+							$args[] = FileReplayPolicy::independentDeadlineEnabled();
+						}
+					}
+					$fence = FileSecurityFence::acquireForConfig($context->getConfig());
+					if ($fence === false) {
+						self::bypass($context, 'security-fence');
+						return $html;
+					}
+					try {
+						if ($store->publish(...$args)) {
+							self::diagnostic($context, 'MISS');
+						} else {
+							self::bypass($context, 'not-stored');
+						}
+					} finally { FileSecurityFence::release($fence); }
+				} catch (\Throwable $error) {
+					self::diagnostic($context, 'BYPASS; reason=storage-error');
+					FragmentService::log($error);
+				} finally {
+					if ($phase & PHP_OUTPUT_HANDLER_FINAL) {
+						unset(self::$candidates[$out]);
+						if (is_resource($capturedFill)) { fclose($capturedFill); }
+					}
+				}
+				return $html;
+			});
+			if (!$started) {
+				unset(self::$candidates[$out]);
+				return self::bypass($context, 'buffer-unavailable');
+			}
+			$fill = false; // ownership transferred to the final buffer
+		} catch (\Throwable $error) {
+			if (self::candidate($out)) { unset(self::$candidates[$out]); }
+			FragmentService::log($error);
+			self::bypass($context, 'storage-error');
+		} finally {
+			if (is_resource($fill)) { fclose($fill); }
+		}
+		return false;
+	}
+}

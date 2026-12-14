@@ -22,29 +22,21 @@
 		try {
 			var span = D.getElementById( 'bouton-renommer' );
 			var heading = D.querySelector( '.firstHeading' ) || D.getElementById( 'firstHeading' );
-			if ( span && heading ) {
-				span.style.display = 'inline';
-				if ( span.parentNode !== heading ) heading.appendChild( span );
+			if ( WK.wkMovePageControl( span, heading, { display: 'inline' } ) ) {
 				var a = span.querySelector( 'a' );
-				if ( a ) a.textContent = '';
+				if ( a && a.textContent ) {
+					// Cached pre-migration icons retain a readable name.
+					if ( !a.hasAttribute( 'aria-label' ) ) {
+						a.setAttribute( 'aria-label', typeof WK.wkMsg === 'function' ? WK.wkMsg( 'wk-rename-page' ) : a.textContent.trim() );
+					}
+					a.textContent = '';
+				}
 			}
 
 			var bouton = D.getElementById( 'bouton-modifier-sujet' );
 			var contentSub = D.getElementById( 'contentSub' );
-			if ( bouton && contentSub ) {
-				if ( bouton.parentNode !== contentSub ) contentSub.appendChild( bouton );
-				bouton.style.display = 'inline-flex';
-				bouton.style.verticalAlign = 'middle';
-			}
-
-			var boutonCat = D.getElementById( 'bouton-modifier-categories' );
-			var categories = D.getElementById( 'mw-normal-catlinks' );
-			if ( boutonCat && categories ) {
-				var ul = categories.querySelector( 'ul' );
-				var lastLi = ul ? ul.querySelector( 'li:last-child' ) : null;
-				if ( lastLi && boutonCat.parentElement !== lastLi ) lastLi.appendChild( boutonCat );
-				if ( boutonCat ) boutonCat.style.display = 'inline';
-			}
+			WK.wkMovePageControl( bouton, contentSub, { display: 'inline-flex', verticalAlign: 'middle' } );
+			WK.wkMoveCategoryControl();
 
 			var marker = D.querySelector( '#bouton-modifier-interlangue' );
 			var container = D.querySelector( '#p-lang-btn .vector-dropdown-content' );
@@ -55,9 +47,9 @@
 				if ( sourceLink && sourceLink.href ) {
 					var wantedTooltip = ( marker.getAttribute( 'data-wk-tooltip' ) || '' ).trim();
 
-					var newLink = D.createElement( 'a' );
+					// Move the server's link, preserving its actual title and other attributes.
+					var newLink = sourceLink;
 					newLink.id = NEW_ID;
-					newLink.href = sourceLink.href;
 					newLink.textContent = ( sourceLink.textContent || '' ).trim() || WK.wkMsg( 'wk-edit' );
 					newLink.className = ( ( sourceLink.getAttribute( 'class' ) || '' ).trim() +
 						' interlanguage-edit-link wk-icon-before wk-icon-edit' ).trim();
@@ -92,23 +84,24 @@
 			if ( !WK.wkOnce( 'wk:vector:headerButtons' ) ) return;
 		}
 
-		var tries = 0;
-
-		function tick() {
-			tries++;
-			try { vectorHeaderButtons(); } catch ( e2 ) {}
-
-			if ( tries < 6 && !D.querySelector( '#p-lang-btn .vector-dropdown-content' ) ) {
-				setTimeout( tick, 120 );
+		var pendingMenu = null;
+		function update() {
+			vectorHeaderButtons();
+			if ( !D.getElementById( 'bouton-modifier-interlangue' ) ) {
+				if ( pendingMenu ) { pendingMenu(); pendingMenu = null; }
+				return;
+			}
+			if ( ( !pendingMenu || !pendingMenu.pending ) && !D.querySelector( '#p-lang-btn .vector-dropdown-content' ) ) {
+				pendingMenu = WK.wkWaitForDom( function () {
+					return D.querySelector( '#p-lang-btn .vector-dropdown-content' );
+				}, function () {
+					pendingMenu = null;
+					vectorHeaderButtons();
+				}, 4000 );
 			}
 		}
-
-		tick();
-
-		mw.hook( 'wikipage.content' ).add( function () {
-			tries = 0;
-			tick();
-		} );
+		update();
+		WK.wkBindContentScan( update );
 	}
 
 	WK.vectorHeaderButtons = vectorHeaderButtons;

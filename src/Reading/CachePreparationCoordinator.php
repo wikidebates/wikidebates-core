@@ -12,7 +12,16 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 final class CachePreparationCoordinator {
 	public const PHASES = ['vector', 'minerva', 'reading'];
 
-	public function __construct(private CachePreparationQueue $queue) {
+	/**
+	 * Optional reviewed-graph window factory. A null result defers the page;
+	 * a callable checks that the same clean generation remains current.
+	 * Legacy consumers without a factory retain their existing behavior.
+	 */
+	public function __construct(private CachePreparationQueue $queue, private ?\Closure $openWindow = null) {
+	}
+
+	private function openWindow(): ?\Closure {
+		return $this->openWindow === null ? static fn(): bool => true : ($this->openWindow)();
 	}
 
 	/**
@@ -136,7 +145,16 @@ final class CachePreparationCoordinator {
 				$report['state'] = 'unsafe-for-anonymous-cache';
 				return $report;
 			}
+			$window = $this->openWindow();
+			if ($window === null) {
+				$report['state'] = 'graph-deferred';
+				return $report;
+			}
 			foreach (self::PHASES as $phase) {
+				if (!$window()) {
+					$report['state'] = 'graph-deferred';
+					return $report;
+				}
 				// A new edit can be recorded while a previous renderer runs.
 				if (!$this->requestMatches($record) ||
 					!$this->revisionMatches($pageId, $revision, $latestRevision)) {
@@ -166,6 +184,12 @@ final class CachePreparationCoordinator {
 					throw new \RuntimeException('Malformed cache preparation outcome');
 				}
 				$report['phases'][$phase] = $outcome['status'];
+				// A temporary graph outage or generation change is not a
+				// page error, even if a child returned a cache-policy veto.
+				if (!$window()) {
+					$report['state'] = 'graph-deferred';
+					return $report;
+				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
 					return $report;
@@ -202,6 +226,10 @@ final class CachePreparationCoordinator {
 					return $report;
 				}
 			}
+			if (!$window()) {
+				$report['state'] = 'graph-deferred';
+				return $report;
+			}
 			// A successful render is acknowledged only here, with both revision- and
 			// generation-safe under the per-page exclusive lock.
 			$report['state'] = $this->queue->acknowledge($pageId, $revision, $record['generation'] ?? null) ?
@@ -225,11 +253,12 @@ final class CachePreparationCoordinator {
 	 * @param callable(int):?int $latestRevision
 	 * @param callable(string,int):array{ok:bool,status:string} $prepare
 	 * @param callable(int):?string $publicIdentity
+	 * @param callable(int,int,string):bool|null $matchesPublicIdentity Fresh combined PRIMARY guard.
 	 * @return array<string,mixed>
 	 */
 	public function processUnqueued(
 		int $pageId, int $revision, callable $latestRevision, callable $prepare,
-		callable $publicIdentity
+		callable $publicIdentity, ?callable $matchesPublicIdentity = null
 	): array {
 		if ($pageId < 1 || $revision < 1) {
 			throw new \InvalidArgumentException('Invalid page or revision for cache sweep');
@@ -246,9 +275,23 @@ final class CachePreparationCoordinator {
 			if (!is_string($baselineIdentity) || $baselineIdentity === '') {
 				throw new \RuntimeException('Unexpected public page identity');
 			}
+			// Keep every boundary. The combined reader is optional for
+			// callers of the legacy API, and is never used by process()
+			// because direct edits need independent revision reconciliation.
+			$matches = static fn(): bool => $matchesPublicIdentity === null
+				? $latestRevision($pageId) === $revision && $publicIdentity($pageId) === $baselineIdentity
+				: $matchesPublicIdentity($pageId, $revision, $baselineIdentity) === true;
+			$window = $this->openWindow();
+			if ($window === null) {
+				$report['state'] = 'graph-deferred';
+				return $report;
+			}
 			foreach (self::PHASES as $phase) {
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$window()) {
+					$report['state'] = 'graph-deferred';
+					return $report;
+				}
+				if (!$matches()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
@@ -264,21 +307,29 @@ final class CachePreparationCoordinator {
 					throw new \RuntimeException('Malformed cache preparation outcome');
 				}
 				$report['phases'][$phase] = $outcome['status'];
+				// A temporary graph outage or generation change is not a
+				// page error, even if a child returned a cache-policy veto.
+				if (!$window()) {
+					$report['state'] = 'graph-deferred';
+					return $report;
+				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
 					return $report;
 				}
-				if ($latestRevision($pageId) !== $revision ||
-					$publicIdentity($pageId) !== $baselineIdentity) {
+				if (!$matches()) {
 					$report['state'] = 'retry-page-changed';
 					return $report;
 				}
 			}
 			// The Reading no-op must pass the same final identity checks as
 			// the real renderer before a normal no-cache skip is checkpointed.
-			if ($latestRevision($pageId) !== $revision ||
-				$publicIdentity($pageId) !== $baselineIdentity) {
+			if (!$matches()) {
 				$report['state'] = 'retry-page-changed';
+				return $report;
+			}
+			if (!$window()) {
+				$report['state'] = 'graph-deferred';
 				return $report;
 			}
 			$report['state'] = self::hasExplicitNoCachePolicy($report['phases']) ?

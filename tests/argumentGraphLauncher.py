@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Exercise bilingual orchestration without any SQL or live wiki."""
+import json
+import os
+import runpy
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
+FAKE = """#!{python}
+import hashlib, json, os, sys
+from pathlib import Path
+if sys.argv[1] == '-r':
+	sys.exit(0)
+def option(name):
+	return sys.argv[sys.argv.index(name)+1]
+language = option('--language')
+mode = option('--mode')
+with open(os.environ['FAKE_TRACE'], 'a') as log:
+	log.write(language + ' ' + mode + '\\n')
+if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
+	sys.exit(4)
+database = ('a' if language == 'en' else 'b') * 64
+if os.environ.get('FAKE_SAME') == '1':
+	database = 'a' * 64
+if mode in ('run', 'migrate', 'reconcile', 'maintain', 'rollback'):
+	assert option('--expected-database') == database
+	assert option('--confirm') == {{'run':'install-experiment','migrate':'migrate-experiment','reconcile':'reconcile-experiment','maintain':'maintain-experiment','rollback':'rollback-experiment'}}[mode]
+if mode == 'maintain-reviewed':
+	assert option('--expected-database') == database
+	seconds = os.environ.get('FAKE_REVIEWED_SECONDS', '120')
+	assert option('--reviewed-checkpoint-seconds') == seconds
+	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
+	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
+	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
+	if previous:
+		name = Path(option('--previous-reviewed-maintenance-file')).name
+		assert name == previous or (previous == 'snapshot' and name.startswith(language + '-'))
+	assert '--experimental-checkpoint-seconds' not in sys.argv
+	if seconds == '0':
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	else:
+		assert option('--repair-rounds') == '2'
+		assert option('--renew-limit') == '20'
+		assert option('--renew-before') == '600'
+if mode == 'transition':
+	assert option('--expected-database') == database
+	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
+	if focus:
+		assert option('--transition-pages') == focus
+		assert '--sample-per-kind' not in sys.argv
+	else:
+		assert option('--sample-per-kind') == '8'
+		assert '--transition-pages' not in sys.argv
+	assert '--confirm' not in sys.argv
+if mode == 'assess':
+	assert option('--expected-database') == database
+	assert option('--assess-seconds') == '120'
+	assert '--confirm' not in sys.argv
+if mode == 'maintain':
+	seal = os.environ.get('FAKE_SEAL')
+	assert ('--experimental-checkpoint-seconds' in sys.argv) == (seal is not None)
+	if seal is not None:
+		assert option('--experimental-checkpoint-seconds') == seal
+	if seal == '0':
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	else:
+		assert option('--repair-rounds') == '2'
+		assert option('--renew-limit') == '20'
+		assert option('--renew-before') == os.environ.get('FAKE_WINDOW', '600')
+if mode == 'migrate':
+	assert ('--restart-scan' in sys.argv) == (os.environ.get('FAKE_RESTART') == '1')
+	pair = os.environ.get('FAKE_INITIALIZED') if language == 'en' else None
+	assert ('--resume-initialized-runtime' in sys.argv) == (pair is not None)
+	if pair is not None:
+		assert option('--resume-initialized-runtime') == pair
+if mode == 'reconcile':
+	assert ('--verified-repair' in sys.argv) == (os.environ.get('FAKE_VERIFIED') == '1')
+if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
+	if language == 'fr':
+		assert option('--refresh-pages') == os.environ['FAKE_REFRESH']
+	else:
+		assert '--refresh-pages' not in sys.argv
+assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
+assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
+	coverage_certified=False,readers_enabled=False,database_sha256=database,
+	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
+if mode == 'preflight':
+	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
+	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
+	if '--observe-review-installation' in sys.argv:
+		event['reviewed_installation'] = dict(
+			schema_sha256=dict.fromkeys(('wk_argument_graph_change','wk_argument_graph_edge','wk_argument_graph_page'),
+				('f' if os.environ.get('FAKE_SCHEMA_DRIFT') == language else 'e') * 64),
+			capture_sha256='b' * 64, checkpoint_state='published' if os.environ.get('FAKE_PUBLISHED') == language else 'unsealed')
+	shared = os.environ.get('FAKE_SHARED_REVIEW_DIR')
+	if shared and os.environ.get('FAKE_WRONG_SOURCE') != language:
+		path = Path(shared) / (language + '-review.json')
+		review = json.loads(path.read_text())
+		event['configured_review_source_sha256'] = hashlib.sha256(os.fsencode(str(path))).hexdigest()
+		event['configured_review_descriptor_sha256'] = hashlib.sha256(
+			json.dumps(review,sort_keys=True,separators=(',',':')).encode('ascii')).hexdigest()
+if mode == 'maintain-reviewed':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
+		('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'maintain':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
+	if os.environ.get('FAKE_SEAL') is not None:
+		event['experimental_checkpoint'] = {{'status': 'revoked' if os.environ['FAKE_SEAL'] == '0' else
+			('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'assess':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
+	event['checkpoint_written'] = False
+if mode == 'transition':
+	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'sample-observed'
+	event['runtime_rebound'] = False
+	event['checkpoint_written'] = False
+print(json.dumps(event))
+"""
+with tempfile.TemporaryDirectory() as temporary:
+	root = Path(temporary)
+	mw = root / "mw"
+	(mw / "maintenance").mkdir(parents=True)
+	(mw / "vendor").mkdir()
+	for f in ("maintenance/Maintenance.php", "vendor/autoload.php", "LocalSettings.php"):
+		(mw / f).touch()
+	fake = root / "php"
+	fake.write_text(FAKE.format(python=sys.executable))
+	fake.chmod(0o700)
+	trace = root / "trace"
+	env = os.environ | {"FAKE_TRACE": str(trace)}
+	def invoke(directory, *args, extra=None, ok=True, launcher=LAUNCHER):
+		command = [sys.executable, str(launcher), "--mediawiki", str(mw), "--directory", str(directory),
+			"--php", str(fake), "--en-server", "en.example.test", "--fr-server", "fr.example.test", *args]
+		result = subprocess.run(command, env=env | (extra or {}), capture_output=True, text=True)
+		assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
+		return result
+	def calls():
+		text = trace.read_text().splitlines() if trace.exists() else []
+		trace.write_text("")
+		return text
+	directory = root / "campaign"
+	invoke(directory, "--mode", "run", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"fr preflight"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_SAME":"1"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment",
+		extra={"FAKE_FAILURE":"en run"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en run"]
+	plan = json.loads((directory / "campaign.json").read_text())
+	invoke(directory, "--mode", "run", "--confirm", "install-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en run", "fr run"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
+		extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	invoke(directory, "--mode", "status", "--verified-repair", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--verified-repair",
+		extra={"FAKE_VERIFIED":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "status", "--refresh-fr", "1", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "1,0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--refresh-fr", "28177,38462",
+		extra={"FAKE_REFRESH":"28177,38462"})
+	assert calls() == ["en preflight", "fr preflight", "en reconcile", "fr reconcile"]
+	invoke(directory, "--mode", "migrate", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en migrate"]
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--restart-scan", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment", "--restart-scan",
+		extra={"FAKE_RESTART":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment")
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	pair = "c" * 64 + ":" + "d" * 64
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", pair, "--restart-scan", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment",
+		"--resume-initialized-en", pair, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", "c" * 64 + ":" + "c" * 64, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "migrate", "--confirm", "migrate-experiment",
+		"--resume-initialized-en", pair, extra={"FAKE_INITIALIZED": pair})
+	assert calls() == ["en preflight", "fr preflight", "en migrate", "fr migrate"]
+	invoke(directory, "--mode", "maintain", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--renew-limit", "101", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "reconcile", "--confirm", "reconcile-experiment", "--renew-limit", "20", ok=False)
+	assert calls() == []
+	maintain = ("--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "600")
+	invoke(directory, *maintain)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, extra={"FAKE_FAILURE":"en maintain"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	assert len(list((directory / "maintenance-runs").glob("report-*.zip"))) == 3
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--renew-before", "1209601", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment", "--repair-rounds", "2",
+		"--renew-limit", "20", "--renew-before", "604800", extra={"FAKE_WINDOW":"604800"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "assess", "--experimental-checkpoint-seconds", "120", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "3601", ok=False)
+	assert calls() == []
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120", extra={"FAKE_SEAL":"120"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, *maintain, "--experimental-checkpoint-seconds", "120",
+		extra={"FAKE_SEAL":"120", "FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "maintain", "--confirm", "maintain-experiment",
+		"--experimental-checkpoint-seconds", "0", extra={"FAKE_SEAL":"0"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain", "fr maintain"]
+	invoke(directory, "--mode", "assess", "--assess-seconds", "0", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", "--assess-seconds", "120", ok=False)
+	assert calls() == []
+	assess = ("--mode", "assess", "--assess-seconds", "120")
+	invoke(directory, *assess)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	invoke(directory, *assess, extra={"FAKE_FAILURE":"en assess"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "status", "--sample-per-kind", "8", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--sample-per-kind", "31", ok=False)
+	assert calls() == []
+	transition = ("--mode", "transition", "--sample-per-kind", "8")
+	invoke(directory, *transition)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	invoke(directory, *transition, extra={"FAKE_BLOCKED":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,11763", ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,15660",
+		extra={"FAKE_FOCUS_EN":"9424", "FAKE_FOCUS_FR":"11763,15660"})
+	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
+	# Reviewed maintenance is only available from the deployed launcher.
+	deployed = mw / "extensions/Wikidebates/maintenance"
+	deployed.mkdir(parents=True)
+	reviewed_launcher = deployed / LAUNCHER.name
+	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	# Exercise the exact production lock wiring with a private test root and
+	# a fixture for the separately tested Farm helper.
+	lock_helper = runpy.run_path(str(LAUNCHER))["reviewed_deployment_lock"]
+	wrapper = mw / "maintenance/withFarmDeploymentLock.py"
+	wrapper.write_text("from pathlib import Path\nimport os\nLOCK_DIR = Path(__file__).parent\n"
+		"def validate_inherited_lock(directory, value, mode):\n"
+		"\tassert mode == 'exclusive'\n\tfd = int(value)\n\tos.fstat(fd)\n\treturn fd\n")
+	saved_env = {name: os.environ.pop(name, None) for name in
+		("WD_FARM_DEPLOY_LOCK_FD", "WD_FARM_DEPLOY_LOCK_MODE")}
+	commands = []
+	try:
+		assert lock_helper(mw, deployed, "status", production_root=mw) == ()
+		assert lock_helper(mw, deployed, "maintain-reviewed") == ()
+		try:
+			lock_helper(mw, deployed, "maintain-reviewed", production_root=mw,
+				execute=lambda executable, command: commands.append((executable, command)))
+		except RuntimeError as error:
+			assert "did not exec" in str(error)
+		else:
+			raise AssertionError("Expected exec boundary")
+		assert len(commands) == 1 and commands[0][1][1:6] == [
+			str(wrapper), "--shared", "--", sys.executable, str(reviewed_launcher)]
+		fd = os.open(wrapper, os.O_RDONLY)
+		try:
+			os.environ["WD_FARM_DEPLOY_LOCK_FD"] = str(fd)
+			try:
+				lock_helper(mw, deployed, "maintain-reviewed", production_root=mw)
+			except RuntimeError as error:
+				assert "Incomplete inherited" in str(error)
+			else:
+				raise AssertionError("Incomplete lock must refuse")
+			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
+			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
+		finally:
+			os.close(fd)
+	finally:
+		for name, value in saved_env.items():
+			os.environ.pop(name, None)
+			if value is not None:
+				os.environ[name] = value
+	schema = dict.fromkeys(("wk_argument_graph_change", "wk_argument_graph_edge", "wk_argument_graph_page"), "e" * 64)
+	originals = {}
+	for language in ("en", "fr"):
+		state = dict(language=language, campaign_id=plan["tokens"][language],
+			database_sha256=plan["databases"][language], capture_sha256="b" * 64,
+			schema_sha256=schema, runtime_sha256="c" * 64, migration="verified-refresh-v1",
+			scan_complete=True, after=100, through=100)
+		review = {key: state[key] for key in
+			("language", "campaign_id", "database_sha256", "capture_sha256", "schema_sha256")}
+		review.update(producer_runtime_sha256="c" * 64, maintenance_runtime_sha256="d" * 64, review_sha256="a" * 64)
+		for name, payload in ((language + ".json", state), (language + "-review.json", review)):
+			path = directory / name
+			path.write_text(json.dumps(payload))
+			path.chmod(0o600)
+			originals[path] = path.read_bytes()
+	review_args = ("--fr-review", str(directory / "fr-review.json"), "--en-review", str(directory / "en-review.json"))
+	reviewed = ("--mode", "maintain-reviewed", "--confirm", "maintain-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args)
+	invoke(directory, *reviewed, ok=False)
+	assert calls() == []
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_SAME":"1"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_BLOCKED":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_FAILURE":"en maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	bad_path = directory / "fr-review.json"
+	bad = json.loads(bad_path.read_text())
+	bad["producer_runtime_sha256"] = "0" * 64
+	bad_path.write_text(json.dumps(bad))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	bad_path.write_bytes(originals[bad_path])
+	invoke(directory, "--mode", "maintain-reviewed", "--confirm", "revoke-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
+		extra={"FAKE_REVIEWED_SECONDS":"0", "FAKE_DRIFT":"fr"})
+	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	# A hold is private operational state, not permission to issue a new
+	# review. Ordinary cron must never run PHP maintenance while held.
+	hold_path = directory / "deployment-review-hold.json"
+	hold_id = "1" * 32
+	hold_args = ("--deployment-hold-id", hold_id)
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	hold_path.write_text(json.dumps({"version": 1, "id": hold_id}))
+	hold_path.chmod(0o600)
+	hold_bytes = hold_path.read_bytes()
+	result = invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout
+	assert calls() == []
+	invoke(directory, *reviewed, "--deployment-hold-id", "2" * 32, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert hold_path.read_bytes() == hold_bytes
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	# Revocation remains possible even for a malformed hold; positive
+	# maintenance cannot bypass it by interpreting invalid state as absent.
+	hold_path.write_text("{}")
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "maintain-reviewed", "--confirm", "revoke-reviewed-graph",
+		"--reviewed-checkpoint-seconds", "0", *review_args, launcher=reviewed_launcher,
+		extra={"FAKE_REVIEWED_SECONDS":"0"})
+	assert calls() == ["en status", "fr status", "en maintain-reviewed", "fr maintain-reviewed"]
+	hold_path.unlink()
+	hold_path.symlink_to(directory / "missing-hold")
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	hold_path.unlink()
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# A complete independent reader review may extend the descriptor;
+	# a single extra digest or malformed digest must fail before PHP.
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(originals[path])
+		payload["web_deployment_sha256"] = "8" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		payload["reader_review_sha256"] = "9" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# V2 is explicit and independent of the legacy full runtime digest.
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		payload["maintenance_compatibility_sha256"] = "7" * 64
+		path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	payload = json.loads(bad_path.read_text())
+	payload["maintenance_compatibility_sha256"] = None
+	bad_path.write_text(json.dumps(payload))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	# Keep the old reviewed descriptors separately; only the affected wiki
+	# receives a predecessor. Interrupted/repeated runs use the same inputs.
+	previous_path = directory / "fr-previous.json"
+	previous = json.loads(bad_path.read_text())
+	previous["maintenance_compatibility_sha256"] = "7" * 64
+	previous["review_sha256"] = "2" * 64
+	previous_path.write_text(json.dumps(previous))
+	previous_path.chmod(0o600)
+	current = previous | {"review_sha256": "3" * 64}
+	bad_path.write_text(json.dumps(current))
+	previous_args = ("--fr-previous-review", str(previous_path))
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, *previous_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"fr-previous.json"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(previous_path.read_text()) == previous
+	# Durable deployment intent: stage while current review is still active,
+	# then simulate an interrupted deployment changing only the active file.
+	stage_args = ("--mode", "maintain-reviewed", "--confirm", "stage-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", *review_args,
+		"--stage-review-handoff", "--fr-next-review", str(previous_path))
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	intent_path = directory / "review-handoff.json"
+	assert intent_path.is_file()
+	saved_intent = intent_path.read_bytes()
+	invoke(directory, *stage_args, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert intent_path.read_bytes() == saved_intent
+	bad_path.write_text(json.dumps(previous))
+	invoke(directory, *reviewed, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# Rollback resumes with the previous target as predecessor.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	bad_path.write_text(json.dumps(previous | {"review_sha256": "4" * 64}))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	# Explicit selection validates both wikis before replacing any active
+	# file; a failed selection leaves the old journal and review untouched.
+	bad_path.write_text(json.dumps(current))
+	select_args = ("--mode", "maintain-reviewed", "--confirm", "select-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--select-review-handoff", "forward")
+	shared = {"FAKE_SHARED_REVIEW_DIR":str(directory), "FAKE_PREVIOUS_FR":"snapshot"}
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_WRONG_SOURCE":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_COMPAT_DRIFT":"en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	assert json.loads(bad_path.read_text()) == current and intent_path.read_bytes() == saved_intent
+	invoke(directory, *select_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	selected_intent = json.loads(intent_path.read_text())
+	assert selected_intent["selection"] == "forward"
+	# A selected forward intent is normally crash-recoverable by cron.
+	# During an explicit deployment hold, recovery instead waits for the
+	# coordinator. No descriptor replacement or PHP invocation by cron.
+	hold_path.write_bytes(hold_bytes)
+	hold_path.chmod(0o600)
+	bad_path.write_text(json.dumps(current))
+	result = invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared, ok=False)
+	assert result.returncode == 75 and calls() == []
+	assert json.loads(bad_path.read_text()) == current
+	assert json.loads(intent_path.read_text()) == selected_intent
+	hold_path.unlink()
+	# Simulate a process interrupted after selection was saved but before
+	# replacing the active descriptor: ordinary cron resumes the selection.
+	bad_path.write_text(json.dumps(current))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	saved_intent = intent_path.read_bytes()
+	complete_args = ("--mode", "maintain-reviewed", "--confirm", "complete-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--complete-review-handoff")
+	invoke(directory, *complete_args, launcher=reviewed_launcher,
+		extra={"FAKE_PREVIOUS_FR":"snapshot", "FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert intent_path.read_bytes() == saved_intent
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra={"FAKE_PREVIOUS_FR":"snapshot"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
+	receipts = list((directory / "completed-review-handoffs").glob("*.json"))
+	assert len(receipts) == 1
+	assert json.loads(receipts[0].read_text())["directions"] == {"fr": "forward"}
+	result = invoke(directory, *complete_args, launcher=reviewed_launcher)
+	assert "HANDOFF=no-pending-intent" in result.stdout and calls() == []
+	# One-time bootstrap: the old runtime cannot renew after installing the
+	# new implementation. Only a pre-revoked seal, the exact approved target,
+	# and the shared configuration may start a new durable selection.
+	obsolete = current | {"maintenance_compatibility_sha256": "8" * 64}
+	bad_path.write_text(json.dumps(obsolete))
+	bootstrap_args = ("--mode", "maintain-reviewed", "--confirm", "bootstrap-reviewed-graph-handoff",
+		"--reviewed-checkpoint-seconds", "120", "--repair-rounds", "2", "--renew-limit", "20",
+		"--renew-before", "600", *review_args, "--bootstrap-review-handoff", "--fr-next-review", str(previous_path))
+	for wrong in ({"FAKE_PUBLISHED":"fr"}, {"FAKE_SCHEMA_DRIFT":"en"}, {"FAKE_WRONG_SOURCE":"fr"},
+		{"FAKE_COMPAT_DRIFT":"fr"}):
+		invoke(directory, *bootstrap_args, launcher=reviewed_launcher, extra=shared | wrong, ok=False)
+		assert calls() == ["en preflight", "fr preflight"]
+		assert not intent_path.exists() and json.loads(bad_path.read_text()) == obsolete
+	invoke(directory, *bootstrap_args, launcher=reviewed_launcher,
+		extra=shared | {"FAKE_FAILURE":"fr maintain-reviewed"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	assert json.loads(intent_path.read_text())["selection"] == "forward"
+	bad_path.write_text(json.dumps(obsolete))
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en preflight", "fr preflight",
+		"en maintain-reviewed", "fr maintain-reviewed"]
+	assert json.loads(bad_path.read_text()) == previous
+	invoke(directory, *complete_args, launcher=reviewed_launcher, extra=shared)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert not intent_path.exists()
+	invoke(directory, *reviewed, "--fr-previous-review", str(bad_path), launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "status", *previous_args, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	for path, data in originals.items():
+		if path.name.endswith("-review.json"):
+			path.write_bytes(data)
+	assert all(path.read_bytes() == data for path, data in originals.items())
+	assert json.loads((directory / "campaign.json").read_text()) == plan
+	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
+	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
+	assert len(list(directory.glob("report-*.zip"))) == 18
+	for archive in directory.glob("report-*.zip"):
+		with zipfile.ZipFile(archive) as report:
+			assert report.testzip() is None
+			assert "summary.json" in report.namelist()
+			assert not any(name.endswith(".log") or name == "campaign.json" for name in report.namelist())
+print("OK: bilingual preflight, explicit confirmation, stop, resume, rollback and private report archives")

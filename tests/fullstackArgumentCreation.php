@@ -17,6 +17,7 @@ use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\Wikidebates\ArgumentCreation;
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Request\FauxRequest;
@@ -33,6 +34,62 @@ check( defined( 'PF_NS_FORM' ), 'Real PageForms namespace registered' );
 $factory = $services->getWikiPageFactory();
 $lookup = $services->getRevisionLookup();
 $config = AutoParentLink::supportedConfig( $language );
+
+// Escaped table openers occur in real FR argument summaries. Compare the
+// narrow byte-preserving scanner to MediaWiki's own preprocessor, not to
+// a second implementation of brace matching.
+( static function () use ( $services, $config, $language ): void {
+	$table = "{{{!}} class=\"wikitable\"\n! Heading\n{{!}}-\n{{!}} Cell\n{{!}}}\n";
+	$parser = $services->getParserFactory()->create();
+	$parser->parse( 'Fixture', Title::newFromText( 'WD escaped table fixture' ), ParserOptions::newFromAnon() );
+	$preprocessor = $parser->getPreprocessor();
+	foreach ( [ [ $table, 4, 0 ], [ '{{{!}}}', 0, 1 ] ] as [ $value, $templates, $arguments ] ) {
+		$source = '{{Argument|summary=' . $value . '|objections={{Objection|page=Child}}}}';
+		$roots = $preprocessor->preprocessToObj( $source )->getChildrenOfType( 'template' );
+		same( 1, $roots->getLength(), 'Native preprocessor recognizes one outer template' );
+		$parts = $roots->item( 0 )->getChildrenOfType( 'part' );
+		same( 2, $parts->getLength(), 'Native preprocessor keeps the relation outside the summary' );
+		$node = $parts->item( 0 )->splitArg()['value'];
+		same( $templates, $node->getChildrenOfType( 'template' )->getLength(), 'Native nested templates' );
+		same( $arguments, $node->getChildrenOfType( 'tplarg' )->getLength(), 'Native triple-brace parameters' );
+	}
+	foreach ( $config['types'] as $role => $map ) {
+		$field = $map['order'] === 'debate' ? 'introduction' : ( $language === 'fr' ? 'résumé' : 'summary' );
+		$child = '{{' . $map['template'] . '|page=Child}}';
+		$relation = $map['parameter'] . '=' . $child . "\n";
+		foreach ( [ $table, '{{{!}}}', '{{{value|fallback}}}', '<!-- {{{!}} -->' . $table,
+			'<nowiki>{{{!}}</nowiki>', '{{Wrapper|value=' . $table . '}}',
+			'{{{value|' . $table . '}}}', "{{{!}} class{{=}}wikitable\n{{!}}}\n" ] as $value ) {
+			$prefix = '{{' . $map['parentTemplate'] . "\n";
+			$summary = $field . '=' . $value . "\n";
+			$source = $prefix . '|' . $summary . '|' . $relation . '}}';
+			$expected = [ 'start' => 0, 'end' => strlen( $source ),
+				'parts' => [ $prefix, $summary, $relation ], 'name' => $map['parentTemplate'] ];
+			foreach ( [ false, true ] as $fast ) {
+				same( $expected, TemplateSyntax::parse( $source, $fast ), 'Exact table/parameter boundaries: ' . $role );
+			}
+			same( strlen( $field ), TemplateSyntax::equalsOffset( $summary ), 'Named parameter remains literal' );
+			same( [ 'Child' ], AutoParentLink::relationTargets( $source, $role, $config ), 'Obtain actual child: ' . $role );
+			$plan = AutoParentLink::planLink( $source, 'Another child', $role, $config );
+			same( 'insert', $plan['status'], 'Plan attachment after table' );
+			$block = '{{' . $map['template'] . "\n|page=Another child\n}}";
+			same( $prefix . '|' . $summary . '|' . $map['parameter'] . '=' . $child . "\n" . $block . "\n}}",
+				$plan['text'], 'Only the relation list changes, preserving the table byte for byte' );
+		}
+		$invalid = '{{' . $map['parentTemplate'] . '|' . $map['parameter'] . '=' .
+			'{{' . $map['template'] . '|page={{{!}}}}}}}';
+		same( null, AutoParentLink::relationTargets( $invalid, $role, $config ), 'Dynamic targets remain refused' );
+		foreach ( [ '{{{{!}}', '{{{unclosed}}', '{{Wrapper|value=unfinished', '{{{value|unfinished}}' ] as $bad ) {
+			$source = '{{' . $map['parentTemplate'] . '|' . $field . '=' . $bad . '|' . $relation . '}}';
+			foreach ( [ false, true ] as $fast ) {
+				same( null, TemplateSyntax::parse( $source, $fast ), 'Other ambiguous braces remain refused' );
+			}
+		}
+	}
+	same( null, TemplateSyntax::literalTemplates( $table ), 'A table is not a literal relation list' );
+	echo "OK: escaped table opener, native preprocessor parity and byte-preserving relation edits\n";
+} )();
+
 $type = array_key_first( $config['types'] );
 $template = $config['argumentTemplate'];
 $field = $config['orderArgument'][1];
@@ -276,8 +333,12 @@ $buttons = $xpath->query( '//button[@name="child"]' );
 same( 1, $buttons->length, 'Exact title offers one existing-argument action' );
 same( $selection, $buttons->item( 0 )->getAttribute( 'value' ), 'Form binds the child identity and revision' );
 same( 'wk-addargument-attach', $buttons->item( 0 )->getAttribute( 'form' ), 'The button targets the POST attachment form' );
-check( $xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
-	'Exact match disables creation even without JavaScript' );
+same( 1, $xpath->query( '//*[@id="wk-addargument-form"]//button[not(@form)]' )->length,
+	'The title form has only one native submit button' );
+check( !$xpath->query( '//button[@id="wk-addargument-create"]' )->item( 0 )->hasAttribute( 'disabled' ),
+	'Without JavaScript the contributor can still correct the title and continue' );
+$reviewed = $dispatch( $searchParams + [ 'intent' => 'create', 'reviewed' => $existing->getText() ], false, 'AddArgument' );
+same( '', $reviewed['redirect'], 'A reviewed marker cannot bypass the fresh exact-title check' );
 $token = $xpath->query( '//form[@id="wk-addargument-attach"]//input[@name="wpEditToken"]' )->item( 0 )->getAttribute( 'value' );
 same( $parentBefore, $record( $parent )->getId(), 'Viewing search results cannot edit the parent' );
 $posted = $searchParams + [ 'intent' => 'attach', 'child' => $selection, 'wpEditToken' => $token ];
@@ -298,6 +359,330 @@ $flush();
 same( $after->getId(), $record( $parent )->getId(), 'Repeated special-page POST is idempotent' );
 
 echo "OK: real PageForms creation, concurrent title protection and unified special-page dispatch ($language)\n";
+
+// The global guard is tested with the real resolver and with a genuine
+// PageForms save of an embedded argument relation, not a JS-only check.
+$graphRole = array_keys( $config['types'] )[2];
+$graphOtherRole = array_keys( $config['types'] )[3];
+$graphParam = $config['types'][$graphRole]['parameter'];
+$graphOtherParam = $config['types'][$graphOtherRole]['parameter'];
+$graphField = static fn( string $role, string $target ): string =>
+	'|' . $config['types'][$role]['parameter'] . '={{' . $config['types'][$role]['template'] . '|page=' . $target . '}}';
+$graphText = static fn( string $fields = '' ): string => '{{' . $template . $fields . '}}';
+$graphA = Title::newFromText( 'WD cycle guard A' );
+$graphB = Title::newFromText( 'WD cycle guard B' );
+$graphC = Title::newFromText( 'WD cycle guard C' );
+$graphAlias = Title::newFromText( 'WD cycle guard alias' );
+$graphNew = Title::newFromText( 'WD cycle guard missing subject' );
+$graphMissingAlias = Title::newFromText( 'WD cycle guard missing alias' );
+$graphToMissing = Title::newFromText( 'WD cycle guard reaches missing subject' );
+$graphLeaf = Title::newFromText( 'WD cycle guard leaf' );
+$graphDynamic = Title::newFromText( 'WD cycle guard dynamic' );
+$save( $graphA, $graphText( '|' . $graphParam . '=' ) );
+$save( $graphB, $graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) );
+$save( $graphC, $graphText( $graphField( $graphRole, $graphB->getText() ) ) );
+$save( $graphAlias, '#REDIRECT [[' . $graphA->getText() . ']]' );
+$save( $graphMissingAlias, '#REDIRECT [[' . $graphNew->getText() . ']]' );
+$save( $graphToMissing, $graphText( $graphField( $graphRole, $graphMissingAlias->getText() ) ) );
+$save( $graphLeaf, $graphText() );
+$save( $graphDynamic, $graphText( '|' . $graphParam . '={{Unknown wrapper|page=WD cycle guard A}}' ) );
+$flush();
+$validateGraph = static fn( Title $subject, ?string $before, string $after ): string =>
+	\MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate( $context, $subject, $before, $after, $config );
+$blankGraph = $graphText();
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphA->getText() ) ) ), 'Direct self edge rejected' );
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphOtherRole, $graphAlias->getText() ) ) ), 'Redirect self edge rejected' );
+same( 'cycle', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphC->getText() ) ) ), 'Indirect mixed-role cycle rejected' );
+same( 'cycle', $validateGraph( $graphNew, null,
+	$graphText( $graphField( $graphOtherRole, $graphToMissing->getText() ) ) ), 'Creating a missing target via an alias cannot close a cycle' );
+same( 'cycle', $validateGraph( $graphNew, null,
+	$graphText( $graphField( $graphRole, $graphNew->getText() ) ) ), 'New page cannot point to itself' );
+same( 'ok', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphLeaf->getText() ) ) ), 'Safe leaf edge accepted' );
+same( 'ok', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, 'WD cycle guard absent leaf' ) ) ), 'Missing unrelated leaf accepted' );
+same( 'unverified', $validateGraph( $graphA, $blankGraph,
+	$graphText( $graphField( $graphRole, $graphDynamic->getText() ) ) ), 'Unknown descendant list is refused' );
+same( 'unverified', $validateGraph( $graphA, $blankGraph, $graphText( '|' . $graphParam . '={{Unknown}}' ) ),
+	'Unknown proposed list is refused' );
+same( 'ok', $validateGraph( $graphC,
+	$graphText( $graphField( $graphRole, $graphAlias->getText() ) ),
+	$graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) ), 'Canonicalization and role change preserve an edge' );
+same( 'ok', $validateGraph( $graphA, $graphText( $graphField( $graphRole, $graphC->getText() ) ),
+	$blankGraph ), 'Removing a problematic edge is always allowed' );
+$largeList = '';
+for ( $i = 0; $i < 251; $i++ ) {
+	$largeList .= '{{' . $graphRole . '|page=WD cycle guard absent ' . $i . '}}';
+}
+$largeGraph = '|' . $graphParam . '=' . $largeList;
+same( 'ok', $validateGraph( $graphA, $graphText( $largeGraph ),
+	$graphText( $largeGraph . '|' . $summaryField . '=Editorial change' ) ),
+	'An unchanged large graph does not consume the traversal budget' );
+same( 'ok', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
+	'251 distinct titles no longer exhaust the ordinary edit budget' );
+
+// Test the actual new boundary, rather than removing the fail-closed check.
+same( [ 2000, 12000 ], \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::limits(),
+	'Default ordinary and redirect cycle proof budgets are shared' );
+$limitList = $largeList;
+for ( $i = 251; $i < 2000; $i++ ) {
+	$limitList .= '{{' . $graphRole . '|page=WD cycle guard absent ' . $i . '}}';
+}
+$limitGraph = '|' . $graphParam . '=' . $limitList;
+same( 'ok', $validateGraph( $graphA, $blankGraph, $graphText( $limitGraph ) ),
+	'Exactly 2000 distinct missing targets remain within the title budget' );
+$overLimitGraph = $limitGraph . '{{' . $graphRole . '|page=WD cycle guard absent 2000}}';
+same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $overLimitGraph ) ),
+	'2001 distinct titles fail closed with a distinct budget result' );
+same( 'ok', $validateGraph( $graphA, $graphText( $overLimitGraph ),
+	$graphText( $overLimitGraph . '|' . $summaryField . '=Editorial change' ) ),
+	'Unchanged relations above the new title budget do not block editorial edits' );
+
+// Redirects and ordinary relation edits share the larger live proof budget.
+// Check a real wide argument and a cycle beyond the former 250-title limit.
+$graphWide = Title::newFromText( 'WD cycle guard wide redirect destination' );
+$graphWideSource = Title::newFromText( 'WD cycle guard wide redirect source' );
+$save( $graphWide, $graphText( $largeGraph ) );
+$save( $graphWideSource, $blankGraph );
+$flush();
+$wideRedirect = ( $language === 'fr' ? '#REDIRECTION' : '#REDIRECT' ) .
+	' [[' . $graphWide->getText() . ']]';
+$wideProof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphWideSource, $blankGraph, $wideRedirect, $config, $wideProof
+), 'Safe redirect with over 250 distinct titles is accepted' );
+check( count( $wideProof ) > 250, 'Wide redirect retains the full revision and missing-name witness' );
+$wideAlias = Title::newFromText( 'WD cycle guard wide redirect alias' );
+$save( $wideAlias, '#REDIRECT [[' . $graphWideSource->getText() . ']]' );
+$save( $graphWide, $graphText( $largeGraph . '{{' . $config['types'][$graphRole]['template'] .
+	'|page=' . $wideAlias->getText() . '}}' ) );
+$flush();
+same( 'cycle', $validateGraph( $graphWideSource, $blankGraph, $wideRedirect ),
+	'Redirect into a wide graph still rejects a cycle through an alias after the old budget' );
+
+// Check the actual primary-database observation contract, including the
+// existence of a formerly missing terminal and retargeted intermediate aliases.
+$matchObservations = new \ReflectionMethod(
+	\MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::class, 'observationsMatch'
+);
+$identityOf = static function ( Title $title ) use ( $record ): array {
+	$rev = $record( $title );
+	return [ 'id' => (int)$rev->getPageId(), 'revision' => (int)$rev->getId() ];
+};
+$missingIdentityTitle = Title::newFromText( 'WD cycle guard observed missing terminal' );
+$observed = [
+	't:' . $graphA->getDBkey() => $identityOf( $graphA ),
+	't:' . $graphAlias->getDBkey() => $identityOf( $graphAlias ),
+	't:' . $missingIdentityTitle->getDBkey() => null,
+];
+same( true, $matchObservations->invoke( null, $observed ), 'Unchanged revisions and absent terminal match the primary' );
+$save( $graphAlias, '#REDIRECT [[' . $graphLeaf->getText() . ']]' );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'Retargeted intermediate alias invalidates a verified traversal' );
+$observed['t:' . $graphAlias->getDBkey()] = $identityOf( $graphAlias );
+same( true, $matchObservations->invoke( null, $observed ), 'Fresh alias identity matches again' );
+$save( $missingIdentityTitle, $graphText() );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'Newly created missing terminal invalidates traversal' );
+$observed['t:' . $missingIdentityTitle->getDBkey()] = $identityOf( $missingIdentityTitle );
+$save( $graphA, $graphText( '|' . $summaryField . '=A new revision' ) );
+$flush();
+same( false, $matchObservations->invoke( null, $observed ), 'New source revision invalidates traversal' );
+$observed['t:' . $graphA->getDBkey()] = $identityOf( $graphA );
+same( true, $matchObservations->invoke( null, $observed ), 'Fresh identities match the primary' );
+
+// Carry the exact read proof through the actual PageUpdater hook. A stale
+// descendant or post-PST target set must not write a revision even though
+// the earlier reachability check succeeded.
+$proofSource = $record( $graphA );
+$proofText = $graphText( $graphField( $graphRole, $graphLeaf->getText() ) );
+$proof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphA, $proofSource->getContent( SlotRecord::MAIN )->getText(), $proofText, $config, $proof
+), 'Safe graph yields a read proof' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Proof bound to the exact source revision and proposed targets' );
+$save( $graphLeaf, $graphText( $graphField( $graphOtherRole, $graphA->getText() ) ) );
+$flush();
+$tryProofSave = static function ( Title $title, string $text ) use ( $factory, $user ): bool {
+	$updater = $factory->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph proof fixture' ) );
+	return $updater->wasSuccessful();
+};
+check( !$tryProofSave( $graphA, $proofText ), 'Late native save rejects a descendant changed after verification' );
+$flush();
+same( $proofSource->getId(), $record( $graphA )->getId(), 'Rejected stale proof cannot create a revision' );
+$save( $graphLeaf, $graphText() );
+$flush();
+$proof = [];
+same( 'ok', \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::validate(
+	$context, $graphA, $proofSource->getContent( SlotRecord::MAIN )->getText(), $proofText, $config, $proof
+), 'Fresh safe proof after repair' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Stage fresh proof' );
+check( !$tryProofSave( $graphA, $graphText( $graphField( $graphRole, $graphC->getText() ) ) ),
+	'Actual native content cannot substitute a different target after validation' );
+$flush();
+same( $proofSource->getId(), $record( $graphA )->getId(), 'Different post-validation relation does not change the source' );
+check( \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::stage(
+	$graphA, $proofSource, $proofText, $config, $proof
+), 'Stage the exact unchanged proof' );
+check( $tryProofSave( $graphA, $proofText ), 'Exact verified graph can be saved through PageUpdater' );
+$flush();
+same( [ $graphLeaf->getText() ], AutoParentLink::relationTargets(
+	$record( $graphA )->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config
+), 'Final save persists only the verified target' );
+
+// Use a separate fixture form with a real nested multiple-template relation.
+$graphForm = 'WD argument relation form';
+$save( Title::makeTitleSafe( NS_TEMPLATE, $template ),
+	'<includeonly>{{{' . $graphParam . '|}}}</includeonly>' );
+$save( Title::makeTitleSafe( NS_TEMPLATE, $graphRole ), '<includeonly>{{{page|}}}</includeonly>' );
+$save( Title::makeTitleSafe( PF_NS_FORM, $graphForm ),
+	"Relation fixture\n{{{for template|" . $template . "}}}\n" .
+	'<div>{{{field|' . $graphParam . "|holds template}}}</div>\n{{{end template}}}\n" .
+	'{{{for template|' . $graphRole . '|multiple|embed in field=' . $template . '[' . $graphParam . "]}}}\n" .
+	"<div>{{{field|page|input type=text}}}</div>\n{{{end template}}}\n{{{standard input|save}}}" );
+$graphFormSubject = Title::newFromText( 'WD cycle guard form subject' );
+$graphFormChild = Title::newFromText( 'WD cycle guard form child' );
+$save( $graphFormSubject, $graphText( $graphField( $graphRole, $graphLeaf->getText() ) ) );
+$save( $graphFormChild, $graphText( $graphField( $graphOtherRole, $graphFormSubject->getText() ) ) );
+$flush();
+$graphFormParams = [ 'form' => $graphForm, 'target' => $graphFormSubject->getText() ];
+$graphFormGet = $dispatch( $graphFormParams );
+$graphDom = new \DOMDocument();
+@$graphDom->loadHTML( '<?xml encoding="UTF-8">' . $graphFormGet['html'] );
+$graphXpath = new \DOMXPath( $graphDom );
+$graphInput = null;
+foreach ( $graphXpath->query( '//form[@id="pfForm"]//textarea[@name] | //form[@id="pfForm"]//input[@name]' ) as $node ) {
+	if ( preg_match( '/^' . preg_quote( $graphRole, '/' ) . '\[([0-9]+a)\]\[page\]$/u', $node->getAttribute( 'name' ), $m ) ) {
+		$graphInput = $m[1];
+		break;
+	}
+}
+check( $graphInput !== null, 'Real nested relation field was rendered' );
+$graphBefore = $record( $graphFormSubject );
+$graphPost = $graphFormParams + [
+	$graphRole => [ $graphInput => [ 'page' => $graphFormChild->getText() ] ],
+	'wpSave' => '1',
+	'wpEditToken' => ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString(),
+	'wpStarttime' => wfTimestampNow(),
+	'wpEdittime' => $graphBefore->getTimestamp(),
+	'editRevId' => (string)$graphBefore->getId(),
+	'wpUltimateParam' => '1',
+];
+$graphRejected = $dispatch( $graphPost, true );
+$flush();
+same( $graphBefore->getId(), $record( $graphFormSubject )->getId(), 'Cyclic PageForms POST cannot write a revision' );
+check( str_contains( html_entity_decode( strip_tags( $graphRejected['html'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+	wfMessage( 'wikidebates-argument-relation-cycle' )->text() ), 'PageForms shows the actual localized cycle error' );
+$graphFormGet = $dispatch( $graphFormParams );
+$graphPost[$graphRole][$graphInput]['page'] = 'WD cycle guard legitimate missing leaf';
+$graphPost['wpEditToken'] = ( new CsrfTokenSet( $context->getRequest() ) )->getToken()->toString();
+$graphAccepted = $dispatch( $graphPost, true );
+$flush();
+$graphAfter = $record( $graphFormSubject );
+check( $graphAfter->getId() !== $graphBefore->getId(), 'Non-circular PageForms POST is saved: ' .
+	substr( strip_tags( $graphAccepted['html'] ), 0, 1000 ) );
+same( [ 'WD cycle guard legitimate missing leaf' ], AutoParentLink::relationTargets(
+	$graphAfter->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config ), 'Actual form saved the expected safe edge' );
+
+// The low-level auto-parent save must also refuse a cycle, even if a new
+// child is created through a maintenance writer that bypasses EditPage.
+$autoParent = Title::newFromText( 'WD cycle guard automatic parent' );
+$autoChild = Title::newFromText( 'WD cycle guard automatic child' );
+$save( $autoParent, $graphText() );
+$flush();
+$autoBefore = $record( $autoParent );
+$save( $autoChild, $graphText( '|' . $config['initializationParam'] . '=' . $graphRole . '@' .
+	$autoBefore->getPageId() . $graphField( $graphOtherRole, $autoParent->getText() ) ) );
+$flush();
+same( $autoBefore->getId(), $record( $autoParent )->getId(), 'Automatic parent save cannot close a cycle' );
+$autoLeaf = Title::newFromText( 'WD cycle guard automatic safe child' );
+$save( $autoLeaf, $graphText( '|' . $config['initializationParam'] . '=' . $graphRole . '@' . $autoBefore->getPageId() ) );
+$flush();
+same( [ $autoLeaf->getText() ], AutoParentLink::relationTargets(
+	$record( $autoParent )->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config ),
+	'Safe automatic argument attachment still works' );
+echo "OK: bounded edit cycle guard, real PageForms POST and automatic argument edges ($language)\n";
+
+// The prospective destination name matters on a move even though the moved
+// page ID is unchanged. This test-only veto is NOT registered in production;
+// the current guard has no transaction-certified move contract.
+$moveSource = Title::newFromText( 'WD cycle move source' );
+$moveTarget = Title::newFromText( 'WD cycle move missing destination' );
+$moveSourceText = $graphText( $graphField( $graphRole, $moveTarget->getText() ) );
+$save( $moveSource, $moveSourceText );
+$flush();
+$moveBefore = $record( $moveSource );
+same( null, $record( $moveTarget ), 'Prospective move destination is missing' );
+same( 'cycle', $validateGraph( $moveTarget, null, $moveSourceText ),
+	'Prospective move turns an existing missing target into a self-edge' );
+$moveHookCalls = 0;
+$moveVeto = $services->getHookContainer()->scopedRegister( 'TitleMove',
+	static function ( $old, $new, $user, $reason, $status ) use (
+		$moveSource, $moveTarget, $moveSourceText, $validateGraph, &$moveHookCalls
+	): bool {
+		if ( $old->equals( $moveSource ) && $new->equals( $moveTarget ) ) {
+			$moveHookCalls++;
+			if ( $validateGraph( $new, null, $moveSourceText ) === 'cycle' ) {
+				$status->fatal( 'wikidebates-argument-relation-cycle' );
+				return false;
+			}
+		}
+		return true;
+	} );
+try {
+	$blockedMove = $services->getMovePageFactory()->newMovePage( $moveSource, $moveTarget )
+		->move( $user, 'Disposable move veto fixture', true );
+	check( !$blockedMove->isOK() && $blockedMove->hasMessage( 'wikidebates-argument-relation-cycle' ),
+		'Native TitleMove veto stops a prospective circular rename' );
+	same( 1, $moveHookCalls, 'Test-only move veto called once' );
+	$flush();
+	same( $moveBefore->getId(), $record( $moveSource )->getId(), 'Refused move preserves source revision' );
+	same( null, $record( $moveTarget ), 'Refused move does not create destination' );
+} finally {
+	$moveVeto = null;
+}
+
+// Negative control: the actual move path is still outside the deployed-hook
+// proposal. Demonstrate the gap and repair the disposable fixture afterwards.
+$unguardedMove = $services->getMovePageFactory()->newMovePage( $moveSource, $moveTarget )
+	->move( $user, 'Disposable current move coverage gap', true );
+check( $unguardedMove->isOK(), 'Unregistered move guard is an explicit negative control' );
+$flush();
+$moveTarget = Title::newFromText( $moveTarget->getText() );
+$movedRevision = $record( $moveTarget );
+same( $moveBefore->getPageId(), $movedRevision->getPageId(), 'Native move preserves page identity' );
+same( [ $moveTarget->getText() ], AutoParentLink::relationTargets(
+	$movedRevision->getContent( SlotRecord::MAIN )->getText(), $graphRole, $config
+), 'Negative control creates a self-target under the new name' );
+$save( $moveTarget, $graphText() );
+$flush();
+
+// Also exercise an indirect path through an alias of a missing destination.
+$indirectMove = Title::newFromText( 'WD cycle indirect move source' );
+$indirectDestination = Title::newFromText( 'WD cycle indirect move destination' );
+$indirectAlias = Title::newFromText( 'WD cycle indirect move alias' );
+$indirectChild = Title::newFromText( 'WD cycle indirect move child' );
+$save( $indirectAlias, '#REDIRECT [[' . $indirectDestination->getText() . ']]' );
+$save( $indirectChild, $graphText( $graphField( $graphOtherRole, $indirectAlias->getText() ) ) );
+$indirectText = $graphText( $graphField( $graphRole, $indirectChild->getText() ) );
+$save( $indirectMove, $indirectText );
+$flush();
+same( 'cycle', $validateGraph( $indirectDestination, null, $indirectText ),
+	'Prospective move reaches the new title through an intermediate alias' );
+same( 'ok', $validateGraph( Title::newFromText( 'WD cycle safe move destination' ), null, $indirectText ),
+	'The same argument may safely move to an unrelated title' );
+echo "OK: prospective native move veto and explicit current move coverage gap ($language)\n";
+
+
 
 // Exercise the actual fork's embedded multiple-template bibliography fields.
 // The contract below comes from Wikidebia's four canonical FR/EN structures.

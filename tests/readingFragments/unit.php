@@ -2,8 +2,13 @@
 
 require dirname(__DIR__, 2) . '/src/Reading/FragmentStore.php';
 require dirname(__DIR__, 2) . '/src/Reading/FragmentExtractor.php';
+require dirname(__DIR__, 2) . '/src/Reading/ReadingCookiePolicy.php';
+require dirname(__DIR__, 2) . '/src/Reading/FilePublicationSeal.php';
+require dirname(__DIR__, 2) . '/src/Reading/FileTransclusionWitness.php';
 use MediaWiki\Extension\Wikidebates\Reading\FragmentStore as Store;
 use MediaWiki\Extension\Wikidebates\Reading\FragmentExtractor;
+use MediaWiki\Extension\Wikidebates\Reading\ReadingCookiePolicy;
+use MediaWiki\Extension\Wikidebates\Reading\FilePublicationSeal;
 
 $assertions = 0;
 function check($value, string $message): void {
@@ -17,7 +22,32 @@ try {
 	$metadata = json_decode(file_get_contents(dirname(__DIR__, 2) . '/extension.json'), true, 512, JSON_THROW_ON_ERROR);
 	check($metadata['config']['WikidebatesReadingCacheTTL']['value'] === 0,
 		'Reading fragments do not expire by default');
+	check($metadata['config'][ReadingCookiePolicy::CONFIG]['value'] === [], 'Cookie replay disabled by default');
+	$approved = ['cf_clearance', '_ga', '_ga_TEST123'];
+	$header = 'cf_clearance=fixture-token; _ga=GA1.1.fixture; _ga_TEST123=fixture';
+	check(ReadingCookiePolicy::allows($header, $approved, []), 'Exact configured external cookie names');
+	check(ReadingCookiePolicy::allows('_ga=fixture', $approved, []), 'A subset of approved names');
+	foreach (['', '0', '_ga=', '_ga=one; _ga=two', '_ga=one; unknown=two', '_ga=one; _ga_OTHER=two',
+		'%5Fga=one', '_ga=one,unknown=two', '_ga="one"', "_ga=one\r\n", '_ga=one;', str_repeat('x', 8193)] as $bad) {
+		check(!ReadingCookiePolicy::allows($bad, $approved, []), 'Unknown, ambiguous or malformed cookie rejected');
+	}
+	foreach ([false, [], ['_ga*'], ['_ga', '_ga'], ['wiki_session'], ['_ga', 1], ['name' => '_ga']] as $bad) {
+		check(!ReadingCookiePolicy::allows('_ga=fixture', $bad, []), 'Invalid or missing explicit policy rejected');
+	}
+	check(!ReadingCookiePolicy::allows($header, $approved, ['cf_clearance']), 'MediaWiki/extension vary cookie veto');
+	$chronology = 'cpPosIndex=1%401796775000%23' . str_repeat('a', 32);
+	check(!ReadingCookiePolicy::allows($header . '; ' . $chronology, $approved, []), 'Chronology denied without single-primary proof');
+	check(ReadingCookiePolicy::allows($header . '; ' . $chronology, $approved, [], true), 'Single-primary native encoded chronology marker');
+	check(ReadingCookiePolicy::allows(rawurldecode($chronology), $approved, [], true), 'Native raw chronology marker');
+	check(!ReadingCookiePolicy::allows($chronology, [], [], true), 'Chronology does not enable default-off replay');
+	check(!ReadingCookiePolicy::allows($chronology, $approved, ['cpPosIndex'], true), 'Chronology vary-cookie veto');
+	foreach ([$chronology . '; ' . $chronology, $chronology . '; UseDC=master', $chronology . '; wiki_session=fixture',
+		'cpPosIndex=broken', 'cpPosIndex=0%401796775000%23' . str_repeat('a', 32), '%63pPosIndex=fixture'] as $bad) {
+		check(!ReadingCookiePolicy::allows($bad, $approved, [], true), 'Malformed, duplicate, session or routing cookie denied');
+	}
 	$store = new Store($dir, 'wiki-one', 300, 4096);
+	check($store->readExisting('Not created', 'android', []) === null && glob($dir . '/*') === [],
+		'Read-only cache miss creates no directory or generation');
 	$identity = ['revision' => 1, 'touched' => '20261022000000'];
 	$generation = $store->generation('A');
 	$first = $store->read('A', 'android', $identity);
@@ -28,6 +58,8 @@ try {
 	check($store->publish('A', 'android', $identity, $first['generation'], '<html>Résumé</html>', ['revid' => 1], time() + 300), 'Atomic publication succeeds');
 	fclose($fill);
 	check($store->read('A', 'android', $identity)['entry']['body'] === '<html>Résumé</html>', 'Body bytes round-trip exactly');
+	check($store->readExisting('A', 'android', $identity)['body'] === '<html>Résumé</html>', 'Existing snapshot replay');
+	check($store->readExisting('A', 'android', ['revision' => 2]) === null, 'Existing snapshot checks identity');
 	check($store->read('A', 'iphone', $identity)['entry'] === null, 'User agent variants are isolated');
 	check($store->read('A', 'android', ['revision' => 2])['entry'] === null, 'Revision identity invalidates a file');
 	$other = new Store($dir, 'wiki-two', 300, 4096);
@@ -104,6 +136,215 @@ try {
 		'Unlimited pruning retains old fragments');
 	check($unlimited->read('Old', 'common', ['revision' => 3])['entry'] === null,
 		'Unlimited fragments still obey page identity');
+	$reader = '<div class="mw-parser-output"><h2><span id="Summary">Résumé</span></h2>' .
+		'<p>Débat public</p><h2><span id="Parent_debates">Débats parents</span></h2></div>';
+	$fullPage = '<html><body><aside><h2 id="Summary">Navigation</h2></aside>' .
+		'<div id="mw-content-text">' . $reader . '</div></body></html>';
+	$extracted = FragmentExtractor::fromReviewedPage($fullPage);
+	check($extracted !== '' && $extracted === FragmentExtractor::canonical($reader) &&
+		!str_contains($extracted, 'Navigation'), 'Reviewed extraction is confined to the article parser region');
+	check(FragmentExtractor::fromReviewedPage(str_replace($reader, $reader . $reader, $fullPage)) === '',
+		'Ambiguous parser region is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p id="Summary">Débat public</p>', $fullPage)) === '', 'Duplicate section marker is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p class="lazy-image-placeholder">Débat public</p>', $fullPage)) === '', 'Lossy mobile transform is rejected');
+	check(FragmentExtractor::fromReviewedPage(str_replace('<p>Débat public</p>',
+		'<p nonce="secret">Débat public</p>', $fullPage)) === '', 'Nonce-bearing page is rejected');
+	$derived = $unlimited->read('Derived', 'common', $identity);
+	$deadline = time() + 300;
+	check($unlimited->publish('Derived', 'common', $identity, $derived['generation'],
+		'DERIVED', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Derived fragment is stored under the source deadline');
+	$entry = $unlimited->read('Derived', 'common', $identity)['entry'];
+	check($entry['expires'] === $deadline, 'Derived deadline is not extended by unlimited TTL');
+	$derivedPath = $dir . '/' . hash('sha256', 'unlimited-reading') . '/' .
+		substr(hash('sha256', 'Derived'), 0, 2) . '/' . hash('sha256', 'Derived') . '/' .
+		hash('sha256', 'common') . '.cache';
+	$entry['expires'] = time() - 1;
+	file_put_contents($derivedPath, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+	check($unlimited->read('Derived', 'common', $identity)['entry'] === null,
+		'Expired derived fragment misses even with unlimited configured TTL');
+	clearstatcache(true, $derivedPath);
+	check($unlimited->prune() === 0 && is_file($derivedPath),
+		'Unlimited legacy maintenance does not scan without opt-in');
+	check($unlimited->prune(true) === 1 && !is_file($derivedPath) && is_file($oldPath),
+		'Reviewed cleanup removes expired derived data without pruning legacy fragments');
+	$live = $unlimited->read('LiveDerived', 'common', $identity);
+	check($unlimited->publish('LiveDerived', 'common', $identity, $live['generation'],
+		'LIVE', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Fresh derived fragment can publish with an unlimited TTL');
+	check($unlimited->prune(true) === 0 &&
+		$unlimited->read('LiveDerived', 'common', $identity)['entry']['body'] === 'LIVE',
+		'Reviewed cleanup preserves fresh derived data');
+	$direct = $unlimited->read('ReviewedApi', 'common', $identity);
+	check($unlimited->publish('ReviewedApi', 'common', $identity, $direct['generation'],
+		'API', ['_graph_cache' => ['version' => 2]], $deadline), 'V2 direct API keeps independent parser expiry');
+	$directPath = $dir . '/' . hash('sha256', 'unlimited-reading') . '/' .
+		substr(hash('sha256', 'ReviewedApi'), 0, 2) . '/' . hash('sha256', 'ReviewedApi') . '/' .
+		hash('sha256', 'common') . '.cache';
+	$directEntry = $unlimited->readExisting('ReviewedApi', 'common', $identity);
+	check($directEntry['expires'] === $deadline, 'V2 API deadline obeys parser expiry despite TTL zero');
+	$directEntry['expires'] = time() - 1;
+	file_put_contents($directPath, gzencode(json_encode($directEntry, JSON_THROW_ON_ERROR)));
+	check($unlimited->readExisting('ReviewedApi', 'common', $identity) === null, 'Expired reviewed API cannot replay');
+	check($unlimited->prune(true) === 1 && !is_file($directPath) && is_file($oldPath), 'Cleanup preserves legacy unlimited fragments');
+	// Future reviewed proof versions must also obey parser expiry. Exercise
+	// both reader paths, publication, pruning and finite TTL's lower bound.
+	foreach ([0, 3600, 60] as $ttl) {
+		foreach ([2, 3, 4] as $version) {
+			$wiki = 'reviewed-api-' . $ttl . '-' . $version;
+			$reviewed = new Store($dir, $wiki, $ttl, 4096);
+			$shot = $reviewed->read('A', 'common', $identity);
+			$expiry = time() + 300;
+			check($reviewed->publish('A', 'common', $identity, $shot['generation'],
+				'API', ['_graph_cache' => ['version' => $version]], $expiry),
+				'Reviewed proof can publish with configured TTL');
+			$entry = $reviewed->readExisting('A', 'common', $identity);
+			$expected = $ttl === 0 ? $expiry : min($expiry, $entry['created'] + $ttl);
+			check($entry['expires'] === $expected, 'Reviewed API preserves the earlier source/TTL deadline');
+			$path = glob($dir . '/' . hash('sha256', $wiki) . '/*/*/*.cache')[0];
+			clearstatcache(true, $path);
+			check(filemtime($path) === $expected, 'Pruning hint preserves the same reviewed deadline');
+			$entry['expires'] = time() - 1;
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() - 1);
+			check($reviewed->readExisting('A', 'common', $identity) === null,
+				'Expired reviewed proof misses the existing-only cookie reader');
+			check($reviewed->read('A', 'common', $identity)['entry'] === null,
+				'Expired reviewed proof also misses the ordinary reader');
+			check($reviewed->prune(true) === 1 && !is_file($path),
+				'Reviewed pruning removes expired proof independent of configured TTL');
+		}
+	}
+	$limitedDerived = new Store($dir, 'limited-derived', 3600, 4096);
+	$shot = $limitedDerived->read('A', 'common', $identity);
+	check($limitedDerived->publish('A', 'common', $identity, $shot['generation'],
+		'LIMITED', ['_graph_html' => ['expires' => $deadline]], $deadline),
+		'Derived fragment has its own deadline even with a finite longer TTL');
+	$limitedPath = glob($dir . '/' . hash('sha256', 'limited-derived') . '/*/*/*.cache')[0];
+	$limitedEntry = json_decode(gzdecode(file_get_contents($limitedPath)), true, 512, JSON_THROW_ON_ERROR);
+	$limitedEntry['expires'] = time() - 1;
+	file_put_contents($limitedPath, gzencode(json_encode($limitedEntry, JSON_THROW_ON_ERROR)));
+	touch($limitedPath, time() - 1);
+	check($limitedDerived->prune() === 1 && !is_file($limitedPath),
+		'Normal finite-TTL cleanup honors a shorter derived source deadline');
+	// Real MACs cover the original deadline. A later configuration change
+	// must not shorten or extend those independently revocable publications.
+	$durableIdentity = ['format' => 5, 'pageid' => 12, 'revision' => 34,
+		'touched' => '20261212090000', 'epoch' => 'one', 'coreEpoch' => 'one',
+		'graphContract' => str_repeat('a', 64), 'sourceEpoch' => null];
+	$secret = str_repeat('fixture-secret-', 4);
+	$security = str_repeat('b', 64);
+	$durableFacts = static function (string $path): array {
+		clearstatcache(true, $path);
+		return [hash_file('sha256', $path), fileinode($path), filemtime($path), filesize($path)];
+	};
+	foreach ([2, 3] as $sealVersion) {
+		foreach ([false, true] as $derived) {
+			$wiki = 'immutable-reading-' . $sealVersion . '-' . (int)$derived;
+			$metadata = $derived
+				? ['_graph_html' => ['stamp' => ['version' => 3], 'expires' => time() + 240]]
+				: ['_graph_cache' => ['version' => 3]];
+			$publisher = new Store($dir, $wiki, 300, 8192);
+			$shot = $publisher->read('A', 'common', $durableIdentity);
+			$deadline = time() + 200;
+			$seal = static fn(array $entry): ?array => FilePublicationSeal::create(
+				$entry, 'reading', $wiki, 'A', 'common', $secret, $security, $sealVersion === 3 ? [] : null);
+			check($publisher->publish('A', 'common', $durableIdentity, $shot['generation'],
+				'DURABLE', $metadata, $deadline, $seal), 'Publish actual sealed Reading fixture');
+			$path = glob($dir . '/' . hash('sha256', $wiki) . '/*/*/*.cache')[0];
+			$entry = $publisher->readSealedCandidate('A', 'common');
+			check($entry !== null && FilePublicationSeal::verifies($entry, 'reading', $wiki, 'A', 'common', $secret),
+				'Original publication authenticates');
+			// A second independent synthetic past publication, with its own
+			// authentic original seal, avoids wall-clock sleeps in unit tests.
+			unset($entry['retention']);
+			$entry['created'] = time() - 10;
+			$entry['retention'] = $seal($entry);
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() - 100);
+			$facts = $durableFacts($path);
+			foreach ([1, 3600, 0] as $configuredTtl) {
+				$reader = new Store($dir, $wiki, $configuredTtl, 8192);
+				check($reader->readExisting('A', 'common', $durableIdentity) === $entry,
+					'Exact reviewed publication survives changed TTL');
+				$candidate = $reader->readSealedCandidate('A', 'common');
+				check($candidate === $entry && FilePublicationSeal::verifies($candidate, 'reading', $wiki, 'A', 'common', $secret),
+					'Original sealed candidate and MAC survive changed TTL');
+				check($reader->prune(true) === 0 && $durableFacts($path) === $facts,
+					'Reviewed cleanup preserves hash/inode/mtime/size');
+			}
+			$control = $entry;
+			unset($control['retention']);
+			file_put_contents($path, gzencode(json_encode($control, JSON_THROW_ON_ERROR)));
+			check((new Store($dir, $wiki, 1, 8192))->readExisting('A', 'common', $durableIdentity) === null,
+				'Unsealed reviewed control retains old TTL behavior');
+			$entry['expires'] = time() - 1;
+			unset($entry['retention']);
+			$entry['retention'] = $seal($entry);
+			file_put_contents($path, gzencode(json_encode($entry, JSON_THROW_ON_ERROR)));
+			touch($path, time() + 240);
+			$reader = new Store($dir, $wiki, 3600, 8192);
+			check($reader->readSealedCandidate('A', 'common') === null &&
+				$reader->prune(true) === 1 && !is_file($path),
+				'Longer TTL cannot extend expired sealed Reading');
+		}
+	}
+	echo "READING_IMMUTABLE_DEADLINE=PASS\n";
+
+	// Neutral Reading is a different proof shape, not a way to promote
+	// arbitrary V2 graph data or a mismatched render reason to durable files.
+	// The store is tested only as a candidate filter; the integration lab
+	// must still prove real publication, MAC, subject and visibility checks.
+	$neutralStamp = ['namespace' => 0, 'title' => 'A', 'revision' => 34,
+		'reason' => 'wikidebates-current-api-parse', 'version' => 2,
+		'contract' => $durableIdentity['graphContract'], 'epoch' => null,
+		'valid_until' => null, 'nodes' => [], 'recent_sample' => null];
+	foreach ([false, true] as $derived) {
+		$wiki = 'neutral-reading-filter-' . (int)$derived;
+		$store = new Store($dir, $wiki, 300, 8192);
+		$stamp = array_replace($neutralStamp, ['reason' => $derived ? 'page-view' : 'wikidebates-current-api-parse']);
+		$deadline = time() + 200;
+		$metadata = static fn(array $proof): array => $derived
+			? ['_graph_html' => ['stamp' => $proof, 'expires' => $deadline]]
+			: ['_graph_cache' => $proof];
+		$publish = static function (array $metadata, int $version) use (
+			$store, $wiki, $secret, $security, $deadline, $durableIdentity
+		): void {
+			$shot = $store->read('A', 'common', $durableIdentity);
+			$seal = static fn(array $entry): ?array => FilePublicationSeal::create(
+				$entry, 'reading', $wiki, 'A', 'common', $secret, $security, $version === 3 ? [] : null);
+			check($store->publish('A', 'common', $durableIdentity, $shot['generation'],
+				'NEUTRAL', $metadata, $deadline, $seal), 'Disposable candidate-filter publication');
+		};
+		$publish($metadata($stamp), 3);
+		$entry = $store->readSealedCandidate('A', 'common');
+		check($entry !== null && FilePublicationSeal::verifies($entry, 'reading', $wiki, 'A', 'common', $secret),
+			'Authentic V3 neutral candidate, exact direct/derived reason');
+		$store->invalidateIndirect('A');
+		check($store->readSealedCandidate('A', 'common') === null &&
+			$store->readSealedCandidate('A', 'common', true) === $entry,
+			'Only explicitly enabled source-bearing neutral candidate crosses indirect fence');
+		$publish($metadata($stamp), 2);
+		check($store->readSealedCandidate('A', 'common') === null, 'V2 seal cannot introduce neutral replay');
+		foreach ([
+			'epoch' => 1, 'valid_until' => 1, 'recent_sample' => str_repeat('f', 64),
+			'nodes' => [['id' => 12, 'revision' => 34, 'title' => 'A']],
+			'reason' => $derived ? 'wikidebates-current-api-parse' : 'page-view',
+		] as $field => $value) {
+			$publish($metadata(array_replace($stamp, [$field => $value])), 3);
+			check($store->readSealedCandidate('A', 'common') === null, 'Refuse non-neutral proof: ' . $field);
+		}
+		$missing = $stamp;
+		unset($missing['recent_sample']);
+		$publish($metadata($missing), 3);
+		check($store->readSealedCandidate('A', 'common') === null, 'Refuse incomplete neutral proof');
+		$publish(['_graph_cache' => $neutralStamp, '_graph_html' => ['stamp' => $stamp]], 3);
+		check($store->readSealedCandidate('A', 'common') === null, 'Refuse ambiguous direct/derived proof');
+	}
+	echo "READING_NEUTRAL_CANDIDATE_FILTER=PASS\n";
+	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
 		'Direct page invalidation still removes unlimited fragments');

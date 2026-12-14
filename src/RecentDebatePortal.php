@@ -5,6 +5,11 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness;
+use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Parser;
@@ -15,6 +20,7 @@ use MediaWiki\Title\Title;
 use SMW\DataItems\Property;
 use SMW\SQLStore\SQLStore;
 use SMW\Services\ServicesFactory;
+use Wikimedia\Rdbms\IDatabase;
 
 /** Recent debate collections, direct homepage previews and on-demand public expansions. */
 final class RecentDebatePortal {
@@ -140,23 +146,55 @@ final class RecentDebatePortal {
 				throw new \InvalidArgumentException( 'Invalid recent debate portal parameters' );
 			}
 			$ids = isset( $params['ids'] ) ? self::expansionIds( $mode, $params['ids'] ) : null;
+			$reviewed = $mode !== 'created' && GraphReadReview::enabled();
+			if ( $reviewed && $parser->getOptions()->getRenderReason() === 'wikidebates-argument-map' ) {
+				// A private projection must not depend on the graph it is
+				// repairing. This opaque HTML is not a public empty ranking.
+				return self::output( '<!-- Private graph projection: recent portal omitted -->' );
+			}
+			$proof = null;
+			if ( $reviewed ) {
+				if ( !GraphRenderCache::enabled() || $ids !== null ) {
+					GraphRenderCache::block( $parser );
+				}
+				$frame->setVolatile();
+			}
 			if ( !$parser->incrementExpensiveFunctionCount() ||
-				( $ids === null && $mode !== 'created' && !NativeSemanticApi::available() ) ) {
+				( $ids === null && $mode !== 'created' && !$reviewed && !NativeSemanticApi::available() ) ) {
 				throw new \RuntimeException( 'Recent debate portal unavailable' );
 			}
 			$names = self::names( $lang->getCode() );
 			if ( $ids !== null ) {
 				// The click receives only the public page IDs selected by the preview.
 				// Do not recompute the expensive activity ranking or trust cached HTML.
-				$rows = $mode === 'created' ? self::created( $services, $names, $ids ) :
-					array_values( PortalPages::read( $services, $ids, $names['debates'], true ) );
-				$rows = self::orderSnapshot( $rows, $ids );
+				$rows = self::readExpansion( $services, $names, $mode, $ids );
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
-					self::changed( $services, $names, $mode, $lang,
-						self::context( $parser, $services, $names ), $limit );
+					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit, $proof ) :
+						self::changed( $services, $names, $mode, $lang,
+							self::context( $parser, $services, $names ), $limit ) );
 			}
+			// The creation list can expose an original author's name and
+			// first-revision date even after subsequent ordinary page edits.
+			// Bind BOTH the current page identity and that historical revision
+			// from the actual query, including the deferred preview IDs.
+			$sourceWitness = null;
+			if ( $mode === 'created' ) {
+				$sourceWitness = [];
+				foreach ( $rows as $row ) {
+					foreach ( $row['file_sources'] as $source ) {
+						$sourceWitness[] = $source;
+					}
+				}
+			}
+			// The reviewed ranking carries the exact selected human revisions
+			// and every graph-node identity used in the original computation.
+			// Legacy and incomplete rankings must still fail closed.
+			if ( $mode !== 'created' && $reviewed && $ids === null && $proof !== null ) {
+				$sourceWitness = $proof['file_sources'] ?? null;
+			}
+			FileTransclusionWitness::recordDynamic( $parser->getOutput(), $sourceWitness );
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
 					$parser->getOutput()->addCategory( PortalPages::categoryKey( $names['category'] ) );
@@ -176,8 +214,15 @@ final class RecentDebatePortal {
 						( $extra ? self::moreButton( $mode, $extra, $lang ) : $footer );
 				} else {
 					// The marker distinguishes successful empty results from a parser error.
-					$text = Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
-						( $extra ? self::listText( self::renderItems( $parser, $extra, $lang ), $lang ) : '' ) . $footer );
+					$text = self::extraText( $parser, $extra, $lang, $footer );
+				}
+			}
+			if ( $reviewed && GraphRenderCache::enabled() && $ids === null ) {
+				if ( $proof === null ) {
+					GraphRenderCache::block( $parser );
+				} else {
+					GraphRenderCache::record( $parser, $proof['contract'], $proof['repair_epoch'],
+						$proof['valid_until'], $proof['cache_witness'], $proof['cache_sample'] );
 				}
 			}
 			return self::output( $text );
@@ -194,6 +239,34 @@ final class RecentDebatePortal {
 		}
 	}
 
+	/** Shared exact-ID expansion path: no activity reranking or semantic reads. */
+	private static function readExpansion( MediaWikiServices $services, array $names, string $mode, array $ids ): array {
+		$rows = $mode === 'created' ? self::created( $services, $names, $ids ) :
+			array_values( PortalPages::read( $services, $ids, $names['debates'], true ) );
+		return self::orderSnapshot( $rows, $ids );
+	}
+
+	private static function extraText( ?Parser $parser, array $rows, \Language $lang, string $footer ): string {
+		return Html::rawElement( 'div', [ 'class' => 'wk-recent-debates-extra' ],
+			( $rows ? self::listText( self::renderItems( $parser, $rows, $lang ), $lang ) : '' ) . $footer );
+	}
+
+	/** API-only exact snapshot expansion. No Parser or ParserOutput is created. */
+	public static function renderExpansion( string $mode, string $value ): string {
+		$ids = self::expansionIds( $mode, $value );
+		$services = MediaWikiServices::getInstance();
+		$lang = $services->getContentLanguage();
+		$names = self::names( $lang->getCode() );
+		$portal = Title::newFromText( $names[$mode . '-page'] );
+		if ( !$portal || $portal->isExternal() || !$portal->canExist() ) {
+			throw new \RuntimeException( 'Invalid portal title' );
+		}
+		$rows = self::readExpansion( $services, $names, $mode, $ids );
+		$footer = self::footer( null, $mode, $portal, $lang );
+		return Html::rawElement( 'div', [ 'class' => 'mw-parser-output' ],
+			self::extraText( null, $rows, $lang, $footer ) );
+	}
+
 	private static function output( string $text ): array {
 		// Every link, label and attribute is emitted as escaped native HTML.
 		return [ $text, 'noparse' => true, 'isHTML' => true ];
@@ -207,10 +280,18 @@ final class RecentDebatePortal {
 	 */
 	public static function scanHumanSources( MediaWikiServices $services, array $names,
 		int $batchSize = self::REVISION_BATCH ): \Generator {
+		foreach ( self::scanHumanSourceRows( $services, $names, $batchSize ) as $row ) {
+			yield $row['title'];
+		}
+	}
+
+	/** Same human timeline, retaining exact identities for a fresh graph observation. */
+	public static function scanHumanSourceRows( MediaWikiServices $services, array $names,
+		int $batchSize = self::REVISION_BATCH, ?IDatabase $db = null ): \Generator {
 		if ( $batchSize < 1 || $batchSize > self::REVISION_BATCH ) {
 			throw new \InvalidArgumentException( 'Invalid revision batch size' );
 		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$db ??= $services->getConnectionProvider()->getPrimaryDatabase();
 		$bots = RecentEditPolicy::botActorIds( $db );
 		$human = RecentEditPolicy::humanConditions( $db, 'r', $bots );
 		$membership = $db->newSelectQueryBuilder()
@@ -259,10 +340,32 @@ final class RecentDebatePortal {
 				$seen[$id] = true;
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
-					yield $title->getDBkey();
+					yield [ 'id' => $id, 'title' => $title->getDBkey(),
+						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched,
+						'human_revision' => (int)$row->rev_id ];
 				}
 			}
 		} while ( $count === $batchSize );
+	}
+
+	/**
+	 * Diagnostic native ranking pair, never selected by the live renderer.
+	 * Both limits use one ordered sample and one graph epoch; do not merge
+	 * two independently observed prefixes or substitute an empty list.
+	 */
+	public static function observeGraphRankings( MediaWikiServices $services, string $language,
+		string $contract ): array {
+		$result = GraphRecentDebates::observe( $services, self::names( $language ), $language,
+			$contract, self::SAMPLE['active'] );
+		if ( $result['status'] !== 'candidate' ) {
+			return $result;
+		}
+		$collator = new \Collator( MessageCatalog::language( $language ) );
+		return $result + [
+			'modified' => self::rankParents( array_slice( $result['parents'], 0, self::SAMPLE['modified'], true ),
+				false, $collator ),
+			'active' => self::rankParents( $result['parents'], true, $collator ),
+		];
 	}
 
 	/** One batched exact-identity read of the current Page-valued parent relations. */
@@ -303,6 +406,46 @@ final class RecentDebatePortal {
 		return $sources;
 	}
 
+	/** All requested ranked identities must still be public and current. */
+	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
+		\Language $lang, int $limit, ?array &$proof ): array {
+		$language = $lang->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( $contract === null ) {
+			throw new \RuntimeException( 'Reviewed graph reader unavailable' );
+		}
+		$result = self::observeGraphRankings( $services, $language, $contract );
+		if ( $result['status'] !== 'candidate' ) {
+			throw new \RuntimeException( 'Reviewed graph ranking unavailable' );
+		}
+		$keys = array_slice( $result[$mode], 0, $limit );
+		$db = $services->getDBLoadBalancer()->getConnection(
+			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			throw new \RuntimeException( 'Fresh ranking materialization required' );
+		}
+		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db, true );
+		$observed = array_column( $result['cache_witness'], null, 'title' );
+		$rows = [];
+		foreach ( $keys as $key ) {
+			$row = $public[$key] ?? null;
+			$node = $observed[$key] ?? null;
+			if ( $row === null || $node === null || $row['id'] !== $node['id'] ||
+				$row['revision'] !== $node['revision'] || $row['title']->getDBkey() !== $node['title'] ) {
+				throw new \RuntimeException( 'Incomplete or superseded reviewed graph ranking' );
+			}
+			$rows[] = $row;
+		}
+		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
+			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
+		}
+		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
+			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
+			'cache_sample' => $result['cache_sample'], 'file_sources' => $result['file_sources'] ?? null ];
+		return $rows;
+	}
+
 	private static function changed( MediaWikiServices $services, array $names, string $mode, \Language $lang,
 		RecentDebateReadContext $context, int $limit ): array {
 		$parents = $context->parents( self::SAMPLE[$mode] );
@@ -325,6 +468,7 @@ final class RecentDebatePortal {
 			->select( [ 'page_id' => 'p.page_id', 'page_namespace' => 'p.page_namespace',
 				'page_title' => 'p.page_title', 'page_latest' => 'p.page_latest',
 				'page_touched' => 'p.page_touched', 'page_is_redirect' => 'p.page_is_redirect',
+				'first_revision' => 'first_rev.rev_id',
 				'created' => 'first_rev.rev_timestamp', 'creator_flags' => 'first_rev.rev_deleted',
 				'creator_name' => 'creator.actor_name' ] )
 			->from( 'categorylinks', 'cl' )
@@ -352,6 +496,10 @@ final class RecentDebatePortal {
 			$rows[] = [
 				'title' => $title, 'id' => (int)$row->page_id, 'created' => (string)$row->created,
 				'creator' => ( (int)$row->creator_flags & RevisionRecord::DELETED_USER ) ? '' : (string)$row->creator_name,
+				'file_sources' => array_map( static fn ( int $revision ): array => [
+					'pageid' => (int)$row->page_id, 'revision' => $revision,
+					'namespace' => NS_MAIN, 'title' => $title->getDBkey(),
+				], array_values( array_unique( [ (int)$row->page_latest, (int)$row->first_revision ] ) ) ),
 			];
 		}
 		return $rows;
@@ -361,7 +509,7 @@ final class RecentDebatePortal {
 		return wfMessage( $key )->inLanguage( $lang )->plain();
 	}
 
-	private static function renderItems( Parser $parser, array $rows, \Language $lang ): array {
+	private static function renderItems( ?Parser $parser, array $rows, \Language $lang ): array {
 		$items = [];
 		$attribution = $hidden = null;
 		$authors = [];
@@ -402,7 +550,7 @@ final class RecentDebatePortal {
 				Html::element( 'div', [ 'class' => 'more-content-drop hide' ] ) ) );
 	}
 
-	private static function footer( Parser $parser, string $mode, Title $portal, \Language $lang ): string {
+	private static function footer( ?Parser $parser, string $mode, Title $portal, \Language $lang ): string {
 		$link = $mode === 'modified' ?
 			PortalPages::link( $parser, SpecialPage::getTitleFor( 'Recentchanges' ), self::message( 'recentchanges', $lang ) ) :
 			PortalPages::link( $parser, $portal, $portal->getText() );

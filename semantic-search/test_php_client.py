@@ -17,7 +17,11 @@ SCRIPT = r'''
 require $argv[1];
 $c = new \MediaWiki\Extension\Wikidebates\SemanticSearchClient($argv[2], (int)$argv[3]);
 $t = hrtime(true);
-$result = $c->search($argv[4], $argv[5], (int)$argv[6]);
+$result = match ($argv[7]) {
+	'debate-search' => $c->searchDebates($argv[4], $argv[5], (int)$argv[6]),
+	'native-search' => $c->searchNative($argv[4], $argv[5], (int)$argv[6]),
+	default => $c->search($argv[4], $argv[5], (int)$argv[6]),
+};
 echo json_encode(['result' => $result, 'ms' => (hrtime(true)-$t)/1e6], JSON_THROW_ON_ERROR);
 '''
 
@@ -29,13 +33,13 @@ class PHPClientTest(unittest.TestCase):
 		self.addCleanup(self.temp.cleanup)
 		self.path = Path(self.temp.name) / 'fake.sock'
 
-	def call(self, timeout=150, wiki='fr', title='Exemple', limit=10):
-		proc = subprocess.run([PHP, '-r', SCRIPT, str(CLIENT), str(self.path), str(timeout), wiki, title, str(limit)],
+	def call(self, timeout=150, wiki='fr', title='Exemple', limit=10, action='search'):
+		proc = subprocess.run([PHP, '-r', SCRIPT, str(CLIENT), str(self.path), str(timeout), wiki, title, str(limit), action],
 			capture_output=True, text=True, timeout=5, check=True)
 		self.assertEqual(proc.stderr, '')
 		return json.loads(proc.stdout)
 
-	def with_server(self, action, **kwargs):
+	def with_server(self, respond, **kwargs):
 		received, errors = [], []
 		with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
 			listener.bind(str(self.path))
@@ -48,7 +52,7 @@ class PHPClientTest(unittest.TestCase):
 						conn.settimeout(1)
 						with conn.makefile('rb') as stream:
 							received.append(json.loads(stream.readline()))
-						action(conn)
+						respond(conn)
 				except Exception as exc:
 					errors.append(exc)
 			thread = threading.Thread(target=serve)
@@ -60,7 +64,7 @@ class PHPClientTest(unittest.TestCase):
 			self.assertFalse(thread.is_alive())
 			self.assertEqual(errors, [])
 		self.path.unlink()
-		self.assertEqual(received, [{'version': 1, 'action': 'search',
+		self.assertEqual(received, [{'version': 1, 'action': kwargs.get('action', 'search'),
 			'wiki': kwargs.get('wiki', 'fr'), 'title': kwargs.get('title', 'Exemple'), 'limit': kwargs.get('limit', 10)}])
 		return result
 
@@ -95,6 +99,50 @@ class PHPClientTest(unittest.TestCase):
 			time.sleep(0.01)
 			conn.sendall(b'"candidates":[]}\n')
 		self.assertEqual(self.with_server(send)['result']['status'], 'ok')
+
+	def test_debate_protocol(self):
+		item = {'page_id': 123, 'revision_id': 456, 'title': 'L’éducation', 'score': .92}
+		modes = ('query-title', 'passage-title', 'passage-metadata')
+		results = {mode: [item] for mode in modes}
+		self.assertEqual(self.reply({'ok': True, 'results': results}, action='debate-search')['result'],
+			{'status': 'ok', 'results': results})
+		self.assertEqual(self.reply({'ok': False, 'error': 'busy'}, action='debate-search')['result'],
+			{'status': 'busy', 'results': []})
+		self.assertEqual(self.call(action='debate-search', limit=11)['result'],
+			{'status': 'invalid', 'results': []})
+		for bad in [
+			{'query-title': [item]},
+			{**results, 'passage-title': [dict(item, revision_id=999)]},
+			{**results, 'passage-title': [dict(item, title='Different')]},
+			{**results, 'passage-title': [dict(item, revision_id=0)]},
+			{**results, 'passage-title': [item, item]},
+			{**results, 'passage-title': [dict(item, score=1.5)]},
+		]:
+			self.assertEqual(self.reply({'ok': True, 'results': bad}, action='debate-search')['result'],
+				{'status': 'invalid', 'results': []})
+		self.assertEqual(self.reply({'ok': True, 'candidates': [item]}, action='debate-search')['result'],
+			{'status': 'invalid', 'results': []})
+
+	def test_native_protocol(self):
+		arg = {'page_id': 1, 'title': 'Argument', 'score': .9}
+		debate = {'page_id': 2, 'revision_id': 3, 'title': 'Debate', 'score': .85}
+		results = {mode: [debate] for mode in ('query-title', 'passage-title', 'passage-metadata')}
+		options = {'action': 'native-search', 'limit': 20}
+		good = self.reply({'ok': True, 'candidates': [arg], 'results': results}, **options)['result']
+		self.assertEqual(good, {'status': 'ok', 'candidates': [arg], 'debate_status': 'ok', 'results': results})
+		partial = self.reply({'ok': True, 'candidates': [arg], 'results': None}, **options)['result']
+		self.assertEqual(partial, {'status': 'ok', 'candidates': [arg], 'debate_status': 'unavailable', 'results': []})
+		invalid = self.reply({'ok': True, 'candidates': [arg], 'results': {}}, **options)['result']
+		self.assertEqual(invalid['status'], 'ok')
+		self.assertEqual(invalid['debate_status'], 'invalid')
+		self.assertEqual(invalid['candidates'], [arg])
+		for response in [
+			{'ok': True, 'candidates': [arg]},
+			{'ok': True, 'candidates': [arg, arg], 'results': results}
+		]:
+			self.assertEqual(self.reply(response, **options)['result']['status'], 'invalid')
+		self.assertEqual(self.reply({'ok': False, 'error': 'busy'}, **options)['result'],
+			{'status': 'busy', 'candidates': [], 'debate_status': 'busy', 'results': []})
 
 	def test_absolute_deadline(self):
 		def drip(conn):

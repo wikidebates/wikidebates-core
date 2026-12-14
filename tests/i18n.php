@@ -14,6 +14,10 @@ foreach ([false, true] as $memoize) {
 	same('Modifier', $messages->message('Common.labels', 'fr-ca', 'edit_label'), 'French regional rendering language');
 	same('Pro argument', $messages->message('Argument.props', 'en', 'arg_pro'), 'Stable technical property name');
 	same('Modifier', $messages->message('Argument.text', 'fr', 'edit_label'), 'Common message alias');
+	$quotedValue = '[https://example.test/a?x=1&y=2 Title $1 100%]';
+	same('“' . $quotedValue . '”', $messages->message('Common.text', 'en', 'quoted_text', $quotedValue), 'English quotation wrapper preserves the entire parameter');
+	same('« ' . $quotedValue . ' »', $messages->message('Common.text', 'fr-ca', 'quoted_text', $quotedValue), 'French quotation wrapper preserves historical spacing');
+	same('“' . $quotedValue . '”', $messages->message('Common.text', 'de', 'quoted_text', $quotedValue), 'Unsupported renderer languages fall back to English');
 	same('missing', $messages->message('Missing', 'en', 'missing'), 'Unknown key fallback');
 }
 same('Title then $2', MessageCatalog::substitute('$2 then $1', ['$2', 'Title']), 'Substitution does not reinterpret parameter content');

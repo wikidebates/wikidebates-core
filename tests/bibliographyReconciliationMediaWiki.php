@@ -33,6 +33,8 @@ $db = ReferenceIndex::database();
 check( !ReferenceIndex::available( $db ), 'Export independent of autocomplete index' );
 $user = User::newSystemUser( 'WD reconciliation fixture', [ 'steal' => false ] );
 check( $user !== null, 'Test author exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'bot' );
+check( $services->getPermissionManager()->userHasRight( $user, 'bot' ), 'Fixture bot right granted' );
 $factory = $services->getWikiPageFactory();
 $lookup = $services->getRevisionLookup();
 $save = static function ( string $name, string $text ) use ( $user, $factory, $lookup, $services ): RevisionRecord {
@@ -184,6 +186,11 @@ try {
 	same( $user->getId(), $current->getUser()->getId(), 'Existing actor credited' );
 	same( $target, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact preview persisted, including quotation and page' );
 	same( $events[2]['new_revision'], $current->getId(), 'Journal contains saved revision' );
+	same( $language === 'fr' ? 'Correction des références bibliographiques' : 'Correction of bibliographic references',
+		$current->getComment()->text, 'Localized public edit summary without technical digest' );
+	same( 1, (int)$db->newSelectQueryBuilder()->select( 'rc_bot' )->from( 'recentchanges' )
+		->where( [ 'rc_this_oldid' => $current->getId() ] )->caller( __METHOD__ )->fetchField(),
+		'Native recentchanges bot flag follows the existing bot right' );
 	$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
 		->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $first->getPageId() ] )
 		->caller( __METHOD__ )->fetchRow();
@@ -251,6 +258,211 @@ try {
 			->where( [ 'wbr_page' => $keyboardId ] )->caller( __METHOD__ )->fetchField(),
 		'Normalized identity refreshed by ordinary save hook' );
 	echo "OK: $language ({$db->getType()}) fresh keyboard plan, exact preview, revision and refreshed index\n";
+
+	// Exercise the separate structure plan through the actual preview and
+	// writer in both languages and storage engines, not only the pure rules.
+	$workName = $language === 'fr' ? 'ouvrage' : 'work';
+	$publisherName = $language === 'fr' ? 'édition' : 'publisher';
+	$articleSource = str_replace( 'Le Suicide', 'Fixture Journal', $source );
+	$articleSource = str_replace( '}}}}', '|' . $linkName . '=https://example.test/news#section}}}}', $articleSource );
+	$bookSource = str_replace( $workName . '=Le Suicide', 'article=«Fixture book»|' . $workName . '=Fixture Press', $source );
+	$articleExpected = str_replace( '|' . $workName . '=', '|article=Fixture story|' . $workName . '=', $articleSource );
+	$bookExpected = str_replace( [
+		'|date=1960',
+		'article=«Fixture book»|' . $workName . '=Fixture Press',
+	], [
+		'|' . $publisherName . '=Fixture Press|date=1960',
+		$workName . '=«Fixture book»',
+	], $bookSource );
+	$structureArticle = $save( 'WD reconciliation structure article', $articleSource );
+	$structureBook = $save( 'WD reconciliation structure book', $bookSource );
+	$structureExport = new ExportBibliography();
+	$structureExport->setOption( 'output', $work . '/structure-export.json' );
+	$structureExport->execute();
+	$structureInput = Reconciliation::readJson( $work . '/structure-export.json' );
+	$evidence = [ 'reason' => 'Verified structure', 'evidence' => 'Original fixture publication',
+		'source_url' => 'https://example.test/source' ];
+	Reconciliation::writeJson( $work . '/structure-plan.json', [
+		'version' => 1, 'type' => Reconciliation::STRUCTURE_PLAN,
+		'wiki' => $structureInput['data']['wiki'], 'snapshot_sha256' => $structureInput['sha256'],
+		'corrections' => [
+			[ 'from' => ReferenceExtractor::extract( $articleSource, $language )[0]['hash'],
+				'operation' => 'complete_article', 'article' => 'Fixture story',
+				'pages' => [ (int)$structureArticle->getPageId() ] ] + $evidence,
+			[ 'from' => ReferenceExtractor::extract( $bookSource, $language )[0]['hash'],
+				'operation' => 'article_to_work_and_publisher',
+				'pages' => [ (int)$structureBook->getPageId() ] ] + $evidence,
+		],
+	] );
+	$structurePreview = new PreviewBibliographyCorrections();
+	$structurePreview->setOption( 'snapshot', $work . '/structure-export.json' );
+	$structurePreview->setOption( 'plan', $work . '/structure-plan.json' );
+	$structurePreview->setOption( 'output', $work . '/structure-preview.json' );
+	$structurePreview->execute();
+	$structureApproval = Reconciliation::readJson( $work . '/structure-preview.json' );
+	$structurePages = array_column( $structureApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $structureArticle, $articleExpected ], [ $structureBook, $bookExpected ] ] as [ $rev, $expected ] ) {
+		$row = $structurePages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Structural preview is ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact structural preview content' );
+	}
+	$writer = $apply( 'structure', true, $structureApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/structure-export.json' );
+	$writer->setOption( 'plan', $work . '/structure-plan.json' );
+	$writer->setOption( 'preview', $work . '/structure-preview.json' );
+	$writer->execute();
+	$structureEvents = $journal( 'structure' );
+	same( 2, $structureEvents[array_key_last( $structureEvents )]['saved'], 'Both structural edits saved' );
+	foreach ( [ [ $structureArticle, $articleExpected ], [ $structureBook, $bookExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact structure edit saved' );
+		same( ReferenceExtractor::extract( $expected, $language )[0]['hash'],
+			$db->newSelectQueryBuilder()->select( 'wbr_hash' )->from( ReferenceIndex::TABLE )
+				->where( [ 'wbr_page' => $rev->getPageId() ] )->caller( __METHOD__ )->fetchField(),
+			'Structural identity refreshed in autocomplete index' );
+	}
+	echo "OK: $language ({$db->getType()}) explicit structure plan, exact preview and native save with refreshed index\n";
+
+	// Cleanup-only rules keep the metadata hash but create a new revision.
+	// An author-only plan can also remove other empty bibliography fields.
+	$authorName = $language === 'fr' ? 'auteurs' : 'authors';
+	$authorSource = str_replace(
+		[ $authorName . '=E. Durkheim', $workName . '=Le Suicide', 'date=1960' ],
+		[ $authorName . '=', $workName . '=Fixture authorless book', 'date=1960|article=|volume=' ],
+		$source
+	);
+	$authorExpected = str_replace(
+		[ $authorName . '=|', '|article=|volume=' ],
+		[ $authorName . '=Ada Test|', '' ],
+		$authorSource
+	);
+	$cleanupSource = str_replace( $workName . '=Le Suicide', $workName . '=Fixture empty book|article= |volume=', $source );
+	$cleanupExpected = str_replace( '|article= |volume=', '', $cleanupSource );
+	$authorRevision = $save( 'WD reconciliation missing authors', $authorSource );
+	$cleanupRevision = $save( 'WD reconciliation empty metadata', $cleanupSource );
+	$enrichExport = new ExportBibliography();
+	$enrichExport->setOption( 'output', $work . '/enrich-export.json' );
+	$enrichExport->execute();
+	$enrichInput = Reconciliation::readJson( $work . '/enrich-export.json' );
+	$authorHash = ReferenceExtractor::extract( $authorSource, $language )[0]['hash'];
+	$cleanupHash = ReferenceExtractor::extract( $cleanupSource, $language )[0]['hash'];
+	Reconciliation::writeJson( $work . '/enrich-plan.json', [
+		'version' => 1, 'type' => Reconciliation::ENRICHMENT_PLAN,
+		'wiki' => $enrichInput['data']['wiki'], 'snapshot_sha256' => $enrichInput['sha256'],
+		'remove_empty_metadata' => true,
+		'corrections' => [ [
+			'from' => $authorHash, 'authors' => 'Ada Test', 'reason' => 'Reviewed original byline',
+			'evidence' => [ 'kind' => 'external', 'url' => 'https://example.test/book', 'note' => 'Fixture byline' ],
+			'pages' => [ (int)$authorRevision->getPageId() ],
+		] ],
+	] );
+	$enrichPreview = new PreviewBibliographyCorrections();
+	$enrichPreview->setOption( 'snapshot', $work . '/enrich-export.json' );
+	$enrichPreview->setOption( 'plan', $work . '/enrich-plan.json' );
+	$enrichPreview->setOption( 'output', $work . '/enrich-preview.json' );
+	$enrichPreview->execute();
+	$enrichApproval = Reconciliation::readJson( $work . '/enrich-preview.json' );
+	$enrichPages = array_column( $enrichApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $authorRevision, $authorExpected ], [ $cleanupRevision, $cleanupExpected ] ] as [ $rev, $expected ] ) {
+		$row = $enrichPages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Enrichment and cleanup preview ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact author and empty metadata preview' );
+	}
+	$writer = $apply( 'enrich', true, $enrichApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/enrich-export.json' );
+	$writer->setOption( 'plan', $work . '/enrich-plan.json' );
+	$writer->setOption( 'preview', $work . '/enrich-preview.json' );
+	$writer->execute();
+	$enrichEvents = $journal( 'enrich' );
+	check( $enrichEvents[array_key_last( $enrichEvents )]['saved'] >= 2, 'Both bulk enrichment fixtures saved' );
+	foreach ( [ [ $authorRevision, $authorExpected ], [ $cleanupRevision, $cleanupExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact author/cleanup bytes persisted' );
+		$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
+			->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $rev->getPageId() ] )
+			->caller( __METHOD__ )->fetchRow();
+		same( ReferenceExtractor::extract( $expected, $language )[0]['hash'], $indexed->wbr_hash,
+			'Enrichment index hash matches the saved metadata' );
+		same( (int)$current->getId(), (int)$indexed->wbr_revision, 'Cleanup-only revision refreshes index provenance' );
+	}
+	same( $cleanupHash, ReferenceExtractor::extract( $cleanupExpected, $language )[0]['hash'],
+		'Deleting empty metadata does not change exact bibliographic identity' );
+	echo "OK: $language ({$db->getType()}) bulk author enrichment and empty parameter cleanup through native preview and save\n";
+
+
+	// Two incomplete references converge on an identity absent from the
+	// export. Exercise the real preview, writer and index hooks in FR/EN.
+	$metadataBase = str_replace( $workName . '=Le Suicide', 'article=Fixture metadata article', $source );
+	$metadataBase = str_replace( '}}}}', '|' . $linkName . '=https://example.test/metadata}}}}', $metadataBase );
+	$metadataA = str_replace( 'date=1960', 'date=1960|' . $publisherName . '=', $metadataBase );
+	$metadataB = str_replace( $authorName . '=E. Durkheim|', $workName . '=Fixture Journal|', $metadataBase );
+	$metadataAExpected = str_replace(
+		[ '|date=1960', '|' . $publisherName . '=' ],
+		[ '|' . $workName . '=Fixture Journal|date=1960', '' ], $metadataA
+	);
+	$metadataBExpected = str_replace( '|' . $workName . '=', '|' . $authorName . '=E. Durkheim|' . $workName . '=', $metadataB );
+	$metadataRevisionA = $save( 'WD reconciliation metadata A', $metadataA );
+	$metadataRevisionB = $save( 'WD reconciliation metadata B', $metadataB );
+	$metadataExport = new ExportBibliography();
+	$metadataExport->setOption( 'output', $work . '/metadata-export.json' );
+	$metadataExport->execute();
+	$metadataInput = Reconciliation::readJson( $work . '/metadata-export.json' );
+	$hashA = ReferenceExtractor::extract( $metadataA, $language )[0]['hash'];
+	$hashB = ReferenceExtractor::extract( $metadataB, $language )[0]['hash'];
+	$mergedHash = ReferenceExtractor::extract( $metadataAExpected, $language )[0]['hash'];
+	same( $mergedHash, ReferenceExtractor::extract( $metadataBExpected, $language )[0]['hash'],
+		'Complementary fixtures share one new identity' );
+	check( !isset( Reconciliation::snapshot( $metadataInput['data'] )[$mergedHash] ),
+		'New identity absent from original export' );
+	Reconciliation::writeJson( $work . '/metadata-plan.json', [
+		'version' => 1, 'type' => Reconciliation::METADATA_PLAN,
+		'wiki' => $metadataInput['data']['wiki'], 'snapshot_sha256' => $metadataInput['sha256'],
+		'corrections' => [
+			[ 'from' => $hashA, 'changes' => [ 'work' => 'Fixture Journal' ],
+				'reason' => 'Reviewed publication', 'evidence' => [
+					'work' => [ 'kind' => 'corpus', 'hash' => $hashB, 'note' => 'Same document' ],
+				] ],
+			[ 'from' => $hashB, 'changes' => [ 'authors' => 'E. Durkheim' ],
+				'reason' => 'Reviewed author', 'evidence' => [
+					'authors' => [ 'kind' => 'corpus', 'hash' => $hashA, 'note' => 'Same document' ],
+				] ],
+		],
+	] );
+	$metadataPreview = new PreviewBibliographyCorrections();
+	$metadataPreview->setOption( 'snapshot', $work . '/metadata-export.json' );
+	$metadataPreview->setOption( 'plan', $work . '/metadata-plan.json' );
+	$metadataPreview->setOption( 'output', $work . '/metadata-preview.json' );
+	$metadataPreview->execute();
+	$metadataApproval = Reconciliation::readJson( $work . '/metadata-preview.json' );
+	$metadataPages = array_column( $metadataApproval['data']['pages'], null, 'id' );
+	foreach ( [ [ $metadataRevisionA, $metadataAExpected ], [ $metadataRevisionB, $metadataBExpected ] ] as [ $rev, $expected ] ) {
+		$row = $metadataPages[$rev->getPageId()];
+		same( 'ready', $row['status'], 'Reviewed metadata preview ready' );
+		same( hash( 'sha256', $expected ), $row['new_sha256'], 'Exact complementary metadata preview' );
+	}
+	$writer = $apply( 'metadata', true, $metadataApproval['sha256'] );
+	$writer->setOption( 'snapshot', $work . '/metadata-export.json' );
+	$writer->setOption( 'plan', $work . '/metadata-plan.json' );
+	$writer->setOption( 'preview', $work . '/metadata-preview.json' );
+	$writer->execute();
+	$metadataEvents = $journal( 'metadata' );
+	same( 2, $metadataEvents[array_key_last( $metadataEvents )]['saved'], 'Both complementary edits saved' );
+	foreach ( [ [ $metadataRevisionA, $metadataAExpected ], [ $metadataRevisionB, $metadataBExpected ] ] as [ $rev, $expected ] ) {
+		$current = $lookup->getRevisionByTitle(
+			$factory->newFromID( $rev->getPageId() )->getTitle(), 0, IDBAccessObject::READ_LATEST
+		);
+		same( $expected, $current->getContent( SlotRecord::MAIN )->getText(), 'Exact metadata bytes persisted' );
+		$indexed = $db->newSelectQueryBuilder()->select( [ 'wbr_hash', 'wbr_revision' ] )
+			->from( ReferenceIndex::TABLE )->where( [ 'wbr_page' => $rev->getPageId() ] )
+			->caller( __METHOD__ )->fetchRow();
+		same( $mergedHash, $indexed->wbr_hash, 'Both pages indexed under the same new identity' );
+		same( (int)$current->getId(), (int)$indexed->wbr_revision, 'Index bound to saved revision' );
+	}
+	echo "OK: $language ({$db->getType()}) reviewed complementary metadata, exact preview and native save with shared index identity\n";
 
 } finally {
 	foreach ( glob( $work . '/*' ) as $file ) {

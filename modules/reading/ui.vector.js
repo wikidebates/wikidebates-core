@@ -6,6 +6,8 @@
 	var W = window;
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
+	var stopActivityViewport = null;
+	var stopPinnedViewport = null;
 
 	var UI_IDS = {
 		rootId: 'wk-reading-mode',
@@ -44,7 +46,82 @@
 		return D.querySelector( '.mw-page-container' ) || D.body;
 	}
 
-	function ensureUi() {
+	// Keep the activity visible vertically without changing the native reader's
+	// containing block. A fixed-position root would escape Vector's article column.
+	function wkReadingBindActivityViewport( root ) {
+		function sync( event ) {
+			if ( !root.isConnected ) return;
+			// Element scroll events do not bubble. Capture ancestor scrolling,
+			// including programmatic scrollIntoView on the locked page. Internal
+			// reader scrolling does not move its containing block.
+			if ( event && event.type === 'scroll' &&
+				event.target instanceof W.Node && root.contains( event.target ) ) return;
+			var top = parseFloat( W.getComputedStyle( root ).top );
+			var offset = root.getBoundingClientRect().top;
+			if ( Number.isFinite( top ) && Math.abs( offset ) > 0.5 ) {
+				root.style.top = ( top - offset ) + 'px';
+			}
+		}
+
+		// The active class is set by Core synchronously after ensureUi().
+		var frame = W.requestAnimationFrame( sync );
+		W.addEventListener( 'scroll', sync, true );
+		W.addEventListener( 'resize', sync );
+		return function () {
+			W.cancelAnimationFrame( frame );
+			W.removeEventListener( 'scroll', sync, true );
+			W.removeEventListener( 'resize', sync );
+		};
+	}
+
+	// Vector's sticky TOC wrapper normally owns its own viewport and fade.
+	// Reading uses a single inner scroller, sized from its actual position:
+	// the column can start below a site notice or a pinned main menu.
+	function wkReadingBindPinnedViewport( pinned, left ) {
+		var frame = null;
+		var observer = null;
+
+		function sync() {
+			frame = null;
+			if ( !left.isConnected || left.parentNode !== pinned || left.hidden ) return;
+			var top = left.getBoundingClientRect().top;
+			var gutter = Math.max( 0, parseFloat( W.getComputedStyle( pinned ).top ) || 0 );
+			var height = Math.max( 0, Math.floor( W.innerHeight - Math.max( 0, top ) - gutter ) ) + 'px';
+			if ( left.style.getPropertyValue( '--wk-reading-left-available-height' ) !== height ) {
+				left.style.setProperty( '--wk-reading-left-available-height', height );
+			}
+		}
+
+		function schedule( event ) {
+			// Scrolling the list itself does not move its viewport.
+			if ( event && event.type === 'scroll' &&
+				event.target instanceof W.Node && pinned.contains( event.target ) ) return;
+			if ( frame === null ) frame = W.requestAnimationFrame( sync );
+		}
+
+		W.addEventListener( 'resize', schedule );
+		W.addEventListener( 'scroll', schedule, true );
+		if ( typeof W.ResizeObserver === 'function' ) {
+			observer = new W.ResizeObserver( schedule );
+			observer.observe( left );
+			observer.observe( pinned );
+			if ( pinned.parentElement ) observer.observe( pinned.parentElement );
+			// Changes above the sticky element can move it without resizing it.
+			if ( pinned.previousElementSibling ) observer.observe( pinned.previousElementSibling );
+			var siteNotice = D.querySelector( '.vector-sitenotice-container' );
+			if ( siteNotice ) observer.observe( siteNotice );
+		}
+		schedule();
+
+		return function () {
+			if ( frame !== null ) W.cancelAnimationFrame( frame );
+			if ( observer ) observer.disconnect();
+			W.removeEventListener( 'resize', schedule );
+			W.removeEventListener( 'scroll', schedule, true );
+		};
+	}
+
+	function ensureUi( options ) {
 		var body = D.querySelector( '#bodyContent' );
 		if ( !body ) return null;
 
@@ -62,6 +139,8 @@
 
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
+		var activity = !!( options && options.activity );
+		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
 		panel.className = 'wk-reading-panel';
@@ -97,11 +176,18 @@
 		left.appendChild( stack );
 		left.appendChild( siblings );
 
-		var pinned = wkReadingGetVectorPinnedContainer();
+		var showLeft = !activity || options.siblings === true;
+		if ( activity ) {
+			stack.hidden = true;
+			left.hidden = true;
+			siblings.setAttribute( 'role', 'navigation' );
+		}
+		var pinned = showLeft ? wkReadingGetVectorPinnedContainer() : null;
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
-		} else {
+			stopPinnedViewport = wkReadingBindPinnedViewport( pinned, left );
+		} else if ( showLeft ) {
 			panel.appendChild( left );
 		}
 
@@ -110,6 +196,7 @@
 		root.appendChild( panel );
 
 		body.insertBefore( root, body.firstChild );
+		if ( activity ) stopActivityViewport = wkReadingBindActivityViewport( root );
 
 		close.addEventListener( 'click', function ( e ) {
 			e.preventDefault();
@@ -268,39 +355,10 @@
 		var existing = ui.panel.querySelector( '.wk-reading-h1' );
 		if ( existing && existing.parentNode ) existing.parentNode.removeChild( existing );
 
-		var wrap = D.createElement( 'div' );
-		wrap.className = 'wk-reading-h1';
-
-		var title = D.createElement( 'div' );
-		title.className = 'wk-reading-h1__title wk-icon-before wk-icon-argument';
-		title.textContent = last.title;
-
-		wrap.appendChild( title );
-
-		ui.panel.insertBefore( wrap, ui.content );
+		WK.readingActions.setTitle( WK.readingActions.ensurePanelHeading( ui ),
+			last.title, true, WK.readingActions.sideOf( last ) );
 
 		updateH1Actions( ui );
-	}
-
-	function applyContentTypeClass( ui, chain ) {
-		if ( !ui ) return;
-
-		var panel = D.getElementById( UI_IDS.panelId );
-		if ( !panel ) return;
-
-		panel.classList.remove( 'is-pro', 'is-con' );
-
-		if ( !chain || !chain.length ) return;
-
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			var it = chain[ i ];
-			if ( !it || !it.page ) continue;
-
-			if ( it.type === 'contre' ) panel.classList.add( 'is-con' );
-			else if ( it.type === 'pour' ) panel.classList.add( 'is-pro' );
-
-			break;
-		}
 	}
 
 	function getParseParams() {
@@ -308,6 +366,14 @@
 	}
 
 	function closeUi() {
+		if ( stopPinnedViewport ) {
+			stopPinnedViewport();
+			stopPinnedViewport = null;
+		}
+		if ( stopActivityViewport ) {
+			stopActivityViewport();
+			stopActivityViewport = null;
+		}
 		var root = D.getElementById( UI_IDS.rootId );
 
 		var close = D.getElementById( UI_IDS.closeId );
@@ -326,7 +392,7 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
-		applyContentTypeClass: applyContentTypeClass,
+		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		getParseParams: getParseParams,
 		closeUi: closeUi
 	};

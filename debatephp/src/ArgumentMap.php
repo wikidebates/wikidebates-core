@@ -35,7 +35,8 @@ final class ArgumentMap {
 		$data = $result['data'];
 		if ($source === '') {
 			// Preserve the requested vocabulary, as the former property did.
-			return self::output($data['language'] === $lang ? ArgumentMapMarkup::full($data) : '');
+			return self::output($data['language'] === $lang
+				? ArgumentMapMarkup::full( MediaWikiDisplayedTitles::resolve( $parser, $data ) ) : '');
 		}
 		$sourceTitle = self::localTitle($source);
 		if ($sourceTitle) {
@@ -45,6 +46,7 @@ final class ArgumentMap {
 			// The former fields belonged to a particular vocabulary and role.
 			return self::output(self::contextual([], [], $sourceTitle, $debate, $lang));
 		}
+		$data = MediaWikiDisplayedTitles::resolve( $parser, $data );
 		return self::output(self::contextual($data['left'], $data['right'], $sourceTitle, $debate, $lang, $parser));
 	}
 
@@ -148,11 +150,8 @@ final class ArgumentMap {
 			}
 			$display = $item['title'];
 			if (self::matchesSource($title, $source, $sourceExists, $aliases, $parser)) {
-				// A redirect identifies the current page, not its former name.
-				// Preserve an explicit display label for an exact title match.
-				if (!$title->equals($source)) {
-					$display = wfEscapeWikiText($source->getPrefixedText());
-				}
+				// Automatic labels are resolved before contextualization.
+				// Keep explicit labels, even on a highlighted redirect.
 				$link = "'''" . $display . "'''";
 			} else {
 				$target = $title->getFullText();

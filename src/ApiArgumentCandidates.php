@@ -17,8 +17,12 @@ final class ApiArgumentCandidates extends ApiBase {
 		if ( $result['exact'] === null ) {
 			unset( $result['exact'] );
 		}
-		\MediaWiki\Api\ApiResult::setArrayType( $result['similar'], 'array' );
-		\MediaWiki\Api\ApiResult::setIndexedTagName( $result['similar'], 'argument' );
+		foreach ( [ 'similar', 'additionalSimilar' ] as $key ) {
+			if ( isset( $result[$key] ) ) {
+				\MediaWiki\Api\ApiResult::setArrayType( $result[$key], 'array' );
+				\MediaWiki\Api\ApiResult::setIndexedTagName( $result[$key], 'argument' );
+			}
+		}
 		$this->getResult()->addValue( null, $this->getModuleName(), $result );
 	}
 

@@ -14,6 +14,7 @@ foreach ( [
 	\MediaWiki\Extension\Wikidebates\TemplateSyntax::class => '/src/TemplateSyntax.php',
 	\MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor::class => '/src/Bibliography/ReferenceExtractor.php',
 	Reconciliation::class => '/src/Bibliography/Reconciliation.php',
+	\MediaWiki\Extension\Wikidebates\Bibliography\ReferenceAuthorAudit::class => '/src/Bibliography/ReferenceAuthorAudit.php',
 ] as $class => $file ) {
 	if ( !class_exists( $class, false ) ) {
 		require_once dirname( __DIR__ ) . $file;

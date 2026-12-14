@@ -1,0 +1,56 @@
+{
+	"name": "Semantic search Python unit tests",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"semantic-search/**",
+				".github/workflows/semantic-search-python.yml"
+			]
+		},
+		"push": {
+			"branches": [
+				"main"
+			],
+			"paths": [
+				"semantic-search/**",
+				".github/workflows/semantic-search-python.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"python": {
+			"runs-on": "ubuntu-24.04",
+			"steps": [
+				{
+					"uses": "actions/checkout@v4"
+				},
+				{
+					"uses": "actions/setup-python@v5",
+					"with": {
+						"python-version": "3.13"
+					}
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"run": "python -m pip install numpy==2.3.5"
+				},
+				{
+					"run": "python -m unittest discover -v",
+					"working-directory": "semantic-search"
+				},
+				{
+					"run": "sh -n semantic-search/start.sh"
+				}
+			]
+		}
+	}
+}
