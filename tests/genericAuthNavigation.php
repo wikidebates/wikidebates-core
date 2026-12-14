@@ -67,5 +67,43 @@ use MediaWiki\Extension\Wikidebates\GenericAuthNavigation as Nav;
 	same( $menu['groups'][2], $m['groups'][2], 'Unrelated menu group unchanged' );
 	same( $m, Nav::rewriteMinervaMenu( $m, $targets ), 'Minerva idempotence' );
 	same( $menu, Nav::rewriteMinervaMenu( $menu, [] ), 'Disabled Minerva unchanged' );
+	// Exact independent Minerva toolbar URL observed on FR.
+	$watchOriginal = '/w/index.php?title=Sp%C3%A9cial:Connexion&returnto=Portail%3AD%C3%A9bats';
+	$watchTargets = [ 'watch' => Nav::target( $login, $watchOriginal ) ];
+	$watch = [
+		'tag-name' => 'a', 'label' => 'Watch', 'classes' => 'menu__item--page-actions-watch',
+		'data-icon' => [ 'icon' => 'star' ],
+		'array-attributes' => [
+			[ 'key' => 'id', 'value' => 'ca-watch' ],
+			[ 'key' => 'href', 'value' => $watchOriginal ],
+			[ 'key' => 'data-event-name', 'value' => 'menu.watch' ],
+		],
+	];
+	$toolbar = [ 'toolbar' => [
+		[ 'name' => 'page-actions-watch', 'components' => [ $watch ] ],
+		[ 'name' => 'page-actions-edit', 'components' => [ $watch ] ],
+	], 'overflowMenu' => [ 'items' => [ $watch ] ] ];
+	$updated = Nav::rewriteMinervaPageActions( $toolbar, $watchTargets );
+	$expected = $toolbar;
+	$expected['toolbar'][0]['components'][0]['array-attributes'][1]['value'] = $login;
+	$expected['toolbar'][0]['components'][0]['classes'] .= ' wd-auth-return-watch';
+	same( $expected, $updated, 'Only the native anonymous watch fallback changes' );
+	same( $updated, Nav::rewriteMinervaPageActions( $updated, $watchTargets ), 'Watch idempotence' );
+	same( $toolbar, Nav::rewriteMinervaPageActions( $toolbar, [] ), 'Disabled watch fallback unchanged' );
+	foreach ( [ '/w/index.php?title=Topic&action=watch', '/w/index.php?title=Topic&action=unwatch',
+		$watchOriginal . '&returntoquery=other', 'https://other.invalid/?returnto=Topic' ] as $href ) {
+		$custom = $toolbar;
+		$custom['toolbar'][0]['components'][0]['array-attributes'][1]['value'] = $href;
+		same( $custom, Nav::rewriteMinervaPageActions( $custom, $watchTargets ), 'Nonfallback URL unchanged' );
+	}
+	foreach ( [ [ 'key' => 'data-mw', 'value' => 'interface' ], [ 'key' => 'href', 'value' => $watchOriginal ],
+		[ 'key' => 'id', 'value' => 'other' ] ] as $attribute ) {
+		$custom = $toolbar;
+		$custom['toolbar'][0]['components'][0]['array-attributes'][] = $attribute;
+		same( $custom, Nav::rewriteMinervaPageActions( $custom, $watchTargets ), 'Unknown interface or ambiguous attribute unchanged' );
+	}
+	$custom = $toolbar;
+	$custom['toolbar'][0]['components'][0]['array-attributes'][2]['value'] = 'menu.unwatch';
+	same( $custom, Nav::rewriteMinervaPageActions( $custom, $watchTargets ), 'Unwatch tracking unchanged' );
 	echo "Generic auth navigation: OK\n";
 } )();

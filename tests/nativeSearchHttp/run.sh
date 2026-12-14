@@ -47,6 +47,11 @@ $wgUseFileCache = false;
 $wgInterwikiMagic = true;
 $wgDefaultSkin = getenv( 'WD_NATIVE_SEARCH_SKIN' );
 if ( $wgDefaultSkin === 'minerva' ) {
+	// Disposable reproduction of the portal namespace where the anonymous
+	// toolbar is visible in the Wikidebates Minerva fork. Its stylesheet
+	// deliberately hides this toolbar in the main namespace.
+	$wgExtraNamespaces[3000] = $wgLanguageCode === 'fr' ? 'Portail' : 'Portal';
+	$wgExtraNamespaces[3001] = $wgLanguageCode === 'fr' ? 'Discussion_portail' : 'Portal_talk';
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadSkin( 'MinervaNeue' );
 	if ( getenv( 'WD_NATIVE_MINERVA_MENU_TEST' ) === '1' ) {
@@ -119,6 +124,10 @@ save 'Zebralab topic ordinary' 'An ordinary page, not an argument or debate.'
 save 'Zebralab alias' '#REDIRECT [[Zebralab topic debate]]'
 save 'Zebralab fallback page' 'Native search fallback fixture.'
 save 'Zebralab home' 'Disposable browser fixture.'
+if [[ "$skin" == minerva ]]; then
+	if [[ "$lang" == fr ]]; then portal=Portail; else portal=Portal; fi
+	save "$portal:Zebralab watch" 'Disposable portal watchstar fixture.'
+fi
 if [[ "$lang" == fr ]]; then
 	keyword=$(printf '%b' 'mots-cl\303\251s')
 else

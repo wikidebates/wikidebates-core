@@ -77,11 +77,19 @@ test( 'A later link change is not overwritten by reset', () => {
 	assert.equal( f.current(), '/wiki/Other' );
 } );
 test( 'Each marked target can restore its own return path', () => {
-	for ( const id of [ 'signup', 'minerva-login', 'mobile' ] ) {
+	for ( const id of [ 'signup', 'minerva-login', 'mobile', 'watch' ] ) {
 		const f = fixture( { [ id ]: target }, id );
 		f.event();
 		assert.equal( f.current(), expanded );
 		f.reset();
 		assert.equal( f.current(), href );
 	}
+} );
+test( 'Watch fallback does not intercept the native CTA and resets after a cancelled navigation', () => {
+	const watch = { ...target, query: 'title=Sp%C3%A9cial:Connexion&returnto=Portail%3AD%C3%A9bats' };
+	const f = fixture( { login: target, watch }, 'watch' );
+	f.event( 'click', 0, { preventDefault: () => assert.fail( 'Must not intercept Minerva CTA' ) } );
+	assert.equal( f.current(), watch.path + '?' + watch.query );
+	f.reset();
+	assert.equal( f.current(), href );
 } );
