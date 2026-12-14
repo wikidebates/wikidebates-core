@@ -11,6 +11,7 @@ final class ParallelBackfillRegimePolicy {
 	private const WIKIS = ['frwikidebates', 'enwikidebates'];
 	private const MAX_POPULATION = 100000;
 	private const SAMPLE_SIZE = 200;
+	private const MIN_DURABILITY_ADMISSIONS = 10;
 
 	/**
 	 * Context must come from the current reviewed runtime. Observations must
@@ -61,9 +62,15 @@ final class ParallelBackfillRegimePolicy {
 		if (!self::healthy($health)) {
 			return $fallback('resource-pressure-or-unavailable', $details);
 		}
-		// Two high-coverage observations are needed to leave massive mode
-		// for coverage alone. Unsafe observations always fall back immediately.
-		if ($a['admitted_fraction'] >= 0.90 && $b['admitted_fraction'] >= 0.90) {
+		// A cold or strict-only installation must keep ordinary maintenance
+		// until two reviewed samples demonstrate source-independent replay.
+		if (!$a['durability_ready'] || !$b['durability_ready']) {
+			return $fallback('durability-not-proven', $details);
+		}
+		// A completed reconstruction is not evidence that its files last.
+		// Do not rearm on ordinary admission coverage alone.
+		if ($a['durable_fraction'] >= 0.90 && $b['durable_fraction'] >= 0.90 &&
+			$a['argument_durable_fraction'] >= 0.90 && $b['argument_durable_fraction'] >= 0.90) {
 			return $fallback('coverage-restored', $details);
 		}
 		$enter = $a['candidate_gap_fraction_lower'] >= 0.60 && $b['candidate_gap_fraction_lower'] >= 0.60 &&
@@ -124,6 +131,10 @@ final class ParallelBackfillRegimePolicy {
 		$admitted = 0.0;
 		$gaps = 0.0;
 		$uncertain = 0.0;
+		$durable = 0.0;
+		$argumentDurable = null;
+		$ready = false;
+		$durabilityComplete = true;
 		foreach (['arguments', 'other'] as $group) {
 			$variants = $mobileProfile === 'standard' ? ['vector', 'minerva'] :
 				['vector', 'minerva_android', 'minerva_iphone'];
@@ -135,15 +146,83 @@ final class ParallelBackfillRegimePolicy {
 			$admitted += $sample['admitted'];
 			$gaps += $sample['gaps'];
 			$uncertain += $sample['uncertain'];
+			$proof = self::durabilityStratum($data, $variants);
+			if ($proof === null) {
+				$durabilityComplete = false;
+			} else {
+				$selected = $data['selected'];
+				$fraction = $selected > 0 ? $proof['joint'] / $selected : 0.0;
+				$durable += $sample['population'] * $fraction;
+				if ($group === 'arguments') {
+					$argumentDurable = $fraction;
+					$ready = $proof['ready'];
+				}
+			}
 		}
 		if ($population < 1 || $population > self::MAX_POPULATION) { return null; }
 		return [
 			'population' => $population,
 			'admitted_fraction' => $admitted / $population,
+			'durable_fraction' => $durabilityComplete ? $durable / $population : null,
+			'argument_durable_fraction' => $durabilityComplete ? $argumentDurable : null,
+			'durability_ready' => $durabilityComplete && $ready,
 			'candidate_gap_fraction_lower' => $gaps / $population,
 			'uncertain_fraction_upper' => $uncertain / $population,
 			'estimated_candidate_gaps_lower' => (int)floor($gaps)
 		];
+	}
+
+	/**
+	 * Reconcile the new aggregate schema with actual admitted snapshots.
+	 * Old or malformed evidence never permits an automatic full sweep.
+	 * For each argument variant, require at least ten admitted snapshots,
+	 * at least 90% durable among those admissions, and an original file
+	 * that actually crossed its source deadline. A newly derived fragment
+	 * created after the source expired does not meet the last condition.
+	 * This is a conservative scheduling gate, not a population guarantee.
+	 */
+	private static function durabilityStratum(array $data, array $variants): ?array {
+		$proofs = $data['admitted_durability'] ?? null;
+		$joint = $data['durable_joint'] ?? null;
+		$all = $data['joint']['all-admitted'];
+		if (!is_array($proofs) || array_diff(array_keys($proofs), $variants) ||
+			!is_array($joint) || count($joint) !== 2 ||
+			!self::countValue($joint['all-durable'] ?? null, $all) ||
+			!self::countValue($joint['all-durable-source-elapsed'] ?? null, $joint['all-durable'])) {
+			return null;
+		}
+		$states = ['strict-only', 'legacy-seal', 'v3-no-separation', 'unclassified',
+			'independent-pending', 'independent-elapsed', 'derived-pending', 'derived-elapsed', 'derived-after-source'];
+		$ready = true;
+		$durableSum = $elapsedSum = 0;
+		foreach ($variants as $variant) {
+			$admitted = $data['variants'][$variant]['admitted'] ?? 0;
+			$counts = $proofs[$variant] ?? [];
+			if (!is_array($counts) || array_diff(array_keys($counts), $states)) { return null; }
+			foreach ($counts as $value) {
+				if (!self::countValue($value, $admitted)) { return null; }
+			}
+			if (array_sum($counts) !== $admitted) { return null; }
+			$derived = ($counts['derived-pending'] ?? 0) + ($counts['derived-elapsed'] ?? 0) +
+				($counts['derived-after-source'] ?? 0);
+			if ($variant !== 'reading' && $derived !== 0) { return null; }
+			$crossed = ($counts['independent-elapsed'] ?? 0) + ($counts['derived-elapsed'] ?? 0);
+			$elapsed = $crossed + ($counts['derived-after-source'] ?? 0);
+			$durable = $elapsed + ($counts['independent-pending'] ?? 0) + ($counts['derived-pending'] ?? 0);
+			if ($joint['all-durable'] > $durable || $joint['all-durable-source-elapsed'] > $elapsed) {
+				return null;
+			}
+			$durableSum += $durable;
+			$elapsedSum += $elapsed;
+			$ready = $ready && $admitted >= self::MIN_DURABILITY_ADMISSIONS &&
+				10 * $durable >= 9 * $admitted && $crossed > 0;
+		}
+		$maximumOutsideIntersection = (count($variants) - 1) * $data['checked'];
+		if ($joint['all-durable'] < $durableSum - $maximumOutsideIntersection ||
+			$joint['all-durable-source-elapsed'] < $elapsedSum - $maximumOutsideIntersection) {
+			return null;
+		}
+		return ['joint' => $joint['all-durable'], 'ready' => $ready];
 	}
 
 	private static function countValue(mixed $value, int $maximum): bool {
