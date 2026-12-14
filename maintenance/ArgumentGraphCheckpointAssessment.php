@@ -83,7 +83,9 @@ final class ArgumentGraphCheckpointAssessment {
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
+			$phase = hrtime( true );
 			$expiry = self::expiry( $db, $started );
+			$phases = [ 'expiry' => round( ( hrtime( true ) - $phase ) / 1e6, 3 ) ];
 			$report = [
 				'epoch' => $epoch, 'observed_at' => $started, 'expiry' => $expiry,
 				'pending_count' => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
@@ -91,6 +93,7 @@ final class ArgumentGraphCheckpointAssessment {
 					->caller( __METHOD__ )->fetchField(),
 				'potential_valid_until' => null, 'coverage_certified' => false,
 				'full_validation_performed' => false, 'checkpoint_written' => false,
+				'assessment_phases_ms' => $phases,
 			];
 			if ( $expectedEpoch !== null && $epoch !== $expectedEpoch ) {
 				return [ 'status' => 'blocked', 'reason' => 'superseded-epoch' ] + $report;
@@ -102,11 +105,17 @@ final class ArgumentGraphCheckpointAssessment {
 			if ( !$expiry['sources'] || $expiry['min_valid_until'] === null ) {
 				return [ 'status' => 'blocked', 'reason' => 'empty-inventory' ] + $report;
 			}
+			$phase = hrtime( true );
 			$report['structural_gaps'] = GraphCoverage::inspect( $db, $language, $started );
+			$report['assessment_phases_ms']['structural'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
+			$phase = hrtime( true );
 			$unresolved = GraphCoverage::unresolvedEdges( $db );
 			$report['unresolved_sample_count'] = count( $unresolved['unresolved_sample'] );
 			$report['unresolved_sample_truncated'] = $unresolved['unresolved_sample_truncated'];
-			$report['terminal_coverage'] = GraphStoredAudit::terminalCoverage( $db, $language, $started );
+			$report['assessment_phases_ms']['unresolved'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
+			$phase = hrtime( true );
+			$report['terminal_coverage'] = GraphStoredAudit::terminalCoverageCompact( $db, $language, $started );
+			$report['assessment_phases_ms']['terminal'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
 			if ( $expiry['expired'] || $report['structural_gaps']['source_gap'] !== null ||
 				$report['structural_gaps']['obsolete_state'] !== null ||
 				$report['structural_gaps']['orphan_edge'] !== null ||

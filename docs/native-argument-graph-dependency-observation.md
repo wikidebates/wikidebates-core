@@ -340,3 +340,23 @@ checkpoint is explicitly published by the fixture. The remaining
 production acceptance must measure save-to-first-view including the
 real wakeup and actual checkpoint, with deployed privileges and cache
 configuration.
+
+## Compact terminal assessment before global checkpoint publication
+
+The existing checkpoint still checks the complete structural inventory,
+expiry, unresolved relations, all terminal claims and the locked clean
+journal/epoch boundary. In the reviewed MariaDB repeatable-read snapshot,
+healthy direct terminal occurrences now satisfy the exact existing
+reference predicates entirely in SQL. Only redirects, malformed or
+otherwise unproved occurrences travel to PHP for the original claim
+and state validators, with 256-occurrence state batches. The reference
+state/edge budgets and all discrepancy fields are preserved. No JSON
+path interpretation, new table, index trust or new authority is used.
+SQLite and unsupported contexts retain the reference implementation.
+The assessment reports phase timings and the count discharged by SQL
+versus PHP. Differential fixtures compare the original and compact
+reports in one snapshot, including expired and corrupted states,
+nullable/invalid direct claims, a real redirect and wrong-kind terminal.
+This reduces PHP transfer/allocation for healthy direct occurrences,
+not the requirement to check all rows. Real production wall time must
+be measured before claiming a first-view speedup.
