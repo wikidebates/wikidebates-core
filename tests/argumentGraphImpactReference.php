@@ -1,0 +1,217 @@
+<?php
+
+/** Strict observation of real dirty navigation impact, no scoped writer. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
+Journal::initialize( $db );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$flush();
+$user = User::newSystemUser( 'WD incremental fence fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
+RequestContext::getMain()->setUser( $user );
+// The minimal core schema has no redirect change-tag rows. Seed them
+// before any save/move, as in the actual mutation capture suite.
+foreach ( [ 'mw-new-redirect', 'mw-changed-redirect-target', 'mw-removed-redirect' ] as $tag ) {
+	$db->insert( 'change_tag_def', [
+		'ctd_name' => $tag, 'ctd_user_defined' => 0, 'ctd_count' => 0,
+	], __METHOD__, [ 'IGNORE' ] );
+}
+$flush();
+$config = AutoParentLink::supportedConfig( $language );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph incremental fence fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	$flush();
+	return $revision;
+};
+$cold = static function ( int $id ) use ( $services, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+	$services->getParserCache()->deleteOptionsKey( $page );
+	$commit();
+};
+$template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+$wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
+	$body . '</includeonly>';
+$argumentModel = $wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' );
+$templateRevision = $save( $template, $argumentModel );
+$debate = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+$pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+$con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
+$debateModel = $wrap( '{{#debate:render|pro-arguments={{{' . $pro . '|}}}|con-arguments={{{' . $con . '|}}}}}' );
+$save( $debate, $debateModel );
+$childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '|}}}⟬{{{' .
+	$config['childWarningsParam'] . '|}}}⟭' );
+foreach ( $config['types'] as $type ) {
+	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$models = GraphLiteralEvidence::inspectModels( $language );
+same( 'compatible-models', $models['status'], 'Six current public models verified by structure' );
+same( 6, count( $models['models'] ), 'Every actual relation model checked' );
+$commit();
+$childTitle = Title::newFromText( 'WD verified scope affected child' );
+$parentTitle = Title::newFromText( 'WD verified scope affected parent' );
+$independentChildTitle = Title::newFromText( 'WD verified scope independent child' );
+$independentParentTitle = Title::newFromText( 'WD verified scope independent parent' );
+$aliasTitle = Title::newFromText( 'WD verified scope affected alias' );
+$parentText = '{{Argument|justifications={{Justification|page=WD verified scope affected alias}}' .
+	'{{Justification|page=WD verified scope missing target}}}}';
+$independentText = '{{Argument|justifications={{Justification|page=WD verified scope independent child}}}}';
+$child = $save( $childTitle, '{{Argument}}' );
+$save( $aliasTitle, '#REDIRECT [[' . $childTitle->getPrefixedText() . ']]' );
+$parent = $save( $parentTitle, $parentText );
+$independentChild = $save( $independentChildTitle, '{{Argument}}' );
+$independentParent = $save( $independentParentTitle, $independentText );
+foreach ( [ $child, $parent, $independentChild, $independentParent ] as $revision ) {
+	$id = $revision->getPageId();
+	$cold( $id );
+	same( 'staged', GraphStore::inspectPage( $id, true, true )['write'], 'Seed reviewed literal fixture' );
+	$commit();
+}
+$baseline = GraphStoredAudit::run( $language, 100000, 10, null, true, true );
+same( 'observations-match', $baseline['status'], 'Clean independently checked literal fixture' );
+same( 4, $baseline['sources'], 'All four argument states checked' );
+$contract = hash( 'sha256', 'disposable verified scoped repair ' . $language );
+$seal = static function () use ( $db, $contract, $commit ): void {
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $contract, time() + 300, time() ), 'Fixture-only reviewed baseline' );
+	$commit();
+};
+$seal();
+ArgumentGraphDependencyIndex::initializeFixture( $db );
+$commit();
+$independentId = $independentChild->getPageId();
+$cleanWalk = GraphTraversal::walk( $db, $independentId, 'up', 10000, $contract, time() );
+$commit();
+same( 'candidate', $cleanWalk['status'], 'Real independent baseline' );
+if ( $db->getType() === 'mysql' ) {
+	require __DIR__ . '/argumentGraphSqlComplement.php';
+	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	require __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
+} else {
+	$services->getHookContainer()->register( 'RevisionFromEditComplete',
+		static function ( $page, RevisionRecord $revision ) use ( $db ): void {
+			$title = $revision->getPageAsLinkTarget();
+			Journal::record( $db, [ [
+				'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(),
+				'page' => $revision->getPageId(),
+			] ] );
+		} );
+}
+// Actual literal source change, not the synthetic projection-only
+// template used by the earlier batch fixture. Keep the affected child
+// and its parent in the real repair scope.
+$updated = $save( $childTitle, '{{Argument|text=Updated literal source}}' );
+$cold( $child->getPageId() );
+$cold( $parent->getPageId() );
+$observe = static function () use ( $db, $contract, $commit ): array {
+	// All snapshots are disposable fixture observations. The function
+	// must not acknowledge journal tokens or mutate the graph/index.
+	$before = [ Journal::epoch( $db ), Journal::pending( $db, 101 ) ];
+	$commit();
+	$result = ArgumentGraphNavigationImpact::observe( $db, $contract );
+	$commit();
+	same( $before, [ Journal::epoch( $db ), Journal::pending( $db, 101 ) ],
+		'Observation leaves the actual epoch and exact tokens unchanged' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Global reader remains closed' );
+	$commit();
+	same( false, $result['authoritative'], 'No authority from a reference observation' );
+	check( !array_key_exists( 'witness', $result ) && !array_key_exists( 'batch', $result ),
+		'No publication witness or writer escapes this reference action' );
+	return $result;
+};
+$first = $observe();
+same( 'candidate', $first['status'], 'Real literal source changes have bounded impact' );
+same( 2, $first['preverified_sources'], 'Both actual sources independently verified' );
+check( $first['preverified_inputs'] >= 9, 'Public models and traced source storage checked' );
+same( 2, $first['preverified_edges'], 'Actual redirect and missing target checked' );
+check( in_array( $child->getPageId(), $first['ids'], true ) &&
+	in_array( $parent->getPageId(), $first['ids'], true ), 'Affected source and child included' );
+check( !in_array( $independentId, $first['ids'], true ), 'Independent child excluded' );
+$blocked = GraphTraversal::walk( $db, $independentId, 'up', 10000, $contract, time() );
+$commit();
+same( 'unavailable', $blocked['status'], 'Actual ordinary reader still refuses dirty baseline' );
+
+// Now actually replace an outgoing relation, including a new bridge
+// to the formerly independent child. Old and proposed children must
+// both be included, not merely the old incoming relationships.
+$bridge = '{{Argument|justifications={{Justification|page=WD verified scope independent child}}}}';
+$save( $parentTitle, $bridge );
+$cold( $parent->getPageId() );
+$second = $observe();
+same( 'candidate', $second['status'], 'Real new bridge prepared' );
+check( in_array( $child->getPageId(), $second['ids'], true ), 'Old child remains impacted' );
+check( in_array( $independentId, $second['ids'], true ), 'New child becomes impacted' );
+check( !in_array( $independentParent->getPageId(), $second['ids'], true ),
+	'Unchanged independent ancestor itself is not a descendant' );
+$save( $parentTitle, $parentText . "\n<!-- deliberately outside the literal contract -->" );
+$cold( $parent->getPageId() );
+$refused = $observe();
+same( 'unavailable', $refused['status'], 'Nonliteral source fails independent evidence' );
+same( 'scope-evidence-literal-source', $refused['reason'], 'Nonliteral proof fails closed' );
+$save( $parentTitle, $parentText );
+$cold( $parent->getPageId() );
+same( 'candidate', $observe()['status'], 'Restored literal source can be observed again' );
+
+// Same-epoch corruption is not hidden by a matching generation marker.
+$table = ArgumentGraphDependencyIndex::TABLE;
+$row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $table )
+	->where( [ 'wdi_source' => $parent->getPageId(), 'wdi_reason' => 'stored-source' ] )
+	->caller( __METHOD__ )->fetchRow();
+check( $row !== [], 'Fixture contains a stored dependency' );
+$commit();
+$db->delete( $table, $row, __METHOD__ );
+$commit();
+same( 'index-unavailable', $observe()['reason'], 'Full independent audit catches missing dependency' );
+$db->insert( $table, $row, __METHOD__ );
+$commit();
+same( 'candidate', $observe()['status'], 'Exact index restored in fixture' );
+$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+$commit();
+same( 'global-change', $observe()['reason'], 'Global quarantine cannot yield a local impact' );
+same( false, $db->tableExists( 'wd_lab_graph_scope_publication', __METHOD__ ), 'No publication schema' );
+$commit();
+echo 'WD_NAVIGATION_IMPACT_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";
