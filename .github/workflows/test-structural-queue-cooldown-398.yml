@@ -1,0 +1,47 @@
+{
+	"name": "TEST ONLY - Structural direct-edit retry cooldown",
+	"on": {
+		"push": {
+			"branches": [
+				"test/structural-queue-cooldown-398"
+			],
+			"paths": [
+				".github/workflows/test-structural-queue-cooldown-398.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"test": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 5,
+			"steps": [
+				{
+					"uses": "actions/checkout@v5",
+					"with": {
+						"persist-credentials": false,
+						"fetch-depth": 7,
+						"ref": "${{ github.sha }}"
+					}
+				},
+				{
+					"name": "Verify exact disposable changes",
+					"run": "set -euo pipefail\ntest \"$(git rev-parse HEAD^ )\" = '3e6eb20c4c50974844482a63e1d139a72b7d780a'\ntest \"$(git rev-parse HEAD~6)\" = '3c3ab8d41b67a808df1900751a02b78e40eea172'\ntest \"$(git diff --name-only HEAD~6 HEAD | LC_ALL=C sort)\" = '.github/workflows/test-structural-queue-cooldown-398.yml\nmaintenance/prepareDailyCaches.php\nsrc/Reading/ParallelBackfillFailures.php\nsrc/Reading/QueueStructuralCooldown.php\ntests/queueStructuralCooldown.php'\n"
+				},
+				{
+					"uses": "shivammathur/setup-php@v2",
+					"with": {
+						"php-version": "8.4",
+						"coverage": "none"
+					}
+				},
+				{
+					"name": "Run isolated filesystem and policy tests",
+					"run": "set -euo pipefail\nphp -l src/Reading/QueueStructuralCooldown.php\nphp -l src/Reading/ParallelBackfillFailures.php\nphp -l maintenance/prepareDailyCaches.php\nphp -l tests/queueStructuralCooldown.php\nphp tests/queueStructuralCooldown.php | tee \"$RUNNER_TEMP/cooldown.log\"\ngrep -Eq '^WD_STRUCTURAL_QUEUE_COOLDOWN=PASS checks=[0-9]+$' \"$RUNNER_TEMP/cooldown.log\""
+				}
+			]
+		}
+	}
+}
