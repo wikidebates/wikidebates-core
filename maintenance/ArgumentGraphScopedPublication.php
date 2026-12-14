@@ -110,7 +110,7 @@ final class ArgumentGraphScopedPublication {
 	 * No persisted resume of a partially applied batch is authorized.
 	 */
 	public function runFixtureCampaign( IDatabase $db, int $chunkSize, ?callable $progress = null,
-		?callable $afterPublicationWrite = null ): array {
+		?callable $afterPublicationWrite = null, bool $verify = false ): array {
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
 			return self::unavailable( 'fresh-cli-campaign-required' );
 		}
@@ -180,6 +180,6 @@ final class ArgumentGraphScopedPublication {
 				$progress( $report );
 			}
 		};
-		return $this->batch->runExperimentalPreparedCampaign( $chunkSize, $guard, $synchronize, $committed );
+		return $this->batch->runExperimentalPreparedCampaign( $chunkSize, $guard, $synchronize, $committed, $verify );
 	}
 }

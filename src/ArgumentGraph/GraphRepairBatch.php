@@ -234,8 +234,8 @@ final class GraphRepairBatch {
 	 * pending; it does not resume a partially applied batch automatically.
 	 */
 	public function runExperimentalPreparedCampaign( int $chunkSize, callable $guard,
-		callable $synchronize, ?callable $progress = null ): array {
-		if ( PHP_SAPI !== 'cli' || $chunkSize < 1 || $chunkSize > 100 ||
+		callable $synchronize, ?callable $progress = null, bool $verify = false ): array {
+		if ( PHP_SAPI !== 'cli' || $chunkSize < 1 || $chunkSize > ( $verify ? 10 : 100 ) ||
 			!$this->prepared || count( $this->prepared ) > 100 ) {
 			throw new \InvalidArgumentException( 'Expected bounded CLI prepared campaign' );
 		}
@@ -250,7 +250,10 @@ final class GraphRepairBatch {
 		foreach ( $chunks as $i => $prepared ) {
 			$final = $i === count( $chunks ) - 1;
 			$chunk = new self( $epoch, $this->changes, $prepared, $this->localOnly );
-			$result = $chunk->applyIndexedChunk( $final, $synchronize, false, false, null, $guard );
+			// The production maintenance campaign already uses the
+			// independent verified-writer audit and terminal deferral.
+			// Reuse exactly that path when requested in the real lab.
+			$result = $chunk->applyIndexedChunk( $final, $synchronize, $verify, $verify, null, $guard );
 			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return [ 'status' => $result['status'] ] + $counts;
@@ -259,6 +262,11 @@ final class GraphRepairBatch {
 			$counts['processed_sources'] += $result['sources'];
 			$counts['committed_chunks']++;
 			$counts['acknowledged'] = $result['acknowledged'];
+			if ( $verify ) {
+				foreach ( [ 'verified', 'verified_exclusions', 'deferred_terminal_occurrences' ] as $key ) {
+					$counts[$key] = ( $counts[$key] ?? 0 ) + $result[$key];
+				}
+			}
 			if ( $progress !== null ) {
 				$progress( $counts );
 			}

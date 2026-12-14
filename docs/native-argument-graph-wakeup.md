@@ -661,3 +661,26 @@ and the publication together while retaining the first commit. This is
 not an application hook or a production recovery protocol. The
 disposable fixtures restore the ordinary clean graph through existing
 repair before continuing, without granting HTTP/cache authority.
+
+### Preserve the existing independently verified writer
+
+The actual maintenance worker uses GraphRepairBatch::runCampaign with
+private traced reconstruction, verified writes and terminal-state
+deferral. Earlier graph-scope fixtures used synthetic models and did
+not exercise that full write contract. The lab prepared campaign can
+now explicitly use the same GraphStoredAudit::verifyPrepared path,
+with its existing ten-source limit and the same terminal deferral.
+The aggregate verification and exclusion counts are retained across
+commits. A separate disposable fixture uses all six real reviewed
+literal model shapes, two related and two independent arguments,
+native revision mutation and an independently audited baseline.
+It checks each actual verified chunk, the continued reader, exact
+index parity and a fresh independent post-campaign audit.
+
+This is still a diagnostic and not a production publisher. The
+existing literal/storage/terminal write verification must never be
+omitted in a real integration. In particular a future scope must
+establish independent evidence for the proposed edges BEFORE granting
+any reader authority, not solely after writing each chunk. The
+fixture's synthetic checkpoint and lab publication are not such a
+production proof. No ordinary worker or runtime reader is switched.

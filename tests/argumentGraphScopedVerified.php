@@ -1,0 +1,190 @@
+<?php
+
+/** Scoped preparation and the actual independently verified repair writer. */
+$language = $argv[1] ?? 'fr';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
+	throw new InvalidArgumentException( 'Expected fr or en' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+define( 'WD_TEST_CREATION_CACHE', true );
+require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedPublication.php';
+
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphExperimentalScopePublication as Publication;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+use Wikimedia\Rdbms\ILoadBalancer;
+
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+foreach ( [ 'page', 'edge', 'change' ] as $table ) {
+	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
+}
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
+Journal::initialize( $db );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$flush();
+$user = User::newSystemUser( 'WD incremental fence fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
+RequestContext::getMain()->setUser( $user );
+// The minimal core schema has no redirect change-tag rows. Seed them
+// before any save/move, as in the actual mutation capture suite.
+foreach ( [ 'mw-new-redirect', 'mw-changed-redirect-target', 'mw-removed-redirect' ] as $tag ) {
+	$db->insert( 'change_tag_def', [
+		'ctd_name' => $tag, 'ctd_user_defined' => 0, 'ctd_count' => 0,
+	], __METHOD__, [ 'IGNORE' ] );
+}
+$flush();
+$config = AutoParentLink::supportedConfig( $language );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph incremental fence fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	$flush();
+	return $revision;
+};
+$cold = static function ( int $id ) use ( $services, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+	$services->getParserCache()->deleteOptionsKey( $page );
+	$commit();
+};
+$template = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+$wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
+	$body . '</includeonly>';
+$argumentModel = $wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' );
+$templateRevision = $save( $template, $argumentModel );
+$debate = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+$pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+$con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
+$debateModel = $wrap( '{{#debate:render|pro-arguments={{{' . $pro . '|}}}|con-arguments={{{' . $con . '|}}}}}' );
+$save( $debate, $debateModel );
+$childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '|}}}⟬{{{' .
+	$config['childWarningsParam'] . '|}}}⟭' );
+foreach ( $config['types'] as $type ) {
+	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$models = GraphLiteralEvidence::inspectModels( $language );
+same( 'compatible-models', $models['status'], 'Six current public models verified by structure' );
+same( 6, count( $models['models'] ), 'Every actual relation model checked' );
+$commit();
+$childTitle = Title::newFromText( 'WD verified scope affected child' );
+$parentTitle = Title::newFromText( 'WD verified scope affected parent' );
+$independentChildTitle = Title::newFromText( 'WD verified scope independent child' );
+$independentParentTitle = Title::newFromText( 'WD verified scope independent parent' );
+$parentText = '{{Argument|justifications={{Justification|page=WD verified scope affected child}}}}';
+$independentText = '{{Argument|justifications={{Justification|page=WD verified scope independent child}}}}';
+$child = $save( $childTitle, '{{Argument}}' );
+$parent = $save( $parentTitle, $parentText );
+$independentChild = $save( $independentChildTitle, '{{Argument}}' );
+$independentParent = $save( $independentParentTitle, $independentText );
+foreach ( [ $child, $parent, $independentChild, $independentParent ] as $revision ) {
+	$id = $revision->getPageId();
+	$cold( $id );
+	same( 'staged', GraphStore::inspectPage( $id, true, true )['write'], 'Seed reviewed literal fixture' );
+	$commit();
+}
+$baseline = GraphStoredAudit::run( $language, 100000, 10, null, true, true );
+same( 'observations-match', $baseline['status'], 'Clean independently checked literal fixture' );
+same( 4, $baseline['sources'], 'All four argument states checked' );
+$contract = hash( 'sha256', 'disposable verified scoped repair ' . $language );
+$seal = static function () use ( $db, $contract, $commit ): void {
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( Journal::checkpoint( $db, $epoch, $contract, time() + 300, time() ), 'Fixture-only reviewed baseline' );
+	$commit();
+};
+$seal();
+ArgumentGraphDependencyIndex::initializeFixture( $db );
+$commit();
+$independentId = $independentChild->getPageId();
+$cleanWalk = GraphTraversal::walk( $db, $independentId, 'up', 10000, $contract, time() );
+$commit();
+same( 'candidate', $cleanWalk['status'], 'Real independent baseline' );
+if ( $db->getType() === 'mysql' ) {
+	require __DIR__ . '/argumentGraphSqlComplement.php';
+	installGraphSqlComplement( $testSocket, $testDatabase, true );
+	require __DIR__ . '/argumentGraphSqlQuarantine.php';
+	installGraphSqlQuarantine( $testSocket, $testDatabase );
+} else {
+	$services->getHookContainer()->register( 'RevisionFromEditComplete',
+		static function ( $page, RevisionRecord $revision ) use ( $db ): void {
+			$title = $revision->getPageAsLinkTarget();
+			Journal::record( $db, [ [
+				'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(),
+				'page' => $revision->getPageId(),
+			] ] );
+		} );
+}
+// Actual literal source change, not the synthetic projection-only
+// template used by the earlier batch fixture. Keep the affected child
+// and its parent in the real repair scope.
+$updated = $save( $childTitle, '{{Argument|text=Updated literal source}}' );
+$cold( $child->getPageId() );
+$cold( $parent->getPageId() );
+$prepared = ArgumentGraphScopedPublication::prepareFixture( $db, $contract );
+$commit();
+same( 'prepared', $prepared['status'], 'Private traced scope prepared with real reviewed models' );
+same( 2, $prepared['prepared_sources'], 'Both actual affected arguments prepared' );
+same( 'published', $prepared['publication']->publishFixture( $db )['status'], 'Publish diagnostic scope' );
+$commit();
+$partials = 0;
+$result = $prepared['publication']->runFixtureCampaign( $db, 1, static function ( array $report ) use (
+	$db, $commit, $contract, $independentId, $cleanWalk, &$partials
+): void {
+	same( $report['processed_sources'], $report['verified'], 'Every committed positive source independently verified' );
+	same( 0, $report['verified_exclusions'], 'No unsupported exclusions in literal trial' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'No global certification from scoped writes' );
+	$witness = Publication::load( $db, $contract, time() );
+	$commit();
+	if ( $report['acknowledged'] === 0 ) {
+		$partials++;
+		check( is_array( $witness ) && isset( $witness['continuation'] ), 'Continued publication exists after verified chunk' );
+		$walk = GraphTraversal::walkExperimentalScoped( $db, $independentId, 10000, $contract, time(), $witness );
+		$commit();
+		same( 'candidate', $walk['status'], 'Independent read survives independently verified actual write' );
+		same( $cleanWalk['direct'], $walk['direct'], 'Independent typed parents unchanged' );
+		same( $cleanWalk['selected_paths'], $walk['selected_paths'], 'Independent paths unchanged' );
+	} else {
+		same( null, $witness, 'Final verified repair retires local publication' );
+	}
+}, null, true );
+same( 'reconciled-candidates', $result['status'], 'Actual verified scoped campaign completed' );
+same( 2, $result['verified'], 'Both actual sources independently verified' );
+same( 1, $partials, 'Exactly one partial verified transaction' );
+same( [], Journal::pending( $db ), 'Exact journal drained by verified path' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Complete shadow index matches verified graph' );
+$commit();
+$audited = GraphStoredAudit::run( $language, 100000, 10, null, true, true );
+same( 'observations-match', $audited['status'], 'Independent fresh post-campaign audit agrees' );
+same( 4, $audited['sources'], 'All sources remain in coverage' );
+same( false, $audited['coverage_certified'], 'Fixture does not certify production coverage' );
+echo 'WD_SCOPED_NAVIGATION_VERIFIED_CHUNKS=PASS ' . $language . ' ' . $db->getType() .
+	' verified=' . $result['verified'] . "\n";
