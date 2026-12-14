@@ -125,6 +125,7 @@ same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['sta
 $commit();
 $owner = new GraphInstallation( $db, $token );
 $owner->acquire();
+$failed = true;
 try {
 	$owner->configure();
 	$installed = $owner->install();
@@ -257,6 +258,9 @@ try {
 	}
 	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
 		'Affected subject never consumes old relations' );
+	// Refresh the actual publication rather than attributing an expired
+	// fixture to a permission veto on a slow CI runner.
+	$reference = $prepare();
 	$denied = $independentParentTitle->getDBkey();
 	$deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
 		static function ( $title, $viewer, $action, &$result ) use ( $denied ): bool {
@@ -274,6 +278,8 @@ try {
 	}
 	$commit();
 
+	$reference = $prepare();
+	same( 'candidate', $read()['status'], 'Current proof before equal-count mutation' );
 	// Equal-count corruption leaves the old graph epoch/marker untouched.
 	$index = ArgumentGraphDependencyIndex::TABLE;
 	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $index )
@@ -298,11 +304,24 @@ try {
 			->caller( __METHOD__ )->fetchResultSet(), false ) );
 	$commit();
 	$other = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	same( 'candidate', $read()['status'], 'Current proof before physical replacement' );
 	$other->query( "TRUNCATE TABLE $index" );
 	same( 'unavailable', $read()['status'], 'Physical replacement refuses real scoped reader' );
 	$db->insert( $index, $rows, __METHOD__ );
 	$commit();
 	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Restored table independently resealed' );
+	$reference = $prepare();
+	same( 'candidate', $read()['status'], 'Current proof before an extra dirty token' );
+	// A repeated edit to the same identity changes the token, even
+	// though the number of journal entries and graph epoch stay equal.
+	$repeat = $tokens[0];
+	unset( $repeat['token'] );
+	$db->doAtomicSection( __METHOD__, static fn () =>
+		Journal::record( $db, [ $repeat ] ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( $epoch, Journal::epoch( $db ), 'Retokening leaves graph epoch intact' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Actual reader refuses changed exact dirty token' );
 	$reference = $prepare();
 	$planner = $observation->plannerSeal();
 	$writer = static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $planner ): void {
@@ -356,6 +375,7 @@ try {
 	$owner->rollback();
 	$commit();
 	echo "WD_GRAPH_REVIEWED_SCOPED_READER=PASS $language mysql\n";
+	$failed = false;
 } finally {
-	$owner->release();
+	$owner->release( $failed );
 }

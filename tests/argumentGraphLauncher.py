@@ -201,6 +201,20 @@ if mode == 'dependency-observation':
 			event['seal']['planner_current'] = False
 		elif outcome == 'missing-trigger':
 			event['seal']['matched_triggers'] = 14
+	if action.startswith('scope-'):
+		outcome = os.environ.get('FAKE_SCOPED_PUBLICATION_RESULT', 'ok') if language == 'fr' else 'ok'
+		status = 'installed' if action == 'scope-install' else 'removed'
+		event['detail'] = dict(status=status)
+		event['scope_storage'] = 'owned' if status == 'installed' else 'absent'
+		event['seal'] = dict(ready=True)
+		if outcome == 'unavailable':
+			event['detail']['status'] = 'unavailable'
+		elif outcome == 'missing':
+			del event['scope_storage']
+		elif outcome == 'conflict':
+			event['scope_storage'] = 'conflict'
+		elif outcome == 'no-seal':
+			event['seal']['ready'] = False
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -559,6 +573,28 @@ with tempfile.TemporaryDirectory() as temporary:
 				assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
 				assert summary["wikis"]["en"]["dependency_seal_accepted"] is True
 				assert summary["wikis"]["fr"]["dependency_seal_accepted"] == ok
+			observation_archives.update(new_archives)
+	for action in ("scope-install", "scope-rollback"):
+		scope_args = ("--mode", "dependency-observation", "--dependency-observation-action", action,
+			"--confirm", "dependency-observation-" + action, *review_args)
+		outcomes = ("ok", "unavailable", "missing", "conflict")
+		if action == "scope-install":
+			outcomes += ("no-seal",)
+		for outcome in outcomes:
+			previous_archives = set(directory.glob("report-*.zip"))
+			ok = outcome == "ok"
+			result = invoke(directory, *scope_args, launcher=observation_launcher,
+				extra=observation_extra | {"FAKE_OBSERVATION_ACTION": action, "FAKE_SCOPED_PUBLICATION_RESULT": outcome}, ok=ok)
+			assert result.returncode == (0 if ok else 1)
+			assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+			new_archives = set(directory.glob("report-*.zip")) - previous_archives
+			assert len(new_archives) == 1
+			with zipfile.ZipFile(next(iter(new_archives))) as report:
+				summary = json.loads(report.read("summary.json"))
+				assert summary["status"] == ("complete" if ok else "blocked")
+				assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+				assert summary["wikis"]["en"]["scoped_publication_accepted"] is True
+				assert summary["wikis"]["fr"]["scoped_publication_accepted"] == ok
 			observation_archives.update(new_archives)
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
