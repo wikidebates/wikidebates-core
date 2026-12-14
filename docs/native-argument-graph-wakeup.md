@@ -373,3 +373,24 @@ refuse stale or partially populated generations. A row audit performed
 earlier cannot authorize a subsequent lookup by itself. Actual performance,
 query plans, resource budgets and a migration/rollback policy require
 separate testing before enabling a production index.
+
+### Exact dirty-set boundary
+
+The diagnostic impact witness now retains its original contract, repair
+epoch, deadline and the entire bounded set of dirty identities and tokens.
+The lab-only scoped predicate compares both the total dirty-row count and
+the exact identity/token match count in the same SQL statement that
+selects a graph row. An added token, removed token, replacement token with
+unchanged cardinality, global quarantine, changed epoch or deadline
+closes this candidate read. Subjects inside the impact set always close.
+The production predicate remains unchanged.
+
+The new disposable tests exercise SQLite and MariaDB, rollback and
+independent MariaDB observation, and actual FR/EN projected arguments.
+This is a candidate SQL boundary, not a local certification mechanism:
+the impact witness is not signed or published, the predicate cannot
+detect an incomplete or forged impact set, and separate old RR snapshots
+are not current reads. No production query or cache stamp consumes it.
+Future work must bind an independently complete, atomically maintained
+dependency index and impact witness to publication, and separately
+verify all current public identities, permissions and expiry.

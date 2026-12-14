@@ -194,6 +194,13 @@ final class ArgumentGraphNavigationImpact {
 			$until <= time() || $baseline() !== $until ) {
 			return self::unavailable( 'superseded-observation' );
 		}
-		return $result + [ 'observed_sources' => count( $proposed ), 'observed_tokens' => count( $changes ) ];
+		return $result + [ 'observed_sources' => count( $proposed ), 'observed_tokens' => count( $changes ),
+			// Private diagnostic witness only; never export tokens to web,
+			// public logs, cache files or an authority certificate.
+			'witness' => [
+				'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,
+				'entries' => $changes, 'impact' => $result['ids'],
+			],
+		];
 	}
 }

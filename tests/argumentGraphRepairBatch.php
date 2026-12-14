@@ -10,6 +10,7 @@ define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedFence.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -127,6 +128,13 @@ check( in_array( $parentId, $impact['ids'], true ) && in_array( $childId, $impac
 	'Actual parent and newly resolved child are in the diagnostic scope' );
 check( !in_array( $isolatedId, $impact['ids'], true ), 'Independent real argument stays outside impact' );
 same( false, $impact['authoritative'], 'Impact never authorizes rendering' );
+$readScoped = static function ( int $id ) use ( $db, $impact, $contract ): bool {
+	$condition = ArgumentGraphScopedFence::predicate( $db, $id, $contract, $impact['witness'], time() );
+	return $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $id, $condition ] )->caller( __METHOD__ )->fetchField() !== false;
+};
+check( $readScoped( $isolatedId ), 'Diagnostic same-SELECT accepts actual independent argument' );
+check( !$readScoped( $parentId ), 'Diagnostic closes affected actual parent' );
 check( !$fence(), 'Diagnostic does not open the production read fence' );
 $commit();
 echo 'WD_NAVIGATION_IMPACT_REAL=PASS ' . $language . ' ' . $db->getType() . "\n";
