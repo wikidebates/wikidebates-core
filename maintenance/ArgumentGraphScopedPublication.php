@@ -27,12 +27,12 @@ final class ArgumentGraphScopedPublication {
 	 * Use the real primary and a caller-owned fresh observation. Commit
 	 * that observation before invoking publishFixture.
 	 */
-	public static function prepareFixture( IDatabase $db, string $contract ): array {
+	public static function prepareFixture( IDatabase $db, string $contract, bool $requireEvidence = false ): array {
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
 			return self::unavailable( 'fresh-cli-preparation-required' );
 		}
 		$started = time();
-		$impact = ArgumentGraphNavigationImpact::observe( $db, $contract, true );
+		$impact = ArgumentGraphNavigationImpact::observe( $db, $contract, true, $requireEvidence );
 		if ( $impact['status'] !== 'candidate' ) {
 			return $impact;
 		}
@@ -47,7 +47,10 @@ final class ArgumentGraphScopedPublication {
 			'publication' => new self( $witness, $until, $impact['repair_batch'], $impact['prepared_ids'] ),
 			'impact_count' => count( $witness['impact'] ),
 			'repair_batch' => $impact['repair_batch'], 'prepared_sources' => $impact['prepared_sources'],
-		];
+		] + ( !$requireEvidence ? [] : [
+			'preverified_sources' => $impact['preverified_sources'],
+			'preverified_inputs' => $impact['preverified_inputs'], 'preverified_edges' => $impact['preverified_edges'],
+		] );
 	}
 
 	/** Exact bytes and a new identity for each committed publication. */
@@ -113,6 +116,11 @@ final class ArgumentGraphScopedPublication {
 		?callable $afterPublicationWrite = null, bool $verify = false ): array {
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
 			return self::unavailable( 'fresh-cli-campaign-required' );
+		}
+		// Evidence-marked publications may only continue through the
+		// existing independently verified write path.
+		if ( isset( $this->witness['evidence'] ) && !$verify ) {
+			return self::unavailable( 'verified-writes-required' );
 		}
 		$current = Publication::load( $db, $this->witness['contract'], time() );
 		MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );

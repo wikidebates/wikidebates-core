@@ -149,12 +149,20 @@ if ( $db->getType() === 'mysql' ) {
 $updated = $save( $childTitle, '{{Argument|text=Updated literal source}}' );
 $cold( $child->getPageId() );
 $cold( $parent->getPageId() );
-$prepared = ArgumentGraphScopedPublication::prepareFixture( $db, $contract );
+$prepared = ArgumentGraphScopedPublication::prepareFixture( $db, $contract, true );
 $commit();
 same( 'prepared', $prepared['status'], 'Private traced scope prepared with real reviewed models' );
 same( 2, $prepared['prepared_sources'], 'Both actual affected arguments prepared' );
+same( 2, $prepared['preverified_sources'], 'Both sources independently verified before publication' );
+check( $prepared['preverified_inputs'] >= 8, 'Actual public model and source storage checked' );
+same( 1, $prepared['preverified_edges'], 'Actual proposed relation independently reconstructed' );
 same( 'published', $prepared['publication']->publishFixture( $db )['status'], 'Publish diagnostic scope' );
 $commit();
+$initial = Publication::load( $db, $contract, time() );
+$commit();
+same( 'literal-storage-v1', $initial['evidence'], 'Preverification bound to exact published payload' );
+same( 'verified-writes-required', $prepared['publication']->runFixtureCampaign( $db, 1 )['reason'],
+	'Evidence-marked publication cannot skip verified writes' );
 $partials = 0;
 $result = $prepared['publication']->runFixtureCampaign( $db, 1, static function ( array $report ) use (
 	$db, $commit, $contract, $independentId, $cleanWalk, &$partials
@@ -167,6 +175,7 @@ $result = $prepared['publication']->runFixtureCampaign( $db, 1, static function 
 	if ( $report['acknowledged'] === 0 ) {
 		$partials++;
 		check( is_array( $witness ) && isset( $witness['continuation'] ), 'Continued publication exists after verified chunk' );
+		same( 'literal-storage-v1', $witness['evidence'], 'Preverification binding survives verified commit' );
 		$walk = GraphTraversal::walkExperimentalScoped( $db, $independentId, 10000, $contract, time(), $witness );
 		$commit();
 		same( 'candidate', $walk['status'], 'Independent read survives independently verified actual write' );
@@ -188,3 +197,53 @@ same( 4, $audited['sources'], 'All sources remain in coverage' );
 same( false, $audited['coverage_certified'], 'Fixture does not certify production coverage' );
 echo 'WD_SCOPED_NAVIGATION_VERIFIED_CHUNKS=PASS ' . $language . ' ' . $db->getType() .
 	' verified=' . $result['verified'] . "\n";
+
+// The strict publisher must refuse a real positive projection that
+// lacks the independent literal witness. It must not publish first and
+// discover the mismatch only during the later write audit.
+$seal();
+$save( $parentTitle, $parentText . "\n<!-- deliberately outside the literal contract -->" );
+$cold( $parent->getPageId() );
+$beforeEpoch = Journal::epoch( $db );
+$beforeTokens = Journal::pending( $db );
+$commit();
+$refused = ArgumentGraphScopedPublication::prepareFixture( $db, $contract, true );
+$commit();
+same( 'unavailable', $refused['status'], 'Nonliteral source not publishable' );
+same( 'scope-evidence-literal-source', $refused['reason'], 'Independent literal refusal before publication' );
+same( null, Publication::load( $db, $contract, time() ), 'No publication for unsupported source' );
+same( $beforeEpoch, Journal::epoch( $db ), 'Refusal changes no graph epoch' );
+same( $beforeTokens, Journal::pending( $db ), 'Refusal acknowledges no dirty token' );
+$commit();
+
+// Restore a supported source. Exercise the storage witness using a
+// disposable copy of the real traced preparation with one false hash.
+// The actual publisher has no input accepting a forged prepared batch.
+$save( $parentTitle, $parentText );
+$cold( $parent->getPageId() );
+$traced = GraphRepairBatch::prepareExperimentalScoped( $db );
+$commit();
+same( 'prepared', $traced['status'], 'Real traced source for storage negative control' );
+$proof = ArgumentGraphScopedEvidence::inspect( $db, $traced['prepared'], $language );
+$commit();
+same( 'verified', $proof['status'], 'Unchanged actual traced bytes independently verified' );
+$altered = $traced['prepared'];
+$key = NS_MAIN . ':' . $parentTitle->getDBkey();
+check( isset( $altered[0]['template_evidence']['hashes'][$key] ), 'Real parsed source hash exists' );
+$altered[0]['template_evidence']['hashes'][$key] = str_repeat( '0', 64 );
+$bad = ArgumentGraphScopedEvidence::inspect( $db, $altered, $language );
+$commit();
+same( 'scope-evidence-storage-mismatch', $bad['reason'], 'False parser bytes rejected before publication' );
+same( null, Publication::load( $db, $contract, time() ), 'Negative evidence does not publish' );
+$commit();
+$prepared = ArgumentGraphScopedPublication::prepareFixture( $db, $contract, true );
+$commit();
+same( 'prepared', $prepared['status'], 'Restored literal source can prepare again' );
+same( 'published', $prepared['publication']->publishFixture( $db )['status'], 'Restored evidence published' );
+$commit();
+same( 'reconciled-candidates', $prepared['publication']->runFixtureCampaign( $db, 1, null, null, true )['status'],
+	'Restored actual verified repair completes' );
+same( [], Journal::pending( $db ), 'All real dirty entries recovered' );
+$commit();
+echo 'WD_SCOPED_NAVIGATION_PREVERIFIED=PASS ' . $language . ' ' . $db->getType() . "\n";
+

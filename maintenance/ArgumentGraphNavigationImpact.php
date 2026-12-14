@@ -119,7 +119,11 @@ final class ArgumentGraphNavigationImpact {
 	 * epoch, plus independent source/target/dependency coverage evidence.
 	 * Returned IDs are diagnostic and must not enter web output.
 	 */
-	public static function observe( IDatabase $db, string $contract, bool $requireIndexParity = false ): array {
+	public static function observe( IDatabase $db, string $contract, bool $requireIndexParity = false,
+		bool $requireEvidence = false ): array {
+		if ( $requireEvidence && !$requireIndexParity ) {
+			return self::unavailable( 'scope-evidence-requires-index' );
+		}
 		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-contract' );
 		}
@@ -178,6 +182,15 @@ final class ArgumentGraphNavigationImpact {
 				return self::unavailable( $scope['mode'] !== 'targeted' ? $scope['reason'] : 'source-budget' );
 			}
 		}
+		$evidence = null;
+		if ( $requireEvidence ) {
+			require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
+			$evidence = ArgumentGraphScopedEvidence::inspect( $db, $shared['prepared'],
+				\MediaWiki\MediaWikiServices::getInstance()->getContentLanguage()->getCode() );
+			if ( $evidence['status'] !== 'verified' ) {
+				return $evidence;
+			}
+		}
 		$proposed = [];
 		foreach ( array_keys( $scope['sources'] ) as $id ) {
 			$prepared = $shared === null ? GraphStore::preparePage( $id, true, true, true ) : $preparedById[$id];
@@ -231,11 +244,12 @@ final class ArgumentGraphNavigationImpact {
 			'witness' => [
 				'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,
 				'entries' => $changes, 'impact' => $result['ids'],
-			],
+			] + ( $evidence === null ? [] : [ 'evidence' => 'literal-storage-v1' ] ),
 		] + ( $shared === null ? [] : [
 			// This is an in-process repair object, never SQL payload.
 			'repair_batch' => $shared['batch'], 'prepared_sources' => $shared['sources'],
 			'prepared_ids' => array_keys( $preparedById ),
-		] );
+		] ) + ( $evidence === null ? [] : [ 'preverified_sources' => $evidence['sources'],
+			'preverified_inputs' => $evidence['inputs'], 'preverified_edges' => $evidence['edges'] ] );
 	}
 }

@@ -684,3 +684,36 @@ establish independent evidence for the proposed edges BEFORE granting
 any reader authority, not solely after writing each chunk. The
 fixture's synthetic checkpoint and lab publication are not such a
 production proof. No ordinary worker or runtime reader is switched.
+
+### Independent evidence before publishing a narrow literal scope
+
+The strict lab publication preparation now verifies the actual traced
+batch before calculating/publishing its scope. It requires the six
+reviewed literal model definitions, current public source/dependency
+and target identities, independent literal source projection and
+full ordered edge equality with independently resolved public
+redirects/missing names/literal terminals. A resolved terminal must
+match either a prepared candidate or a current state in the original
+reviewed baseline. The existing independent primary slot/content/blob
+comparison validates the exact traced parser hashes, model hashes and
+source/target bytes used in the literal reconstruction. No second
+parser run or graph write occurs in this preflight. Bounds cover names,
+sources, edges and accumulated source/target text.
+
+Only the strict private producer adds the literal-storage-v1 marker
+to the canonical publication. The marker is bound to the exact
+persisted payload and retained in continued publications; the strict
+campaign refuses unverified writes. This is still only a lab diagnostic,
+not a new reader or cache authority. Nonliteral, excluded/nonargument
+sources, unsupported redirects/storage and missing proof close this
+optional route; ordinary reconciliation remains the fallback. The
+existing capture and runtime/model contracts, completeness of the
+baseline/index, exact journal and epoch rechecks remain prerequisites.
+This is not a general independent evaluator of arbitrary wikitext.
+
+The real bilingual fixture tests evidence before any publication,
+retention across verified writes, refusal of a real positive projection
+outside the literal contract, refusal of a deliberately altered parser
+hash in a disposable copy of the traced batch, and successful recovery
+with restored literal source. The actual publisher never accepts
+caller-supplied candidates or hashes.
