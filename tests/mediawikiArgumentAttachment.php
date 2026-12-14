@@ -96,6 +96,9 @@ use Wikimedia\Rdbms\IDBAccessObject;
 	$parentText = '{{' . $debate . "|other= untouched  \n}}\n<!-- suffix -->";
 	$parent = $save( 'WD attachment parent', $parentText );
 	$child = $save( 'WD attachment child', '{{' . $argument . '}}' );
+	$straight = $save( "WD attachment l'esprit", '{{' . $argument . '}}' );
+	$typographic = $save( 'WD attachment l’autre', '{{' . $argument . '}}' );
+	$dotted = $save( "WD attachment l'histoire de l'art.", '{{' . $argument . '}}' );
 	$alias = $save( 'WD attachment alias', '#REDIRECT [[WD attachment child]]' );
 	$a = $save( 'WD attachment A', '{{' . $argument . '}}' );
 	$b = $save( 'WD attachment B', '{{' . $argument . $edge( $obj, 'WD attachment A' ) . '}}' );
@@ -138,6 +141,28 @@ use Wikimedia\Rdbms\IDBAccessObject;
 	same( 'insert', $prepared['status'], 'Existing argument plan' );
 	same( $parentText, $record( $parent )->getContent( SlotRecord::MAIN )->getText(), 'Planning is read-only' );
 	$candidateParent = ArgumentCandidates::parent( $context, $parentId, $pro );
+	foreach ( [
+		[ 'WD attachment l’esprit', $straight ],
+		[ "WD attachment l'autre", $typographic ],
+		[ 'WD attachment l’histoire de l’art', $dotted ],
+	] as [ $spelling, $stored ] ) {
+		$literal = Title::newFromText( $spelling );
+		check( !$literal->equals( $stored ), 'Real MediaWiki preserves distinct title identity' );
+		same( 'missing', ArgumentCandidates::exact( $context, $spelling, $candidateParent )['status'],
+			'The literal lookup stays missing' );
+		$editorial = ArgumentCandidates::find( $context, $spelling, $candidateParent );
+		same( 'exact', $editorial['status'], 'Real primary lookup finds editorial duplicate' );
+		same( $stored->getText(), $editorial['exact']['title'], 'Display preserves stored title' );
+		same( $stored->getLocalURL(), $editorial['exact']['url'], 'Link preserves stored page URL' );
+		same( $selection( $stored ), $editorial['exact']['selection'], 'Reuse preserves real revision identity' );
+		same( [], $editorial['similar'], 'No similar list for an editorial exact match' );
+		check( empty( $editorial['additionalSimilar'] ), 'No secondary list for an editorial exact match' );
+		same( 'exact', ArgumentCreation::validate( $context, $parentId, $pro, $spelling )['status'],
+			'Creation handoff refuses an apostrophe duplicate' );
+		check( !ArgumentCreation::creationAllowed( $context, $literal, $parentId, $pro, $config, EDIT_NEW,
+			new WikitextContent( $newText ) ), 'Final PageForms guard also refuses this duplicate' );
+	}
+	same( "WD attachment l'esprit", $straight->getText(), 'No existing page has been renamed' );
 	$exact = ArgumentCandidates::find( $context, 'WD attachment alias', $candidateParent );
 	same( 'exact', $exact['status'], 'Exact alias resolves without the search index' );
 	same( $childSelection, $exact['exact']['selection'], 'Selection is the actual child identity and revision' );
