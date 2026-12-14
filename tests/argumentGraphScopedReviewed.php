@@ -375,6 +375,10 @@ try {
 	$identityAdmin->query( "REVOKE SELECT ON $identityView FROM '$identityUser'@'localhost'" );
 	same( 'unavailable', $read()['status'], 'Actual reader refuses revoked view access' );
 	same( false, $observation->runLocked( 'status' )['seal']['binding_available'], 'Planner refuses revoked view access' );
+	$refusedAudit = $observation->runLocked( 'seal-audit' );
+	same( 'unavailable', $refusedAudit['detail']['status'], 'Explicit audit refuses revoked view without aborting campaign' );
+	same( 'seal-metadata-unavailable', $refusedAudit['detail']['reason'], 'Precise refusal after canceling optional SQL read' );
+	same( false, $refusedAudit['seal']['planner_current'], 'Revoked view grants no planner authority' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'closed', $registered );
@@ -480,6 +484,34 @@ try {
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
 		$httpLab->close();
 		$httpLab = null;
+	}
+
+	// A real ordinary repair must still work with SELECT revoked.
+	// Keep the fixture's global authority lifecycle explicit; do not
+	// restore the optional view until the fallback and checkpoint pass.
+	$identityAdmin = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$identityAdmin->query( "REVOKE SELECT ON $identityView FROM '$identityUser'@'localhost'" );
+	try {
+		$save( $childTitle, '{{Argument|text=Verified fallback without metadata access}}' );
+		$cold( $child->getPageId() );
+		$cold( $parent->getPageId() );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Real maintenance survives optional SELECT refusal' );
+		same( 0, $pass['dependency_observation']['scope_published'], 'No local proof without metadata access' );
+		same( 0, $pass['dependency_observation']['planner_indexed'], 'No index trust after grant revocation' );
+		same( 1, $pass['dependency_observation']['planner_fallback'], 'Ordinary verified scan in the same pass' );
+		same( [], Journal::pending( $db ), 'Fallback acknowledges only genuinely repaired dirty entries' );
+		$commit();
+		$checkpoint();
+		same( 'candidate', $read()['status'], 'Global reader restored after verified fallback' );
+		$commit();
+		echo "WD_RESTRICTED_IDENTITY_FALLBACK=PASS $language mysql\n";
+	} finally {
+		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
+		$identityAdmin->close();
 	}
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );

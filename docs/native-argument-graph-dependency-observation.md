@@ -412,3 +412,12 @@ scope authority first on rollback, remove scope then seal, and only then
 remove the restricted view/grants if no longer used. Retain all original
 dependency index rows. The disposable fixture cannot certify real
 production SQL privileges, performance or FPM parity.
+
+MediaWiki 1.43 can raise DBQueryError despite QUERY_SILENCE_ERRORS for
+an error during a transaction. The optional CLI dictionary read owns a
+cancelable atomic subsection; only the enumerated access/missing-view
+errors from the exact read are converted to unavailable AFTER successful
+cancellation. Savepoint failures, unexpected query errors and connection
+loss propagate. The enclosing transaction and native journal contract are
+not replaced or committed by the optional read. A refused local plan must
+fall back to the existing independently verified ordinary repair.

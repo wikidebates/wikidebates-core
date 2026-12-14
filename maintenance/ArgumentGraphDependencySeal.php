@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -100,26 +101,48 @@ final class ArgumentGraphDependencySeal {
 			$names[] = $this->db->getDBname() . '/' . $table;
 		}
 		$list = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ), $names ) );
-		$result = $this->db->query( "SELECT NAME AS name, TABLE_ID AS table_id, SPACE AS space_id
-			FROM {$source['relation']} WHERE BINARY NAME IN ($list) AND ({$source['predicate']})",
-			__METHOD__, IDatabase::QUERY_SILENCE_ERRORS );
-		if ( $result === false ) {
-			if ( !in_array( (int)$this->db->lastErrno(), [ 1044, 1049, 1142, 1146, 1227, 1356, 1449 ], true ) ) {
-				throw new RuntimeException( 'Dependency seal physical identity query failed' );
+		$caller = __METHOD__;
+		$refusals = [ 1044, 1049, 1142, 1146, 1227, 1356, 1449 ];
+		$read = function () use ( $source, $list, $names, $caller, $refusals ): ?array {
+			$result = $this->db->query( "SELECT NAME AS name, TABLE_ID AS table_id, SPACE AS space_id
+				FROM {$source['relation']} WHERE BINARY NAME IN ($list) AND ({$source['predicate']})",
+				$caller, IDatabase::QUERY_SILENCE_ERRORS );
+			if ( $result === false ) {
+				if ( !in_array( (int)$this->db->lastErrno(), $refusals, true ) ) {
+					throw new RuntimeException( 'Dependency seal physical identity query failed' );
+				}
+				return null;
+			}
+			$ids = [];
+			foreach ( $result as $row ) {
+				if ( !in_array( $row->name, $names, true ) || isset( $ids[$row->name] ) ||
+					!preg_match( '/^[1-9][0-9]{0,19}$/D', (string)$row->table_id ) ||
+					!preg_match( '/^(0|[1-9][0-9]{0,19})$/D', (string)$row->space_id ) ) {
+					return null;
+				}
+				$ids[$row->name] = [ (string)$row->table_id, (string)$row->space_id ];
+			}
+			ksort( $ids, SORT_STRING );
+			return count( $ids ) === count( $names ) ? $ids : null;
+		};
+		try {
+			// MediaWiki 1.43 deliberately ignores QUERY_SILENCE_ERRORS
+			// for errors that invalidate its transaction state. Isolate
+			// this read-only optional query in a cancelable savepoint,
+			// keeping all existing table metadata/epoch locks on success.
+			// A permission refusal is handled ONLY after cancellation.
+			return $this->db->trxLevel() ? $this->db->doAtomicSection(
+				$caller . '-read', $read, IDatabase::ATOMIC_CANCELABLE
+			) : $read();
+		} catch ( DBQueryError $error ) {
+			// Never swallow a failed savepoint/rollback, connection loss,
+			// timeout, deadlock, unexpected SQL or another caller's error.
+			if ( get_class( $error ) !== DBQueryError::class || $error->fname !== $caller ||
+				!in_array( (int)$error->errno, $refusals, true ) ) {
+				throw $error;
 			}
 			return null;
 		}
-		$ids = [];
-		foreach ( $result as $row ) {
-			if ( !in_array( $row->name, $names, true ) || isset( $ids[$row->name] ) ||
-				!preg_match( '/^[1-9][0-9]{0,19}$/D', (string)$row->table_id ) ||
-				!preg_match( '/^(0|[1-9][0-9]{0,19})$/D', (string)$row->space_id ) ) {
-				return null;
-			}
-			$ids[$row->name] = [ (string)$row->table_id, (string)$row->space_id ];
-		}
-		ksort( $ids, SORT_STRING );
-		return count( $ids ) === count( $names ) ? $ids : null;
 	}
 
 	/**
