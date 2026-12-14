@@ -1,0 +1,361 @@
+<?php
+
+/** Real owned MariaDB installation, actual scoped producer, parser and API. */
+$language = $argv[1] ?? '';
+if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
+	getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
+	throw new RuntimeException( 'Expected isolated FR/EN MariaDB fixture' );
+}
+putenv( 'WD_TEST_LANGUAGE=' . $language );
+putenv( 'WD_TEST_EXTENSIONS=' );
+define( 'WD_TEST_CREATION_CACHE', true );
+define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+$token = str_repeat( 'd', 32 );
+$review = [
+	'language' => $language, 'campaign_id' => $token,
+	'database_sha256' => str_repeat( 'b', 64 ), 'capture_sha256' => str_repeat( 'c', 64 ),
+	'producer_runtime_sha256' => str_repeat( 'd', 64 ), 'maintenance_runtime_sha256' => str_repeat( 'e', 64 ),
+	'review_sha256' => str_repeat( 'f', 64 ), 'web_deployment_sha256' => str_repeat( 'a', 64 ),
+	'reader_review_sha256' => str_repeat( '9', 64 ),
+	'schema_sha256' => [
+		'wk_argument_graph_change' => str_repeat( '1', 64 ),
+		'wk_argument_graph_edge' => str_repeat( '2', 64 ),
+		'wk_argument_graph_page' => str_repeat( '3', 64 ),
+	],
+];
+define( 'WD_TEST_GRAPH_READ_REVIEW', $review );
+$base = hash( 'sha256', serialize( [
+	'wikidebates-graph-reviewed-maintenance-v1', $language, $token,
+	$review['database_sha256'], $review['capture_sha256'], $review['producer_runtime_sha256'],
+	$review['maintenance_runtime_sha256'], $review['review_sha256'], ...array_values( $review['schema_sha256'] ),
+] ) );
+define( 'WD_TEST_GRAPH_SCOPED_CONTRACT', hash( 'sha256', serialize( [
+	'wikidebates-graph-reviewed-read-v1', $base, $review['web_deployment_sha256'], $review['reader_review_sha256'],
+] ) ) );
+require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyObservationInstallation.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+
+use MediaWiki\Api\ApiMain;
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Context\DerivativeContext;
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Request\FauxRequest;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
+use MediaWiki\User\User;
+use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\IDBAccessObject;
+
+check( $testSocket && preg_match( '/^wd_isolated_[0-9a-f]{16}$/D', $testDatabase ),
+	'Only disposable isolated database allowed' );
+checkIsolatedSocket( $testSocket );
+$services = MediaWikiServices::getInstance();
+$db = GraphStore::database();
+$contract = GraphReadReview::configuredContract( $language );
+same( WD_TEST_GRAPH_SCOPED_CONTRACT, $contract, 'Exact synthetic reviewed reader domain' );
+check( Publication::enabledForContract( $contract ), 'Explicit scoped test review configured' );
+$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$flush = static function () use ( $commit ): void {
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+};
+$user = User::newSystemUser( 'WD reviewed scope fixture', [ 'steal' => false ] );
+check( $user !== null, 'Fixture user exists' );
+$services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
+$context = RequestContext::getMain();
+$context->setUser( $user );
+$save = static function ( Title $title, string $text ) use ( $services, $user, $flush ): RevisionRecord {
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph reviewed scope fixture' ) );
+	check( $updater->wasSuccessful(), 'Fixture save succeeded' );
+	$revision = $updater->getNewRevision();
+	check( $revision instanceof RevisionRecord, 'Saved revision returned' );
+	$flush();
+	return $revision;
+};
+$cold = static function ( int $id ) use ( $services, $commit ): void {
+	$page = $services->getPageStore()->getPageById( $id, IDBAccessObject::READ_LATEST );
+	$services->getParserCache()->deleteOptionsKey( $page );
+	$commit();
+};
+$config = AutoParentLink::supportedConfig( $language );
+$wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
+	$body . '</includeonly>';
+$save( Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] ),
+	$wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' ) );
+$pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
+$con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
+$save( Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] ),
+	$wrap( '{{#debate:render|pro-arguments={{{' . $pro . '|}}}|con-arguments={{{' . $con . '|}}}}}' ) );
+$childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '|}}}⟬{{{' .
+	$config['childWarningsParam'] . '|}}}⟭' );
+foreach ( $config['types'] as $type ) {
+	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$childTitle = Title::newFromText( 'WD reviewed affected child' );
+$parentTitle = Title::newFromText( 'WD reviewed affected parent' );
+$independentTitle = Title::newFromText( 'WD reviewed independent child' );
+$independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
+$child = $save( $childTitle, '{{Argument}}' );
+$parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+$independent = $save( $independentTitle, '{{Argument}}' );
+$independentParent = $save( $independentParentTitle,
+	'{{Argument|justifications={{Justification|page=WD reviewed independent child}}}}' );
+same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
+$commit();
+$owner = new GraphInstallation( $db, $token );
+$owner->acquire();
+try {
+	$owner->configure();
+	$installed = $owner->install();
+	foreach ( [ $child, $parent, $independent, $independentParent ] as $revision ) {
+		$cold( $revision->getPageId() );
+		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
+			'Seed actual owned graph' );
+		$commit();
+	}
+	same( 'observations-match', GraphStoredAudit::run( $language, 100000, 10, null, true, true )['status'],
+		'Independent audit of actual owned graph' );
+	$commit();
+	$checkpoint = static function () use ( $db, $contract, $commit ): void {
+		$epoch = Journal::epoch( $db );
+		$commit();
+		check( Journal::checkpoint( $db, $epoch, $contract, time() + 300, time() ), 'Fixture reviewed baseline' );
+		$commit();
+	};
+	$checkpoint();
+	$observation = new ArgumentGraphDependencyObservationInstallation( $db, $token,
+		$installed['database_sha256'], $contract );
+	$observation->runLocked( 'install' );
+	same( 'unavailable', $observation->runLocked( 'scope-install' )['detail']['status'],
+		'No publication storage without installed mutation seal' );
+	$observation->runLocked( 'start' );
+	for ( $i = 0; $i < 10; $i++ ) {
+		$state = $observation->runLocked( 'step', 100 );
+		if ( $state['generation_matches_observed'] ) {
+			break;
+		}
+	}
+	check( $state['generation_matches_observed'], 'Initial isolated index verified' );
+	same( 'installed', $observation->runLocked( 'seal-install' )['detail']['status'], 'Real mutation seal installed' );
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Exact retained rows sealed' );
+	$storage = $observation->runLocked( 'scope-install' );
+	same( 'installed', $storage['detail']['status'], 'Explicit owned scope storage installed' );
+	same( 'owned', $storage['scope_storage'], 'Owned publication inventory' );
+	check( !$storage['readers_enabled'], 'Schema alone does not grant reader authority' );
+	try {
+		$observation->runLocked( 'seal-rollback' );
+		throw new LogicException( 'Expected rollback ordering refusal' );
+	} catch ( RuntimeException $error ) {
+		check( str_contains( $error->getMessage(), 'Remove scoped publication' ), 'Publication removed before seal' );
+	}
+	$commit();
+
+	$read = static function ( bool $registered = false ) use (
+		$context, $services, $user, $independent, $independentTitle, $language, $contract
+	): array {
+		$context->setUser( $registered ? $user : $services->getUserFactory()->newAnonymous() );
+		try {
+			return GraphParentNavigation::observeCurrent( $independent->getPageId(), $independentTitle->getDBkey(),
+				$independent->getId(), $language, $contract, viewer: $context->getAuthority() );
+		} finally {
+			$context->setUser( $user );
+		}
+	};
+	$render = static function ( Title $title, int $revision, bool $registered = false ) use (
+		$context, $services, $user
+	): ParserOutput {
+		$context->setTitle( $title );
+		$context->setUser( $registered ? $user : $services->getUserFactory()->newAnonymous() );
+		$context->setRequest( new FauxRequest() );
+		try {
+			$options = $registered ? ParserOptions::newFromContext( $context ) : ParserOptions::newFromAnon();
+			$options->setRenderReason( 'page-view' );
+			return $services->getParserFactory()->create()->parse( '{{Argument}}', $title, $options, true, true, $revision );
+		} finally {
+			$context->setUser( $user );
+		}
+	};
+	$api = static function ( bool $registered ) use ( $context, $services, $user, $independentTitle ): string {
+		$originalRequest = $context->getRequest();
+		$originalTitle = $context->getTitle();
+		$originalUser = $context->getUser();
+		$derived = new DerivativeContext( $context );
+		$derived->setUser( $registered ? $user : $services->getUserFactory()->newAnonymous() );
+		$derived->setRequest( new FauxRequest( [
+			'action' => 'parse', 'prop' => 'text|revid', 'formatversion' => 2,
+			'page' => $independentTitle->getPrefixedText(),
+		] ) );
+		$context->setRequest( $derived->getRequest() );
+		$context->setUser( $derived->getUser() );
+		try {
+			$main = new ApiMain( $derived, false, true );
+			$main->execute();
+			$data = $main->getResult()->getResultData( [ 'parse' ], [ 'Strip' => 'all' ] );
+			check( is_string( $data['text'] ?? null ), 'Real ApiParse output' );
+			return $data['text'];
+		} finally {
+			$context->setRequest( $originalRequest );
+			$context->setTitle( $originalTitle );
+			$context->setUser( $originalUser );
+		}
+	};
+	$showsParent = static fn ( string $html ): bool =>
+		( str_contains( $html, $independentParentTitle->getPrefixedText() ) ||
+			str_contains( $html, $independentParentTitle->getDBkey() ) ) &&
+		!str_contains( $html, 'wk-graph-navigation-unavailable' );
+	same( 'candidate', $read()['status'], 'Independent clean baseline navigation' );
+	$updated = $save( $childTitle, '{{Argument|text=Updated literal source}}' );
+	$cold( $child->getPageId() );
+	$cold( $parent->getPageId() );
+	$epoch = Journal::epoch( $db );
+	$tokens = Journal::pending( $db, 101 );
+	$commit();
+	check( $tokens !== [], 'Native capture recorded real saved mutation' );
+	same( 'unavailable', $read()['status'], 'No local publication yet' );
+	$prepare = static function () use ( $observation ): ArgumentGraphNavigationImpact {
+		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+		same( 'prepared', $result['status'], 'Actual sealed producer prepares exact complete scope' );
+		$reference = $result['reference'];
+		same( 'published', $reference->publishReviewed()['status'], 'Actual producer atomically publishes' );
+		return $reference;
+	};
+	$reference = $prepare();
+	$loaded = Publication::load( $db, $contract, time() );
+	$commit();
+	check( isset( $loaded['index_seal'] ), 'Only sealed publication used for actual reader' );
+	foreach ( [ false, true ] as $registered ) {
+		$reading = $read( $registered );
+		same( 'candidate', $reading['status'], 'Independent actual primary read while global fence is closed' );
+		check( $reading['scoped'], 'Actual reader used scoped proof' );
+		$output = $render( $independentTitle, $independent->getId(), $registered );
+		check( $showsParent( $output->getText() ), 'Real parser displays independent parent' );
+		same( 0, $output->getCacheExpiry(), 'Scoped HTML not cacheable' );
+		same( [ 'status' => 'blocked' ], $output->getExtensionData( GraphRenderCache::DATA_KEY ),
+			'Scoped HTML cannot become a neutral/global cache proof' );
+		check( $showsParent( $api( $registered ) ), 'Real current ApiParse displays independent parent' );
+	}
+	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
+		'Affected subject never consumes old relations' );
+	$denied = $independentParentTitle->getDBkey();
+	$deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $viewer, $action, &$result ) use ( $denied ): bool {
+			if ( $action === 'read' && $viewer->isRegistered() && $title->getDBkey() === $denied ) {
+				$result = 'badaccess-group0';
+				return false;
+			}
+			return true;
+		} );
+	try {
+		same( 'permission-unavailable', $read( true )['reason'], 'Actual registered reader permission required' );
+		same( 'candidate', $read()['status'], 'Public independent reader remains available' );
+	} finally {
+		$deny = null;
+	}
+	$commit();
+
+	// Equal-count corruption leaves the old graph epoch/marker untouched.
+	$index = ArgumentGraphDependencyIndex::TABLE;
+	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $index )
+		->where( [ 'wdi_source' => $child->getPageId(), 'wdi_reason' => 'stored-source' ] )
+		->limit( 1 )->caller( __METHOD__ )->fetchRow();
+	check( $stored !== [], 'Exact stored source dependency exists' );
+	$commit();
+	$db->update( $index, [ 'wdi_reason' => 'altered-reason' ], $stored, __METHOD__ );
+	$commit();
+	same( $epoch, Journal::epoch( $db ), 'Corruption does not change graph epoch' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Actual reader refuses same-epoch mutation' );
+	$db->update( $index, $stored, array_replace( $stored, [ 'wdi_reason' => 'altered-reason' ] ), __METHOD__ );
+	$commit();
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Exact restored index resealed' );
+	$reference = $prepare();
+
+	// DDL bypasses row triggers. Physical identity must refuse even
+	// before any restoration DML changes the mutation counter.
+	$rows = array_map( static fn ( object $row ): array => (array)$row,
+		iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )->from( $index )
+			->caller( __METHOD__ )->fetchResultSet(), false ) );
+	$commit();
+	$other = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$other->query( "TRUNCATE TABLE $index" );
+	same( 'unavailable', $read()['status'], 'Physical replacement refuses real scoped reader' );
+	$db->insert( $index, $rows, __METHOD__ );
+	$commit();
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Restored table independently resealed' );
+	$reference = $prepare();
+	$planner = $observation->plannerSeal();
+	$writer = static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $planner ): void {
+		$status = ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $ids );
+		same( 'synchronized', $status, 'Real verified dependency writer' );
+		$planner->finish( $connection, $before, $after, true );
+	};
+	$intermediate = 0;
+	$result = $reference->runPublishedReviewed( 1, $writer, static function ( array $report ) use (
+		$db, $contract, $commit, $read, &$intermediate
+	): void {
+		if ( $report['processed_sources'] < $report['planned_sources'] ) {
+			$intermediate++;
+			$continued = Publication::load( $db, $contract, time() );
+			$commit();
+			check( isset( $continued['continuation'], $continued['index_seal'] ),
+				'Publication and seal advance in same transaction' );
+			same( 'candidate', $read()['status'], 'Independent reader stays available after actual chunk' );
+		}
+	} );
+	same( 'reconciled-candidates', $result['status'], 'Prepared batch consumed by real verified writer' );
+	same( 'indexed', $result['planner_mode'], 'No ordinary full-scan plan for scoped producer' );
+	check( $intermediate > 0, 'At least one real intermediate publication' );
+	same( null, Publication::load( $db, $contract, time() ), 'Final chunk removes publication' );
+	same( [], Journal::pending( $db ), 'All exact original tokens acknowledged only by writer' );
+	$commit();
+	$checkpoint();
+
+	// The production maintenance entry point itself, not just its
+	// explicit preparation API, must consume the prepared local batch.
+	$save( $childTitle, '{{Argument|text=Second actual source change}}' );
+	$cold( $child->getPageId() );
+	$cold( $parent->getPageId() );
+	$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+		static fn () => $owner->verifyInstalled( $contract ),
+		static function ( string $event, array $data ): void {},
+		[ 'language' => $language, 'contract' => $contract ], $observation );
+	same( 'processed', $pass['status'], 'Actual maintenance completes real edit' );
+	$report = $pass['dependency_observation'];
+	same( 1, $report['scope_prepared'], 'Actual pass prepares local scope' );
+	same( 1, $report['scope_published'], 'Actual pass publishes local scope' );
+	same( 1, $report['planner_indexed'], 'Actual pass consumes sealed plan' );
+	same( 0, $report['planner_matching'], 'Ordinary full-scan comparison bypassed' );
+	same( 0, $report['scope_guard_refusals'], 'No guard refusal for intact proof' );
+	same( [], Journal::pending( $db ), 'Actual pass drains journal' );
+	$commit();
+	$checkpoint();
+	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
+	$observation->runLocked( 'seal-rollback' );
+	$observation->runLocked( 'rollback' );
+	$owner->rollback();
+	$commit();
+	echo "WD_GRAPH_REVIEWED_SCOPED_READER=PASS $language mysql\n";
+} finally {
+	$owner->release();
+}
