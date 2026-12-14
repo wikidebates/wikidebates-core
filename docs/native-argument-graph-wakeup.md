@@ -394,3 +394,33 @@ are not current reads. No production query or cache stamp consumes it.
 Future work must bind an independently complete, atomically maintained
 dependency index and impact witness to publication, and separately
 verify all current public identities, permissions and expiry.
+
+### Atomic shadow-index maintenance in the real bounded repair transaction
+
+The lab now exercises the real GraphRepairBatch writer with an explicit
+experimental outer atomic section. Its synchronizer receives exactly the
+prepared source IDs and the old/new repair epochs after all normal graph
+writes and exact token acknowledgements, before the owning commit. It
+derives replacement rows from current locked states and edges for only
+those IDs, removes obsolete index rows, inserts their replacements, and
+advances a singleton shadow generation in the same transaction. The
+normal apply and runCampaign paths are unchanged and do not call it.
+
+The isolated test initializer creates the fixture generation under a
+repair lock; it is deliberately not a scalable production backfill.
+The increment is bounded to 100 sources and 5000 matched/normalized
+rows; a stale, missing or over-budget generation refuses and rolls back
+the indexed repair. A normal graph writer that does not maintain the
+shadow index advances the actual epoch and makes the old generation
+unusable. A generation observation is not permission to read and cannot
+detect arbitrary same-epoch corruption.
+
+The FR/EN SQLite/MariaDB batch tests check real missing-to-resolved
+relations, removal and restoration, exact full-row parity, independent
+MariaDB visibility of the graph/journal/index generation together,
+rollback after a deliberately injected post-index-write error, late
+token replacement and stale-generation refusal. No production table,
+hook, reader, checkpoint or cache admission is changed. Multi-chunk
+maintenance, direct stage/discard, expiry-only writes, recovery and an
+online generation backfill still require a unified reviewed contract
+before any production use.

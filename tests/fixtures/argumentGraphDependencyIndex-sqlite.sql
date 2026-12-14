@@ -8,3 +8,9 @@ CREATE TABLE /*_*/wd_lab_graph_dependency_index (
 );
 CREATE INDEX /*i*/wdi_name ON /*_*/wd_lab_graph_dependency_index (wdi_namespace, wdi_title, wdi_source);
 CREATE INDEX /*i*/wdi_id ON /*_*/wd_lab_graph_dependency_index (wdi_page, wdi_source);
+CREATE TABLE /*_*/wd_lab_graph_dependency_generation (
+	wdg_id INTEGER NOT NULL,
+	wdg_epoch INTEGER NOT NULL,
+	wdg_rows INTEGER NOT NULL,
+	PRIMARY KEY (wdg_id)
+);

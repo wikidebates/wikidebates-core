@@ -8,3 +8,9 @@ CREATE TABLE /*_*/wd_lab_graph_dependency_index (
 	KEY /*i*/wdi_name (wdi_namespace, wdi_title, wdi_source),
 	KEY /*i*/wdi_id (wdi_page, wdi_source)
 ) /*$wgDBTableOptions*/;
+CREATE TABLE /*_*/wd_lab_graph_dependency_generation (
+	wdg_id INT UNSIGNED NOT NULL,
+	wdg_epoch BIGINT UNSIGNED NOT NULL,
+	wdg_rows INT UNSIGNED NOT NULL,
+	PRIMARY KEY (wdg_id)
+) /*$wgDBTableOptions*/;

@@ -1,5 +1,6 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
@@ -12,6 +13,8 @@ use Wikimedia\Rdbms\IDatabase;
  */
 final class ArgumentGraphDependencyIndex {
 	public const TABLE = 'wd_lab_graph_dependency_index';
+	public const GENERATION = 'wd_lab_graph_dependency_generation';
+	private const MAX_BATCH_ROWS = 5000;
 	private const MAX_STATES = 100000;
 	private const MAX_EDGES = 250000;
 	private const MAX_ROWS = 150000;
@@ -43,10 +46,27 @@ final class ArgumentGraphDependencyIndex {
 	 * ID-only observation. Preserve namespace and role in the row key.
 	 * A malformed input aborts the whole proposed index, not just its row.
 	 */
-	public static function expected( IDatabase $db ): array {
+	public static function expected( IDatabase $db, ?array $sources = null, bool $lock = false ): array {
+		if ( $sources !== null ) {
+			if ( !$sources || !array_is_list( $sources ) || count( $sources ) > 100 ) {
+				return self::unavailable( 'source-budget' );
+			}
+			foreach ( $sources as $id ) {
+				if ( !self::validId( $id ) ) {
+					return self::unavailable( 'invalid-source' );
+				}
+			}
+			if ( count( array_unique( $sources ) ) !== count( $sources ) ) {
+				return self::unavailable( 'duplicate-source' );
+			}
+		}
+		if ( $lock && !$db->trxLevel() ) {
+			throw new LogicException( 'A current locked observation needs an owning transaction' );
+		}
+		$limit = $sources === null ? self::MAX_ROWS : self::MAX_BATCH_ROWS;
 		$rows = [];
 		$add = static function ( int $source, int $namespace, string $title, int $page,
-			string $reason ) use ( &$rows ): void {
+			string $reason ) use ( &$rows, $limit ): void {
 			if ( !self::validId( $source ) || !self::validId( $page, true ) ||
 				( $title === '' ? ( $page === 0 || $namespace !== NS_MAIN ) :
 					!self::validName( $namespace, $title ) ) ) {
@@ -54,14 +74,21 @@ final class ArgumentGraphDependencyIndex {
 			}
 			$row = compact( 'source', 'namespace', 'title', 'page', 'reason' );
 			$rows[self::key( $row )] = $row;
-			if ( count( $rows ) > self::MAX_ROWS ) {
+			if ( count( $rows ) > $limit ) {
 				throw new UnexpectedValueException( 'index-budget' );
 			}
 		};
 		$states = $edges = 0;
 		try {
-			foreach ( $db->newSelectQueryBuilder()->select( [ 'wagp_page', 'wagp_title', 'wagp_dependencies' ] )
-				->from( GraphStore::PAGES )->limit( self::MAX_STATES + 1 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$stateQuery = $db->newSelectQueryBuilder()->select( [ 'wagp_page', 'wagp_title', 'wagp_dependencies' ] )
+				->from( GraphStore::PAGES )->limit( self::MAX_STATES + 1 )->caller( __METHOD__ );
+			if ( $sources !== null ) {
+				$stateQuery->where( [ 'wagp_page' => $sources ] );
+			}
+			if ( $lock ) {
+				$stateQuery->forUpdate();
+			}
+			foreach ( $stateQuery->fetchResultSet() as $row ) {
 				if ( ++$states > self::MAX_STATES ) {
 					return self::unavailable( 'state-budget' );
 				}
@@ -89,11 +116,19 @@ final class ArgumentGraphDependencyIndex {
 					$add( $id, $dep['namespace'], $dep['title'], $dep['page'], 'transclusion' );
 				}
 			}
-			foreach ( $db->newSelectQueryBuilder()->select( [
+			$edgeLimit = $sources === null ? self::MAX_EDGES : self::MAX_BATCH_ROWS;
+			$edgeQuery = $db->newSelectQueryBuilder()->select( [
 				'wage_parent', 'wage_target_title', 'wage_target_page', 'wage_target_revision',
 				'wage_child', 'wage_resolution', 'wage_trace',
-			] )->from( GraphStore::EDGES )->limit( self::MAX_EDGES + 1 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
-				if ( ++$edges > self::MAX_EDGES ) {
+			] )->from( GraphStore::EDGES )->limit( $edgeLimit + 1 )->caller( __METHOD__ );
+			if ( $sources !== null ) {
+				$edgeQuery->where( [ 'wage_parent' => $sources ] );
+			}
+			if ( $lock ) {
+				$edgeQuery->forUpdate();
+			}
+			foreach ( $edgeQuery->fetchResultSet() as $row ) {
+				if ( ++$edges > $edgeLimit ) {
 					return self::unavailable( 'edge-budget' );
 				}
 				$id = (int)$row->wage_parent;
@@ -129,6 +164,109 @@ final class ArgumentGraphDependencyIndex {
 			'status' => 'candidate', 'authoritative' => false,
 			'rows' => array_values( $rows ), 'states' => $states, 'edges' => $edges,
 		];
+	}
+
+	private static function insertRows( IDatabase $db, array $rows ): void {
+		foreach ( array_chunk( $rows, 100 ) as $chunk ) {
+			$db->insert( self::TABLE, array_map( static fn ( array $row ): array => [
+				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
+				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
+			], $chunk ), __METHOD__ );
+		}
+	}
+
+	/**
+	 * Initial generation for SMALL disposable fixtures. Full current scan
+	 * under the repair lock is intentionally not a production migration
+	 * strategy. DDL must have completed before this transaction starts.
+	 * Never adopt an existing generation or silently replace its rows.
+	 */
+	public static function initializeFixture( IDatabase $db ): array {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db ): array {
+			$epoch = Journal::epoch( $db, true );
+			foreach ( [ self::TABLE => 'wdi_source', self::GENERATION => 'wdg_id' ] as $table => $column ) {
+				if ( $db->newSelectQueryBuilder()->select( $column )->from( $table )
+					->limit( 1 )->forUpdate()->caller( __METHOD__ )->fetchField() !== false ) {
+					throw new RuntimeException( 'fixture-index-not-empty' );
+				}
+			}
+			$expected = self::expected( $db, null, true );
+			if ( $expected['status'] !== 'candidate' ) {
+				throw new RuntimeException( 'fixture-index-baseline-unavailable' );
+			}
+			self::insertRows( $db, $expected['rows'] );
+			$db->insert( self::GENERATION, [
+				'wdg_id' => 1, 'wdg_epoch' => $epoch, 'wdg_rows' => count( $expected['rows'] ),
+			], __METHOD__ );
+			return [ 'epoch' => $epoch, 'rows' => count( $expected['rows'] ), 'authoritative' => false ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Called only by the experimental batch path, after graph writes and
+	 * exact journal acknowledgements but BEFORE their owning commit.
+	 * Sources are supplied by the actual prepared batch, never by a
+	 * subsequent dirty-journal scan. No parsing or full scan here.
+	 * Throw on refusal: the enclosing transaction must roll back ALL
+	 * graph changes, acknowledgements, index rows and generation.
+	 */
+	public static function synchronize( IDatabase $db, int $before, int $after, array $sources ): void {
+		if ( !$db->trxLevel() || $before < 1 || $after <= $before ||
+			Journal::epoch( $db, true ) !== $after ) {
+			throw new RuntimeException( 'fixture-index-invalid-boundary' );
+		}
+		$control = $db->newSelectQueryBuilder()->select( [ 'wdg_epoch', 'wdg_rows' ] )
+			->from( self::GENERATION )->where( [ 'wdg_id' => 1 ] )
+			->forUpdate()->caller( __METHOD__ )->fetchRow();
+		if ( !$control || (int)$control->wdg_epoch !== $before ||
+			(int)$control->wdg_rows < 0 || (int)$control->wdg_rows > self::MAX_ROWS ) {
+			throw new RuntimeException( 'fixture-index-stale-generation' );
+		}
+		$expected = self::expected( $db, $sources, true );
+		if ( $expected['status'] !== 'candidate' ) {
+			throw new RuntimeException( 'fixture-index-projection-unavailable' );
+		}
+		// Check the old batch size before deleting, and bound total
+		// maintained rows. A source excluded by GraphStore has no state
+		// or outgoing edges, so its obsolete index rows are just removed.
+		$old = 0;
+		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
+			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			if ( ++$old > self::MAX_BATCH_ROWS ) {
+				throw new RuntimeException( 'fixture-index-write-budget' );
+			}
+		}
+		$count = (int)$control->wdg_rows - $old + count( $expected['rows'] );
+		if ( $old > (int)$control->wdg_rows || $count < 0 || $count > self::MAX_ROWS ) {
+			throw new RuntimeException( 'fixture-index-row-budget' );
+		}
+		$db->delete( self::TABLE, [ 'wdi_source' => $sources ], __METHOD__ );
+		if ( $db->affectedRows() !== $old ) {
+			throw new RuntimeException( 'fixture-index-delete-mismatch' );
+		}
+		self::insertRows( $db, $expected['rows'] );
+		$db->update( self::GENERATION, [ 'wdg_epoch' => $after, 'wdg_rows' => $count ],
+			[ 'wdg_id' => 1, 'wdg_epoch' => $before ], __METHOD__ );
+		if ( $db->affectedRows() !== 1 ) {
+			throw new RuntimeException( 'fixture-index-generation-mismatch' );
+		}
+	}
+
+	/**
+	 * Single-statement generation observation, not an authorization or
+	 * protection for a later SELECT. Unindexed writers advance the real
+	 * epoch; missing/stale generation cannot be used as current evidence.
+	 * It does not detect arbitrary index corruption at the same epoch.
+	 */
+	public static function generationMatches( IDatabase $db ): bool {
+		$index = $db->tableName( self::GENERATION );
+		$journal = $db->tableName( Journal::TABLE );
+		$row = $db->query( "SELECT 1 FROM $index AS wd_idx JOIN $journal AS wd_graph
+			ON wd_graph.wagc_generation=wd_idx.wdg_epoch
+			WHERE wd_idx.wdg_id=1 AND wd_graph.wagc_namespace=-1 AND wd_graph.wagc_title=''
+				AND wd_graph.wagc_page=0 AND wd_graph.wagc_generation>0", __METHOD__ )->fetchField();
+		return $row !== false;
 	}
 
 	private static function fields(): array {

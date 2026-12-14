@@ -11,6 +11,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedFence.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -32,6 +33,7 @@ $db = GraphStore::database();
 foreach ( [ 'page', 'edge', 'change' ] as $table ) {
 	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
 }
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
 Journal::initialize( $db );
 $commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $flush = static function () use ( $commit ): void {
@@ -90,6 +92,17 @@ $publish = static function () use ( $db, $epoch, $commit, $contract, $now ): voi
 $publish();
 check( $fence(), 'Fixture fence initially matches' );
 $commit();
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Empty index is not a current generation' );
+$commit();
+$baselineIndex = ArgumentGraphDependencyIndex::initializeFixture( $db );
+$commit();
+same( false, $baselineIndex['authoritative'], 'Lab generation never certifies the graph' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Initial shadow generation matches repair epoch' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Exact initial shadow rows' );
+$commit();
+$syncIndex = static function ( IDatabase $connection, int $from, int $to, array $sources ): void {
+	ArgumentGraphDependencyIndex::synchronize( $connection, $from, $to, $sources );
+};
 
 $identity = static fn ( Title $title, int $id ): array =>
 	[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'page' => $id ];
@@ -156,16 +169,35 @@ $observedEdge = static function () use ( $observer, $parentId ): string {
 $observedPending = static fn (): int => (int)$observer->query(
 	'SELECT COUNT(*) AS n FROM wk_argument_graph_change WHERE wagc_namespace<>-1'
 )->fetch_assoc()['n'];
+$indexRelation = static fn (): int => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
+	->from( ArgumentGraphDependencyIndex::TABLE )->where( [
+		'wdi_source' => $parentId, 'wdi_page' => $childId, 'wdi_reason' => 'resolved-child',
+	] )->caller( __METHOD__ )->fetchField();
+$observedIndex = static fn (): int => (int)$observer->query(
+	"SELECT COUNT(*) AS n FROM wd_lab_graph_dependency_index
+	WHERE wdi_source=$parentId AND wdi_page=$childId AND wdi_reason='resolved-child'"
+)->fetch_assoc()['n'];
+$observedIndexEpoch = static fn (): int => (int)$observer->query(
+	'SELECT wdg_epoch FROM wd_lab_graph_dependency_generation WHERE wdg_id=1'
+)->fetch_assoc()['wdg_epoch'];
+same( 0, $indexRelation(), 'Missing child has no resolved-ID observation yet' );
+$commit();
 if ( $observer !== null ) {
 	$pendingBefore = $observedPending();
+	same( 0, $observedIndex(), 'Independent reader sees old index' );
+	same( $before, $observedIndexEpoch(), 'Independent reader sees old generation' );
 	same( 'missing', $observedEdge(), 'Other connection sees old edge before repair' );
 	check( $pendingBefore >= 1, 'Other connection sees pending identities' );
 }
 // Keep the outer transaction open to test visibility and rollback of a
 // successful nested batch. No parsing occurs under these writer locks.
 $db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
-$result = $plan['batch']->apply();
+$result = $plan['batch']->applyWithExperimentalIndex( $syncIndex );
 same( 'reconciled-candidates', $result['status'], 'Real graph repaired inside transaction' );
+same( true, $result['index_synchronized'], 'Actual repair synchronizes exact prepared source set' );
+same( 1, $indexRelation(), 'Writer sees resolved child index row' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Writer sees matching new generation' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'All index rows match uncommitted graph' );
 same( 'argument', $edge()->wage_resolution, 'Writer sees resolved edge' );
 same( $childId, (int)$edge()->wage_child, 'Resolved actual new child ID' );
 same( [], Journal::pending( $db ), 'Writer sees exact tokens acknowledged' );
@@ -173,14 +205,40 @@ check( !$fence(), 'Repair does not publish a checkpoint' );
 if ( $observer !== null ) {
 	same( 'missing', $observedEdge(), 'Uncommitted graph write invisible to other connection' );
 	same( $pendingBefore, $observedPending(), 'Uncommitted acknowledgement invisible too' );
+	same( 0, $observedIndex(), 'Uncommitted index row invisible to independent reader' );
+	same( $before, $observedIndexEpoch(), 'Independent reader retains old index generation' );
 }
 $db->cancelAtomic( __METHOD__ );
 $commit();
 same( 'missing', $edge()->wage_resolution, 'Outer rollback restores old graph' );
 check( Journal::pending( $db ) !== [], 'Outer rollback restores dirty entries' );
 same( $before, $epoch(), 'Outer rollback restores epoch' );
+same( 0, $indexRelation(), 'Outer rollback restores old index rows' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Outer rollback restores index generation' );
 $commit();
-$result = $plan['batch']->apply();
+
+// Force an actual post-index-write failure; the outer section must undo
+// the real repair, exact acknowledgements AND the index update.
+$beforeFailure = Journal::pending( $db );
+$commit();
+try {
+	$plan['batch']->applyWithExperimentalIndex( static function ( IDatabase $connection, int $from, int $to,
+		array $sources ) use ( $syncIndex ): void {
+		$syncIndex( $connection, $from, $to, $sources );
+		throw new RuntimeException( 'fixture-index-injected-failure' );
+	} );
+	throw new RuntimeException( 'Expected index failure was not raised' );
+} catch ( RuntimeException $error ) {
+	same( 'fixture-index-injected-failure', $error->getMessage(), 'Injected index failure propagated' );
+}
+$commit();
+same( 'missing', $edge()->wage_resolution, 'Index failure rolls graph back' );
+same( $beforeFailure, Journal::pending( $db ), 'Index failure restores exact dirty tokens' );
+same( $before, $epoch(), 'Index failure restores repair epoch' );
+same( 0, $indexRelation(), 'Index failure rolls shadow rows back' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Index failure restores old generation' );
+$commit();
+$result = $plan['batch']->applyWithExperimentalIndex( $syncIndex );
 $commit();
 same( 'reconciled-candidates', $result['status'], 'Same valid batch can retry after rollback' );
 same( 'argument', $edge()->wage_resolution, 'Committed edge resolved' );
@@ -191,8 +249,31 @@ same( 'no-current-baseline', ArgumentGraphNavigationImpact::observe( $db, $contr
 if ( $observer !== null ) {
 	same( 'argument', $observedEdge(), 'Other connection sees committed graph' );
 	same( 0, $observedPending(), 'Other connection sees committed acknowledgements together' );
+	same( 1, $observedIndex(), 'Other connection sees committed dependency row' );
+	same( $result['epoch'], $observedIndexEpoch(), 'Other connection sees same committed repair/index epoch' );
 }
+same( 1, $indexRelation(), 'Committed index includes newly resolved child' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Committed index generation matches' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Exact committed index parity' );
 $commit();
+
+// Replace then restore the actual parent relation. Index synchronization
+// must remove obsolete rows, not just append new ones.
+$originalSource = '{{' . $config['argumentTemplate'] . '|fixture=' .
+	$target->getPrefixedText() . '⟬Label⟬⟭}}';
+foreach ( [ '{{' . $config['argumentTemplate'] . '}}', $originalSource ] as $step => $text ) {
+	$save( $parent, $text );
+	$cold( $parentId );
+	$changed = $prepare();
+	same( 'prepared', $changed['status'], 'Actual relation replacement repair prepared' );
+	same( 'reconciled-candidates', $changed['batch']->applyWithExperimentalIndex( $syncIndex )['status'],
+		'Relation replacement and index commit together' );
+	$commit();
+	same( $step, $indexRelation(), 'Obsolete resolved-child row removed then recreated' );
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Replacement generation matches' );
+	same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Exact replacement index parity' );
+	$commit();
+}
 
 // A later dirty token can supersede a prepared scope without changing the
 // actual source revision. Force the conflict at acknowledgement, after the
@@ -207,9 +288,12 @@ $record( [ $last ] );
 $expected = Journal::pending( $db );
 $oldEpoch = $epoch();
 $commit();
-$result = $plan['batch']->apply();
+$result = $plan['batch']->applyWithExperimentalIndex( static function (): void {
+	throw new RuntimeException( 'Index synchronizer must not run for a failed repair' );
+} );
 $commit();
 same( 'superseded-token', $result['status'], 'Late token conflict cancels entire batch' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Late token conflict does not advance index generation' );
 same( $expected, Journal::pending( $db ), 'Earlier acknowledgement rolled back, new token retained' );
 same( $oldEpoch, $epoch(), 'All graph write epochs rolled back too' );
 $commit();
@@ -220,6 +304,8 @@ $plan = $prepare();
 same( 'prepared', $plan['status'], 'Replacement plan prepared' );
 same( 'unchanged-edges', GraphStore::inspectPage( $parentId, true, true )['write'], 'Explicit stage with same edges' );
 $commit();
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Ordinary unindexed writer invalidates shadow generation' );
+$commit();
 $result = $plan['batch']->apply();
 $commit();
 same( 'superseded-epoch', $result['status'], 'Competing graph write invalidates old plan' );
@@ -228,6 +314,22 @@ $commit();
 
 $plan = $prepare();
 same( 'prepared', $plan['status'], 'Fresh plan succeeds' );
+$unindexedEpoch = $epoch();
+$commit();
+try {
+	$plan['batch']->applyWithExperimentalIndex( $syncIndex );
+	throw new RuntimeException( 'Expected stale generation refusal was not raised' );
+} catch ( RuntimeException $error ) {
+	same( 'fixture-index-stale-generation', $error->getMessage(), 'No adoption of an unindexed graph epoch' );
+}
+$commit();
+same( $unindexedEpoch, $epoch(), 'Stale-index refusal rolls back candidate repair' );
+same( $expected, Journal::pending( $db ), 'Stale-index refusal retains exact dirty tokens' );
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Stale generation remains unusable' );
+$commit();
+echo 'WD_DEPENDENCY_INDEX_ATOMIC=PASS ' . $language . ' ' . $db->getType() . "\n";
+// Ordinary repair remains available; this laboratory path is never required
+// for the production worker. The stale test index is not consumed again.
 same( 'reconciled-candidates', $plan['batch']->apply()['status'], 'Latest plan can reconcile' );
 $commit();
 same( [], Journal::pending( $db ), 'Retry drains only current tokens' );

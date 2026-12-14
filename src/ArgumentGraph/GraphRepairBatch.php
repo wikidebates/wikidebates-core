@@ -149,6 +149,27 @@ final class GraphRepairBatch {
 	}
 
 	/**
+	 * Laboratory-only transactional extension point. The caller supplies
+	 * the shadow-index synchronizer explicitly, never a request option or
+	 * a hook. The normal worker and applyChunk paths remain unchanged.
+	 * The synchronizer MUST use this primary transaction and must not
+	 * commit, parse, acknowledge tokens or publish a reader checkpoint.
+	 * Any exception cancels the outer section, including the nested
+	 * successful repair and all its acknowledgements.
+	 */
+	public function applyWithExperimentalIndex( callable $synchronize ): array {
+		$db = GraphStore::database();
+		return $db->doAtomicSection( __METHOD__, function () use ( $db, $synchronize ): array {
+			$result = $this->apply();
+			if ( $result['status'] !== 'reconciled-candidates' ) {
+				return $result;
+			}
+			$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
+			return $result + [ 'index_synchronized' => true ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
 	 * Test-only experiment: carry an existing synthetic checkpoint across
 	 * one completely repaired, independently checked local batch. Never
 	 * issue a first checkpoint, extend its lifetime, or promote authority.
