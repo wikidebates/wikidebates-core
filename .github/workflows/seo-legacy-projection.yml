@@ -1,5 +1,5 @@
 {
-	"name": "Native MediaWiki, SMW and SEO contracts",
+	"name": "Native MediaWiki, archived Lua and SEO contracts",
 	"on": {
 		"pull_request": {
 			"paths": [

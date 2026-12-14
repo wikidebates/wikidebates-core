@@ -58,15 +58,26 @@ $linkSnapshot = static function ( string $name ) use ( $services, $probeDb, $com
 // on separate successful writes. These are all real HTTP operations.
 $createdDebateChild = 'WD native link new debate child';
 $createdArgumentChild = 'WD native link new objection';
+$dualDebate = 'WD native link dual debate role';
+$dualArgument = 'WD native link dual argument role';
 $cases = [
-	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022', true, 'active' ],
-	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active' ],
-	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active' ],
-	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active' ],
-	[ $orphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent' ],
-	[ $orphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled' ],
+	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022', true, 'active', null ],
+	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active', null ],
+	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active', null ],
+	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active', null ],
+	[ $orphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent', null ],
+	[ $orphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled', null ],
+	// All four creation/reuse roles now exercise actual reviewed navigation.
+	// For dual-role cases, disable indirect file retention: anonymous views
+	// are expected to show both current roles, not an earlier retained file.
+	[ $beta, $roles[0], $createdDebateChild, true, [], [], 'vector-2022', false, 'active', $roles[1] ],
+	[ $createdDebateChild, 'Justification', $createdArgumentChild, true, [ $beta ], [], 'minerva', false, 'active', 'Objection' ],
+	[ $beta, $roles[0], $dualDebate, false, [], [], 'vector-2022', false, 'active', null ],
+	[ $beta, $roles[1], $dualDebate, true, [], [], 'minerva', false, 'active', $roles[0] ],
+	[ $orphan, 'Justification', $dualArgument, false, [], [], 'minerva', false, 'active', null ],
+	[ $orphan, 'Objection', $dualArgument, true, [], [], 'vector-2022', false, 'active', 'Justification' ],
 ];
-foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode ] ) {
+foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode, $previousRole ] ) {
 	$httpLab->setFlag( 'editorial-links-retention', $retention );
 	$beforeParent = $linkSnapshot( $parentName );
 	$beforeChild = $linkSnapshot( $childName );
@@ -100,7 +111,7 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 			$child['revision'], $language, $contract ), 'Independent worker restores the current graph' );
 	};
 	$httpLab->argumentLinkWithWorker( $linkCookies, $parentName, $beforeParent['id'], $role, $childName,
-		$selection, $config, $inspect, $ancestors, $descendants, $skin, $observerMode );
+		$selection, $config, $inspect, $ancestors, $descendants, $skin, $observerMode, $previousRole, !$retention );
 	$afterParent = $linkSnapshot( $parentName );
 	$afterChild = $linkSnapshot( $childName );
 	check( $afterParent !== null && $afterChild !== null, 'Link remains saved after first views' );
@@ -111,6 +122,53 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 	check( LinkJournal::matchesFence( $db, $contract, time() ), 'Live graph stays valid after first registered views' );
 	$commit();
 }
+// The retired SMW harness used to require a real warm fragment across
+// daily alias canonicalization. Test that same operation now against a
+// certified native graph, with the identical cache directory in CLI/HTTP.
 $httpLab->setFlag( 'editorial-links-retention', false );
+$maintenanceChild = 'WD native maintenance cache child';
+$maintenanceAlias = 'WD native maintenance cache alias';
+$maintenanceParent = 'WD native maintenance cache parent';
+fsSave( $maintenanceChild, $argument( '|summary=WD graph readable summary' ) );
+fsSave( $maintenanceAlias, '#REDIRECT [[' . $maintenanceChild . ']]' );
+fsSave( $maintenanceParent, $debate( $field( $roles[0], $maintenanceAlias ) ) );
+fsFlush();
+$commit();
+$linkRepair();
+$maintenanceBefore = $linkSnapshot( $maintenanceParent );
+$maintenanceChildBefore = $linkSnapshot( $maintenanceChild );
+check( $maintenanceBefore !== null && $maintenanceChildBefore !== null, 'Real daily fixture identities' );
+$beforeRead = $httpLab->readApi( $maintenanceChild, 'vector', 'parser', 'canonicalization-cold' );
+$httpLab->readApi( $maintenanceChild, 'minerva', 'fragment-cache', 'canonicalization-warm' );
+$warmFiles = $httpLab->targetedFragmentFiles( $maintenanceChild );
+check( (bool)array_filter( array_keys( $warmFiles ), static fn ( string $path ): bool => str_ends_with( $path, '.cache' ) ),
+	'Actual reviewed reading payload exists before daily maintenance' );
+$previewEvents = $httpLab->canonicalizeFixture( $maintenanceBefore['id'], false );
+check( in_array( $maintenanceBefore['id'], array_column( array_filter( $previewEvents,
+	static fn ( array $event ): bool => $event['type'] === 'preview' ), 'id' ), true ),
+	'Actual dry-run sees the exact literal alias' );
+same( $maintenanceBefore, $linkSnapshot( $maintenanceParent ), 'Native dry-run changes no source' );
+same( $warmFiles, $httpLab->targetedFragmentFiles( $maintenanceChild ), 'Dry-run does not invalidate warm payload' );
+$events = $httpLab->canonicalizeFixture( $maintenanceBefore['id'], true );
+check( in_array( $maintenanceBefore['id'], array_column( array_filter( $events,
+	static fn ( array $event ): bool => $event['type'] === 'result' && $event['status'] === 'saved' ), 'id' ), true ),
+	'Independent real daily maintenance saves the exact parent' );
+$maintenanceAfter = $linkSnapshot( $maintenanceParent );
+check( $maintenanceAfter['revision'] > $maintenanceBefore['revision'] &&
+	$maintenanceAfter['text'] === str_replace( '|page=' . $maintenanceAlias, '|page=' . $maintenanceChild, $maintenanceBefore['text'] ),
+	'Canonicalization changes only the literal alias target' );
+same( $maintenanceChildBefore, $linkSnapshot( $maintenanceChild ), 'Maintenance preserves child identity and revision' );
+$freshFiles = $httpLab->targetedFragmentFiles( $maintenanceChild );
+check( !array_filter( array_keys( $freshFiles ), static fn ( string $path ): bool => str_ends_with( $path, '.cache' ) ),
+	'Actual maintenance invalidates the warm reviewed fragment before the next request' );
+$commit();
+check( LinkJournal::pending( $db ) !== [], 'Committed canonicalization closes the real graph journal' );
+$commit();
+$httpLab->readApi( $maintenanceChild, 'vector', 'parser', 'canonicalization-dirty' );
+$linkRepair();
+$afterRead = $httpLab->readApi( $maintenanceChild, 'vector', 'parser', 'canonicalization-repaired' );
+same( $beforeRead['revid'], $afterRead['revid'], 'Repaired reading uses the unchanged child revision' );
+$httpLab->readApi( $maintenanceChild, 'minerva', 'fragment-cache', 'canonicalization-new-hit' );
+echo "WD_NATIVE_CANONICALIZATION_CACHE_HTTP=PASS\n";
 $httpLab->setFlag( 'editorial-links', false );
-echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language 6\n";
+echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language " . count( $cases ) . "\n";

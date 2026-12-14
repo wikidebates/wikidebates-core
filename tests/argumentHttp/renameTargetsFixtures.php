@@ -17,7 +17,6 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	fsSave( $alias, '#REDIRECT [[' . $child . ']]' );
 	fsFlush();
 	// Include a direct reference in each role, in addition to the alias.
-	// An alias-only inverse printout may retain its literal name in SMW.
 	$parentSource = '{{' . $config['argumentTemplate'] . '|' . $summary . '=Parent fixture' .
 		$field( 2, $block( 2, $child, $child ) ) .
 		$field( 3, $block( 3, $child, $child ) . "\n" . $block( 3, $alias, $child ) ) . "\n}}";
@@ -43,11 +42,5 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 	fsFlush();
 	fsSave( $child, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Linked target rewrite fixture}}' );
 	fsFlush();
-	$baseline = [];
-	foreach ( [ 'arg_pro' => $debate, 'arg_con' => $debate, 'justif' => $parent, 'obj' => $parent,
-		'parent_debate' => $child, 'parent_argument' => $child ] as $key => $title ) {
-		$baseline[$key] = fsValues( $title, $prop( $key ) );
-	}
-	echo 'Initial SMW graph (' . $lang . '/' . $probe . '): ' .
-		json_encode( $baseline, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n";
+	echo 'Initial native rename graph (' . $lang . '/' . $probe . ")\n";
 }
