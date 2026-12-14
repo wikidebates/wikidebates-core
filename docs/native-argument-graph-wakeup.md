@@ -272,3 +272,30 @@ ordinary anonymous read, unrelated page, debate root (which has no argument
 navigation stamp), historical view, or additional editorial save is introduced.
 The parent must still produce its own exact current navigation stamp before its
 article is released. The underlying SQL fence and cache policy are unchanged.
+
+## Common native editorial mutation continuation (#403)
+
+The native PageSaveComplete path now reuses the bounded post-commit readiness
+observer and exact first-view continuation for an actual ordinary argument
+save, undo or rollback (including direct API edit/rollback from the same
+registered session). The saved public identity and current revision are
+rechecked before remembering the target; unrelated pages, redirects, debate
+roots, CLI and specialized move/attachment flows retain their own paths.
+There is no new graph authority or repair in a request. Unused targets expire;
+the actual first article must still carry its matching current graph stamp.
+
+The same wakeup helper is used by save/restore preparation notifications and
+by native move, delete, revision visibility, history merge and successful
+import completion hooks, including mutations with no preparation record.
+The existing private observer, not the HTTP process, repairs and publishes.
+The new HTTP regression covers a real API save and native undo form POST,
+verifies the exact committed revisions, exercises a deliberately unavailable
+observer with a private retry, then invokes independently reviewed repair
+and verifies actual Vector/Minerva article output. The original security and
+cache rules remain unchanged.
+
+This is the first shared-path candidate, not proof of global availability:
+related-page continuity after arbitrary edits/deletions, authenticated
+rollback and API/robot concurrency, and unaffected-subgraph availability
+need independent tests and additional design. Do not equate a private
+retry response or a wakeup notification with completed graph repair.
