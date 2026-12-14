@@ -574,7 +574,9 @@ try {
 	$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => $source->wagp_dependencies ],
 		[ 'wagp_page' => $id ], __METHOD__ );
 	$commit();
-	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Restored rows independently resealed' );
+	$recoveredSeal = $observedPass()['dependency_observation'];
+	same( 'sealed', $recoveredSeal['seal_audit_status'], 'Idle maintenance independently reseals restored rows' );
+	check( $recoveredSeal['seal']['planner_current'], 'Automatic reseal is current' );
 
 	// A second independent SQL session changes a row between planning
 	// and the first locked chunk, without changing epoch or cardinality.
@@ -619,7 +621,9 @@ try {
 		}
 	}
 	check( $verifiedRows['generation_matches_observed'], 'Retained rows recover without index refill' );
-	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Recovered index independently resealed' );
+	$recoveredSeal = $observedPass()['dependency_observation'];
+	same( 'sealed', $recoveredSeal['seal_audit_status'], 'Retained index automatically resealed after recovery' );
+	check( $recoveredSeal['seal']['planner_current'], 'Recovered index is current' );
 
 	// TRUNCATE is DDL, not row DML. A changed physical InnoDB table
 	// identity must invalidate the old proof even with the same epoch.
@@ -628,9 +632,16 @@ try {
 	$truncated = $observation->runLocked( 'status' );
 	check( $truncated['generation_matches_observed'] && !$truncated['seal']['planner_current'],
 		'Physical identity detects DDL not captured by row triggers' );
+	$parked = $observedPass()['dependency_observation'];
+	same( 'seal-audit-mismatch', $parked['seal_audit_reason'], 'Missing content refuses independent adoption' );
+	check( $parked['seal']['audit_parked'] && !$parked['seal']['planner_current'], 'Failed audit parks exact revision' );
+	same( null, $observedPass()['dependency_observation']['seal_audit_status'],
+		'Unchanged failed proof is not audited every idle minute' );
 	$db->insert( $indexTable, $beforeTruncate, __METHOD__ );
 	$commit();
-	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Exact restored fixture may reseal' );
+	$recoveredSeal = $observedPass()['dependency_observation'];
+	same( 'sealed', $recoveredSeal['seal_audit_status'], 'Actual content change resumes independent adoption' );
+	check( $recoveredSeal['seal']['planner_current'], 'Exact restored fixture resealed' );
 	$observer->query( 'DROP TRIGGER wd_dep_seal_index_update' );
 	$incomplete = $observation->runLocked( 'status' );
 	check( !$incomplete['seal']['ready'] && !$incomplete['seal']['planner_current'], 'Missing trigger refuses planner' );
