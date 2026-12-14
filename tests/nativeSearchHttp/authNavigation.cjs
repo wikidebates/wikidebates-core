@@ -90,7 +90,7 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 			await checkLinks( page );
 			for ( const keyboard of [ false, true ] ) {
 				await go( page );
-				await page.waitForFunction( name => mw.loader.getState( name ) === 'ready', moduleName );
+				await page.waitForFunction( name => window.mw?.loader?.getState( name ) === 'ready', moduleName );
 				let visible = page.locator( selector( [ 'login', 'minerva-login' ] ) ).filter( { visible: true } );
 				if ( !await visible.count() && mobile ) {
 					await page.locator( '#mw-mf-main-menu-button' ).click();
@@ -101,12 +101,14 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 				const key = await link.evaluate( a => [ 'login', 'minerva-login' ].find( id => a.closest( '.wd-auth-return-' + id ) ) );
 				assert.ok( key && targets[key] );
 				const original = absolute( targets[key].path + '?' + targets[key].query );
+				const previousUrl = page.url();
 				const [ request ] = await Promise.all( [
 					page.waitForRequest( r => r.isNavigationRequest() && r.frame() === page.mainFrame() ),
+					page.waitForURL( url => url.href !== previousUrl, { waitUntil: 'domcontentloaded' } ),
 					keyboard ? link.press( 'Enter' ) : link.click()
 				] );
 				assert.equal( request.url(), original, 'Actual browser navigation restores native return URL' );
-				await page.waitForLoadState( 'domcontentloaded' );
+				await page.locator( 'input[name="wpName"]' ).waitFor( { state: 'visible' } );
 				await absent( page );
 			}
 			for ( const url of [ view( 'Special:RecentChanges' ), view( 'Zebralab home', { action: 'edit' } ),
