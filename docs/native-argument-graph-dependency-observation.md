@@ -274,3 +274,51 @@ Vector/Minerva HTTP campaign, actual proxy/cache admission, schema
 migration and rollback review, reader configuration/runtime binding and
 end-to-end production timings are mandatory before enabling this
 configuration on either wiki.
+
+## Direct adoption of retained controls after a reviewed deployment
+
+Once the optional mutation seal is installed, an independent exact audit
+can recertify retained rows even if the old generation epoch is stale or
+an earlier retained audit has already credited some cursor batches. It
+never uses those credits as proof. It checks the entire row set in one
+consistent snapshot, requires the old declared count to agree, and locks
+and rechecks the full generation/build control, epoch and mutation
+revision before retiring obsolete metadata. The generation and mutation
+seal become current in the same transaction. The exact counter must
+account for each metadata write. No dependency row is rewritten, no
+editorial token is acknowledged, and no reader checkpoint is issued.
+Partial fills, discards, conflicting controls, and invalid budgets remain
+ineligible. The idle maintenance pass prefers this path to restarting a
+retained cursor when the seal and binding are available. It does not
+perform the full audit in an editorial repair pass; production also
+requires an existing reviewed global fence with at least 30 seconds
+of remaining lifetime before starting the optional audit, leaving
+first checkpoint publication ahead of index optimization. A parked refusal
+for the same content revision is not woken by another cursor write; the
+ordinary verified repair planner remains available. Without an installed
+seal the existing bounded audit continues unchanged. Measure the duration
+and memory of the full snapshot on both real indexes before considering
+this production optimization complete.
+
+## Bounded automatic sparse index recovery
+
+The idle reviewed maintenance pass may repair a small exact index-only
+difference discovered by the independent retained-row audit. It keeps
+at most 256 missing/extra row keys across at most 32 source identities;
+no row keys leave the private transaction or appear in receipts. It
+never uses an incomplete audit, reconstructs an empty nonempty-expected
+index, or advances a damaged generation based on its old count. Before
+writes it locks the native clean epoch and dirty ranges, rechecks the
+exact mutation revision and full retained control, and reads the current
+reviewed global checkpoint. It removes only the audited extra rows and
+inserts only the missing rows, verifies the affected source row sets,
+checks the exact transactional counter increment, and corrects control
+metadata and the seal atomically. No graph rows, journal tokens, global
+checkpoint or publication are repaired by this mechanism. Manual audit
+remains verification-only. A malformed projection, non-sparse damage,
+missing authority or exceeded budget cannot grant planner trust; stable
+deterministic failures remain parked without repeated full audits. The
+ordinary verified repair planner remains available. This is bounded
+recovery of the index derived from stored graph evidence, not automatic
+reconstruction of arbitrary damaged graph evidence or a production
+first-view guarantee.

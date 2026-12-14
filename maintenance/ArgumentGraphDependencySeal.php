@@ -231,6 +231,106 @@ final class ArgumentGraphDependencySeal {
 		return $count >= 0 && $count <= 300000 ? $count : null;
 	}
 
+	/**
+	 * A retained generation, or an audit of already retained rows, may be
+	 * independently recertified. Never adopt a partial fill/discard or
+	 * conflicting controls. Read the entire singleton control, not a cursor
+	 * count that could have been credited before an unobserved mutation.
+	 */
+	private function retainedControl( int $epoch, bool $lock ): ?array {
+		$controls = [];
+		foreach ( [
+			'generation' => ArgumentGraphDependencyIndex::GENERATION,
+			'build' => ArgumentGraphDependencyIndex::BUILD,
+		] as $kind => $table ) {
+			$query = $this->db->newSelectQueryBuilder()->select( '*' )->from( $table )
+				->limit( 2 )->caller( __METHOD__ );
+			if ( $lock ) {
+				$query->forUpdate();
+			}
+			$rows = iterator_to_array( $query->fetchResultSet(), false );
+			if ( count( $rows ) > 1 ) {
+				return null;
+			}
+			if ( $rows ) {
+				$controls[$kind] = $rows[0];
+			}
+		}
+		if ( count( $controls ) !== 1 ) {
+			return null;
+		}
+		$kind = array_key_first( $controls );
+		$row = $controls[$kind];
+		$prefix = $kind === 'generation' ? 'wdg_' : 'wdb_';
+		$fields = [ 'id', 'epoch', 'rows' ];
+		if ( $kind === 'build' ) {
+			$fields = [ ...$fields, 'after', 'through', 'checked' ];
+		}
+		$result = [ 'kind' => $kind ];
+		foreach ( $fields as $field ) {
+			$value = (string)$row->{ $prefix . $field };
+			if ( !preg_match( '/^(0|[1-9][0-9]*)$/D', $value ) ||
+				(string)(int)$value !== $value || (int)$value >= PHP_INT_MAX ) {
+				return null;
+			}
+			$result[$field] = (int)$value;
+		}
+		if ( $result['id'] !== 1 || $result['epoch'] < 1 || $result['epoch'] > $epoch ||
+			$result['rows'] > 300000 ) {
+			return null;
+		}
+		if ( $kind === 'build' ) {
+			$result['phase'] = $row->wdb_phase;
+			if ( !in_array( $result['phase'], [ 'audit', 'audit-failed' ], true ) ||
+				$result['after'] > $result['through'] || $result['through'] > 4294967295 ||
+				$result['checked'] > $result['rows'] ) {
+				return null;
+			}
+		}
+		return $result;
+	}
+
+	/**
+	 * The full exact audit already matched these bytes. With the epoch,
+	 * revision and control locked, replace ONLY obsolete control metadata.
+	 * The mutation triggers must account for each control write. No index
+	 * dependency row is changed, and no global reader seal is published.
+	 */
+	private function adoptRetainedControl( array $control, array $row, int $epoch, int $count ): array {
+		$oldCount = $control['rows'];
+		if ( $control['kind'] === 'generation' && $control['epoch'] === $epoch && $oldCount === $count ) {
+			return $row;
+		}
+		if ( $control['kind'] === 'generation' ) {
+			$this->db->update( ArgumentGraphDependencyIndex::GENERATION,
+				[ 'wdg_epoch' => $epoch, 'wdg_rows' => $count ],
+				[ 'wdg_id' => 1, 'wdg_epoch' => $control['epoch'], 'wdg_rows' => $oldCount ],
+				__METHOD__ );
+			if ( $this->db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Retained generation changed during adoption' );
+			}
+			$writes = 1;
+		} else {
+			$this->db->delete( ArgumentGraphDependencyIndex::BUILD,
+				[ 'wdb_id' => 1, 'wdb_epoch' => $control['epoch'], 'wdb_phase' => $control['phase'],
+					'wdb_after' => $control['after'], 'wdb_through' => $control['through'],
+					'wdb_rows' => $oldCount, 'wdb_checked' => $control['checked'] ], __METHOD__ );
+			if ( $this->db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Retained audit changed during adoption' );
+			}
+			$this->db->insert( ArgumentGraphDependencyIndex::GENERATION,
+				[ 'wdg_id' => 1, 'wdg_epoch' => $epoch, 'wdg_rows' => $count ], __METHOD__ );
+			$writes = 2;
+		}
+		$fresh = $this->row( true );
+		if ( $fresh === null || $row['revision'] >= PHP_INT_MAX - $writes ||
+			$fresh !== array_replace( $row, [ 'revision' => $row['revision'] + $writes ] ) ||
+			$this->generation( $epoch, true ) !== $count ) {
+			throw new RuntimeException( 'Retained adoption mutation revision mismatch' );
+		}
+		return $fresh;
+	}
+
 	private static function matches( ?array $row, ?string $binding, int $epoch, ?int $count ): bool {
 		return $row !== null && $binding !== null && $count !== null && $epoch > 0 &&
 			$row['revision'] === $row['verified_revision'] && $row['epoch'] === $epoch &&
@@ -330,39 +430,79 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Adopt exact retained rows once, in a consistent snapshot. */
-	public function auditAndSeal( bool $automatic = false ): array {
-		return $this->db->doAtomicSection( __METHOD__, function () use ( $automatic ): array {
+	public function auditAndSeal( bool $automatic = false, bool $recover = false ): array {
+		if ( $recover && !$automatic ) {
+			throw new InvalidArgumentException( 'Recovery is an idle reviewed maintenance operation' );
+		}
+		return $this->db->doAtomicSection( __METHOD__, function () use ( $automatic, $recover ): array {
 			$binding = $this->binding();
 			if ( $binding === null ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-metadata-unavailable' ];
 			}
 			$epoch = Journal::epoch( $this->db );
 			$row = $this->row( false );
-			$count = $this->generation( $epoch, false );
-			if ( $row === null || $count === null ) {
+			$control = $this->retainedControl( $epoch, false );
+			if ( $row === null || $control === null ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-generation-unavailable' ];
 			}
-			if ( $automatic && self::matches( $row, $binding, $epoch, $count ) ) {
+			$count = $control['rows'];
+			$current = $control['kind'] === 'generation' && $control['epoch'] === $epoch;
+			if ( $automatic && $current && self::matches( $row, $binding, $epoch, $count ) ) {
 				return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
 			}
 			if ( $automatic && self::parked( $row, $binding ) ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-parked' ];
 			}
-			$audit = ArgumentGraphDependencyIndex::audit( $this->db );
+			$audit = $recover ? ArgumentGraphDependencyIndex::auditForRecovery( $this->db ) :
+				ArgumentGraphDependencyIndex::audit( $this->db );
+			if ( $recover && Journal::lockCleanEpoch( $this->db, $epoch ) !== 'locked' ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-baseline-superseded' ];
+			}
 			if ( Journal::epoch( $this->db, true ) !== $epoch || $this->row( true ) !== $row ||
-				$this->generation( $epoch, true ) !== $count ) {
+				$this->retainedControl( $epoch, true ) !== $control ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-superseded' ];
 			}
-			if ( $audit['status'] !== 'matching' || $audit['actual'] !== $count ) {
+			$repaired = null;
+			$mismatch = $audit['status'] !== 'matching' || $audit['actual'] !== $count;
+			if ( $recover && $mismatch && in_array( $audit['status'], [ 'matching', 'different' ], true ) ) {
+				// Native dirty ranges and epoch are locked. Also read the
+				// CURRENT checkpoint (not the older RR snapshot). No
+				// recovery when reader authority has been revoked/expired.
+				$fence = $this->db->newSelectQueryBuilder()
+					->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
+					->from( Journal::TABLE )->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+					->forUpdate()->caller( __METHOD__ )->fetchRow();
+				if ( !$fence || (int)$fence->wagc_checkpoint !== $epoch ||
+					$fence->wagc_contract !== $this->contract || (int)$fence->wagc_valid_until <= time() ) {
+					return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-baseline-superseded' ];
+				}
+				$repaired = ArgumentGraphDependencyIndex::applyAuditedDelta( $this->db, $audit );
+				if ( $repaired !== null ) {
+					$writes = $repaired['inserted'] + $repaired['deleted'];
+					$fresh = $this->row( true );
+					if ( $fresh === null || $row['revision'] >= PHP_INT_MAX - $writes ||
+						$fresh !== array_replace( $row, [ 'revision' => $row['revision'] + $writes ] ) ) {
+						throw new RuntimeException( 'Dependency recovery mutation revision mismatch' );
+					}
+					$row = $fresh;
+					$count = $audit['expected'];
+				}
+			}
+			if ( $mismatch && $repaired === null ) {
 				// Record a refusal for these exact bytes/revision, NEVER a
 				// proof. Epoch zero also revokes a previously valid stamp.
 				// Do not repeat the same failed audit every idle minute.
 				$this->stamp( $row, $binding, 0, $count );
-				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-mismatch' ] +
+				return [ 'status' => 'unavailable', 'reason' => $recover &&
+					in_array( $audit['status'], [ 'matching', 'different' ], true ) ?
+						'seal-recovery-budget-or-shape' : 'seal-audit-mismatch' ] +
 					array_intersect_key( $audit, array_flip( [ 'expected', 'actual', 'missing', 'extra' ] ) );
 			}
+			$row = $this->adoptRetainedControl( $control, $row, $epoch, $count );
 			$this->stamp( $row, $binding, $epoch, $count );
-			return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
+			return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count,
+				'adopted_control' => $current && $control['rows'] === $count ? null : $control['kind'],
+				'recovery' => $repaired ];
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
@@ -374,16 +514,21 @@ final class ArgumentGraphDependencySeal {
 	public function status(): array {
 		$inventory = $this->inventory();
 		$ready = $inventory['ready'];
-		$state = [ 'planner_current' => false, 'audit_parked' => false, 'binding_available' => false ];
+		$state = [ 'planner_current' => false, 'audit_parked' => false, 'binding_available' => false,
+			'retained_candidate' => false ];
 		if ( $ready ) {
 			$state = $this->db->doAtomicSection( __METHOD__, function (): array {
 				$binding = $this->binding();
 				$epoch = Journal::epoch( $this->db );
 				$row = $this->row( false );
+				$control = $this->retainedControl( $epoch, false );
+				$count = $control !== null && $control['kind'] === 'generation' && $control['epoch'] === $epoch ?
+					$control['rows'] : null;
 				return [
-					'planner_current' => self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ),
+					'planner_current' => self::matches( $row, $binding, $epoch, $count ),
 					'audit_parked' => self::parked( $row, $binding ),
 					'binding_available' => $binding !== null,
+					'retained_candidate' => $row !== null && $control !== null,
 				];
 			}, IDatabase::ATOMIC_CANCELABLE );
 		}

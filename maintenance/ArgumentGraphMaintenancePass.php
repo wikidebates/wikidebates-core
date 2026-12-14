@@ -75,6 +75,7 @@ final class ArgumentGraphMaintenancePass {
 				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
 				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
 				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
+				'seal_audit_adopted_control' => null, 'seal_recovery' => null,
 				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
@@ -308,15 +309,46 @@ final class ArgumentGraphMaintenancePass {
 			break;
 		}
 		if ( $observation !== null ) {
-			// Give editorial work priority. Never start an empty fill,
-			// reset rows, run a whole audit or execute DDL here. An idle
-			// pass may restart verification of RETAINED complete rows.
-			// The same single 100-source budget advances it afterwards.
+			// Editorial work takes priority. A complete installed seal
+			// can independently recertify retained rows in one snapshot;
+			// without it the old bounded audit remains the safe fallback.
+			// Neither path starts an empty fill or executes DDL.
 			$pending = GraphChangeJournal::pending( $db, 1 );
 			$commit();
 			$observed = $observation->runLocked( 'status' );
 			$build = $observed['build'] ?? null;
-			if ( $status === 'idle' && !$initialPending && !$counts['rounds'] && !$pending &&
+			$sealState = $observed['seal'] ?? [];
+			$useRetainedSeal = $status !== 'blocked' && !$pending && $observed['ready'] &&
+				( $sealState['ready'] ?? false ) && ( $sealState['binding_available'] ?? false ) &&
+				( $sealState['retained_candidate'] ?? false ) && !$sealState['planner_current'];
+			$canAudit = $useRetainedSeal && !$sealState['audit_parked'] &&
+				$status === 'idle' && !$initialPending && !$counts['rounds'];
+			if ( $canAudit && $reviewedRenewal !== null ) {
+				// The production caller publishes/renews the global reader
+				// checkpoint after this pass. Do not put an optional full
+				// index audit ahead of repair completion or that publication.
+				$canAudit = GraphChangeJournal::matchesFence(
+					$db, $reviewedRenewal['contract'], time() + 30 );
+				$commit();
+			}
+			if ( $canAudit ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'seal-audit', 50, false, true, $reviewedRenewal !== null );
+				$observationReport['seal_audit_status'] = $observed['detail']['status'];
+				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
+				$observationReport['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
+				$observationReport['seal_recovery'] = $observed['detail']['recovery'] ?? null;
+				$guard();
+				$commit();
+				$build = $observed['build'] ?? null;
+			}
+			// A refused or parked exact audit is not advanced by a
+			// redundant bounded step. That would change the revision and
+			// repeatedly wake the very same failed full audit. Retained
+			// rows and tokens remain available for verified recovery.
+			if ( !$useRetainedSeal && $status === 'idle' && !$initialPending && !$counts['rounds'] && !$pending &&
 				$observed['ready'] && !$observed['generation_matches_observed'] &&
 				( ( $build === null && $observed['retained_generation'] ) ||
 					( $build !== null && $build['phase'] === 'audit' && !$build['epoch_matches_observed'] ) ) ) {
@@ -327,7 +359,7 @@ final class ArgumentGraphMaintenancePass {
 				$observationReport['recheck_reason'] = $observed['detail']['reason'] ?? null;
 				$build = $observed['build'] ?? null;
 			}
-			if ( $status !== 'blocked' && !$pending && $observed['ready'] && $build &&
+			if ( !$useRetainedSeal && $status !== 'blocked' && !$pending && $observed['ready'] && $build &&
 				$build['epoch_matches_observed'] && in_array( $build['phase'], [ 'build', 'audit' ], true ) ) {
 				$guard();
 				$commit();
@@ -337,26 +369,6 @@ final class ArgumentGraphMaintenancePass {
 				$observationReport['step_sources'] = $step['detail']['sources'] ?? 0;
 				$observationReport['step_elapsed_ms'] = $step['elapsed_ms'];
 				$observed = $step;
-				$guard();
-				$commit();
-			}
-			// A completed retained audit or a same-epoch mutation may
-			// leave a current marker but no intact seal. Adopt only after
-			// one fresh independent snapshot audit, without rebuilding.
-			// A parked failure for unchanged bytes is never retried.
-			$pending = GraphChangeJournal::pending( $db, 1 );
-			$commit();
-			$sealState = $observed['seal'] ?? [];
-			if ( $status !== 'blocked' && !$pending && $observed['ready'] &&
-				$observed['generation_matches_observed'] && ( $sealState['ready'] ?? false ) &&
-				( $sealState['binding_available'] ?? false ) && !$sealState['planner_current'] &&
-				!$sealState['audit_parked'] ) {
-				$guard();
-				$commit();
-				$observed = $observation->runLocked( 'seal-audit', 50, false, true );
-				$observationReport['seal_audit_status'] = $observed['detail']['status'];
-				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
-				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
 				$guard();
 				$commit();
 			}
