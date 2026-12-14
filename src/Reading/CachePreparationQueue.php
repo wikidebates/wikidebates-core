@@ -10,6 +10,11 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * lost while HTML is rendered. No jobs or cache files are touched here.
  */
 final class CachePreparationQueue {
+	private const RETRY_COOLDOWN_SECONDS = 900;
+	private const RETRY_COOLDOWN_REASONS = [
+		'BYPASS-parser-revision', 'BYPASS-parser-proof-missing', 'BYPASS-mobile-profile'
+	];
+
 	private string $root;
 
 	public function __construct(string $directory, string $wikiId) {
@@ -203,7 +208,56 @@ final class CachePreparationQueue {
 				!is_bool($record['ready'] ?? null)))) {
 			throw new \RuntimeException('Invalid preparation record');
 		}
+		if (array_key_exists('retryAt', $record) || array_key_exists('retryReason', $record)) {
+			if ($schema !== 2 || !is_int($record['retryAt'] ?? null) || $record['retryAt'] < 1 ||
+				!in_array($record['retryReason'] ?? null, self::RETRY_COOLDOWN_REASONS, true)) {
+				throw new \RuntimeException('Invalid preparation retry marker');
+			}
+		}
 		return $record;
+	}
+
+	/**
+	 * A refusal marker is only a bounded scheduling hint, never a successful
+	 * preparation or a cache admission decision. Clock rollback cannot
+	 * turn a past failure into an indefinitely deferred request.
+	 */
+	public static function retryDeferred(array $record, ?int $now = null): bool {
+		$now ??= time();
+		$at = $record['retryAt'] ?? null;
+		return ($record['schema'] ?? null) === 2 && is_int($at) && $at > 0 &&
+			in_array($record['retryReason'] ?? null, self::RETRY_COOLDOWN_REASONS, true) &&
+			$now >= $at && $now - $at < self::RETRY_COOLDOWN_SECONDS;
+	}
+
+	/**
+	 * Persist a delay for only the exact attempted direct-edit generation.
+	 * No legacy record or concurrently restored/edited page inherits it.
+	 * Duplicate reports during the delay do not move its deadline.
+	 */
+	public function deferRetry(array $attempted, string $reason, ?int $now = null): bool {
+		if (($attempted['schema'] ?? null) !== 2 ||
+			!in_array($reason, self::RETRY_COOLDOWN_REASONS, true)) {
+			return false;
+		}
+		$id = $attempted['pageId'];
+		$revision = $attempted['revisionId'];
+		$generation = $attempted['generation'];
+		$this->checkId($id);
+		$this->checkId($revision);
+		$now ??= time();
+		if ($now < 1) { throw new \InvalidArgumentException('Invalid retry time'); }
+		$lock = $this->lock($id, LOCK_EX);
+		try {
+			$current = $this->readRecord($id);
+			if (!self::matchesDirectRecord($current, $revision, $generation)) { return false; }
+			if (!self::retryDeferred($current, $now)) {
+				$current['retryAt'] = $now;
+				$current['retryReason'] = $reason;
+				$this->writeRecord($id, $current);
+			}
+			return true;
+		} finally { fclose($lock); }
 	}
 
 	/**
@@ -484,7 +538,7 @@ final class CachePreparationQueue {
 	 *
 	 * @return array<int,array{schema:int,pageId:int,revisionId:int,queuedAt:int,generation?:string,touchAfter?:string,ready?:bool}>
 	 */
-	public function pending(int $limit = 1000, bool $directEditsOnly = false): array {
+	public function pending(int $limit = 1000, bool $directEditsOnly = false, bool $dueOnly = false): array {
 		if ($limit < 1 || $limit > 10000) {
 			throw new \InvalidArgumentException('Preparation queue batch must contain 1 to 10000 pages');
 		}
@@ -500,7 +554,8 @@ final class CachePreparationQueue {
 			$record = $this->current($pageId);
 			// Legacy schema-3 entries came from indirect SMW changes. Keep
 			// them inspectable, but never prepare them in the direct-edit worker.
-			if ($record !== null && (!$directEditsOnly || $record['schema'] !== 3)) {
+			if ($record !== null && (!$directEditsOnly || $record['schema'] !== 3) &&
+				(!$dueOnly || !self::retryDeferred($record))) {
 				$batch[] = $record;
 			}
 			if (count($batch) >= $limit) { break; }

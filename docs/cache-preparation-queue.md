@@ -128,3 +128,7 @@ courante avec une nouvelle génération, même si son identifiant est inchangé.
 Ce traitement reste limité au journal opt-in ; les purges et dépendances SMW
 ne sont pas réintroduites. Les modes d'inspection restent en lecture seule.
 Aucun nouveau cron ni paramètre de configuration n'est nécessaire.
+
+## Persistent retry cooldown for known Minerva refusals
+
+The direct-edit request now keeps an optional `retryAt` and `retryReason` marker for exactly `BYPASS-parser-revision`, `BYPASS-parser-proof-missing` and `BYPASS-mobile-profile`. The delay is 900 seconds, survives CLI restarts, and never acknowledges or removes work. A new revision or restored generation clears it naturally. Duplicate reports do not extend an active marker; expired markers permit the original fully guarded preparation. Preview and queue summaries still include delayed requests; execution selects due records before applying the batch limit. Historical scans may advance past a cooling page only through the existing durable deferral path, without recording another attempt. The first historical failure can still receive one direct-queue retry before a marker is established. This is a scheduling correction, not a change to the HTML/Reading admission policy or to legacy seals.
