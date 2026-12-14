@@ -61,7 +61,8 @@ final class ArgumentGraphMaintenancePass {
 			$observationReport = [
 				'format' => $initial['format'], 'schema_ready' => $initial['ready'],
 				'indexed_chunks' => 0, 'unindexed_chunks' => 0, 'refused_chunks' => 0, 'last_refusal' => null,
-				'step_status' => null, 'authoritative' => false, 'readers_enabled' => false,
+				'step_status' => null, 'step_reason' => null, 'recheck_status' => null, 'recheck_reason' => null,
+				'authoritative' => false, 'readers_enabled' => false,
 				'planner_matching' => 0, 'planner_different' => 0, 'planner_unavailable' => 0, 'planner_skipped' => 0,
 				'planner_last_status' => null, 'planner_last_reason' => null,
 				'planner_scan_us' => 0, 'planner_index_us' => 0,
@@ -223,20 +224,32 @@ final class ArgumentGraphMaintenancePass {
 			break;
 		}
 		if ( $observation !== null ) {
-			// Give editorial work priority. No full audit, auto-start,
-			// reset, DDL, or unbounded filling in a periodic pass.
-			// A single 100-source transaction advances an explicitly
-			// started, still-current build after normal repair.
+			// Give editorial work priority. Never start an empty fill,
+			// reset rows, run a whole audit or execute DDL here. An idle
+			// pass may restart verification of RETAINED complete rows.
+			// The same single 100-source budget advances it afterwards.
 			$pending = GraphChangeJournal::pending( $db, 1 );
 			$commit();
 			$observed = $observation->runLocked( 'status' );
 			$build = $observed['build'] ?? null;
+			if ( $status === 'idle' && !$initialPending && !$counts['rounds'] && !$pending &&
+				$observed['ready'] && !$observed['generation_matches_observed'] &&
+				( ( $build === null && $observed['retained_generation'] ) ||
+					( $build !== null && $build['phase'] === 'audit' && !$build['epoch_matches_observed'] ) ) ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'recheck' );
+				$observationReport['recheck_status'] = $observed['detail']['status'];
+				$observationReport['recheck_reason'] = $observed['detail']['reason'] ?? null;
+				$build = $observed['build'] ?? null;
+			}
 			if ( $status !== 'blocked' && !$pending && $observed['ready'] && $build &&
 				$build['epoch_matches_observed'] && in_array( $build['phase'], [ 'build', 'audit' ], true ) ) {
 				$guard();
 				$commit();
-				$step = $observation->runLocked( 'step', 100 );
+				$step = $observation->runLocked( 'step', 100, true );
 				$observationReport['step_status'] = $step['detail']['status'];
+				$observationReport['step_reason'] = $step['detail']['reason'] ?? null;
 				$observationReport['step_sources'] = $step['detail']['sources'] ?? 0;
 				$observationReport['step_elapsed_ms'] = $step['elapsed_ms'];
 				$observed = $step;

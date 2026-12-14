@@ -50,3 +50,17 @@ The publication is deliberately a short pre-write fixture; maintaining a
 proof across committed repair chunks requires a separate atomic protocol.
 The existing exact index audit and ordinary planner remain the proof
 boundary; this patch does not claim that their runtime cost is eliminated.
+
+## Continuation through verified repairs
+
+The complete reference now obtains its source set and private projections
+from the real repair batch constructor. No duplicate scope scan or second
+projection preparation is needed before its explicitly selected fixture
+campaign. Every bounded verified write holds the epoch lock, rechecks the
+exact publication, and synchronizes the dependency index and a replacement
+publication in the same graph transaction. Intermediate publications keep
+the entire original impact and deadline, record the remaining source IDs,
+and require the cleared global checkpoint. The final chunk retires the
+publication and acknowledges the exact tokens. Ordinary assessment still
+owns global certification. No new HTTP route, production publication
+installer, persisted resume or normal worker selection is enabled.

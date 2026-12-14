@@ -315,6 +315,51 @@ same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $co
 $db->update( $generation, [ 'wdg_epoch' => $epoch ], [ 'wdg_id' => 1 ], __METHOD__ );
 $commit();
 $reference = $prepareFreshness();
+same( 'published', $reference->publishFixture()['status'], 'Proof before verified multi-chunk repair' );
+$beforeEntries = Journal::pending( $db, 101 );
+$beforeRepair = Journal::epoch( $db );
+$commit();
+$seenChunks = 0;
+$repair = $reference->runPublishedFixture( 1, static function ( array $report ) use (
+	$db, $commit, $contract, $independentId, $cleanWalk, $beforeEntries, &$seenChunks
+): void {
+	$seenChunks++;
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Actual committed chunk advances index too' );
+	$commit();
+	if ( $report['acknowledged'] === 0 ) {
+		same( $beforeEntries, Journal::pending( $db, 101 ), 'Every original dirty token stays pending' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Normal global seal stays closed' );
+		$continued = Publication::load( $db, $contract, time() );
+		check( isset( $continued['continuation'] ), 'Committed intermediate publication continues original proof' );
+		$commit();
+		$walk = GraphTraversal::walkPublishedReference( $independentId, $contract );
+		same( true, $walk['scoped_reference_matched'], 'Independent navigation survives actual committed repair chunk' );
+		same( $cleanWalk, array_diff_key( $walk, [ 'scoped_reference_matched' => true ] ),
+			'Every independent navigation field remains equal to clean baseline' );
+	} else {
+		same( [], Journal::pending( $db, 101 ), 'Final verified chunk acknowledges the original tokens' );
+		same( null, Publication::load( $db, $contract, time() ), 'Final chunk atomically retires publication' );
+		$commit();
+	}
+} );
+same( 'reconciled-candidates', $repair['status'], 'Same prepared projections drive real verified repair' );
+check( $seenChunks >= 2 && $repair['verified'] === $repair['processed_sources'],
+	'Multiple actual independently verified commits' );
+same( count( $beforeEntries ), $repair['acknowledged'], 'Exact dirty set acknowledged only at end' );
+check( Journal::epoch( $db ) > $beforeRepair, 'Graph epoch advanced' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Final index exactly matches repaired graph' );
+$commit();
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Retired local proof cannot replace ordinary certification' );
+$seal();
+same( $cleanWalk, GraphTraversal::walk( $db, $independentId, 'up', 10000, $contract, time() ),
+	'After ordinary seal independent navigation remains unchanged' );
+$commit();
+echo 'WD_NAVIGATION_CONTINUATION_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";
+$save( $childTitle, '{{Argument|text=Quarantine fixture}}' );
+$cold( $child->getPageId() );
+$cold( $parent->getPageId() );
+$reference = $prepareFreshness();
 same( 'published', $reference->publishFixture()['status'], 'Proof before quarantine' );
 $db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
 $commit();

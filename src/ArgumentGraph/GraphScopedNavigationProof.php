@@ -25,7 +25,12 @@ final class GraphScopedNavigationProof {
 	/** Canonical bounded private payload; no publication identity inside it. */
 	public static function payload( array $witness ): ?string {
 		unset( $witness['publication'] );
-		if ( array_keys( $witness ) !== [ 'epoch', 'contract', 'baseline_until', 'valid_until', 'entries', 'impact' ] ||
+		$keys = [ 'epoch', 'contract', 'baseline_until', 'valid_until', 'entries', 'impact' ];
+		$continued = array_key_exists( 'continuation', $witness );
+		if ( $continued ) {
+			$keys[] = 'continuation';
+		}
+		if ( array_keys( $witness ) !== $keys ||
 			!is_int( $witness['epoch'] ) || $witness['epoch'] < 1 ||
 			!is_string( $witness['contract'] ) || !preg_match( '/^[0-9a-f]{64}$/D', $witness['contract'] ) ||
 			!is_int( $witness['baseline_until'] ) || !is_int( $witness['valid_until'] ) ||
@@ -44,6 +49,22 @@ final class GraphScopedNavigationProof {
 			}
 			$seen[$id] = true;
 			$previous = $id;
+		}
+		if ( $continued ) {
+			$c = $witness['continuation'];
+			if ( !is_array( $c ) || array_keys( $c ) !== [ 'origin_epoch', 'remaining' ] ||
+				!is_int( $c['origin_epoch'] ) || $c['origin_epoch'] < 1 || $c['origin_epoch'] >= $witness['epoch'] ||
+				!is_array( $c['remaining'] ) || !array_is_list( $c['remaining'] ) ||
+				!$c['remaining'] || count( $c['remaining'] ) > self::MAX_TOKENS ) {
+				return null;
+			}
+			$previous = 0;
+			foreach ( $c['remaining'] as $id ) {
+				if ( !self::validId( $id ) || $id <= $previous || !isset( $seen[$id] ) ) {
+					return null;
+				}
+				$previous = $id;
+			}
 		}
 		$identities = [];
 		foreach ( $witness['entries'] as $entry ) {
@@ -80,6 +101,7 @@ final class GraphScopedNavigationProof {
 		if ( PHP_SAPI !== 'cli' || $now < 1 || $payload === null ||
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
+			( isset( $witness['continuation'] ) && !$requirePublication ) ||
 			( $subject !== null && ( !self::validId( $subject ) || in_array( $subject, $witness['impact'], true ) ) ) ) {
 			return '1=0';
 		}
@@ -99,10 +121,14 @@ final class GraphScopedNavigationProof {
 		}
 		$count = count( $conditions );
 		$matches = $db->makeList( $conditions, IDatabase::LIST_OR );
+		// After a real graph write the global seal must be cleared. Only
+		// the exact atomically continued publication may use that branch.
+		$baseline = isset( $witness['continuation'] ) ?
+			"wagc_checkpoint IS NULL AND wagc_contract IS NULL AND wagc_valid_until=0" :
+			"wagc_checkpoint=$epoch AND wagc_contract=$quoted AND wagc_valid_until=$baselineUntil AND wagc_valid_until>$now";
 		$guard = "EXISTS (SELECT 1 FROM $table AS wd_scope_control
 			WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0
-				AND wagc_generation=$epoch AND wagc_checkpoint=$epoch
-				AND wagc_contract=$quoted AND wagc_valid_until=$baselineUntil AND wagc_valid_until>$now)
+				AND wagc_generation=$epoch AND ($baseline))
 			AND (SELECT COUNT(*) FROM (SELECT 1 FROM $table WHERE wagc_namespace<>-1 LIMIT 101) AS wd_scope_all)=$count
 			AND (SELECT COUNT(*) FROM $table AS wd_scope_exact WHERE ($matches))=$count
 			AND EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch)
