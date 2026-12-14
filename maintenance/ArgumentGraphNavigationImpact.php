@@ -118,8 +118,27 @@ final class ArgumentGraphNavigationImpact {
 	 * epoch, plus independent source/target/dependency coverage evidence.
 	 * Returned IDs are diagnostic and must not enter web output.
 	 */
-	public static function observe( IDatabase $db ): array {
+	public static function observe( IDatabase $db, string $contract ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return self::unavailable( 'invalid-contract' );
+		}
 		$epoch = Journal::epoch( $db );
+		// Do not pretend partially repaired rows still represent the old
+		// graph. A graph write advances the epoch and revokes its baseline.
+		// An ordinary source mutation retains the baseline but closes reads.
+		$baseline = static function () use ( $db, $epoch, $contract ): ?int {
+			$row = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+				->from( Journal::TABLE )->where( [
+					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
+					'wagc_generation' => $epoch, 'wagc_checkpoint' => $epoch,
+					'wagc_contract' => $contract, 'wagc_valid_until>' . $db->addQuotes( time() ),
+				] )->caller( __METHOD__ )->fetchField();
+			return $row === false ? null : (int)$row;
+		};
+		$until = $baseline();
+		if ( $until === null ) {
+			return self::unavailable( 'no-current-baseline' );
+		}
 		$changes = Journal::pending( $db, self::MAX_SOURCES + 1 );
 		if ( !$changes || count( $changes ) > self::MAX_SOURCES ) {
 			return self::unavailable( $changes ? 'journal-budget' : 'no-dirty-scope' );
@@ -156,13 +175,13 @@ final class ArgumentGraphNavigationImpact {
 				}
 			}
 		}
-		$result = self::calculate( $proposed, static function ( array $frontier, int $limit ) use ( $db ): array {
+		$result = self::calculate( $proposed, static function ( array $frontier, int $limit ) use ( $db ): ?array {
 			$edges = [];
 			foreach ( $db->newSelectQueryBuilder()->select( [ 'wage_parent', 'wage_child', 'wage_resolution' ] )
 				->from( GraphStore::EDGES )->where( [ 'wage_parent' => $frontier, 'wage_child IS NOT NULL' ] )
 				->limit( $limit )->caller( __METHOD__ )->fetchResultSet() as $row ) {
 				if ( $row->wage_resolution !== 'argument' ) {
-					throw new UnexpectedValueException( 'Invalid old resolved edge' );
+					return null;
 				}
 				$edges[] = [ (int)$row->wage_parent, (int)$row->wage_child ];
 			}
@@ -171,7 +190,8 @@ final class ArgumentGraphNavigationImpact {
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
-		if ( Journal::epoch( $db ) !== $epoch || Journal::pending( $db, self::MAX_SOURCES + 1 ) !== $changes ) {
+		if ( Journal::epoch( $db ) !== $epoch || Journal::pending( $db, self::MAX_SOURCES + 1 ) !== $changes ||
+			$until <= time() || $baseline() !== $until ) {
 			return self::unavailable( 'superseded-observation' );
 		}
 		return $result + [ 'observed_sources' => count( $proposed ), 'observed_tokens' => count( $changes ) ];

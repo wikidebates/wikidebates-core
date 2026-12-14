@@ -334,6 +334,11 @@ an independent argument outside the candidate set.
 
 This is deliberately maintenance-only and not a certificate. No reader,
 cache stamp, journal writer, schema, runtime hook or current fence changes.
+The diagnostic requires the original unexpired checkpoint for its exact
+contract and epoch, even though the dirty journal vetoes normal reads.
+After a repair revokes that baseline, the diagnostic refuses to classify
+the graph as the original certified state. That check does not itself
+prove the safety of a future partially repaired or renewed baseline.
 A future scoped authority needs independent complete coverage of all dirty
 sources (including dependencies, identities and exceptional capture), an
 atomically bound token set and repair epoch, current public identities and

@@ -120,7 +120,7 @@ $cold( $parentId );
 same( $before, $epoch(), 'Source edit leaves repair epoch alone' );
 check( !$fence(), 'Actual mutation makes dirty queue veto old checkpoint' );
 $commit();
-$impact = ArgumentGraphNavigationImpact::observe( $db );
+$impact = ArgumentGraphNavigationImpact::observe( $db, $contract );
 $commit();
 same( 'candidate', $impact['status'], 'Real formerly missing target has bounded navigation impact' );
 check( in_array( $parentId, $impact['ids'], true ) && in_array( $childId, $impact['ids'], true ),
@@ -178,6 +178,8 @@ same( 'reconciled-candidates', $result['status'], 'Same valid batch can retry af
 same( 'argument', $edge()->wage_resolution, 'Committed edge resolved' );
 same( [], Journal::pending( $db ), 'Committed acknowledgements drained queue' );
 check( !$fence(), 'No certification even with empty queue' );
+same( 'no-current-baseline', ArgumentGraphNavigationImpact::observe( $db, $contract )['reason'],
+	'An advanced repair epoch cannot be treated as the certified old graph' );
 if ( $observer !== null ) {
 	same( 'argument', $observedEdge(), 'Other connection sees committed graph' );
 	same( 0, $observedPending(), 'Other connection sees committed acknowledgements together' );
