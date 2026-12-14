@@ -94,17 +94,17 @@ final class ArgumentGraphDependencySeal {
 	 * privilege here. If the reviewed account cannot observe these IDs,
 	 * the fast path is unavailable. Unexpected DB errors still propagate.
 	 */
-	private function physicalIds( array $tables ): ?array {
+	private function physicalIds( array $tables, array $source ): ?array {
 		$names = [];
 		foreach ( $tables as $table ) {
 			$names[] = $this->db->getDBname() . '/' . $table;
 		}
 		$list = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ), $names ) );
 		$result = $this->db->query( "SELECT NAME AS name, TABLE_ID AS table_id, SPACE AS space_id
-			FROM information_schema.INNODB_SYS_TABLES WHERE NAME IN ($list)",
+			FROM {$source['relation']} WHERE BINARY NAME IN ($list) AND ({$source['predicate']})",
 			__METHOD__, IDatabase::QUERY_SILENCE_ERRORS );
 		if ( $result === false ) {
-			if ( !in_array( (int)$this->db->lastErrno(), [ 1044, 1142, 1227 ], true ) ) {
+			if ( !in_array( (int)$this->db->lastErrno(), [ 1044, 1049, 1142, 1146, 1227, 1356, 1449 ], true ) ) {
 				throw new RuntimeException( 'Dependency seal physical identity query failed' );
 			}
 			return null;
@@ -112,7 +112,8 @@ final class ArgumentGraphDependencySeal {
 		$ids = [];
 		foreach ( $result as $row ) {
 			if ( !in_array( $row->name, $names, true ) || isset( $ids[$row->name] ) ||
-				!preg_match( '/^[1-9][0-9]*$/D', (string)$row->table_id ) ) {
+				!preg_match( '/^[1-9][0-9]{0,19}$/D', (string)$row->table_id ) ||
+				!preg_match( '/^(0|[1-9][0-9]{0,19})$/D', (string)$row->space_id ) ) {
 				return null;
 			}
 			$ids[$row->name] = [ (string)$row->table_id, (string)$row->space_id ];
@@ -142,7 +143,8 @@ final class ArgumentGraphDependencySeal {
 		if ( !$inventory['ready'] ) {
 			return null;
 		}
-		$ids = $this->physicalIds( $this->tables() );
+		$source = Capture::identitySource( $this->db );
+		$ids = $source === null ? null : $this->physicalIds( $this->tables(), $source );
 		if ( $ids === null ) {
 			return null;
 		}
@@ -176,10 +178,11 @@ final class ArgumentGraphDependencySeal {
 			ksort( $triggers[$name], SORT_STRING );
 		}
 		if ( $triggers !== null ) {
-			$scopeMetadata = [ 'physical' => $physical, 'triggers' => $triggers ];
+			$scopeMetadata = [ 'physical' => $physical, 'triggers' => $triggers,
+				'identity_review' => $source['review'] ];
 		}
 		return hash( 'sha256', serialize( [
-			$this->contract, $this->owner, $ids, $schemas, $inventory['observed'],
+			$this->contract, $this->owner, $source['review'], $ids, $schemas, $inventory['observed'],
 		] ) );
 	}
 
@@ -359,7 +362,8 @@ final class ArgumentGraphDependencySeal {
 		if ( $inventory['conflict'] ) {
 			throw new RuntimeException( 'Conflicting dependency seal schema' );
 		}
-		if ( $this->physicalIds( array_values( Capture::WATCHED ) ) === null ) {
+		$source = Capture::identitySource( $this->db );
+		if ( $source === null || $this->physicalIds( array_values( Capture::WATCHED ), $source ) === null ) {
 			$commit();
 			return [ 'status' => 'unavailable', 'reason' => 'physical-identity-unavailable' ];
 		}

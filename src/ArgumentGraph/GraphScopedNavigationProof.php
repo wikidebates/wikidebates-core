@@ -111,11 +111,13 @@ final class GraphScopedNavigationProof {
 	 * audited planner metadata may populate these bounded fields.
 	 */
 	private static function validIndexSeal( mixed $seal ): bool {
-		if ( !is_array( $seal ) || array_keys( $seal ) !== [ 'revision', 'rows', 'binding', 'physical', 'triggers' ] ||
+		if ( !is_array( $seal ) || array_keys( $seal ) !== [ 'revision', 'rows', 'binding', 'physical', 'triggers', 'identity_review' ] ||
 			!is_int( $seal['revision'] ) || $seal['revision'] < 1 || $seal['revision'] >= PHP_INT_MAX ||
 			!is_int( $seal['rows'] ) || $seal['rows'] < 0 || $seal['rows'] > 300000 ||
 			!is_string( $seal['binding'] ) || !preg_match( '/^[0-9a-f]{64}$/D', $seal['binding'] ) ||
-			!is_array( $seal['physical'] ) || !is_array( $seal['triggers'] ) ) {
+			!is_array( $seal['physical'] ) || !is_array( $seal['triggers'] ) ||
+			!is_string( $seal['identity_review'] ) || ( $seal['identity_review'] !== 'direct' &&
+				!preg_match( '/^[0-9a-f]{64}$/D', $seal['identity_review'] ) ) ) {
 			return false;
 		}
 		$tables = [ ...array_values( GraphDependencyMutationGuard::WATCHED ), GraphDependencyMutationGuard::TABLE ];
@@ -166,12 +168,17 @@ final class GraphScopedNavigationProof {
 		if ( $db->getType() !== 'mysql' || !self::validIndexSeal( $seal ) ) {
 			return '1=0';
 		}
+		$source = GraphDependencyMutationGuard::identitySource( $db );
+		if ( $source === null || !hash_equals( $seal['identity_review'], $source['review'] ) ) {
+			return '1=0';
+		}
 		$table = $db->tableName( GraphDependencyMutationGuard::TABLE );
 		$generation = $db->tableName( 'wd_lab_graph_dependency_generation' );
 		$revision = $seal['revision'];
 		$count = $seal['rows'];
 		$binding = $db->addQuotes( $seal['binding'] );
 		$parts = [
+			$source['predicate'],
 			"(SELECT COUNT(*) FROM (SELECT 1 FROM $table LIMIT 2) AS wd_scope_seal_all)=1",
 			"EXISTS (SELECT 1 FROM $table WHERE wds_id=1 AND wds_revision=$revision
 				AND wds_verified_revision=$revision AND wds_epoch=$epoch AND wds_rows=$count AND wds_binding=$binding)",
@@ -186,7 +193,7 @@ final class GraphScopedNavigationProof {
 				'TABLE_ID' => $id['table_id'], 'SPACE' => $id['space_id'],
 			], IDatabase::LIST_AND );
 		}
-		$parts[] = '(SELECT COUNT(*) FROM information_schema.INNODB_SYS_TABLES WHERE ' .
+		$parts[] = "(SELECT COUNT(*) FROM {$source['relation']} WHERE " .
 			$db->makeList( $physical, IDatabase::LIST_OR ) . ')=' . count( $physical );
 
 		$triggers = [];
@@ -267,7 +274,11 @@ final class GraphScopedNavigationProof {
 			AND EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch)
 			AND NOT EXISTS (SELECT 1 FROM $build)";
 		if ( isset( $witness['index_seal'] ) ) {
-			$guard = "($guard) AND (" . self::indexSealPredicate( $db, $epoch, $witness['index_seal'] ) . ')';
+			$sealGuard = self::indexSealPredicate( $db, $epoch, $witness['index_seal'] );
+			if ( $sealGuard === '1=0' ) {
+				return $sealGuard;
+			}
+			$guard = "($guard) AND ($sealGuard)";
 		}
 		if ( !$requirePublication ) {
 			return $guard;

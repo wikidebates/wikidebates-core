@@ -19,6 +19,61 @@ final class GraphDependencyMutationGuard {
 		'build' => 'wd_lab_graph_dependency_build',
 	];
 
+	/**
+	 * Fixed, independently reviewed optional provider. The admin schema
+	 * must be outside all application CREATE/ALTER/DROP/TEMPORARY grants.
+	 * The definer is a locked account with PROCESS, never a wiki login.
+	 * False preserves the original direct path for already privileged
+	 * installations; a malformed configured review never falls back.
+	 */
+	public const IDENTITY_REVIEW = 'WikidebatesNativeGraphDependencyIdentityReview';
+	public const IDENTITY_SCHEMA = 'wikidebates_graph_guard';
+	public const IDENTITY_DEFINER = 'wikidebates_graph_identity@localhost';
+
+	/** Exact byte digest of the independently inspected view definition. */
+	public static function identityReviewExpression(): string {
+		$fields = [ 'DATABASE()', 'TABLE_SCHEMA', 'TABLE_NAME', 'VIEW_DEFINITION',
+			'CHECK_OPTION', 'IS_UPDATABLE', 'DEFINER', 'SECURITY_TYPE',
+			'CHARACTER_SET_CLIENT', 'COLLATION_CONNECTION', 'ALGORITHM' ];
+		return 'SHA2(CONCAT(' . implode( ",':',", array_map(
+			static fn ( string $field ): string => "HEX($field)", $fields
+		) ) . '),256)';
+	}
+
+	/**
+	 * Use this same live relation and metadata predicate in maintenance
+	 * and in every consuming SQL statement. No sampled or cached IDs,
+	 * no user-chosen SQL identifiers and no auto-adoption of a view.
+	 */
+	public static function identitySource( IDatabase $db ): ?array {
+		if ( $db->getType() !== 'mysql' ) {
+			return null;
+		}
+		$services = \MediaWiki\MediaWikiServices::getInstance();
+		$review = $services->getMainConfig()->get( self::IDENTITY_REVIEW );
+		if ( $review === false ) {
+			return [ 'relation' => 'information_schema.INNODB_SYS_TABLES',
+				'review' => 'direct', 'predicate' => '1=1' ];
+		}
+		$language = $services->getContentLanguage()->getCode();
+		if ( !is_string( $review ) || !preg_match( '/^[0-9a-f]{64}$/D', $review ) ||
+			!in_array( $language, [ 'fr', 'en' ], true ) || !$db->getDBname() ||
+			$db->getDBname() === self::IDENTITY_SCHEMA ) {
+			return null;
+		}
+		$schema = self::IDENTITY_SCHEMA;
+		$view = 'identity_' . $language;
+		$metadata = $db->addQuotes( $review );
+		$definer = $db->addQuotes( self::IDENTITY_DEFINER );
+		$conditions = "BINARY TABLE_SCHEMA=" . $db->addQuotes( $schema ) .
+			" AND BINARY TABLE_NAME=" . $db->addQuotes( $view ) .
+			" AND BINARY DEFINER=$definer AND SECURITY_TYPE='DEFINER'" .
+			" AND IS_UPDATABLE='NO' AND CHECK_OPTION='NONE' AND ALGORITHM='TEMPTABLE'" .
+			" AND BINARY " . self::identityReviewExpression() . "=$metadata";
+		return [ 'relation' => $schema . '.' . $view, 'review' => $review,
+			'predicate' => "(SELECT COUNT(*) FROM information_schema.VIEWS WHERE $conditions)=1" ];
+	}
+
 	public const OWNER_PREFIX = 'wikidebates-dependency-seal-v1:';
 	private const COLUMNS = [
 		'wds_id' => 'int unsigned',

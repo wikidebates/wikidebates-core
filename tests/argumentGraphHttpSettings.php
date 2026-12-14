@@ -14,12 +14,23 @@ function wdGraphHttpSettings( $settings ): void {
 		!is_string( $scoped ) || !preg_match( '/^[0-9a-f]{64}$/D', $scoped ) ) ) {
 		throw new RuntimeException( 'Invalid disposable scoped reader contract' );
 	}
+
+	$identityUser = getenv( 'WD_TEST_GRAPH_IDENTITY_USER' );
+	$identityReview = getenv( 'WD_TEST_GRAPH_IDENTITY_REVIEW' );
+	if ( $identityUser !== false || $identityReview !== false ) {
+		if ( $scoped === null || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
+			!preg_match( '/^wd_isolated_[0-9a-f]{16}$/D', $cfg['database'] ) ||
+			$identityUser !== 'wd_graph_' . substr( $cfg['database'], -16 ) ||
+			!is_string( $identityReview ) || !preg_match( '/^[0-9a-f]{64}$/D', $identityReview ) ) {
+			throw new RuntimeException( 'Invalid restricted identity HTTP fixture' );
+		}
+	}
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
 		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
-		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
+		'DBuser' => $identityUser === false ? 'root' : $identityUser, 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
 		'CacheDirectory' => $state . '/cache',
@@ -61,6 +72,7 @@ function wdGraphHttpSettings( $settings ): void {
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
 		'WikidebatesNativeGraphScopedReadContract' => $scoped ?? false,
+		'WikidebatesNativeGraphDependencyIdentityReview' => $identityReview === false ? false : $identityReview,
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,
 		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
