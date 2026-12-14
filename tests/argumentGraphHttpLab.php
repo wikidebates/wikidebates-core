@@ -4681,6 +4681,106 @@ PHP;
 		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
 	}
 
+	/** Actual API save followed by the native browser undo, without an active observer. */
+	public function nativeSaveUndoViews( string $title, string $editor, string $password,
+		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
+		array $related = [] ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable undo editor authenticated' );
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$view = function ( string $skin ) use ( $title, &$cookies ): array {
+			return $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'useskin' => $skin,
+			] ), $cookies );
+		};
+		$pending = function ( string $skin ) use ( $view ): void {
+			$result = $view( $skin );
+			same( 503, $result['status'], 'Ordinary native mutation first view waits for verified recovery' );
+			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
+			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+		$ready = function ( string $skin ) use ( $view, $required ): void {
+			$result = $view( $skin );
+			same( 200, $result['status'], 'Ordinary mutation first complete article is available' );
+			$this->content( $result, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+
+		$relatedViews = function ( bool $undone, bool $waiting, string $skin ) use ( $related, &$cookies ): void {
+			foreach ( $related[(int)$undone] ?? [] as $name => $expected ) {
+				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $name, 'useskin' => $skin,
+				] ), $cookies );
+				same( $waiting ? 503 : 200, $result['status'],
+					'Direct old/new child continuation: ' . $name );
+				if ( $waiting ) {
+					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
+					$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+					continue;
+				}
+				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+				$dom = new DOMDocument();
+				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
+					'Parse current direct child navigation' );
+				$xpath = new DOMXPath( $dom );
+				foreach ( $expected['present'] as $parent ) {
+					check( $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $parent . '"]' )->length > 0,
+						'Current child has parent ' . $parent );
+				}
+				foreach ( $expected['absent'] as $parent ) {
+					same( 0, $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $parent . '"]' )->length,
+						'Current child no longer has parent ' . $parent );
+				}
+			}
+		};
+
+		$hint = $this->moveHintStamp();
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Disposable native save before actual undo',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		check( (int)$edit['oldrevid'] > 0 && (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Exact new saved revision' );
+		$inspectSaved( false, (int)$edit['newrevid'] );
+		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
+		$pending( 'vector-2022' );
+		$relatedViews( false, true, 'minerva' );
+		$repair();
+		$ready( 'vector-2022' );
+		$relatedViews( false, false, 'minerva' );
+
+		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
+			'undoafter' => $edit['oldrevid'], 'useskin' => 'minerva',
+		] ), $cookies );
+		same( 200, $form['status'], 'Native undo form opens' );
+		[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+		check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual undo form supplies restored text and token' );
+		$fields['wpSave'] = '1';
+		$hint = $this->moveHintStamp();
+		$undone = $this->editorialRequest( $action, $cookies, $fields );
+		check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		$inspectSaved( true, (int)$edit['newrevid'] );
+		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
+		$pending( 'minerva' );
+		$relatedViews( true, true, 'vector-2022' );
+		$repair();
+		$ready( 'minerva' );
+		$relatedViews( true, false, 'vector-2022' );
+		echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
+	}
+
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */
 	public function prepareArgumentLinkEditor( string $editor, string $password, array $config ): array {
 		$this->setFlag( 'editorial-links', true );

@@ -114,6 +114,7 @@ class Hooks {
 		}
 		// Direct edits (not dependent SMW changes or purges) enter the journal.
 		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
+		ArgumentGraph\GraphEditorialMutation::afterSave( $wikiPage, $user, $revisionRecord );
 	}
 
 	public static function onPageUndeleteComplete(
@@ -131,16 +132,18 @@ class Hooks {
 
 	/** A committed move may keep the same revision; refresh the queue generation. */
 	public static function queueMovedPageAfterCommit(int $pageId): void {
-		self::queuePageAfterCommit($pageId, null);
+		// PageMoveCompleting now signals every native move, including a
+		// move without an argument preparation record.
+		self::queuePageAfterCommit($pageId, null, false);
 	}
 
-	private static function queuePageAfterCommit(int $pageId, ?int $revisionId): void {
+	private static function queuePageAfterCommit(int $pageId, ?int $revisionId, bool $notifyGraph = true): void {
 		$services = MediaWikiServices::getInstance();
 		$directory = $services->getMainConfig()->get('WikidebatesCachePreparationDirectory');
 		if (!is_string($directory) || $directory === '') { return; }
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		try {
-			$signalGraph = ArgumentGraph\GraphReadReview::enabled();
+			$signalGraph = $notifyGraph && ArgumentGraph\GraphReadReview::enabled();
 			$services->getConnectionProvider()->getPrimaryDatabase()->onTransactionCommitOrIdle(
 				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId, $signalGraph): void {
 					try {
@@ -148,12 +151,7 @@ class Hooks {
 						// The transaction is committed. Signal before the preparation
 						// record lock, independently of any later cache worker activity.
 						if ($signalGraph) {
-							try {
-								$queue->signalGraphMutation();
-							} catch (\Throwable $e) {
-								\MediaWiki\Logger\LoggerFactory::getInstance('WikidebatesGraphMove')->warning(
-									'Committed graph mutation hint failed ({type}).', ['type' => get_class($e)]);
-							}
+							ArgumentGraph\GraphEditorialMutation::signal( $queue );
 						}
 						if ($revisionId !== null) {
 							$queue->enqueue($pageId, $revisionId);

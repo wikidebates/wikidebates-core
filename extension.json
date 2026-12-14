@@ -54,6 +54,7 @@
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
 		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
 		],
@@ -69,9 +70,11 @@
 		"WikiSEOPreAddMetadata": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPreAddMetadata",
 		"AfterImportPage": [
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterImportPage",
-			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage"
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::onAfterImportPage"
 		],
 		"ArticleMergeComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleMergeComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete"
 		],
@@ -92,11 +95,13 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
 		],
 		"PageMoveCompleting": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
 		],
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
 		"PageDeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageDeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete"
 		],

@@ -625,7 +625,7 @@
 	"wk-assessment-hosted-history-detail-unknown": "you have '''no opinion''' on this argument",
 	"wk-assessment-hosted-history-detail-importance": " and '''$1'''.",
 	"wikidebates-post-move-wait": "The change has been saved. Updating the parent relationships before opening the argument…",
-	"wikidebates-post-move-retry": "The change has been saved, but the parent relationships are not ready yet. Please try again; do not repeat the rename.",
+	"wikidebates-post-move-retry": "The change has been saved, but the parent relationships are not ready yet. Please try again; do not repeat the edit.",
 	"wikidebates-post-move-retry-link": "Check again",
 	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable.",
 	"wk-summary-net-field-modify": "Modified $1",
