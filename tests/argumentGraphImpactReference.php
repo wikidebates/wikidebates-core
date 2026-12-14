@@ -175,12 +175,51 @@ $blocked = GraphTraversal::walk( $db, $independentId, 'up', 10000, $contract, ti
 $commit();
 same( 'unavailable', $blocked['status'], 'Actual ordinary reader still refuses dirty baseline' );
 
+// The prepared reference is private and can only be minted from the
+// strict observation, not from caller-selected identities or impact.
+$prepareFreshness = static function () use ( $contract, $commit ): ArgumentGraphNavigationImpact {
+	$commit();
+	$prepared = ArgumentGraphNavigationImpact::prepareFreshnessReference( $contract );
+	same( 'prepared', $prepared['status'], 'Strict reference with exact snapshot witness' );
+	same( false, $prepared['authoritative'], 'Prepared reference cannot serve a reader' );
+	return $prepared['reference'];
+};
+$reference = $prepareFreshness();
+same( [ 'status' => 'matched', 'authoritative' => false ], $reference->checkSubject( $independentId ),
+	'One guarded SELECT observes independent subject even while global gate is closed' );
+same( 'unavailable', $reference->checkSubject( $child->getPageId() )['status'], 'Impacted subject refused' );
+same( 'unavailable', $reference->checkSubject( 2000000000 )['status'], 'Absent subject refused' );
+$db->doAtomicSection( __METHOD__, static function () use ( $reference, $independentId ): void {
+	same( 'fresh-subject-observation-required', $reference->checkSubject( $independentId )['reason'],
+		'An existing caller transaction cannot consume a fresh witness' );
+}, IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$epochBefore = Journal::epoch( $db );
+$tokensBefore = Journal::pending( $db, 101 );
+$commit();
+// Replace a token for the exact same dirty identity. No cardinality or
+// repair epoch change can be used to distinguish these two journals.
+$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $tokensBefore[0] ] ),
+	IDatabase::ATOMIC_CANCELABLE );
+$commit();
+$tokensAfter = Journal::pending( $db, 101 );
+same( count( $tokensBefore ), count( $tokensAfter ), 'Dirty cardinality unchanged' );
+same( $epochBefore, Journal::epoch( $db ), 'Dirty enqueue does not advance repair epoch' );
+check( $tokensBefore !== $tokensAfter, 'Exact token changed' );
+$commit();
+same( 'unavailable', $reference->checkSubject( $independentId )['status'],
+	'Same cardinality and epoch cannot revive old reference' );
+$reference = $prepareFreshness();
+same( 'matched', $reference->checkSubject( $independentId )['status'], 'Fresh exact witness can be observed' );
+
 // Now actually replace an outgoing relation, including a new bridge
 // to the formerly independent child. Old and proposed children must
 // both be included, not merely the old incoming relationships.
 $bridge = '{{Argument|justifications={{Justification|page=WD verified scope independent child}}}}';
 $save( $parentTitle, $bridge );
 $cold( $parent->getPageId() );
+same( 'unavailable', $reference->checkSubject( $independentId )['status'],
+	'Actual later editorial bridge invalidates earlier independent observation' );
 $second = $observe();
 same( 'candidate', $second['status'], 'Real new bridge prepared' );
 check( in_array( $child->getPageId(), $second['ids'], true ), 'Old child remains impacted' );
@@ -209,9 +248,23 @@ same( 'index-unavailable', $observe()['reason'], 'Full independent audit catches
 $db->insert( $table, $row, __METHOD__ );
 $commit();
 same( 'candidate', $observe()['status'], 'Exact index restored in fixture' );
+$reference = $prepareFreshness();
+same( 'matched', $reference->checkSubject( $independentId )['status'], 'Restored literal reference matches again' );
+$generation = ArgumentGraphDependencyIndex::GENERATION;
+$epoch = Journal::epoch( $db );
+$commit();
+$db->update( $generation, [ 'wdg_epoch' => $epoch + 1 ], [ 'wdg_id' => 1 ], __METHOD__ );
+$commit();
+same( 'unavailable', $reference->checkSubject( $independentId )['status'], 'Generation mismatch closes same statement' );
+$db->update( $generation, [ 'wdg_epoch' => $epoch ], [ 'wdg_id' => 1 ], __METHOD__ );
+$commit();
+$reference = $prepareFreshness();
 $db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
 $commit();
+same( 'unavailable', $reference->checkSubject( $independentId )['status'],
+	'Global quarantine invalidates previously prepared reference' );
 same( 'global-change', $observe()['reason'], 'Global quarantine cannot yield a local impact' );
+echo 'WD_NAVIGATION_FRESHNESS_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";
 same( false, $db->tableExists( 'wd_lab_graph_scope_publication', __METHOD__ ), 'No publication schema' );
 $commit();
 echo 'WD_NAVIGATION_IMPACT_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";

@@ -17,6 +17,20 @@ final class ArgumentGraphNavigationImpact {
 	private const MAX_NODES = 10000;
 	private const MAX_ROWS = 50000;
 	private const CHUNK = 200;
+	private const MAX_REFERENCE_AGE = 30;
+
+	// An in-process diagnostic witness, never a serializable capability,
+	// persisted certificate, or caller-selected scope.
+	private function __construct( private readonly IDatabase $connection, private readonly array $witness ) {
+	}
+
+	public function __serialize(): array {
+		throw new LogicException( 'Diagnostic scope cannot be serialized' );
+	}
+
+	public function __unserialize( array $data ): void {
+		throw new LogicException( 'Diagnostic scope cannot be deserialized' );
+	}
 
 	private static function unavailable( string $reason ): array {
 		return [ 'status' => 'unavailable', 'reason' => $reason, 'authoritative' => false ];
@@ -128,10 +142,100 @@ final class ArgumentGraphNavigationImpact {
 		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-observation-context' );
 		}
-		// MW 1.43 can return different DBConnRef wrapper objects for the
-		// same tracked primary connection. Obtain the official primary
-		// here, rather than accepting arbitrary caller connections.
+		$witness = null;
+		return self::inspectReference( GraphStore::database(), $contract, $witness );
+	}
+
+	/**
+	 * Explicit CLI fixture reference. The preparation and consuming check
+	 * own their primary transaction boundaries. Never pass a request
+	 * connection or mix arbitrary caller writes into these methods.
+	 * The ordinary observe() API continues to return aggregates only.
+	 */
+	public static function prepareFreshnessReference( string $contract ): array {
+		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return self::unavailable( 'invalid-observation-context' );
+		}
 		$db = GraphStore::database();
+		if ( $db->trxLevel() || !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'fresh-preparation-required' );
+		}
+		$started = time();
+		$witness = null;
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness ): array {
+			return self::inspectReference( $db, $contract, $witness );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( $result['status'] !== 'candidate' ) {
+			return $result;
+		}
+		$witness['valid_until'] = min( $witness['valid_until'], $started + self::MAX_REFERENCE_AGE );
+		if ( $witness['valid_until'] <= time() ) {
+			return self::unavailable( 'expired-preparation' );
+		}
+		foreach ( $witness['entries'] as $entry ) {
+			if ( !in_array( $entry['page'], $witness['impact'], true ) ) {
+				return self::unavailable( 'uncovered-dirty-identity' );
+			}
+		}
+		return [ 'status' => 'prepared', 'authoritative' => false,
+			'impact_count' => count( $witness['impact'] ), 'reference' => new self( $db, $witness ) ];
+	}
+
+	/**
+	 * A one-statement diagnostic on a fresh primary observation. Bind the
+	 * exact old seal, entire dirty identity/token set and current index
+	 * generation to the observed subject row. No graph navigation data
+	 * is returned. A subsequent statement MUST repeat its own guard.
+	 * The CLI test caller still needs the real installation, capture,
+	 * runtime, snapshot and permission contracts for any future reader.
+	 */
+	public function checkSubject( int $id ): array {
+		$db = $this->connection;
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || !self::validId( $id ) ) {
+			return self::unavailable( 'fresh-subject-observation-required' );
+		}
+		$now = time();
+		$w = $this->witness;
+		if ( $w['valid_until'] <= $now || in_array( $id, $w['impact'], true ) ) {
+			return self::unavailable( 'expired-or-impacted-subject' );
+		}
+		$table = $db->tableName( Journal::TABLE );
+		$generation = $db->tableName( ArgumentGraphDependencyIndex::GENERATION );
+		$build = $db->tableName( ArgumentGraphDependencyIndex::BUILD );
+		$epoch = $w['epoch'];
+		$baselineUntil = $w['baseline_until'];
+		$contract = $db->addQuotes( $w['contract'] );
+		$conditions = [];
+		foreach ( $w['entries'] as $entry ) {
+			$conditions[] = $db->makeList( [
+				'wagc_namespace' => $entry['namespace'], 'wagc_title' => $entry['title'],
+				'wagc_page' => $entry['page'], 'wagc_generation' => 0,
+				'wagc_token' => $db->encodeBlob( hex2bin( $entry['token'] ) ),
+			], IDatabase::LIST_AND );
+		}
+		$count = count( $conditions );
+		$matches = $db->makeList( $conditions, IDatabase::LIST_OR );
+		$guard = "EXISTS (SELECT 1 FROM $table AS wd_scope_control
+			WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0
+				AND wagc_generation=$epoch AND wagc_checkpoint=$epoch
+				AND wagc_contract=$contract AND wagc_valid_until=$baselineUntil AND wagc_valid_until>$now)
+			AND (SELECT COUNT(*) FROM (SELECT 1 FROM $table WHERE wagc_namespace<>-1 LIMIT 101) AS wd_scope_all)=$count
+			AND (SELECT COUNT(*) FROM $table AS wd_scope_exact WHERE ($matches))=$count
+			AND EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch)
+			AND NOT EXISTS (SELECT 1 FROM $build)";
+		$row = $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+			->where( [ 'wagp_page' => $id, 'wagp_status' => 'candidate',
+				'wagp_valid_until>' . $db->addQuotes( $now ), $guard ] )->caller( __METHOD__ )->fetchField();
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( $row === false || $w['valid_until'] <= time() ) {
+			return self::unavailable( 'superseded-or-unavailable-subject' );
+		}
+		return [ 'status' => 'matched', 'authoritative' => false ];
+	}
+
+	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness ): array {
+		$witness = null;
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
 		if ( !GraphStore::available( $db ) ) {
@@ -233,6 +337,11 @@ final class ArgumentGraphNavigationImpact {
 			!ArgumentGraphDependencyIndex::generationMatches( $db ) ) {
 			return self::unavailable( 'superseded-observation' );
 		}
+		$witness = [
+			'epoch' => $epoch, 'contract' => $contract, 'baseline_until' => $until,
+			'valid_until' => min( $until, $evidence['valid_until'] ),
+			'entries' => $changes, 'impact' => $result['ids'],
+		];
 		return $result + [
 			'observed_sources' => count( $prepared ), 'observed_tokens' => count( $changes ),
 			'preverified_sources' => $evidence['sources'], 'preverified_inputs' => $evidence['inputs'],
