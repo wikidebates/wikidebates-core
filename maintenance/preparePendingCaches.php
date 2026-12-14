@@ -51,7 +51,7 @@ class PreparePendingCaches extends Maintenance {
 		$wiki = WikiMap::getCurrentWikiId();
 		try {
 			$queue = new CachePreparationQueue($directory, $wiki);
-			$pending = $queue->pending($limit, true);
+			$pending = $queue->pending($limit, true, $execute);
 		} catch (\Throwable $e) {
 			$this->fatalError('Cannot read the private preparation queue (' . get_class($e) . ').');
 		}

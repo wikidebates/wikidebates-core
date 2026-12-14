@@ -133,7 +133,7 @@ class PrepareDailyCaches extends Maintenance {
 			$cursor = $queue->dailyCursor();
 			$report['start_after'] = $cursor;
 			$processedIds = [];
-			$pending = $queueLimit > 0 ? $queue->pending($queueLimit, true) : [];
+			$pending = $queueLimit > 0 ? $queue->pending($queueLimit, true, $execute) : [];
 			$primary = $services->getConnectionProvider()->getPrimaryDatabase();
 			$latest = static function (int $id) use ($primary): ?int {
 				$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
@@ -202,6 +202,9 @@ class PrepareDailyCaches extends Maintenance {
 				} elseif ($result['state'] === 'discarded-deleted') {
 					$report['queue_discarded_deleted']++;
 					$failures->resolved($id);
+				}
+				if ($result['state'] === 'retry-cooldown') {
+					$report['queue_deferred'] = ($report['queue_deferred'] ?? 0) + 1;
 				}
 				if ($result['state'] === 'retry') {
 					// The durable edit record remains intact. One bad page
@@ -275,7 +278,8 @@ class PrepareDailyCaches extends Maintenance {
 							if (!in_array($result['state'],
 								['complete', 'skipped-nonpublic', 'skipped-cache-policy'], true)) {
 								$reason = ParallelBackfillJournal::safeFailureReason($result);
-								if (!$deferral->enqueue($id, $latest, $reason)) {
+								$cooldown = $result['state'] === 'retry-cooldown';
+								if (!$deferral->enqueue($id, $latest, $reason, !$cooldown)) {
 									// A deleted PRIMARY revision or an unresolved semantic
 									// barrier cannot be acknowledged as a durable retry.
 									$report['stop_reason'] = 'retry-required';
@@ -285,7 +289,7 @@ class PrepareDailyCaches extends Maintenance {
 								$result['state'] = 'deferred';
 								$result['reason'] = $reason;
 								$report['scan_deferred']++;
-								$consecutiveDeferred++;
+								if (!$cooldown) { $consecutiveDeferred++; }
 								if ($consecutiveDeferred >= 12) {
 									// Stop a likely systemic outage rather than silently
 									// deferring thousands of pages. Do not move the cursor.

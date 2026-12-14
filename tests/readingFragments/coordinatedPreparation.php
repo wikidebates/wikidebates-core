@@ -148,6 +148,64 @@ try {
 		'The three caches run sequentially in the declared order');
 	$check($queue->current(11) === null, 'Completed record is removed');
 
+	// A persistent cooldown is not a cache hit, even across a worker restart.
+	$coolQueue = new CachePreparationQueue($root, 'cooldown');
+	$coolQueue->enqueue(21, 100);
+	$coolQueue->enqueue(22, 200);
+	$coolCoordinator = new CachePreparationCoordinator($coolQueue);
+	$oldRequest = $coolQueue->current(21);
+	$coolCalls = [];
+	$refusal = static function (string $phase) use (&$coolCalls): array {
+		$coolCalls[] = $phase;
+		return ['ok' => $phase !== 'minerva',
+			'status' => $phase === 'minerva' ? 'BYPASS-parser-revision' : 'REUSED'];
+	};
+	$coolLatest = static fn(int $id): ?int => $id === 21 ? 100 : 200;
+	$public = static fn(int $id): ?string => 'public-identity';
+	$check($coolCoordinator->process($oldRequest, $coolLatest, $refusal, $public)['state'] === 'retry' &&
+		$coolCalls === ['vector', 'minerva'], 'A real refusal remains an incomplete request');
+	$marked = $coolQueue->current(21);
+	$check($marked['generation'] === $oldRequest['generation'] &&
+		$marked['revisionId'] === 100 && CachePreparationQueue::retryDeferred($marked),
+		'The exact original generation receives a bounded retry marker');
+	$at = $marked['retryAt'];
+	$check(CachePreparationQueue::retryDeferred($marked, $at + 899) &&
+		!CachePreparationQueue::retryDeferred($marked, $at + 900) &&
+		!CachePreparationQueue::retryDeferred($marked, $at - 1),
+		'Cooldown expires at 15 minutes and cannot become infinite after clock rollback');
+	$check($coolQueue->deferRetry($oldRequest, 'BYPASS-parser-revision', $at + 30) &&
+		$coolQueue->current(21) === $marked, 'Repeated reports do not extend an existing delay');
+	$reopened = new CachePreparationQueue($root, 'cooldown');
+	$coolCoordinator = new CachePreparationCoordinator($reopened);
+	$coolCalls = [];
+	$check($coolCoordinator->process($oldRequest, $coolLatest, $refusal, $public)['state'] === 'retry-cooldown' &&
+		$coolCalls === [] && $reopened->current(21) === $marked,
+		'Reopened worker checks fresh durable scheduling state and does not render or acknowledge');
+	$check(count($reopened->pending(2, true)) === 2 &&
+		array_column($reopened->pending(1, true, true), 'pageId') === [22],
+		'Preview sees deferred records; due-only selection does not let them starve later work');
+	$check($coolCoordinator->processUnqueued(21, 100, $coolLatest, $refusal, $public)['state'] === 'retry-cooldown' &&
+		$coolCalls === [] && $reopened->current(21) === $marked,
+		'Historical scan cannot repeat or complete a queued cooling page');
+	$closedWindow = new CachePreparationCoordinator($reopened, static fn(): ?Closure => null);
+	$check($closedWindow->process($marked, $coolLatest, $refusal, $public)['state'] === 'graph-deferred' &&
+		$coolCalls === [], 'Existing graph gate still takes precedence');
+	$check($reopened->recordRestoredPage(21, $coolLatest) &&
+		!CachePreparationQueue::retryDeferred($reopened->current(21)) &&
+		!$reopened->deferRetry($marked, 'BYPASS-parser-revision'),
+		'Restoration at identical revision cannot inherit a previous generation cooldown');
+	$check(!$reopened->deferRetry($reopened->current(21), 'HTTP_429') &&
+		!$reopened->deferRetry($reopened->current(21), 'BYPASS-extension-veto'),
+		'Unknown and transient failures retain existing handling');
+	foreach (['BYPASS-parser-proof-missing', 'BYPASS-mobile-profile'] as $reason) {
+		$check($reopened->deferRetry($reopened->current(21), $reason, time() - 901) &&
+			!CachePreparationQueue::retryDeferred($reopened->current(21)),
+			'Explicit refusal expires normally: ' . $reason);
+	}
+	$check($coolCoordinator->process($reopened->current(21), $coolLatest,
+		static fn(): array => ['ok' => true, 'status' => 'REUSED'], $public)['state'] === 'acknowledged' &&
+		$reopened->current(21) === null, 'An expired delay permits real preparation and exact acknowledgement');
+
 	// Exercise the real queue and coordinator with a changing graph window.
 	// An unavailable seal must not mark a page prepared, or issue any GET.
 	$guardQueue = new CachePreparationQueue($root, 'reviewed-fr');

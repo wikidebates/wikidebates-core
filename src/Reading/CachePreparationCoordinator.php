@@ -129,7 +129,8 @@ final class CachePreparationCoordinator {
 				$report['state'] = 'retired-semantic-record';
 				return $report;
 			}
-			if (!$this->requestMatches($record)) {
+			$current = $this->matchingRequest($record);
+			if ($current === null) {
 				$report['state'] = 'superseded';
 				return $report;
 			}
@@ -148,6 +149,10 @@ final class CachePreparationCoordinator {
 			$window = $this->openWindow();
 			if ($window === null) {
 				$report['state'] = 'graph-deferred';
+				return $report;
+			}
+			if (CachePreparationQueue::retryDeferred($current)) {
+				$report['state'] = 'retry-cooldown';
 				return $report;
 			}
 			foreach (self::PHASES as $phase) {
@@ -192,6 +197,9 @@ final class CachePreparationCoordinator {
 				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
+					if ($phase === 'minerva') {
+						$this->queue->deferRetry($record, $outcome['status']);
+					}
 					return $report;
 				}
 				if (!$this->revisionMatches($pageId, $revision, $latestRevision)) {
@@ -286,6 +294,15 @@ final class CachePreparationCoordinator {
 				$report['state'] = 'graph-deferred';
 				return $report;
 			}
+			// The daily scan may encounter an edit already deferred by the
+			// direct worker. A stable current request stays queued, not complete.
+			$queued = $this->queue->current($pageId);
+			if ($queued !== null && $queued['revisionId'] === $revision &&
+				CachePreparationQueue::retryDeferred($queued)) {
+				$report['state'] = !$window() ? 'graph-deferred' :
+					($matches() ? 'retry-cooldown' : 'retry-page-changed');
+				return $report;
+			}
 			foreach (self::PHASES as $phase) {
 				if (!$window()) {
 					$report['state'] = 'graph-deferred';
@@ -347,15 +364,20 @@ final class CachePreparationCoordinator {
 	 * last render; acknowledge() performs its own locked final comparison.
 	 */
 	private function requestMatches(array $record): bool {
+		return $this->matchingRequest($record) !== null;
+	}
+
+	private function matchingRequest(array $record): ?array {
 		$current = $this->queue->current($record['pageId']);
 		if (!$current || $current['revisionId'] !== $record['revisionId'] ||
 			$current['schema'] !== $record['schema']) {
-			return false;
+			return null;
 		}
 		if ($record['schema'] === 1) {
-			return !isset($record['generation']);
+			return !isset($record['generation']) ? $current : null;
 		}
-		return $current['schema'] === 2 && hash_equals($current['generation'], $record['generation']);
+		return $current['schema'] === 2 && hash_equals($current['generation'], $record['generation'])
+			? $current : null;
 	}
 
 	/**
