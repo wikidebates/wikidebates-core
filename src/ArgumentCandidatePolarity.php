@@ -12,7 +12,16 @@ final class ArgumentCandidatePolarity {
 	public static function conflicts( string $query, string $title, string $language ): bool {
 		$a = self::forms( $query, $language );
 		$b = self::forms( $title, $language );
-		if ( $a === null || $b === null || $a['negative'] === $b['negative'] ) {
+		if ( $a === null || $b === null ) {
+			return false;
+		}
+		// Lexical opposition can exist without a grammatical negation.
+		if ( preg_match( '~(?:indépendant|dépend|émerg|independent|depend|emerg)~iu', $query . ' ' . $title ) &&
+			self::dependencyConflicts( $query, $title, $language )
+		) {
+			return true;
+		}
+		if ( $a['negative'] === $b['negative'] ) {
 			return false;
 		}
 		foreach ( $a['forms'] as $left ) {
@@ -31,10 +40,14 @@ final class ArgumentCandidatePolarity {
 		return false;
 	}
 
+	private static function normalize( string $text ): string {
+		$text = mb_strtolower( str_replace( [ '’', 'ʼ', '_' ], [ "'", "'", ' ' ], $text ), 'UTF-8' );
+		return rtrim( trim( preg_replace( '/\s+/u', ' ', $text ) ?? $text ), '. ' );
+	}
+
 	/** @return array{negative: bool, forms: string[]}|null */
 	private static function forms( string $text, string $language ): ?array {
-		$text = mb_strtolower( str_replace( [ '’', 'ʼ', '_' ], [ "'", "'", ' ' ], $text ), 'UTF-8' );
-		$text = rtrim( trim( preg_replace( '/\s+/u', ' ', $text ) ?? $text ), '. ' );
+		$text = self::normalize( $text );
 		if ( $text === '' || preg_match( '/[?!;:,()]/u', $text ) ) {
 			return null;
 		}
@@ -119,6 +132,111 @@ final class ArgumentCandidatePolarity {
 			default => preg_match( '/[^aeiou]y$/D', $verb ) ? substr( $verb, 0, -1 ) . 'ies'
 				: $verb . ( preg_match( '/(?:s|sh|ch|x|z|o)$/D', $verb ) ? 'es' : 's' ),
 		};
+	}
+
+	/**
+	 * Narrow title-only heuristic for explicit dependence/independence and
+	 * emergent properties. Do not equate mere dependence with production:
+	 * "X depends on Y" is compatible with "Y does not produce X".
+	 */
+	private static function dependencyConflicts( string $query, string $title, string $language ): bool {
+		$opposed = [
+			'independent' => [ 'dependent', 'origin', 'emergence' ],
+			'no-origin' => [ 'emergence' ],
+		];
+		foreach ( self::dependencyClaims( $query, $language ) as [ $left, $source, $effect ] ) {
+			foreach ( self::dependencyClaims( $title, $language ) as [ $right, $otherSource, $otherEffect ] ) {
+				if ( $source === $otherSource && $effect === $otherEffect &&
+					( in_array( $right, $opposed[$left] ?? [], true ) ||
+						in_array( $left, $opposed[$right] ?? [], true ) )
+				) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** @return array<array{string,string,string}> Predicate, source, effect. */
+	private static function dependencyClaims( string $text, string $language ): array {
+		$text = self::normalize( $text );
+		// This extension intentionally abstains on modals, restrictions,
+		// temporal/partial independence, conjunctions and reported opinions.
+		$qualifiers = $language === 'fr'
+			? "~(?:^| )(?:et|ou|si|selon|d'après|peu|peut|peuvent|pourrait|pourraient|devrait|doit|seul(?:e?s?)|seulement|uniquement|nécessairement|toujours|partiellement|relativement|presque|parfois|ensuite|après|avant|désormais|devenu(?:e?s?)|probablement|apparemment)(?= |$)~u"
+			: '~(?:^| )(?:and|or|if|according|few|may|might|can|could|would|should|must|only|merely|necessarily|always|partly|partially|relatively|almost|sometimes|after|before|then|later|now|once|probably|apparently)(?= |$)~u';
+		if ( preg_match( $qualifiers, $text ) || preg_match( '~["«»]~u', $text ) ) {
+			return [];
+		}
+		// Accept only a narrow, affirmative evidential assertion. A denial
+		// of proof, a quotation or an opinion is not the embedded assertion.
+		$wrapper = $language === 'fr'
+			? '~^(.+?) (?:prouve(?:nt)?|démontre(?:nt)?) que (.+)$~uD'
+			: '~^(.+?) (?:proves?|demonstrates?) that (.+)$~uD';
+		$subordinate = $language === 'fr' ? '~(?:^| )que(?= |$)~u' : '~(?:^| )that(?= |$)~u';
+		if ( preg_match( $wrapper, $text, $match ) ) {
+			$subject = self::forms( $match[1], $language );
+			if ( $subject === null || $subject['negative'] || preg_match( $subordinate, $match[1] ) ) {
+				return [];
+			}
+			$text = $match[2];
+		}
+		if ( preg_match( $subordinate, $text ) || preg_match( '~["«»]~u', $text ) ) {
+			return [];
+		}
+		$forms = self::forms( $text, $language );
+		if ( $forms === null ) {
+			return [];
+		}
+		$claims = [];
+		foreach ( $forms['forms'] as $plain ) {
+			$frame = self::dependencyFrame( $plain, $language );
+			if ( $frame !== null ) {
+				// Do not turn "not independent" or "not emergent" into a
+				// positive origin claim; these are not equivalent assertions.
+				if ( $forms['negative'] ) {
+					if ( $frame[0] !== 'dependent' ) {
+						continue;
+					}
+					$frame[0] = 'independent';
+				}
+				$claims[] = $frame;
+				continue;
+			}
+			// Use the existing causal frame for explicit source/effect
+			// predicates, but not a mere assertion of explanatory power.
+			if ( preg_match( '~(?:expliqu|explain)~u', $plain ) ) {
+				continue;
+			}
+			$causal = self::causalFrame( $plain, $language );
+			if ( $causal !== null ) {
+				$claims[] = [ $forms['negative'] ? 'no-origin' : 'origin', ...$causal ];
+			}
+		}
+		return $claims;
+	}
+
+	/** @return array{string,string,string}|null */
+	private static function dependencyFrame( string $text, string $language ): ?array {
+		$patterns = $language === 'fr' ? [
+			'independent' => "~^(.+?) (?:est|sont) indépendant(?:e?s?) (de |du |d')(.+)$~uD",
+			'dependent' => "~^(.+?) (?:dépend(?:ent)?|(?:est|sont) dépendant(?:e?s?)) (de |du |d')(.+)$~uD",
+			'emergence' => "~^(.+?) (?:émerge(?:nt)?|(?:est|sont) (?:une propriété émergente|des propriétés émergentes)) (de |du |d')(.+)$~uD",
+		] : [
+			'independent' => '~^(.+?) (?:is|are) independent (of |from )(.+)$~uD',
+			'dependent' => '~^(.+?) (?:depends?|(?:is|are) dependent) (on |upon )(.+)$~uD',
+			'emergence' => '~^(.+?) (?:emerges?|is an emergent property|are emergent properties) (of |from )(.+)$~uD',
+		];
+		foreach ( $patterns as $kind => $pattern ) {
+			if ( preg_match( $pattern, $text, $match ) ) {
+				$source = $match[3];
+				if ( $language === 'fr' && $match[2] === 'du ' ) {
+					$source = 'le ' . $source;
+				}
+				return [ $kind, $source, $match[1] ];
+			}
+		}
+		return null;
 	}
 
 	/** @return array{string,string}|null The causal source, then the effect. */
