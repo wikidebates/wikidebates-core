@@ -71,7 +71,8 @@ final class ArgumentGraphMaintenancePass {
 				'planner_indexed' => 0, 'planner_fallback' => 0, 'planner_guard_refusals' => 0,
 				'planner_verified_index_us' => 0, 'planner_verified_matched_rows' => 0,
 				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
-				'seal' => $initial['seal'] ?? null,
+				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
+				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
 			];
 			if ( $initial['ready'] ) {
 				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
@@ -298,6 +299,26 @@ final class ArgumentGraphMaintenancePass {
 				$observationReport['step_sources'] = $step['detail']['sources'] ?? 0;
 				$observationReport['step_elapsed_ms'] = $step['elapsed_ms'];
 				$observed = $step;
+				$guard();
+				$commit();
+			}
+			// A completed retained audit or a same-epoch mutation may
+			// leave a current marker but no intact seal. Adopt only after
+			// one fresh independent snapshot audit, without rebuilding.
+			// A parked failure for unchanged bytes is never retried.
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			$commit();
+			$sealState = $observed['seal'] ?? [];
+			if ( $status !== 'blocked' && !$pending && $observed['ready'] &&
+				$observed['generation_matches_observed'] && ( $sealState['ready'] ?? false ) &&
+				( $sealState['binding_available'] ?? false ) && !$sealState['planner_current'] &&
+				!$sealState['audit_parked'] ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'seal-audit', 50, false, true );
+				$observationReport['seal_audit_status'] = $observed['detail']['status'];
+				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
 				$guard();
 				$commit();
 			}
