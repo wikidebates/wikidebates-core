@@ -491,16 +491,24 @@ final class GraphStoredAudit {
 		// Retain the reference's exact global budgets, even if most
 		// rows would be discharged by SQL. Count inside the snapshot
 		// with bounded subqueries rather than allocating PHP objects.
-		$states = (int)$db->query( "SELECT COUNT(*) AS n FROM (
+		$stateCount = $db->query( "SELECT COUNT(*) AS n FROM (
 			SELECT wagp_page FROM $stateTable LIMIT 100001
-		) AS wd_terminal_state_budget", __METHOD__ )->fetchField();
+		) AS wd_terminal_state_budget", __METHOD__ )->fetchRow();
+		if ( !$stateCount ) {
+			throw new \RuntimeException( 'Terminal state budget observation failed' );
+		}
+		$states = (int)$stateCount->n;
 		if ( $states > 100000 ) {
 			return [ 'status' => 'state-budget', 'checked_occurrences' => 0,
 				'coverage_certified' => false, 'method' => 'compact' ];
 		}
-		$checked = (int)$db->query( "SELECT COUNT(*) AS n FROM (
+		$edgeCount = $db->query( "SELECT COUNT(*) AS n FROM (
 			SELECT e.wage_parent FROM $edgeTable AS e WHERE $resolved LIMIT 250001
-		) AS wd_terminal_edge_budget", __METHOD__ )->fetchField();
+		) AS wd_terminal_edge_budget", __METHOD__ )->fetchRow();
+		if ( !$edgeCount ) {
+			throw new \RuntimeException( 'Terminal edge budget observation failed' );
+		}
+		$checked = (int)$edgeCount->n;
 		if ( $checked > 250000 ) {
 			return [ 'status' => 'edge-budget', 'checked_occurrences' => 250000,
 				'coverage_certified' => false, 'method' => 'compact' ];

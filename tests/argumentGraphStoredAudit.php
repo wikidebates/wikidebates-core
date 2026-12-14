@@ -678,6 +678,58 @@ same( 'observations-match', $terminalCompare()['status'], 'Terminal bytes restor
 $update( GraphStore::PAGES, [ 'wagp_valid_until' => time() ], [ 'wagp_page' => $childId ] );
 same( 'discrepancies', $terminalCompare()['status'], 'Expired direct and redirected terminal cannot pass' );
 $update( GraphStore::PAGES, [ 'wagp_valid_until' => $childState['wagp_valid_until'] ], [ 'wagp_page' => $childId ] );
+if ( $db->getType() === 'mysql' ) {
+	// Scale the terminal-only contract, not the global source coverage.
+	// Use exact copies of actual stored direct and redirect observations
+	// with synthetic parent IDs on this disposable database only.
+	$redirect = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+		->where( [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 2 ] )
+		->caller( __METHOD__ )->fetchRow();
+	$commit();
+	check( $redirect['wage_trace'] !== null, 'Real redirect trace for compact audit scale fixture' );
+	$copies = [];
+	for ( $i = 1; $i <= 4000; $i++ ) {
+		$copies[] = array_replace( $direct, [ 'wage_parent' => 4000000000 + $i ] );
+	}
+	for ( $i = 4001; $i <= 4300; $i++ ) {
+		$copies[] = array_replace( $redirect, [ 'wage_parent' => 4000000000 + $i ] );
+	}
+	for ( $i = 4301; $i <= 4420; $i++ ) {
+		$copies[] = array_replace( $direct, [ 'wage_parent' => 4000000000 + $i, 'wage_child' => null ] );
+	}
+	foreach ( array_chunk( $copies, 100 ) as $rows ) {
+		$db->insert( GraphStore::EDGES, $rows, __METHOD__ );
+	}
+	$commit();
+	$timings = $db->doAtomicSection( __METHOD__, static function () use ( $db, $language ): array {
+		$now = time();
+		$start = hrtime( true );
+		$reference = GraphStoredAudit::terminalCoverage( $db, $language, $now );
+		$referenceMs = ( hrtime( true ) - $start ) / 1e6;
+		$start = hrtime( true );
+		$compact = GraphStoredAudit::terminalCoverageCompact( $db, $language, $now );
+		$compactMs = ( hrtime( true ) - $start ) / 1e6;
+		same( $reference, array_intersect_key( $compact, $reference ),
+			'Large mixed terminal report and first 100 bad sources match exactly' );
+		same( 4422, $compact['checked_occurrences'], 'Every actual stored and synthetic resolved occurrence checked' );
+		same( 4001, $compact['sql_direct_matches'], 'Healthy direct observations need no PHP transfer' );
+		same( 421, $compact['php_reviewed_occurrences'], 'Multiple bounded exception batches exercised' );
+		same( 120, $compact['mismatch_sources'], 'All distinct malformed sources counted' );
+		same( 100, count( $compact['source_sample'] ), 'Diagnostic sample remains bounded' );
+		return [
+			'reference_ms' => round( $referenceMs, 3 ), 'compact_ms' => round( $compactMs, 3 ),
+			'checked' => $compact['checked_occurrences'], 'sql' => $compact['sql_direct_matches'],
+			'php' => $compact['php_reviewed_occurrences'],
+		];
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$db->delete( GraphStore::EDGES, [ 'wage_parent > 4000000000' ], __METHOD__ );
+	$commit();
+	same( 'observations-match', $terminalCompare()['status'], 'Scale fixture rows fully removed' );
+	echo 'WD_COMPACT_TERMINAL_TIMINGS ' . json_encode(
+		[ 'language' => $language, 'scope' => 'disposable-terminal-only' ] + $timings, JSON_THROW_ON_ERROR
+	) . "\n";
+}
 echo "WD_COMPACT_TERMINAL_COVERAGE=PASS $language {$db->getType()}\n";
 $update( GraphStore::EDGES, [ 'wage_child' => $plainRevision->getPageId() ], $first );
 $expectIssue( $parentId, 'edge-digest-mismatch' );
