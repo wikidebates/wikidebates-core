@@ -608,13 +608,12 @@ try {
 	same( $healthyRows, $indexRows(), 'Sparse recovery restores exact bytes' );
 	check( $recovery['seal']['planner_current'], 'Repaired rows and proof become current atomically' );
 	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Independent audit after sparse recovery' );
-	$db->delete( $indexTable, $missing, __METHOD__ );
 	$db->update( ArgumentGraphDependencyIndex::GENERATION, [ 'wdg_rows' => count( $healthyRows ) - 1 ],
 		[ 'wdg_id' => 1 ], __METHOD__ );
 	$commit();
 	$recovery = $observedPass( true, true )['dependency_observation'];
-	same( [ 'sources' => 1, 'inserted' => 1, 'deleted' => 0 ], $recovery['seal_recovery'],
-		'Missing row and stale declared count independently recovered' );
+	same( [ 'sources' => 0, 'inserted' => 0, 'deleted' => 0 ], $recovery['seal_recovery'],
+		'Wrong declared count corrected without rewriting healthy dependencies' );
 	same( count( $healthyRows ), $recovery['seal']['planner_current'] ?
 		$observation->runLocked( 'audit' )['detail']['actual'] : -1, 'Exact corrected generation count' );
 	same( $healthyRows, $indexRows(), 'All other rows remain unchanged' );
@@ -645,6 +644,15 @@ try {
 	$recovery = $observedPass( true, true )['dependency_observation'];
 	same( 'sealed', $recovery['seal_audit_status'], 'Changed revision reopens exact audit' );
 	same( $healthyRows, $indexRows(), 'Recovery from excessive damage preserves retained rows' );
+	$observer->query( "TRUNCATE TABLE $indexTable" );
+	$failed = $observedPass( true, true )['dependency_observation'];
+	same( 'seal-recovery-budget-or-shape', $failed['seal_audit_reason'], 'An empty damaged index is never rebuilt automatically' );
+	check( $failed['seal']['audit_parked'] && !$failed['seal']['planner_current'], 'Truncated index cannot gain authority' );
+	same( [], $indexRows(), 'No implicit refill even in the tiny fixture' );
+	$db->insert( $indexTable, $healthyRows, __METHOD__ );
+	$commit();
+	same( 'sealed', $observedPass( true, true )['dependency_observation']['seal_audit_status'],
+		'Restored physical table requires a fresh exact audit' );
 	echo "WD_DEPENDENCY_SPARSE_RECOVERY=PASS mysql\n";
 
 	// Real editorial save through the actual existing SQL capture path.
