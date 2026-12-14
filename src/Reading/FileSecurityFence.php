@@ -64,6 +64,14 @@ final class FileSecurityFence {
 		return $handle;
 	}
 
+	/** The native companion must cover both visibility reduction and history transfer. */
+	private static function supportsSourceGuards(string $store): bool {
+		return defined($store . '::SOURCE_VISIBILITY_GUARD_VERSION') &&
+			constant($store . '::SOURCE_VISIBILITY_GUARD_VERSION') === 1 &&
+			defined($store . '::SOURCE_HISTORY_GUARD_VERSION') &&
+			constant($store . '::SOURCE_HISTORY_GUARD_VERSION') === 1;
+	}
+
 	/**
 	 * Non-global/pilot configurations keep their existing admission policy.
 	 * Global indirect retention requires the matching live marker, even if a
@@ -77,8 +85,7 @@ final class FileSecurityFence {
 				return true;
 			}
 			$store = \MediaWiki\Extension\MinervaFileCache\Store::class;
-			if (!defined($store . '::SOURCE_VISIBILITY_GUARD_VERSION') ||
-				constant($store . '::SOURCE_VISIBILITY_GUARD_VERSION') !== 1) {
+			if (!self::supportsSourceGuards($store)) {
 				return false;
 			}
 			$root = $config->get('MinervaFileCacheDirectory');
