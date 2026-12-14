@@ -493,6 +493,158 @@ try {
 	check( $restored['generation_matches_observed'], 'Corrected retained rows reverified' );
 	same( $retained, $indexRows(), 'Recovery never recreates or replaces dependency rows' );
 	echo "WD_DEPENDENCY_OBSERVATION_AUTO_RECHECK=PASS mysql\n";
+
+	// Exercise the real reviewed maintenance planner on the retained
+	// production-shaped schema; no new graph or index fill is performed.
+	$nativeDigest = $owner->status()['capture']['metadata_sha256'];
+	$commit();
+	$beforeSealRows = $indexRows();
+	$sealTable = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard::TABLE;
+	$sealInstall = $observation->runLocked( 'seal-install' );
+	same( 'installed', $sealInstall['detail']['status'], 'Optional mutation counter installed explicitly' );
+	same( 15, $sealInstall['seal']['matched_triggers'], 'Every graph/index/control DML event captured' );
+	check( !$sealInstall['seal']['planner_current'], 'DDL alone grants no planner authority' );
+	same( $beforeSealRows, $indexRows(), 'Install preserves every existing index row' );
+	same( $nativeDigest, $owner->status()['capture']['metadata_sha256'], 'Native capture review unchanged' );
+	$commit();
+	$reject( static fn () => $owner->rollback(), 'Remove the optional dependency seal' );
+	$reject( static fn () => $observation->runLocked( 'rollback' ), 'Remove dependency seal' );
+	$commit();
+	$sealedIndex = $observation->runLocked( 'seal-audit' );
+	same( 'sealed', $sealedIndex['detail']['status'], 'Independent exact audit adopts retained rows' );
+	check( $sealedIndex['seal']['planner_current'], 'Exact audit grants only planner currency' );
+	check( !$sealedIndex['readers_enabled'], 'Index proof does not authorize local HTTP readers' );
+
+	// Real editorial save through the actual existing SQL capture path.
+	$edit = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$edit->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page with sealed planner.' ) );
+	$edit->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph sealed-index edit fixture' ) );
+	check( $edit->wasSuccessful(), 'Actual save before indexed repair' );
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+	$fast = $observedPass();
+	same( 'processed', $fast['status'], 'Real maintenance repairs using sealed dependency index' );
+	$report = $fast['dependency_observation'];
+	same( 1, $report['planner_indexed'], 'Actual repair consumed the index' );
+	same( 0, $report['planner_fallback'], 'No reference fallback on intact seal' );
+	same( 0, $report['planner_matching'], 'Ordinary full-scan observer not invoked' );
+	same( 0, $report['planner_scanned_states'], 'No graph state scan for sealed plan' );
+	same( 0, $report['planner_scanned_edges'], 'No graph edge scan for sealed plan' );
+	check( $report['planner_verified_matched_rows'] > 0, 'Actual indexed lookup measured' );
+	check( $report['seal']['planner_current'], 'Verified repair carries seal atomically' );
+	same( [], GraphChangeJournal::pending( $db ), 'Actual edited token acknowledged' );
+	$commit();
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Post-repair independent audit' );
+
+	// A cancelled transaction must roll back both index content and its
+	// invalidating revision. A committed equal-count alteration must not.
+	$beforeRows = $indexRows();
+	$stored = $beforeRows[0];
+	try {
+		$db->doAtomicSection( __METHOD__, static function () use ( $db, $indexTable, $stored ): void {
+			$db->delete( $indexTable, $stored, __METHOD__ );
+			throw new RuntimeException( 'fixture-cancel-index-write' );
+		}, \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+		throw new RuntimeException( 'Missing fixture cancellation' );
+	} catch ( RuntimeException $error ) {
+		same( 'fixture-cancel-index-write', $error->getMessage(), 'Intentional fixture cancellation' );
+	}
+	$commit();
+	same( $beforeRows, $indexRows(), 'Cancelled index write is rolled back' );
+	check( $observation->runLocked( 'status' )['seal']['planner_current'], 'Cancelled mutation preserves proof' );
+
+	// Detect direct graph DML that did not advance the repair epoch.
+	$source = $db->newSelectQueryBuilder()->select( [ 'wagp_dependencies', 'wagp_valid_until' ] )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => (int)$source->wagp_valid_until + 1 ],
+		[ 'wagp_page' => $id ], __METHOD__ );
+	$commit();
+	check( $observation->runLocked( 'status' )['seal']['planner_current'], 'Identical expiry renewal leaves dependencies intact' );
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => (int)$source->wagp_valid_until,
+		'wagp_dependencies' => '{"fixture":"changed"}' ], [ 'wagp_page' => $id ], __METHOD__ );
+	$commit();
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Direct graph DML leaves journal epoch unchanged' );
+	$commit();
+	$rawGraph = $observation->runLocked( 'status' );
+	check( $rawGraph['generation_matches_observed'] && !$rawGraph['seal']['planner_current'],
+		'Direct same-epoch graph dependency mutation revokes index proof' );
+	$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => $source->wagp_dependencies ],
+		[ 'wagp_page' => $id ], __METHOD__ );
+	$commit();
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Restored rows independently resealed' );
+
+	// A second independent SQL session changes a row between planning
+	// and the first locked chunk, without changing epoch or cardinality.
+	$requestObservationRefresh();
+	$pendingBefore = GraphChangeJournal::pending( $db );
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	$seal = $observation->plannerSeal();
+	$raced = GraphRepairBatch::runCampaign( 100, 10, false, 10, null, true, true, true,
+		static function (): void {
+			throw new RuntimeException( 'A superseded plan must not reach its writer' );
+		}, null, $seal->plan( ... ),
+		static function ( \Wikimedia\Rdbms\IDatabase $connection, int $before ) use ( $observer, $indexTable, $id, $seal ): bool {
+			$observer->query( "UPDATE $indexTable SET wdi_reason='altered-reason'
+				WHERE wdi_source=$id AND wdi_reason='stored-source'" );
+			same( 1, $observer->affected_rows, 'Independent same-count index corruption' );
+			return $seal->lockPlanned( $connection, $before );
+		} );
+	same( 'index-proof-superseded', $raced['status'], 'Fresh locked chunk rejects the changed proof' );
+	same( 0, $raced['committed_chunks'], 'Superseded index plan commits no chunks' );
+	same( 0, $raced['acknowledged'], 'Superseded index plan acknowledges nothing' );
+	same( $pendingBefore, GraphChangeJournal::pending( $db ), 'All original tokens retained on proof loss' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Refused chunk leaves graph epoch unchanged' );
+	$commit();
+	$changed = $observation->runLocked( 'status' );
+	check( $changed['generation_matches_observed'] && !$changed['seal']['planner_current'],
+		'Equal-count same-epoch index mutation invalidates sealed plan' );
+	$fallback = $observedPass();
+	same( 'processed', $fallback['status'], 'Ordinary verified maintenance repairs after proof loss' );
+	same( 0, $fallback['dependency_observation']['planner_indexed'], 'No consumption of damaged index' );
+	same( 1, $fallback['dependency_observation']['planner_fallback'], 'Verified scan selected automatically' );
+	same( 1, $fallback['dependency_observation']['planner_different'], 'Shadow comparison identifies exact mismatch' );
+	same( [], GraphChangeJournal::pending( $db ), 'Fallback safely acknowledges exact tokens' );
+	$commit();
+	$observer->query( "UPDATE $indexTable SET wdi_reason='stored-source'
+		WHERE wdi_source=$id AND wdi_reason='altered-reason'" );
+	$observation->runLocked( 'recheck' );
+	for ( $i = 0; $i < 10; $i++ ) {
+		$verifiedRows = $observation->runLocked( 'step', 100 );
+		if ( $verifiedRows['generation_matches_observed'] ) {
+			break;
+		}
+	}
+	check( $verifiedRows['generation_matches_observed'], 'Retained rows recover without index refill' );
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Recovered index independently resealed' );
+
+	// TRUNCATE is DDL, not row DML. A changed physical InnoDB table
+	// identity must invalidate the old proof even with the same epoch.
+	$beforeTruncate = $indexRows();
+	$observer->query( "TRUNCATE TABLE $indexTable" );
+	$truncated = $observation->runLocked( 'status' );
+	check( $truncated['generation_matches_observed'] && !$truncated['seal']['planner_current'],
+		'Physical identity detects DDL not captured by row triggers' );
+	$db->insert( $indexTable, $beforeTruncate, __METHOD__ );
+	$commit();
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Exact restored fixture may reseal' );
+	$observer->query( 'DROP TRIGGER wd_dep_seal_index_update' );
+	$incomplete = $observation->runLocked( 'status' );
+	check( !$incomplete['seal']['ready'] && !$incomplete['seal']['planner_current'], 'Missing trigger refuses planner' );
+	$resumed = $observation->runLocked( 'seal-install' );
+	check( $resumed['seal']['ready'] && !$resumed['seal']['planner_current'], 'Resume invalidates old seal' );
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Resumed capture requires a new audit' );
+	$beforeRemoval = $indexRows();
+	$removedSeal = $observation->runLocked( 'seal-rollback' );
+	same( 'removed', $removedSeal['detail']['status'], 'Only exact optional seal removed' );
+	same( 'absent', $removedSeal['seal']['storage'], 'Optional storage removed last' );
+	same( $beforeRemoval, $indexRows(), 'Seal rollback preserves the index' );
+	same( $nativeDigest, $owner->status()['capture']['metadata_sha256'], 'Native capture unchanged after seal rollback' );
+	$commit();
+	echo "WD_DEPENDENCY_SEALED_PLANNER=PASS mysql\n";
 	$observation->runLocked( 'rollback' );
 	$requestObservationRefresh();
 	$absent = $observedPass();
