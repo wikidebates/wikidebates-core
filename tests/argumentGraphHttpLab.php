@@ -13,7 +13,7 @@ final class WDGraphHttpLab {
 	private ?string $fixtureSecurityEpoch = null;
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
-		string $language, array $review, string $deniedTitle ) {
+		string $language, array $review, string $deniedTitle, ?string $scopedContract = null ) {
 		$dual = defined('WD_TEST_DUAL_WIKI_HTTP') && WD_TEST_DUAL_WIKI_HTTP === true;
 		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 			(!$dual && !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database )) ||
@@ -44,7 +44,7 @@ final class WDGraphHttpLab {
 		file_put_contents( $this->state . '/config.json', json_encode( [
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
-			'dual_wiki' => $dual,
+			'dual_wiki' => $dual, 'fixture_scoped_contract' => $scopedContract,
 			// Project namespace names are derived from these settings. A
 			// different site name silently addresses a nonexistent main page.
 			'sitename' => $config->get( 'Sitename' ),
@@ -4379,6 +4379,99 @@ PHP;
 	private static function cookieHeader( array $cookies ): string {
 		return implode( '; ', array_map( static fn ( string $name ): string => $name . '=' . $cookies[$name],
 			array_keys( $cookies ) ) );
+	}
+
+	/** Real independent session, not a forged identity in the request. */
+	public function scopedLogin( string $name, string $password ): array {
+		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1', 'Explicit disposable scoped HTTP fixture' );
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $name, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual scoped HTTP reader authenticated' );
+		check( $cookies !== [], 'Authenticated reader has real session cookies' );
+		return $cookies;
+	}
+
+	/**
+	 * Exercise both skins and saved-page ApiParse on the real HTTP entry
+	 * points. Observe the actual ParserOutput proof, not just its HTML.
+	 * The ordinary global case may reuse a valid previously stored file;
+	 * closed/scoped cases must never consume or publish a shared entry.
+	 */
+	public function scopedViews( string $title, string $parent, string $mode, array $registered,
+		?callable $refresh = null ): void {
+		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' &&
+			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed' ], true ), 'Explicit scoped view case' );
+		$available = $mode === 'global' || $mode === 'scoped';
+		$required = $available ? [ $parent ] : ( $mode === 'closed' ? [ 'wk-graph-navigation-unavailable' ] : [] );
+		$absent = $available ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ];
+		if ( $mode === 'removed' ) {
+			$absent[] = 'wk-graph-navigation-unavailable';
+		}
+		$started = hrtime( true );
+		$views = $apis = 0;
+		foreach ( [ [], $registered ] as $cookies ) {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				if ( $refresh !== null ) { $refresh(); }
+				$log = $this->state . '/proof-debug.log';
+				$before = is_file( $log ) ? count( file( $log ) ) : 0;
+				$headers = $cookies ? [ 'Cookie: ' . self::cookieHeader( $cookies ) ] : [];
+				// Canonical anonymous view tests actual file admission; the
+				// authenticated request uses a real skin selection.
+				$query = $cookies ? [ 'useskin' => $skin ] : [];
+				$response = $this->request( $title, $skin, $headers, $query );
+				$this->content( $response, $required, $absent );
+				if ( $mode === 'scoped' || $mode === 'closed' ) {
+					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
+						'Transient local or refused graph cannot replay or publish shared HTML' );
+					$control = implode( ', ', $response['headers']['cache-control'] ?? [] );
+					check( preg_match( '/(?:^|,\s*)(?:private|no-store)(?:,|$)/i', $control ) &&
+						!preg_match( '/(?:^|,\s*)(?:public|s-maxage=[1-9][0-9]*)(?:,|$)/i', $control ),
+						'Transient HTML is not shared-cacheable' );
+					// A browser validator must not produce a stale 304.
+					$conditional = $this->request( $title, $skin,
+						[ ...$headers, 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ], $query );
+					$this->content( $conditional, $required, $absent );
+					check( !in_array( $conditional['cache'], [ 'HIT', 'MISS' ], true ),
+						'Conditional request cannot replay or publish transient HTML' );
+				}
+				if ( $mode === 'scoped' ) {
+					$seen = false;
+					foreach ( array_slice( file( $log, FILE_IGNORE_NEW_LINES ), $before ) as $line ) {
+						$fact = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
+						if ( ( $fact['scope_marker'] ?? null ) === 'scoped-uncacheable' ) {
+							$seen = true;
+							same( 0, $fact['expiry'], 'Actual scoped HTTP ParserOutput expires immediately' );
+							same( false, $fact['cacheable'], 'Actual scoped HTTP ParserOutput is not cacheable' );
+							same( [ 'status' => 'blocked' ], $fact['proof'], 'Scoped output has no shared graph proof' );
+						}
+					}
+					check( $seen, 'Actual web parser used the sealed scoped reader' );
+				}
+				$views++;
+			}
+			if ( $refresh !== null ) { $refresh(); }
+			$api = $this->editorialRequest( '/api.php?' . http_build_query( [
+				'action' => 'parse', 'format' => 'json', 'formatversion' => 2,
+				'prop' => 'text|revid', 'page' => $title,
+			] ), $cookies );
+			same( 200, $api['status'], 'Actual saved-page ApiParse response' );
+			$parsed = json_decode( $api['body'], true, 512, JSON_THROW_ON_ERROR );
+			check( is_string( $parsed['parse']['text'] ?? null ), 'Actual current API HTML' );
+			$this->content( [ 'body' => $parsed['parse']['text'] ], $required, $absent );
+			check( preg_match( '/(?:^|,\s*)(?:private|no-store)(?:,|$)/i', $api['cache_control'] ) &&
+				!preg_match( '/(?:^|,\s*)(?:public|s-maxage=[1-9][0-9]*)(?:,|$)/i', $api['cache_control'] ),
+				'Reviewed saved-page API is not shared-cacheable' );
+			$apis++;
+		}
+		echo 'WD_GRAPH_SCOPED_HTTP ' . json_encode( [
+			'language' => $this->language, 'case' => $mode, 'views' => $views, 'api' => $apis,
+			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 2 ),
+		], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	private static function editorialForm( string $html, string $id ): array {

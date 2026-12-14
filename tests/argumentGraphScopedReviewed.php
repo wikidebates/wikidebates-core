@@ -10,6 +10,10 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+$httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
+if ( $httpEnabled ) {
+	define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
+}
 $token = str_repeat( 'd', 32 );
 $review = [
 	'language' => $language, 'campaign_id' => $token,
@@ -33,6 +37,9 @@ define( 'WD_TEST_GRAPH_SCOPED_CONTRACT', hash( 'sha256', serialize( [
 	'wikidebates-graph-reviewed-read-v1', $base, $review['web_deployment_sha256'], $review['reader_review_sha256'],
 ] ) ) );
 require __DIR__ . '/mediawikiEnvironment.php';
+if ( $httpEnabled ) {
+	require __DIR__ . '/argumentGraphHttpLab.php';
+}
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyObservationInstallation.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
@@ -125,6 +132,7 @@ same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['sta
 $commit();
 $owner = new GraphInstallation( $db, $token );
 $owner->acquire();
+$httpLab = null;
 $failed = true;
 try {
 	$owner->configure();
@@ -226,6 +234,26 @@ try {
 			str_contains( $html, $independentParentTitle->getDBkey() ) ) &&
 		!str_contains( $html, 'wk-graph-navigation-unavailable' );
 	same( 'candidate', $read()['status'], 'Independent clean baseline navigation' );
+	$registered = [];
+	if ( $httpEnabled ) {
+		$readerName = 'WD scoped HTTP reader';
+		$reader = $services->getUserFactory()->newFromName( $readerName );
+		check( $reader !== null && !$reader->isRegistered(), 'Fresh disposable scoped reader' );
+		$reader->addToDatabase();
+		$password = 'Scoped-' . bin2hex( random_bytes( 20 ) ) . '!';
+		$auth = new \MediaWiki\Auth\PasswordAuthenticationRequest();
+		$auth->username = $readerName;
+		$auth->password = $auth->retype = $password;
+		$auth->action = \MediaWiki\Auth\AuthManager::ACTION_CHANGE;
+		$services->getAuthManager()->changeAuthenticationData( $auth );
+		$commit();
+		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
+			$language, $review, $independentParentTitle->getDBkey(), $contract );
+		$registered = $httpLab->scopedLogin( $readerName, $password );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'global', $registered );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(), 'global', $registered );
+	}
 	$updated = $save( $childTitle, '{{Argument|text=Updated literal source}}' );
 	$cold( $child->getPageId() );
 	$cold( $parent->getPageId() );
@@ -234,6 +262,10 @@ try {
 	$commit();
 	check( $tokens !== [], 'Native capture recorded real saved mutation' );
 	same( 'unavailable', $read()['status'], 'No local publication yet' );
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'closed', $registered );
+	}
 	$prepare = static function () use ( $observation ): ArgumentGraphNavigationImpact {
 		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
 		same( 'prepared', $result['status'], 'Actual sealed producer prepares exact complete scope' );
@@ -245,6 +277,22 @@ try {
 	$loaded = Publication::load( $db, $contract, time() );
 	$commit();
 	check( isset( $loaded['index_seal'] ), 'Only sealed publication used for actual reader' );
+	if ( $httpLab !== null ) {
+		// Refresh the actual private publication between slow independent
+		// requests; the production deadline is never extended by HTTP.
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'closed', $registered, $prepare );
+		$httpLab->setFlag( 'deny-parent', true );
+		try {
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+				'closed', $registered, $prepare );
+		} finally {
+			$httpLab->setFlag( 'deny-parent', false );
+		}
+		$reference = $prepare();
+	}
 	foreach ( [ false, true ] as $registered ) {
 		$reading = $read( $registered );
 		same( 'candidate', $reading['status'], 'Independent actual primary read while global fence is closed' );
@@ -292,6 +340,10 @@ try {
 	same( $epoch, Journal::epoch( $db ), 'Corruption does not change graph epoch' );
 	$commit();
 	same( 'unavailable', $read()['status'], 'Actual reader refuses same-epoch mutation' );
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'closed', $registered );
+	}
 	$db->update( $index, $stored, array_replace( $stored, [ 'wdi_reason' => 'altered-reason' ] ), __METHOD__ );
 	$commit();
 	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'], 'Exact restored index resealed' );
@@ -369,6 +421,31 @@ try {
 	same( [], Journal::pending( $db ), 'Actual pass drains journal' );
 	$commit();
 	$checkpoint();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'global', $registered );
+		// Actual edge removal must change the first complete view; do not
+		// accept a formerly cached parent or an unavailable placeholder.
+		$save( $parentTitle, '{{Argument}}' );
+		$cold( $parent->getPageId() );
+		$cold( $child->getPageId() );
+		$began = hrtime( true );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual repair after parent removes child' );
+		$checkpoint();
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'removed', $registered );
+		echo 'WD_GRAPH_SCOPED_HTTP_REPAIR ' . json_encode( [
+			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
+			'first_complete_views' => true,
+		], JSON_THROW_ON_ERROR ) . "\n";
+		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
+		$httpLab->close();
+		$httpLab = null;
+	}
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
 	$observation->runLocked( 'rollback' );
@@ -377,5 +454,6 @@ try {
 	echo "WD_GRAPH_REVIEWED_SCOPED_READER=PASS $language mysql\n";
 	$failed = false;
 } finally {
+	$httpLab?->close();
 	$owner->release( $failed );
 }

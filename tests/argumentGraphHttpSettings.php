@@ -9,6 +9,11 @@ function wdGraphHttpSettings( $settings ): void {
 		!in_array($sourceGeneration, ['before', 'after'], true))) {
 		throw new RuntimeException('Invalid disposable native cache generation');
 	}
+	$scoped = $cfg['fixture_scoped_contract'] ?? null;
+	if ( $scoped !== null && ( getenv( 'WD_TEST_SCOPED_HTTP' ) !== '1' ||
+		!is_string( $scoped ) || !preg_match( '/^[0-9a-f]{64}$/D', $scoped ) ) ) {
+		throw new RuntimeException( 'Invalid disposable scoped reader contract' );
+	}
 	$settings->overrideConfigValues( [
 		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
 		'Sitename' => $cfg['fixture_render_sitename'] ?? $cfg['sitename'], 'LanguageCode' => $cfg['language'],
@@ -55,6 +60,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'WikidebatesGraphMove' => $state . '/move-readiness.log',
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
+		'WikidebatesNativeGraphScopedReadContract' => $scoped ?? false,
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,
 		'WikidebatesNativeGraphIndirectFileRetention' => $cfg['fixture_indirect_file_retention'] ?? false,
@@ -261,6 +267,11 @@ function wdGraphHttpSettings( $settings ): void {
 				file_put_contents( $state . '/proof-debug.log', json_encode( [
 					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
 					'cacheable' => $po->isCacheable(), 'proof' => $proof,
+					...( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' ? [
+						'scope_marker' => $po->getExtensionData(
+							\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache::DATA_KEY
+						)['status'] ?? null,
+					] : [] ),
 					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
 					...((getenv('WD_TEST_LITERAL_FILE_CLASS') === '1' ||
 						getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1') ? [

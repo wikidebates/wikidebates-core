@@ -32,6 +32,13 @@ if ( $httpEnabled && getenv( 'WD_TEST_TARGETED_REPLAY' ) !== '1' &&
 	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
 		throw new RuntimeException( 'Isolated reviewed HTML profile regression failed' );
 	}
+	// The separate scoped reader fixture owns its own disposable DB,
+	// reviewed contract, actual HTTP server and real authenticated session.
+	$process = proc_open( [ PHP_BINARY, __DIR__ . '/argumentGraphScopedReviewed.php', $language ],
+		[ STDIN, STDOUT, STDERR ], $pipes, null, array_merge( getenv(), [ 'WD_TEST_SCOPED_HTTP' => '1' ] ) );
+	if ( !is_resource( $process ) || proc_close( $process ) !== 0 ) {
+		throw new RuntimeException( 'Isolated sealed scoped HTTP regression failed' );
+	}
 	// Keep the real supervisor mutation/restart scenario in the required
 	// Farm HTTP campaign, not only in a one-off test branch.
 	$process = proc_open([PHP_BINARY, __FILE__, $language], [STDIN, STDOUT, STDERR],
