@@ -282,7 +282,17 @@ final class ArgumentGraphMaintenancePass {
 			$useRetainedSeal = $status !== 'blocked' && !$pending && $observed['ready'] &&
 				( $sealState['ready'] ?? false ) && ( $sealState['binding_available'] ?? false ) &&
 				( $sealState['retained_candidate'] ?? false ) && !$sealState['planner_current'];
-			if ( $useRetainedSeal && !$sealState['audit_parked'] ) {
+			$canAudit = $useRetainedSeal && !$sealState['audit_parked'] &&
+				$status === 'idle' && !$initialPending && !$counts['rounds'];
+			if ( $canAudit && $reviewedRenewal !== null ) {
+				// The production caller publishes/renews the global reader
+				// checkpoint after this pass. Do not put an optional full
+				// index audit ahead of repair completion or that publication.
+				$canAudit = GraphChangeJournal::matchesFence(
+					$db, $reviewedRenewal['contract'], time() + 30 );
+				$commit();
+			}
+			if ( $canAudit ) {
 				$guard();
 				$commit();
 				$observed = $observation->runLocked( 'seal-audit', 50, false, true );

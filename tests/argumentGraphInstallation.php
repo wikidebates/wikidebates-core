@@ -250,11 +250,14 @@ try {
 			GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 		$commit();
 	};
-	$observedPass = static function ( bool $enabled = true ) use ( $db, $commit, $owner, $contract, $observation ): array {
+	$observedPass = static function ( bool $enabled = true, bool $reviewed = false ) use (
+		$db, $commit, $owner, $contract, $observation, $services
+	): array {
 		return ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $report ): void {},
-			null, $enabled ? $observation : null );
+			$reviewed ? [ 'language' => $services->getContentLanguage()->getCode(), 'contract' => $contract ] : null,
+			$enabled ? $observation : null );
 	};
 	$requestObservationRefresh();
 	$firstFill = $observedPass();
@@ -533,6 +536,10 @@ try {
 	$stale = $observation->runLocked( 'status' );
 	check( !$stale['generation_matches_observed'] && !$stale['seal']['planner_current'] &&
 		$stale['seal']['retained_candidate'], 'Epoch advance retains a candidate, never authority' );
+	$deferred = $observedPass( true, true )['dependency_observation'];
+	same( null, $deferred['seal_audit_status'], 'Production checkpoint publication takes priority over optional audit' );
+	same( null, $deferred['step_status'], 'Deferred retained audit does not start another cursor step' );
+	check( !$deferred['seal']['planner_current'], 'Deferred adoption cannot authorize planner' );
 	$adopted = $observedPass()['dependency_observation'];
 	same( 'sealed', $adopted['seal_audit_status'], 'Actual idle pass adopts stale retained generation' );
 	same( 'generation', $adopted['seal_audit_adopted_control'], 'Old marker replaced only after exact audit' );
@@ -680,6 +687,8 @@ try {
 	same( 'invalid-index-row', $fallback['dependency_observation']['last_refusal'], 'Specific invalid-row refusal' );
 	same( 1, $fallback['dependency_observation']['planner_suppressed_chunks'], 'Do not advance the damaged index' );
 	same( 0, $fallback['dependency_observation']['index_write_attempts'], 'No index write after invalid-row refusal' );
+	same( null, $fallback['dependency_observation']['seal_audit_status'],
+		'Editorial repair completion never waits for a new exact seal audit' );
 	check( !$fallback['dependency_observation']['generation_matches_observed'] &&
 		!$fallback['dependency_observation']['seal']['planner_current'], 'Damaged index remains unavailable after repair' );
 	same( [], GraphChangeJournal::pending( $db ), 'Fallback safely acknowledges exact tokens' );

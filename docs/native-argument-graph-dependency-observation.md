@@ -232,7 +232,11 @@ account for each metadata write. No dependency row is rewritten, no
 editorial token is acknowledged, and no reader checkpoint is issued.
 Partial fills, discards, conflicting controls, and invalid budgets remain
 ineligible. The idle maintenance pass prefers this path to restarting a
-retained cursor when the seal and binding are available. A parked refusal
+retained cursor when the seal and binding are available. It does not
+perform the full audit in an editorial repair pass; production also
+requires an existing reviewed global fence with at least 30 seconds
+of remaining lifetime before starting the optional audit, leaving
+first checkpoint publication ahead of index optimization. A parked refusal
 for the same content revision is not woken by another cursor write; the
 ordinary verified repair planner remains available. Without an installed
 seal the existing bounded audit continues unchanged. Measure the duration
