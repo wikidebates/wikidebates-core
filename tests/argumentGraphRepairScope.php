@@ -183,12 +183,15 @@ $discard();
 
 // Final build continues even as explicitly indexed writers commit.
 // Synthetic writer uses exactly the graph writer's epoch + source contract.
-$writeIndexed = static function ( array $ids, callable $mutate ) use ( $db, $commit ): void {
-	$db->doAtomicSection( __METHOD__, static function () use ( $db, $ids, $mutate ): void {
+$writeIndexed = static function ( array $ids, callable $mutate, bool $fail = false ) use ( $db, $commit ): void {
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $ids, $mutate, $fail ): void {
 		$before = Journal::epoch( $db, true );
 		$mutate();
 		Journal::advance( $db, $before );
 		ArgumentGraphDependencyIndex::synchronize( $db, $before, $before + 1, $ids );
+		if ( $fail ) {
+			throw new RuntimeException( 'injected-live-build-rollback' );
+		}
 	}, IDatabase::ATOMIC_CANCELABLE );
 	$commit();
 };
@@ -211,6 +214,33 @@ $rowsFor = static function ( int $id ) use ( $db, $index, $commit ): int {
 same( 1, $rowsFor( 12 ), 'New source behind fill cursor indexed immediately' );
 same( 0, $rowsFor( 15 ), 'Removed source behind fill cursor has no obsolete rows' );
 same( 0, $rowsFor( 9001 ), 'Future source remains for bounded scan' );
+$buildSnapshot = static function () use ( $db, $commit ): array {
+	$row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( ArgumentGraphDependencyIndex::BUILD )
+		->where( [ 'wdb_id' => 1 ] )->caller( __METHOD__ )->fetchRow();
+	$epoch = Journal::epoch( $db );
+	$commit();
+	return [ $row, $epoch ];
+};
+$assertBuildRollback = static function ( int $id ) use ( $db, $commit, $writeIndexed, $source,
+	$rowsFor, $buildSnapshot, $notReady ): void {
+	$before = $buildSnapshot();
+	try {
+		$writeIndexed( [ $id ], static function () use ( $id, $source ): void {
+			$source( $id, 'Must_rollback', [] );
+		}, true );
+		throw new RuntimeException( 'Expected live build rollback' );
+	} catch ( RuntimeException $error ) {
+		same( 'injected-live-build-rollback', $error->getMessage(), 'Post-index-write failure propagated' );
+	}
+	$commit();
+	same( $before, $buildSnapshot(), 'Graph epoch, live build cursor and counters rolled back together' );
+	same( 0, $rowsFor( $id ), 'Uncommitted live index row rolled back' );
+	same( false, $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField(), 'Graph row rolled back too' );
+	$commit();
+	$notReady();
+};
+$assertBuildRollback( 13 );
 $steps = 1;
 $fillSteps = 1;
 $auditSteps = 0;
@@ -248,6 +278,7 @@ for ( $i = 0; $i < 100; $i++ ) {
 			$commit();
 			same( $beforeCursor, (int)$control->wdb_after, 'Concurrent writer preserves audit cursor' );
 			same( 9002, (int)$control->wdb_through, 'Concurrent writer extends audit upper bound' );
+			$assertBuildRollback( 13 );
 			$mutatedAudit = true;
 		}
 	}

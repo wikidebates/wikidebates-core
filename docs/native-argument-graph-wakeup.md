@@ -508,3 +508,8 @@ production migration. A corrupt cursor, undisclosed changed source,
 unindexed epoch transition, or unexpected same-epoch mutation is not
 made safe simply by the generation matching. Sustained write load and
 measured latency/lock budgets still need review.
+
+An injected exception after synchronization is also tested in both live
+build phases: the inserted graph and index rows, graph epoch, build epoch,
+cursor, upper bound and counters must roll back together. The diagnostic
+completed-generation check refuses a contradictory active build row.

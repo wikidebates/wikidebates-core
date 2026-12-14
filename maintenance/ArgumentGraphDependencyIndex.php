@@ -591,10 +591,12 @@ final class ArgumentGraphDependencyIndex {
 	public static function generationMatches( IDatabase $db ): bool {
 		$index = $db->tableName( self::GENERATION );
 		$journal = $db->tableName( Journal::TABLE );
+		$build = $db->tableName( self::BUILD );
 		$row = $db->query( "SELECT 1 FROM $index AS wd_idx JOIN $journal AS wd_graph
 			ON wd_graph.wagc_generation=wd_idx.wdg_epoch
 			WHERE wd_idx.wdg_id=1 AND wd_graph.wagc_namespace=-1 AND wd_graph.wagc_title=''
-				AND wd_graph.wagc_page=0 AND wd_graph.wagc_generation>0", __METHOD__ )->fetchRow();
+				AND wd_graph.wagc_page=0 AND wd_graph.wagc_generation>0
+				AND NOT EXISTS (SELECT 1 FROM $build)", __METHOD__ )->fetchRow();
 		return (bool)$row;
 	}
 
