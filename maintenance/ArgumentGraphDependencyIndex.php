@@ -265,8 +265,8 @@ final class ArgumentGraphDependencyIndex {
 		$row = $db->query( "SELECT 1 FROM $index AS wd_idx JOIN $journal AS wd_graph
 			ON wd_graph.wagc_generation=wd_idx.wdg_epoch
 			WHERE wd_idx.wdg_id=1 AND wd_graph.wagc_namespace=-1 AND wd_graph.wagc_title=''
-				AND wd_graph.wagc_page=0 AND wd_graph.wagc_generation>0", __METHOD__ )->fetchField();
-		return $row !== false;
+				AND wd_graph.wagc_page=0 AND wd_graph.wagc_generation>0", __METHOD__ )->fetchRow();
+		return (bool)$row;
 	}
 
 	private static function fields(): array {

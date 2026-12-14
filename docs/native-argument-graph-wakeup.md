@@ -416,7 +416,8 @@ unusable. A generation observation is not permission to read and cannot
 detect arbitrary same-epoch corruption.
 
 The FR/EN SQLite/MariaDB batch tests check real missing-to-resolved
-relations, removal and restoration, exact full-row parity, independent
+relations, removal and restoration, actual redirect exclusion and conversion
+back to an argument, exact full-row and generation-row-count parity, independent
 MariaDB visibility of the graph/journal/index generation together,
 rollback after a deliberately injected post-index-write error, late
 token replacement and stale-generation refusal. No production table,

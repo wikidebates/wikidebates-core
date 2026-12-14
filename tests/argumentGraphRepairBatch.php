@@ -103,6 +103,17 @@ $commit();
 $syncIndex = static function ( IDatabase $connection, int $from, int $to, array $sources ): void {
 	ArgumentGraphDependencyIndex::synchronize( $connection, $from, $to, $sources );
 };
+$checkIndexCount = static function () use ( $db ): void {
+	$audit = ArgumentGraphDependencyIndex::audit( $db );
+	same( 'matching', $audit['status'], 'Exact independently normalized shadow rows' );
+	$count = $db->newSelectQueryBuilder()->select( 'wdg_rows' )
+		->from( ArgumentGraphDependencyIndex::GENERATION )->where( [ 'wdg_id' => 1 ] )
+		->caller( __METHOD__ )->fetchField();
+	check( $count !== false, 'Generation control exists' );
+	same( $audit['actual'], (int)$count, 'Maintained generation row count matches exact audit' );
+};
+$checkIndexCount();
+$commit();
 
 $identity = static fn ( Title $title, int $id ): array =>
 	[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'page' => $id ];
@@ -197,7 +208,7 @@ same( 'reconciled-candidates', $result['status'], 'Real graph repaired inside tr
 same( true, $result['index_synchronized'], 'Actual repair synchronizes exact prepared source set' );
 same( 1, $indexRelation(), 'Writer sees resolved child index row' );
 check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Writer sees matching new generation' );
-same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'All index rows match uncommitted graph' );
+$checkIndexCount();
 same( 'argument', $edge()->wage_resolution, 'Writer sees resolved edge' );
 same( $childId, (int)$edge()->wage_child, 'Resolved actual new child ID' );
 same( [], Journal::pending( $db ), 'Writer sees exact tokens acknowledged' );
@@ -254,7 +265,7 @@ if ( $observer !== null ) {
 }
 same( 1, $indexRelation(), 'Committed index includes newly resolved child' );
 check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Committed index generation matches' );
-same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Exact committed index parity' );
+$checkIndexCount();
 $commit();
 
 // Replace then restore the actual parent relation. Index synchronization
@@ -271,9 +282,40 @@ foreach ( [ '{{' . $config['argumentTemplate'] . '}}', $originalSource ] as $ste
 	$commit();
 	same( $step, $indexRelation(), 'Obsolete resolved-child row removed then recreated' );
 	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Replacement generation matches' );
-	same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Exact replacement index parity' );
+	$checkIndexCount();
 	$commit();
 }
+
+// A formerly indexed argument becomes a redirect. The real exclusion
+// writer must remove both its state and ALL old index observations.
+$isolatedTitle = Title::newFromText( 'WD impact independent argument' );
+$indexSourceRows = static fn (): int => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
+	->from( ArgumentGraphDependencyIndex::TABLE )->where( [ 'wdi_source' => $isolatedId ] )
+	->caller( __METHOD__ )->fetchField();
+check( $indexSourceRows() > 0, 'Independent source was indexed' );
+$commit();
+$save( $isolatedTitle, '#REDIRECT [[' . $target->getPrefixedText() . ']]' );
+$excluded = $prepare();
+same( 'prepared', $excluded['status'], 'Actual redirect exclusion prepared' );
+$excludedResult = $excluded['batch']->applyWithExperimentalIndex( $syncIndex );
+same( 'reconciled-candidates', $excludedResult['status'], 'Exclusion and index commit together' );
+check( ( $excludedResult['writes']['excluded-cleared'] ?? 0 ) >= 1, 'Real exclusion writer ran' );
+$commit();
+same( 0, $indexSourceRows(), 'Excluded source retains no obsolete index rows' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Exclusion generation matches' );
+$checkIndexCount();
+$commit();
+// Restore the public argument before the unrelated original tests.
+$save( $isolatedTitle, '{{' . $config['argumentTemplate'] . '}}' );
+$cold( $isolatedId );
+$restored = $prepare();
+same( 'prepared', $restored['status'], 'Former redirect restores argument' );
+same( 'reconciled-candidates', $restored['batch']->applyWithExperimentalIndex( $syncIndex )['status'],
+	'Restoration and index commit together' );
+$commit();
+check( $indexSourceRows() > 0, 'Restored source indexed again' );
+$checkIndexCount();
+$commit();
 
 // A later dirty token can supersede a prepared scope without changing the
 // actual source revision. Force the conflict at acknowledgement, after the
