@@ -34,7 +34,10 @@ if mode == 'maintain-reviewed':
 	assert option('--expected-database') == database
 	seconds = os.environ.get('FAKE_REVIEWED_SECONDS', '120')
 	assert option('--reviewed-checkpoint-seconds') == seconds
-	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
+	observe = os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1'
+	assert ('--maintain-dependency-observation' in sys.argv) == observe
+	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else
+		'maintain-reviewed-graph-observation' if observe else 'maintain-reviewed-graph')
 	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
 	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
 	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
@@ -48,6 +51,17 @@ if mode == 'maintain-reviewed':
 		assert option('--repair-rounds') == '2'
 		assert option('--renew-limit') == '20'
 		assert option('--renew-before') == '600'
+if mode == 'dependency-observation':
+	assert option('--expected-database') == database
+	action = os.environ.get('FAKE_OBSERVATION_ACTION', 'status')
+	assert option('--dependency-observation-action') == action
+	assert option('--confirm') == 'dependency-observation-' + action
+	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	assert '--reviewed-checkpoint-seconds' not in sys.argv
+	if action == 'step':
+		assert option('--dependency-observation-limit') == '25'
+	else:
+		assert '--dependency-observation-limit' not in sys.argv
 if mode == 'transition':
 	assert option('--expected-database') == database
 	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
@@ -88,7 +102,7 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','dependency-observation':'dependency-observation','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'preflight':
@@ -110,6 +124,12 @@ if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
 		('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'maintain-reviewed' and os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1':
+	event['dependency_observation'] = dict(format='dependency-observation-v1', authoritative=False, readers_enabled=False,
+		indexed_chunks=1, generation_matches_observed=True)
+if mode == 'dependency-observation':
+	event.update(format='dependency-observation-v1', action=option('--dependency-observation-action'),
+		authoritative=False, readers_enabled=False, ready=True, conflicts=[], generation_matches_observed=True)
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -307,6 +327,7 @@ with tempfile.TemporaryDirectory() as temporary:
 				raise AssertionError("Incomplete lock must refuse")
 			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
 			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
+			assert lock_helper(mw, deployed, "dependency-observation", production_root=mw) == (fd,)
 		finally:
 			os.close(fd)
 	finally:
@@ -336,6 +357,30 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *reviewed, ok=False)
 	assert calls() == []
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# The observation-only launcher uses the same deployed checkout,
+	# original campaign, two private reviews and both preflights.
+	observation = ("--mode", "dependency-observation", "--dependency-observation-action", "status",
+		"--confirm", "dependency-observation-status", *review_args)
+	invoke(directory, *observation, ok=False)
+	assert calls() == []
+	invoke(directory, *observation, launcher=reviewed_launcher)
+	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+	invoke(directory, *observation, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *observation, launcher=reviewed_launcher, extra={"FAKE_SCHEMA_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *observation, "--dependency-observation-limit", "25", launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "dependency-observation", "--dependency-observation-action", "step",
+		"--confirm", "dependency-observation-step", "--dependency-observation-limit", "25",
+		*review_args, launcher=reviewed_launcher, extra={"FAKE_OBSERVATION_ACTION":"step"})
+	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
+		for value in reviewed) + ("--maintain-dependency-observation",)
+	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=reviewed_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, *observe_maintenance, launcher=reviewed_launcher, extra={"FAKE_OBSERVATION_MAINTENANCE":"1"})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
@@ -368,6 +413,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	hold_path.write_text(json.dumps({"version": 1, "id": hold_id}))
 	hold_path.chmod(0o600)
 	hold_bytes = hold_path.read_bytes()
+	invoke(directory, *observation, launcher=reviewed_launcher, ok=False)
+	assert calls() == []
 	result = invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
 	assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout
 	assert calls() == []

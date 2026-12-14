@@ -47,3 +47,16 @@ enable the optional maintenance mode by the reviewed launcher, measure
 and independently audit the result. Do not enable HTTP/cache use.
 A failed or stale index can be discarded/rebuilt explicitly without
 changing graph tables, triggers, or the ordinary certification.
+
+## Bilingual launcher integration
+
+The ordinary private Python launcher now accepts dependency-observation
+with the same explicit action, confirmation and optional step budget.
+It requires the original campaign and both reviewed private descriptors,
+uses the deployed code, inherits the same production Farm deployment
+lock, takes the existing private campaign lock, and checks both wikis'
+runtime and installation provenance before either action. The optional
+maintenance flag is also propagated, with the distinct confirmation.
+Neither mode can run during a pending review handoff or deployment
+hold. No scheduler flag changes automatically. The launcher reports
+only aggregate observation state and preserves the usual private logs.
