@@ -146,6 +146,10 @@ function wikidebatesTestConfig($settings): void {
 			'WikidebatesNativeGraphHtmlCacheReuse' => true
 		] : []),
 		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') || defined('WD_TEST_GRAPH_QUEUE') ? $temporary : false,
+		...(defined('WD_TEST_PENDING_MOBILE_PROFILE') ? [
+			'PageLanguageUseDB' => true,
+			'MinervaFileCacheSharedMobileProfile' => true
+		] : []),
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
@@ -198,6 +202,11 @@ function wikidebatesTestConfig($settings): void {
 	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE') ||
 		defined('WD_TEST_GRAPH_PANEL_SKIN')) {
 		wfLoadSkin('Vector');
+	}
+	if (defined('WD_TEST_PENDING_MOBILE_PROFILE')) {
+		wfLoadSkin('MinervaNeue');
+		wfLoadExtension('MobileFrontend');
+		wfLoadExtension('MinervaFileCache');
 	}
 	if (defined('WD_TEST_LUA_ARCHIVE')) {
 		wfLoadExtension('WikidebatesLuaArchive', dirname(__DIR__) . '/lua-archive/extension.json');
