@@ -182,7 +182,12 @@ final class ArgumentCandidates {
 		return $title ? self::title( EditorialTitle::normalize( $title->getText() ) ) : null;
 	}
 
-	/** A historical final-period page is also an exact duplicate of a proposed title. */
+	/**
+	 * Editorial duplicate lookup only. Preserve literal MediaWiki identity:
+	 * prefer the requested spelling (including its historical final period),
+	 * then try uniform straight and typographic apostrophes. Never rename a
+	 * page or turn an existing redirect into a different selection.
+	 */
 	public static function exactForCreation( IContextSource $context, string $query, array $parent ): array {
 		$title = self::creationTitle( $query );
 		$result = self::exact( $context, $title ? $title->getText() : '', $parent );
@@ -190,11 +195,30 @@ final class ArgumentCandidates {
 			return $result;
 		}
 		$canonical = $title->getText();
-		$legacy = $canonical . '.';
-		if ( EditorialTitle::normalize( $legacy ) === $canonical && self::title( $legacy ) ) {
-			// Canonical wins when both exist. Preserve the actual legacy page
-			// ID/revision and permissions when only the old spelling exists.
-			return self::exact( $context, $legacy, $parent );
+		// At most three spellings, not an exponential enumeration of mixed
+		// punctuation. An invalid or overlong alternative is not a match.
+		$spellings = array_unique( [
+			$canonical,
+			str_replace( '’', "'", $canonical ),
+			str_replace( "'", '’', $canonical ),
+		] );
+		foreach ( $spellings as $spelling ) {
+			if ( $spelling !== $canonical ) {
+				if ( !self::title( $spelling ) ) {
+					continue;
+				}
+				$alternate = self::exact( $context, $spelling, $parent );
+				if ( $alternate['status'] !== 'missing' ) {
+					return $alternate;
+				}
+			}
+			$legacy = $spelling . '.';
+			if ( EditorialTitle::normalize( $legacy ) === $spelling && self::title( $legacy ) ) {
+				$alternate = self::exact( $context, $legacy, $parent );
+				if ( $alternate['status'] !== 'missing' ) {
+					return $alternate;
+				}
+			}
 		}
 		return $result;
 	}
