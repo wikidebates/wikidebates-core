@@ -1254,6 +1254,28 @@ try {
 				$commit();
 			} );
 		$commit();
+		$undoBefore = $linkSnapshot( $parentViewNew );
+		check( $undoBefore !== null && str_contains( $undoBefore['text'], 'WD parent-view regression child' ),
+			'Actual renamed fixture has an exact undo baseline' );
+		$undoModified = str_replace( 'WD parent-view regression child', 'WD ordinary save regression child',
+			$undoBefore['text'] );
+		check( $undoModified !== $undoBefore['text'], 'Native edit changes actual source text' );
+		$httpLab->nativeSaveUndoViews( $parentViewNew, $editorName, $password, $undoModified,
+			static function ( bool $undone, int $savedRevision ) use (
+				$linkSnapshot, $parentViewNew, $undoBefore, $undoModified, $db, $commit
+			): void {
+				$commit();
+				$current = $linkSnapshot( $parentViewNew );
+				check( $current !== null && $current['id'] === $undoBefore['id'],
+					'Same exact argument identity after native save or undo' );
+				same( $undone ? $undoBefore['text'] : $undoModified, $current['text'],
+					'Actual committed source matches the native operation' );
+				check( $undone ? $current['revision'] > $savedRevision : $current['revision'] === $savedRevision,
+					'Native save and undo have actual distinct committed revisions' );
+				check( Journal::pending( $db, 1 ) !== [], 'Native operation closes the journal before repair' );
+				$commit();
+			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ] );
+		$commit();
 	}
 
 	// Destructive operations must not turn a closed or quarantined graph
