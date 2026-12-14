@@ -289,6 +289,86 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
+	 * Explicitly recheck retained rows after an unindexed epoch advance
+	 * (including checkpoint revocation during a reviewed deployment).
+	 * Never restamp a stale generation. Retire its marker and restart
+	 * the existing exact, bounded audit from zero, in one transaction.
+	 * A stale audit may restart too; a stale partial fill is NOT complete.
+	 * No dependency row is changed here, no full scan, and no authority.
+	 */
+	public static function recheckRetainedRows( IDatabase $db ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || $db->trxLevel() ) {
+			throw new LogicException( 'Recheck requires a fresh reviewed MariaDB transaction' );
+		}
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db ): array {
+			$epoch = Journal::epoch( $db, true );
+			$generations = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+				->from( self::GENERATION )->limit( 2 )->forUpdate()->caller( __METHOD__ )->fetchResultSet(), false );
+			$builds = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+				->from( self::BUILD )->limit( 2 )->forUpdate()->caller( __METHOD__ )->fetchResultSet(), false );
+			if ( count( $generations ) > 1 || count( $builds ) > 1 || ( $generations && $builds ) ) {
+				return self::unavailable( 'recheck-control-conflict' );
+			}
+			$generation = $generations[0] ?? null;
+			$build = $builds[0] ?? null;
+			if ( !$generation && !$build ) {
+				return self::unavailable( 'recheck-no-retained-generation' );
+			}
+			if ( $generation ) {
+				$old = (int)$generation->wdg_epoch;
+				$rows = (int)$generation->wdg_rows;
+				if ( (int)$generation->wdg_id !== 1 || $old < 1 || $old > $epoch ||
+					$rows < 0 || $rows > self::MAX_ROWS ) {
+					return self::unavailable( 'recheck-invalid-generation' );
+				}
+				if ( $old === $epoch ) {
+					return [ 'status' => 'current', 'rows' => $rows, 'authoritative' => false ];
+				}
+			} else {
+				$old = (int)$build->wdb_epoch;
+				$rows = (int)$build->wdb_rows;
+				$checked = (int)$build->wdb_checked;
+				$after = (int)$build->wdb_after;
+				$through = (int)$build->wdb_through;
+				if ( (int)$build->wdb_id !== 1 || $old < 1 || $old > $epoch ||
+					!in_array( $build->wdb_phase, [ 'build', 'audit' ], true ) ||
+					!self::validId( $after, true ) || !self::validId( $through, true ) || $after > $through ||
+					$rows < 0 || $rows > self::MAX_ROWS || $checked < 0 || $checked > $rows ||
+					( $build->wdb_phase === 'build' && $checked !== 0 ) ) {
+					return self::unavailable( 'recheck-invalid-build' );
+				}
+				if ( $old === $epoch ) {
+					return [ 'status' => 'active', 'rows' => $rows, 'checked' => $checked, 'authoritative' => false ];
+				}
+				if ( $build->wdb_phase !== 'audit' ) {
+					return self::unavailable( 'recheck-incomplete-fill' );
+				}
+			}
+			// Include existing index-only IDs so an extra/orphaned row
+			// can never hide beyond the current graph's upper boundary.
+			$through = self::upperBound( $db, true );
+			$fields = [
+				'wdb_epoch' => $epoch, 'wdb_phase' => 'audit', 'wdb_after' => 0,
+				'wdb_through' => $through, 'wdb_rows' => $rows, 'wdb_checked' => 0,
+			];
+			if ( $generation ) {
+				$db->delete( self::GENERATION, [ 'wdg_id' => 1, 'wdg_epoch' => $old ], __METHOD__ );
+				if ( $db->affectedRows() !== 1 ) {
+					throw new RuntimeException( 'recheck-generation-conflict' );
+				}
+				$db->insert( self::BUILD, [ 'wdb_id' => 1 ] + $fields, __METHOD__ );
+			} else {
+				$db->update( self::BUILD, $fields, [ 'wdb_id' => 1, 'wdb_epoch' => $old,
+					'wdb_phase' => 'audit' ], __METHOD__ );
+				if ( $db->affectedRows() !== 1 ) {
+					throw new RuntimeException( 'recheck-build-conflict' );
+				}
+			}
+			return [ 'status' => 'auditing', 'rows' => $rows, 'checked' => 0, 'authoritative' => false ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
 	 * Resume a bounded build or verification chunk. Indexed writers can
 	 * advance the build epoch atomically with their exact changed sources.
 	 * An UNINDEXED epoch advance still makes the build stale. Never adopt
@@ -689,6 +769,41 @@ final class ArgumentGraphDependencyIndex {
 		return [ 'status' => !$missing && $extra === 0 ? 'matching' : 'different',
 			'authoritative' => false, 'expected' => count( $wanted ), 'actual' => $count,
 			'missing' => count( $missing ), 'extra' => $extra ];
+	}
+
+	/**
+	 * Shadow comparison for the actual verified repair plan, never a
+	 * replacement for it. The private reviewed maintenance caller owns a
+	 * fresh MariaDB repeatable-read transaction and verified schema.
+	 * Do not scan a second time, audit the full index, or lock dirty rows.
+	 * No raw identity, reason set or source ID enters the report.
+	 */
+	public static function comparePlanForObservation( IDatabase $db, int $epoch, array $changes,
+		array $reference, int $scanUs ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() || $scanUs < 0 ) {
+			throw new LogicException( 'Expected reviewed private scope observation snapshot' );
+		}
+		if ( $reference['mode'] !== 'targeted' ) {
+			return [ 'status' => 'skipped', 'reason' => 'reference-not-targeted' ];
+		}
+		if ( Journal::epoch( $db ) !== $epoch || !self::generationMatches( $db ) ) {
+			return [ 'status' => 'skipped', 'reason' => 'generation-not-current' ];
+		}
+		$started = hrtime( true );
+		$indexed = self::lookupUnverified( $db, $changes );
+		$elapsed = (int)round( ( hrtime( true ) - $started ) / 1000 );
+		if ( $indexed['status'] !== 'candidate' ) {
+			return [ 'status' => 'unavailable', 'reason' => $indexed['reason'] ];
+		}
+		$matches = $reference['sources'] === $indexed['sources'];
+		return [
+			'status' => $matches ? 'matching' : 'different',
+			'reason' => $matches ? null : 'scope-parity-mismatch',
+			'scan_us' => $scanUs, 'index_us' => $elapsed,
+			'scanned_states' => $reference['scanned']['states'],
+			'scanned_edges' => $reference['scanned']['edges'],
+			'matched_rows' => $indexed['matched_rows'],
+		];
 	}
 
 	/**

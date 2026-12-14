@@ -187,9 +187,31 @@ try {
 		}
 	} while ( $built['detail']['status'] !== 'complete' );
 	check( $built['generation_matches_observed'], 'Completed shadow observation matches graph epoch' );
+	same( 'current', $observation->runLocked( 'recheck' )['detail']['status'], 'Current generation is not rebuilt' );
 	$audit = $observation->runLocked( 'audit' );
 	same( 'matching', $audit['detail']['status'], 'Exact observation audit agrees' );
 	check( $audit['detail']['actual'] > 0, 'Actual native graph source was indexed' );
+	$comparison = $observation->runLocked( 'compare' );
+	same( 'matching', $comparison['detail']['status'], 'Same-snapshot sampled planner parity' );
+	check( $comparison['detail']['cases'] > 0 && $comparison['detail']['cases'] <= 8, 'Bounded comparison cases' );
+	same( $comparison['detail']['cases'], $comparison['detail']['matching_cases'], 'Every sampled source and reason agrees' );
+	check( $comparison['detail']['scanned_states'] > 0 && $comparison['detail']['matched_rows'] > 0, 'Real planner work observed' );
+	same( false, $comparison['authoritative'], 'Comparison cannot enable any reader' );
+	// Deliberate same-epoch damage in the disposable fixture, not a
+	// production repair. Exact scope comparison must detect the missing reason.
+	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $indexTable )
+		->where( [ 'wdi_source' => $id, 'wdi_reason' => 'stored-source' ] )->caller( __METHOD__ )->fetchRow();
+	check( $stored !== [], 'Fixture contains a stored-source reason' );
+	$commit();
+	$db->delete( $indexTable, $stored, __METHOD__ );
+	$commit();
+	same( 'different', $observation->runLocked( 'compare' )['detail']['status'], 'Same-epoch scope mismatch refused' );
+	$db->insert( $indexTable, $stored, __METHOD__ );
+	$commit();
+	same( 'matching', $observation->runLocked( 'compare' )['detail']['status'], 'Exact comparison restored' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Comparison never advances graph epoch' );
+	same( [], GraphChangeJournal::pending( $db ), 'Comparison never records or acknowledges tokens' );
+	$commit();
 	$observer->query( "ALTER TABLE $indexTable ADD COLUMN fixture INT NOT NULL" );
 	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Owned but altered table not adopted' );
 	$reject( static fn () => $observation->runLocked( 'rollback' ), 'Conflicting dependency observation schema' );
@@ -219,7 +241,10 @@ try {
 	// three-table observation schema without the publication table or
 	// a different repair planner. Use real dirty refresh requests.
 	$observation->runLocked( 'install' );
+	same( 'recheck-no-retained-generation', $observation->runLocked( 'recheck' )['detail']['reason'],
+		'Empty schema is not a retained generation' );
 	$observation->runLocked( 'start' );
+	same( 'active', $observation->runLocked( 'recheck' )['detail']['status'], 'Current partial fill unchanged' );
 	$requestObservationRefresh = static function () use ( $db, $id, $commit ): void {
 		$db->doAtomicSection( __METHOD__, static fn () =>
 			GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
@@ -239,6 +264,8 @@ try {
 		'Build survived the repair epoch advance' );
 	check( $firstFill['dependency_observation']['step_sources'] <= 100, 'One bounded build step per pass' );
 	check( !$firstFill['dependency_observation']['generation_matches_observed'], 'Partial build not a completed generation' );
+	same( 1, $firstFill['dependency_observation']['planner_skipped'], 'Partial build is not compared as a complete index' );
+	same( 1, $firstFill['dependency_observation']['index_write_attempts'], 'Partial build is still synchronized' );
 	$fillPasses = 1;
 	do {
 		$filled = $observedPass();
@@ -251,6 +278,28 @@ try {
 	$kept = $observedPass();
 	same( 1, $kept['dependency_observation']['indexed_chunks'], 'Completed generation maintained by next real repair' );
 	check( $kept['dependency_observation']['generation_matches_observed'], 'Completed observation remains current' );
+	same( 1, $kept['dependency_observation']['planner_matching'], 'Actual repair plan compared without repeating the scan' );
+	same( 0, $kept['dependency_observation']['planner_different'], 'Actual plan reasons agree' );
+	check( $kept['dependency_observation']['planner_scanned_states'] > 0 &&
+		$kept['dependency_observation']['planner_matched_rows'] > 0, 'Paired work counters recorded' );
+	same( 1, $kept['dependency_observation']['index_write_attempts'], 'Optional write cost measured' );
+	// Real editorial mutation captured by the installed SQL triggers,
+	// not only an explicit refresh token.
+	$edit = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$edit->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page, updated.' ) );
+	$edit->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph observation edit fixture' ) );
+	check( $edit->wasSuccessful(), 'Actual editorial edit saved' );
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+	check( in_array( $id, array_column( GraphChangeJournal::pending( $db ), 'page' ), true ),
+		'Real edit captured by installed triggers' );
+	$commit();
+	$edited = $observedPass();
+	same( 'processed', $edited['status'], 'Ordinary worker repairs actual edit' );
+	same( 1, $edited['dependency_observation']['planner_matching'], 'Real dirty edit scope parity' );
+	check( $edited['dependency_observation']['generation_matches_observed'], 'Real edit keeps observation current' );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Real edited index exact audit' );
 	// Same-epoch corruption of the optional count triggers a bounded
 	// pre-write refusal. The actual verified graph repair must commit
 	// with a new epoch, never keep or adopt the broken observation.
@@ -270,13 +319,45 @@ try {
 		->where( [ 'wdg_id' => 1 ] )->caller( __METHOD__ )->fetchField(), 'Refused index epoch never advanced' );
 	check( !$refused['dependency_observation']['generation_matches_observed'], 'Refused observation is stale' );
 	$commit();
-	$observation->runLocked( 'rollback' );
-	$observation->runLocked( 'install' );
-	$observation->runLocked( 'start' );
-	do {
-		$rebuilt = $observation->runLocked( 'step', 100 );
-		check( in_array( $rebuilt['detail']['status'], [ 'building', 'auditing', 'complete' ], true ), 'Rebuild succeeds' );
-	} while ( $rebuilt['detail']['status'] !== 'complete' );
+	$rebuildObservation = static function () use ( $observation ): void {
+		$observation->runLocked( 'rollback' );
+		$observation->runLocked( 'install' );
+		$observation->runLocked( 'start' );
+		for ( $i = 0; $i < 10; $i++ ) {
+			$rebuilt = $observation->runLocked( 'step', 100 );
+			check( in_array( $rebuilt['detail']['status'], [ 'building', 'auditing', 'complete' ], true ), 'Rebuild succeeds' );
+			if ( $rebuilt['detail']['status'] === 'complete' ) {
+				return;
+			}
+		}
+		throw new RuntimeException( 'Fixture rebuild exceeded budget' );
+	};
+	$rebuildObservation();
+	// Same-epoch missing reason: a matching generation marker alone
+	// cannot establish scope parity. Continue the ordinary repair but
+	// deliberately leave the defective optional index at its old epoch.
+	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $indexTable )
+		->where( [ 'wdi_source' => $id, 'wdi_reason' => 'stored-source' ] )->caller( __METHOD__ )->fetchRow();
+	check( $stored !== [], 'Fixture has a stored-source reason' );
+	$db->delete( $indexTable, $stored, __METHOD__ );
+	$commit();
+	$requestObservationRefresh();
+	$different = $observedPass();
+	same( 'processed', $different['status'], 'Known scope mismatch never substitutes or blocks verified repair' );
+	same( 1, $different['dependency_observation']['planner_different'], 'Exact reason-set mismatch detected' );
+	same( 1, $different['dependency_observation']['planner_suppressed_chunks'], 'Mismatching generation not advanced' );
+	same( 0, $different['dependency_observation']['index_write_attempts'], 'No optional write after mismatch' );
+	same( 'scope-parity-mismatch', $different['dependency_observation']['last_refusal'], 'Specific parity refusal' );
+	check( !$different['dependency_observation']['generation_matches_observed'], 'Mismatching index becomes stale' );
+	same( [], GraphChangeJournal::pending( $db ), 'Ordinary verified repair acknowledges actual dirty entries' );
+	$commit();
+	$badRecheck = $observation->runLocked( 'recheck' );
+	same( 'auditing', $badRecheck['detail']['status'], 'Stale marker is retired, not restamped' );
+	check( !$badRecheck['generation_matches_observed'], 'No current generation before exact audit' );
+	$badStep = $observation->runLocked( 'step', 100 );
+	same( 'backfill-row-mismatch', $badStep['detail']['reason'], 'Missing reason still fails retained-row audit' );
+	check( !$badStep['generation_matches_observed'], 'Corrupted rows cannot be adopted' );
+	$rebuildObservation();
 	$requestObservationRefresh();
 	$ordinary = $observedPass( false );
 	check( !array_key_exists( 'dependency_observation', $ordinary ), 'Default worker never adopts observation tables' );
@@ -285,7 +366,65 @@ try {
 	$stale = $observedPass();
 	same( 'processed', $stale['status'], 'Stale optional generation cannot prevent ordinary repair' );
 	same( 1, $stale['dependency_observation']['unindexed_chunks'], 'Stale generation explicitly not adopted' );
+	same( 1, $stale['dependency_observation']['planner_skipped'], 'Stale generation never compared' );
 	check( !$stale['dependency_observation']['generation_matches_observed'], 'Stale generation stays stale' );
+	// This real checkpoint revocation is the deployment handoff case:
+	// it advances the epoch without changing any graph or index row.
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $epoch, 120 )['status'], 'Review before handoff-like revocation' );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Actual native revocation' );
+	$commit();
+	$afterRevocation = GraphChangeJournal::epoch( $db );
+	same( $epoch + 1, $afterRevocation, 'Revocation advances the graph epoch' );
+	$commit();
+	$indexRows = static function () use ( $db, $indexTable, $commit ): array {
+		$rows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( $indexTable )
+			->orderBy( [ 'wdi_source', 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ] )
+			->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$rows[] = (array)$row;
+		}
+		$commit();
+		return $rows;
+	};
+	$retained = $indexRows();
+	check( $retained !== [], 'Retained exact dependencies exist' );
+	$rechecking = $observation->runLocked( 'recheck' );
+	same( 'auditing', $rechecking['detail']['status'], 'Retained rows enter a fresh full audit' );
+	same( 0, $rechecking['build']['checked'], 'No stale audit credit retained' );
+	check( !$rechecking['generation_matches_observed'], 'Recheck start cannot authorize even observation currency' );
+	same( 'active', $observation->runLocked( 'recheck' )['detail']['status'], 'Current audit remains resumable' );
+	same( 'auditing', $observation->runLocked( 'step', 1 )['detail']['status'], 'One bounded audit step' );
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $afterRevocation, 120 )['status'], 'Second fixture seal' );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Second handoff-like revocation' );
+	$commit();
+	same( 'backfill-stale-epoch', $observation->runLocked( 'step', 1 )['detail']['reason'],
+		'Old audit cannot continue under a newer epoch' );
+	$restarted = $observation->runLocked( 'recheck' );
+	same( 'auditing', $restarted['detail']['status'], 'Stale audit restarts explicitly' );
+	same( 0, $restarted['build']['checked'], 'All earlier audit credit discarded' );
+	$finalEpoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	for ( $i = 0; $i < 10; $i++ ) {
+		$rechecked = $observation->runLocked( 'step', 100 );
+		if ( $rechecked['detail']['status'] === 'complete' ) {
+			break;
+		}
+		same( 'auditing', $rechecked['detail']['status'], 'Exact retained rows pass each step' );
+	}
+	check( $rechecked['generation_matches_observed'], 'New generation after complete exact audit' );
+	same( $retained, $indexRows(), 'Retained-row recheck rewrites no dependency row' );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Independent full audit agrees after recheck' );
+	same( $finalEpoch, GraphChangeJournal::epoch( $db ), 'Recheck never changes graph epoch' );
+	same( [], GraphChangeJournal::pending( $db ), 'Recheck never acknowledges a token' );
+	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Recheck never publishes a reader checkpoint' );
+	$commit();
+	echo "WD_DEPENDENCY_OBSERVATION_RECHECK=PASS mysql\n";
 	$observation->runLocked( 'rollback' );
 	$requestObservationRefresh();
 	$absent = $observedPass();

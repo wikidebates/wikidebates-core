@@ -62,7 +62,7 @@ final class GraphRepairBatch {
 			'absent' => array_values( array_diff( $ids, array_keys( $changes ) ) ) ];
 	}
 
-	private static function plan( IDatabase $db, int $identityLimit ): array {
+	private static function plan( IDatabase $db, int $identityLimit, ?callable $observationPlanner = null ): array {
 		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return [ 'status' => 'not-installed' ];
 		}
@@ -74,7 +74,14 @@ final class GraphRepairBatch {
 		if ( !$changes ) {
 			return [ 'status' => 'empty' ];
 		}
+		$started = $observationPlanner === null ? 0 : hrtime( true );
 		$plan = GraphRepairScope::plan( $db, $changes );
+		if ( $observationPlanner !== null ) {
+			// Compare against the actual ordinary plan, in its read
+			// snapshot. The observer never supplies a replacement plan.
+			$observationPlanner( $db, $epoch, $changes, $plan,
+				(int)round( ( hrtime( true ) - $started ) / 1000 ) );
+		}
 		$counts = [ 'identities' => count( $changes ), 'sources' => count( $plan['sources'] ) ];
 		if ( $plan['mode'] !== 'targeted' ) {
 			return [ 'status' => 'full-audit-required', 'reason' => $plan['reason'] ] + $counts;
@@ -422,8 +429,11 @@ final class GraphRepairBatch {
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
 		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false,
-		?callable $observationWriter = null ): array {
+		?callable $observationWriter = null, ?callable $observationPlanner = null ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
+		if ( $observationPlanner !== null && $observationWriter === null ) {
+			throw new \InvalidArgumentException( 'Scope observation requires explicit observation maintenance' );
+		}
 		if ( $observationWriter !== null && ( PHP_SAPI !== 'cli' || !$verify || !$forcePrivate ) ) {
 			throw new \InvalidArgumentException( 'Observation writer requires the verified private CLI campaign' );
 		}
@@ -443,7 +453,9 @@ final class GraphRepairBatch {
 		$commit = static function (): void {
 			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		};
-		$plan = self::plan( $db, $identityLimit );
+		$plan = $observationPlanner === null ? self::plan( $db, $identityLimit ) :
+			$db->doAtomicSection( __METHOD__, static fn () =>
+				self::plan( $db, $identityLimit, $observationPlanner ), IDatabase::ATOMIC_CANCELABLE );
 		$commit();
 		if ( $plan['status'] !== 'planned' ) {
 			return $plan + [ 'acknowledged' => 0, 'coverage_certified' => false ];
