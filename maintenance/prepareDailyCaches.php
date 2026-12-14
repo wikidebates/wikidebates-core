@@ -11,6 +11,7 @@ use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures;
+use MediaWiki\Extension\Wikidebates\Reading\QueueStructuralCooldown;
 use MediaWiki\WikiMap\WikiMap;
 
 require_once (getenv('MW_INSTALL_PATH') ?: dirname(__DIR__, 3)) . '/maintenance/Maintenance.php';
@@ -133,7 +134,6 @@ class PrepareDailyCaches extends Maintenance {
 			$cursor = $queue->dailyCursor();
 			$report['start_after'] = $cursor;
 			$processedIds = [];
-			$pending = $queueLimit > 0 ? $queue->pending($queueLimit, true) : [];
 			$primary = $services->getConnectionProvider()->getPrimaryDatabase();
 			$latest = static function (int $id) use ($primary): ?int {
 				$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
@@ -176,6 +176,35 @@ class PrepareDailyCaches extends Maintenance {
 				return false;
 			};
 
+			// Only the hourly direct-edit path participates. Historical
+			// cursors, previews, parallel sweeps and cache admission are
+			// deliberately unchanged. Missing evidence means ordinary work.
+			$cooldownRegime = $execute && $queueOnly && $remaining() && !$overloaded()
+				? QueueStructuralCooldown::regime() : null;
+			$pending = $queueLimit > 0 ? $queue->pending($queueLimit +
+				($cooldownRegime !== null ? QueueStructuralCooldown::MAX_SKIPS : 0), true) : [];
+			if ($cooldownRegime !== null) {
+				$selection = QueueStructuralCooldown::select($pending, $queueLimit,
+					static function (array $record) use ($queue, $failures, $cooldownRegime,
+						$remaining, $overloaded): bool {
+						if (!$remaining() || $overloaded()) {
+							return false;
+						}
+						return QueueStructuralCooldown::holds($record,
+							$failures->cooldownCandidate($record['pageId']), time(),
+							static function (array $candidate, string $reason) use ($queue, $cooldownRegime): ?string {
+								if ($queue->current($candidate['pageId']) !== $candidate) {
+									return null;
+								}
+								$key = QueueStructuralCooldown::capture($candidate, $reason, $cooldownRegime);
+								return $queue->current($candidate['pageId']) === $candidate ? $key : null;
+							});
+					});
+				$pending = $selection['records'];
+				$report['queue_cooldown'] = $selection['skipped'];
+				$report['queue_cooldown_skip_budget_reached'] = $selection['skip_budget_reached'];
+			}
+
 			foreach ($pending as $record) {
 				if (count($report['pages']) >= $limit) { break; }
 				if ($execute && $overloaded()) {
@@ -188,7 +217,13 @@ class PrepareDailyCaches extends Maintenance {
 				}
 				$id = $record['pageId'];
 				$processedIds[$id] = true;
-				$result = $execute ? $coordinator->process($record, $latest, $prepare, $identity) :
+				$baseline = null;
+				$observeIdentity = static function (int $id) use ($identity, &$baseline): ?string {
+					$value = $identity($id);
+					$baseline ??= $value;
+					return $value;
+				};
+				$result = $execute ? $coordinator->process($record, $latest, $prepare, $observeIdentity) :
 					['pageId' => $id, 'revisionId' => $record['revisionId'], 'state' => 'preview-queue'];
 				$report['pages'][] = $result;
 				$report['queue_processed']++;
@@ -206,8 +241,16 @@ class PrepareDailyCaches extends Maintenance {
 				if ($result['state'] === 'retry') {
 					// The durable edit record remains intact. One bad page
 					// must not block other edits in this bounded cron batch.
-					$failures->record($id, $record['revisionId'],
-						ParallelBackfillJournal::safeFailureReason($result));
+					$reason = ParallelBackfillJournal::safeFailureReason($result);
+					$key = null;
+					if ($cooldownRegime !== null && $baseline !== null &&
+						$queue->current($id) === $record) {
+						$key = QueueStructuralCooldown::capture($record, $reason, $cooldownRegime, $baseline);
+						if ($queue->current($id) !== $record) {
+							$key = null;
+						}
+					}
+					$failures->record($id, $record['revisionId'], $reason, $key);
 					$report['queue_deferred'] = ($report['queue_deferred'] ?? 0) + 1;
 				}
 				if ($execute && $delay > 0 && $needsPacing($result)) { usleep($delay * 1000); }
