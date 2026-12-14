@@ -2,6 +2,7 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
+use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -13,10 +14,18 @@ use Wikimedia\Rdbms\IDatabase;
  */
 final class GraphScopedNavigationProof {
 	public const TABLE = 'wd_lab_graph_scope_publication';
+	public const CONFIG = 'WikidebatesNativeGraphScopedReadContract';
 	public const MAX_AGE = 30;
 	private const MAX_BYTES = 262144;
 	private const MAX_TOKENS = 100;
 	private const MAX_IMPACT = 10000;
+
+	/** Separate opt-in tied to the exact independently reviewed reader. */
+	public static function enabledForContract( string $contract ): bool {
+		$services = MediaWikiServices::getInstance();
+		return $services->getMainConfig()->get( self::CONFIG ) === $contract &&
+			GraphReadReview::configuredContract( $services->getContentLanguage()->getCode() ) === $contract;
+	}
 
 	private static function validId( mixed $id ): bool {
 		return is_int( $id ) && $id > 0 && $id <= 4294967295;

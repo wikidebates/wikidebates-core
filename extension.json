@@ -1290,6 +1290,10 @@
 			"value": false,
 			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		},
+		"WikidebatesNativeGraphScopedReadContract": {
+			"value": false,
+			"description": "Explicitly reviewed current reader contract for sealed local navigation publications. Disabled by default; requires an owned publication schema and separate HTTP/cache approval."
+		},
 		"WikidebatesArgumentRelationMaxTitles": {
 			"value": 2000,
 			"description": "Maximum public title observations in a live cycle proof, shared by ordinary edits, attachments and redirects (2000-10000)."
