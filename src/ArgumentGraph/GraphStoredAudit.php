@@ -476,10 +476,10 @@ final class GraphStoredAudit {
 		if ( PHP_INT_SIZE < 8 || $db->getType() !== 'mysql' || !$db->trxLevel() ) {
 			return self::terminalCoverage( $db, $language, $now ) + [ 'method' => 'reference' ];
 		}
-		$server = $db->query( 'SELECT VERSION() AS version, @@transaction_isolation AS isolation_mode',
+		$server = (array)$db->query( 'SELECT VERSION() AS version, @@transaction_isolation AS isolation_mode',
 			__METHOD__ )->fetchRow();
-		if ( !$server || !str_contains( strtolower( $server->version ?? '' ), 'mariadb' ) ||
-			$server->isolation_mode !== 'REPEATABLE-READ' ) {
+		if ( !str_contains( strtolower( $server['version'] ?? '' ), 'mariadb' ) ||
+			( $server['isolation_mode'] ?? null ) !== 'REPEATABLE-READ' ) {
 			return self::terminalCoverage( $db, $language, $now ) + [ 'method' => 'reference' ];
 		}
 
@@ -491,24 +491,24 @@ final class GraphStoredAudit {
 		// Retain the reference's exact global budgets, even if most
 		// rows would be discharged by SQL. Count inside the snapshot
 		// with bounded subqueries rather than allocating PHP objects.
-		$stateCount = $db->query( "SELECT COUNT(*) AS n FROM (
+		$stateCount = (array)$db->query( "SELECT COUNT(*) AS n FROM (
 			SELECT wagp_page FROM $stateTable LIMIT 100001
 		) AS wd_terminal_state_budget", __METHOD__ )->fetchRow();
-		if ( !$stateCount ) {
+		if ( !isset( $stateCount['n'] ) ) {
 			throw new \RuntimeException( 'Terminal state budget observation failed' );
 		}
-		$states = (int)$stateCount->n;
+		$states = (int)$stateCount['n'];
 		if ( $states > 100000 ) {
 			return [ 'status' => 'state-budget', 'checked_occurrences' => 0,
 				'coverage_certified' => false, 'method' => 'compact' ];
 		}
-		$edgeCount = $db->query( "SELECT COUNT(*) AS n FROM (
+		$edgeCount = (array)$db->query( "SELECT COUNT(*) AS n FROM (
 			SELECT e.wage_parent FROM $edgeTable AS e WHERE $resolved LIMIT 250001
 		) AS wd_terminal_edge_budget", __METHOD__ )->fetchRow();
-		if ( !$edgeCount ) {
+		if ( !isset( $edgeCount['n'] ) ) {
 			throw new \RuntimeException( 'Terminal edge budget observation failed' );
 		}
-		$checked = (int)$edgeCount->n;
+		$checked = (int)$edgeCount['n'];
 		if ( $checked > 250000 ) {
 			return [ 'status' => 'edge-budget', 'checked_occurrences' => 250000,
 				'coverage_certified' => false, 'method' => 'compact' ];
