@@ -6,6 +6,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\SelectQueryBuilder;
 
 require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 
@@ -180,7 +181,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 		}
 		$started = hrtime( true );
 		$ids = [];
-		foreach ( [ IDatabase::SORT_ASC, IDatabase::SORT_DESC ] as $direction ) {
+		foreach ( [ SelectQueryBuilder::SORT_ASC, SelectQueryBuilder::SORT_DESC ] as $direction ) {
 			foreach ( $this->db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
 				->orderBy( 'wagp_page', $direction )->limit( 2 )->caller( __METHOD__ )->fetchFieldValues() as $id ) {
 				$ids[(int)$id] = true;
