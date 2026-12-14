@@ -22,6 +22,8 @@ final class ArgumentGraphDependencyIndex {
 	private const MAX_ROWS = 300000;
 	private const MAX_FIXTURE_ROWS = 150000;
 	private const MAX_MATCHES = 20000;
+	private const MAX_RECOVERY_ROWS = 256;
+	private const MAX_RECOVERY_SOURCES = 32;
 
 	private static function unavailable( string $reason ): array {
 		return [ 'status' => 'unavailable', 'reason' => $reason, 'authoritative' => false ];
@@ -775,7 +777,32 @@ final class ArgumentGraphDependencyIndex {
 			self::auditSnapshot( $db, $sourceLimit ), IDatabase::ATOMIC_CANCELABLE );
 	}
 
-	private static function auditSnapshot( IDatabase $db, int $sourceLimit ): array {
+	/**
+	 * Private recovery witness, derived in the SAME complete independent
+	 * snapshot as the ordinary audit. Only a small exact delta is kept.
+	 * Never return these dependency identities in maintenance receipts.
+	 */
+	public static function auditForRecovery( IDatabase $db ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() ) {
+			throw new LogicException( 'Recovery audit requires owning private snapshot' );
+		}
+		return self::auditSnapshot( $db, 100, true );
+	}
+
+	private static function mergeRecovery( ?array $left, ?array $right ): ?array {
+		if ( $left === null || $right === null ) {
+			return null;
+		}
+		$delta = [
+			'insert' => array_merge( $left['insert'], $right['insert'] ),
+			'delete' => array_merge( $left['delete'], $right['delete'] ),
+		];
+		$sources = array_unique( array_column( array_merge( $delta['insert'], $delta['delete'] ), 'source' ) );
+		return count( $sources ) <= self::MAX_RECOVERY_SOURCES &&
+			count( $delta['insert'] ) + count( $delta['delete'] ) <= self::MAX_RECOVERY_ROWS ? $delta : null;
+	}
+
+	private static function auditSnapshot( IDatabase $db, int $sourceLimit, bool $collectRecovery = false ): array {
 		try {
 			$through = self::upperBound( $db, true );
 		} catch ( RuntimeException $error ) {
@@ -785,6 +812,7 @@ final class ArgumentGraphDependencyIndex {
 			return self::unavailable( 'invalid-source' );
 		}
 		$after = $expected = $actual = $missing = $extra = $states = $edges = 0;
+		$recovery = [ 'insert' => [], 'delete' => [] ];
 		while ( $after < $through ) {
 			$ids = self::nextSources( $db, $after, $through, $sourceLimit, true );
 			if ( !$ids ) {
@@ -793,7 +821,7 @@ final class ArgumentGraphDependencyIndex {
 			// A dense batch may exceed the replacement budget even though
 			// each individual source fits. Split before crediting any rows.
 			while ( true ) {
-				$batch = self::auditSourceBatch( $db, $ids );
+				$batch = self::auditSourceBatch( $db, $ids, $collectRecovery && $recovery !== null );
 				if ( $batch['status'] === 'candidate' ) {
 					break;
 				}
@@ -810,6 +838,9 @@ final class ArgumentGraphDependencyIndex {
 			$extra += $batch['extra'];
 			$states += $batch['states'];
 			$edges += $batch['edges'];
+			if ( $collectRecovery && $recovery !== null ) {
+				$recovery = self::mergeRecovery( $recovery, $batch['recovery'] );
+			}
 			if ( $expected > self::MAX_ROWS || $actual > self::MAX_ROWS ) {
 				return self::unavailable( 'index-budget' );
 			}
@@ -822,15 +853,20 @@ final class ArgumentGraphDependencyIndex {
 		}
 		return [ 'status' => $missing === 0 && $extra === 0 ? 'matching' : 'different',
 			'authoritative' => false, 'expected' => $expected, 'actual' => $actual,
-			'missing' => $missing, 'extra' => $extra ];
+			'missing' => $missing, 'extra' => $extra ] +
+			( $collectRecovery ? [ 'recovery' => $recovery ] : [] );
 	}
 
-	private static function auditSourceBatch( IDatabase $db, array $ids ): array {
+	private static function auditSourceBatch( IDatabase $db, array $ids, bool $collectRecovery = false ): array {
 		$expected = self::expected( $db, $ids );
 		if ( $expected['status'] !== 'candidate' ) {
 			return $expected;
 		}
-		$wanted = array_fill_keys( array_map( [ self::class, 'key' ], $expected['rows'] ), true );
+		$wanted = [];
+		foreach ( $expected['rows'] as $row ) {
+			$wanted[self::key( $row )] = $collectRecovery ? $row : true;
+		}
+		$extraRows = [];
 		$extra = $count = 0;
 		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
 			->where( [ 'wdi_source' => $ids ] )->limit( self::MAX_BATCH_ROWS + 1 )
@@ -839,18 +875,72 @@ final class ArgumentGraphDependencyIndex {
 				return self::unavailable( 'index-budget' );
 			}
 			try {
-				$key = self::key( self::fromRow( $row ) );
+				$actualRow = self::fromRow( $row );
+				$key = self::key( $actualRow );
 			} catch ( JsonException ) {
 				return self::unavailable( 'invalid-index-row' );
 			}
 			if ( !isset( $wanted[$key] ) ) {
 				$extra++;
+				if ( $collectRecovery && count( $extraRows ) < self::MAX_RECOVERY_ROWS + 1 ) {
+					$extraRows[] = $actualRow;
+				}
 			}
 			unset( $wanted[$key] );
 		}
-		return [ 'status' => 'candidate', 'expected' => count( $expected['rows'] ), 'actual' => $count,
+		$result = [ 'status' => 'candidate', 'expected' => count( $expected['rows'] ), 'actual' => $count,
 			'missing' => count( $wanted ), 'extra' => $extra,
 			'states' => $expected['states'], 'edges' => $expected['edges'] ];
+		if ( $collectRecovery ) {
+			$result['recovery'] = count( $wanted ) + $extra > self::MAX_RECOVERY_ROWS ? null :
+				self::mergeRecovery( [ 'insert' => [], 'delete' => [] ],
+					[ 'insert' => array_values( $wanted ), 'delete' => $extraRows ] );
+		}
+		return $result;
+	}
+
+	/**
+	 * Called ONLY after the owning seal has compared the complete snapshot
+	 * revision, locked the clean epoch and both retained controls. Refuse
+	 * oversized work before writes. Do not repair the graph, rewrite a
+	 * healthy index row or publish a reader checkpoint. The caller must
+	 * also check the exact mutation-counter increment before stamping.
+	 */
+	public static function applyAuditedDelta( IDatabase $db, array $audit ): ?array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() ) {
+			throw new LogicException( 'Recovery delta requires owning private transaction' );
+		}
+		$delta = $audit['recovery'] ?? null;
+		if ( $delta === null || $audit['actual'] === 0 && $audit['expected'] > 0 ||
+			self::mergeRecovery( [ 'insert' => [], 'delete' => [] ], $delta ) === null ||
+			count( $delta['insert'] ) !== $audit['missing'] ||
+			count( $delta['delete'] ) !== $audit['extra'] ||
+			$audit['actual'] + $audit['missing'] - $audit['extra'] !== $audit['expected'] ||
+			$audit['expected'] < 0 || $audit['expected'] > self::MAX_ROWS ) {
+			return null;
+		}
+		$sources = array_values( array_unique( array_column(
+			array_merge( $delta['insert'], $delta['delete'] ), 'source' ) ) );
+		sort( $sources, SORT_NUMERIC );
+		$expected = $sources ? self::expected( $db, $sources, true ) : [ 'status' => 'candidate', 'rows' => [] ];
+		if ( $expected['status'] !== 'candidate' ) {
+			return null;
+		}
+		foreach ( $delta['delete'] as $row ) {
+			$db->delete( self::TABLE, [
+				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
+				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
+			], __METHOD__ );
+			if ( $db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Audited dependency deletion mismatch' );
+			}
+		}
+		self::insertRows( $db, $delta['insert'] );
+		if ( $sources && !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+			throw new RuntimeException( 'Audited dependency repair mismatch' );
+		}
+		return [ 'sources' => count( $sources ), 'inserted' => count( $delta['insert'] ),
+			'deleted' => count( $delta['delete'] ) ];
 	}
 
 	/**

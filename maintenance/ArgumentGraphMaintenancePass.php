@@ -75,7 +75,7 @@ final class ArgumentGraphMaintenancePass {
 				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
 				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
 				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
-				'seal_audit_adopted_control' => null,
+				'seal_audit_adopted_control' => null, 'seal_recovery' => null,
 				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
@@ -334,11 +334,12 @@ final class ArgumentGraphMaintenancePass {
 			if ( $canAudit ) {
 				$guard();
 				$commit();
-				$observed = $observation->runLocked( 'seal-audit', 50, false, true );
+				$observed = $observation->runLocked( 'seal-audit', 50, false, true, $reviewedRenewal !== null );
 				$observationReport['seal_audit_status'] = $observed['detail']['status'];
 				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
 				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
 				$observationReport['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
+				$observationReport['seal_recovery'] = $observed['detail']['recovery'] ?? null;
 				$guard();
 				$commit();
 				$build = $observed['build'] ?? null;

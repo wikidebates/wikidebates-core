@@ -299,3 +299,26 @@ ordinary verified repair planner remains available. Without an installed
 seal the existing bounded audit continues unchanged. Measure the duration
 and memory of the full snapshot on both real indexes before considering
 this production optimization complete.
+
+## Bounded automatic sparse index recovery
+
+The idle reviewed maintenance pass may repair a small exact index-only
+difference discovered by the independent retained-row audit. It keeps
+at most 256 missing/extra row keys across at most 32 source identities;
+no row keys leave the private transaction or appear in receipts. It
+never uses an incomplete audit, reconstructs an empty nonempty-expected
+index, or advances a damaged generation based on its old count. Before
+writes it locks the native clean epoch and dirty ranges, rechecks the
+exact mutation revision and full retained control, and reads the current
+reviewed global checkpoint. It removes only the audited extra rows and
+inserts only the missing rows, verifies the affected source row sets,
+checks the exact transactional counter increment, and corrects control
+metadata and the seal atomically. No graph rows, journal tokens, global
+checkpoint or publication are repaired by this mechanism. Manual audit
+remains verification-only. A malformed projection, non-sparse damage,
+missing authority or exceeded budget cannot grant planner trust; stable
+deterministic failures remain parked without repeated full audits. The
+ordinary verified repair planner remains available. This is bounded
+recovery of the index derived from stored graph evidence, not automatic
+reconstruction of arbitrary damaged graph evidence or a production
+first-view guarantee.

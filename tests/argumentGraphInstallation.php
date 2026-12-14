@@ -587,6 +587,66 @@ try {
 	$commit();
 	echo "WD_DEPENDENCY_RETAINED_SEAL_ADOPTION=PASS mysql\n";
 
+	// Sparse damage and a stale declared count are repaired automatically
+	// only by the actual idle reviewed pass after global certification.
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $epoch, 120 )['status'], 'Reviewed clean baseline for index recovery' );
+	$commit();
+	$healthyRows = $indexRows();
+	$missing = $healthyRows[0];
+	$extra = array_replace( $missing, [ 'wdi_reason' => 'fixture-extra' ] );
+	$db->delete( $indexTable, $missing, __METHOD__ );
+	$db->insert( $indexTable, $extra, __METHOD__ );
+	$commit();
+	check( !$observation->runLocked( 'status' )['seal']['planner_current'], 'Sparse damage closes planner proof' );
+	$recovery = $observedPass( true, true )['dependency_observation'];
+	same( 'sealed', $recovery['seal_audit_status'], 'Actual idle pass repairs sparse exact difference' );
+	same( [ 'sources' => 1, 'inserted' => 1, 'deleted' => 1 ], $recovery['seal_recovery'],
+		'Only missing and extra rows rewritten, not the healthy source rows' );
+	same( $healthyRows, $indexRows(), 'Sparse recovery restores exact bytes' );
+	check( $recovery['seal']['planner_current'], 'Repaired rows and proof become current atomically' );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Independent audit after sparse recovery' );
+	$db->delete( $indexTable, $missing, __METHOD__ );
+	$db->update( ArgumentGraphDependencyIndex::GENERATION, [ 'wdg_rows' => count( $healthyRows ) - 1 ],
+		[ 'wdg_id' => 1 ], __METHOD__ );
+	$commit();
+	$recovery = $observedPass( true, true )['dependency_observation'];
+	same( [ 'sources' => 1, 'inserted' => 1, 'deleted' => 0 ], $recovery['seal_recovery'],
+		'Missing row and stale declared count independently recovered' );
+	same( count( $healthyRows ), $recovery['seal']['planner_current'] ?
+		$observation->runLocked( 'audit' )['detail']['actual'] : -1, 'Exact corrected generation count' );
+	same( $healthyRows, $indexRows(), 'All other rows remain unchanged' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Index recovery never advances graph epoch' );
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Index recovery never closes or publishes global fence' );
+	same( [], GraphChangeJournal::pending( $db ), 'No editorial acknowledgement by index recovery' );
+	$commit();
+
+	// More than 32 damaged sources is not a sparse recovery. Keep the
+	// exact failed bytes for review, with no recurring expensive scan.
+	$foreign = [];
+	for ( $i = 1; $i <= 33; $i++ ) {
+		$foreign[] = [ 'wdi_source' => 4000000000 + $i, 'wdi_namespace' => 0,
+			'wdi_title' => 'fixture-foreign', 'wdi_page' => 0, 'wdi_reason' => 'target' ];
+	}
+	$db->insert( $indexTable, $foreign, __METHOD__ );
+	$commit();
+	$damaged = $indexRows();
+	$failed = $observedPass( true, true )['dependency_observation'];
+	same( 'seal-recovery-budget-or-shape', $failed['seal_audit_reason'], 'Large damage remains parked' );
+	check( $failed['seal']['audit_parked'] && !$failed['seal']['planner_current'], 'No authority for excessive damage' );
+	same( null, $failed['seal_recovery'], 'No partial recovery after budget refusal' );
+	same( $damaged, $indexRows(), 'Budget refusal writes no dependency row' );
+	same( null, $observedPass( true, true )['dependency_observation']['seal_audit_status'],
+		'Parked failure is not repeatedly scanned' );
+	$db->delete( $indexTable, [ 'wdi_source' => array_column( $foreign, 'wdi_source' ) ], __METHOD__ );
+	$commit();
+	$recovery = $observedPass( true, true )['dependency_observation'];
+	same( 'sealed', $recovery['seal_audit_status'], 'Changed revision reopens exact audit' );
+	same( $healthyRows, $indexRows(), 'Recovery from excessive damage preserves retained rows' );
+	echo "WD_DEPENDENCY_SPARSE_RECOVERY=PASS mysql\n";
+
 	// Real editorial save through the actual existing SQL capture path.
 	$edit = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
 	$edit->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page with sealed planner.' ) );
