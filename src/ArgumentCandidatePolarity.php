@@ -136,6 +136,25 @@ final class ArgumentCandidatePolarity {
 		if ( preg_match( $passive, $text, $match ) ) {
 			return [ $match[2], $match[1] ];
 		}
+		// Two additional explicit causal predicates, not general synonyms.
+		// Recover the article lost in French de/à contractions. Keep des
+		// ambiguous (definite plural or partitive) rather than guessing.
+		if ( $language === 'fr' && preg_match(
+			"~^(.+?) (?:résulte(?:nt)? (de |du |d')|(?:est|sont) (?:dû|due|dus|dues) (à |au |aux ))(.+)$~uD",
+			$text, $match
+		) ) {
+			$source = match ( $match[2] !== '' ? $match[2] : $match[3] ) {
+				'du ', 'au ' => 'le ' . $match[4],
+				'aux ' => 'les ' . $match[4],
+				default => $match[4],
+			};
+			return [ $source, $match[1] ];
+		}
+		if ( $language === 'en' &&
+			preg_match( '~^(.+?) (?:results? from|(?:is|are) due to) (.+)$~uD', $text, $match )
+		) {
+			return [ $match[2], $match[1] ];
+		}
 		if ( preg_match( $active, $text, $match ) ) {
 			return [ $match[1], $match[2] ];
 		}
