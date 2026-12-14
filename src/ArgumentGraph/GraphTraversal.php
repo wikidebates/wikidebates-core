@@ -284,12 +284,17 @@ final class GraphTraversal {
 	 * The old optimizer-chosen join is retained only for comparison.
 	 */
 	private static function walkSql( IDatabase $db, int|array $id, string $direction, int $maxRows,
-		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null ): string {
+		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null,
+		?array $publishedScope = null ): string {
 		[ $from, $to ] = self::validate( is_array( $id ) ? $id[0] : $id, $direction, $maxRows );
-		$condition = self::readCondition( $db, $contract, $now, $expectedEpoch );
+		$condition = $publishedScope === null ? self::readCondition( $db, $contract, $now, $expectedEpoch ) :
+			GraphScopedNavigationProof::predicate( $db, $id, $contract, $publishedScope, $now, true );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$fields = self::nodeFields( 's' );
+		if ( $publishedScope !== null ) {
+			$fields .= ', s.wagp_valid_until AS scope_until';
+		}
 		// Use a wide anchor on MariaDB; a small integer literal must not
 		// determine the width of all recursively produced page IDs.
 		if ( is_array( $id ) ) {
@@ -361,21 +366,59 @@ final class GraphTraversal {
 	public static function walk( IDatabase $db, int $id, string $direction = 'up',
 		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null,
 		bool $legacyPlan = false, ?int $expectedEpoch = null ): array {
+		return self::walkObserved( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch, null );
+	}
+
+	/**
+	 * Disposable CLI reference read only. Load the published proof on the
+	 * official primary, release that snapshot, then bind its exact bytes
+	 * and entire journal in the SAME recursive graph SELECT. The caller
+	 * cannot supply a witness or a SQL condition. No HTTP/cache caller.
+	 */
+	public static function walkPublishedReference( int $id, string $contract, int $maxRows = self::MAX_ROWS ): array {
+		$db = GraphStore::database();
+		self::validate( $id, 'up', $maxRows );
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'fresh-reference-required' );
+		}
+		$commit = static fn () => \MediaWiki\MediaWikiServices::getInstance()
+			->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$scope = GraphScopedNavigationProof::load( $db, $contract, time() );
+		$commit();
+		if ( $scope === null ) {
+			return self::unavailable( 'publication-unavailable' );
+		}
+		$result = self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );
+		$commit();
+		return $scope['valid_until'] <= time() ? self::unavailable( 'expired-publication' ) : $result;
+	}
+
+	private static function walkObserved( IDatabase $db, int $id, string $direction, int $maxRows,
+		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch, ?array $publishedScope ): array {
 		self::validate( $id, $direction, $maxRows );
 		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
 			return self::unavailable( 'unsupported-database' );
 		}
-		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch );
+		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch,
+			$publishedScope );
 		$rows = $db->query( $sql, __METHOD__ );
 
 		$nodes = $adjacency = $observed = [];
 		$direct = self::emptyRoles();
 		$count = 0;
+		$impact = $publishedScope === null ? [] : array_fill_keys( $publishedScope['impact'], true );
+		$deadline = $publishedScope['valid_until'] ?? PHP_INT_MAX;
 		foreach ( $rows as $row ) {
 			if ( ++$count > $maxRows ) {
 				return self::unavailable( 'row-budget' );
 			}
 			$source = (int)$row->reached_id;
+			if ( $publishedScope !== null ) {
+				if ( isset( $impact[$source] ) || (int)$row->scope_until <= $now ) {
+					return self::unavailable( 'impacted-or-expired-ancestor' );
+				}
+				$deadline = min( $deadline, (int)$row->scope_until );
+			}
 			$node = self::node( $row );
 			if ( $node === null ) {
 				return self::unavailable( 'missing-or-invalid-state' );
@@ -452,12 +495,16 @@ final class GraphTraversal {
 				$paths[$root] = $path;
 			}
 		}
+		if ( $publishedScope !== null && $deadline <= time() ) {
+			return self::unavailable( 'expired-publication' );
+		}
 		return [
 			'status' => 'candidate', 'authoritative' => false, 'direction' => $direction,
 			'nodes' => $nodes, 'distances' => $distance, 'cycle_member' => $cycle,
 			'direct' => self::sortRoles( $direct ), 'roots' => $roots,
 			'selected_paths' => $paths,
-		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] ) +
+			( $publishedScope === null ? [] : [ 'scoped_reference_matched' => true ] );
 	}
 
 	/** Shared root policy for article navigation and recent-debate ranking. */

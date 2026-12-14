@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -10,14 +11,14 @@ use Wikimedia\Rdbms\IDatabase;
  * Diagnostic only. Compute a conservative reverse-navigation impact from
  * a complete transition proposal and its OLD graph, not from old incoming
  * edges alone. This is not a certificate, a reader fence or a cache stamp.
- * No HTTP caller, journal acknowledgement, graph SQL write or schema change.
+ * No HTTP caller, journal acknowledgement, graph SQL write or production schema change.
  */
 final class ArgumentGraphNavigationImpact {
 	private const MAX_SOURCES = 100;
 	private const MAX_NODES = 10000;
 	private const MAX_ROWS = 50000;
 	private const CHUNK = 200;
-	private const MAX_REFERENCE_AGE = 30;
+	private const MAX_REFERENCE_AGE = Publication::MAX_AGE;
 
 	// An in-process diagnostic witness, never a serializable capability,
 	// persisted certificate, or caller-selected scope.
@@ -200,30 +201,7 @@ final class ArgumentGraphNavigationImpact {
 		if ( $w['valid_until'] <= $now || in_array( $id, $w['impact'], true ) ) {
 			return self::unavailable( 'expired-or-impacted-subject' );
 		}
-		$table = $db->tableName( Journal::TABLE );
-		$generation = $db->tableName( ArgumentGraphDependencyIndex::GENERATION );
-		$build = $db->tableName( ArgumentGraphDependencyIndex::BUILD );
-		$epoch = $w['epoch'];
-		$baselineUntil = $w['baseline_until'];
-		$contract = $db->addQuotes( $w['contract'] );
-		$conditions = [];
-		foreach ( $w['entries'] as $entry ) {
-			$conditions[] = $db->makeList( [
-				'wagc_namespace' => $entry['namespace'], 'wagc_title' => $entry['title'],
-				'wagc_page' => $entry['page'], 'wagc_generation' => 0,
-				'wagc_token' => $db->encodeBlob( hex2bin( $entry['token'] ) ),
-			], IDatabase::LIST_AND );
-		}
-		$count = count( $conditions );
-		$matches = $db->makeList( $conditions, IDatabase::LIST_OR );
-		$guard = "EXISTS (SELECT 1 FROM $table AS wd_scope_control
-			WHERE wagc_namespace=-1 AND wagc_title='' AND wagc_page=0
-				AND wagc_generation=$epoch AND wagc_checkpoint=$epoch
-				AND wagc_contract=$contract AND wagc_valid_until=$baselineUntil AND wagc_valid_until>$now)
-			AND (SELECT COUNT(*) FROM (SELECT 1 FROM $table WHERE wagc_namespace<>-1 LIMIT 101) AS wd_scope_all)=$count
-			AND (SELECT COUNT(*) FROM $table AS wd_scope_exact WHERE ($matches))=$count
-			AND EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch)
-			AND NOT EXISTS (SELECT 1 FROM $build)";
+		$guard = Publication::predicate( $db, $id, $w['contract'], $w, $now, false );
 		$row = $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
 			->where( [ 'wagp_page' => $id, 'wagp_status' => 'candidate',
 				'wagp_valid_until>' . $db->addQuotes( $now ), $guard ] )->caller( __METHOD__ )->fetchField();
@@ -232,6 +210,49 @@ final class ArgumentGraphNavigationImpact {
 			return self::unavailable( 'superseded-or-unavailable-subject' );
 		}
 		return [ 'status' => 'matched', 'authoritative' => false ];
+	}
+
+	/**
+	 * Publish only this independently prepared reference. The table exists
+	 * only in disposable fixtures. Fresh epoch lock, exact token/seal/index
+	 * checks, and one atomic singleton replacement. No graph/journal write.
+	 * Dirty enqueues do not lock the control row; a later commit invalidates
+	 * the consuming SELECT even if it races this publication.
+	 */
+	public function publishFixture(): array {
+		$db = $this->connection;
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
+			return self::unavailable( 'fresh-publication-required' );
+		}
+		$installed = $db->tableExists( Publication::TABLE, __METHOD__ );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		if ( !$installed ) {
+			return self::unavailable( 'publication-table-unavailable' );
+		}
+		$w = $this->witness;
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $w ): array {
+			$epoch = Journal::epoch( $db, true );
+			$now = time();
+			$payload = Publication::payload( $w );
+			if ( $epoch !== $w['epoch'] || $payload === null || $w['valid_until'] <= $now ) {
+				return self::unavailable( 'superseded-preparation' );
+			}
+			$guard = Publication::predicate( $db, null, $w['contract'], $w, $now, false );
+			$matched = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( Journal::TABLE )
+				->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $guard ] )
+				->caller( __METHOD__ )->fetchField();
+			if ( $matched === false || (int)$matched !== $epoch || $w['valid_until'] <= time() ) {
+				return self::unavailable( 'superseded-preparation' );
+			}
+			$fields = [
+				'wsp_nonce' => bin2hex( random_bytes( 16 ) ), 'wsp_digest' => hash( 'sha256', $payload ),
+				'wsp_until' => $w['valid_until'], 'wsp_payload' => $db->encodeBlob( $payload ),
+			];
+			$db->upsert( Publication::TABLE, [ 'wsp_id' => 1 ] + $fields, [ [ 'wsp_id' ] ], $fields, __METHOD__ );
+			return [ 'status' => 'published', 'authoritative' => false, 'impact_count' => count( $w['impact'] ) ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		return $result;
 	}
 
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness ): array {

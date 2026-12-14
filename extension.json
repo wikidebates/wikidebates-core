@@ -38,8 +38,10 @@
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay",
-			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay"
+			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay",
+			"MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onBeforePageDisplay"
 		],
+		"SkinTemplateNavigation::Universal": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onSkinTemplateNavigation",
 		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
@@ -117,6 +119,11 @@
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.authNavigation": {
+			"scripts": [
+				"navigation/authNavigation.js"
+			]
+		},
 		"ext.wikidebates.metadataSearch.cloud": {
 			"packageFiles": [
 				"search/metadataCloud.js",
@@ -1326,6 +1333,10 @@
 		"WikidebatesNativeGraphStandardProfileTransition": {
 			"value": false,
 			"description": "Separately reviewed canonical exact V3 sources for standard-profile transition. Disabled by default. Exact original runtime source tuples and security epoch; no re-signing or page scope expansion."
+		},
+		"WikidebatesGenericAuthNavigation": {
+			"value": false,
+			"description": "Opt-in stable anonymous navigation links for login, signup and mobile options on ordinary public article views. Restore the native return URL on activation. No cache invalidation or authentication policy change."
 		},
 		"WikidebatesNativeGraphStandardVectorProfile": {
 			"value": false,

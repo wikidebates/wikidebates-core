@@ -251,6 +251,7 @@ async function checkSkin( browser, enabled ) {
 		if ( mobile && process.env.WD_NATIVE_MINERVA_MENU_TEST === '1' ) {
 			await require( './minervaMenu.cjs' ).checkMinervaMenu( browser, origin, language );
 		}
+		await require( './authNavigation.cjs' ).checkAuthNavigation( browser, origin, language, skin, root );
 		await checkSkin( browser, false );
 		fs.writeFileSync( path.join( root, 'enabled' ), '1', { flag: 'wx', mode: 0o600 } );
 		await checkSkin( browser, true );

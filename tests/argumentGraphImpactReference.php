@@ -17,6 +17,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -185,6 +186,48 @@ $prepareFreshness = static function () use ( $contract, $commit ): ArgumentGraph
 	return $prepared['reference'];
 };
 $reference = $prepareFreshness();
+same( 'publication-table-unavailable', $reference->publishFixture()['reason'], 'No implicit publication DDL' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Missing fixture table cannot authorize a read' );
+$publicationTable = Publication::TABLE;
+$blobType = $db->getType() === 'mysql' ? 'MEDIUMBLOB' : 'BLOB';
+$db->query( "CREATE TABLE $publicationTable (wsp_id INT NOT NULL PRIMARY KEY,
+	wsp_nonce VARBINARY(32) NOT NULL, wsp_digest VARBINARY(64) NOT NULL,
+	wsp_until BIGINT NOT NULL, wsp_payload $blobType NOT NULL)", __METHOD__ );
+$commit();
+same( 'published', $reference->publishFixture()['status'], 'Publish strict reference atomically' );
+$scoped = GraphTraversal::walkPublishedReference( $independentId, $contract );
+same( true, $scoped['scoped_reference_matched'], 'Real recursive SELECT bound to published proof' );
+same( $cleanWalk, array_diff_key( $scoped, [ 'scoped_reference_matched' => true ] ),
+	'Exact same real inverse navigation as the clean baseline' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $child->getPageId(), $contract )['status'],
+	'Impacted subject cannot consume the publication' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, str_repeat( 'f', 64 ) )['status'],
+	'Foreign contract cannot consume the publication' );
+// Replace only the publication identity. A reader that loaded the old
+// bytes must not use a later singleton, even if all journal tokens match.
+$loaded = Publication::load( $db, $contract, time() );
+check( $loaded !== null, 'Fixture proof loaded' );
+$commit();
+same( 'published', $reference->publishFixture()['status'], 'Replacement publication' );
+$oldGuard = Publication::predicate( $db, $independentId, $contract, $loaded, time(), true );
+same( false, $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+	->where( [ 'wagp_page' => $independentId, $oldGuard ] )->caller( __METHOD__ )->fetchField(),
+	'Old loaded nonce cannot match the replacement in the consuming SELECT' );
+$commit();
+$loaded = Publication::load( $db, $contract, time() );
+$commit();
+$db->update( $publicationTable, [ 'wsp_payload' => $db->encodeBlob( 'tampered' ) ],
+	[ 'wsp_id' => 1 ], __METHOD__ );
+$commit();
+$oldGuard = Publication::predicate( $db, $independentId, $contract, $loaded, time(), true );
+same( false, $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+	->where( [ 'wagp_page' => $independentId, $oldGuard ] )->caller( __METHOD__ )->fetchField(),
+	'Even payload-only corruption after load invalidates the exact binding' );
+$commit();
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Tampered bytes refuse on fresh load' );
+same( 'published', $reference->publishFixture()['status'], 'Restore only from the strict prepared reference' );
 same( [ 'status' => 'matched', 'authoritative' => false ], $reference->checkSubject( $independentId ),
 	'One guarded SELECT observes independent subject even while global gate is closed' );
 same( 'unavailable', $reference->checkSubject( $child->getPageId() )['status'], 'Impacted subject refused' );
@@ -192,6 +235,8 @@ same( 'unavailable', $reference->checkSubject( 2000000000 )['status'], 'Absent s
 $db->doAtomicSection( __METHOD__, static function () use ( $reference, $independentId ): void {
 	same( 'fresh-subject-observation-required', $reference->checkSubject( $independentId )['reason'],
 		'An existing caller transaction cannot consume a fresh witness' );
+	same( 'fresh-publication-required', $reference->publishFixture()['reason'],
+		'Publication refuses an existing transaction' );
 }, IDatabase::ATOMIC_CANCELABLE );
 $commit();
 $epochBefore = Journal::epoch( $db );
@@ -209,8 +254,14 @@ check( $tokensBefore !== $tokensAfter, 'Exact token changed' );
 $commit();
 same( 'unavailable', $reference->checkSubject( $independentId )['status'],
 	'Same cardinality and epoch cannot revive old reference' );
+same( 'superseded-preparation', $reference->publishFixture()['reason'], 'Stale token cannot replace the singleton' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Actual recursive reader refuses replaced token at same epoch' );
 $reference = $prepareFreshness();
 same( 'matched', $reference->checkSubject( $independentId )['status'], 'Fresh exact witness can be observed' );
+same( 'published', $reference->publishFixture()['status'], 'Fresh proof published' );
+same( 'candidate', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Fresh publication restores independent navigation' );
 
 // Now actually replace an outgoing relation, including a new bridge
 // to the formerly independent child. Old and proposed children must
@@ -220,6 +271,8 @@ $save( $parentTitle, $bridge );
 $cold( $parent->getPageId() );
 same( 'unavailable', $reference->checkSubject( $independentId )['status'],
 	'Actual later editorial bridge invalidates earlier independent observation' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'New bridge invalidates published recursive navigation too' );
 $second = $observe();
 same( 'candidate', $second['status'], 'Real new bridge prepared' );
 check( in_array( $child->getPageId(), $second['ids'], true ), 'Old child remains impacted' );
@@ -250,21 +303,30 @@ $commit();
 same( 'candidate', $observe()['status'], 'Exact index restored in fixture' );
 $reference = $prepareFreshness();
 same( 'matched', $reference->checkSubject( $independentId )['status'], 'Restored literal reference matches again' );
+same( 'published', $reference->publishFixture()['status'], 'Publication after restored literal proof' );
 $generation = ArgumentGraphDependencyIndex::GENERATION;
 $epoch = Journal::epoch( $db );
 $commit();
 $db->update( $generation, [ 'wdg_epoch' => $epoch + 1 ], [ 'wdg_id' => 1 ], __METHOD__ );
 $commit();
 same( 'unavailable', $reference->checkSubject( $independentId )['status'], 'Generation mismatch closes same statement' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Generation mismatch closes recursive statement' );
 $db->update( $generation, [ 'wdg_epoch' => $epoch ], [ 'wdg_id' => 1 ], __METHOD__ );
 $commit();
 $reference = $prepareFreshness();
+same( 'published', $reference->publishFixture()['status'], 'Proof before quarantine' );
 $db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
 $commit();
 same( 'unavailable', $reference->checkSubject( $independentId )['status'],
 	'Global quarantine invalidates previously prepared reference' );
 same( 'global-change', $observe()['reason'], 'Global quarantine cannot yield a local impact' );
 echo 'WD_NAVIGATION_FRESHNESS_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";
-same( false, $db->tableExists( 'wd_lab_graph_scope_publication', __METHOD__ ), 'No publication schema' );
+same( 'unavailable', GraphTraversal::walkPublishedReference( $independentId, $contract )['status'],
+	'Global quarantine closes the actual published traversal' );
+$db->query( "DROP TABLE $publicationTable", __METHOD__ );
 $commit();
+same( false, $db->tableExists( Publication::TABLE, __METHOD__ ), 'Disposable publication schema removed' );
+$commit();
+echo 'WD_NAVIGATION_PUBLICATION_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";
 echo 'WD_NAVIGATION_IMPACT_REFERENCE=PASS ' . $language . ' ' . $db->getType() . "\n";

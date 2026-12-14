@@ -63,6 +63,7 @@ if ( getenv( 'WD_NATIVE_EDIT_CONTROLS' ) === '1' ) {
 	wfLoadExtension( 'PageFormsWikidebates' );
 }
 wfLoadExtension( 'Wikidebates', getenv( 'WD_NATIVE_SEARCH_MANIFEST' ) );
+$wgWikidebatesGenericAuthNavigation = is_file( getenv( 'WD_NATIVE_SEARCH_LAB' ) . '/generic-auth-navigation' );
 $wgWikidebatesReadingFragments = false;
 $wgWikidebatesReadingCacheDirectory = false;
 $wgWikidebatesCachePreparationDirectory = false;

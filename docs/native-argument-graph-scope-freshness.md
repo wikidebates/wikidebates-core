@@ -26,3 +26,27 @@ The next boundary must atomically publish a reviewed proof and bind
 every consuming navigation statement to the published bytes and current
 runtime/installation. No production table, CLI command, cron, renderer,
 cache or normal repair changes.
+
+## Atomic publication and actual inverse traversal
+
+The fixture publisher now transfers the strictly prepared in-process proof
+under the repair epoch lock into a disposable singleton. A stale token,
+seal, epoch or generation refuses before replacing the row. The committed
+row binds the canonical bounded payload, digest, random nonce and original
+shortest deadline; the private CLI traversal loads it, ends the loading
+snapshot, and binds all those values plus the exact dirty set in the same
+recursive SQL statement used by ordinary parent navigation. All reached
+ancestors must be outside the impacted set and unexpired. No partial paths
+are returned. The original clean traversal remains unchanged.
+
+The real bilingual fixtures compare every returned navigation field with
+the clean baseline, refuse impacted subjects, foreign contracts, changed
+tokens, subsequent editorial bridges, stale generations and quarantine.
+They also simulate replacement or payload-only damage between load and
+consumption, and verify that the fixture table is never implicitly installed.
+No production DDL, manifest registration, HTTP/cache activation, new
+checkpoint, journal acknowledgement or repair writer change is included.
+The publication is deliberately a short pre-write fixture; maintaining a
+proof across committed repair chunks requires a separate atomic protocol.
+The existing exact index audit and ordinary planner remain the proof
+boundary; this patch does not claim that their runtime cost is eliminated.
