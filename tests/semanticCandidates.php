@@ -182,7 +182,7 @@ namespace {
 	$context = new class implements IContextSource {
 		public function getAuthority(): self { return $this; }
 		public function authorizeRead( string $right, Title $title ): bool {
-			return $title->getText() !== 'Private argument';
+			return !in_array( $title->getText(), [ 'Private argument', "Private author's argument" ], true );
 		}
 	};
 	$add = static function (
@@ -236,6 +236,64 @@ namespace {
 	same( '72:172', $find( 'Examples include etc.' )['exact']['selection'], 'Abbreviation is a literal title' );
 	$add( 73, 'Examples include etc' );
 	same( '73:173', $find( 'Examples include etc' )['exact']['selection'], 'Protected abbreviation punctuation is not collapsed' );
+
+	// Replay the two apostrophe spellings reported by the authenticated API.
+	$pagesBeforeApostrophes = $services->pages;
+	$add( 80, "La conscience ne s'explique pas par le cerveau" );
+	$curlyQuery = 'La conscience ne s’explique pas par le cerveau';
+	$curly = $find( $curlyQuery );
+	same( 'exact', $curly['status'], 'Typographic apostrophe finds existing straight spelling' );
+	same( [
+		'title' => "La conscience ne s'explique pas par le cerveau",
+		'url' => '/wiki/' . rawurlencode( "La conscience ne s'explique pas par le cerveau" ),
+		'selection' => '80:180',
+	], $curly['exact'], 'Return the stored title, URL and revision, not the input spelling' );
+	same( [], $curly['similar'], 'Editorial exact match never runs similarity' );
+	check( empty( $curly['additionalSimilar'] ), 'Editorial exact match never has secondary candidates' );
+	same( 'missing', ArgumentCandidates::exact( $context, $curlyQuery, $parent )['status'],
+		'Literal page identity remains distinct from editorial duplicate detection' );
+	$add( 81, 'La langue n’influence pas la pensée' );
+	same( '81:181', $find( "La langue n'influence pas la pensée" )['exact']['selection'],
+		'Straight apostrophe finds existing typographic spelling' );
+	$add( 82, $curlyQuery );
+	same( '82:182', $find( $curlyQuery )['exact']['selection'], 'When both exist, keep the exact typed page' );
+	same( '80:180', $find( "La conscience ne s'explique pas par le cerveau" )['exact']['selection'],
+		'The straight literal page also keeps priority' );
+
+	$add( 83, "L'histoire de l'art." );
+	same( '83:183', $find( 'L’histoire de l’art.' )['exact']['selection'],
+		'Alternate apostrophes compose with historical final period lookup' );
+	same( '83:183', $find( "L'histoire de l’art" )['exact']['selection'],
+		'Mixed input finds a uniform historical spelling' );
+	$add( 84, 'L’histoire de l’art' );
+	same( '83:183', $find( "L'histoire de l'art" )['exact']['selection'],
+		'Existing same-spelling historical title has priority' );
+	same( '84:184', $find( 'L’histoire de l’art.' )['exact']['selection'],
+		'Undotted exact spelling keeps priority over alternatives' );
+
+	$add( 85, "L'alias historique", '', 0, $lexicalA );
+	same( '2:102', $find( 'L’alias historique' )['exact']['selection'],
+		'Alternate spelling of a redirect resolves to its stored target' );
+	$add( 86, "L'article ordinaire", '{{Debate}}' );
+	same( 'occupied', $find( 'L’article ordinaire' )['status'], 'An occupied alternate is not a reusable argument' );
+	$add( 87, "Private author's argument" );
+	$privateAlternate = $find( 'Private author’s argument' );
+	same( 'occupied', $privateAlternate['status'], 'Alternate lookup cannot bypass read authorization' );
+	same( null, $privateAlternate['exact'], 'No inaccessible alternate title or selection is exposed' );
+	// Use the terminal page as parent: alternate redirect must not offer a self-edge.
+	$selfParent = [ 'title' => $lexicalA, 'config' => $parent['config'] ];
+	$selfMatch = ArgumentCandidates::find( $context, 'L’alias historique', $selfParent );
+	same( 'exact', $selfMatch['status'], 'Alternate self-reference remains an existing title' );
+	same( null, $selfMatch['exact'], 'Alternate self-reference cannot be attached' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, 'La conscience ne s`explique pas par le cerveau', $parent )['status'],
+		'Grave accent is not treated as an apostrophe' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, 'La langue n’influence pas la pensee', $parent )['status'],
+		'Accent differences do not become exact identity' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, str_repeat( 'a', 250 ) . "'abc", $parent )['status'],
+		'An overlong typographic alternative cannot invalidate a valid missing title' );
+	// The later polarity fixtures reuse one of these literal titles with a
+	// different synthetic ID. Restore the original database of doubles.
+	$services->pages = $pagesBeforeApostrophes;
 	same( '4:104', $find( 'Old alias' )['exact']['selection'], 'Exact redirect' );
 	same( 'occupied', $find( 'Not an argument' )['status'], 'Occupied title' );
 	same( 'invalid-title', $find( 'Bad#title' )['status'], 'Invalid title' );
