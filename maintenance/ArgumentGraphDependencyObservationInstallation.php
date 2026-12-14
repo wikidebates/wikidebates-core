@@ -11,7 +11,7 @@ require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
  * Versioned, separate observation-only MariaDB schema. Never installs the
  * local-reader publication table or changes the existing graph contract.
  * Caller must hold the existing graph campaign lock and its reviewed
- * installation/runtime guard. No ordinary worker or CLI enables this yet.
+ * installation/runtime guard. Only the explicit reviewed CLI enables actions.
  */
 final class ArgumentGraphDependencyObservationInstallation {
 	public const FORMAT = 'dependency-observation-v1';
@@ -179,6 +179,19 @@ final class ArgumentGraphDependencyObservationInstallation {
 			$this->base->configure();
 		}
 		if ( $action === 'install' ) {
+			// A partial creation is resumable ONLY while all surviving
+			// tables are empty. A missing table beside populated rows or
+			// a generation could otherwise manufacture a false match.
+			if ( !$status['ready'] ) {
+				foreach ( $status['present'] as $key ) {
+					$table = self::TABLES[$key];
+					if ( $this->db->newSelectQueryBuilder()->select( '1' )->from( $table )
+						->limit( 1 )->caller( __METHOD__ )->fetchRow() ) {
+						throw new RuntimeException( 'Populated partial observation schema; explicit rollback required' );
+					}
+				}
+				$this->commit();
+			}
 			foreach ( self::TABLES as $key => $table ) {
 				if ( in_array( $key, $status['present'], true ) ) {
 					continue;

@@ -785,3 +785,23 @@ point to these actions. Before scheduling, they require a reviewed
 runtime/installation binding, bounded observation maintenance and
 measured performance. No reader authority follows from installing
 these tables; this is not a production deployment.
+
+The explicit private CLI entry is now `RunArgumentGraphCampaign.php
+--mode dependency-observation` with the existing campaign ID,
+language, expected database, completed state and private reviewed
+maintenance descriptor, plus an action and its matching
+`--confirm dependency-observation-<action>`. Only `step` accepts
+`--dependency-observation-limit` (1-100). The existing initialized
+runtime, reviewed installation provenance and configured reader
+contract must match before and after the action. This mode does not
+invoke the reconciliation/checkpoint cycle, revoke the existing seal,
+or rewrite the migration cursor. Normal launcher/scheduler commands
+are unchanged. Use only a newly reviewed deployment; never bypass the
+runtime guard to migrate a different checkout.
+
+An owned partial schema may be resumed only if every surviving table
+is empty. A populated partial installation (including a generation
+whose build table disappeared) requires explicit guarded rollback,
+not recreation of an empty table beside stale generation metadata.
+The installation fixture tests this distinction. The actions are still
+a candidate for deployment, not permission to run on production now.

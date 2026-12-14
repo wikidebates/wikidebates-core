@@ -197,6 +197,13 @@ try {
 	check( $db->tableExists( $buildTable, __METHOD__ ), 'Conflicting rollback removes nothing' );
 	$commit();
 	$observer->query( "ALTER TABLE $indexTable DROP COLUMN fixture" );
+	// Losing a table after a completed build is not an interrupted
+	// initial installation. Never recreate an empty part of a live index.
+	$observer->query( "DROP TABLE $buildTable" );
+	$reject( static fn () => $observation->runLocked( 'install' ), 'Populated partial observation schema' );
+	$commit();
+	check( !$db->tableExists( $buildTable, __METHOD__ ), 'Populated partial installation is not silently repaired' );
+	$commit();
 	same( [], $observation->runLocked( 'rollback' )['present'], 'Rollback removes only exact observation tables' );
 	same( [], $observation->runLocked( 'rollback' )['present'], 'Observation rollback is idempotent' );
 	$verifiedBase = $owner->verifyInstalled( $contract );
