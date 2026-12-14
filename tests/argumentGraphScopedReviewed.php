@@ -293,16 +293,16 @@ try {
 		}
 		$reference = $prepare();
 	}
-	foreach ( [ false, true ] as $registered ) {
-		$reading = $read( $registered );
+	foreach ( [ false, true ] as $isRegistered ) {
+		$reading = $read( $isRegistered );
 		same( 'candidate', $reading['status'], 'Independent actual primary read while global fence is closed' );
 		check( $reading['scoped'], 'Actual reader used scoped proof' );
-		$output = $render( $independentTitle, $independent->getId(), $registered );
+		$output = $render( $independentTitle, $independent->getId(), $isRegistered );
 		check( $showsParent( $output->getText() ), 'Real parser displays independent parent' );
 		same( 0, $output->getCacheExpiry(), 'Scoped HTML not cacheable' );
 		same( [ 'status' => 'blocked' ], $output->getExtensionData( GraphRenderCache::DATA_KEY ),
 			'Scoped HTML cannot become a neutral/global cache proof' );
-		check( $showsParent( $api( $registered ) ), 'Real current ApiParse displays independent parent' );
+		check( $showsParent( $api( $isRegistered ) ), 'Real current ApiParse displays independent parent' );
 	}
 	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
 		'Affected subject never consumes old relations' );
