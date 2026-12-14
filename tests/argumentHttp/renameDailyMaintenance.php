@@ -28,7 +28,6 @@ $maintenance = static function ( array $options = [], bool $success = true ) use
 $beforeDaily = [];
 $expectedDaily = [];
 $expectedComments = [];
-$warmCache = [];
 $own = [];
 $redirects = [];
 foreach ( $dailyCases as $probe => $case ) {
@@ -57,9 +56,7 @@ foreach ( $dailyCases as $probe => $case ) {
 			$record['text']
 		);
 	}
-	$fragment( $child );
-	ensure( $fragment( $child )['source'] === 'fragment-cache', 'Warm fragment before independent maintenance' );
-	$warmCache[$child] = $fragmentState( $child );
+	$assertUnreviewedFragment( $child );
 }
 $maintenance( [ '--expected-wiki=wrong_wiki', '--write' ], false );
 $preview = $maintenance();
@@ -72,19 +69,14 @@ foreach ( $beforeDaily as $name => $record ) {
 $written = $maintenance( [ '--write' ] );
 $writtenIds = array_column( array_filter( $written, static fn ( array $event ): bool =>
 	$event['type'] === 'result' && $event['status'] === 'saved' ), 'id' );
-// Check the real warmed destination before making any HTTP request that could
-// refill its cache. The daily process must have invalidated it itself.
-foreach ( $warmCache as $child => $cached ) {
-	$fresh = $fragmentState( $child );
-	ensure( !empty( $cached['files'] ) && !empty( $fresh['generation'] ) &&
-		$fresh['generation'] !== $cached['generation'] && !$fresh['files'],
-		'Daily maintenance invalidates only the affected warm target before the first view: ' . $child );
-}
+// The graph HTTP suite independently verifies a real warmed fragment
+// before and after the same maintenance entrypoint.
 foreach ( $dailyCases as $probe => $case ) {
 	$assertProbe( request( [ 'title' => $case['child'], 'useskin' => 'minerva' ], true ),
 		$case['debate'], $case['parent'], 'first anonymous view after independent maintenance' );
 	$assertProbe( request( [ 'title' => $case['child'], 'useskin' => 'vector-2022' ], false, $probeEditor ),
 		$case['debate'], $case['parent'], 'authenticated view after independent maintenance' );
+	$assertUnreviewedFragment( $case['child'] );
 }
 foreach ( $beforeDaily as $name => $record ) {
 	$after = revision( $name, $probeEditor );

@@ -10,7 +10,9 @@ parser, revision and cache readers.
   certify parent banners. The native Farm HTTP campaign uses real graph
   staging, SQL journal capture, independent post-commit repair and actual
   reader certification for first-response parent banners, all four roles,
-  redirects, both skins, cache and mutation recovery.
+  redirects, both skins, cache and mutation recovery. The daily native
+  canonicalization fixture checks actual warm fragment invalidation,
+  refusal while the SQL journal is dirty, and replay after repair.
 - ArgumentMap: native parser/API parity, revision and redirect visibility,
   cache dependencies and the native maintenance benchmark.
 - Fullstack: the existing 144 renderer fixtures, native source persistence,

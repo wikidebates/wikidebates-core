@@ -4216,6 +4216,20 @@ final class WDGraphHttpLab {
 		return $this->readingSnapshot( $title );
 	}
 
+	/** Real bounded maintenance, with the very same configuration and cache directory as HTTP. */
+	public function canonicalizeFixture( int $parentId, bool $write ): array {
+		check( $parentId > 0, 'Exact disposable parent ID' );
+		$log = $this->profileMaintenance( [ 'canonicalize-fixture',
+			'--after=' . ( $parentId - 1 ), $write ? '--write' : '--preview' ] );
+		$events = [];
+		foreach ( explode( "\n", $log ) as $line ) {
+			if ( str_starts_with( $line, '{' ) ) {
+				$events[] = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
+			}
+		}
+		return $events;
+	}
+
 	public function assertHit( string $title ): void {
 		foreach ( [ 'vector', 'minerva' ] as $skin ) {
 			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );

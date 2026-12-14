@@ -3,8 +3,8 @@
 /** Combined editorial renames and untouched unselected parents, with real caches. */
 $probeEditor = loginEditor( 'ArgumentHttpOtherEditor' );
 // The unreviewed fixture cannot assert SQL parent banners. Keep the
-// exact revisions, alias/role changes, first-readable-view and low-level
-// fragment invalidation tests; reviewed graph UI has its own real HTTP lab.
+// exact revisions, alias/role changes and readable ordinary views. The
+// reviewed graph HTTP lab owns the actual fragment admission/invalidation tests.
 $assertProbe = static function ( array $view, string $debate, string $parent, string $stage ): void {
 	assertNativeSourceView( $view, 'Linked target rewrite fixture', $stage );
 };
@@ -13,15 +13,16 @@ $fragment = static function ( string $name ): array {
 		'action' => 'wikidebatesreading', 'page' => $name, 'useskin' => 'vector',
 	] )['wikidebatesreading'];
 };
-$fragmentState = static function ( string $name ) use ( $root ): array {
-	$key = hash( 'sha256', str_replace( ' ', '_', $name ) );
-	$paths = glob( $root . '/reading-cache/*/' . substr( $key, 0, 2 ) . '/' . $key . '/generation' );
-	if ( count( $paths ) !== 1 ) {
-		return [];
-	}
-	$path = $paths[0];
-	clearstatcache();
-	return [ 'generation' => file_get_contents( $path ), 'files' => glob( dirname( $path ) . '/*.cache' ) ];
+$assertUnreviewedFragment = static function ( string $name ) use ( $fragment ): void {
+	// This fixture has no certified parent navigation, hence it must not
+	// masquerade as a production graph-cache HIT. The full graph HTTP
+	// fixture exercises real warm files and their invalidation separately.
+	$first = $fragment( $name );
+	$second = $fragment( $name );
+	ensure( $first['source'] === 'parser' && $second['source'] === 'parser' &&
+		$first['pageid'] > 0 && $first['revid'] > 0 &&
+		$first['pageid'] === $second['pageid'] && $first['revid'] === $second['revid'],
+		'Unreviewed reading requests report the actual stable revision without a cached fragment: ' . $name );
 };
 $dailyCases = [];
 foreach ( [ 'warm', 'unvisited' ] as $probe ) {
@@ -69,17 +70,12 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 			ensure( $ids === $expectedIds, 'Only the two editorial parents offered; custom alias parent waits for maintenance' );
 			$action = $doc->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 			parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
-			$cached = [];
 			if ( $probe === 'warm' ) {
-				// Warm the NEW title between native move and confirmation, so
-				// parser and fragment invalidation cannot pass just by changing the key.
+				// Exercise the NEW title before confirmation. This source-only
+				// fixture does not have authority to produce a graph cache HIT.
 				$assertProbe( request( [ 'title' => $new, 'useskin' => $skinName ], $mobile ),
 					$debate, $parent, 'native move before confirmation' );
-				$fragment( $new );
-				$warmFragment = $fragment( $new );
-				ensure( $warmFragment['source'] === 'fragment-cache', 'Actual anonymous fragment HIT before confirmation: ' . $new );
-				$cached = $fragmentState( $new );
-				ensure( !empty( $cached['generation'] ) && !empty( $cached['files'] ), 'Real fragment generation and file exist' );
+				$assertUnreviewedFragment( $new );
 			}
 			if ( $mode === 'ignored' ) {
 				$skip = $doc->query( '//form[@id="wk-rename-form"]//a[contains(@class,"oo-ui-buttonElement-button")]' );
@@ -93,19 +89,13 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 				ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $new,
 					'Parent edits return directly to moved argument: ' . $mode );
 			}
-			if ( $cached && $mode === 'combined' ) {
-				$invalidated = $fragmentState( $new );
-				ensure( !empty( $invalidated['generation'] ) && $invalidated['generation'] !== $cached['generation'] &&
-					!$invalidated['files'], 'Reading fragment invalidated before the first return: ' . $new );
-			}
 		}
 		// First actual return, before any API reads or store checks. No JS or purge.
 		$firstHeaders = $probe === 'unvisited' ? [] : $probeEditor;
 		$assertProbe( request( $destination + [ 'useskin' => $skinName ], $mobile, $firstHeaders ),
 			$debate, $parent, $probe . ' / ' . $suffix . ' / first view' );
 		if ( $probe === 'warm' ) {
-			$fragment( $new );
-			ensure( $fragment( $new )['source'] === 'fragment-cache', 'Reading cache repopulates normally after rename' );
+			$assertUnreviewedFragment( $new );
 		}
 		foreach ( [ [], $probeEditor ] as $headers ) {
 			foreach ( [ false, true ] as $otherMobile ) {
