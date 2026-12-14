@@ -608,7 +608,15 @@ try {
 	same( 'processed', $fallback['status'], 'Ordinary verified maintenance repairs after proof loss' );
 	same( 0, $fallback['dependency_observation']['planner_indexed'], 'No consumption of damaged index' );
 	same( 1, $fallback['dependency_observation']['planner_fallback'], 'Verified scan selected automatically' );
-	same( 1, $fallback['dependency_observation']['planner_different'], 'Shadow comparison identifies exact mismatch' );
+	// An unknown reason is rejected before the reason-set comparison.
+	// This is stronger than accepting the invalid row as a candidate.
+	same( 1, $fallback['dependency_observation']['planner_unavailable'], 'Invalid index row refused by shadow lookup' );
+	same( 0, $fallback['dependency_observation']['planner_matching'], 'Corrupted row cannot match the reference' );
+	same( 'invalid-index-row', $fallback['dependency_observation']['last_refusal'], 'Specific invalid-row refusal' );
+	same( 1, $fallback['dependency_observation']['planner_suppressed_chunks'], 'Do not advance the damaged index' );
+	same( 0, $fallback['dependency_observation']['index_write_attempts'], 'No index write after invalid-row refusal' );
+	check( !$fallback['dependency_observation']['generation_matches_observed'] &&
+		!$fallback['dependency_observation']['seal']['planner_current'], 'Damaged index remains unavailable after repair' );
 	same( [], GraphChangeJournal::pending( $db ), 'Fallback safely acknowledges exact tokens' );
 	$commit();
 	$observer->query( "UPDATE $indexTable SET wdi_reason='stored-source'
