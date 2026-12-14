@@ -299,3 +299,15 @@ related-page continuity after arbitrary edits/deletions, authenticated
 rollback and API/robot concurrency, and unaffected-subgraph availability
 need independent tests and additional design. Do not equate a private
 retry response or a wakeup notification with completed graph repair.
+
+The subsequent candidate also compares the actual old and new public literal
+relation fields for a direct native save. It remembers the canonical existing
+children on either side of a changed role, with the same session token budget
+as the source. It never uses the old graph as read authority. A limit of 32
+additional candidate titles bounds this optional editorial acceleration; it
+cannot reject the edit or change graph coverage. Unrecognized or hidden source
+is not read as authority. A genuine HTTP fixture replaces one direct child,
+then undoes the replacement, checking both unchanged child revisions and
+actual parent-banner presence/absence after independently verified repair.
+Transitive and dynamic relations, deletion-related pages and non-editor
+availability are deliberately not claimed by this bounded continuation.

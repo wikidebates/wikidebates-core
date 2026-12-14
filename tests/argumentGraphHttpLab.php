@@ -4683,7 +4683,8 @@ PHP;
 
 	/** Actual API save followed by the native browser undo, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
-		string $modifiedSource, callable $inspectSaved, callable $repair, array $required ): void {
+		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
+		array $related = [] ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -4713,6 +4714,35 @@ PHP;
 				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		};
 
+		$relatedViews = function ( bool $undone, bool $waiting, string $skin ) use ( $related, &$cookies ): void {
+			foreach ( $related[(int)$undone] ?? [] as $name => $expected ) {
+				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $name, 'useskin' => $skin,
+				] ), $cookies );
+				same( $waiting ? 503 : 200, $result['status'],
+					'Direct old/new child continuation: ' . $name );
+				if ( $waiting ) {
+					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
+					$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+					continue;
+				}
+				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+				$dom = new DOMDocument();
+				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
+					'Parse current direct child navigation' );
+				$xpath = new DOMXPath( $dom );
+				foreach ( $expected['present'] as $parent ) {
+					check( $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $parent . '"]' )->length > 0,
+						'Current child has parent ' . $parent );
+				}
+				foreach ( $expected['absent'] as $parent ) {
+					same( 0, $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $parent . '"]' )->length,
+						'Current child no longer has parent ' . $parent );
+				}
+			}
+		};
+
 		$hint = $this->moveHintStamp();
 		$saved = $this->editorialRequest( '/api.php', $cookies, [
 			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
@@ -4725,8 +4755,10 @@ PHP;
 		$inspectSaved( false, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
 		$pending( 'vector-2022' );
+		$relatedViews( false, true, 'minerva' );
 		$repair();
 		$ready( 'vector-2022' );
+		$relatedViews( false, false, 'minerva' );
 
 		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
 			'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
@@ -4742,9 +4774,11 @@ PHP;
 		$inspectSaved( true, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
 		$pending( 'minerva' );
+		$relatedViews( true, true, 'vector-2022' );
 		$repair();
 		$ready( 'minerva' );
-		echo "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
+		$relatedViews( true, false, 'vector-2022' );
+		echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
 	}
 
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */

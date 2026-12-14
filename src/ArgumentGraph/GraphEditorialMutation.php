@@ -12,6 +12,7 @@ use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 use MediaWiki\Logger\LoggerFactory;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
+use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\IDBAccessObject;
 
@@ -21,6 +22,9 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * preparation and must not turn a successful write into an apparent failure.
  */
 final class GraphEditorialMutation {
+	// Optional editorial continuations only; never a limit on saved relations.
+	private const MAX_RELATED_ARGUMENTS = 32;
+
 	public static function signal( CachePreparationQueue $queue ): void {
 		try {
 			$queue->signalGraphMutation();
@@ -63,9 +67,9 @@ final class GraphEditorialMutation {
 
 	/**
 	 * Native article save, undo and rollback share PageSaveComplete.
-	 * The exact committed public argument gets the existing first-view
-	 * continuation and bounded readiness observation. Do not register a
-	 * redirect, debate root, failed edit, CLI import or unrelated session.
+	 * The exact committed public argument and directly affected existing
+	 * children get the first-view continuation. A debate itself never
+	 * needs an argument stamp. No failed edit, CLI or unrelated session.
 	 * Specialized AddArgument and move flows keep their current sequencing.
 	 */
 	public static function afterSave( $wikiPage, $user, $revisionRecord ): void {
@@ -94,12 +98,7 @@ final class GraphEditorialMutation {
 			}
 			$services = MediaWikiServices::getInstance();
 			$config = AutoParentLink::supportedConfig( $services->getContentLanguage()->getCode() );
-			$content = $revisionRecord->getContent( SlotRecord::MAIN );
-			if ( $config === null || !$content instanceof WikitextContent || $content->isRedirect() ) {
-				return;
-			}
-			$root = TemplateSyntax::parse( $content->getText() );
-			if ( !$root || $root['start'] !== 0 || $root['name'] !== $config['argumentTemplate'] ) {
+			if ( $config === null ) {
 				return;
 			}
 			$id = (int)$revisionRecord->getPageId();
@@ -109,20 +108,61 @@ final class GraphEditorialMutation {
 			}
 			DeferredUpdates::addCallableUpdate( static function () use ( $context, $title, $id, $revision, $config ): void {
 				try {
-					$trace = [];
-					$current = ArgumentCandidates::resolveArgument(
-						$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
-					);
-					if ( $current['status'] !== 'argument' || !$current['title']->equals( $title ) ||
-						$current['revision']->getPageId() !== $id || $current['revision']->getId() !== $revision ) {
+					$services = MediaWikiServices::getInstance();
+					$lookup = $services->getRevisionLookup();
+					$current = $lookup->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
+					if ( !$current || $current->getPageId() !== $id || $current->getId() !== $revision ||
+						$current->getVisibility() !== 0 ||
+						!$context->getAuthority()->authorizeRead( 'read', $title ) ||
+						!$services->getPermissionManager()->userCan( 'read', $services->getUserFactory()->newAnonymous(), $title ) ) {
 						return;
 					}
-					// The unused continuation expires like a related parent
-					// target; a genuine incomplete first view retains retry.
-					GraphMoveViewGate::rememberMany( $context, [ [
-						'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => true,
-					] ] );
-					GraphMoveReadiness::awaitAfterCommit( $title, $id, $revision );
+					$content = $current->getContent( SlotRecord::MAIN );
+					$kind = self::literalKind( $content, $config );
+					$previousId = $current->getParentId();
+					$previous = $previousId > 0 ?
+						$lookup->getRevisionById( $previousId, IDBAccessObject::READ_LATEST ) : null;
+					$oldContent = $previous && $previous->getPageId() === $id && $previous->getVisibility() === 0 ?
+						$previous->getContent( SlotRecord::MAIN ) : null;
+					$oldKind = self::literalKind( $oldContent, $config );
+					if ( $kind === null && $oldKind === null ) {
+						return;
+					}
+					$subjects = [];
+					if ( $kind === $config['argumentTemplate'] ) {
+						$subjects[$id] = [
+							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => true,
+						];
+					}
+					// Compare literal, public old/new source relations. These
+					// are only candidate continuation targets, never a proof
+					// of completeness or permission to serve stale edges.
+					$names = self::changedTargets( $oldContent, $content, $config );
+					foreach ( $names as $candidate ) {
+						$trace = [];
+						$resolved = ArgumentCandidates::resolveArgument(
+							$context, $candidate, $config, IDBAccessObject::READ_LATEST, $trace
+						);
+						if ( $resolved['status'] !== 'argument' ) {
+							continue;
+						}
+						$child = $resolved['revision'];
+						$childId = (int)$child->getPageId();
+						if ( !isset( $subjects[$childId] ) ) {
+							$subjects[$childId] = [
+								'title' => $resolved['title'], 'id' => $childId,
+								'revision' => (int)$child->getId(), 'parent' => true,
+							];
+						}
+					}
+					if ( !$subjects ) {
+						return;
+					}
+					GraphMoveViewGate::rememberMany( $context, array_values( $subjects ) );
+					// A single request budget remains shared with all other
+					// editorial readiness observations. No wait per child.
+					$first = reset( $subjects );
+					GraphMoveReadiness::awaitAfterCommit( $first['title'], $first['id'], $first['revision'] );
 				} catch ( \Throwable $error ) {
 					self::logFailure( $error );
 				}
@@ -130,6 +170,48 @@ final class GraphEditorialMutation {
 		} catch ( \Throwable $error ) {
 			self::logFailure( $error );
 		}
+	}
+
+	private static function literalKind( $content, array $config ): ?string {
+		if ( !$content instanceof WikitextContent || $content->isRedirect() ) {
+			return null;
+		}
+		$root = TemplateSyntax::parse( $content->getText() );
+		return $root && $root['start'] === 0 &&
+			in_array( $root['name'], [ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ?
+			$root['name'] : null;
+	}
+
+	/** @return Title[] Bounded, deduplicated hints from both public revisions. */
+	private static function changedTargets( $oldContent, $newContent, array $config ): array {
+		$oldKind = self::literalKind( $oldContent, $config );
+		$newKind = self::literalKind( $newContent, $config );
+		$result = [];
+		foreach ( $config['types'] as $role => $map ) {
+			$old = self::roleTargets( $oldContent, $oldKind, $role, $map, $config );
+			$new = self::roleTargets( $newContent, $newKind, $role, $map, $config );
+			foreach ( array_diff_key( $old, $new ) + array_diff_key( $new, $old ) as $key => $title ) {
+				$result[$key] = $title;
+				if ( count( $result ) >= self::MAX_RELATED_ARGUMENTS ) {
+					return array_values( $result );
+				}
+			}
+		}
+		return array_values( $result );
+	}
+
+	private static function roleTargets( $content, ?string $kind, string $role, array $map, array $config ): array {
+		if ( $kind !== $map['parentTemplate'] ) {
+			return [];
+		}
+		$result = [];
+		foreach ( AutoParentLink::relationTargets( $content->getText(), $role, $config ) ?? [] as $name ) {
+			$title = ArgumentCandidates::title( $name );
+			if ( $title ) {
+				$result['t:' . $title->getDBkey()] = $title;
+			}
+		}
+		return $result;
 	}
 
 	private static function logFailure( \Throwable $error ): void {

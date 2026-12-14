@@ -1276,6 +1276,42 @@ try {
 				$commit();
 			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ] );
 		$commit();
+
+		// Real replacement of a direct child, then native undo. Neither
+		// the former nor the newly attached child's revision may change.
+		$relationBefore = $linkSnapshot( $parentViewA );
+		$formerChild = $linkSnapshot( $parentViewNew );
+		$newChild = $linkSnapshot( $orphan );
+		check( $relationBefore && $formerChild && $newChild, 'Exact relation replacement identities' );
+		$relationModified = str_replace( '|page=' . $parentViewNew, '|page=' . $orphan, $relationBefore['text'] );
+		check( $relationModified !== $relationBefore['text'], 'Replace actual direct relation in native edit' );
+		$httpLab->nativeSaveUndoViews( $parentViewA, $editorName, $password, $relationModified,
+			static function ( bool $undone, int $savedRevision ) use (
+				$linkSnapshot, $parentViewA, $parentViewNew, $orphan, $relationBefore, $relationModified,
+				$formerChild, $newChild, $db, $commit
+			): void {
+				$commit();
+				$current = $linkSnapshot( $parentViewA );
+				check( $current && $current['id'] === $relationBefore['id'], 'Same parent identity' );
+				same( $undone ? $relationBefore['text'] : $relationModified, $current['text'],
+					'Actual direct relation changes and is restored by native undo' );
+				check( $undone ? $current['revision'] > $savedRevision : $current['revision'] === $savedRevision,
+					'Exact committed parent revision' );
+				same( $formerChild, $linkSnapshot( $parentViewNew ), 'Former child source unchanged' );
+				same( $newChild, $linkSnapshot( $orphan ), 'New child source unchanged' );
+				check( Journal::pending( $db, 1 ) !== [], 'Real relation mutation requires repair' );
+				$commit();
+			}, $repairForRename, [ $parentViewRoot ], [
+				[
+					$parentViewNew => [ 'present' => [ $parentViewB ], 'absent' => [ $parentViewA ] ],
+					$orphan => [ 'present' => [ $parentViewA ], 'absent' => [] ],
+				],
+				[
+					$parentViewNew => [ 'present' => [ $parentViewA, $parentViewB ], 'absent' => [] ],
+					$orphan => [ 'present' => [], 'absent' => [ $parentViewA ] ],
+				],
+			] );
+		$commit();
 	}
 
 	// Destructive operations must not turn a closed or quarantined graph
