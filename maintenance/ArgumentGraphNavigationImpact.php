@@ -124,11 +124,14 @@ final class ArgumentGraphNavigationImpact {
 	 * exact witness before any consuming statement can use it.
 	 * This intentionally expensive reference is not the final fast path.
 	 */
-	public static function observe( IDatabase $db, string $contract ): array {
-		if ( PHP_SAPI !== 'cli' || $db !== GraphStore::database() ||
-			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+	public static function observe( string $contract ): array {
+		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-observation-context' );
 		}
+		// MW 1.43 can return different DBConnRef wrapper objects for the
+		// same tracked primary connection. Obtain the official primary
+		// here, rather than accepting arbitrary caller connections.
+		$db = GraphStore::database();
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
 		if ( !GraphStore::available( $db ) ) {

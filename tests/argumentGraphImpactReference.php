@@ -152,7 +152,7 @@ $observe = static function () use ( $db, $contract, $commit ): array {
 	// must not acknowledge journal tokens or mutate the graph/index.
 	$before = [ Journal::epoch( $db ), Journal::pending( $db, 101 ) ];
 	$commit();
-	$result = ArgumentGraphNavigationImpact::observe( $db, $contract );
+	$result = ArgumentGraphNavigationImpact::observe( $contract );
 	$commit();
 	same( $before, [ Journal::epoch( $db ), Journal::pending( $db, 101 ) ],
 		'Observation leaves the actual epoch and exact tokens unchanged' );
